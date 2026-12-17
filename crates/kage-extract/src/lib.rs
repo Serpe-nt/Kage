@@ -192,8 +192,9 @@ impl Extract {
 /// The characters that browsers and Kage's parser spell either as they
 /// are or percent-encoded in a serialized address, and that delimit
 /// nothing in any part of it: Firefox and Chrome encode `^` in a path,
-/// Chrome `|` too, where Kage's parser keeps them (QA round three,
-/// extract-06). Either spelling names the same address.
+/// as Kage's parser does since `url` 2.5.9, and Chrome encodes `|` too,
+/// where Kage's parser keeps it (QA round three, extract-06). Either
+/// spelling names the same address.
 const SPELLED_EITHER_WAY: &[u8] = b"^|{}`<>\"' ";
 
 /// An address in one spelling for comparing links: every percent-encoded
@@ -540,8 +541,14 @@ mod tests {
             .iter()
             .map(|link| link.url.clone())
             .collect();
+        // Kage's parser keeps `|` where Chrome encodes it, and encodes
+        // `^` as Chrome does (since `url` 2.5.9).
         assert!(
-            kept.contains(&"https://www.shop.example/h/caret^x".to_owned()),
+            kept.contains(&"https://www.shop.example/h/pipe|x".to_owned()),
+            "{kept:?}"
+        );
+        assert!(
+            kept.contains(&"https://www.shop.example/h/caret%5Ex".to_owned()),
             "{kept:?}"
         );
         extracted.leave_out_unseen([
