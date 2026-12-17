@@ -1528,9 +1528,11 @@ before the tag.
 - **F86 (fixed by [Serpe-nt/Kage#72](https://github.com/Serpe-nt/Kage/pull/72)):** `observe_page` reads an absent body as empty, so a page
   captured without a document is judged on nothing (how F85 hid); a page
   with neither `dom_html` nor `raw_body` should say so, not look blank.
-- **F91:** drop the three `zstd` 0.13 ignores (RUSTSEC-2026-0391, -0398,
-  -0403) with the first `wreq-util` on `zstd` 0.14, or review them by
-  2026-12-31. Since 2026-11-05 `cargo-deny` also warns of nine "unsound"
+- **F91 (fixed on 2026-12-17, the RustSec pull request):** `zstd` 0.13.4
+  and `zstd-safe` 7.4.0 fix the three advisories and the ten unsound ones,
+  and the ignores are gone. Was: drop the three `zstd` 0.13 ignores
+  (RUSTSEC-2026-0391, -0398, -0403) with the first `wreq-util` on `zstd`
+  0.14, or review them by 2026-12-31. Since 2026-11-05 `cargo-deny` also warns of nine "unsound"
   advisories of the same `zstd-safe` 7.3.0 (RUSTSEC-2026-0395 to -0402,
   -0405, -0406), which do not fail the gate: review whether any reaches the
   read decoder `wreq-util` uses. And RUSTSEC-2026-0440 (`astral-tokio-tar`

@@ -926,6 +926,31 @@ version's date is the day, in UTC, its tag was made.
   of `Cargo.lock` (sqlx's SQLite driver, which Kage never enables), so no
   binary builds or links it. Ignored until 2026-12-31 or the first sqlx on
   `libsqlite3-sys` 0.39 (`docs/security-review.md`).
+- **Five advisories against the lockfile, fixed by patch releases.**
+  `just deny` failed on them from 2026-11-20. `url` 2.5.9 fixes a stack
+  overflow in `Url::origin()` on nested `blob:` URLs (RUSTSEC-2026-0592).
+  `serde_json` 1.0.157 fixes a stack overflow when a `Value` is parsed from
+  untrusted input, a `RawValue` read from a map without validation, and a
+  non-UTF-8 error message (RUSTSEC-2026-0650, -0649, -0659). `cookie`
+  0.18.4, under wreq, fixes nonces of private cookies repeating after a
+  fork (RUSTSEC-2026-0594); its `private` feature is off in Kage. With them,
+  `serde` 1.0.230 and `pin-project-lite` 0.2.19 replace yanked releases.
+- **The `zstd` 0.13 exceptions are gone (F91).** `zstd` 0.13.4 and
+  `zstd-safe` 7.4.0, under `wreq-util`'s TLS certificate decompression,
+  fix RUSTSEC-2026-0391, -0398 and -0403, accepted since 2.0.1, and the ten
+  "unsound" advisories of `zstd-safe` 7.3.0. `rustix` 1.1.6 fixes
+  RUSTSEC-2026-0486 (unsound).
+- **The sidecar's dev tooling, past its advisories.** `vite` 8.3.8 (its
+  development server was open to remote code execution below 8.3.7,
+  GHSA-p4f5-76q4-ffq7; Kage runs vite only under vitest), and through
+  overrides `cross-spawn` 7.1.2 (three advisories on Windows, one critical),
+  `minimatch` 11.0.13, `glob` 14.0.9 and `semver` 7.8.6. None of them is in
+  an engine image's running code.
+- **RUSTSEC-2026-0543 and -0555 are accepted (`chrono`, `chrono-tz`
+  unmaintained).** Their maintainer wound them down in favour of `jiff`; the
+  advisories name no flaw and no release fixes them. `chrono` carries every
+  timestamp of Kage, so leaving it needs an ADR. Ignored until 2027-03-31
+  (`docs/security-review.md`).
 
 ## [2.0.4] - 2026-11-07
 
