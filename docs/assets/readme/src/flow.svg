@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="330" viewBox="0 0 960 330" role="img" aria-labelledby="title desc">
+  <title id="title">How one fetch travels through Kage</title>
+  <desc id="desc">Your app calls Kage's REST API. Kage applies the site's policy, its pacing and a persona, then sends levels 0 and 1 through its HTTP client and levels 2 and 3 through a real browser. Every byte passes Kage's forwarder, which guards and counts it, and leaves through the proxy pool or your own connection, never both, to the site.</desc>
+  <!-- palette -->
+  <style>
+    .tile{fill:var(--panel);stroke:var(--line);stroke-width:1.5}
+    .hero{fill:var(--panel);stroke:var(--accent);stroke-width:1.75}
+    .wire{fill:none;stroke:var(--ink-3);stroke-width:1.75}
+    .head{fill:var(--ink-3)}
+    .label{font-size:18px;font-weight:600;fill:var(--ink)}
+    .sub{font-size:15px;fill:var(--ink-2)}
+    .d1{stop-color:var(--disk-1)} .d2{stop-color:var(--disk-2)} .d3{stop-color:var(--disk-3)}
+    .cursor{fill:var(--cursor);stroke:var(--cursor-line);stroke-width:1;stroke-linejoin:round}
+    .or{fill:var(--bg);stroke:var(--accent);stroke-width:1.5}
+  </style>
+  <defs>
+    <radialGradient id="disk" cx="0.38" cy="0.34" r="0.75"><stop offset="0" class="d1"/><stop offset="0.7" class="d2"/><stop offset="1" class="d3"/></radialGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="head" d="M0 1 L9 5 L0 9 Z"/></marker>
+  </defs>
+  <rect class="bg" width="960" height="330"/>
+
+  <!-- wires, drawn under the tiles -->
+  <path class="wire" d="M108 165 H190" marker-end="url(#arrow)"/>
+  <path class="wire" d="M286 150 C334 150 340 98 388 98" marker-end="url(#arrow)"/>
+  <path class="wire" d="M286 180 C334 180 340 232 388 232" marker-end="url(#arrow)"/>
+  <path class="wire" d="M468 98 C522 98 530 150 578 150" marker-end="url(#arrow)"/>
+  <path class="wire" d="M468 232 C522 232 530 180 578 180" marker-end="url(#arrow)"/>
+  <path class="wire" d="M658 150 C704 150 708 98 748 98" marker-end="url(#arrow)"/>
+  <path class="wire" d="M658 180 C704 180 708 232 748 232" marker-end="url(#arrow)"/>
+  <path class="wire" d="M828 98 C850 98 852 140 868 150" marker-end="url(#arrow)"/>
+  <path class="wire" d="M828 232 C850 232 852 190 868 180" marker-end="url(#arrow)"/>
+
+  <!-- your app -->
+  <rect class="tile" x="32" y="127" width="76" height="76" rx="18"/>
+  <g class="icon" transform="translate(70 165)"><path d="M-8 -11 L-18 0 L-8 11 M8 -11 L18 0 L8 11 M4 -15 L-4 15"/></g>
+
+  <!-- kage -->
+  <rect class="hero" x="194" y="119" width="92" height="92" rx="22"/>
+  <circle cx="240" cy="165" r="26" fill="url(#disk)"/>
+  <path class="cursor" transform="translate(234 149) scale(1.75)" d="M0 0 V17 L4 13 L7 20 L9.5 19 L6.6 12.2 L12 12.2 Z"/>
+
+  <!-- HTTP client -->
+  <rect class="tile" x="392" y="60" width="76" height="76" rx="18"/>
+  <g class="icon" transform="translate(430 98)"><path d="M-14 -5 H12 M6 -11 L12 -5 L6 1 M14 5 H-12 M-6 -1 L-12 5 L-6 11"/></g>
+
+  <!-- real browser -->
+  <rect class="tile" x="392" y="194" width="76" height="76" rx="18"/>
+  <g class="icon" transform="translate(430 232)">
+    <rect x="-17" y="-13" width="34" height="26" rx="4"/><path d="M-17 -5 H17"/>
+    <circle cx="-12" cy="-9" r="0.6"/><circle cx="-8" cy="-9" r="0.6"/>
+  </g>
+
+  <!-- forwarder -->
+  <rect class="tile" x="582" y="127" width="76" height="76" rx="18"/>
+  <g class="icon" transform="translate(620 165)">
+    <path d="M0 -16 L13 -11 V0 C13 8 7 13 0 16 C-7 13 -13 8 -13 0 V-11 Z"/>
+    <path d="M-5 0 L-1 4 L6 -4"/>
+  </g>
+
+  <!-- proxy pool -->
+  <rect class="tile" x="752" y="60" width="76" height="76" rx="18"/>
+  <g class="icon" transform="translate(790 98)">
+    <path d="M-21 9 V-1 L-15 -7 L-9 -1 V9 M-3 9 V-3 L3 -9 L9 -3 V9 M15 9 V1 L19 -3 L23 1 V9 M-24 9 H25" transform="translate(-1 0)"/>
+  </g>
+  <circle class="or" cx="790" cy="165" r="17"/>
+  <text class="sans" x="790" y="170" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--accent-ink)">or</text>
+
+  <!-- your connection -->
+  <rect class="tile" x="752" y="194" width="76" height="76" rx="18"/>
+  <g class="icon" transform="translate(790 232)">
+    <path d="M-14 12 V-2 L0 -14 L14 -2 V12 Z M-5 12 V3 H5 V12"/>
+  </g>
+
+  <!-- the site -->
+  <rect class="tile" x="872" y="127" width="76" height="76" rx="18"/>
+  <g class="icon" transform="translate(910 165)">
+    <circle r="15"/><ellipse rx="6.5" ry="15"/><path d="M-15 0 H15 M-12.5 -8 H12.5 M-12.5 8 H12.5"/>
+  </g>
+
+  <!-- labels -->
+  <g class="sans" text-anchor="middle">
+    <text class="label" x="70" y="227">your app</text>
+    <text class="sub" x="70" y="246">REST, JSON</text>
+    <text class="label" x="240" y="235">kage</text>
+    <text class="sub" x="240" y="254">policy · pacing · personas</text>
+    <text class="label" x="430" y="28">HTTP client</text>
+    <text class="sub" x="430" y="47">levels 0–1</text>
+    <text class="label" x="430" y="294">real browser</text>
+    <text class="sub" x="430" y="313">levels 2–3</text>
+    <text class="label" x="620" y="227">forwarder</text>
+    <text class="sub" x="620" y="246">guards, counts</text>
+    <text class="label" x="790" y="28">proxy pool</text>
+    <text class="sub" x="790" y="47">the default</text>
+    <text class="label" x="790" y="294">your connection</text>
+    <text class="sub" x="790" y="313">direct</text>
+    <text class="label" x="910" y="227">the site</text>
+  </g>
+</svg>

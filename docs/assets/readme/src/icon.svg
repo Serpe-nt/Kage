@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">Kage</title>
+  <desc id="desc">Kage's icon: a mouse cursor silhouetted against the moon, with a red seal bearing the character for shadow.</desc>
+  <!-- palette -->
+  <style>
+    .s1{stop-color:var(--sky-1)} .s2{stop-color:var(--sky-2)}
+    .d1{stop-color:var(--disk-1)} .d2{stop-color:var(--disk-2)} .d3{stop-color:var(--disk-3)}
+    .h0{stop-color:var(--halo);stop-opacity:var(--halo-o)} .h1{stop-color:var(--halo);stop-opacity:0}
+    .stars{fill:var(--star);opacity:var(--star-o)}
+    .crater{fill:var(--crater);opacity:.35}
+    .cursor{fill:var(--cursor);stroke:var(--cursor-line);stroke-width:1.5;stroke-linejoin:round}
+    .frame{fill:none;stroke:var(--line)}
+    .seal{fill:var(--seal)}
+    .seal-rim{fill:none;stroke:var(--seal-ink);stroke-opacity:.35}
+    .seal-ink{fill:none;stroke:var(--seal-ink);stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+  </style>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" class="s1"/><stop offset="1" class="s2"/></linearGradient>
+    <radialGradient id="disk" cx="0.38" cy="0.34" r="0.75"><stop offset="0" class="d1"/><stop offset="0.7" class="d2"/><stop offset="1" class="d3"/></radialGradient>
+    <radialGradient id="halo" cx="0.5" cy="0.5" r="0.5"><stop offset="0.55" class="h0"/><stop offset="1" class="h1"/></radialGradient>
+    <clipPath id="card"><rect width="256" height="256" rx="56"/></clipPath>
+  </defs>
+
+  <g clip-path="url(#card)">
+    <rect width="256" height="256" fill="url(#sky)"/>
+    <g class="stars">
+      <circle cx="36" cy="40" r="1.4"/><circle cx="220" cy="128" r="1.1"/><circle cx="30" cy="206" r="1.1"/><circle cx="150" cy="24" r="1"/>
+    </g>
+    <circle cx="120" cy="120" r="116" fill="url(#halo)"/>
+    <circle cx="120" cy="120" r="78" fill="url(#disk)"/>
+    <circle class="crater" cx="156" cy="92" r="11"/>
+    <circle class="crater" cx="84" cy="160" r="6.5"/>
+    <circle class="crater" cx="168" cy="158" r="4.5"/>
+    <path class="cursor" d="M104 62 L104 187.8 L133.6 158.2 L155.8 210 L174.3 202.6 L152.8 152.3 L192.8 152.3 Z"/>
+  </g>
+  <rect class="frame" x="0.5" y="0.5" width="255" height="255" rx="55.5"/>
+
+  <g transform="translate(182 182) rotate(-4 25 25)">
+    <rect class="seal" width="50" height="50" rx="8"/>
+    <rect class="seal-rim" x="3" y="3" width="44" height="44" rx="5.5"/>
+    <g class="seal-ink" transform="translate(5.5 5.5) scale(0.39)">
+      <rect x="12" y="5" width="36" height="24"/>
+      <path d="M12 17 H48 M30 33 V37 M4 40 H56"/>
+      <rect x="16" y="46" width="28" height="12"/>
+      <path d="M30 63 V95 L23 90 M18 72 L11 84 M42 72 L49 84"/>
+      <path d="M92 8 L70 28 M94 36 L68 60 M96 64 L62 94"/>
+    </g>
+  </g>
+</svg>
