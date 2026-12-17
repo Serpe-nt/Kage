@@ -935,6 +935,9 @@ version's date is the day, in UTC, its tag was made.
   0.18.4, under wreq, fixes nonces of private cookies repeating after a
   fork (RUSTSEC-2026-0594); its `private` feature is off in Kage. With them,
   `serde` 1.0.230 and `pin-project-lite` 0.2.19 replace yanked releases.
+  `url` 2.5.9 also percent-encodes `^` in a path, as the URL Standard and
+  browsers do, so a link in a result reads `/a%5Eb` where it read `/a^b`.
+  Both spellings already named one address when Kage compares links.
 - **The `zstd` 0.13 exceptions are gone (F91).** `zstd` 0.13.4 and
   `zstd-safe` 7.4.0, under `wreq-util`'s TLS certificate decompression,
   fix RUSTSEC-2026-0391, -0398 and -0403, accepted since 2.0.1, and the ten
