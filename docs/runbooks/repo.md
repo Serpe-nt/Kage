@@ -155,7 +155,7 @@ queue. Each job calls the same `just` targets a developer runs locally, and
 |---|---|---|
 | `commits` | `scripts/check-conventional-commits.sh` | PR title and commit subjects |
 | `rust` | `fmt-check-rust`, `lint-rust`, `setup-sqlx`, `sqlx-check`, `test-rust`, `cov-rust` | rustfmt, clippy `-D warnings`, migrations and committed query data, tests, 80 % line coverage on the gated crates |
-| `node` | `fmt-check-node`, `lint-node`, `lint-observability`, `lint-docs`, `lint-scripts`, `test-scripts`, `contract-check`, `test-node`, `cov-node` | prettier, tsc, eslint, the dashboards and alert rules (promtool), the README's badges, every `*.sh` executable in git, the gate scripts' own tests, the sidecar contract, vitest, 80 % line coverage on each of the sidecar's five packages |
+| `node` | `fmt-check-node`, `lint-node`, `lint-observability`, `lint-docs`, `lint-scripts`, `test-scripts`, `contract-check`, `test-node`, `cov-node` | prettier, tsc, eslint, the dashboards and alert rules (promtool), the README's badges and figures, every `*.sh` executable in git, the gate scripts' own tests, the sidecar contract, vitest, 80 % line coverage on each of the sidecar's five packages |
 | `security` | `deny`, `hardening`, `secrets`, `sbom` | cargo-deny, cargo-audit, pnpm audit, sidecar license policy, `openssl-sys` check, the container checklist on the Dockerfiles and compose files, gitleaks, CycloneDX SBOMs |
 | `images` | `build-images`, `hardening-images`, `scan-images`, `sbom-images`, `test-e2e` | image builds, the container checklist on the images, Trivy (fixable HIGH and CRITICAL), SBOM per image, the stack end to end and the load test's design A |
 | `mutants` | `mutants` | reported on every pull request, as far as a 26-minute budget reaches (the job ends green when the budget is spent, so the run is not cancelled and the CI badge does not read it as failing); the gate (70 % on `kage-core`) is run before a milestone is merged |
@@ -277,6 +277,23 @@ render without a secret. A fork that enables Actions gets its own
 `gh-pages/coverage.json` from its own token on a push to its `main`; its
 README shows its own figures once the owner in the five image URLs is
 changed (`REPOSITORY` in `scripts/check-readme-badges.mjs` with them).
+
+## The README's figures
+
+The README's pictures are SVG files in `docs/assets/readme/`, each in a
+light and a dark theme, and the README picks one with `<picture>` so that a
+figure matches the reader's GitHub theme. Each is drawn once, in
+`docs/assets/readme/src/`, and names its colours only as `var(--token)`.
+`node scripts/readme-figures.mjs` writes both themes from the two palettes
+in that script. `just lint-docs` fails when a written figure is not what
+its source makes, or a source names a token no theme defines, so to change
+a figure, edit its source and run the script. The square icon
+(`icon-light.svg`, `icon-dark.svg`), the logo without its wordmark, is made
+the same way for avatars and social previews; the README does not show it.
+
+The figures set their text in the reader's system fonts; the logo's
+wordmark is drawn, so it looks the same everywhere. A figure that moves
+holds still for a reader whose system asks for reduced motion.
 
 ## Where versions are pinned
 

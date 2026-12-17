@@ -142,7 +142,7 @@ fmt-check-node:
 
 # --- Lint --------------------------------------------------------------------
 
-# clippy -D warnings, eslint, tsc, the README's badges.
+# clippy -D warnings, eslint, tsc, the README's badges and figures.
 lint: lint-rust lint-node lint-observability lint-docs lint-scripts
 
 lint-rust:
@@ -163,9 +163,11 @@ lint-observability:
 
 # The README's badges say what the repository says: the toolchain badge is
 # rust-toolchain.toml's, the licence badge the workspace's (docs/runbooks/
-# repo.md, "Badges").
+# repo.md, "Badges"). Its figures are what scripts/readme-figures.mjs writes
+# from their sources, in both themes ("The README's figures").
 lint-docs:
     node scripts/check-readme-badges.mjs
+    node scripts/readme-figures.mjs --check
 
 # Every shell script in git is executable (F198: the QA harness was 100644,
 # and a script that runs another by its path fails then).

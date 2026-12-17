@@ -112,7 +112,7 @@ jobs:
       - run: just lint-node
       - name: The dashboards and the alert rules of the observability profile
         run: just lint-observability
-      - name: The README's badges say what the repository says
+      - name: The README's badges and figures say what the repository says
         run: just lint-docs
       - name: Every shell script in git is executable
         run: just lint-scripts

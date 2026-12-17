@@ -844,6 +844,17 @@ version's date is the day, in UTC, its tag was made.
   whose session's persona could not be checked waits (`store`), and one
   the server's stop reached ends `stopped`.
 
+- **The README, shorter and drawn.** Its prose is about 40 % shorter, with
+  the same facts, and figures take the place of its tables: a logo, the quick
+  start, how a fetch travels, the levels, where requests leave from, what a
+  result holds and the live scores. Each figure comes in GitHub's light and
+  dark theme, and what moves in them holds still for a reader whose system
+  asks for reduced motion. They are drawn once in `docs/assets/readme/src/`;
+  `node scripts/readme-figures.mjs` writes both themes, and `just lint-docs`
+  fails when one is stale or the README names a figure that is not there.
+  A square icon, the logo without its wordmark, is drawn the same way. The
+  details the README no longer repeats are in the runbooks it links.
+
 ### Added
 
 - **Two reasons: `server_errors` and `crawl_delay`.** A synchronous
