@@ -8,7 +8,7 @@
 # The Rust tag is the toolchain pin for image builds; it must match
 # rust-toolchain.toml (checked below). Bump both in the same PR.
 ARG RUST_IMAGE=rust:1.99.0-trixie@sha256:6ff07edce8775d0f64be7aba9197229407301bddf2054d62c27b541a6238a181
-ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian13:nonroot@sha256:e792ab3d241a468a4fd7519ddbbebe66b49b5f365771716ea688ad40b6c6f1c2
+ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 
 # --- builder ---------------------------------------------------------------
 FROM ${RUST_IMAGE} AS builder
