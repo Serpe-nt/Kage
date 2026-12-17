@@ -295,18 +295,16 @@ it.
   `libc` and the loader only), and the distroless image has no shell and no package
   manager, so nothing in it reaches the library. The engine images take
   Debian's fix at build.
-- **RUSTSEC-2026-0391, -0398, -0403 (`zstd` 0.13.3, `zstd-safe` 7.3.0)**
-  are ignored in `deny.toml` and `.cargo/audit.toml` until 2026-12-31 or
-  the first `wreq-util` on `zstd` 0.14, whichever comes first. They come
-  with `wreq-util` 0.2.0, the newest, and the 0.13 line has no fix.
-  `wreq-util` uses them only to decompress a TLS certificate a server
-  compressed with zstd, which the Firefox profiles offer: a server Kage
-  connects to chooses that input. It makes a fresh read decoder for each
-  certificate, so none of the three applies: -0391 needs a context reused
-  through `with_context`, -0398 the `seekable` feature, which 0.13.3 does
-  not have, and -0403 names the read decoder as not affected. The response
-  decoders behind wreq (tower-http) are on the fixed `zstd` 0.14.3 and
-  `zstd-safe` 8.2.0. Follow-up F91 drops the ignore.
+- **RUSTSEC-2026-0543 and -0555 (`chrono` 0.4.45, `chrono-tz` 0.10.4,
+  unmaintained)** are ignored in `deny.toml` and `.cargo/audit.toml` until
+  2027-03-31. Their maintainer wound both down in favour of `jiff`
+  (chronotope/chrono#1768); the advisories name no flaw, and no release
+  fixes them. `chrono` carries every timestamp of Kage, a convention of
+  `CLAUDE.md`, and `chrono-tz` a persona's local day and waking hours in
+  `kage-core`: leaving them changes that convention and needs an ADR. The
+  three `zstd` 0.13 advisories accepted from 2.0.1 (RUSTSEC-2026-0391,
+  -0398, -0403) are fixed by `zstd` 0.13.4 and `zstd-safe` 7.4.0 since
+  2026-12-17 and no longer ignored (F91).
 - **RUSTSEC-2026-0440 (`astral-tokio-tar` 0.6.4, unmaintained)** is
   ignored in `deny.toml` and `.cargo/audit.toml` until 2026-12-31 or the
   first `testcontainers` without it, whichever comes first. Astral ended

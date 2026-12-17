@@ -32,12 +32,24 @@ strictPeerDependencies: true
 # the overrides are what moves them. glob 14 asks for minimatch ^11 itself,
 # which is why the minimatch override is unscoped: one version for every
 # requester. Drop them when the parents' ranges start at a fixed version.
+# Since 2026-12-17 they hold minimatch 11.0.13 (GHSA-cf2h-pxjq-68xw, high,
+# and GHSA-c859-jr93-m5j4) and glob 14.0.9 (GHSA-qxr8-q827-836c,
+# GHSA-c6wh-w8c3-cv3g).
+#
+# cross-spawn below 7.1.1 carries three advisories (GHSA-ghv9-86vm-4v8m,
+# critical, GHSA-m6qr-m48x-3xhh and GHSA-w3gc-668g-rf8f, high; all on
+# Windows) and semver below 7.8.6 GHSA-rfgr-cjwv-66j6 (moderate). eslint
+# asks for cross-spawn ^7.0.6 and typescript-estree for semver ^7.x: ranges
+# that admit the fixed versions without requiring them, so the overrides
+# are what keep the lockfile on them. Both are dev tooling only.
 overrides:
   ua-parser-js: 1.0.41
   fast-uri@3: 3.1.9
   fast-uri@4: 4.2.3
-  minimatch: 11.0.1
-  glob: 14.0.2
+  minimatch: 11.0.13
+  glob: 14.0.9
+  cross-spawn: 7.1.2
+  semver: 7.8.6
 
 # Refuse to resolve a version published less than a day ago.
 minimumReleaseAge: 1440
