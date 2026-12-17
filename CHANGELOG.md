@@ -940,6 +940,11 @@ version's date is the day, in UTC, its tag was made.
   fix RUSTSEC-2026-0391, -0398 and -0403, accepted since 2.0.1, and the ten
   "unsound" advisories of `zstd-safe` 7.3.0. `rustix` 1.1.6 fixes
   RUSTSEC-2026-0486 (unsound).
+- **The kage image's runtime base moves to Debian 13.8.** The distroless
+  `cc-debian13` build it was pinned to had five HIGH findings in `libc6`,
+  `libssl3t64`, `libzstd1` and `zlib1g`, and the image scan failed once the
+  accepted `zlib1g` exceptions expired on 2026-11-21. The new digest has
+  Debian's fixes, and `.trivyignore` holds no exception.
 - **The sidecar's dev tooling, past its advisories.** `vite` 8.3.8 (its
   development server was open to remote code execution below 8.3.7,
   GHSA-p4f5-76q4-ffq7; Kage runs vite only under vitest), and through
