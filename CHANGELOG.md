@@ -9,6 +9,11 @@ version's date is the day, in UTC, its tag was made.
 
 ### Fixed
 
+- **The test of the cap on a key's carried fetches waits for its cache
+  (F259).** It filled the response cache with a fetch under a 300 ms wall
+  time, and a loaded runner carried that fetch on (`202`, seen once in
+  #98's CI). A carried fill is now waited for until its job ends, and the
+  wall time is 2 s, long enough for the page the cache serves.
 - **A crawl's link answered with no content (QA round three, crawl-02).**
   At level 2 a clicked link the site answered `204` or `205` came back
   `ok`, reason `download`, with no status, in Chromium and Camoufox, or,

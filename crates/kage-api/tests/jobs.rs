@@ -2634,19 +2634,33 @@ async fn a_fetch_carried_on_as_a_job_is_no_job_of_the_keys_bound() {
 /// `jobs.max_queued_items_per_key`; once it ended, the key may fetch again.
 #[tokio::test]
 async fn a_key_may_have_so_many_fetches_carried_on_as_jobs_open() {
+    // The wall time is what a fetch waits for cooled personas before it is
+    // carried on: long enough for a page the cache serves, which reads the
+    // database alone, on a loaded runner (F259; it was 300 ms).
     let mut api = Api::start_with(2, 149, FAST, |config| {
         quick(config);
-        config.scheduler.sync_wall_time = HumanDuration::new(Duration::from_millis(300));
+        config.scheduler.sync_wall_time = HumanDuration::new(Duration::from_secs(2));
         config.jobs.max_open_per_key = 1;
         config.jobs.max_open_carried_per_key = 1;
     })
     .await;
     pages(&api, "/held", page("Held")).await;
     let token = api.key(&[Scope::Fetch, Scope::Jobs]).await;
-    // A page the response cache holds, read while the site is served.
+    // A page the response cache holds, read while the site is served. On a
+    // loaded runner the read may outlast the short wall time and be carried
+    // on (F259): then it fills the cache when its job ends, and the job is
+    // over before the cap is counted.
     let cached = json!({ "url": Api::url("/held/9"), "level": 1, "cache_ttl_s": 600 });
     let filled = api.post(&token, "/v1/fetch", &cached).await;
-    assert_eq!(filled.status, StatusCode::OK, "{:?}", filled.json());
+    match filled.status {
+        StatusCode::OK => {}
+        StatusCode::ACCEPTED => {
+            let job = filled.json()["job_id"].as_str().unwrap().to_owned();
+            let done = api.job_until(&token, &job, ended).await;
+            assert_eq!(done["state"], "succeeded", "{done}");
+        }
+        other => panic!("the cache was not filled: {other} {:?}", filled.json()),
+    }
     // Every persona cools on the site for an hour: a fetch of it is
     // carried on at the wall time, and its job waits with its item queued.
     for persona in &api.lab.personas {
