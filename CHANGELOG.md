@@ -802,6 +802,38 @@ version's date is the day, in UTC, its tag was made.
   named (and an unanswered address with no host falls through to the
   page's own address in Kage, where it made the request's first site be
   booked); nor is a redirect that led back to the page the hop left.
+- **The QA sweep leaves the stacks as it found them (QA round four,
+  F245).** A repro that left a stack of its own up kept it running until
+  it was brought down by hand (round two's pool-03; the round names round
+  three's api-08 with it), and one that took the shared stack down would
+  have left every later one without it. `tests/qa/sweep.sh` now brings
+  down whatever a repro left up and brings the shared stack up again
+  before the next repro, each time with a `note:` line in its summary. Round three's api-09 needs a stack that is up
+  though its second line says `own-stack`: `sweep4core.sh` runs it on a
+  fresh one, and `infra/api/nopool.sh` says so when no stack is up.
+  `container/pull4.sh` pulls the 2.0.2 release images before the firewall
+  (`QA_PULL_RELEASES=0` leaves them out), and the sweep does not run round
+  three's ops-02 and ops-03 without them: it says `NOT-RUN` where they
+  printed `NOT-REPRODUCED` for an old stack that never came up.
+- **What a replaced scout's address may have said (QA round four,
+  F247).** Spec §25 said that an address that sends `kage/<version>` to
+  a site never reads it as a person, with no exception. It now says so of
+  the site's plain exit and scout under the pool, and that a scout that
+  was replaced (`POST /v1/admin/sites/{site}/scout`, or its persona
+  retired) may have said `kage` at level 0 and reads the site like any
+  persona from then on, as `levels-and-egress.md` now says too.
+- **A key's carried fetches in the API document (F254).** The `429` of
+  `POST /v1/fetch` now says that carried fetches are counted when a fetch
+  is accepted, so a key may hold up to `max_open_carried_per_key +
+  max_concurrent - 1` (23 with the defaults), as the spec, the API
+  runbook and the example configuration say.
+- **What is measured of a key lent at the press (review of #105, F239).**
+  Spec §10.4 and the Chromium runbook said that Chrome names a character
+  past the twelve spare keys `"\u0000"` and holds it 1 to 51 ms. That was
+  measured before a lent key announced a new keyboard (#105), and the
+  press announces one too now: both say it was measured before and is not
+  measured since, and that giving keys back announces a new keyboard as
+  well. The Firefox runbook's 4 to 44 ms says the same.
 
 ### Changed
 
