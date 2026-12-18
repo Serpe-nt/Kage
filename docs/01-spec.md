@@ -1672,16 +1672,19 @@ persona's seed and the request's seed, which the result records.
   `Lang5`, `IntlRo`, `IntlYen` to a page), so a page sees such a character
   with its own `key` and an empty `code`: no keyboard of the persona's
   country sends that, and it is the tell left (Chrome named such a key
-  `"\u0000"` up to 2.0.4). Lending keys announces a new keyboard to the
-  display's clients (XKB's `NewKeyboardNotify`, asked for by a key code
-  range the keyboard keeps): Chrome reads the display's key map at its
-  first key and at such an announcement only, and a key lent after its
-  first key on the display (a `select`'s arrows before, any text before)
-  was named `"\u0000"` again (QA round four typing-01). A text with more such characters than spare
-  keys (twelve on the German layout) types the rest on the one key lent at
-  the press, as before, and there the tell of 2.0.4 is back: Chrome names
-  such a key `"\u0000"`, and it and its neighbours are held 1 to 51 ms (in
-  Camoufox, which names the character, 4 to 44 ms).
+  `"\u0000"` up to 2.0.4). Lending keys, and giving them back, announces
+  a new keyboard to the display's clients (XKB's `NewKeyboardNotify`,
+  asked for by a key code range the keyboard keeps): Chrome reads the
+  display's key map at its first key and at such an announcement only,
+  and before the announcement a key lent after its first key on the
+  display (a `select`'s arrows before, any text before) was named
+  `"\u0000"` again (QA round four typing-01). A text with more such
+  characters than spare keys (twelve on the German layout) types the rest
+  on the one key lent at the press, as before, which announces a new
+  keyboard too. Measured before the announcement, Chrome named such a key
+  `"\u0000"`, and it and its neighbours were held 1 to 51 ms (in Camoufox,
+  which names the character, 4 to 44 ms); what Chrome names it, and how
+  long they are held, since the announcement is not measured.
 - Entry: the first navigation in a context for a new origin SHOULD arrive
   with a plausible `Referer` strategy from policy: `direct`, `search_engine`
   (visit the engine results page first, then click), or `none`. `none`
@@ -4149,8 +4152,17 @@ a level 0 fetch or of its `robots.txt` that leads to another site: it is
 asked for from that site's own plain exit (the site's own, else its
 scout's), and when that exit cannot carry traffic the hop is not asked
 for at all and the attempt ends `provider_error` with the reason
-`hop_exit_unavailable` (F166). An address that sends
-`kage/<version>` to a site is never one that reads it as a person. There
+`hop_exit_unavailable` (F166). Under the pool, an address that sends
+`kage/<version>` to a site is never one that reads it as a person while
+it is the site's plain exit or its scout's (under `direct` the host's one
+address does both; the site's floor is the guard there,
+`levels-and-egress.md`). A scout that was replaced (`POST
+/v1/admin/sites/{site}/scout`, or its persona retired, as by
+`exit_shared`) is an exception: its address may have said `kage`
+to the site at level 0, and its persona, or one its proxy carries later,
+reads the site like any persona from then on. That is the replacement's
+price, one address more that has said `kage` to the site, as §14's
+quarantine is the price of a scout that once read the site. There
 is no mixed mode and `kage config check` refuses one: a site that sees a
 visitor move from a residential address to the host's has seen a bot.
 
