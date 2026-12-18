@@ -153,6 +153,23 @@ version's date is the day, in UTC, its tag was made.
   ("the page before did not finish loading") because the steps before it
   had taken the page for a stuck one (flow-01). It now goes back as on
   Firefox; #101's parity case asserts it.
+- **A driver step that runs out of its time names its own budget (F255).**
+  A step with `human: false` is given what is left of its time after the
+  wait for its element; when the driver ran out of it the step failed in
+  the driver's words, which named that left-over time (`Timeout 37ms
+  exceeded`). It now fails as its budget does: `click did not finish
+  within 1000 ms`.
+- **Work of a request that is over keeps to its own tab (F252).** A step a
+  flow gave up on, still running after the flow returned, read the next
+  request's tab and noted what it saw in that request's state (F96's
+  class). Such work now keeps the tab and the document of its own request:
+  its reads of the page fail at once, and it asks the driver for no
+  picture, print or kept body of the next request's tab. On Firefox, which
+  prints every PDF of a context into one file, a given-up print's polling
+  went on beside the next print and could hand it the earlier page or
+  remove its file; one page is printed at a time now, and a print whose
+  step ended hands nothing over, waits at most 4 s more for its own file
+  and clears it before the next print begins.
 - **A crawl's link answered with no content (QA round three, crawl-02).**
   At level 2 a clicked link the site answered `204` or `205` came back
   `ok`, reason `download`, with no status, in Chromium and Camoufox, or,

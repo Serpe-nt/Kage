@@ -230,6 +230,27 @@ async function waitUntilExists(host: FlowHost, selector: string, timeoutMs: numb
 }
 
 /**
+ * Runs a driver action that was given what is left of its step's time
+ * (review of #96). When the driver runs out of it, its own words name that
+ * left-over time (`Timeout 37ms exceeded`), which is no budget anybody
+ * asked for: the step reports its own budget, as a step that outlives it
+ * does (F255).
+ */
+async function inStepTime(what: string, timeout: number, act: () => Promise<void>): Promise<void> {
+  try {
+    await act();
+  } catch (thrown) {
+    if (
+      thrown instanceof Error &&
+      (thrown.name === 'TimeoutError' || /\bTimeout \d+ms exceeded\b/.test(thrown.message))
+    ) {
+      throw new FlowStepError(`${what} did not finish within ${timeout} ms`);
+    }
+    throw thrown;
+  }
+}
+
+/**
  * Chooses an option of a select element the way a person without a mouse
  * on the list does: a click to open it, the arrow keys to the option,
  * `Enter`. The browser fires its own `input` and `change` events. It stops
@@ -323,10 +344,12 @@ async function perform(
         // A click may leave the page; the next step must not run into the old one.
         return leaving(host, NAVIGATION_WATCH_MS, () => human.click(action.selector));
       }
+      const click = () =>
+        inStepTime(action.action, timeout, () => host.driver.click(action.selector, left()));
       if (paced) {
-        return leaving(host, NAVIGATION_WATCH_MS, () => host.driver.click(action.selector, left()));
+        return leaving(host, NAVIGATION_WATCH_MS, click);
       }
-      await host.driver.click(action.selector, left());
+      await click();
       return stayed;
     }
     case 'hover':
@@ -334,7 +357,7 @@ async function perform(
       if (humanly) {
         await (await host.human()).hover(action.selector);
       } else {
-        await host.driver.hover(action.selector, left());
+        await inStepTime(action.action, timeout, () => host.driver.hover(action.selector, left()));
       }
       return stayed;
     case 'type':
@@ -352,7 +375,9 @@ async function perform(
         }
         await human.type(action.text, { typos: host.typos, signal });
       } else {
-        await host.driver.fill(action.selector, action.text, left());
+        await inStepTime(action.action, timeout, () =>
+          host.driver.fill(action.selector, action.text, left()),
+        );
       }
       return stayed;
     case 'press': {
@@ -380,7 +405,9 @@ async function perform(
       if (humanly) {
         await selectByKeyboard(host, await host.human(), action.selector, action.value, signal);
       } else {
-        await host.driver.select(action.selector, action.value, left());
+        await inStepTime(action.action, timeout, () =>
+          host.driver.select(action.selector, action.value, left()),
+        );
       }
       return stayed;
     case 'back': {

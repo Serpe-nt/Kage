@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
 
 import {
@@ -388,6 +389,34 @@ interface Sending {
 export class PageUnanswering extends Error {
   override readonly name = 'PageUnanswering';
 }
+
+/**
+ * Work of a request that is over asked for its tab, which a request after
+ * it has now (F252): step work a flow gave up on, still running after the
+ * flow returned. It reads nothing of the tab and acts on nothing there.
+ */
+export class TabGivenUp extends Error {
+  override readonly name = 'TabGivenUp';
+}
+
+/**
+ * A request's use of the open tab (F252): the tab it was given, and the
+ * document it is on there. Every request has its own, even one that goes
+ * on in the tab the request before it left (a crawl's next page).
+ */
+interface TabUse {
+  /** The tab the driver had open when the request was given it. */
+  readonly page: DriverPage;
+  /** The document the request's work is on. */
+  document: DocumentState;
+}
+
+/**
+ * The use of the tab the work running now belongs to: set for a request
+ * when it is given its tab, and carried by everything its work starts,
+ * however late that runs (the async context).
+ */
+const working = new AsyncLocalStorage<{ use: TabUse | null }>();
 
 /**
  * A read the persona's hand made failed because the page moved itself
@@ -1194,7 +1223,8 @@ const noInput = (): BehaviorCounts => ({
  * is what keeps the engines' results comparable.
  */
 export class PageSession {
-  private document: DocumentState = newDocument();
+  /** The open tab's use by the request it was given to last (F252). */
+  private use: TabUse;
   /** Filters whose XHR bodies are read while a page loads. */
   private filters: readonly XhrCapture[] = [];
   /** The persona's mouse and keyboard, behind the gate of the requests' and steps' grants (input-01). */
@@ -1310,6 +1340,7 @@ export class PageSession {
   private replacing = false;
 
   constructor(private readonly parts: SessionParts) {
+    this.use = { page: parts.driver.page, document: newDocument() };
     this.listen(parts.driver.page);
     parts.driver.onOpenedTab(() => {
       this.tabOpened();
@@ -1366,6 +1397,7 @@ export class PageSession {
    * @throws FlowStepError when a tab the page opened stays in front of it.
    */
   private async keepFront(): Promise<void> {
+    this.mine();
     const tabs = this.flowTabs;
     if (tabs === null) {
       return;
@@ -1418,8 +1450,52 @@ export class PageSession {
     return fresh.map((tab) => tab.url());
   }
 
+  /**
+   * The use of the tab by a request that is over, when the work running
+   * now is of one (F252): step work a flow gave up on, which went on after
+   * the flow returned and another request was given the tab. `null` for
+   * the work of the request the tab is given to, and for what the browser
+   * reports.
+   */
+  private stale(): TabUse | null {
+    const use = working.getStore()?.use ?? null;
+    return use !== null && use !== this.use ? use : null;
+  }
+
+  /**
+   * The open tab; for work of a request that is over, the tab that request
+   * was given, which is closed once it was replaced (F252): such work never
+   * reaches the tab of the request after it.
+   */
   private get page(): DriverPage {
-    return this.parts.driver.page;
+    return this.stale()?.page ?? this.parts.driver.page;
+  }
+
+  /**
+   * The state of the document the request is on; for work of a request
+   * that is over, the one that request left (F252): what such work still
+   * notes changes nothing of the request after it.
+   */
+  private get document(): DocumentState {
+    return (this.stale() ?? this.use).document;
+  }
+
+  private set document(state: DocumentState) {
+    (this.stale() ?? this.use).document = state;
+  }
+
+  /**
+   * Refuses work of a request that is over before it asks the driver for
+   * anything of the open tab, which is another request's (F252).
+   *
+   * @throws TabGivenUp for such work.
+   */
+  private mine(): void {
+    if (this.stale() !== null) {
+      throw new TabGivenUp(
+        'the request this work belonged to is over, and the tab is another request’s now',
+      );
+    }
   }
 
   /**
@@ -1534,7 +1610,8 @@ export class PageSession {
    */
   private loadEnded(error: NavigationError, state: DocumentState): void {
     const own = state.loadAsked === undefined || this.sending?.chain === state.loadAsked;
-    if (error.code !== 'timeout' && own) {
+    // A load of a request that is over says nothing of the open tab (F252).
+    if (error.code !== 'timeout' && own && this.stale() === null) {
       this.sending = null;
     }
   }
@@ -1624,7 +1701,12 @@ export class PageSession {
    * read (F103), or the tab waits for a document whose time is over, which
    * the read would only wait for (flow-01). `null` when it may be asked.
    */
-  private refusal(): PageUnanswering | null {
+  private refusal(): PageUnanswering | TabGivenUp | null {
+    // Work of a request that is over asks nothing of the tab, waits for no
+    // answer, and marks nothing of the request after it (F252).
+    if (this.stale() !== null) {
+      return new TabGivenUp('the request this read belonged to is over: the read is not asked');
+    }
     if (this.unanswering !== null) {
       return new PageUnanswering(this.unanswering.message);
     }
@@ -1729,10 +1811,10 @@ export class PageSession {
     // A page that answers no read is given up, whoever named its tab (F103).
     // So is one whose tab waits for a document, in time or not: the next
     // request must not meet that navigation (review of #112).
-    if (
+    const replace =
       this.tabUsed &&
-      (name === null || name !== this.tab || this.unreadable() !== null || this.pending() !== null)
-    ) {
+      (name === null || name !== this.tab || this.unreadable() !== null || this.pending() !== null);
+    if (replace) {
       this.replacing = true;
       try {
         await this.parts.driver.freshPage();
@@ -1750,7 +1832,17 @@ export class PageSession {
       this.listen(this.page);
       this.shown.clear();
       this.documentsAsked = 0;
-      this.document = newDocument();
+    }
+    // The request's own use of the tab: work of a request before it that
+    // still runs (a step its flow gave up on) keeps its own, and reads and
+    // acts on nothing of this one's (F252).
+    this.use = {
+      page: this.parts.driver.page,
+      document: replace ? newDocument() : this.use.document,
+    };
+    const request = working.getStore();
+    if (request !== undefined) {
+      request.use = this.use;
     }
     // A tab a page opened is closed by the request it opened in; one the
     // browser reported only after that is closed here, before anything of
@@ -2891,6 +2983,8 @@ export class PageSession {
       readonly started: number;
     },
   ): Promise<PageResult> {
+    // A capture of a request that is over reads nothing of the open tab (F252).
+    this.mine();
     const { driver } = this.parts;
     const page = this.page;
     const state = this.document;
@@ -3031,6 +3125,7 @@ export class PageSession {
     // Where the driver has no body of the page the tab shows (Firefox's
     // `304` of a page it kept), the engine may read the kept one (browser-05).
     const keptBody = async (shown: DriverResponse): Promise<CapturedBody | null> => {
+      this.mine();
       const kept = await driver.keptBody?.(shown, maxBody + 1).catch(() => null);
       return kept == null ? null : captureBody(kept, maxBody);
     };
@@ -3080,6 +3175,8 @@ export class PageSession {
     };
     const shooting = options.screenshot;
     if (loaded && this.unreadable() === null && shooting !== null) {
+      // The driver's picture is of the open tab, whoever asks (F252).
+      this.mine();
       const shot = await this.answer(() => driver.screenshot(shooting), ARTIFACT_READS).catch(
         unlessUnanswering,
       );
@@ -3095,6 +3192,7 @@ export class PageSession {
     }
     const printing = options.pdf;
     if (loaded && this.unreadable() === null && printing !== null) {
+      this.mine();
       const printed = await this.answer(() => driver.pdf(printing), ARTIFACT_READS).catch(
         unlessUnanswering,
       );
@@ -3191,7 +3289,8 @@ export class PageSession {
   private async granted<T>(work: () => Promise<T>): Promise<T> {
     const grant = childGrant();
     try {
-      return await withInputGrant(grant, work);
+      // The request's work carries the use of the tab it is given (F252).
+      return await working.run({ use: null }, () => withInputGrant(grant, work));
     } finally {
       await grant.revoke();
     }
@@ -3546,6 +3645,8 @@ export class PageSession {
         } catch (thrown) {
           const error = driver.classifyError(thrown);
           this.loadEnded(error, state);
+          // A goto its flow gave up on waits for nothing of the open tab (F252).
+          this.mine();
           await driver.settleAfterFailure(error);
           // Sampled before the wait for the answer: a navigation of the page
           // before may be under way by its end (review of #106).
