@@ -181,6 +181,14 @@ pub trait Backend: Send + Sync + fmt::Debug {
         since: DateTime<Utc>,
     ) -> Result<Vec<PersonaId>, SchedulerError>;
 
+    /// The personas of the sessions opened for a host of a site that are
+    /// open at `now`: none of them may become its scout (spec §14).
+    async fn session_personas(
+        &self,
+        site: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<PersonaId>, SchedulerError>;
+
     /// The entry of the response cache under a key that has not expired
     /// by `now`, with its result.
     async fn cached(
@@ -548,6 +556,14 @@ impl Backend for StoreBackend {
         since: DateTime<Utc>,
     ) -> Result<Vec<PersonaId>, SchedulerError> {
         Ok(self.store.site_scouts().readers(site, since).await?)
+    }
+
+    async fn session_personas(
+        &self,
+        site: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<PersonaId>, SchedulerError> {
+        Ok(self.store.sessions().personas_for_site(site, now).await?)
     }
 
     async fn cached(

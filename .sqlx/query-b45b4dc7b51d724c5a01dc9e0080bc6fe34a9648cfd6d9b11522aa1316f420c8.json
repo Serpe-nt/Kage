@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT api_key_id, id, persona_id, created_at, last_used_at, expires_at\n             FROM sessions WHERE api_key_id = $1 AND id = $2",
+  "query": "SELECT api_key_id, id, persona_id, created_at, last_used_at, expires_at, domain\n             FROM sessions WHERE api_key_id = $1 AND id = $2",
   "describe": {
     "columns": [
       {
@@ -68,6 +68,17 @@
             "name": "expires_at"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "domain",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "domain"
+          }
+        }
       }
     ],
     "parameters": {
@@ -82,8 +93,9 @@
       false,
       false,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "099b633095a373866ccc7b8997e5e86e8b6df03bafad967f9a3cdcdf6ce106b0"
+  "hash": "b45b4dc7b51d724c5a01dc9e0080bc6fe34a9648cfd6d9b11522aa1316f420c8"
 }

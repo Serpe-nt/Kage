@@ -27,6 +27,16 @@ version's date is the day, in UTC, its tag was made.
 - **The tests of a key's daily page budget hold over midnight UTC.**
   They wait out the last two minutes of a UTC day before their job
   starts: one failed on a gate run at 23:59:57 UTC.
+- **A session's persona never becomes the scout of the site it was opened
+  for (QA round four, F248).** A session opened with a `domain` before
+  the site had a `robots.txt` scout could have its persona chosen as the
+  scout later, by a fetch or by `POST /v1/admin/sites/{site}/scout`, and
+  then read nothing more of the site (`409 session_persona_conflict`,
+  `robots.scout`). A new session now records its host (migration
+  `0022_sessions_domain`, `sessions.domain`), and the scout of a site is
+  chosen among the personas that hold no open session for it; a session
+  is opened for a host with no scout chosen meanwhile. The `409` stays for
+  sessions opened for no host.
 - **The stop for the lock keeps its bound, and the API says `503` for
   every lookup before a site is asked (QA round four, F258).** The 20 s
   within which a server that stopped for its database's lock exits had no

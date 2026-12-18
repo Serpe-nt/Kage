@@ -118,6 +118,24 @@ impl Sessions {
         id: Option<SessionId>,
         allowed: impl Fn(&Persona) -> bool,
     ) -> Result<Pinned, SessionError> {
+        self.open_for(key, id, None, allowed).await
+    }
+
+    /// As [`Sessions::open`], for a host: a session that is new records
+    /// `domain` (normalized by the caller; [`Session::domain`]), and its
+    /// persona is never the `robots.txt` scout chosen for the host's site
+    /// while it is open. A session that was open keeps the host it had.
+    ///
+    /// # Errors
+    ///
+    /// As [`Sessions::open`].
+    pub async fn open_for(
+        &self,
+        key: ApiKeyId,
+        id: Option<SessionId>,
+        domain: Option<String>,
+        allowed: impl Fn(&Persona) -> bool,
+    ) -> Result<Pinned, SessionError> {
         if let Some(id) = &id
             && let Some(pinned) = self.resolve(key, id).await?
         {
@@ -146,7 +164,8 @@ impl Sessions {
         let Some((_, _, persona)) = chosen else {
             return Err(SessionError::NoPersona);
         };
-        let session = Session::open(id.clone(), key, persona.id, now, self.limits);
+        let session =
+            Session::open(id.clone(), key, persona.id, now, self.limits).for_domain(domain);
         match self.store.sessions().insert(&session).await {
             Ok(()) => Ok(Pinned {
                 session,
