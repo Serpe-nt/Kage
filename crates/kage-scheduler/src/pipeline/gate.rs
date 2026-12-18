@@ -946,12 +946,14 @@ impl Pipeline {
                     return Ok(RobotsRead::Later(Deferred {
                         reason: refused.reason,
                         retry_at: refused.retry_at,
+                        alone: false,
                     }));
                 }
                 Asked::NoAnswer => {
                     return Ok(RobotsRead::Later(Deferred {
                         reason: Refusal::RobotsUnavailable,
                         retry_at: self.unanswered_until(&call),
+                        alone: false,
                     }));
                 }
                 Asked::Stopped => return Ok(RobotsRead::Stopped),

@@ -3197,7 +3197,16 @@ item goes back into
 the queue with the time to come back,
 its site is left alone until then, and a job whose every remaining item
 waits is `paused` in the store (`paused.reason`, `paused.until`) and in
-nobody's hands until that time. An item waits in the scheduler for its
+nobody's hands until that time. A retry that finds no persona waits by
+itself: it may not have the personas that tried its page (§8.3), and
+under `domain_concurrency: 1` one of them is the site's one visitor,
+whose visit it waits to end; the site's other items go on to that
+visitor meanwhile, and the retry keeps its place and goes first once its
+time comes (QA round four, sched-03, F240: one page's retry held the
+whole batch, and a crawl, `paused` `no_persona` for `scheduler.visit_idle`
+while the site's visitor was free). What an item waited for is not
+stored: a worker that takes the job up again lets an item whose request
+a persona tried wait by itself, and holds the site for any other. An item waits in the scheduler for its
 visitor for up to five minutes and is told to come back only when nobody
 it may have could start in that time (a cooling, the daily cap, the
 night, whatever room the site has for a visit; F130): a visitor in the middle of a page

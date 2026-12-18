@@ -16,10 +16,12 @@ mod common;
 use std::time::Duration;
 
 use chrono::Duration as Span;
-use common::{DEFAULT_DOMAINS, World, blocked, timed_out};
+use common::{DEFAULT_DOMAINS, World, blocked, ok, server_error, timed_out};
 use kage_core::domain::{BreakerState, Level};
 use kage_core::ids::RequestId;
 use kage_core::outcome::Outcome;
+use kage_core::pacing::{Distribution, PacingProfile, Uniform};
+use kage_core::policy::PacingRequest;
 use kage_core::schedule::planner::{Refusal, Visitors};
 use kage_core::schedule::queue::Priority;
 use kage_scheduler::{Deferred, FetchOrder, FetchReport, JobFetch, Stop, Synchronous};
@@ -573,6 +575,8 @@ async fn a_job_waits_out_an_outage_of_the_pool_instead_of_failing_its_page() {
             .unwrap(),
     );
     assert_eq!(waiting.reason, Refusal::NoPersona);
+    // Nobody may read any page of the site: it waits with them (F240).
+    assert!(!waiting.alone);
     let again = waiting.retry_at.unwrap();
     assert!(
         again - asked <= Span::minutes(1) && again > asked,
@@ -793,9 +797,77 @@ async fn a_carried_fetch_nobody_can_serve_within_a_jobs_patience_is_told_when() 
         .unwrap();
     let waiting = deferred(waiting);
     assert_eq!(waiting.reason, Refusal::NoPersona);
+    assert!(!waiting.alone);
     assert_eq!(waiting.retry_at, Some(back));
     assert_eq!(world.scheduler.depth(Priority::Sync), 0);
     assert_eq!(world.scheduler.depth(Priority::Job), 0);
     assert_eq!(world.script.urls(), Vec::<String>::new());
+    world.shut_down().await;
+}
+
+/// The shipped `fast` profile with one seat on the domain and a gap of
+/// `gap_ms`, as a request asks for it.
+fn one_seat(world: &World, gap_ms: f64) -> PacingRequest {
+    let fast = *world.policies.current().pacing.require("fast").unwrap();
+    PacingRequest::Custom(PacingProfile {
+        gap_ms: Distribution::Uniform(Uniform {
+            min: gap_ms,
+            max: gap_ms,
+        }),
+        domain_concurrency: 1,
+        ..fast
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_retry_that_may_not_have_the_sites_visitor_waits_by_itself() {
+    // F240 (sched-03): one seat on the site. Its first page fails on its
+    // visitor with a server error; the retry may not have that persona,
+    // and there is no room for another while the visit lasts (ten minutes
+    // after its page, past a job's five minutes of patience). It is told
+    // when the visit ends, as one that waits by itself: the site's next
+    // page is the visitor's at once.
+    let mut world = World::with(2, false, DEFAULT_DOMAINS, &[]);
+    world.script.then(server_error(503)).then(ok());
+    let (_keep, stop) = never();
+    let pacing = one_seat(&world, 1000.0);
+    let order = |url: &str| FetchOrder {
+        pacing: Some(pacing.clone()),
+        max_retries: Some(1),
+        patience: Some(Duration::from_mins(5)),
+        ..page(url)
+    };
+    let asked = world.now();
+    let first = RequestId::new();
+    let waiting = deferred(
+        world
+            .pipeline
+            .fetch_for_job(first, order("https://one.example/1"), None, stop.clone())
+            .await
+            .unwrap(),
+    );
+    assert_eq!(waiting.reason, Refusal::NoPersona);
+    assert!(waiting.alone);
+    let until = waiting.retry_at.unwrap();
+    assert!(until - asked >= Span::minutes(10), "{until}");
+    let tried = world.script.personas();
+    assert_eq!(tried.len(), 1);
+
+    let next = finished(
+        world
+            .pipeline
+            .fetch_for_job(
+                RequestId::new(),
+                order("https://one.example/2"),
+                None,
+                stop.clone(),
+            )
+            .await
+            .unwrap(),
+    );
+    assert_eq!(next.outcome, Outcome::Ok, "{:?}", next.reason);
+    assert_eq!(next.attempts.len(), 1);
+    assert_eq!(next.attempts[0].persona_id, Some(tried[0]));
+    assert!(world.now() - asked < Span::minutes(1));
     world.shut_down().await;
 }

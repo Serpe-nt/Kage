@@ -9,6 +9,18 @@ version's date is the day, in UTC, its tag was made.
 
 ### Fixed
 
+- **A retry that waits for a visit to end holds no other page (QA round
+  four, sched-03, F240).** Under `domain_concurrency: 1` a job's page
+  whose first attempt failed may not have the persona that tried it, which
+  is the site's one visitor, and waits for that visit to end
+  (`scheduler.visit_idle` after its last page). The job worker held the
+  whole site for it: the batch, or the crawl, was `paused` `no_persona` for
+  ten minutes and more while the visitor was free. The retry now waits by
+  itself; the site's other pages go on to the visitor, the retry goes
+  first once its time comes, and the job is `paused` only when nothing
+  else is left. A worker that takes the job up again (a restart, a
+  visitor's break) lets a retry a persona tried before wait by itself
+  too.
 - **The test of the cap on a key's carried fetches waits for its cache
   (F259).** It filled the response cache with a fetch under a 300 ms wall
   time, and a loaded runner carried that fetch on (`202`, seen once in

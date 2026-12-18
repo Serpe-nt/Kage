@@ -571,7 +571,11 @@ the key's daily page budget is spent, no persona is ready because every
 proxy is in backoff (`no_persona`, asked again every minute until the
 proxies return, F107), or at level 0 the site's plain exit
 cannot carry traffic (`plain_exit_unavailable`), the item goes back into
-the queue, and a job whose every remaining item waits is `paused`:
+the queue, and a job whose every remaining item waits is `paused`. A
+page whose retry may not have the site's visitor (it failed on that
+persona, and the site allows one visitor at a time) waits for that visit
+to end by itself: the site's other pages go on to the visitor meanwhile
+(F240):
 
 ```json
 { "state": "paused", "paused": { "reason": "domain_paused", "until": "2026-10-12T06:40:00Z" },
