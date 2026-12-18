@@ -4371,7 +4371,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A limit of the key or of the API; `Retry-After` says when. `jobs_limited`: the key has as many fetches carried on as jobs open as it may have (`jobs.max_open_carried_per_key`), with `open_carried` and `max_open_carried`. */
+            /** @description A limit of the key or of the API; `Retry-After` says when. `jobs_limited`: the key has as many fetches carried on as jobs open as it may have (`jobs.max_open_carried_per_key`), with `open_carried` and `max_open_carried`; counted when a fetch is accepted, so with fetches still within `scheduler.sync_wall_time` the key may hold up to `max_open_carried_per_key + max_concurrent - 1` (23 with the defaults). */
             429: {
                 headers: {
                     /** @description Seconds to wait before asking again. */

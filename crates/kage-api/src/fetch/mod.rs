@@ -231,7 +231,7 @@ pub(crate) fn failed_before_asking(error: &SchedulerError) -> ApiError {
         (status = 404, description = "`session_not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`session_persona_conflict`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "The request cannot be made as asked; `code` says why.", body = Problem, content_type = "application/problem+json"),
-        (status = 429, description = "A limit of the key or of the API; `Retry-After` says when. `jobs_limited`: the key has as many fetches carried on as jobs open as it may have (`jobs.max_open_carried_per_key`), with `open_carried` and `max_open_carried`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "A limit of the key or of the API; `Retry-After` says when. `jobs_limited`: the key has as many fetches carried on as jobs open as it may have (`jobs.max_open_carried_per_key`), with `open_carried` and `max_open_carried`; counted when a fetch is accepted, so with fetches still within `scheduler.sync_wall_time` the key may hold up to `max_open_carried_per_key + max_concurrent - 1` (23 with the defaults).", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "Nothing was fetched, and the same request may be sent again later: no proxy pool, the server stops, or the database could not be reached before the site was asked (`unavailable`).", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = ["fetch"]))
