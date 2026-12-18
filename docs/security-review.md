@@ -296,18 +296,15 @@ it.
   three `zstd` 0.13 advisories accepted from 2.0.1 (RUSTSEC-2026-0391,
   -0398, -0403) are fixed by `zstd` 0.13.4 and `zstd-safe` 7.4.0 since
   2026-12-17 and no longer ignored (F91).
-- **RUSTSEC-2026-0440 (`astral-tokio-tar` 0.6.4, unmaintained)** is
-  ignored in `deny.toml` and `.cargo/audit.toml` until 2026-12-31 or the
-  first `testcontainers` without it, whichever comes first. Astral ended
-  the crate's maintenance on 2026-11-03; the advisory names no flaw. It
-  comes only with `testcontainers` 0.27.3, a dev-dependency of the test
-  suites, and no shipped binary links it; `testcontainers` 0.28.0, the
-  newest, still requires it.
 - **RUSTSEC-2026-0459 (`libsqlite3-sys`, C SQLite CVE-2026-119375)**: no
   longer an exception since 2026-12-18. sqlx 0.9.1 allows `libsqlite3-sys`
   0.40.0, which bundles SQLite 3.54.1 (the advisory is patched from
   0.39.0). It is still only an entry of `Cargo.lock`, the dependency of
   sqlx's SQLite driver, which no crate of Kage enables.
+- **RUSTSEC-2026-0440 (`astral-tokio-tar`, unmaintained)**: no longer an
+  exception since 2026-12-18. `testcontainers` 0.29.2, with
+  `testcontainers-modules` 0.16.0, packs the archives it exchanges with
+  Docker with `tar`, and `astral-tokio-tar` left `Cargo.lock`.
 - **The stand-in self-tests of a proxy**: no longer an exception since
   2.0.2. `kage selftest browser --proxy` hands its browser a forwarder of
   the command's own under the stand-in's credential, and `kage selftest
