@@ -125,17 +125,21 @@ version's date is the day, in UTC, its tag was made.
   answers no read of a tab between two documents): the look at the focus
   after the click took 12 s, every later read failed, and a step after the
   click that read the page failed `flow_step_failed`, so the dead site was
-  booked nothing. A read that waits out the limit while a navigation
-  of the tab is under way now ends every read of the page at once as a
+  booked nothing. On Chrome a read while a navigation of the tab is under
+  way now waits until the read limit counted from when the navigation was
+  asked (its redirect hops are one wait) and never past the flow's end;
+  then every read fails at once, without asking the browser, as a
   `timeout` of the address the tab was sent to, until that navigation
-  ends. A step that fails while the tab waits for such a document (one
-  that reads the page, or waits for an address or an element that never
-  came) fails `timeout` with its own words after it, the result names the
-  address (`unanswered_url`) and Kage books the timeout there, whatever
-  step comes after the click; Firefox, which reads the page before at
-  once, is as it was (F235). The look at the focus and the way back no longer ask
-  such a tab anything; a page whose reads go unanswered while no
-  navigation is under way is still a stuck renderer (F103).
+  ends, and the next request takes a fresh tab. A step that read then
+  fails `timeout`; a step that failed otherwise while that navigation,
+  under way when it began, was out of time (a wait for an address or an
+  element that never came) fails `timeout` with its own words after it,
+  decided without asking the page; the result names the address
+  (`unanswered_url`) and Kage books the timeout there. A step that failed
+  sooner keeps its own words. The look at the focus does not ask such a
+  tab, nor does the way back's first look; Firefox, whose reads the page
+  before answers, is as it was (F235); a page whose reads go unanswered
+  while no navigation is under way is still a stuck renderer (F103).
 - **Chrome's way back from a redirect still under way (F253).** A `back`
   right after a click whose redirect had not arrived failed on Chromium
   ("the page before did not finish loading") because the steps before it

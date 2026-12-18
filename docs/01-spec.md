@@ -2108,14 +2108,24 @@ answered while the tab still showed the page before it: the sidecar
 names that address (`unanswered_url` of the page result, contract
 1.9.0), and the timeout is booked to its site, not to the shown page's
 (QA round three, flows-04). Whatever steps come after it: in Chrome,
-which reads nothing of a tab that waits for its next document, a step
-that fails while the tab waits for a document that did not come within
-the read limit (one that reads the page, or waits for an address or an
-element of the page that never came) fails as a timeout of that address
-(`timeout: …`, the step's own words after it), and a flow whose
-remaining steps succeed ends with that timeout as the final page's
-error; Firefox reads the page before it at once, and its steps fail or
-succeed on that page (F235) (QA round four, flow-01, §10.6). Behind a
+which reads nothing of a tab that waits for its next document, a read
+fails as a timeout of that address once the document has not come
+within the read limit of being asked (§10.6), and a step fails so when it
+read the page then. A step that failed otherwise (a wait for an address
+or an element of the page that never came, a step out of its budget)
+fails so too, `timeout: …` with its own words after it, when the
+navigation was under way as the step began and its document's time was
+over when the step failed; a step that failed sooner, or while a
+navigation begun during it was under way, keeps its own words. The
+consequence for Kage: the first is booked as the address's timeout,
+which Kage retries as it retries a timeout, the second as the flow's
+own failure (`flow_step_failed`), not retried, and no site is booked a
+timeout for it, though its final page names the address once that
+page's time is over. A flow whose
+remaining steps succeed ends with that timeout as the final page's error.
+Firefox reads the page before it at once, and its steps fail or succeed
+on that page as they did (F235) (QA round four, flow-01; the review of
+#112). Behind a
 redirect, after a `goto` or a
 click, that address is the redirect's last hop, the one that never
 answered: neither the shown page's site nor a site that only redirected
@@ -2181,19 +2191,27 @@ a screenshot or a PDF, which paint the whole page) marks the
 page as one that does not answer. Every later read of it fails at once, the
 request ends with a typed error (`navigation_failed` for a crash,
 `timeout` otherwise), nothing of the page is kept, and the next request
-takes a fresh tab whatever it names. A read that outlasts the limit while
-the tab waits for a new document of its main frame (asked for, neither
-answered nor failed, and the tab still on the page it was sent on from; a
-redirect's hop is no answer) is no stuck renderer: Chrome answers no read
-of a tab between two documents until the next one comes, so that document
-did not come within the limit. Every read then fails at once, as a
-`timeout` of the address the tab was sent to, until that navigation ends
-(an answer, a failure, another address shown); the page is not given up
-for it, and a read after that navigation is bounded anew. A step of a flow
-that met it fails `timeout: …`, and a capture reports it as its error
-with the address as `unanswered_url` (§10.5). Neither the look at the
-focus around a flow's steps nor the way back asks such a page anything
-(QA round four, flow-01). Kage judges no soft block on a page of
+takes a fresh tab whatever it names. In Chrome, which answers no read of
+a tab between two documents until the next one comes, a read while the
+tab waits for a new document of its main frame (asked for, and neither
+it nor a redirect's next hop of it answered, failed, finished or turned
+into a download; the hops of one redirect chain are one wait, and a
+change of address by the page's own script ends nothing) is no stuck
+renderer's either: it waits until the read limit counted from when that
+navigation was asked, and no longer than the flow that runs has time.
+That document did not come in time: every read then fails at once, as a
+`timeout` of the address the tab was sent to, without asking the
+browser, until that navigation ends; the page is not given up for it
+within the request, a read after that navigation is bounded anew, and
+the next request takes a fresh tab. A step of a flow that met it fails
+`timeout: …` (§10.5), and a capture reports it as its error with the
+address as `unanswered_url`; a capture that began so reports it so even
+when the document comes while it runs. The look at the focus around a
+flow's steps does not ask such a tab, and the way back skips its first
+look at the page before (it looks again once it went back). Firefox's
+reads are answered by the page before meanwhile, and a read of it that
+outlasts the limit is a stuck renderer's as ever (QA round four,
+flow-01; the review of #112). Kage judges no soft block on a page of
 which nothing was read, though its response said 200: the failure is what
 the attempt came to, and another persona is not kept from the site for it. The server bounds a navigation by its
 own times (reaching the page, its patience, its dwell, as Kage's bound
