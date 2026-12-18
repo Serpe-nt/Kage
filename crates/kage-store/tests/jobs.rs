@@ -1197,12 +1197,21 @@ async fn counting_a_keys_carried_fetches_reads_their_partial_index() {
         .unwrap();
     assert_eq!(jobs.open_carried_of_key(key.id).await.unwrap(), 1);
 
+    // A sequential scan is ruled out, so that the plan does not turn on
+    // the estimates of a table this small: what is shown is that the
+    // query's predicate implies the index's (review of #109).
     let query = committed_query(r#"AS "carried!""#);
-    let plan: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("EXPLAIN {query}")))
-        .bind(key.id.as_uuid())
-        .fetch_all(db.store.pool())
+    let mut tx = db.store.pool().begin().await.unwrap();
+    sqlx::query("SET LOCAL enable_seqscan = off")
+        .execute(&mut *tx)
         .await
         .unwrap();
+    let plan: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("EXPLAIN {query}")))
+        .bind(key.id.as_uuid())
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
+    tx.rollback().await.unwrap();
     let plan = plan.join("\n");
     assert!(plan.contains("jobs_key_open_carried_idx"), "{plan}");
 }
