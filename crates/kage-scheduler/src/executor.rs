@@ -2591,12 +2591,19 @@ mod tests {
             (socket.local_addr().unwrap(), socket)
         }
 
-        /// Sends `head` through the forwarder as `persona` and reads
-        /// whatever comes back until the forwarder closes.
+        /// Sends `head` through the forwarder as `persona`, under the
+        /// credential it hands out (F241), and reads whatever comes back
+        /// until the forwarder closes.
         async fn ask(forwarder: &Forwarder, persona: PersonaId, head: &str) -> String {
-            let tokens = Tokens::new(&KEY);
-            let credential = base64::engine::general_purpose::STANDARD
-                .encode(format!("{persona}:{}", tokens.token(persona)));
+            let handed =
+                forwarder
+                    .egress()
+                    .endpoint_for(persona, ProxyId::new(), kage_persona::Via::Http);
+            let credential = base64::engine::general_purpose::STANDARD.encode(format!(
+                "{}:{}",
+                handed.username.expose(),
+                handed.password.expose()
+            ));
             let mut client = TcpStream::connect(forwarder.local_addr()).await.unwrap();
             let request = head.replace(
                 "\r\n\r\n",
