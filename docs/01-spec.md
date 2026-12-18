@@ -1672,19 +1672,21 @@ persona's seed and the request's seed, which the result records.
   `Lang5`, `IntlRo`, `IntlYen` to a page), so a page sees such a character
   with its own `key` and an empty `code`: no keyboard of the persona's
   country sends that, and it is the tell left (Chrome named such a key
-  `"\u0000"` up to 2.0.4). Lending keys, and giving them back, announces
-  a new keyboard to the display's clients (XKB's `NewKeyboardNotify`,
-  asked for by a key code range the keyboard keeps): Chrome reads the
-  display's key map at its first key and at such an announcement only,
-  and before the announcement a key lent after its first key on the
-  display (a `select`'s arrows before, any text before) was named
-  `"\u0000"` again (QA round four typing-01). A text with more such
-  characters than spare keys (twelve on the German layout) types the rest
-  on the one key lent at the press, as before, which announces a new
-  keyboard too. Measured before the announcement, Chrome named such a key
-  `"\u0000"`, and it and its neighbours were held 1 to 51 ms (in Camoufox,
-  which names the character, 4 to 44 ms); what Chrome names it, and how
-  long they are held, since the announcement is not measured.
+  `"\u0000"` up to 2.0.4). Lending a text's spare keys before it, and
+  giving them back after it, announces a new keyboard to the display's
+  clients (XKB's `NewKeyboardNotify`, asked for by a key code range the
+  keyboard keeps): Chrome reads the display's key map at its first key
+  and at such an announcement only, and until the input announced one
+  (#105) a key lent after its first key on the display (a `select`'s
+  arrows before, any text before) was named `"\u0000"` (QA round four
+  typing-01). A text with more such characters than spare keys (twelve
+  on the German layout) types the rest on the one key lent at the press,
+  as before; lending that key announces a new keyboard too since #105,
+  giving it back at the release does not. Measured before #105, when that
+  press announced nothing, Chrome named such a key `"\u0000"`, and it and
+  its neighbours were held 1 to 51 ms (in Camoufox, which names the
+  character, 4 to 44 ms); what Chrome names it, and how long they are
+  held, since #105 is not measured.
 - Entry: the first navigation in a context for a new origin SHOULD arrive
   with a plausible `Referer` strategy from policy: `direct`, `search_engine`
   (visit the engine results page first, then click), or `none`. `none`
