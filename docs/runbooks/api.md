@@ -571,18 +571,19 @@ the key's daily page budget is spent, no persona is ready because every
 proxy is in backoff (`no_persona`, asked again every minute until the
 proxies return, F107), or at level 0 the site's plain exit
 cannot carry traffic (`plain_exit_unavailable`), the item goes back into
-the queue, and a job whose every remaining item waits is `paused`. A
-page whose retry may not have the site's visitor (it failed on that
-persona, and the site allows one visitor at a time) waits for that visit
-to end by itself: the site's other pages go on to the visitor meanwhile
-(F240):
+the queue, and a job whose every remaining item waits is `paused`:
 
 ```json
 { "state": "paused", "paused": { "reason": "domain_paused", "until": "2026-10-12T06:40:00Z" },
   "items": { "total": 50, "succeeded": 31, "failed": 0, "cancelled": 0, "pending": 19 } }
 ```
 
-It is taken up again by itself at that time. A job waits at most
+It is taken up again by itself at that time. A page whose retry may not
+have the site's visitor (it failed on that persona, and the site allows
+one visitor at a time) waits by itself for that visit to end, which the
+site's other pages of the job make longer: they go on to the visitor
+meanwhile, and the retry is asked again early when a page says the visit
+may be over (F240). A job waits at most
 `jobs.max_age` (7 days) from its acceptance (`deadline`); past it the
 items left fail with `expired: <reason>` and the job ends `partial`.
 `POST /v1/jobs/{id}/cancel` ends it earlier: what waits is cancelled at

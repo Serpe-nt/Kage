@@ -389,28 +389,98 @@ fn page_ended_on(held: &mut HashMap<String, (DateTime<Utc>, String)>, site: &str
     }
 }
 
-/// The items of a batch that wait by themselves, and what for: a retry that
-/// may not have the site's visitor waits for that visit to end, and the
-/// site's other items go on to the visitor meanwhile (QA round four,
-/// sched-03, F240). Each keeps its `not_before`.
-type Alone = HashMap<JobItemId, String>;
+/// What an item that waits by itself waits for, and the personas that
+/// tried its request: its retry may not have them (§8.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AloneWait {
+    /// The refusal it was told, as the job says it when it waits.
+    reason: String,
+    /// The personas its request was attempted by.
+    tried: Vec<PersonaId>,
+}
+
+/// The items of a job that wait by themselves: a retry that may not have
+/// the site's visitor waits for that visit to end, and the site's other
+/// items go on to the visitor meanwhile (QA round four, sched-03, F240).
+/// Each keeps its `not_before`.
+type Alone = HashMap<JobItemId, AloneWait>;
 
 /// Whether `item` waits by itself at `now`.
 fn waits_alone(alone: &Alone, item: &JobItem, now: DateTime<Utc>) -> bool {
     alone.contains_key(&item.id) && item.not_before.is_some_and(|until| until > now)
 }
 
-/// When the first item of a site's queue may go, when every one of them
-/// waits by itself; `None` when one may go now, or none waits by itself.
-fn alone_until(
-    alone: &Alone,
-    queue: &VecDeque<JobItem>,
+/// When the first of `items` may go, and what it waits for, when every
+/// one of them waits by itself; `None` when one may go now, or none
+/// waits by itself.
+fn alone_until<'a>(
+    alone: &'a Alone,
+    items: impl Iterator<Item = &'a JobItem> + Clone,
     now: DateTime<Utc>,
-) -> Option<DateTime<Utc>> {
-    if !queue.iter().all(|item| waits_alone(alone, item, now)) {
+) -> Option<(DateTime<Utc>, &'a str)> {
+    if !items.clone().all(|item| waits_alone(alone, item, now)) {
         return None;
     }
-    queue.iter().filter_map(|item| item.not_before).min()
+    items
+        .filter_map(|item| Some((item.not_before?, alone.get(&item.id)?.reason.as_str())))
+        .min_by_key(|(until, _)| *until)
+}
+
+/// A page of a site ended: an item of the site that waits by itself for
+/// the visit of a persona it may not have asks again when the page says
+/// that visit may be over before its time, because another persona read
+/// the page, or the page did not succeed (a block, a cooling, the day's
+/// cap: the site's next pages go to another visitor, which the retry may
+/// have). A page that the visitor it waits for read well only makes that
+/// visit longer, and asks nothing (review of #109).
+fn page_lifts_alone<'a>(
+    alone: &mut Alone,
+    items: impl Iterator<Item = &'a mut JobItem>,
+    page: PageEnd,
+) {
+    let PageEnd { reader, failed } = page;
+    for item in items {
+        let lifted = alone.get(&item.id).is_some_and(|wait| {
+            failed || reader.is_some_and(|reader| !wait.tried.contains(&reader))
+        });
+        if lifted {
+            alone.remove(&item.id);
+            item.not_before = None;
+        }
+    }
+}
+
+/// Who read a page that ended, and whether it did not succeed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PageEnd {
+    /// The persona of its last attempt, when it had one.
+    reader: Option<PersonaId>,
+    /// Whether the page did not succeed.
+    failed: bool,
+}
+
+impl PageEnd {
+    /// What `report` says of its page.
+    fn of(report: &FetchReport) -> Self {
+        Self {
+            reader: report
+                .attempts
+                .last()
+                .and_then(|attempt| attempt.persona_id),
+            failed: !report.outcome.is_success(),
+        }
+    }
+}
+
+/// Where an item that comes back goes in its site's queue: at its place in
+/// the job's order, which is ahead of every item not begun yet and behind
+/// any that waits by itself from before it.
+fn put_back(queue: &mut VecDeque<JobItem>, item: JobItem) {
+    let at = queue
+        .iter()
+        .position(|other| other.seq > item.seq)
+        .unwrap_or(queue.len());
+    queue.insert(at, item);
 }
 
 /// What an item that failed says: the reason the scheduler gave, else the
@@ -556,15 +626,20 @@ impl Work {
         Ok(Ok(Some(store.attempts().list_for_request(id).await?)))
     }
 
-    /// Whether a persona made an attempt of an item's request before: its
-    /// retry may not have that persona, and may wait for what is its own
-    /// (F240).
-    async fn tried(&self, request: Option<RequestId>) -> Result<bool, StoreError> {
+    /// The personas that made an attempt of an item's request before: its
+    /// retry may not have them, and may wait for what is its own (F240).
+    async fn tried_by(&self, request: Option<RequestId>) -> Result<Vec<PersonaId>, StoreError> {
         let Some(id) = request else {
-            return Ok(false);
+            return Ok(Vec::new());
         };
         let attempts = self.state.store().attempts().list_for_request(id).await?;
-        Ok(attempts.iter().any(|attempt| attempt.persona_id.is_some()))
+        let mut tried: Vec<PersonaId> = Vec::new();
+        for persona in attempts.iter().filter_map(|attempt| attempt.persona_id) {
+            if !tried.contains(&persona) {
+                tried.push(persona);
+            }
+        }
+        Ok(tried)
     }
 
     /// Counts a page against the key's daily budget; `Err` with the time
@@ -1183,12 +1258,18 @@ impl Runner {
                 let Some(until) = item.not_before.filter(|until| *until > now) else {
                     continue;
                 };
-                if self.work.tried(item.request_id).await? {
-                    alone.insert(item.id, waited_for.clone());
-                } else {
+                let tried = self.work.tried_by(item.request_id).await?;
+                if tried.is_empty() {
                     held.insert(site.clone(), (until, waited_for.clone()));
                     break;
                 }
+                alone.insert(
+                    item.id,
+                    AloneWait {
+                        reason: waited_for.clone(),
+                        tried,
+                    },
+                );
             }
         }
         let mut running: HashMap<String, u32> = HashMap::new();
@@ -1200,7 +1281,7 @@ impl Runner {
                 let reason = held
                     .values()
                     .map(|(_, reason)| reason.as_str())
-                    .chain(alone.values().map(String::as_str))
+                    .chain(alone.values().map(|wait| wait.reason.as_str()))
                     .next()
                     .unwrap_or("waiting")
                     .to_owned();
@@ -1255,38 +1336,38 @@ impl Runner {
             // When to look again if nothing comes back first: when a held
             // site's time is up, or the first item of a site whose every
             // item waits by itself may go.
+            // What it is told with it is what that first wait is for: a
+            // held site's own, not that of an item of it that waits by
+            // itself for longer or shorter (review of #109).
             let next = queues
                 .iter()
                 .filter(|(site, _)| running.get(*site).copied().unwrap_or(0) < most)
                 .filter_map(|(site, queue)| match held.get(site) {
-                    Some((until, _)) => Some(*until),
-                    None => alone_until(&alone, queue, now),
+                    Some((until, reason)) => Some((*until, reason.as_str())),
+                    None => alone_until(&alone, queue.iter(), now),
                 })
-                .min();
-            if set.is_empty() {
+                .min_by_key(|(until, _)| *until)
+                .map(|(until, reason)| (until, reason.to_owned()));
+            // A site left unseen for want of a place in flight may have
+            // items to go now: the job is not given back for the others.
+            if set.is_empty() && !starved {
                 if queues.is_empty() {
                     self.finalize(None).await?;
                     return Ok(());
                 }
-                if let Some(until) = next.filter(|until| *until > later(now, HOLD)) {
+                if let Some((until, reason)) =
+                    next.as_ref().filter(|(until, _)| *until > later(now, HOLD))
+                {
                     // Everything left waits: the job is given back, with
                     // what the first of it waits for.
-                    let reason = held
-                        .values()
-                        .map(|(until, reason)| (*until, reason.as_str()))
-                        .chain(queues.values().flatten().filter_map(|item| {
-                            Some((item.not_before?, alone.get(&item.id)?.as_str()))
-                        }))
-                        .min_by_key(|(until, _)| *until)
-                        .map_or("waiting", |(_, reason)| reason);
-                    self.release(Some((until, reason))).await?;
+                    self.release(Some((*until, reason))).await?;
                     return Ok(());
                 }
             }
             let wake = if starved {
                 STARVED
             } else {
-                next.map_or(Duration::from_hours(1), |until| {
+                next.map_or(Duration::from_hours(1), |(until, _)| {
                     (until - now).to_std().unwrap_or(Duration::ZERO)
                 })
             };
@@ -1322,6 +1403,9 @@ impl Runner {
         match end {
             ItemEnd::Finished(report) => {
                 page_ended_on(held, &site);
+                if let Some(queue) = queues.get_mut(&site) {
+                    page_lifts_alone(alone, queue.iter_mut(), PageEnd::of(&report));
+                }
                 let known = visitors.entry(site).or_default();
                 if Self::learn(known, &report, most) {
                     self.store()
@@ -1368,24 +1452,19 @@ impl Runner {
                     // Its retry waits for a persona the site's other items
                     // need not wait for (the end of the visit of the one
                     // that tried it): they go on, it keeps its place and
-                    // goes first once its time comes (F240).
-                    alone.insert(item.id, reason);
-                    let queue = queues.entry(site).or_default();
-                    let at = queue
-                        .iter()
-                        .position(|other| other.seq > item.seq)
-                        .unwrap_or(queue.len());
-                    queue.insert(at, item);
+                    // goes once its time comes (F240).
+                    let tried = self.work.tried_by(item.request_id).await?;
+                    alone.insert(item.id, AloneWait { reason, tried });
                 } else {
                     held.insert(site.clone(), (until, reason));
-                    queues.entry(site).or_default().push_front(item);
                 }
+                put_back(queues.entry(site).or_default(), item);
             }
             ItemEnd::Stopped => {
                 // Nobody asked it to stop yet: it waits its turn again.
                 self.store().job_items().defer(item.id, None).await?;
                 item.state = JobItemState::Queued;
-                queues.entry(site).or_default().push_front(item);
+                put_back(queues.entry(site).or_default(), item);
             }
         }
         Ok(())
@@ -2217,8 +2296,12 @@ mod tests {
     use std::collections::HashMap;
 
     use super::{
-        ItemEnd, Signal, default_wait, error_of, later, page_ended_on, raise, scout_unknown,
+        Alone, AloneWait, ItemEnd, PageEnd, Signal, alone_until, default_wait, error_of, later,
+        page_ended_on, page_lifts_alone, put_back, raise, scout_unknown, waits_alone,
     };
+    use kage_core::domain::{JobItem, JobItemState};
+    use kage_core::ids::{JobId, JobItemId, PersonaId};
+    use std::collections::VecDeque;
 
     /// Review of #98: a session's persona that could not be checked
     /// against the scouts waits for a database out of reach, stops with a
@@ -2293,6 +2376,116 @@ mod tests {
         left.sort_unstable();
         assert_eq!(left, ["b.example", "c.example", "d.example", "e.example"]);
         assert_eq!(sites["b.example"], waits_for("no_persona"));
+    }
+
+    fn item(seq: u64, not_before: Option<chrono::DateTime<Utc>>) -> JobItem {
+        let at = Utc.with_ymd_and_hms(2026, 10, 11, 11, 0, 0).unwrap();
+        JobItem {
+            id: JobItemId::new(),
+            job_id: JobId::new(),
+            seq,
+            state: JobItemState::Queued,
+            input: serde_json::Value::Null,
+            site: Some("a.example".to_owned()),
+            request_id: None,
+            outcome: None,
+            output: None,
+            error: None,
+            not_before,
+            claims: 0,
+            created_at: at,
+            started_at: None,
+            finished_at: None,
+        }
+    }
+
+    fn wait(reason: &str, tried: &[PersonaId]) -> AloneWait {
+        AloneWait {
+            reason: reason.to_owned(),
+            tried: tried.to_vec(),
+        }
+    }
+
+    /// F240: an item waits by itself while its time is ahead, and a site
+    /// whose every item waits so is looked at again when the first may
+    /// go, with what that one waits for.
+    #[test]
+    fn a_site_whose_items_all_wait_by_themselves_goes_when_the_first_may() {
+        let noon = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
+        let minutes = |count: i64| noon + chrono::Duration::minutes(count);
+        let early = item(1, Some(minutes(20)));
+        let late = item(2, Some(minutes(10)));
+        let fresh = item(3, None);
+        let mut alone: Alone = HashMap::new();
+        alone.insert(early.id, wait("no_persona", &[]));
+        alone.insert(late.id, wait("budget_exhausted", &[]));
+
+        assert!(waits_alone(&alone, &early, noon));
+        // Its time came: it does not wait any more.
+        assert!(!waits_alone(&alone, &early, minutes(20)));
+        // One that waits for its site, not by itself.
+        assert!(!waits_alone(&alone, &fresh, noon));
+        let mut stranger = early.clone();
+        stranger.id = JobItemId::new();
+        assert!(!waits_alone(&alone, &stranger, noon));
+
+        let all = [early.clone(), late.clone()];
+        assert_eq!(
+            alone_until(&alone, all.iter(), noon),
+            Some((minutes(10), "budget_exhausted"))
+        );
+        // One that may go now: the site is not waited on.
+        let some = [early.clone(), fresh];
+        assert_eq!(alone_until(&alone, some.iter(), noon), None);
+        assert_eq!(alone_until(&alone, all.iter(), minutes(15)), None);
+        assert_eq!(alone_until(&alone, [].iter(), noon), None);
+    }
+
+    /// Review of #109: a page that the persona the retry may not have read
+    /// well asks nothing of the retry; one that another persona read, or
+    /// that did not succeed, has it asked again.
+    #[test]
+    fn a_page_that_may_end_the_visit_has_a_retry_that_waits_by_itself_asked_again() {
+        let noon = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
+        let until = Some(noon + chrono::Duration::minutes(10));
+        let (visitor, other) = (PersonaId::new(), PersonaId::new());
+        let fresh = || {
+            let retry = item(1, until);
+            let mut alone: Alone = HashMap::new();
+            alone.insert(retry.id, wait("no_persona", &[visitor]));
+            (vec![retry, item(2, until)], alone)
+        };
+        let page = |reader: Option<PersonaId>, failed: bool| PageEnd { reader, failed };
+
+        // The visitor read the page: its visit goes on.
+        let (mut items, mut alone) = fresh();
+        page_lifts_alone(&mut alone, items.iter_mut(), page(Some(visitor), false));
+        assert_eq!(alone.len(), 1);
+        assert_eq!(items[0].not_before, until);
+        // Nobody known read it (the cache): nothing is known of the visit.
+        page_lifts_alone(&mut alone, items.iter_mut(), page(None, false));
+        assert_eq!(alone.len(), 1);
+
+        for (reader, failed) in [(Some(other), false), (Some(visitor), true), (None, true)] {
+            let (mut items, mut alone) = fresh();
+            page_lifts_alone(&mut alone, items.iter_mut(), page(reader, failed));
+            assert!(alone.is_empty(), "{reader:?} {failed}");
+            assert_eq!(items[0].not_before, None);
+            // An item that waits with its site keeps its time.
+            assert_eq!(items[1].not_before, until);
+        }
+    }
+
+    /// Review of #109: an item that comes back goes to its place in the
+    /// job's order, behind one before it that waits by itself.
+    #[test]
+    fn an_item_that_comes_back_goes_to_its_place_in_the_jobs_order() {
+        let mut queue: VecDeque<JobItem> = VecDeque::from([item(1, None), item(4, None)]);
+        put_back(&mut queue, item(2, None));
+        put_back(&mut queue, item(0, None));
+        put_back(&mut queue, item(9, None));
+        let order: Vec<u64> = queue.iter().map(|item| item.seq).collect();
+        assert_eq!(order, [0, 1, 2, 4, 9]);
     }
 
     #[test]

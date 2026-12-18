@@ -16,11 +16,19 @@ version's date is the day, in UTC, its tag was made.
   (`scheduler.visit_idle` after its last page). The job worker held the
   whole site for it: the batch, or the crawl, was `paused` `no_persona` for
   ten minutes and more while the visitor was free. The retry now waits by
-  itself; the site's other pages go on to the visitor, the retry goes
-  first once its time comes, and the job is `paused` only when nothing
-  else is left. A worker that takes the job up again (a restart, a
-  visitor's break) lets a retry a persona tried before wait by itself
-  too.
+  itself at its place in the job's order; the site's other pages go on to
+  the visitor, and the job is `paused` only when nothing else is left.
+  Those pages make the visit longer, so under one seat the retry is
+  served after the site's last page of the job and `visit_idle`, or
+  fails `expired: no_persona` at the job's deadline. It is asked again
+  early when a page of the site says the visit may be over (another
+  persona read it, or it did not succeed). A session's retry excludes
+  nobody and still waits with its site. A worker that takes the job up
+  again (a restart, a visitor's break) lets a retry a persona tried
+  before wait by itself too. A job given back says the reason of the wait
+  whose time it gives (it gave a retry's `no_persona` with a held site's
+  time), and a batch with items to start is not given back while every
+  place in flight is taken.
 - **The test of the cap on a key's carried fetches waits for its cache
   (F259).** It filled the response cache with a fetch under a 300 ms wall
   time, and a loaded runner carried that fetch on (`202`, seen once in
