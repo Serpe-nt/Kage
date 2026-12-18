@@ -12,13 +12,16 @@ mod common;
 use chrono::{DateTime, Duration, Utc};
 use common::{TestDb, now};
 use kage_core::domain::{
-    ArtifactKind, DeliveryState, FetchRecord, Job, JobItem, JobItemState, JobKind, JobOrigin,
-    JobState, Scope, Visit, WebhookAttempt, WebhookDelivery, WebhookEvent,
+    ArtifactKind, DeliveryState, FetchRecord, FrontierEntry, FrontierSource, FrontierState, Job,
+    JobItem, JobItemState, JobKind, JobOrigin, JobState, Scope, Visit, WebhookAttempt,
+    WebhookDelivery, WebhookEvent,
 };
-use kage_core::ids::{ApiKeyId, ArtifactId, JobId, JobItemId, ResultId, WebhookDeliveryId};
+use kage_core::ids::{
+    ApiKeyId, ArtifactId, FrontierId, JobId, JobItemId, ResultId, WebhookDeliveryId,
+};
 use kage_core::outcome::Outcome;
 use kage_store::Store;
-use kage_store::repo::{AttemptEnd, Created, Deleted, Tally};
+use kage_store::repo::{AttemptEnd, Created, Deleted, Lease, Tally};
 use uuid::Uuid;
 
 fn job(api_key_id: ApiKeyId, created_at: DateTime<Utc>, items: u32) -> Job {
@@ -229,7 +232,7 @@ async fn a_claim_is_a_lease_that_another_worker_respects_until_it_runs_out() {
 
     // A lease that is renewed holds; one that ran out is anybody's.
     let renewed = jobs
-        .renew(first.id, alice, lease + Duration::seconds(60))
+        .renew(Lease::new(first.id, alice), lease + Duration::seconds(60))
         .await
         .unwrap()
         .unwrap();
@@ -247,17 +250,28 @@ async fn a_claim_is_a_lease_that_another_worker_respects_until_it_runs_out() {
     );
     // It started when it first started.
     assert_eq!(taken[0].started_at, Some(at));
-    // The worker that lost it is told so when it renews.
+    // The worker that lost it is told so when it renews, and when it
+    // gives it back.
     assert_eq!(
-        jobs.renew(second.id, alice, after_lease + Duration::seconds(60))
-            .await
-            .unwrap(),
+        jobs.renew(
+            Lease::new(second.id, alice),
+            after_lease + Duration::seconds(60)
+        )
+        .await
+        .unwrap(),
         None
     );
-    assert!(!jobs.release(second.id, alice, None).await.unwrap());
+    assert!(
+        jobs.release(Lease::new(second.id, alice), None)
+            .await
+            .unwrap_err()
+            .is_lease_lost()
+    );
 
     // Given back, a job is free at once.
-    assert!(jobs.release(first.id, alice, None).await.unwrap());
+    jobs.release(Lease::new(first.id, alice), None)
+        .await
+        .unwrap();
     let back = jobs
         .claim(bob, after_lease, after_lease + Duration::seconds(60), 10)
         .await
@@ -329,11 +343,12 @@ async fn a_paused_job_is_left_alone_until_what_it_waits_for_is_over() {
 
     // Everything left of it waits for a paused site: given back paused.
     let until = start + Duration::minutes(30);
-    assert!(
-        jobs.release(waiting.id, worker, Some((until, "domain_paused")))
-            .await
-            .unwrap()
-    );
+    jobs.release(
+        Lease::new(waiting.id, worker),
+        Some((until, "domain_paused")),
+    )
+    .await
+    .unwrap();
     let paused = stored(&db.store, waiting.id).await;
     assert_eq!(paused.state, JobState::Paused);
     assert_eq!(paused.paused_until, Some(until));
@@ -351,17 +366,20 @@ async fn a_paused_job_is_left_alone_until_what_it_waits_for_is_over() {
     assert_eq!(taken.len(), 1);
     // It is still paused until its worker says otherwise.
     assert_eq!(taken[0].state, JobState::Paused);
-    assert!(jobs.set_paused(waiting.id, None).await.unwrap());
+    jobs.set_paused(Lease::new(waiting.id, worker), None)
+        .await
+        .unwrap();
     let running = stored(&db.store, waiting.id).await;
     assert_eq!(
         (running.state, running.paused_until, running.paused_reason),
         (JobState::Running, None, None)
     );
-    assert!(
-        jobs.set_paused(waiting.id, Some((until, "bandwidth_exhausted")))
-            .await
-            .unwrap()
-    );
+    jobs.set_paused(
+        Lease::new(waiting.id, worker),
+        Some((until, "bandwidth_exhausted")),
+    )
+    .await
+    .unwrap();
     assert_eq!(stored(&db.store, waiting.id).await.state, JobState::Paused);
 
     // Its time, and its deadline, each end the wait.
@@ -374,15 +392,12 @@ async fn a_paused_job_is_left_alone_until_what_it_waits_for_is_over() {
             .len(),
         1
     );
-    assert!(
-        jobs.release(
-            another.id,
-            worker,
-            Some((start + Duration::days(30), "no_persona"))
-        )
-        .await
-        .unwrap()
-    );
+    jobs.release(
+        Lease::new(another.id, worker),
+        Some((start + Duration::days(30), "no_persona")),
+    )
+    .await
+    .unwrap();
     let at_deadline = start + Duration::days(7);
     let due = jobs
         .claim(Uuid::now_v7(), at_deadline, lease(at_deadline), 5)
@@ -413,15 +428,16 @@ async fn the_counters_of_a_job_move_with_its_items_and_never_twice() {
     let repo = db.store.job_items();
     let request = common::request(Some(key.id));
     db.store.requests().insert(&request).await.unwrap();
+    let held = common::hold(&db.store, parent.id, start).await;
 
     // Taken up, put back, taken up again.
     assert!(
-        repo.start(all[0].id, Some(request.id), start)
+        repo.start(held, all[0].id, Some(request.id), start)
             .await
             .unwrap()
     );
     let wait_until = start + Duration::minutes(30);
-    assert!(repo.defer(all[0].id, Some(wait_until)).await.unwrap());
+    assert!(repo.defer(held, all[0].id, Some(wait_until)).await.unwrap());
     let deferred = &repo.open(parent.id).await.unwrap()[0];
     assert_eq!(
         (deferred.state, deferred.not_before, deferred.claims),
@@ -429,7 +445,7 @@ async fn the_counters_of_a_job_move_with_its_items_and_never_twice() {
     );
     assert_eq!(deferred.request_id, Some(request.id));
     let later = start + Duration::minutes(31);
-    assert!(repo.start(all[0].id, None, later).await.unwrap());
+    assert!(repo.start(held, all[0].id, None, later).await.unwrap());
     let running = &repo.open(parent.id).await.unwrap()[0];
     assert_eq!(
         (running.state, running.not_before, running.claims),
@@ -450,7 +466,7 @@ async fn the_counters_of_a_job_move_with_its_items_and_never_twice() {
     done.state = JobItemState::Succeeded;
     done.outcome = Some(Outcome::Ok);
     done.finished_at = Some(later);
-    let after = repo.finish(&done).await.unwrap().unwrap();
+    let after = repo.finish(held, &done).await.unwrap();
     assert_eq!(
         (
             after.items_succeeded,
@@ -460,7 +476,7 @@ async fn the_counters_of_a_job_move_with_its_items_and_never_twice() {
         (1, 0, 0)
     );
     // Said twice, counted once.
-    let again = repo.finish(&done).await.unwrap().unwrap();
+    let again = repo.finish(held, &done).await.unwrap();
     assert_eq!(again.items_succeeded, 1);
     assert_eq!(again.items_pending(), 4);
 
@@ -469,15 +485,14 @@ async fn the_counters_of_a_job_move_with_its_items_and_never_twice() {
     failed.outcome = Some(Outcome::Forbidden);
     failed.error = Some("forbidden".to_owned());
     failed.finished_at = Some(later);
-    let after = repo.finish(&failed).await.unwrap().unwrap();
+    let after = repo.finish(held, &failed).await.unwrap();
     assert_eq!((after.items_succeeded, after.items_failed), (1, 1));
 
     // A cancel ends what waits, and leaves what is being worked.
-    assert!(repo.start(all[2].id, None, later).await.unwrap());
+    assert!(repo.start(held, all[2].id, None, later).await.unwrap());
     let cancelled = repo
-        .end_queued(parent.id, JobItemState::Cancelled, Some("cancelled"), later)
+        .end_queued(held, JobItemState::Cancelled, Some("cancelled"), later)
         .await
-        .unwrap()
         .unwrap();
     assert_eq!(cancelled.items_cancelled, 2);
     assert_eq!(cancelled.items_pending(), 1);
@@ -504,7 +519,7 @@ async fn the_counters_of_a_job_move_with_its_items_and_never_twice() {
     let mut last = open[0].clone();
     last.state = JobItemState::Succeeded;
     last.finished_at = Some(later);
-    let ended = repo.finish(&last).await.unwrap().unwrap();
+    let ended = repo.finish(held, &last).await.unwrap();
     assert_eq!(ended.items_pending(), 0);
     let cancel = db
         .store
@@ -517,20 +532,19 @@ async fn the_counters_of_a_job_move_with_its_items_and_never_twice() {
     let finished = db
         .store
         .jobs()
-        .finish(parent.id, cancel.final_state(), None, later)
+        .finish(held, cancel.final_state(), None, later)
         .await
-        .unwrap()
         .unwrap();
     assert_eq!(finished.state, JobState::Cancelled);
     assert_eq!(finished.finished_at, Some(later));
-    // Ended once.
-    assert_eq!(
+    // Ended once: an ended job is held by nobody.
+    assert!(
         db.store
             .jobs()
-            .finish(parent.id, JobState::Failed, Some("late"), later)
+            .finish(held, JobState::Failed, Some("late"), later)
             .await
-            .unwrap(),
-        None
+            .unwrap_err()
+            .is_lease_lost()
     );
     // A job that ended is nobody's to claim, renew or cancel.
     assert_eq!(
@@ -562,11 +576,8 @@ async fn the_visitors_of_a_job_are_kept_with_it() {
         serde_json::json!({})
     );
     let visitors = serde_json::json!({ "a.example": ["0199c1f2-6b7a-7c3e-9d41-2f8a5b6c7d8e"] });
-    db.store
-        .jobs()
-        .set_visitors(parent.id, &visitors)
-        .await
-        .unwrap();
+    let held = common::hold(&db.store, parent.id, now()).await;
+    db.store.jobs().set_visitors(held, &visitors).await.unwrap();
     assert_eq!(db.store.jobs().visitors(parent.id).await.unwrap(), visitors);
     assert_eq!(
         db.store.jobs().visitors(JobId::new()).await.unwrap(),
@@ -997,10 +1008,11 @@ async fn retention_and_the_purge_delete_a_keys_results_with_what_they_kept() {
     waited_on.created_at = old;
     waited_on.job_id = Some(running.id);
     db.store.requests().insert(&waited_on).await.unwrap();
+    let held = common::hold(&db.store, running.id, start).await;
     assert!(
         db.store
             .job_items()
-            .start(open.id, Some(waited_on.id), start)
+            .start(held, open.id, Some(waited_on.id), start)
             .await
             .unwrap()
     );
@@ -1043,7 +1055,7 @@ async fn retention_and_the_purge_delete_a_keys_results_with_what_they_kept() {
     assert!(
         db.store
             .job_items()
-            .start(open.id, Some(gone), start)
+            .start(held, open.id, Some(gone), start)
             .await
             .unwrap()
     );
@@ -1232,4 +1244,288 @@ fn committed_query(marker: &str) -> String {
         .collect();
     assert_eq!(found.len(), 1, "{found:?}");
     found.into_iter().next().unwrap()
+}
+
+/// A page of a crawl at a position, waiting, for the fencing tests.
+fn waiting_page(job: JobId, seq: u64, at: DateTime<Utc>) -> FrontierEntry {
+    let url = format!("https://example.org/{seq}");
+    FrontierEntry {
+        id: FrontierId::new(),
+        job_id: job,
+        seq,
+        url: url.clone(),
+        url_key: url,
+        site: "example.org".to_owned(),
+        depth: 0,
+        state: FrontierState::Queued,
+        skip_reason: None,
+        source: FrontierSource::Seed,
+        found_on: None,
+        discovered_from: None,
+        furniture: false,
+        links: Vec::new(),
+        text_links: 0,
+        spellings: Vec::new(),
+        final_url: None,
+        left_site: false,
+        content_hash: None,
+        simhash: None,
+        duplicate_of: None,
+        near_duplicate_of: None,
+        lastmod: None,
+        item_id: None,
+        created_at: at,
+        fetched_at: None,
+    }
+}
+
+/// F249: the lease is the fencing token. A worker whose lease ran out and
+/// was taken by another claim writes nothing of the job any more, whatever
+/// it writes: every write it makes under its old lease is refused as
+/// `LeaseLost` and changes nothing, and the new holder's go through.
+#[tokio::test]
+async fn a_worker_whose_lease_was_taken_over_writes_nothing_of_the_job() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let start = now();
+    let (jobs, items, frontier) = (
+        db.store.jobs(),
+        db.store.job_items(),
+        db.store.crawl_frontier(),
+    );
+    let parent = job(key.id, start, 2);
+    let all = items_of(&parent);
+    jobs.create(&parent, &all, start).await.unwrap();
+    let mine = waiting_page(parent.id, 0, start);
+
+    // A claims it, starts an item and writes the frontier; its lease runs
+    // out without a renewal, and B claims the job: no clock is waited for.
+    let (alice, bob) = (Uuid::now_v7(), Uuid::now_v7());
+    let lease = start + Duration::seconds(60);
+    assert_eq!(jobs.claim(alice, start, lease, 1).await.unwrap().len(), 1);
+    let old = Lease::new(parent.id, alice);
+    assert!(items.start(old, all[0].id, None, start).await.unwrap());
+    frontier
+        .save(old, std::slice::from_ref(&mine))
+        .await
+        .unwrap();
+    let after = lease + Duration::seconds(1);
+    let taken = jobs
+        .claim(bob, after, after + Duration::seconds(60), 1)
+        .await
+        .unwrap();
+    assert_eq!(taken.len(), 1);
+    let new = Lease::new(parent.id, bob);
+    let job_before = stored(&db.store, parent.id).await;
+    let items_before = items.list(parent.id, None, 10).await.unwrap();
+    let frontier_before = frontier.all(parent.id).await.unwrap();
+
+    // Everything A writes of the job is refused.
+    let lost = |error: kage_store::StoreError| {
+        assert!(error.is_lease_lost(), "{error}");
+        assert!(!error.is_connection());
+    };
+    assert_eq!(
+        jobs.renew(old, after + Duration::hours(1)).await.unwrap(),
+        None
+    );
+    lost(jobs.release(old, None).await.unwrap_err());
+    lost(
+        jobs.release(old, Some((after + Duration::hours(1), "error")))
+            .await
+            .unwrap_err(),
+    );
+    lost(jobs.set_paused(old, None).await.unwrap_err());
+    lost(
+        jobs.finish(old, JobState::Succeeded, None, after)
+            .await
+            .unwrap_err(),
+    );
+    lost(
+        jobs.set_visitors(old, &serde_json::json!({ "a.example": [] }))
+            .await
+            .unwrap_err(),
+    );
+    lost(
+        jobs.set_crawl(old, &serde_json::json!({ "begun": 9 }))
+            .await
+            .unwrap_err(),
+    );
+    let mut grown = all[0].clone();
+    grown.id = JobItemId::new();
+    lost(items.append(old, &grown).await.unwrap_err());
+    lost(items.start(old, all[1].id, None, after).await.unwrap_err());
+    lost(items.defer(old, all[0].id, None).await.unwrap_err());
+    let mut done = items_before[0].clone();
+    done.state = JobItemState::Succeeded;
+    done.outcome = Some(Outcome::Ok);
+    done.finished_at = Some(after);
+    lost(items.finish(old, &done).await.unwrap_err());
+    lost(
+        items
+            .end_queued(old, JobItemState::Cancelled, Some("cancelled"), after)
+            .await
+            .unwrap_err(),
+    );
+    let mut read = mine.clone();
+    read.state = FrontierState::Done;
+    lost(frontier.save(old, &[read.clone()]).await.unwrap_err());
+    lost(frontier.claim(old, 0, all[0].id).await.unwrap_err());
+    // ...and nothing of it changed.
+    assert_eq!(stored(&db.store, parent.id).await, job_before);
+    assert_eq!(items.list(parent.id, None, 10).await.unwrap(), items_before);
+    assert_eq!(frontier.all(parent.id).await.unwrap(), frontier_before);
+    assert_eq!(
+        jobs.visitors(parent.id).await.unwrap(),
+        serde_json::json!({})
+    );
+    assert_eq!(
+        jobs.crawl(parent.id).await.unwrap(),
+        serde_json::Value::Null
+    );
+
+    // B's writes go through.
+    assert!(
+        jobs.renew(new, after + Duration::hours(1))
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(items.defer(new, all[0].id, None).await.unwrap());
+    frontier.save(new, &[read]).await.unwrap();
+    jobs.set_crawl(new, &serde_json::json!({ "begun": 1 }))
+        .await
+        .unwrap();
+    assert_eq!(items.finish(new, &done).await.unwrap().items_succeeded, 1);
+    let ended = jobs
+        .finish(new, JobState::Succeeded, None, after)
+        .await
+        .unwrap();
+    assert_eq!(ended.state, JobState::Succeeded);
+    // An ended job is held by nobody.
+    assert_eq!(
+        jobs.renew(new, after + Duration::hours(1)).await.unwrap(),
+        None
+    );
+}
+
+/// F249: a write under way when the lease changes hands is refused too.
+/// A's write waits for the row a claim of B's has locked and not yet
+/// committed; once B commits, A's write finds the job is not held under
+/// its lease any more, and writes nothing. The fencing is in the
+/// statement, not in a look before it.
+#[tokio::test]
+async fn a_write_under_way_when_the_lease_changes_hands_writes_nothing() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let start = now();
+    let parent = job(key.id, start, 2);
+    let all = items_of(&parent);
+    db.store.jobs().create(&parent, &all, start).await.unwrap();
+    let old = common::hold(&db.store, parent.id, start).await;
+    assert!(
+        db.store
+            .job_items()
+            .start(old, all[0].id, None, start)
+            .await
+            .unwrap()
+    );
+    let bob = Uuid::now_v7();
+
+    for write in ["finish an item", "end the job", "write the crawl"] {
+        // B's claim, under way: the row is locked until it commits.
+        let mut claim = db.store.pool().begin().await.unwrap();
+        sqlx::query("UPDATE jobs SET worker = $2 WHERE id = $1")
+            .bind(parent.id.as_uuid())
+            .bind(bob)
+            .execute(&mut *claim)
+            .await
+            .unwrap();
+        let store = db.store.clone();
+        let item = all[0].clone();
+        let writing = tokio::spawn(async move {
+            match write {
+                "finish an item" => {
+                    let mut done = item;
+                    done.state = JobItemState::Succeeded;
+                    done.finished_at = Some(start);
+                    store.job_items().finish(old, &done).await.map(|_| ())
+                }
+                "end the job" => store
+                    .jobs()
+                    .finish(old, JobState::Succeeded, None, start)
+                    .await
+                    .map(|_| ()),
+                _ => {
+                    store
+                        .jobs()
+                        .set_crawl(old, &serde_json::json!({ "late": true }))
+                        .await
+                }
+            }
+        });
+        // A's write waits for B's lock: it began before B committed.
+        loop {
+            let blocked: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'",
+            )
+            .fetch_one(db.store.pool())
+            .await
+            .unwrap();
+            if blocked > 0 {
+                break;
+            }
+            assert!(!writing.is_finished(), "{write} did not wait for the claim");
+            tokio::task::yield_now().await;
+        }
+        claim.commit().await.unwrap();
+        let refused = writing.await.unwrap().unwrap_err();
+        assert!(refused.is_lease_lost(), "{write}: {refused}");
+        let job = stored(&db.store, parent.id).await;
+        assert_eq!(job.finished_at, None, "{write}");
+        assert_eq!(job.items_succeeded, 0, "{write}");
+        assert_eq!(
+            db.store.jobs().crawl(parent.id).await.unwrap(),
+            serde_json::Value::Null
+        );
+        // A holds it again for the next round.
+        sqlx::query("UPDATE jobs SET worker = $2 WHERE id = $1")
+            .bind(parent.id.as_uuid())
+            .bind(old.token)
+            .execute(db.store.pool())
+            .await
+            .unwrap();
+    }
+    let open = db.store.job_items().open(parent.id).await.unwrap();
+    assert_eq!(open.len(), 2);
+}
+
+/// The API writes what a crawl shows before its worker begins only while
+/// nobody holds it (F249).
+#[tokio::test]
+async fn what_a_crawl_shows_before_its_worker_begins_is_written_only_while_unclaimed() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let start = now();
+    let jobs = db.store.jobs();
+    let crawl = job(key.id, start, 0);
+    jobs.create(&crawl, &[], start).await.unwrap();
+    let first = serde_json::json!({ "progress": { "max_pages": 5 } });
+    assert!(jobs.set_crawl_unclaimed(crawl.id, &first).await.unwrap());
+    assert_eq!(jobs.crawl(crawl.id).await.unwrap(), first);
+    let held = common::hold(&db.store, crawl.id, start).await;
+    let worker = serde_json::json!({ "begun": 1 });
+    jobs.set_crawl(held, &worker).await.unwrap();
+    assert!(!jobs.set_crawl_unclaimed(crawl.id, &first).await.unwrap());
+    assert_eq!(jobs.crawl(crawl.id).await.unwrap(), worker);
+    assert!(
+        !jobs
+            .set_crawl_unclaimed(JobId::new(), &first)
+            .await
+            .unwrap()
+    );
+}
+
+fn items_of(job: &Job) -> Vec<JobItem> {
+    items(job, &["a.example", "b.example"])
 }

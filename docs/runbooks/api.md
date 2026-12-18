@@ -1047,7 +1047,12 @@ server keeps itself whatever the database does. The age at a scrape,
 stays under about 30 s on a healthy server (at most about 20 s at a scrape); past 30 s at a scrape the server is cut off from its database
 (`KageServerLockUnconfirmed`), and it stops writing and stops by itself
 45 to 50 s after its last confirmation, before Postgres could give the
-lock to another server (spec §16.6).
+lock to another server (spec §16.6). Whatever of its writes was still
+under way then writes nothing of a job another server claimed: a job is
+held under the token of its claim, and a write under a token that is not
+the job's any more is refused (F249). The log says so at `info`, "the
+job's lease was taken over by another claim", and the job goes on under
+the server that holds it; it is never `paused` for `error` by it.
 
 For jobs: `kage_jobs{job_type,state}` (a growing `paused` is sites that
 are closed or personas that sleep; a growing `queued` is more work than

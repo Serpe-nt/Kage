@@ -9,6 +9,18 @@ version's date is the day, in UTC, its tag was made.
 
 ### Fixed
 
+- **A worker whose lease was taken over writes nothing of the job (QA
+  round four, F249).** The stop for the database's lock fenced the
+  statements a server sent after its decision, not those already under
+  way, and a runner whose lease had run out learnt it only at its next
+  renewal: until then it could end items, end the job or write a crawl's
+  frontier that another worker held. The lease is now a fencing token:
+  every claim writes a token of its own into the job (`jobs.worker`, new
+  for every claim), and every write of the job under the lease names it in
+  the statement, against the job's row locked for it, so that a write
+  whose lease changed hands, under way or not, changes nothing. Its runner
+  stops working the job quietly (no pause for `error`, no retry) and the
+  one that holds the lease takes it up as it stands.
 - **A retry that waits for a visit to end holds no other page (QA round
   four, sched-03, F240).** Under `domain_concurrency: 1` a job's page
   whose first attempt failed may not have the persona that tried it, which

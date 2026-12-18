@@ -1475,6 +1475,89 @@ async fn a_server_that_may_have_lost_its_lock_cuts_the_page_under_way_at_once() 
     api.shut_down().await;
 }
 
+/// F249: the lease is the fencing token. A runner whose lease another
+/// claim took while its page was being read writes nothing of the job when
+/// the page comes back: the item stays as the new holder found it, the job
+/// stays the new holder's, and the runner gives nothing back (no pause for
+/// `error`, no retry), so that two workers never write one job.
+#[tokio::test]
+async fn a_runner_whose_lease_was_taken_over_writes_nothing_of_the_job() {
+    let rules = "defaults: { pacing: fast, active_hours: ignore }\ndomains: {}\n";
+    let mut api = Api::start_with(2, 149, rules, |config| {
+        quick(config);
+        // No renewal comes between: the takeover is the test's, not the
+        // clock's.
+        config.jobs.lease = HumanDuration::new(Duration::from_mins(10));
+    })
+    .await;
+    let token = api.key(&[Scope::Jobs]).await;
+    Mock::given(method("GET"))
+        .and(path("/held/1"))
+        .respond_with(page("Held").set_delay(Duration::from_millis(1500)))
+        .mount(&api.lab.site)
+        .await;
+    let work = Background::worker_only(&api.state);
+    let reply = api
+        .post(
+            &token,
+            "/v1/jobs",
+            &json!({
+                "type": "batch",
+                "urls": [Api::url("/held/1")],
+                "defaults": { "level": 1 },
+            }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id: JobId = reply.json()["id"].as_str().unwrap().parse().unwrap();
+    while asked(&api, "/held").await.is_empty() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // The page is being read. Another worker claims the job as if the
+    // runner's lease had run out (its own clock, ten minutes on).
+    let store = api.lab.store();
+    let later = Utc::now() + chrono::Duration::minutes(11);
+    let other = uuid::Uuid::now_v7();
+    let claimed = store
+        .jobs()
+        .claim(other, later, later + chrono::Duration::minutes(10), 10)
+        .await
+        .unwrap();
+    assert_eq!(
+        claimed.iter().map(|job| job.id).collect::<Vec<_>>(),
+        [id],
+        "the job is the other worker's"
+    );
+    // The page comes back, and the runner is done with the job.
+    while count(&api, "results").await == 0 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    work.stop().await;
+
+    // The runner wrote nothing of it: the item is as the other worker
+    // found it, the job is the other worker's and not given back.
+    let items = store.job_items().list(id, None, 10).await.unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].state, JobItemState::Running, "{items:?}");
+    assert_eq!(items[0].finished_at, None);
+    let job = store.jobs().get(id).await.unwrap().unwrap();
+    assert_eq!(job.state, JobState::Running, "{job:?}");
+    assert_eq!((job.items_succeeded, job.items_failed), (0, 0));
+    assert_eq!(job.paused_reason, None, "{job:?}");
+    assert_eq!(job.finished_at, None);
+    let holder: Option<uuid::Uuid> = sqlx::query_scalar("SELECT worker FROM jobs WHERE id = $1")
+        .bind(id.as_uuid())
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(holder, Some(other));
+    // The site was asked once: the page the other worker takes up is
+    // found stored under the item's request.
+    assert_eq!(asked(&api, "/held").await.len(), 1);
+    api.shut_down().await;
+}
+
 /// The rows a job and its items have in the database, asked over a pool of
 /// the test's own: the server's store may be fenced.
 async fn job_rows(url: &str) -> Vec<String> {

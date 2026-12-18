@@ -3264,7 +3264,24 @@ page (F39).
 **The worker.** Jobs are claimed with `SELECT ... FOR UPDATE SKIP LOCKED`
 under a lease (`jobs.lease`, renewed while the job is worked), at most
 `jobs.max_running` at once and `jobs.max_items_in_flight` items of all
-jobs in the scheduler. Kage is single-instance (ADR 0005): a server holds
+jobs in the scheduler. The lease is a fencing token (F249): every claim
+writes a token of its own into the job (`worker`, new for every claim,
+the same server's included), and every write a runner makes of its job
+under the lease (the job's end, pause, release, renewal, visitors and
+what a crawl keeps; an item begun, deferred, ended or added; a crawl's
+frontier written or one of its pages claimed) names the token in the
+statement itself, against the job's row locked for it. A write whose
+token is not the job's any more (another claim took the lease after it
+ran out, or the job ended) changes nothing and is refused as such
+(`LeaseLost`): its runner writes nothing more of the job, waits for what
+it has in the scheduler and lets it go, with no pause for `error` and
+nothing tried again; the one that holds the lease takes the items up as
+it finds them. A write that was under way when the lease changed hands
+is refused too: the claim waits for the row it locks, or the write waits
+for the claim's and finds the token changed. A lease that ran out and
+that nobody claimed is still its runner's. The records of a request (its
+attempts, its result) are not the job's and are written whoever holds
+it: they are what the next holder finds the page came to. Kage is single-instance (ADR 0005): a server holds
 a Postgres advisory lock on its database for its whole life, on a
 connection of its own, and a second server on the same database refuses to
 start and says so; one that lost its connection and finds the lock taken
@@ -3284,7 +3301,9 @@ is closed, so no new statement of the server's leaves for the database
 from then on (no claim, lease renewal, item, job, persona or session
 write), and its runners take their jobs as no longer theirs. A statement
 or transaction already under way on a connection in use when the fence
-came is not called back by it, and may still commit: the server ends its
+came is not called back by it, and may still commit, though never a
+write of a job that another server claimed meanwhile (the lease's token,
+above; QA round four F249): the server ends its
 own sessions in the database (their `application_name` is `kage <id>`,
 an id of the process's own) over a new connection as soon as the
 database answers, which rolls back what was under way, at once when
@@ -3620,7 +3639,8 @@ with the persona and with the proxy), `bandwidth_usage` (bytes up and down
 through the forwarder per hour, persona and domain; §7.5),
 `webhook_deliveries` and `webhook_attempts` (one row per event of a job on
 its way to the job's webhook, and one per attempt at it; §16.6). A job
-keeps its lease (`worker`, `lease_until`), its deadline, why and until
+keeps its lease (`worker`, the token of the claim that holds it, new for
+every claim, and `lease_until`; §16.6), its deadline, why and until
 when it is paused, the keyed fingerprint of the request its
 `Idempotency-Key` named and the visitors of each of its sites; an item its
 site, the time before which it is not to be taken up, how often it was

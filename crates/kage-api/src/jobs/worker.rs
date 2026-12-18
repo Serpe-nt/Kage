@@ -64,6 +64,7 @@ use kage_scheduler::{
     Arrival, Capture, FetchOrder, FetchReport, INTERRUPTED, JobFetch, Running, SchedulerError, Stop,
 };
 use kage_store::StoreError;
+use kage_store::repo::Lease;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::JoinSet;
@@ -121,7 +122,9 @@ enum Signal {
 
 /// What the job endpoints, the worker and the webhook sender share.
 pub(crate) struct JobsHub {
-    /// This server's name among workers.
+    /// This server's name among workers, for its logs. A job is held
+    /// under the token of its claim, new for every claim (F249), not
+    /// under this.
     pub(crate) worker: Uuid,
     /// Seals and opens webhook secrets.
     pub(crate) cipher: CredentialCipher,
@@ -268,6 +271,14 @@ enum WorkError {
     Task(#[from] tokio::task::JoinError),
 }
 
+impl WorkError {
+    /// Whether a write of the job was refused because its lease is not
+    /// this runner's any more (F249).
+    fn is_lease_lost(&self) -> bool {
+        matches!(self, Self::Store(error) if error.is_lease_lost())
+    }
+}
+
 /// How one unit of a job ended.
 #[derive(Debug)]
 enum ItemEnd {
@@ -334,9 +345,13 @@ fn store_failed() -> ItemEnd {
 /// What an item comes to when the store failed under it: it waits
 /// (`store`) when the database could not be reached, and fails
 /// (`internal`) when the database refused the statement for what it is,
-/// which would fail the same way every minute (review of #98).
+/// which would fail the same way every minute (review of #98). An item of
+/// a job whose lease another claim took is stopped: its runner writes
+/// nothing more of the job, and whoever holds it takes the item up (F249).
 fn store_end(error: &StoreError) -> ItemEnd {
-    if error.is_connection() {
+    if error.is_lease_lost() {
+        ItemEnd::Stopped
+    } else if error.is_connection() {
         store_failed()
     } else {
         internal()
@@ -526,6 +541,9 @@ struct Work {
     state: ApiState,
     engine: EngineParts,
     job: JobId,
+    /// The token of the claim the job is held under: every write of the
+    /// job names it (F249).
+    token: Uuid,
     key: Arc<ApiKey>,
     session: Option<SessionId>,
 }
@@ -533,6 +551,11 @@ struct Work {
 impl Work {
     fn now(&self) -> DateTime<Utc> {
         self.state.clock().now()
+    }
+
+    /// The lease the job is held under.
+    const fn lease(&self) -> Lease {
+        Lease::new(self.job, self.token)
     }
 
     /// The request of an item as the pipeline takes it, checked again
@@ -830,7 +853,7 @@ impl Work {
             .state
             .store()
             .job_items()
-            .start(item.id, Some(request), now)
+            .start(self.lease(), item.id, Some(request), now)
             .await
         {
             tracing::warn!(job = %self.job, %error, "an item could not be marked as running");
@@ -963,7 +986,7 @@ async fn keep_lease(
             .state
             .store()
             .jobs()
-            .renew(work.job, work.state.jobs().worker, later(now, lease))
+            .renew(work.lease(), later(now, lease))
             .await
         {
             Ok(Some(job)) if job.cancel_requested => raise(&signal, Signal::Cancel),
@@ -994,11 +1017,56 @@ struct Runner {
     job: Job,
     signal: watch::Receiver<Signal>,
     stop: watch::Sender<bool>,
+    /// A write of the job was refused: its lease is another claim's (F249).
+    lost: std::sync::atomic::AtomicBool,
 }
 
 impl Runner {
+    fn new(work: Work, job: Job, signal: watch::Receiver<Signal>) -> Self {
+        let (stop, _) = watch::channel(false);
+        Self {
+            work,
+            job,
+            signal,
+            stop,
+            lost: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
     fn store(&self) -> &kage_store::Store {
         self.work.state.store()
+    }
+
+    /// The lease the job is held under.
+    const fn lease(&self) -> Lease {
+        self.work.lease()
+    }
+
+    /// Whether a write of the job found its lease taken over.
+    fn is_lost(&self) -> bool {
+        self.lost.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// What a write of the job came to, with a lease that was taken over
+    /// noted rather than failed: the job is another worker's, and
+    /// [`Self::ending`] says `Lost` from now on, so that the runner waits
+    /// for what it has in the scheduler and writes nothing more of the
+    /// job (F249). `None` for that; every other failure is the caller's.
+    fn kept<T>(&self, written: Result<T, WorkError>) -> Result<Option<T>, WorkError> {
+        match written {
+            Ok(value) => Ok(Some(value)),
+            Err(error) if error.is_lease_lost() => {
+                if !self.lost.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    tracing::info!(
+                        job = %self.job.id,
+                        "the job's lease was taken over by another claim: this runner writes \
+                         nothing more of it"
+                    );
+                }
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     fn now(&self) -> DateTime<Utc> {
@@ -1011,11 +1079,12 @@ impl Runner {
 
     /// Whether the job goes on, and if not, why.
     fn ending(&self) -> Option<Ending> {
-        if self.store().fenced() {
+        if self.store().fenced() || self.is_lost() {
             // The server may no longer hold its database's lock: nothing
             // of the job is written from here on, and whoever claims it
             // once its lease ran out takes it up as it stands (QA round
-            // four lock-01).
+            // four lock-01). The same for a job whose lease another claim
+            // took (F249).
             return Some(Ending::Lost);
         }
         match *self.signal.borrow() {
@@ -1069,9 +1138,8 @@ impl Runner {
             "level" => super::item_level(&self.job, &item.input),
         )
         .increment(1);
-        if let Some(job) = self.store().job_items().finish(&item).await? {
-            self.progressed(&job).await?;
-        }
+        let job = self.store().job_items().finish(self.lease(), &item).await?;
+        self.progressed(&job).await?;
         Ok(())
     }
 
@@ -1099,14 +1167,11 @@ impl Runner {
             job.final_state()
         };
         let now = self.now();
-        let Some(ended) = self
+        let ended = self
             .store()
             .jobs()
-            .finish(job.id, state, error, crate::stored(now))
-            .await?
-        else {
-            return Ok(());
-        };
+            .finish(self.lease(), state, error, crate::stored(now))
+            .await?;
         metrics::counter!(
             "kage_jobs_finished_total",
             "job_type" => ended.kind.as_str(),
@@ -1130,11 +1195,7 @@ impl Runner {
 
     /// Gives the job back without ending it.
     async fn release(&self, paused: Option<(DateTime<Utc>, &str)>) -> Result<(), StoreError> {
-        self.store()
-            .jobs()
-            .release(self.job.id, self.hub().worker, paused)
-            .await?;
-        Ok(())
+        self.store().jobs().release(self.lease(), paused).await
     }
 
     /// Waits until `until`, unless something is said meanwhile. Returns
@@ -1150,17 +1211,28 @@ impl Runner {
     async fn run(mut self) {
         if self.job.state == JobState::Paused {
             // It is being worked again.
-            let _ = self.store().jobs().set_paused(self.job.id, None).await;
+            let resumed = self.store().jobs().set_paused(self.lease(), None).await;
+            if self
+                .kept(resumed.map_err(WorkError::from))
+                .is_ok_and(|kept| kept.is_none())
+            {
+                return;
+            }
         }
         let worked = match self.job.kind {
             JobKind::Batch => self.batch().await,
             JobKind::Flow => Box::pin(self.flow()).await,
             JobKind::Crawl => Box::pin(self.crawl()).await,
         };
-        if let Err(error) = worked {
-            tracing::error!(job = %self.job.id, %error, "a job could not be worked; it is tried again later");
-            let again = later(self.now(), Duration::from_secs(30));
-            let _ = self.release(Some((again, "error"))).await;
+        match self.kept(worked) {
+            // Done, given back, or another claim's now: nothing more of it
+            // is this runner's to write (F249).
+            Ok(_) => {}
+            Err(error) => {
+                tracing::error!(job = %self.job.id, %error, "a job could not be worked; it is tried again later");
+                let again = later(self.now(), Duration::from_secs(30));
+                let _ = self.release(Some((again, "error"))).await;
+            }
         }
     }
 
@@ -1176,7 +1248,7 @@ impl Runner {
         }
         self.store()
             .job_items()
-            .end_queued(self.job.id, state, Some(reason), self.now())
+            .end_queued(self.lease(), state, Some(reason), self.now())
             .await?;
         Ok(())
     }
@@ -1244,7 +1316,7 @@ impl Runner {
                 // a cancel or a deadline ends it with the others (F109).
                 self.store()
                     .job_items()
-                    .defer(item.id, item.not_before)
+                    .defer(self.lease(), item.id, item.not_before)
                     .await?;
                 item.state = JobItemState::Queued;
             }
@@ -1392,7 +1464,10 @@ impl Runner {
                         *count = count.saturating_sub(1);
                     }
                     let waits = (&mut held, &mut alone);
-                    self.item_back(ended, &mut queues, waits, &mut visitors, most).await?;
+                    // A lease taken over ends the batch at the top of the
+                    // loop, with what is in the scheduler waited for (F249).
+                    let back = self.item_back(ended, &mut queues, waits, &mut visitors, most).await;
+                    self.kept(back)?;
                 }
                 _ = self.signal.changed() => {}
                 () = tokio::time::sleep(wake) => {}
@@ -1424,7 +1499,7 @@ impl Runner {
                 if Self::learn(known, &report, most) {
                     self.store()
                         .jobs()
-                        .set_visitors(self.job.id, &json!(visitors))
+                        .set_visitors(self.lease(), &json!(visitors))
                         .await?;
                 }
                 let state = if report.outcome.is_success() {
@@ -1459,7 +1534,10 @@ impl Runner {
                 alone: own,
             } => {
                 let until = until.unwrap_or_else(|| later(self.now(), default_wait(&reason)));
-                self.store().job_items().defer(item.id, Some(until)).await?;
+                self.store()
+                    .job_items()
+                    .defer(self.lease(), item.id, Some(until))
+                    .await?;
                 item.state = JobItemState::Queued;
                 item.not_before = Some(until);
                 // Its retry waits for a persona the site's other items need
@@ -1481,7 +1559,10 @@ impl Runner {
             }
             ItemEnd::Stopped => {
                 // Nobody asked it to stop yet: it waits its turn again.
-                self.store().job_items().defer(item.id, None).await?;
+                self.store()
+                    .job_items()
+                    .defer(self.lease(), item.id, None)
+                    .await?;
                 item.state = JobItemState::Queued;
                 put_back(queues.entry(site).or_default(), item, |item| item.seq);
             }
@@ -1501,78 +1582,99 @@ impl Runner {
         waited_for: &str,
     ) -> Result<(), WorkError> {
         let _ = self.stop.send(true);
-        let job = self.job.id;
+        let lease = self.lease();
         let expired = format!("expired: {waited_for}");
         let (state, reason) = match ending {
             Ending::Cancelled => (JobItemState::Cancelled, "cancelled"),
             Ending::Expired => (JobItemState::Failed, expired.as_str()),
             Ending::Shutdown | Ending::Lost => (JobItemState::Queued, ""),
         };
+        // A lease taken over while the batch ends turns the end into a
+        // lost one: what is left is waited for and nothing more is written
+        // (F249).
+        let mut ending = ending;
         if matches!(ending, Ending::Cancelled | Ending::Expired) {
-            self.end_queued(state, reason).await?;
+            let ended = self
+                .end_queued(state, reason)
+                .await
+                .map_err(WorkError::from);
+            if self.kept(ended)?.is_none() {
+                ending = Ending::Lost;
+            }
         }
         while let Some(joined) = set.join_next().await {
             let Ended { item, site, end } = joined?;
-            match (ending, end) {
-                // Not this runner's job any more: whoever has it finds the
-                // item as it stands and takes it up.
-                (Ending::Lost, _) => {}
-                (_, ItemEnd::Finished(report)) => {
-                    if Self::learn(visitors.entry(site).or_default(), &report, most) {
-                        self.store()
-                            .jobs()
-                            .set_visitors(job, &json!(visitors))
+            let written: Result<(), WorkError> = async {
+                match (ending, end) {
+                    // Not this runner's job any more: whoever has it finds the
+                    // item as it stands and takes it up.
+                    (Ending::Lost, _) => {}
+                    (_, ItemEnd::Finished(report)) => {
+                        if Self::learn(visitors.entry(site).or_default(), &report, most) {
+                            self.store()
+                                .jobs()
+                                .set_visitors(lease, &json!(visitors))
+                                .await?;
+                        }
+                        let done = if report.outcome.is_success() {
+                            JobItemState::Succeeded
+                        } else {
+                            JobItemState::Failed
+                        };
+                        let error = error_of(report.outcome, report.reason.as_deref());
+                        self.finish_item(item, done, Some(report.outcome), error)
                             .await?;
                     }
-                    let done = if report.outcome.is_success() {
-                        JobItemState::Succeeded
-                    } else {
-                        JobItemState::Failed
-                    };
-                    let error = error_of(report.outcome, report.reason.as_deref());
-                    self.finish_item(item, done, Some(report.outcome), error)
-                        .await?;
+                    (
+                        _,
+                        ItemEnd::Stored {
+                            outcome, reason, ..
+                        },
+                    ) => {
+                        let done = if outcome.is_success() {
+                            JobItemState::Succeeded
+                        } else {
+                            JobItemState::Failed
+                        };
+                        let error = error_of(outcome, reason.as_deref());
+                        self.finish_item(item, done, Some(outcome), error).await?;
+                    }
+                    (_, ItemEnd::Failed { error, outcome }) => {
+                        self.work.abandon(&item, &error).await;
+                        self.finish_item(item, JobItemState::Failed, outcome, Some(error))
+                            .await?;
+                    }
+                    (Ending::Shutdown, ItemEnd::Deferred { until, .. }) => {
+                        self.store()
+                            .job_items()
+                            .defer(lease, item.id, until)
+                            .await?;
+                    }
+                    (Ending::Shutdown, ItemEnd::Stopped) => {
+                        self.store().job_items().defer(lease, item.id, None).await?;
+                    }
+                    (
+                        Ending::Cancelled | Ending::Expired,
+                        ItemEnd::Deferred { .. } | ItemEnd::Stopped,
+                    ) => {
+                        self.work.abandon(&item, reason).await;
+                        self.finish_item(item, state, None, Some(reason.to_owned()))
+                            .await?;
+                    }
                 }
-                (
-                    _,
-                    ItemEnd::Stored {
-                        outcome, reason, ..
-                    },
-                ) => {
-                    let done = if outcome.is_success() {
-                        JobItemState::Succeeded
-                    } else {
-                        JobItemState::Failed
-                    };
-                    let error = error_of(outcome, reason.as_deref());
-                    self.finish_item(item, done, Some(outcome), error).await?;
-                }
-                (_, ItemEnd::Failed { error, outcome }) => {
-                    self.work.abandon(&item, &error).await;
-                    self.finish_item(item, JobItemState::Failed, outcome, Some(error))
-                        .await?;
-                }
-                (Ending::Shutdown, ItemEnd::Deferred { until, .. }) => {
-                    self.store().job_items().defer(item.id, until).await?;
-                }
-                (Ending::Shutdown, ItemEnd::Stopped) => {
-                    self.store().job_items().defer(item.id, None).await?;
-                }
-                (
-                    Ending::Cancelled | Ending::Expired,
-                    ItemEnd::Deferred { .. } | ItemEnd::Stopped,
-                ) => {
-                    self.work.abandon(&item, reason).await;
-                    self.finish_item(item, state, None, Some(reason.to_owned()))
-                        .await?;
-                }
+                Ok(())
+            }
+            .await;
+            if self.kept(written)?.is_none() {
+                ending = Ending::Lost;
             }
         }
-        match ending {
-            Ending::Cancelled | Ending::Expired => self.finalize(None).await?,
-            Ending::Shutdown => self.release(None).await?,
-            Ending::Lost => {}
-        }
+        let done = match ending {
+            Ending::Cancelled | Ending::Expired => self.finalize(None).await,
+            Ending::Shutdown => self.release(None).await,
+            Ending::Lost => Ok(()),
+        };
+        self.kept(done.map_err(WorkError::from))?;
         Ok(())
     }
 
@@ -1627,7 +1729,7 @@ impl Runner {
             .state
             .store()
             .job_items()
-            .start(first, Some(id), work.now())
+            .start(work.lease(), first, Some(id), work.now())
             .await
         {
             return (id, keeps, store_end(&error));
@@ -1742,7 +1844,10 @@ impl Runner {
                 ItemEnd::Deferred { reason, until, .. } => {
                     let until = until.unwrap_or_else(|| later(self.now(), default_wait(&reason)));
                     for item in &open {
-                        self.store().job_items().defer(item.id, Some(until)).await?;
+                        self.store()
+                            .job_items()
+                            .defer(self.lease(), item.id, Some(until))
+                            .await?;
                     }
                     if until > later(self.now(), HOLD) {
                         self.release(Some((until, &reason))).await?;
@@ -1772,7 +1877,10 @@ impl Runner {
             Ending::Lost => return Ok(()),
             Ending::Shutdown => {
                 for item in &open {
-                    self.store().job_items().defer(item.id, None).await?;
+                    self.store()
+                        .job_items()
+                        .defer(self.lease(), item.id, None)
+                        .await?;
                 }
                 return Ok(self.release(None).await?);
             }
@@ -1923,8 +2031,14 @@ impl Runner {
     }
 }
 
-/// Works one claimed job to its end, or until it is given back.
-async fn run_job(state: ApiState, engine: EngineParts, job: Job, stopping: watch::Receiver<bool>) {
+/// Works one claimed job to its end, or until it is given back. `token`
+/// is the claim's: the job is held under it (F249).
+async fn run_job(
+    state: ApiState,
+    engine: EngineParts,
+    (job, token): (Job, Uuid),
+    stopping: watch::Receiver<bool>,
+) {
     let id = job.id;
     let Ok(Some(key)) = state.store().api_keys().get(job.api_key_id).await else {
         // Without its key nothing of the job can be fetched; it is looked
@@ -1933,7 +2047,7 @@ async fn run_job(state: ApiState, engine: EngineParts, job: Job, stopping: watch
         let _ = state
             .store()
             .jobs()
-            .release(id, state.jobs().worker, Some((again, "error")))
+            .release(Lease::new(id, token), Some((again, "error")))
             .await;
         return;
     };
@@ -1947,6 +2061,7 @@ async fn run_job(state: ApiState, engine: EngineParts, job: Job, stopping: watch
         state: state.clone(),
         engine,
         job: id,
+        token,
         key: Arc::clone(&key),
         session,
     };
@@ -1960,17 +2075,14 @@ async fn run_job(state: ApiState, engine: EngineParts, job: Job, stopping: watch
     });
     let nudge = state.jobs().watch(id);
     let lease = tokio::spawn(keep_lease(work.clone(), signal_tx, nudge, stopping));
-    let (stop, _) = watch::channel(false);
-    let mut runner = Runner {
-        work,
-        job,
-        signal,
-        stop,
-    };
+    let mut runner = Runner::new(work, job, signal);
     if key.is_active() {
         Box::pin(runner.run()).await;
-    } else if let Err(error) = runner.fail_all("key_disabled").await {
-        tracing::warn!(job = %id, %error, "a job of a disabled key could not be ended");
+    } else {
+        let ended = runner.fail_all("key_disabled").await;
+        if let Err(error) = runner.kept(ended) {
+            tracing::warn!(job = %id, %error, "a job of a disabled key could not be ended");
+        }
     }
     lease.abort();
     state.jobs().unwatch(id);
@@ -1998,11 +2110,15 @@ pub async fn run_worker(state: ApiState, shutdown: impl Future<Output = ()> + Se
         let free = most.saturating_sub(runners.len());
         if free > 0 && !fenced {
             let now = state.clock().now();
+            // Every claim is a lease of its own: its token is new, so that
+            // a runner whose lease another claim took (this server's too)
+            // writes nothing more of the job (F249).
+            let token = Uuid::now_v7();
             let claimed = state
                 .store()
                 .jobs()
                 .claim(
-                    state.jobs().worker,
+                    token,
                     crate::stored(now),
                     later(now, config.lease.get()),
                     u32::try_from(free).unwrap_or(u32::MAX),
@@ -2015,7 +2131,7 @@ pub async fn run_worker(state: ApiState, shutdown: impl Future<Output = ()> + Se
                         runners.spawn(run_job(
                             state.clone(),
                             engine.clone(),
-                            job,
+                            (job, token),
                             stopping.clone(),
                         ));
                     }
@@ -2028,6 +2144,7 @@ pub async fn run_worker(state: ApiState, shutdown: impl Future<Output = ()> + Se
         // fetches nothing more, and its cancel is not to wait for a slot
         // that a job of hours holds (F109).
         let now = state.clock().now();
+        let token = Uuid::now_v7();
         let cancelled = if fenced {
             Ok(Vec::new())
         } else {
@@ -2035,7 +2152,7 @@ pub async fn run_worker(state: ApiState, shutdown: impl Future<Output = ()> + Se
                 .store()
                 .jobs()
                 .claim_cancelled(
-                    state.jobs().worker,
+                    token,
                     crate::stored(now),
                     later(now, config.lease.get()),
                     CANCELLED_AT_ONCE,
@@ -2049,7 +2166,7 @@ pub async fn run_worker(state: ApiState, shutdown: impl Future<Output = ()> + Se
                     runners.spawn(run_job(
                         state.clone(),
                         engine.clone(),
-                        job,
+                        (job, token),
                         stopping.clone(),
                     ));
                 }
@@ -2153,7 +2270,8 @@ pub(crate) async fn carry_on(
         started_at: Some(now),
         finished_at: None,
     };
-    let worker = state.jobs().worker;
+    // The carried job's lease is new, as every claim's is (F249).
+    let token = Uuid::now_v7();
     state
         .store()
         .jobs()
@@ -2161,7 +2279,7 @@ pub(crate) async fn carry_on(
             &job,
             std::slice::from_ref(&item),
             now,
-            worker,
+            token,
             later(now, config.lease.get()),
         )
         .await?;
@@ -2175,7 +2293,7 @@ pub(crate) async fn carry_on(
         .carried
         .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let counted = Carried(state.clone());
-    let carrying = carried(state.clone(), Arc::clone(key), job, item, running);
+    let carrying = carried(state.clone(), Arc::clone(key), (job, token), item, running);
     tokio::spawn(async move {
         carrying.await;
         drop(counted);
@@ -2212,7 +2330,13 @@ async fn wait_or_cancel(
 /// again. A cancel of the job reaches the fetch at once: what waits for a
 /// persona is taken out of the scheduler's queue and the request ends
 /// `cancelled`; an attempt that is under way is finished (F109).
-async fn carried(state: ApiState, key: Arc<ApiKey>, job: Job, item: JobItem, running: Running) {
+async fn carried(
+    state: ApiState,
+    key: Arc<ApiKey>,
+    (job, token): (Job, Uuid),
+    item: JobItem,
+    running: Running,
+) {
     let id = job.id;
     let Some(engine) = state.engine().cloned() else {
         return;
@@ -2221,6 +2345,7 @@ async fn carried(state: ApiState, key: Arc<ApiKey>, job: Job, item: JobItem, run
         state: state.clone(),
         engine,
         job: id,
+        token,
         key,
         session: None,
     };
@@ -2232,14 +2357,8 @@ async fn carried(state: ApiState, key: Arc<ApiKey>, job: Job, item: JobItem, run
         state.jobs().watch(id),
         stopping,
     ));
-    let (stop, _) = watch::channel(false);
     let told = signal.clone();
-    let runner = Runner {
-        work,
-        job,
-        signal,
-        stop,
-    };
+    let runner = Runner::new(work, job, signal);
     let fetched = wait_or_cancel(running, told).await;
     let cancel = *runner.signal.borrow() == Signal::Cancel;
     let written = match fetched {
@@ -2280,7 +2399,12 @@ async fn carried(state: ApiState, key: Arc<ApiKey>, job: Job, item: JobItem, run
             let until = deferred
                 .retry_at
                 .filter(|_| deferred.reason != Refusal::ShuttingDown);
-            match runner.store().job_items().defer(item.id, until).await {
+            match runner
+                .store()
+                .job_items()
+                .defer(runner.lease(), item.id, until)
+                .await
+            {
                 Ok(_) => {
                     runner
                         .release(until.map(|until| (until, deferred.reason.as_str())))
@@ -2290,14 +2414,27 @@ async fn carried(state: ApiState, key: Arc<ApiKey>, job: Job, item: JobItem, run
             }
         }
         Ok(JobFetch::Stopped) | Err(_) => {
-            match runner.store().job_items().defer(item.id, None).await {
+            match runner
+                .store()
+                .job_items()
+                .defer(runner.lease(), item.id, None)
+                .await
+            {
                 Ok(_) => runner.release(None).await,
                 Err(error) => Err(error),
             }
         }
     };
-    if let Err(error) = written {
-        tracing::warn!(job = %id, %error, "a fetch that is carried on as a job could not be written back; its lease runs out");
+    match written {
+        Ok(()) => {}
+        // Another claim holds the job: whoever it is takes the item up as
+        // it stands (F249).
+        Err(error) if error.is_lease_lost() => {
+            tracing::info!(job = %id, "a fetch that is carried on as a job was taken over by another claim; nothing more of it is written here");
+        }
+        Err(error) => {
+            tracing::warn!(job = %id, %error, "a fetch that is carried on as a job could not be written back; its lease runs out");
+        }
     }
     lease.abort();
     state.jobs().unwatch(id);
