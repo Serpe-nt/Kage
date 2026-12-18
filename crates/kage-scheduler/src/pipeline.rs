@@ -400,6 +400,14 @@ pub struct Deferred {
     pub reason: Refusal,
     /// When it would be worth asking again, when the scheduler knows.
     pub retry_at: Option<DateTime<Utc>>,
+    /// Whether what stands in the way may be this request's own: a retry
+    /// that found no persona (`no_persona`) may not have the personas that
+    /// tried it (§8.3), and under `domain_concurrency: 1` one of them is
+    /// the site's one visitor, whose visit it waits to end. The site's
+    /// other pages may have that visitor, so a job does not hold them for
+    /// it (QA round four, sched-03, F240). `false` for whatever holds every
+    /// page of the site alike.
+    pub alone: bool,
 }
 
 /// How a fetch made for a job ended.
@@ -1569,6 +1577,10 @@ impl Pipeline {
             return Ok(Ran::Deferred(Deferred {
                 reason: refused.reason,
                 retry_at: refused.retry_at,
+                // A session's persona is every page's: it excludes nobody.
+                alone: refused.reason == Refusal::NoPersona
+                    && course.order.pin.is_none()
+                    && !course.progress.used().is_empty(),
             }));
         }
         let (outcome, reason) = if course.attempts.is_empty() {
@@ -1752,6 +1764,7 @@ impl Pipeline {
             return Ok(Ran::Deferred(Deferred {
                 reason: Refusal::ShuttingDown,
                 retry_at: None,
+                alone: false,
             }));
         }
         let (outcome, reason) = course.standing();
@@ -1794,6 +1807,7 @@ impl Pipeline {
                     return Ok(Err(Ran::Deferred(Deferred {
                         reason: Refusal::RobotsUnavailable,
                         retry_at,
+                        alone: false,
                     })));
                 }
                 metrics::robots_denied(reason);
@@ -1805,6 +1819,7 @@ impl Pipeline {
                     return Ok(Err(Ran::Deferred(Deferred {
                         reason: refused.reason,
                         retry_at: refused.retry_at,
+                        alone: false,
                     })));
                 }
                 (

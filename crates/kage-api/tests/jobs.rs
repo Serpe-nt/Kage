@@ -2034,6 +2034,142 @@ fn one_seat(gap_ms: u64) -> Value {
     } })
 }
 
+/// QA round four's sched-03 (F240): under `domain_concurrency: 1` a page
+/// whose retry may not have the site's one visitor (it tried the page and
+/// failed) waits for that visit to end, ten minutes after its last page.
+/// The batch's other pages do not wait with it: the visitor reads them at
+/// once, and the job is `paused` `no_persona` only when nothing but the
+/// retry is left. Before, the whole batch was `paused` `no_persona` for
+/// the visit while its visitor was free.
+#[tokio::test]
+async fn a_retry_that_waits_for_the_visit_to_end_does_not_hold_the_batch() {
+    let mut api = Api::start_with(2, 149, FAST, |config| {
+        quick(config);
+        config.scheduler.visit_idle = HumanDuration::new(Duration::from_mins(10));
+    })
+    .await;
+    // The first page answers a server error once, then it is served.
+    Mock::given(method("GET"))
+        .and(path("/visit/1"))
+        .respond_with(ResponseTemplate::new(503))
+        .up_to_n_times(1)
+        .mount(&api.lab.site)
+        .await;
+    pages(&api, "/visit", page("A page")).await;
+    let token = api.key(&[Scope::Jobs]).await;
+    let work = api.work();
+    let batch = json!({
+        "type": "batch",
+        "urls": urls("/visit", 3),
+        "defaults": { "level": 1, "max_retries": 1, "pacing": one_seat(200) },
+    });
+    let created = api.post(&token, "/v1/jobs", &batch).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    let job = created.json()["id"].as_str().unwrap().to_owned();
+
+    // Only the retry waits: the job is given back once the other two
+    // pages are read.
+    let paused = api
+        .job_until(&token, &job, |job| job["state"] == "paused")
+        .await;
+    assert_eq!(paused["paused"]["reason"], "no_persona", "{paused}");
+    assert_eq!(paused["items"]["succeeded"], 2, "{paused}");
+    let items = api.job_items(&token, &job).await;
+    let states: Vec<&str> = items
+        .iter()
+        .map(|item| item["state"].as_str().unwrap())
+        .collect();
+    assert_eq!(states, ["queued", "succeeded", "succeeded"], "{items:?}");
+    assert!(items[0]["not_before"].is_string(), "{items:?}");
+    // The site's visitor read them: the persona the first page failed on.
+    let visitor = personas_of(&api, &items[0]).await;
+    assert_eq!(visitor.len(), 1, "{visitor:?}");
+    assert_eq!(personas_of(&api, &items[1]).await, visitor);
+    assert_eq!(personas_of(&api, &items[2]).await, visitor);
+    assert_eq!(asked(&api, "/visit/1").await.len(), 1);
+
+    api.call(
+        Method::POST,
+        &format!("/v1/jobs/{job}/cancel"),
+        Some(&token),
+        None,
+    )
+    .await;
+    api.job_until(&token, &job, ended).await;
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F240 when the job changes hands: what an item waited for is not kept,
+/// so the worker that takes the job up again finds a retry with a time to
+/// come back at the head of its site. It waits by itself again: the site's
+/// other pages are read meanwhile, as they were before the job changed
+/// hands, instead of the whole site waiting for the retry's time.
+#[tokio::test]
+async fn a_retry_that_waits_for_the_visit_waits_by_itself_after_the_job_changed_hands() {
+    let mut api = Api::start_with(2, 149, FAST, |config| {
+        quick(config);
+        config.scheduler.visit_idle = HumanDuration::new(Duration::from_mins(10));
+    })
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/visit/1"))
+        .respond_with(ResponseTemplate::new(503))
+        .up_to_n_times(1)
+        .mount(&api.lab.site)
+        .await;
+    pages(&api, "/visit", page("A page")).await;
+    let token = api.key(&[Scope::Jobs]).await;
+    let work = api.work();
+    // The visitor's gap is three seconds: the second page waits for it
+    // while the first one's retry waits for the visit to end.
+    let batch = json!({
+        "type": "batch",
+        "urls": urls("/visit", 3),
+        "defaults": { "level": 1, "max_retries": 1, "pacing": one_seat(3000) },
+    });
+    let created = api.post(&token, "/v1/jobs", &batch).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    let job = created.json()["id"].as_str().unwrap().to_owned();
+    let mut waiting = false;
+    for _ in 0..200 {
+        let items = api.job_items(&token, &job).await;
+        if items[0]["not_before"].is_string() {
+            waiting = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(waiting, "the first page's retry did not wait");
+
+    // The server stops, and another takes the job up.
+    work.stop().await;
+    assert_eq!(asked(&api, "/visit/3").await.len(), 0);
+    let restarted = api.restarted_state();
+    let work = Background::start(&restarted, Arc::new(DirectTransport::system()));
+    let paused = api
+        .job_until(&token, &job, |job| job["state"] == "paused")
+        .await;
+    // What the retry waited for is not kept: the job says it waits.
+    assert_eq!(paused["paused"]["reason"], "waiting", "{paused}");
+    assert_eq!(paused["items"]["succeeded"], 2, "{paused}");
+    let items = api.job_items(&token, &job).await;
+    assert_eq!(items[0]["state"], "queued", "{items:?}");
+    assert!(items[0]["not_before"].is_string(), "{items:?}");
+    assert_eq!(asked(&api, "/visit/1").await.len(), 1);
+
+    api.call(
+        Method::POST,
+        &format!("/v1/jobs/{job}/cancel"),
+        Some(&token),
+        None,
+    )
+    .await;
+    api.job_until(&token, &job, ended).await;
+    work.stop().await;
+    api.shut_down().await;
+}
+
 #[tokio::test]
 async fn a_cancel_reaches_a_carried_fetch_and_a_job_queued_behind_the_limit_at_once() {
     // F109 (sched-07): a fetch that waits for the visitor's gap past its

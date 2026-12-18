@@ -1184,6 +1184,180 @@ async fn a_crawl_waits_out_what_holds_its_site_and_ends_at_its_deadline() {
     api.shut_down().await;
 }
 
+/// QA round four's sched-03 for a crawl (F240): under `domain_concurrency:
+/// 1` a page whose retry may not have the site's one visitor (it failed on
+/// it) waits for that visit to end, ten minutes after its last page. The
+/// crawl's other pages do not wait with it: the visitor reads them, and the
+/// crawl is `paused` `no_persona` only when nothing but the retry is left.
+#[tokio::test]
+async fn a_retry_that_waits_for_the_visit_to_end_does_not_hold_the_crawl() {
+    let mut api = Api::start_with(2, 149, FAST, |config| {
+        quick(config);
+        config.scheduler.visit_idle = HumanDuration::new(Duration::from_mins(10));
+    })
+    .await;
+    // The first link answers a server error once, then it is served.
+    Mock::given(method("GET"))
+        .and(path("/v1"))
+        .respond_with(ResponseTemplate::new(503))
+        .up_to_n_times(1)
+        .mount(&api.lab.site)
+        .await;
+    let site = [
+        leaf("/", &["/v1", "/v2", "/v3"]),
+        leaf("/v1", &[]),
+        leaf("/v2", &[]),
+        leaf("/v3", &[]),
+    ];
+    serve(&api, &site, Duration::ZERO).await;
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let one_seat = json!({ "custom": {
+        "gap_ms": { "dist": "uniform", "min": 200, "max": 200 },
+        "burst_pages": { "min": 50, "max": 50 },
+        "burst_break_ms": { "dist": "uniform", "min": 0, "max": 0 },
+        "daily_cap_per_persona_per_domain": 100_000,
+        "domain_concurrency": 1,
+        "domain_rpm": 1000,
+    } });
+    let body = json!({
+        "type": "crawl", "seeds": [Api::url("/")], "max_depth": 1,
+        "defaults": { "level": 1, "max_retries": 1, "pacing": one_seat },
+    });
+    let reply = api.post(&token, "/v1/jobs", &body).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+
+    // Only the retry waits: the crawl is given back once the others are
+    // read.
+    let paused = api
+        .job_until(&token, &id, |job| job["state"] == "paused")
+        .await;
+    assert_eq!(paused["paused"]["reason"], "no_persona", "{paused}");
+    assert_eq!(paused["items"]["succeeded"], 3, "{paused}");
+    let items = api.job_items(&token, &id).await;
+    assert_eq!(items.len(), 4, "{items:?}");
+    let state = |page: &str| {
+        items
+            .iter()
+            .find(|item| path_of(item) == page)
+            .map(|item| item["state"].clone())
+    };
+    assert_eq!(state("/v1"), Some(json!("queued")), "{items:?}");
+    for page in ["/", "/v2", "/v3"] {
+        assert_eq!(state(page), Some(json!("succeeded")), "{items:?}");
+    }
+    // One visitor read the site, the one the first link failed on.
+    let mut visitors = BTreeSet::new();
+    for item in &items {
+        visitors.extend(personas_of(&api, item["request_id"].as_str().unwrap()).await);
+    }
+    assert_eq!(visitors.len(), 1, "{visitors:?}");
+    let read = asked(&api).await;
+    assert_eq!(
+        read.iter().filter(|page| *page == "/v1").count(),
+        1,
+        "{read:?}"
+    );
+
+    api.call(
+        Method::POST,
+        &format!("/v1/jobs/{id}/cancel"),
+        Some(&token),
+        None,
+    )
+    .await;
+    api.job_until(&token, &id, ended).await;
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F240 when the crawl changes hands: the worker that takes it up again
+/// finds a page whose retry waits for the visit to end. It waits by itself
+/// again, and the crawl's other pages are read meanwhile.
+#[tokio::test]
+async fn a_retry_that_waits_for_the_visit_waits_by_itself_after_the_crawl_changed_hands() {
+    let mut api = Api::start_with(2, 149, FAST, |config| {
+        quick(config);
+        config.scheduler.visit_idle = HumanDuration::new(Duration::from_mins(10));
+    })
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/v1"))
+        .respond_with(ResponseTemplate::new(503))
+        .up_to_n_times(1)
+        .mount(&api.lab.site)
+        .await;
+    let site = [
+        leaf("/", &["/v1", "/v2", "/v3"]),
+        leaf("/v1", &[]),
+        leaf("/v2", &[]),
+        leaf("/v3", &[]),
+    ];
+    serve(&api, &site, Duration::ZERO).await;
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    // A gap of three seconds: the next page waits for it while the first
+    // link's retry waits for the visit to end.
+    let one_seat = json!({ "custom": {
+        "gap_ms": { "dist": "uniform", "min": 3000, "max": 3000 },
+        "burst_pages": { "min": 50, "max": 50 },
+        "burst_break_ms": { "dist": "uniform", "min": 0, "max": 0 },
+        "daily_cap_per_persona_per_domain": 100_000,
+        "domain_concurrency": 1,
+        "domain_rpm": 1000,
+    } });
+    let body = json!({
+        "type": "crawl", "seeds": [Api::url("/")], "max_depth": 1,
+        "defaults": { "level": 1, "max_retries": 1, "pacing": one_seat },
+    });
+    let reply = api.post(&token, "/v1/jobs", &body).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+    let mut waiting = false;
+    for _ in 0..400 {
+        let items = api.job_items(&token, &id).await;
+        if items
+            .iter()
+            .any(|item| path_of(item) == "/v1" && item["not_before"].is_string())
+        {
+            waiting = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(waiting, "the first link's retry did not wait");
+
+    // The server stops, and another takes the crawl up.
+    work.stop().await;
+    let restarted = api.restarted_state();
+    let again = common::Background::worker_only(&restarted);
+    let paused = api
+        .job_until(&token, &id, |job| job["state"] == "paused")
+        .await;
+    assert_eq!(paused["items"]["succeeded"], 3, "{paused}");
+    let items = api.job_items(&token, &id).await;
+    let v1 = items.iter().find(|item| path_of(item) == "/v1").unwrap();
+    assert_eq!(v1["state"], "queued", "{items:?}");
+    let read = asked(&api).await;
+    assert_eq!(
+        read.iter().filter(|page| *page == "/v1").count(),
+        1,
+        "{read:?}"
+    );
+
+    api.call(
+        Method::POST,
+        &format!("/v1/jobs/{id}/cancel"),
+        Some(&token),
+        None,
+    )
+    .await;
+    api.job_until(&token, &id, ended).await;
+    again.stop().await;
+    api.shut_down().await;
+}
+
 #[tokio::test]
 async fn a_link_no_request_can_be_made_for_is_skipped_and_costs_no_page() {
     // F139 (crawl-07): two links of 9 000 characters and then a page. The

@@ -285,6 +285,9 @@ enum ItemEnd {
     Deferred {
         reason: String,
         until: Option<DateTime<Utc>>,
+        /// It may wait by itself: the site's other pages are not held for
+        /// it ([`kage_scheduler::pipeline::Deferred::alone`], F240).
+        alone: bool,
     },
     /// The stop signal took it out of the scheduler's queue.
     Stopped,
@@ -324,6 +327,7 @@ fn store_failed() -> ItemEnd {
     ItemEnd::Deferred {
         reason: "store".to_owned(),
         until: None,
+        alone: false,
     }
 }
 
@@ -383,6 +387,30 @@ fn page_ended_on(held: &mut HashMap<String, (DateTime<Utc>, String)>, site: &str
     {
         held.remove(site);
     }
+}
+
+/// The items of a batch that wait by themselves, and what for: a retry that
+/// may not have the site's visitor waits for that visit to end, and the
+/// site's other items go on to the visitor meanwhile (QA round four,
+/// sched-03, F240). Each keeps its `not_before`.
+type Alone = HashMap<JobItemId, String>;
+
+/// Whether `item` waits by itself at `now`.
+fn waits_alone(alone: &Alone, item: &JobItem, now: DateTime<Utc>) -> bool {
+    alone.contains_key(&item.id) && item.not_before.is_some_and(|until| until > now)
+}
+
+/// When the first item of a site's queue may go, when every one of them
+/// waits by itself; `None` when one may go now, or none waits by itself.
+fn alone_until(
+    alone: &Alone,
+    queue: &VecDeque<JobItem>,
+    now: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
+    if !queue.iter().all(|item| waits_alone(alone, item, now)) {
+        return None;
+    }
+    queue.iter().filter_map(|item| item.not_before).min()
 }
 
 /// What an item that failed says: the reason the scheduler gave, else the
@@ -528,6 +556,17 @@ impl Work {
         Ok(Ok(Some(store.attempts().list_for_request(id).await?)))
     }
 
+    /// Whether a persona made an attempt of an item's request before: its
+    /// retry may not have that persona, and may wait for what is its own
+    /// (F240).
+    async fn tried(&self, request: Option<RequestId>) -> Result<bool, StoreError> {
+        let Some(id) = request else {
+            return Ok(false);
+        };
+        let attempts = self.state.store().attempts().list_for_request(id).await?;
+        Ok(attempts.iter().any(|attempt| attempt.persona_id.is_some()))
+    }
+
     /// Counts a page against the key's daily budget; `Err` with the time
     /// to come back when it is used up.
     async fn spend_page(&self) -> Result<(), ItemEnd> {
@@ -561,6 +600,7 @@ impl Work {
                 Err(ItemEnd::Deferred {
                     reason: ErrorCode::BudgetExhausted.as_str().to_owned(),
                     until: tomorrow,
+                    alone: false,
                 })
             }
             // The key's pages of the day could not be counted because the
@@ -607,6 +647,7 @@ impl Work {
             Ok(JobFetch::Deferred(deferred)) => ItemEnd::Deferred {
                 reason: deferred.reason.as_str().to_owned(),
                 until: deferred.retry_at,
+                alone: deferred.alone,
             },
             Ok(JobFetch::Stopped) | Err(SchedulerError::ShuttingDown) => ItemEnd::Stopped,
             Err(SchedulerError::Pacing(_)) => ItemEnd::Failed {
@@ -1129,13 +1170,27 @@ impl Runner {
             .clone()
             .unwrap_or_else(|| "waiting".to_owned());
         // A site whose next item is not to be taken up yet is left alone.
-        let mut held: HashMap<String, (DateTime<Utc>, String)> = queues
-            .iter()
-            .filter_map(|(site, queue)| {
-                let until = queue.front()?.not_before?;
-                Some((site.clone(), (until, waited_for.clone())))
-            })
-            .collect();
+        // Items that wait by themselves, and what for: the site's other
+        // items go on meanwhile (F240). What an item waited for is not
+        // kept, so one that a persona tried before may have waited for
+        // what is its own: it waits by itself again, and the site's next
+        // item is asked, and told so when the site waits too.
+        let mut held: HashMap<String, (DateTime<Utc>, String)> = HashMap::new();
+        let mut alone: Alone = HashMap::new();
+        let now = self.now();
+        for (site, queue) in &queues {
+            for item in queue {
+                let Some(until) = item.not_before.filter(|until| *until > now) else {
+                    continue;
+                };
+                if self.work.tried(item.request_id).await? {
+                    alone.insert(item.id, waited_for.clone());
+                } else {
+                    held.insert(site.clone(), (until, waited_for.clone()));
+                    break;
+                }
+            }
+        }
         let mut running: HashMap<String, u32> = HashMap::new();
         let mut set: JoinSet<Ended> = JoinSet::new();
         let stop = self.stop.subscribe();
@@ -1145,6 +1200,7 @@ impl Runner {
                 let reason = held
                     .values()
                     .map(|(_, reason)| reason.as_str())
+                    .chain(alone.values().map(String::as_str))
                     .next()
                     .unwrap_or("waiting")
                     .to_owned();
@@ -1163,13 +1219,21 @@ impl Runner {
                     if held.get(site).is_some_and(|(until, _)| *until > now) {
                         break;
                     }
+                    // The first item in order that does not wait by itself.
+                    let Some(next) = queue
+                        .iter()
+                        .position(|item| !waits_alone(&alone, item, now))
+                    else {
+                        break;
+                    };
                     let Ok(place) = Arc::clone(&self.hub().in_flight).try_acquire_owned() else {
                         starved = true;
                         break 'sites;
                     };
-                    let Some(item) = queue.pop_front() else {
+                    let Some(item) = queue.remove(next) else {
                         break;
                     };
+                    alone.remove(&item.id);
                     held.remove(site);
                     *running.entry(site.clone()).or_default() += 1;
                     let known = named.then(|| Visitors {
@@ -1188,11 +1252,16 @@ impl Runner {
             }
             queues.retain(|_, queue| !queue.is_empty());
 
-            // When to look again if nothing comes back first.
+            // When to look again if nothing comes back first: when a held
+            // site's time is up, or the first item of a site whose every
+            // item waits by itself may go.
             let next = queues
-                .keys()
-                .filter(|site| running.get(*site).copied().unwrap_or(0) < most)
-                .filter_map(|site| held.get(site).map(|(until, _)| *until))
+                .iter()
+                .filter(|(site, _)| running.get(*site).copied().unwrap_or(0) < most)
+                .filter_map(|(site, queue)| match held.get(site) {
+                    Some((until, _)) => Some(*until),
+                    None => alone_until(&alone, queue, now),
+                })
                 .min();
             if set.is_empty() {
                 if queues.is_empty() {
@@ -1200,11 +1269,16 @@ impl Runner {
                     return Ok(());
                 }
                 if let Some(until) = next.filter(|until| *until > later(now, HOLD)) {
-                    // Everything left waits: the job is given back.
+                    // Everything left waits: the job is given back, with
+                    // what the first of it waits for.
                     let reason = held
                         .values()
+                        .map(|(until, reason)| (*until, reason.as_str()))
+                        .chain(queues.values().flatten().filter_map(|item| {
+                            Some((item.not_before?, alone.get(&item.id)?.as_str()))
+                        }))
                         .min_by_key(|(until, _)| *until)
-                        .map_or("waiting", |(_, reason)| reason.as_str());
+                        .map_or("waiting", |(_, reason)| reason);
                     self.release(Some((until, reason))).await?;
                     return Ok(());
                 }
@@ -1222,7 +1296,8 @@ impl Runner {
                     if let Some(count) = running.get_mut(&ended.site) {
                         *count = count.saturating_sub(1);
                     }
-                    self.item_back(ended, &mut queues, &mut held, &mut visitors, most).await?;
+                    let waits = (&mut held, &mut alone);
+                    self.item_back(ended, &mut queues, waits, &mut visitors, most).await?;
                 }
                 _ = self.signal.changed() => {}
                 () = tokio::time::sleep(wake) => {}
@@ -1235,7 +1310,7 @@ impl Runner {
         &self,
         ended: Ended,
         queues: &mut BTreeMap<String, VecDeque<JobItem>>,
-        held: &mut HashMap<String, (DateTime<Utc>, String)>,
+        (held, alone): (&mut HashMap<String, (DateTime<Utc>, String)>, &mut Alone),
         visitors: &mut HashMap<String, Vec<PersonaId>>,
         most: u32,
     ) -> Result<(), WorkError> {
@@ -1280,13 +1355,31 @@ impl Runner {
                 self.finish_item(item, JobItemState::Failed, outcome, Some(error))
                     .await?;
             }
-            ItemEnd::Deferred { reason, until } => {
+            ItemEnd::Deferred {
+                reason,
+                until,
+                alone: own,
+            } => {
                 let until = until.unwrap_or_else(|| later(self.now(), default_wait(&reason)));
                 self.store().job_items().defer(item.id, Some(until)).await?;
                 item.state = JobItemState::Queued;
                 item.not_before = Some(until);
-                held.insert(site.clone(), (until, reason));
-                queues.entry(site).or_default().push_front(item);
+                if own {
+                    // Its retry waits for a persona the site's other items
+                    // need not wait for (the end of the visit of the one
+                    // that tried it): they go on, it keeps its place and
+                    // goes first once its time comes (F240).
+                    alone.insert(item.id, reason);
+                    let queue = queues.entry(site).or_default();
+                    let at = queue
+                        .iter()
+                        .position(|other| other.seq > item.seq)
+                        .unwrap_or(queue.len());
+                    queue.insert(at, item);
+                } else {
+                    held.insert(site.clone(), (until, reason));
+                    queues.entry(site).or_default().push_front(item);
+                }
             }
             ItemEnd::Stopped => {
                 // Nobody asked it to stop yet: it waits its turn again.
@@ -1547,7 +1640,8 @@ impl Runner {
                     self.finalize(Some(&error)).await?;
                     return Ok(());
                 }
-                ItemEnd::Deferred { reason, until } => {
+                // A flow is one unit: it waits whole, however it waits.
+                ItemEnd::Deferred { reason, until, .. } => {
                     let until = until.unwrap_or_else(|| later(self.now(), default_wait(&reason)));
                     for item in &open {
                         self.store().job_items().defer(item.id, Some(until)).await?;
@@ -2136,7 +2230,7 @@ mod tests {
             SchedulerError::Store(kage_store::StoreError::Unreachable(Duration::from_secs(3)));
         assert!(matches!(
             scout_unknown(&cut),
-            ItemEnd::Deferred { ref reason, until: None } if reason == "store"
+            ItemEnd::Deferred { ref reason, until: None, alone: false } if reason == "store"
         ));
         assert!(matches!(
             scout_unknown(&SchedulerError::ShuttingDown),
