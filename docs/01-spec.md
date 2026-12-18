@@ -1808,7 +1808,15 @@ opened with a click and chosen with the arrow keys and `Enter`, `back` is
 `Alt` and the left arrow. A step with `human: false` is done by the
 driver and is visible to a page as such. The first step that fails ends
 the flow; a flow's `behavior` gives the seed and whether typing makes
-typos.
+typos. A `goto` the site answers with no page (a `204`, a `205`, a `304`
+the browser kept no page for, a redirect before it included) succeeds,
+and a capture after it, until a step leads the tab to another document
+or address, is that answer, asked for at the `goto`'s address
+(§10.2; QA round four, b85-01); the steps after it act on what the tab
+shows: the page before (or `about:blank`) after a `204` or `205`, and on
+Chrome after such a `304`, while Camoufox shows the 304's empty page under
+a history entry of its own. The challenge signals of such a capture are
+read from the page the tab shows (review of #106).
 
 **Pacing (contract 1.2.0).** With `behavior.pace` a flow paces itself the
 way a person does. After every step that arrived on a page (a `goto`, or a
@@ -1957,7 +1965,9 @@ page the tab shows, not that hop's own address): a way back taken before
 the redirect came drops it (and goes back: the load it broke off is no
 failure of the step's), a page the way back brought back names nothing
 it was once sent on to (that departure was answered) unless its own
-script sent the tab on since, and a redirect that arrived names nothing.
+script sent the tab on since, and a redirect that arrived names nothing,
+nor one whose target answered with no page (a `304` Chrome kept no page
+for, which leaves the tab on the page before; review of #106).
 Only a web address is named (a redirect to `file:`, `data:` or
 `javascript:` names no site, and the page's own address decides), and
 never the page the hop left, where its redirect led back to it (reviews
