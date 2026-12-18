@@ -187,8 +187,10 @@ days). What to do:
 - Wait for the proxy ([proxies.md](proxies.md#states)).
 - Give the site another scout, `POST /v1/admin/sites/{site}/scout`
   ([api.md](api.md#robotstxt)). The new scout's proxy is the site's plain
-  exit from then on: one more address has then said "kage" to the site.
-  Do it for a proxy that will not be back soon.
+  exit from then on: one more address has then said "kage" to the site,
+  and the scout before it, whose address may have said it too, reads the
+  site like any persona from then on (spec §25). Do it for a proxy that
+  will not be back soon.
 - Ask for the page at level 2 or 3, which a persona reads from its own
   address.
 
