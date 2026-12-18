@@ -172,9 +172,14 @@ impl Rig {
         }
     }
 
-    /// The `Proxy-Authorization` of a persona's clients.
+    /// The `Proxy-Authorization` of a persona's clients, as this
+    /// forwarder hands it out (F241: it relays no persona it did not).
     fn credential(&self, persona: PersonaId) -> String {
-        basic(&persona.to_string(), &self.tokens.token(persona))
+        let handed = self
+            .forwarder
+            .egress()
+            .endpoint_for(persona, ProxyId::new(), Via::Http);
+        basic(handed.username.expose(), handed.password.expose())
     }
 
     /// The `Proxy-Authorization` of a plain client of `route`.
@@ -432,6 +437,68 @@ async fn a_client_without_a_personas_credential_is_asked_for_one() {
     assert_eq!(rig.provider.refused(), 0);
     assert_eq!(rig.forwarder.meter().totals(), (0, 0));
     assert_eq!(rig.forwarder.counts(), (0, attempts.len() as u64));
+    rig.stop().await;
+}
+
+/// F241 (QA round four, lock-05): a server killed while a page was read
+/// left the page's browser open in its sidecar, under a credential that is
+/// as good after the restart (it is made from the master key); the new
+/// server's forwarder relayed its navigation, and the site was asked for a
+/// page of a cancelled job. A forwarder relays a persona only once it has
+/// handed it out itself: what another process handed out is refused like
+/// a route, and noted nowhere an attempt of this one reads.
+#[tokio::test]
+async fn a_persona_this_forwarder_did_not_hand_out_is_not_relayed() {
+    // The process that is killed: it hands the persona's browser its
+    // credential.
+    let mut killed = Rig::start(settings()).await;
+    let left_open = killed.credential(id(0));
+    killed.stop().await;
+
+    let mut rig = Rig::start(settings()).await;
+    let shop = shop().await;
+    rig.provider.route("shop.kage.test:443", *shop.address());
+    let meter = Arc::clone(rig.forwarder.meter());
+    let began = tokio::time::Instant::now();
+    // A tunnel gets the bare `403` of a refused route, and a plain request
+    // no answer at all.
+    let (mut client, head) = rig.tunnel_with(&left_open, "shop.kage.test:443").await;
+    assert_eq!(head, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+    assert_eq!(client.rest().await, "");
+    let mut client = rig.client().await;
+    client
+        .send(&format!(
+            "GET http://shop.kage.test/page HTTP/1.1\r\nHost: shop.kage.test\r\n\
+             Proxy-Authorization: {left_open}\r\n\r\n"
+        ))
+        .await;
+    assert_eq!(client.rest().await, "");
+    // Nothing reached the provider, nothing was counted, and nothing was
+    // noted for an attempt: no attempt of this process is the browser's.
+    assert_eq!(rig.provider.seen().len(), 0);
+    assert_eq!(rig.provider.tunnels().len(), 0);
+    assert_eq!(meter.totals(), (0, 0));
+    assert_eq!(rig.forwarder.counts(), (0, 2));
+    let caller = Caller::Persona(id(0));
+    for target in [("shop.kage.test", 443), ("shop.kage.test", 80)] {
+        assert!(!meter.unrelayed_since(caller, [target], began));
+        assert!(!meter.unreached_since(caller, [target], began));
+        assert!(!meter.credential_refused_since(caller, [target], began));
+        assert_eq!(meter.refused_since(caller, [target], began), None);
+    }
+
+    // Once this process hands the persona out, the same credential is
+    // relayed: a context it opens again for the persona.
+    let handed = rig.credential(id(0));
+    assert_eq!(handed, left_open);
+    let (_client, head) = rig.tunnel_with(&handed, "shop.kage.test:443").await;
+    assert_eq!(head, "HTTP/1.1 200 Connection Established\r\n\r\n");
+    // Handing out one persona hands out no other.
+    let other = basic(&id(1).to_string(), &rig.tokens.token(id(1)));
+    rig.table.set(id(1), Ok(rig.provider.endpoint()));
+    let (_client, head) = rig.tunnel_with(&other, "shop.kage.test:443").await;
+    assert!(head.starts_with("HTTP/1.1 403 "), "{head}");
+    assert_eq!(rig.provider.tunnels().len(), 1);
     rig.stop().await;
 }
 

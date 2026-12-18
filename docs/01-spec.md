@@ -778,7 +778,16 @@ aside (F189).
 context and http client is given the forwarder as its proxy, under a
 credential that only names the persona: its id as the user name and a
 token derived from the master key (HMAC-SHA-256, 128 bits) as the password,
-the same after a restart. The forwarder then
+the same after a restart, so that a sidecar's context outlives a restart
+and the new process takes it up again. A forwarder relays a persona only
+once its own process has handed the persona its credential (opened or
+took up a context of it, built its http client, ran its self-test): a
+browser that a killed process left reading a page holds a credential as
+good, and its navigation would leave through the new process's forwarder
+(QA round four's lock-05, F241). It is refused like a route (a bare `403`,
+no answer to a plain request) and noted nowhere an attempt reads; once
+the new process takes that persona up again, its context, and whatever the
+browser still had under way in it, is relayed as its own. The forwarder then
 
 - looks up that persona's own proxy and connects to it and nowhere else,
   adding the provider's credentials, so those never enter a browser or a
