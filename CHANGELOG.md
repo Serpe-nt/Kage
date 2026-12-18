@@ -849,6 +849,13 @@ version's date is the day, in UTC, its tag was made.
   without XKB, or one that refuses the request, is left alone for good.
   The parity case of typing-01 compares the lent keys letter by letter,
   so that a fast hand's overlapping keys do not fail it.
+- **A key given back is not lent again before it is reset (F252, its
+  first part).** Giving back the keys a text was lent freed them at once
+  and set them to no symbol a moment later: a typing that started in
+  between (a stopped step's late give-back and the next step's text) was
+  lent the same key, and the reset took its character away, so the key
+  typed nothing. A key on its way back is now held back from lending until
+  it has no symbol; a text that starts meanwhile gets another spare key.
 
 ### Changed
 
