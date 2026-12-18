@@ -118,6 +118,29 @@ version's date is the day, in UTC, its tag was made.
   time, and a loaded runner carried that fetch on (`202`, seen once in
   #98's CI). A carried fill is now waited for until its job ends, and the
   wall time is 2 s, long enough for the page the cache serves.
+- **A read while the tab waits for the next page is no stuck renderer (QA
+  round four, flow-01, F238).** On Chromium a flow whose click sent the tab
+  to a page that answered late or never marked the page as one whose
+  renderer is stuck as soon as a read waited 10 s for that page (Chrome
+  answers no read of a tab between two documents): the look at the focus
+  after the click took 12 s, every later read failed, and a step after the
+  click that read the page failed `flow_step_failed`, so the dead site was
+  booked nothing. A read that waits out the limit while a navigation
+  of the tab is under way now ends every read of the page at once as a
+  `timeout` of the address the tab was sent to, until that navigation
+  ends. A step that fails while the tab waits for such a document (one
+  that reads the page, or waits for an address or an element that never
+  came) fails `timeout` with its own words after it, the result names the
+  address (`unanswered_url`) and Kage books the timeout there, whatever
+  step comes after the click; Firefox, which reads the page before at
+  once, is as it was (F235). The look at the focus and the way back no longer ask
+  such a tab anything; a page whose reads go unanswered while no
+  navigation is under way is still a stuck renderer (F103).
+- **Chrome's way back from a redirect still under way (F253).** A `back`
+  right after a click whose redirect had not arrived failed on Chromium
+  ("the page before did not finish loading") because the steps before it
+  had taken the page for a stuck one (flow-01). It now goes back as on
+  Firefox; #101's parity case asserts it.
 - **A crawl's link answered with no content (QA round three, crawl-02).**
   At level 2 a clicked link the site answered `204` or `205` came back
   `ok`, reason `download`, with no status, in Chromium and Camoufox, or,

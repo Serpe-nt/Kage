@@ -199,7 +199,15 @@ interface Tabs {
  * page with another title loads (F201). One with `revalidated` in it is
  * answered `304`, and the driver names the kept page's head (F178); one
  * with `chrome403` in it gets an empty `403` Chrome replaces with its own
- * page, which only the driver's debugger saw (F204).
+ * page, which only the driver's debugger saw (F204). One with
+ * `waits=<address>` loads, and its script then sends the tab there: until
+ * that document comes the page answers no read, as Chrome's does, and it
+ * comes after `answers=<ms>`, or never; with `breaks=<ms>` the request
+ * fails after that long instead; with `reads` the page answers its reads
+ * meanwhile, as Firefox's does (QA round four, flow-01). One with
+ * `brokenoff` in it is asked for and broken off with no answer, the tab
+ * still on the page before, as Chrome breaks off a `304` it kept no page
+ * for; with `stuck` in it too, the page before answers no read from then on.
  * Each tab keeps a history as Chrome keeps it: the blank page it began
  * with stays an entry, every navigation adds one, and the browser's own way
  * back moves to the entry before without asking anyone for it.
@@ -263,7 +271,10 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     // The title of the document the tab shows.
     let title = 'A page';
     const never = new Promise<never>(() => undefined);
-    const reading = <T>(value: T): Promise<T> => (stuck ? never : Promise.resolve(value));
+    // The document the tab waits for, while it waits: no read is answered before it comes.
+    let committing: Promise<void> | null = null;
+    const reading = <T>(value: T): Promise<T> =>
+      stuck ? never : committing !== null ? committing.then(() => value) : Promise.resolve(value);
     const mainFrame = { url: () => address };
     const answer = (
       url: string,
@@ -340,6 +351,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
         // The document the tab showed: a load the browser breaks off leaves it.
         const shownUri = documentUri;
         documentUri = null;
+        committing = null;
         unanswered = [];
         title = 'A page';
         if (url.includes('chrome403')) {
@@ -350,6 +362,11 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
         }
         if (url.includes('fail')) {
           return Promise.reject(new Error('net::ERR_NAME_NOT_RESOLVED'));
+        }
+        if (url.includes('brokenoff')) {
+          emit('request', answer(url).request());
+          stuck = url.includes('stuck');
+          return Promise.reject(new Error('net::ERR_ABORTED'));
         }
         if (url.includes('saves-file')) {
           // Chrome over plain http: the answer is a file it holds for the
@@ -564,6 +581,37 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
           emit('response', fetched(site('/api/polls'), { ms: 300, first: () => undefined }));
         }
         stuck = url.includes('stuck') || url.includes('crash');
+        const waits = sent('waits');
+        if (waits !== null) {
+          const asked = answer(waits);
+          emit('request', asked.request());
+          let commit: () => void = () => undefined;
+          // With `reads` the page answers its reads meanwhile, as Firefox's does.
+          committing =
+            sent('reads') === null
+              ? new Promise<void>((resolve) => {
+                  commit = resolve;
+                })
+              : null;
+          const answers = sent('answers');
+          const breaks = sent('breaks');
+          if (answers !== null) {
+            setTimeout(() => {
+              address = waits;
+              history.push(waits);
+              title = 'Where it went';
+              emit('response', asked);
+              committing = null;
+              commit();
+            }, Number(answers));
+          } else if (breaks !== null) {
+            setTimeout(() => {
+              emit('requestfailed', asked.request());
+              committing = null;
+              commit();
+            }, Number(breaks));
+          }
+        }
         if (url.includes('crash')) {
           setTimeout(() => {
             emit('crash');
@@ -1922,5 +1970,131 @@ describe('a page that stops answering (F103)', () => {
     const final = events.find((event) => event.type === 'final');
     expect(final?.type === 'final' ? final.ok : null).toBe(false);
     expect(final?.type === 'final' ? final.result.error?.code : null).toBe('timeout');
+    expect(final?.type === 'final' ? final.result.error?.message : null).toContain(
+      'renderer is stuck',
+    );
+  });
+
+  // QA round four, flow-01: Chrome answers no read of a tab between two
+  // documents until the next one comes.
+  const flowOn = async (on: PageSession, actions: FlowRequest['actions']) => {
+    const events: FlowEvent[] = [];
+    await on.flow({ actions, capture }, env, (event) => events.push(event));
+    const steps = events.flatMap((event) => (event.type === 'step' ? [event] : []));
+    const final = events.flatMap((event) => (event.type === 'final' ? [event] : []))[0];
+    return { steps, final };
+  };
+
+  it('takes a read that waits for the next document past the limit for a timeout of where the tab was sent, not a stuck renderer (flow-01)', async () => {
+    const { session: on, tabs } = session(300);
+    const dead = site('/dead');
+    const run = await flowOn(on, [
+      { action: 'goto', url: site(`/a?waits=${encodeURIComponent(dead)}`) },
+      { action: 'wait_for', ms: 20 },
+      { action: 'assert', text_contains: 'A page' },
+    ]);
+    expect(run.steps.map((step) => [step.action, step.ok])).toEqual([
+      ['goto', true],
+      ['wait_for', true],
+      ['assert', false],
+    ]);
+    // The look at the focus around each step does not ask a page that
+    // waits for its next document: no step waits out the limit for it.
+    expect(run.steps[1]?.duration_ms).toBeLessThan(250);
+    // The step that read reports a timeout of the address that did not
+    // answer, which Kage books to it.
+    const failed = run.steps[2]?.error ?? '';
+    expect(failed).toMatch(/^timeout: /);
+    expect(failed).toContain(dead);
+    expect(failed).not.toContain('renderer is stuck');
+    expect(run.final?.result.error).toMatchObject({ code: 'timeout' });
+    expect(run.final?.result.error?.message).toContain(dead);
+    expect(run.final?.result.unanswered_url).toBe(dead);
+    expect(run.final?.result).toMatchObject({ dom_html: null, title: null });
+
+    // The next request gets a fresh tab, as it would after any flow, and is served.
+    const next = await navigate(on, site('/after'));
+    expect(tabs.fresh).toBe(1);
+    expect(next.error).toBeNull();
+  });
+
+  it('reads the page again once the document the tab waited for came (flow-01)', async () => {
+    const { session: on } = session(200);
+    const there = site('/there');
+    const run = await flowOn(on, [
+      { action: 'goto', url: site(`/a?waits=${encodeURIComponent(there)}&answers=700`) },
+      { action: 'extract', capture },
+      { action: 'wait_for', ms: 900 },
+      { action: 'extract', capture },
+    ]);
+    expect(run.steps.map((step) => step.ok)).toEqual([true, true, true, true]);
+    // While the tab waited past the limit, nothing of the page was read.
+    expect(run.steps[1]?.capture).toMatchObject({
+      error: { code: 'timeout' },
+      unanswered_url: there,
+      dom_html: null,
+    });
+    // Once it came, it is read as any page is.
+    expect(run.steps[3]?.capture).toMatchObject({
+      error: null,
+      final_url: there,
+      title: 'Where it went',
+      unanswered_url: null,
+    });
+    expect(run.final?.result.error).toBeNull();
+  });
+
+  it('still takes a page whose reads go unanswered once the tab waits for nothing for a stuck one (flow-01)', async () => {
+    const { session: on } = session(200);
+    // The page's script sent the tab on, the request failed, and the
+    // page's own script never yields.
+    const run = await flowOn(on, [
+      {
+        action: 'goto',
+        url: site(`/stuck-page?waits=${encodeURIComponent(site('/gone'))}&breaks=20`),
+      },
+      { action: 'wait_for', ms: 60 },
+      { action: 'assert', selector: 'p' },
+    ]);
+    expect(run.steps.map((step) => step.ok)).toEqual([true, true, false]);
+    expect(run.steps[2]?.error).toContain('renderer is stuck');
+    expect(run.final?.result.error?.message).toContain('renderer is stuck');
+  });
+
+  it('waits for nothing after a goto the browser broke off, and takes a page that then answers no read for a stuck one (flow-01)', async () => {
+    const { session: on } = session(200);
+    const run = await flowOn(on, [
+      { action: 'goto', url: site('/a') },
+      { action: 'goto', url: site('/stuck-brokenoff') },
+    ]);
+    expect(run.steps.map((step) => step.ok)).toEqual([true, false]);
+    // The load was broken off: the tab shows the page before and waits for
+    // no document, so a read it never answers is a stuck renderer's.
+    expect(run.final?.result.error?.message).toContain('renderer is stuck');
+    expect(run.final?.result.final_url).toBe(site('/a'));
+  });
+
+  it('reports a step that failed while the tab waited for a page that never came as that timeout (flow-01)', async () => {
+    const { session: on } = session(200);
+    const dead = site('/dead');
+    const run = await flowOn(on, [
+      { action: 'goto', url: site(`/a?waits=${encodeURIComponent(dead)}`) },
+      { action: 'wait_for', url: '**/dead', timeout_ms: 100 },
+    ]);
+    const failed = run.steps[1]?.error ?? '';
+    // The step's own words follow the timeout of where the tab was sent.
+    expect(failed).toMatch(/^timeout: the page the tab was sent to \(/);
+    expect(failed).toContain(dead);
+    expect(failed).toContain('the URL did not match **/dead within 100 ms');
+    expect(run.final?.result).toMatchObject({ error: { code: 'timeout' }, unanswered_url: dead });
+
+    // A page that answers its reads while the tab waits (Firefox) keeps the
+    // step's own words.
+    const answering = await flowOn(on, [
+      { action: 'goto', url: site(`/a?waits=${encodeURIComponent(dead)}&reads`) },
+      { action: 'wait_for', url: '**/dead', timeout_ms: 100 },
+    ]);
+    expect(answering.steps[1]?.error).toBe('the URL did not match **/dead within 100 ms');
+    expect(answering.final?.result).toMatchObject({ error: null, unanswered_url: dead });
   });
 });

@@ -611,9 +611,10 @@ setInterval(() => {
   // tab where nothing answers in time (QA round three, flows-04). With
   // `via=redirect` the link goes there by two redirects, and with
   // `status` the page itself answers with that status (QA round four,
-  // sched-01).
+  // sched-01). With `ms` the page it leads to answers after that many
+  // milliseconds in place of 15 s (QA round four, flow-01).
   '/onward': (_req, res, url) => {
-    const slow = '/slow?ms=15000';
+    const slow = `/slow?ms=${Number(url.searchParams.get('ms') ?? '15000')}`;
     const href =
       url.searchParams.get('via') === 'redirect'
         ? `/guard/redirect?to=${encodeURIComponent(`/guard/redirect?to=${encodeURIComponent(slow)}`)}`

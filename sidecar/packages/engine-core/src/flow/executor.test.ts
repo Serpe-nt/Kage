@@ -591,6 +591,50 @@ describe('the flow executor', () => {
     expect(events).toMatchObject([{ ok: false, error: 'timeout: the page did not load' }]);
   });
 
+  it('reports a step that failed while the page the tab was sent to never came as that timeout (QA round four, flow-01)', async () => {
+    const waiting = rig();
+    let asked = 0;
+    const unanswered = () => {
+      asked += 1;
+      return Promise.resolve(
+        'timeout: the page the tab was sent to (https://later.example/) did not answer',
+      );
+    };
+    waiting.host.unansweredNavigation = unanswered;
+    const ok = await waiting.run([
+      { action: 'goto', url: 'https://example.org/' },
+      { action: 'click', selector: '#next' },
+      { action: 'wait_for', url: '**/never', timeout_ms: 100 },
+    ]);
+    expect(ok).toBe(false);
+    // Kage reads the code before the first colon: the page did not arrive.
+    expect(waiting.events.at(-1)).toMatchObject({
+      ok: false,
+      error:
+        'timeout: the page the tab was sent to (https://later.example/) did not answer; the step: the URL did not match **/never within 100 ms',
+    });
+    // Asked only for the step that failed.
+    expect(asked).toBe(1);
+
+    // A failure that names the navigation's own error is reported as it is;
+    // so is any failure while the tab waits for nothing.
+    const failedGoto = rig();
+    failedGoto.host.unansweredNavigation = unanswered;
+    failedGoto.host.goto = () => Promise.reject(new Error('navigation_failed: no server answered'));
+    await failedGoto.run([{ action: 'goto', url: 'https://example.org/' }]);
+    expect(failedGoto.events).toMatchObject([
+      { ok: false, error: 'navigation_failed: no server answered' },
+    ]);
+    const nothing = rig({ missing: ['#gone'] });
+    nothing.host.unansweredNavigation = () => Promise.resolve(null);
+    await nothing.run([
+      { action: 'goto', url: 'https://example.org/' },
+      { action: 'assert', selector: '#gone' },
+    ]);
+    expect(asked).toBe(1);
+    expect(nothing.events.at(-1)).toMatchObject({ ok: false, error: 'no element matches #gone' });
+  });
+
   it('reports a wait for an address in the words of the context when it has better ones', async () => {
     const { host } = rig();
     const events: FlowEvent[] = [];
