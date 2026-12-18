@@ -174,7 +174,42 @@ fn check_from(
             step(location, true)?;
         }
     }
-    step(&result.final_url, false)
+    step(&result.final_url, false)?;
+    if refused_unparsed_location(result) {
+        // Where the redirect pointed is unknown: the hop is named by the
+        // address that answered with it, the last the browser reached.
+        return Err(DeniedHop {
+            hop: hop + 1,
+            url: chain.current().to_string(),
+            reason: SsrfDenial::InvalidUrl(UNSAID_LOCATION.to_owned()),
+        });
+    }
+    Ok(())
+}
+
+/// Chrome's name for a navigation it broke off because a server's
+/// redirect pointed at no URL it could parse (QA round four's guard-02).
+const INVALID_REDIRECT: &str = "ERR_INVALID_REDIRECT";
+
+/// What stands for the `Location` of such a redirect, which Chrome does
+/// not say.
+const UNSAID_LOCATION: &str = "the redirect's Location, which the browser did not say";
+
+/// Whether the browser broke the navigation off at a redirect whose
+/// `Location` does not parse, and said so only by its error (F242). Chrome
+/// refuses such a redirect by itself before its debugger hears the answer,
+/// so the capture names no hop for it (`net::ERR_INVALID_REDIRECT`);
+/// Firefox names the redirect and where it pointed, which the chain check
+/// refuses as no valid URL, and the http path refuses the hop the same
+/// way. A redirect may only send the browser to an `http` or `https` URL:
+/// one that names none is a refused hop, `ssrf_denied` at every level and
+/// in both engines.
+fn refused_unparsed_location(result: &PageResult) -> bool {
+    result
+        .error
+        .as_ref()
+        .and_then(|error| error.net_error.as_deref())
+        == Some(INVALID_REDIRECT)
 }
 
 /// The network addresses of a navigation's chain with the number of each
@@ -373,6 +408,94 @@ mod tests {
         // A protocol-relative hop takes the scheme of the page before.
         let relative = check(start, &[(start, "//10.0.0.1/x")], "https://10.0.0.1/x").unwrap_err();
         assert_eq!(relative.url, "https://10.0.0.1/x");
+    }
+
+    /// A page of `result`'s shape that the browser broke off with `net`.
+    fn failed(url: &str, redirects: &[(&str, &str)], final_url: &str, net: &str) -> PageResult {
+        let mut value = serde_json::to_value(result(url, redirects, final_url)).unwrap();
+        value["error"] = serde_json::json!({
+            "code": "navigation_failed",
+            "message": format!("page.goto: net::{net} at {url}"),
+            "net_error": net,
+        });
+        value["status"] = serde_json::Value::Null;
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn a_redirect_whose_location_does_not_parse_is_a_refused_hop_in_both_engines() {
+        // QA round four's guard-02 (F242): Locations no browser follows.
+        for target in [
+            "http://qa.kage.test:99999/x",
+            "http://[zz]/x",
+            "http://:8091/x",
+            "http://%zz/x",
+        ] {
+            let start = format!("https://example.org/guard?to={target}");
+            // Firefox names the redirect and where it pointed, and ends
+            // there (its error is `NS_ERROR_CORRUPTED_CONTENT`).
+            let firefox = failed(
+                &start,
+                &[(&start, target)],
+                target,
+                "NS_ERROR_CORRUPTED_CONTENT",
+            );
+            let denied =
+                check_chain(&firefox, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS).unwrap_err();
+            assert_eq!((denied.hop, denied.url.as_str()), (1, target));
+            assert_eq!(denied.reason, SsrfDenial::InvalidUrl(target.to_owned()));
+            // Chrome refuses it before its debugger hears the answer: no
+            // hop, the page where it was sent, and its error alone.
+            let chrome = failed(&start, &[], &start, "ERR_INVALID_REDIRECT");
+            for denied in [
+                check_chain(&chrome, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS).unwrap_err(),
+                check_capture(&chrome, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS).unwrap_err(),
+            ] {
+                assert_eq!((denied.hop, denied.url.as_str()), (1, start.as_str()));
+                assert!(
+                    matches!(&denied.reason, SsrfDenial::InvalidUrl(said) if said.contains("did not say")),
+                    "{:?}",
+                    denied.reason
+                );
+                assert!(denied.evidence().starts_with("redirect:1:"));
+            }
+        }
+        // Behind redirects that were followed, the hop after the last.
+        let chrome = failed(
+            "https://example.org/a",
+            &[("https://example.org/a", "/b")],
+            "https://example.org/b",
+            "ERR_INVALID_REDIRECT",
+        );
+        let denied =
+            check_chain(&chrome, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS).unwrap_err();
+        assert_eq!(
+            (denied.hop, denied.url.as_str()),
+            (2, "https://example.org/b")
+        );
+        // A hop the guard refuses by itself is named first, as it was.
+        let chrome = failed(
+            "https://example.org/a",
+            &[("https://example.org/a", "http://10.0.0.1/b")],
+            "http://10.0.0.1/b",
+            "ERR_INVALID_REDIRECT",
+        );
+        let denied =
+            check_chain(&chrome, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS).unwrap_err();
+        assert_eq!(denied.url, "http://10.0.0.1/b");
+        // Any other failure of the browser's is no refused hop.
+        for net in [
+            "ERR_TUNNEL_CONNECTION_FAILED",
+            "ERR_UNSAFE_REDIRECT",
+            "ERR_ABORTED",
+        ] {
+            let other = failed("https://example.org/a", &[], "https://example.org/a", net);
+            assert_eq!(
+                check_chain(&other, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
+                Ok(()),
+                "{net}"
+            );
+        }
     }
 
     #[test]
