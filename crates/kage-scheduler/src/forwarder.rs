@@ -751,7 +751,9 @@ impl Meter {
     /// target, or the proxy is overloaded now. That is the target's failed
     /// connection and never the proxy's (spec §8.3, F108): a page of that
     /// target that fails meanwhile without an answer failed at the site
-    /// (QA round four's guard-03).
+    /// (QA round four's guard-03). So did one of a target that a route
+    /// with no upstream reached no address of (F246): the host's own
+    /// connection is no proxy, and did not fail.
     pub fn note_unreached(&self, caller: Caller, host: &str, port: u16) {
         let now = Instant::now();
         let mut state = self.state();
@@ -1235,15 +1237,15 @@ enum Refused {
     /// The persona's proxy could not be reached, did not answer, or
     /// refused the provider's credential: the proxy's own failure.
     Upstream(String),
-    /// The target could not be reached (no address that answered), or the
-    /// client went away: not the proxy's own failure.
+    /// The client went away: not the proxy's own failure.
     Unreached(String),
     /// The proxy answered the tunnel with this `5xx` (a `502`, `503` or
     /// `504`): its exit could not reach the target, or it is overloaded
-    /// now. The target's failed
-    /// connection, never the proxy's (spec §8.3, F108; QA round four's
-    /// guard-03).
-    TargetUnreached(u16),
+    /// now; or, with `None`, a route with no upstream reached no address
+    /// of the target, or found none where that is no refusal of the
+    /// guard's (F246). The target's failed connection, never the proxy's
+    /// (spec §8.3, F108; QA round four's guard-03).
+    TargetUnreached(Option<u16>),
     /// The proxy answered the tunnel with this `4xx`, not a `407`: the
     /// provider will not carry the target (its blocklist, its policy).
     /// Not the proxy's own failure, and not the site's answer (F189).
@@ -1729,7 +1731,7 @@ impl Forwarder {
                     proxy = %proxy,
                     host = %host,
                     port,
-                    status,
+                    status = status.unwrap_or_default(),
                     "the proxy could not reach the target of a tunnel"
                 );
             }
@@ -1752,6 +1754,14 @@ impl Forwarder {
         let private = self.settings.private_names.contains(host);
         let addresses = match self.addresses(host, port, private).await {
             Ok(addresses) => addresses,
+            Err(AddressRefusal::Unresolved(reason)) if !self.settings.resolve_names => {
+                // A name with no address, where that is no refusal of the
+                // guard's: the forwarder is the proxy here, and the target
+                // cannot be reached, as a proxy answers `502` for it (F246).
+                return self
+                    .unreached_directly(client, tunnel, caller, (host, port), &reason)
+                    .await;
+            }
             Err(refusal) => {
                 let reason = self.refused_address(caller, host, refusal);
                 return refuse(client, tunnel, Refused::Address(reason)).await;
@@ -1768,8 +1778,10 @@ impl Forwarder {
             }
         }
         let Some(mut server) = server else {
-            let reason = Refused::Unreached(format!("no address of {host} answered"));
-            return refuse(client, tunnel, reason).await;
+            let reason = format!("no address of {host} answered");
+            return self
+                .unreached_directly(client, tunnel, caller, (host, port), &reason)
+                .await;
         };
         let _ = server.set_nodelay(true);
         tracing::trace!(?caller, %host, port, tunnel, "relaying with no upstream");
@@ -1790,6 +1802,31 @@ impl Forwarder {
         }
         self.pump_both(client, &mut server, payer).await;
         Ok(())
+    }
+
+    /// A route with no upstream reached no address of the target: the
+    /// target's failed connection, noted as a proxy's `5xx` for it is, so
+    /// that a page of it that fails meanwhile is the site's failure and
+    /// never a failure of the host's own connection, which is no proxy and
+    /// nothing to report to the pool (F246, guard-03's road without a
+    /// proxy). The client sees what it saw before: a bare `403` to a
+    /// tunnel, no answer to a plain request.
+    async fn unreached_directly(
+        &self,
+        client: &mut TcpStream,
+        tunnel: bool,
+        caller: Caller,
+        (host, port): (&str, u16),
+        reason: &str,
+    ) -> Result<(), Refused> {
+        self.meter.note_unreached(caller, host, port);
+        tracing::info!(
+            host = %host,
+            port,
+            %reason,
+            "the forwarder could not reach the target of a route with no upstream"
+        );
+        refuse(client, tunnel, Refused::TargetUnreached(None)).await
     }
 
     /// Records a refusal of `host` for its addresses as the guard's, and
@@ -2119,7 +2156,7 @@ fn tunnel_refusal(status: u16) -> Option<Refused> {
     match status {
         200..=299 => None,
         400..=499 => Some(Refused::Tunnel(status)),
-        500..=599 => Some(Refused::TargetUnreached(status)),
+        500..=599 => Some(Refused::TargetUnreached(Some(status))),
         _ => Some(Refused::Upstream(format!(
             "the proxy answered the tunnel with {status}"
         ))),
@@ -2834,7 +2871,7 @@ mod tests {
         for status in [500, 502, 503, 504, 599] {
             assert_eq!(
                 super::tunnel_refusal(status),
-                Some(Refused::TargetUnreached(status)),
+                Some(Refused::TargetUnreached(Some(status))),
                 "{status}"
             );
         }
