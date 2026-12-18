@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import type { KeyLevels } from '../behavior/device.js';
+import { motorProfile } from '../behavior/profile.js';
+import { planTyping } from '../behavior/typing.js';
 import { DisplayPool, startXvfb, type VirtualDisplay } from '../display.js';
+import { SeededRandom } from '../seeded-random.js';
 
 import { OPCODE, X11Connection, X11Error, parseSetup, socketPathOf } from './connection.js';
 import { Keymap, X11Input } from './input.js';
@@ -174,8 +178,21 @@ describe('the input of a display', () => {
   it('knows a German keyboard: Shift for capitals, AltGr for @ and €, Z where Y is', async () => {
     const input = await X11Input.open(display.name);
     const placed = { keycode: expect.any(Number) as unknown, compose: null };
-    expect(input.levelsOf('z')).toEqual({ shift: false, altGr: false, onLayout: true, ...placed });
-    expect(input.levelsOf('Z')).toEqual({ shift: true, altGr: false, onLayout: true, ...placed });
+    // A letter's typo slips onto the keys next to its own (typing-04).
+    expect(input.levelsOf('z')).toEqual({
+      shift: false,
+      altGr: false,
+      onLayout: true,
+      ...placed,
+      neighbours: 'tghu',
+    });
+    expect(input.levelsOf('Z')).toEqual({
+      shift: true,
+      altGr: false,
+      onLayout: true,
+      ...placed,
+      neighbours: 'TGHU',
+    });
     expect(input.levelsOf('ü')).toEqual({ shift: false, altGr: false, onLayout: true, ...placed });
     expect(input.levelsOf('@')).toEqual({ shift: false, altGr: true, onLayout: true, ...placed });
     expect(input.levelsOf('€')).toEqual({ shift: false, altGr: true, onLayout: true, ...placed });
@@ -430,7 +447,7 @@ describe('the input of a display', () => {
     const lent = input.levelsOf('ю').keycode ?? -1;
     const rows = await connection.keyboardMapping();
     expect(input.levelsOf('ю').onLayout).toBe(false);
-    expect(rows[lent - minKeycode]?.slice(0, 2)).toEqual([unicodeKeysym('ю'), unicodeKeysym('ю')]);
+    expect(rows[lent - minKeycode]?.slice(0, 2)).toEqual([unicodeKeysym('ю'), unicodeKeysym('Ю')]);
     expect(rows[given - minKeycode]?.every((keysym) => keysym === 0)).toBe(true);
     await input.unprepare(second);
     expect(
@@ -495,6 +512,166 @@ describe('the input of a display', () => {
       await input.close();
     } finally {
       connects.mockRestore();
+    }
+  });
+
+  it('lends a capital its small letter’s key, typed with Shift (F244)', async () => {
+    // A lent `Ñ` was typed without Shift: a person holds Shift for a
+    // capital whatever the key.
+    const input = await X11Input.open(display.name, { deadKeys: false });
+    const connection = await X11Connection.connect(display.name);
+    const { minKeycode } = connection.setup;
+    const lending = await input.prepare('Ñandú ÑÉ');
+    const capital = input.levelsOf('Ñ');
+    expect(capital).toMatchObject({ shift: true, altGr: false, onLayout: false });
+    expect(input.levelsOf('ñ')).toMatchObject({ shift: false, keycode: capital.keycode });
+    expect(input.levelsOf('É')).toMatchObject({
+      shift: true,
+      keycode: input.levelsOf('é').keycode,
+    });
+    const row = (await connection.keyboardMapping())[(capital.keycode ?? 0) - minKeycode];
+    expect(row?.slice(0, 2)).toEqual([unicodeKeysym('ñ'), unicodeKeysym('Ñ')]);
+    // `ñ`, `é` and `ú` each have a key; `Ñ` and `É` are on theirs.
+    expect(lending.characters).toEqual(['ñ', 'ú', 'é']);
+    await input.keyDown('Shift');
+    await input.keyDown('Ñ');
+    await input.keyUp('Ñ');
+    await input.keyUp('Shift');
+    await input.flush();
+    await input.unprepare(lending);
+    // A capital past the lent keys is lent the spare key with its small letter.
+    expect(input.levelsOf('Ж')).toMatchObject({
+      shift: true,
+      keycode: input.levelsOf('ж').keycode,
+    });
+    await input.keyDown('Ж');
+    expect(
+      (await connection.keyboardMapping())[(input.levelsOf('Ж').keycode ?? 0) - minKeycode]?.slice(
+        0,
+        2,
+      ),
+    ).toEqual([unicodeKeysym('ж'), unicodeKeysym('Ж')]);
+    await input.keyUp('Ж');
+    await input.flush();
+    connection.close();
+    await input.close();
+  });
+
+  it('types `^` and the grave accent as their dead key and the space bar where it composes (F244)', async () => {
+    // A German typist types `^` with its dead key and then the space bar;
+    // they were typed on a lent key.
+    const composing = await X11Input.open(display.name);
+    expect(composing.levelsOf('^')).toMatchObject({
+      onLayout: true,
+      compose: { dead: 'Dead:circumflex', base: ' ' },
+    });
+    expect(composing.levelsOf('`')).toMatchObject({
+      onLayout: true,
+      compose: { dead: 'Dead:grave', base: ' ' },
+    });
+    // On the layout itself: typed as it is.
+    expect(composing.levelsOf('~')).toMatchObject({ onLayout: true, compose: null, altGr: true });
+    const lending = await composing.prepare('a^b`c');
+    expect(lending.characters).toEqual([]);
+    await composing.close();
+    // A browser that does not compose dead keys on the display gets a lent key, as before.
+    const plain = await X11Input.open(display.name, { deadKeys: false });
+    expect(plain.levelsOf('^')).toMatchObject({ onLayout: false, compose: null });
+    await plain.close();
+  });
+
+  it('slips onto the keys next to a letter’s own: on the German layout as before (typing-04)', async () => {
+    // The table up to F244, by character: the typos of a German persona
+    // are the same, draw for draw.
+    const before: Readonly<Record<string, string>> = {
+      a: 'qsy',
+      e: 'wrsd',
+      m: 'njk',
+      p: 'ol',
+      s: 'awedxy',
+      y: 'asx',
+      z: 'tghu',
+    };
+    const input = await X11Input.open(display.name);
+    for (const [letter, next] of Object.entries(before)) {
+      expect(input.levelsOf(letter).neighbours, letter).toBe(next);
+      expect(input.levelsOf(letter.toUpperCase()).neighbours, letter).toBe(next.toUpperCase());
+    }
+    for (const other of ['ü', 'ö', 'ß', '@', '5', ' ', 'Enter', 'é']) {
+      expect(input.levelsOf(other).neighbours, other).toBeUndefined();
+    }
+    // A German text is planned as with the old table, draw for draw.
+    const table: Readonly<Record<string, string>> = {
+      ...before,
+      b: 'vghn',
+      c: 'xdfv',
+      d: 'serfcx',
+      f: 'drtgvc',
+      g: 'ftzhbv',
+      h: 'gzujnb',
+      i: 'ujko',
+      j: 'huikmn',
+      k: 'jiolm',
+      l: 'kop',
+      n: 'bhjm',
+      o: 'iklp',
+      q: 'wa',
+      r: 'edft',
+      t: 'rfgz',
+      u: 'zhji',
+      v: 'cfgb',
+      w: 'qase',
+      x: 'ysdc',
+    };
+    const old = (key: string): KeyLevels => {
+      const { shift, altGr, onLayout, keycode, compose } = input.levelsOf(key);
+      const next = table[key.toLowerCase()];
+      const neighbours = key === key.toLowerCase() ? next : next?.toUpperCase();
+      return {
+        shift,
+        altGr,
+        onLayout,
+        keycode,
+        compose,
+        ...(neighbours === undefined ? {} : { neighbours }),
+      };
+    };
+    const text = 'Zwölf Boxkämpfer jagen Viktor quer über den großen Sylter Deich, sagt QUENTIN!';
+    for (const seed of ['01', '02', '03', '04', '05'].map((byte) => byte.repeat(32))) {
+      const profile = motorProfile(seed);
+      const clumsy = { ...profile, typing: { ...profile.typing, typoRate: 0.2 } };
+      const plan = (levelsOf: (key: string) => KeyLevels) =>
+        planTyping(text, levelsOf, clumsy, new SeededRandom(seed, 'typos'), { typos: true });
+      const now = plan((key) => input.levelsOf(key));
+      expect(now.typos).toBeGreaterThan(0);
+      expect(now).toEqual(plan(old));
+    }
+    await input.close();
+  });
+});
+
+describe('the input of a display of another layout', () => {
+  it('slips onto the keys next to the one meant on France’s AZERTY (typing-04)', async () => {
+    // The typo table was German QWERTZ's by character for every layout: on
+    // a French keyboard `y` (where QWERTZ has its `y`) for `s`.
+    const { number: french, display: azerty } = await pool.start(
+      { width: 800, height: 600, depth: 24 },
+      { layout: 'fr' },
+    );
+    try {
+      const input = await X11Input.open(azerty.name);
+      expect(input.levelsOf('a').neighbours).toBe('zq');
+      expect(input.levelsOf('q').neighbours).toBe('asw');
+      expect(input.levelsOf('s').neighbours).toBe('qzedxw');
+      expect(input.levelsOf('Q').neighbours).toBe('ASW');
+      // `m` is right of `l` on AZERTY, a key the table does not have: no
+      // typo for it, rather than one that is no neighbour.
+      expect(input.levelsOf('m').neighbours).toBeUndefined();
+      expect(input.levelsOf('n').neighbours).toBe('bhj');
+      await input.close();
+    } finally {
+      await azerty.stop();
+      pool.release(french);
     }
   });
 });
