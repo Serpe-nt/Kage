@@ -60,7 +60,7 @@ use url::Url;
 
 use super::{
     Alone, AloneWait, Ended, Ending, HOLD, ItemEnd, PATIENCE, PageEnd, Runner, STARVED, Tune,
-    WorkError, default_wait, error_of, later, page_lifts_alone, waits_alone,
+    WorkError, default_wait, error_of, later, page_lifts_alone, put_back, waits_alone,
 };
 use crate::error::ErrorCode;
 use crate::fetch::request::RobotsField;
@@ -667,10 +667,17 @@ impl Crawl {
                 if tried.is_empty() {
                     self.held.insert(site.clone(), (until, reason));
                 } else {
+                    let slot = self.slot_of(id);
+                    let tried = self.may_not_have(runner, &site, slot, tried);
                     self.alone.insert(item.id, AloneWait { reason, tried });
                 }
             }
             self.again.entry(site).or_default().push_back((item, id));
+        }
+        // The pages to send again go in the job's order: `put_back` keeps
+        // to it (review of #109).
+        for queue in self.again.values_mut() {
+            queue.make_contiguous().sort_by_key(|(item, _)| item.seq);
         }
         // What is left has a page that is recorded already, or none.
         for (id, item) in open {
@@ -690,15 +697,6 @@ impl Crawl {
             runner.finish_item(item, state, outcome, error).await?;
         }
         self.persist(runner).await
-    }
-
-    /// Where in a site's `again` the first page is that may be sent now:
-    /// one that does not wait by itself.
-    fn next_again(&self, site: &str, now: DateTime<Utc>) -> Option<usize> {
-        self.again
-            .get(site)?
-            .iter()
-            .position(|(item, _)| !waits_alone(&self.alone, item, now))
     }
 
     /// When the first page that waits by itself may be sent, on a site
@@ -752,6 +750,33 @@ impl Crawl {
                 .iter()
                 .any(|one| one.state == WAITING)
             || (self.frontier.may_begin() && !self.frontier.sites_waiting().is_empty())
+    }
+
+    /// The place a page is read in.
+    fn slot_of(&self, entry: EntryId) -> usize {
+        self.kept
+            .flights
+            .get(&position(entry))
+            .map_or(0, |flight| flight.slot)
+    }
+
+    /// Who a page of a site in a place that personas `tried` may not have:
+    /// them, the scouts and the site's other visitors, as its order says
+    /// (review of #109).
+    fn may_not_have(
+        &self,
+        runner: &Runner,
+        site: &str,
+        slot: usize,
+        mut tried: Vec<PersonaId>,
+    ) -> Vec<PersonaId> {
+        let own_scout = runner.work.engine.pipeline.own_scout();
+        for persona in self.excluded(site, slot, own_scout) {
+            if !tried.contains(&persona) {
+                tried.push(persona);
+            }
+        }
+        tried
     }
 
     /// The personas that may not read a page of a site in a place: the
@@ -978,26 +1003,26 @@ impl Crawl {
             }
             // What was sent before goes first, into its own place; a page
             // that waits by itself is passed over until its time (F240).
-            while let Some(next) = self.next_again(&site, now) {
-                let Some((_, entry)) = self.again.get(&site).and_then(|queue| queue.get(next))
-                else {
-                    break;
-                };
-                let slot = self
-                    .kept
-                    .flights
-                    .get(&position(*entry))
-                    .map_or(0, |flight| flight.slot);
-                if self.busy.contains(&(site.clone(), slot)) {
-                    break;
+            // A place whose page to send again waits for the place to be
+            // free is kept for it; the other places go on (review of #109).
+            let mut kept: HashSet<usize> = HashSet::new();
+            let mut at = 0;
+            while let Some((item, entry)) = self.again.get(&site).and_then(|queue| queue.get(at)) {
+                if waits_alone(&self.alone, item, now) {
+                    at += 1;
+                    continue;
+                }
+                let slot = self.slot_of(*entry);
+                if kept.contains(&slot) || self.busy.contains(&(site.clone(), slot)) {
+                    kept.insert(slot);
+                    at += 1;
+                    continue;
                 }
                 let Ok(place) = Arc::clone(&runner.hub().in_flight).try_acquire_owned() else {
                     return Ok(Some(true));
                 };
-                let Some((item, entry)) = self
-                    .again
-                    .get_mut(&site)
-                    .and_then(|queue| queue.remove(next))
+                let Some((item, entry)) =
+                    self.again.get_mut(&site).and_then(|queue| queue.remove(at))
                 else {
                     break;
                 };
@@ -1005,12 +1030,12 @@ impl Crawl {
                 self.held.remove(&site);
                 self.send(runner, set, item, entry, place);
             }
-            if self.next_again(&site, now).is_some() || self.sitemaps_open(&site) {
+            if self.sitemaps_open(&site) {
                 continue;
             }
             let places = self.slots(&site).len();
             for slot in 0..places {
-                if self.busy.contains(&(site.clone(), slot)) {
+                if kept.contains(&slot) || self.busy.contains(&(site.clone(), slot)) {
                     continue;
                 }
                 match self.begin_page(runner, set, &site, slot).await? {
@@ -1776,9 +1801,19 @@ impl Crawl {
         match end {
             ItemEnd::Finished(report) => {
                 super::page_ended_on(&mut self.held, &site);
+                // Only a page of the same place says something of the
+                // visit a page there waits for: another place's visitor is
+                // one it may not have anyway (review of #109).
                 if let Some(queue) = self.again.get_mut(&site) {
-                    let items = queue.iter_mut().map(|(item, _)| item);
-                    page_lifts_alone(&mut self.alone, items, PageEnd::of(&report));
+                    let flights = &self.kept.flights;
+                    let items = queue
+                        .iter_mut()
+                        .filter(|(_, entry)| {
+                            flights.get(&position(*entry)).map_or(0, |other| other.slot)
+                                == flight.slot
+                        })
+                        .map(|(item, _)| item);
+                    page_lifts_alone(&mut self.alone, items, &PageEnd::of(&report));
                 }
                 self.page_fetched(runner, item, landed, &report).await
             }
@@ -1811,22 +1846,36 @@ impl Crawl {
                     .await?;
                 item.state = JobItemState::Queued;
                 item.not_before = Some(until);
-                if alone {
-                    // Its retry waits for the end of a visit the site's
-                    // other pages need not wait for (F240).
-                    let tried = runner.work.tried_by(item.request_id).await?;
-                    self.alone.insert(item.id, AloneWait { reason, tried });
+                // Its retry waits for the end of a visit the site's other
+                // pages need not wait for (F240); with nobody known to have
+                // tried it, it waits with its site.
+                let tried = if alone {
+                    runner.work.tried_by(item.request_id).await?
                 } else {
+                    Vec::new()
+                };
+                if tried.is_empty() {
                     self.held.insert(site.clone(), (until, reason));
+                } else {
+                    let tried = self.may_not_have(runner, &site, flight.slot, tried);
+                    self.alone.insert(item.id, AloneWait { reason, tried });
                 }
-                put_back(self.again.entry(site).or_default(), item, entry);
+                put_back(
+                    self.again.entry(site).or_default(),
+                    (item, entry),
+                    |(item, _)| item.seq,
+                );
                 Ok(())
             }
             ItemEnd::Stopped => {
                 // Nobody asked it to stop yet: it waits its turn again.
                 runner.store().job_items().defer(item.id, None).await?;
                 item.state = JobItemState::Queued;
-                put_back(self.again.entry(site).or_default(), item, entry);
+                put_back(
+                    self.again.entry(site).or_default(),
+                    (item, entry),
+                    |(item, _)| item.seq,
+                );
                 Ok(())
             }
         }
@@ -2063,17 +2112,6 @@ impl Runner {
             }
         }
     }
-}
-
-/// Where a page that comes back goes in its site's `again`: at its place
-/// in the job's order, ahead of the pages after it and behind any that
-/// waits by itself from before it.
-fn put_back(queue: &mut VecDeque<(JobItem, EntryId)>, item: JobItem, entry: EntryId) {
-    let at = queue
-        .iter()
-        .position(|(other, _)| other.seq > item.seq)
-        .unwrap_or(queue.len());
-    queue.insert(at, (item, entry));
 }
 
 #[cfg(test)]

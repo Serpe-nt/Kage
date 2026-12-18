@@ -389,13 +389,14 @@ fn page_ended_on(held: &mut HashMap<String, (DateTime<Utc>, String)>, site: &str
     }
 }
 
-/// What an item that waits by itself waits for, and the personas that
-/// tried its request: its retry may not have them (§8.3).
+/// What an item that waits by itself waits for, and the personas its
+/// retry may not have: those that tried its request (§8.3), and in a
+/// crawl the scouts and the site's other visitors as well.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AloneWait {
     /// The refusal it was told, as the job says it when it waits.
     reason: String,
-    /// The personas its request was attempted by.
+    /// The personas it may not have when it was told so.
     tried: Vec<PersonaId>,
 }
 
@@ -428,20 +429,26 @@ fn alone_until<'a>(
 
 /// A page of a site ended: an item of the site that waits by itself for
 /// the visit of a persona it may not have asks again when the page says
-/// that visit may be over before its time, because another persona read
-/// the page, or the page did not succeed (a block, a cooling, the day's
-/// cap: the site's next pages go to another visitor, which the retry may
-/// have). A page that the visitor it waits for read well only makes that
-/// visit longer, and asks nothing (review of #109).
+/// that visit may be over before its time: a persona it may have read the
+/// page (the site's pages went to another visitor), or one it may not
+/// have was turned away on it (a block ends that persona's visit and cools
+/// it). A page that a persona it may not have read, or that failed for
+/// anything else, asks nothing (review of #109). The lift clears the
+/// item's `not_before` in memory only: a worker that takes the job up
+/// again finds the stored time.
 fn page_lifts_alone<'a>(
     alone: &mut Alone,
     items: impl Iterator<Item = &'a mut JobItem>,
-    page: PageEnd,
+    page: &PageEnd,
 ) {
-    let PageEnd { reader, failed } = page;
     for item in items {
         let lifted = alone.get(&item.id).is_some_and(|wait| {
-            failed || reader.is_some_and(|reader| !wait.tried.contains(&reader))
+            page.reader
+                .is_some_and(|reader| !wait.tried.contains(&reader))
+                || page
+                    .blocked
+                    .iter()
+                    .any(|persona| wait.tried.contains(persona))
         });
         if lifted {
             alone.remove(&item.id);
@@ -450,13 +457,14 @@ fn page_lifts_alone<'a>(
     }
 }
 
-/// Who read a page that ended, and whether it did not succeed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Who read a page that ended, and who was turned away on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct PageEnd {
     /// The persona of its last attempt, when it had one.
     reader: Option<PersonaId>,
-    /// Whether the page did not succeed.
-    failed: bool,
+    /// The personas whose attempt of it was blocked, as
+    /// [`Runner::learn`] counts them.
+    blocked: Vec<PersonaId>,
 }
 
 impl PageEnd {
@@ -467,20 +475,26 @@ impl PageEnd {
                 .attempts
                 .last()
                 .and_then(|attempt| attempt.persona_id),
-            failed: !report.outcome.is_success(),
+            blocked: report
+                .attempts
+                .iter()
+                .filter(|attempt| attempt.outcome.is_block())
+                .filter_map(|attempt| attempt.persona_id)
+                .collect(),
         }
     }
 }
 
-/// Where an item that comes back goes in its site's queue: at its place in
-/// the job's order, which is ahead of every item not begun yet and behind
-/// any that waits by itself from before it.
-fn put_back(queue: &mut VecDeque<JobItem>, item: JobItem) {
+/// Where what comes back goes in its site's queue: at its place in the
+/// job's order (`seq`), which is ahead of everything not begun yet and
+/// behind anything that waits by itself from before it. The queue is in
+/// that order.
+fn put_back<T>(queue: &mut VecDeque<T>, value: T, seq: impl Fn(&T) -> u64) {
     let at = queue
         .iter()
-        .position(|other| other.seq > item.seq)
+        .position(|other| seq(other) > seq(&value))
         .unwrap_or(queue.len());
-    queue.insert(at, item);
+    queue.insert(at, value);
 }
 
 /// What an item that failed says: the reason the scheduler gave, else the
@@ -1404,7 +1418,7 @@ impl Runner {
             ItemEnd::Finished(report) => {
                 page_ended_on(held, &site);
                 if let Some(queue) = queues.get_mut(&site) {
-                    page_lifts_alone(alone, queue.iter_mut(), PageEnd::of(&report));
+                    page_lifts_alone(alone, queue.iter_mut(), &PageEnd::of(&report));
                 }
                 let known = visitors.entry(site).or_default();
                 if Self::learn(known, &report, most) {
@@ -1448,23 +1462,28 @@ impl Runner {
                 self.store().job_items().defer(item.id, Some(until)).await?;
                 item.state = JobItemState::Queued;
                 item.not_before = Some(until);
-                if own {
-                    // Its retry waits for a persona the site's other items
-                    // need not wait for (the end of the visit of the one
-                    // that tried it): they go on, it keeps its place and
-                    // goes once its time comes (F240).
-                    let tried = self.work.tried_by(item.request_id).await?;
-                    alone.insert(item.id, AloneWait { reason, tried });
+                // Its retry waits for a persona the site's other items need
+                // not wait for (the end of the visit of the one that tried
+                // it): they go on, it keeps its place and goes once its
+                // time comes (F240). With nobody known to have tried it,
+                // it waits with its site, as when the job is taken up.
+                let tried = if own {
+                    self.work.tried_by(item.request_id).await?
                 } else {
+                    Vec::new()
+                };
+                if tried.is_empty() {
                     held.insert(site.clone(), (until, reason));
+                } else {
+                    alone.insert(item.id, AloneWait { reason, tried });
                 }
-                put_back(queues.entry(site).or_default(), item);
+                put_back(queues.entry(site).or_default(), item, |item| item.seq);
             }
             ItemEnd::Stopped => {
                 // Nobody asked it to stop yet: it waits its turn again.
                 self.store().job_items().defer(item.id, None).await?;
                 item.state = JobItemState::Queued;
-                put_back(queues.entry(site).or_default(), item);
+                put_back(queues.entry(site).or_default(), item, |item| item.seq);
             }
         }
         Ok(())
@@ -2441,35 +2460,50 @@ mod tests {
         assert_eq!(alone_until(&alone, [].iter(), noon), None);
     }
 
-    /// Review of #109: a page that the persona the retry may not have read
-    /// well asks nothing of the retry; one that another persona read, or
-    /// that did not succeed, has it asked again.
+    /// Review of #109: a page that a persona the retry may not have read,
+    /// or that failed for anything but a block of such a persona, asks
+    /// nothing of the retry; one that a persona it may have read, or on
+    /// which one it may not have was turned away, has it asked again.
     #[test]
     fn a_page_that_may_end_the_visit_has_a_retry_that_waits_by_itself_asked_again() {
         let noon = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
         let until = Some(noon + chrono::Duration::minutes(10));
-        let (visitor, other) = (PersonaId::new(), PersonaId::new());
+        let (visitor, neighbour, other) = (PersonaId::new(), PersonaId::new(), PersonaId::new());
         let fresh = || {
             let retry = item(1, until);
             let mut alone: Alone = HashMap::new();
-            alone.insert(retry.id, wait("no_persona", &[visitor]));
+            alone.insert(retry.id, wait("no_persona", &[visitor, neighbour]));
             (vec![retry, item(2, until)], alone)
         };
-        let page = |reader: Option<PersonaId>, failed: bool| PageEnd { reader, failed };
+        let page = |reader: Option<PersonaId>, blocked: &[PersonaId]| PageEnd {
+            reader,
+            blocked: blocked.to_vec(),
+        };
 
-        // The visitor read the page: its visit goes on.
         let (mut items, mut alone) = fresh();
-        page_lifts_alone(&mut alone, items.iter_mut(), page(Some(visitor), false));
-        assert_eq!(alone.len(), 1);
-        assert_eq!(items[0].not_before, until);
-        // Nobody known read it (the cache): nothing is known of the visit.
-        page_lifts_alone(&mut alone, items.iter_mut(), page(None, false));
-        assert_eq!(alone.len(), 1);
+        for (reader, blocked) in [
+            // The visitor read the page: its visit goes on.
+            (Some(visitor), &[][..]),
+            // Another one it may not have read it (a crawl's other place).
+            (Some(neighbour), &[][..]),
+            // Nobody known read it (the cache): nothing is known of the visit.
+            (None, &[][..]),
+            // One it may have anyway was turned away.
+            (Some(visitor), &[other][..]),
+        ] {
+            page_lifts_alone(&mut alone, items.iter_mut(), &page(reader, blocked));
+            assert_eq!(alone.len(), 1, "{reader:?} {blocked:?}");
+            assert_eq!(items[0].not_before, until);
+        }
 
-        for (reader, failed) in [(Some(other), false), (Some(visitor), true), (None, true)] {
+        for (reader, blocked) in [
+            (Some(other), &[][..]),
+            (Some(other), &[visitor][..]),
+            (None, &[neighbour][..]),
+        ] {
             let (mut items, mut alone) = fresh();
-            page_lifts_alone(&mut alone, items.iter_mut(), page(reader, failed));
-            assert!(alone.is_empty(), "{reader:?} {failed}");
+            page_lifts_alone(&mut alone, items.iter_mut(), &page(reader, blocked));
+            assert!(alone.is_empty(), "{reader:?} {blocked:?}");
             assert_eq!(items[0].not_before, None);
             // An item that waits with its site keeps its time.
             assert_eq!(items[1].not_before, until);
@@ -2481,11 +2515,18 @@ mod tests {
     #[test]
     fn an_item_that_comes_back_goes_to_its_place_in_the_jobs_order() {
         let mut queue: VecDeque<JobItem> = VecDeque::from([item(1, None), item(4, None)]);
-        put_back(&mut queue, item(2, None));
-        put_back(&mut queue, item(0, None));
-        put_back(&mut queue, item(9, None));
+        let seq = |item: &JobItem| item.seq;
+        put_back(&mut queue, item(2, None), seq);
+        put_back(&mut queue, item(0, None), seq);
+        put_back(&mut queue, item(9, None), seq);
         let order: Vec<u64> = queue.iter().map(|item| item.seq).collect();
         assert_eq!(order, [0, 1, 2, 4, 9]);
+        // A crawl's pages to send again, with their entries.
+        let mut again: VecDeque<(JobItem, usize)> = VecDeque::from([(item(3, None), 0)]);
+        put_back(&mut again, (item(5, None), 1), |(item, _)| item.seq);
+        put_back(&mut again, (item(1, None), 2), |(item, _)| item.seq);
+        let entries: Vec<usize> = again.iter().map(|(_, entry)| *entry).collect();
+        assert_eq!(entries, [2, 0, 1]);
     }
 
     #[test]

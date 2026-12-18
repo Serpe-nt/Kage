@@ -18,11 +18,14 @@ version's date is the day, in UTC, its tag was made.
   ten minutes and more while the visitor was free. The retry now waits by
   itself at its place in the job's order; the site's other pages go on to
   the visitor, and the job is `paused` only when nothing else is left.
-  Those pages make the visit longer, so under one seat the retry is
+  Those pages make the visit longer, so under one seat (and a
+  `visit_idle` past a job's five minutes of patience) the retry is
   served after the site's last page of the job and `visit_idle`, or
-  fails `expired: no_persona` at the job's deadline. It is asked again
-  early when a page of the site says the visit may be over (another
-  persona read it, or it did not succeed). A session's retry excludes
+  fails `expired: …` at the job's deadline. It is asked again early when
+  a page of the site says the visit may be over (a persona the retry may
+  have read it, in a crawl in the same visitor's place, or one it may not
+  have was blocked on it); a crawl's other places go on while a page
+  waits for its own. A session's retry excludes
   nobody and still waits with its site. A worker that takes the job up
   again (a restart, a visitor's break) lets a retry a persona tried
   before wait by itself too. A job given back says the reason of the wait

@@ -2163,13 +2163,15 @@ async fn a_retry_that_waits_by_itself_asks_again_when_its_visitor_leaves() {
     api.shut_down().await;
 }
 
-/// Review of #109 (F240): a job given back says what the first of what it
-/// waits for is, and when that is. A retry waits by itself for the
-/// visit's end, ten minutes ahead; then the key's pages for the day are
-/// spent and the site waits for midnight. The site's wait is the job's:
-/// before, the job was given back until midnight for `no_persona`.
+/// Review of #109 (F240): a job given back says the reason of the wait
+/// whose time it gives. A retry waits by itself for the visit's end, ten
+/// minutes ahead; then the key's pages for the day are spent and the site
+/// waits for midnight. Before, the job was given back until midnight for
+/// `no_persona`. (That the retry waits with the held site, although its
+/// request was counted already, is how the worker holds a site today,
+/// not a promise; it is left for the plan.)
 #[tokio::test]
-async fn a_job_given_back_says_what_its_first_wait_is_for() {
+async fn a_job_given_back_gives_the_reason_of_the_time_it_gives() {
     let mut api = Api::start_with(2, 149, FAST, |config| {
         quick(config);
         config.scheduler.visit_idle = HumanDuration::new(Duration::from_mins(10));
@@ -2197,6 +2199,15 @@ async fn a_job_given_back_says_what_its_first_wait_is_for() {
         "urls": urls("/visit", 3),
         "defaults": { "level": 1, "max_retries": 1, "pacing": one_seat(200) },
     });
+    // The day the key's budget is spent on: the one the job begins on,
+    // or the next when the test runs over midnight.
+    let midnight_after = |day: chrono::NaiveDate| {
+        (day + chrono::Days::new(1))
+            .and_hms_opt(0, 0, 0)
+            .unwrap()
+            .and_utc()
+    };
+    let began = Utc::now().date_naive();
     let created = api.post(&token, "/v1/jobs", &batch).await;
     assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
     let job = created.json()["id"].as_str().unwrap().to_owned();
@@ -2206,11 +2217,11 @@ async fn a_job_given_back_says_what_its_first_wait_is_for() {
         .await;
     assert_eq!(paused["paused"]["reason"], "budget_exhausted", "{paused}");
     let until: DateTime<Utc> = paused["paused"]["until"].as_str().unwrap().parse().unwrap();
-    let midnight = (Utc::now().date_naive() + chrono::Days::new(1))
-        .and_hms_opt(0, 0, 0)
-        .unwrap()
-        .and_utc();
-    assert_eq!(until, midnight, "{paused}");
+    let days = [
+        midnight_after(began),
+        midnight_after(Utc::now().date_naive()),
+    ];
+    assert!(days.contains(&until), "{paused}");
     let items = api.job_items(&token, &job).await;
     let states: Vec<&str> = items
         .iter()
@@ -2272,17 +2283,24 @@ async fn a_retry_that_waits_for_the_visit_waits_by_itself_after_the_job_changed_
     }
     assert!(waiting, "the first page's retry did not wait");
 
-    // The server stops, and another takes the job up. (On a slow runner
-    // the first server may have read both other pages before it stopped:
-    // the test then shows nothing of the hand-over, and still passes.)
+    // The server stops, and another takes the job up. On a slow runner
+    // the first server may have read both other pages before it stopped,
+    // and given the job back itself: that is accepted below.
     work.stop().await;
+    let read_before = asked(&api, "/visit/3").await.len();
     let restarted = api.restarted_state();
     let work = Background::start(&restarted, Arc::new(DirectTransport::system()));
     let paused = api
         .job_until(&token, &job, |job| job["state"] == "paused")
         .await;
-    // What the retry waited for is not kept: the job says it waits.
-    assert_eq!(paused["paused"]["reason"], "waiting", "{paused}");
+    // What the retry waited for is not kept: the job says it waits. When
+    // the first server gave the job back itself, it says what for.
+    if read_before == 0 {
+        assert_eq!(paused["paused"]["reason"], "waiting", "{paused}");
+    } else {
+        let reason = paused["paused"]["reason"].as_str().unwrap();
+        assert!(["waiting", "no_persona"].contains(&reason), "{paused}");
+    }
     assert_eq!(paused["items"]["succeeded"], 2, "{paused}");
     let items = api.job_items(&token, &job).await;
     assert_eq!(items[0]["state"], "queued", "{items:?}");

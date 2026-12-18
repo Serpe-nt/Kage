@@ -21,7 +21,7 @@ use axum::http::{Method, StatusCode};
 use common::sched::lab::FAST;
 use common::{Api, request};
 use kage_core::config::Config;
-use kage_core::domain::Scope;
+use kage_core::domain::{KeyLimits, Scope};
 use kage_core::duration::HumanDuration;
 use kage_core::ids::{JobId, RequestId};
 use serde_json::{Value, json};
@@ -1259,6 +1259,145 @@ async fn a_retry_that_waits_for_the_visit_to_end_does_not_hold_the_crawl() {
         1,
         "{read:?}"
     );
+
+    api.call(
+        Method::POST,
+        &format!("/v1/jobs/{id}/cancel"),
+        Some(&token),
+        None,
+    )
+    .await;
+    api.job_until(&token, &id, ended).await;
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// One seat on the site, for a crawl's pages.
+fn crawl_one_seat() -> Value {
+    json!({ "custom": {
+        "gap_ms": { "dist": "uniform", "min": 200, "max": 200 },
+        "burst_pages": { "min": 50, "max": 50 },
+        "burst_break_ms": { "dist": "uniform", "min": 0, "max": 0 },
+        "daily_cap_per_persona_per_domain": 100_000,
+        "domain_concurrency": 1,
+        "domain_rpm": 1000,
+    } })
+}
+
+/// Review of #109 (F240) for a crawl: the page whose retry waits by
+/// itself for its visitor's visit is asked again as soon as that visitor
+/// is turned away from the next page of its place (a block ends its visit
+/// and cools it): the next page and the retry go to the other persona at
+/// once, and the crawl ends instead of waiting ten minutes.
+#[tokio::test]
+async fn a_crawls_retry_that_waits_by_itself_asks_again_when_its_visitor_leaves() {
+    let mut api = Api::start_with(2, 149, FAST, |config| {
+        quick(config);
+        config.scheduler.visit_idle = HumanDuration::new(Duration::from_mins(10));
+    })
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/v1"))
+        .respond_with(ResponseTemplate::new(503))
+        .up_to_n_times(1)
+        .mount(&api.lab.site)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v2"))
+        .respond_with(ResponseTemplate::new(403).set_body_raw(
+            "<html><head><title>Attention Required! | Cloudflare</title></head>\
+             <body><h1>Sorry, you have been blocked</h1>\
+             <p>You are unable to access this site. Cloudflare Ray ID: 8f1</p></body></html>",
+            "text/html; charset=utf-8",
+        ))
+        .up_to_n_times(1)
+        .mount(&api.lab.site)
+        .await;
+    let site = [
+        leaf("/", &["/v1", "/v2", "/v3"]),
+        leaf("/v1", &[]),
+        leaf("/v2", &[]),
+        leaf("/v3", &[]),
+    ];
+    serve(&api, &site, Duration::ZERO).await;
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let body = json!({
+        "type": "crawl", "seeds": [Api::url("/")], "max_depth": 1,
+        "defaults": { "level": 1, "max_retries": 1, "pacing": crawl_one_seat() },
+    });
+    let reply = api.post(&token, "/v1/jobs", &body).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+
+    let done = api.job_until(&token, &id, ended).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+    assert_eq!(done["items"]["succeeded"], 4, "{done}");
+    let items = api.job_items(&token, &id).await;
+    let v1 = items.iter().find(|item| path_of(item) == "/v1").unwrap();
+    let tried = personas_of(&api, v1["request_id"].as_str().unwrap()).await;
+    assert_eq!(tried.len(), 2, "{tried:?}");
+    let read = asked(&api).await;
+    assert_eq!(
+        read.iter().filter(|page| *page == "/v1").count(),
+        2,
+        "{read:?}"
+    );
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// Review of #109 (F240) for a crawl: a crawl given back says the reason
+/// of the wait whose time it gives. A retry waits by itself for the
+/// visit's end, ten minutes ahead; then the key's pages for the day are
+/// spent and the site waits for midnight: the crawl waits for the budget.
+#[tokio::test]
+async fn a_crawl_given_back_gives_the_reason_of_the_time_it_gives() {
+    let mut api = Api::start_with(2, 149, FAST, |config| {
+        quick(config);
+        config.scheduler.visit_idle = HumanDuration::new(Duration::from_mins(10));
+    })
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/v1"))
+        .respond_with(ResponseTemplate::new(503))
+        .up_to_n_times(1)
+        .mount(&api.lab.site)
+        .await;
+    let site = [
+        leaf("/", &["/v1", "/v2", "/v3"]),
+        leaf("/v1", &[]),
+        leaf("/v2", &[]),
+        leaf("/v3", &[]),
+    ];
+    serve(&api, &site, Duration::ZERO).await;
+    let (_key, token) = api
+        .key_with(
+            &[Scope::Jobs, Scope::Crawl],
+            KeyLimits {
+                daily_page_budget: Some(2),
+                ..common::ROOMY
+            },
+        )
+        .await;
+    let body = json!({
+        "type": "crawl", "seeds": [Api::url("/")], "max_depth": 1,
+        "defaults": { "level": 1, "max_retries": 1, "pacing": crawl_one_seat() },
+    });
+    let reply = api.post(&token, "/v1/jobs", &body).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+
+    let paused = api
+        .job_until(&token, &id, |job| job["state"] == "paused")
+        .await;
+    assert_eq!(paused["paused"]["reason"], "budget_exhausted", "{paused}");
+    let until: chrono::DateTime<chrono::Utc> =
+        paused["paused"]["until"].as_str().unwrap().parse().unwrap();
+    assert_eq!(until.time(), chrono::NaiveTime::MIN, "{paused}");
+    let read = asked(&api).await;
+    assert_eq!(read, ["/", "/v1"], "{read:?}");
 
     api.call(
         Method::POST,
