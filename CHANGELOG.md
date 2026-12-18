@@ -846,6 +846,13 @@ version's date is the day, in UTC, its tag was made.
 
 ### Changed
 
+- **A key's carried fetches are counted from an index of their own
+  (F250).** Every fetch the cache does not hold counts the key's fetches
+  carried on as jobs that are under way (`jobs.max_open_carried_per_key`);
+  that read every job of the key the retention kept. Migration 0021 adds
+  a partial index on `jobs (api_key_id)` with the query's own predicate
+  (`origin = 'sync_overflow'`, queued, running or paused), and the
+  count reads only it.
 - **Durations are at most ten years (QA round three api-08).** A duration
   over `3650d` (`87600h`) in the configuration or in a policy file
   (`robots.ttl: 5000d`, `cache.max_ttl: 4000d`) is refused. Check yours
