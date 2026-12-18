@@ -833,13 +833,15 @@ interface DocumentState {
    */
   sentFrom: string | null;
   /**
-   * The driver's words for a flow's `goto` the browser broke off at an
-   * answer that holds no page (a `204` or `205`, or a `304` it kept no page
-   * for): the step went where it was sent, and the capture reports the
-   * answer as a typed address's (QA round four, b85-01). `null` once a
-   * response came after it, and for every other document.
+   * A flow's `goto` the browser broke off at an answer that holds no page
+   * (a `204` or `205`, or a `304` it kept no page for): the driver's words
+   * and the address the `goto` asked for. The step went where it was sent,
+   * and the capture reports the answer as a typed address's, asked for at
+   * that address, not the tab's, which still shows the page before or
+   * `about:blank` (QA round four, b85-01, and the review of #106). `null`
+   * once a response came after it, and for every other document.
    */
-  brokenOff: NavigationError | null;
+  brokenOff: { readonly error: NavigationError; readonly url: string } | null;
 }
 
 /** Whether a state is a redirect's hop: answered with a redirect, never a document the tab showed. */
@@ -1669,6 +1671,10 @@ export class PageSession {
     const target = state.sentTo;
     if (
       isRedirectHop(state) &&
+      // A `goto` whose redirect led to an answer with no page (a `304` the
+      // browser kept no page for) was answered there: nothing of it went
+      // unanswered (review of #106).
+      state.brokenOff === null &&
       state.sentFrom === from &&
       target !== null &&
       /^https?:\/\//i.test(target) &&
@@ -2473,7 +2479,8 @@ export class PageSession {
     // Where the browser broke the load off at an answer that holds no
     // page: the driver's words, a typed address's or a flow `goto`'s
     // (QA round four, b85-01).
-    const brokenOff = extra.error?.code === 'aborted' ? extra.error : state.brokenOff;
+    const brokenOff =
+      extra.error?.code === 'aborted' ? extra.error : (state.brokenOff?.error ?? null);
     // An answer the browser broke the load off at and its driver names no
     // response for (Chrome's `304` it kept no page for), a redirect before
     // it included: its status and head are the site's, its address the
@@ -2656,7 +2663,7 @@ export class PageSession {
         extra.error ??
         // A flow `goto` the site answered with no page reads as the typed
         // address so answered does (QA round four, b85-01).
-        state.brokenOff ??
+        state.brokenOff?.error ??
         (this.unanswering === null
           ? null
           : { code: this.unanswering.code, message: this.unanswering.message, net_error: null }) ??
@@ -2966,7 +2973,11 @@ export class PageSession {
       // Every page the flow captures is kept up to the flow's bound, as a
       // navigation's is (QA round three extract-07, which extract-04 asked for).
       return this.capture(
-        page.url(),
+        // A `goto` the site answered with no page was asked for at its own
+        // address: the tab's is the page before or `about:blank`, and Kage
+        // takes the page's `url` for where the answer came from (review of
+        // #106).
+        this.document.brokenOff?.url ?? page.url(),
         options,
         request.max_body_bytes ?? DEFAULT_MAX_BODY_BYTES,
         env,
@@ -3022,7 +3033,7 @@ export class PageSession {
             // browser kept no page for), a redirect before it included: the
             // step went where it was sent, as a typed address does, and the
             // capture reports the answer (QA round four, b85-01).
-            this.document.brokenOff = error;
+            this.document.brokenOff = { error, url };
             return;
           }
           throw new Error(`${error.code}: ${error.message}`, { cause: thrown });

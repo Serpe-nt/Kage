@@ -1301,11 +1301,20 @@ export function defineParitySuite(subject: ParitySubject): void {
     });
 
     it('takes a 304 the browser kept no page for as the site’s answer behind a redirect and from a flow’s goto (QA round four, b85-01)', async () => {
-      const unkept = (id: string) => named(`/status/not-modified?id=${id}`);
-      const via = (id: string) =>
-        named(`/guard/redirect?to=${encodeURIComponent(`/status/not-modified?id=${id}`)}`);
+      const notModified = (id: string) => `/status/not-modified?id=${id}`;
+      const unkept = (id: string) => named(notModified(id));
+      const hopTo = (to: string) => `/guard/redirect?to=${encodeURIComponent(to)}`;
+      const via = (id: string) => named(hopTo(notModified(id)));
+      // Two hops, the second on another site (a loopback name, through the
+      // proxy as well), and the 304 there.
+      const across = (id: string) => named(hopTo(secure(hopTo(notModified(id)))));
+      const acrossHops = (id: string) => [
+        [across(id), 302],
+        [secure(hopTo(notModified(id))), 302],
+      ];
       const seen = (result: PageResult) =>
         JSON.stringify({
+          url: result.url,
           status: result.status,
           final_url: result.final_url,
           error: result.error,
@@ -1314,6 +1323,18 @@ export function defineParitySuite(subject: ParitySubject): void {
           unanswered_url: result.unanswered_url,
           dom: result.dom_html?.slice(0, 80) ?? null,
         });
+      const hops = (result: PageResult) => result.redirects.map((hop) => [hop.url, hop.status]);
+      // Where Kage takes an answer with no page to have come from: the last
+      // hop's target, else the page's `url` (the executor's `answered_at`;
+      // the tab's address is the page before). The review of #106: a
+      // flow's page-less `goto` named the tab's address as its `url`.
+      const answeredAt = (result: PageResult) => {
+        const last = result.redirects.at(-1);
+        const location = last?.location ?? null;
+        return last === undefined || location === null
+          ? result.url
+          : new URL(location, last.url).href;
+      };
       const site304 = (result: PageResult, at: string) => {
         expect(result.status, seen(result)).toBe(304);
         expect(result.headers.find((header) => header.name.toLowerCase() === 'etag')?.value).toBe(
@@ -1321,66 +1342,130 @@ export function defineParitySuite(subject: ParitySubject): void {
         );
         // Broken off as at a `204` in Chrome, shown in Camoufox: never a
         // load that failed.
-        expect([null, 'aborted']).toContain(result.error?.code ?? null);
-        expect(result.final_url).toBe(at);
+        expect(result.error?.code ?? null, seen(result)).toBe(
+          subject.name === 'chromium' ? 'aborted' : null,
+        );
+        expect(result.final_url, seen(result)).toBe(at);
+        expect(answeredAt(result), seen(result)).toBe(at);
         expect(result.unanswered_url ?? null).toBeNull();
+      };
+      const went = (run: Awaited<ReturnType<typeof flow>>, steps: number) => {
+        expect(
+          run.steps.map((step) => [step.action, step.ok]),
+          JSON.stringify(run.steps.map((step) => step.error)),
+        ).toEqual(Array.from({ length: steps }, () => ['goto', true]));
       };
       await withContext('unkept-304', async (context) => {
         // Typed, behind a redirect: the redirect is a hop of the chain.
         const redirected = await go(context, via('typed-via'), { capture: DOM });
         site304(redirected, unkept('typed-via'));
-        expect(redirected.redirects.map((hop) => [hop.url, hop.status])).toEqual([
-          [via('typed-via'), 302],
-        ]);
-        // A flow's goto, straight and behind a redirect: the step went
-        // where it was sent, and the flow's page is the site's 304.
-        for (const [address, at] of [
-          [unkept('flow'), unkept('flow')],
-          [via('flow-via'), unkept('flow-via')],
+        expect(hops(redirected)).toEqual([[via('typed-via'), 302]]);
+        // Behind two redirects, the second on another site.
+        const far = await go(context, across('typed-across'), { capture: DOM });
+        site304(far, secure(notModified('typed-across')));
+        expect(hops(far)).toEqual(acrossHops('typed-across'));
+        // A flow's goto, straight (as its first step too, the tab on
+        // `about:blank`), behind a redirect and behind two: the step went
+        // where it was sent, and the flow's page is the site's 304, at its
+        // own address.
+        for (const [address, at, chain, first] of [
+          [unkept('flow-first'), unkept('flow-first'), [], true],
+          [unkept('flow'), unkept('flow'), [], false],
+          [via('flow-via'), unkept('flow-via'), [[via('flow-via'), 302]], false],
+          [
+            across('flow-across'),
+            secure(notModified('flow-across')),
+            acrossHops('flow-across'),
+            false,
+          ],
         ] as const) {
           const run = await flow(context, {
             actions: [
-              { action: 'goto', url: named('/landing') },
+              ...(first ? [] : [{ action: 'goto' as const, url: named('/landing') }]),
               { action: 'goto', url: address },
             ],
           });
-          expect(
-            run.steps.map((step) => [step.action, step.ok]),
-            JSON.stringify(run.steps.map((step) => step.error)),
-          ).toEqual([
-            ['goto', true],
-            ['goto', true],
-          ]);
+          went(run, first ? 1 : 2);
           site304(run.final.result, at);
+          expect(hops(run.final.result), seen(run.final.result)).toEqual(chain);
+          if (chain.length === 0) {
+            expect(run.final.result.url, seen(run.final.result)).toBe(address);
+          }
         }
-        // A flow's goto answered with no content, straight and behind a
-        // redirect: a step that went where it was sent, as typed (both
-        // engines failed it `aborted`).
-        for (const [address, at, status] of [
-          [named('/no-content?status=205'), named('/no-content?status=205'), 205],
-          [named('/no-content/after-redirect'), named('/no-content?status=204&via=redirect'), 204],
+        // A flow's goto answered with no content, straight (as its first
+        // step too) and behind a redirect: a step that went where it was
+        // sent, as typed (both engines failed it `aborted`).
+        for (const [address, at, status, first] of [
+          [named('/no-content?id=first'), named('/no-content?id=first'), 204, true],
+          [named('/no-content?status=205'), named('/no-content?status=205'), 205, false],
+          [
+            named('/no-content/after-redirect'),
+            named('/no-content?status=204&via=redirect'),
+            204,
+            false,
+          ],
         ] as const) {
           const run = await flow(context, {
             actions: [
-              { action: 'goto', url: named('/landing') },
+              ...(first ? [] : [{ action: 'goto' as const, url: named('/landing') }]),
               { action: 'goto', url: address },
             ],
           });
-          expect(
-            run.steps.map((step) => [step.action, step.ok]),
-            JSON.stringify(run.steps.map((step) => step.error)),
-          ).toEqual([
-            ['goto', true],
-            ['goto', true],
-          ]);
+          went(run, first ? 1 : 2);
+          if (first) {
+            expect(run.final.result.url, seen(run.final.result)).toBe(address);
+          }
           expect(run.final.result, seen(run.final.result)).toMatchObject({
             status,
             final_url: at,
             dom_html: null,
           });
+          expect(answeredAt(run.final.result), seen(run.final.result)).toBe(at);
           // As a typed address so answered reads: what Kage takes for the
           // site's answer with no page.
           expect(run.final.result.error?.code).toBe('aborted');
+        }
+        // A flow's goto answered with a file is no answer with no page: the
+        // step still fails, broken off, as before.
+        const saved = await flow(context, {
+          actions: [
+            { action: 'goto', url: named('/landing') },
+            { action: 'goto', url: named('/download?flow') },
+          ],
+        });
+        expect(saved.steps.map((step) => [step.action, step.ok])).toEqual([
+          ['goto', true],
+          ['goto', false],
+        ]);
+        expect(saved.steps[1]?.error ?? '').toMatch(/^aborted: /);
+        if (subject.name === 'chromium') {
+          // Behind a redirect to Chrome's unkept 304 the tab still shows
+          // the page before. That page giving itself another address (no
+          // document, no response) names nothing of the 304 as unanswered:
+          // the redirect's target did answer (review of #106).
+          const after = await flow(context, {
+            actions: [
+              { action: 'goto', url: named('/spa') },
+              { action: 'goto', url: via('spa-via') },
+              { action: 'click', selector: '#push' },
+              { action: 'wait_for', url: '/spa/second?view=2', timeout_ms: 5000 },
+            ],
+          });
+          expect(
+            after.steps.map((step) => [step.action, step.ok]),
+            JSON.stringify(after.steps.map((step) => step.error)),
+          ).toEqual([
+            ['goto', true],
+            ['goto', true],
+            ['click', true],
+            ['wait_for', true],
+          ]);
+          expect(after.final.result, seen(after.final.result)).toMatchObject({
+            status: 200,
+            final_url: named('/spa/second?view=2'),
+            error: null,
+          });
+          expect(after.final.result.unanswered_url ?? null, seen(after.final.result)).toBeNull();
         }
       });
     });

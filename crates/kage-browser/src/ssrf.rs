@@ -96,8 +96,11 @@ fn is_local(url: &str) -> bool {
 /// [`check_chain`], but `url` is the address the page had when it was read,
 /// not one that was asked for. That is a local document when nothing has
 /// loaded: a `goto` that did not arrive leaves `about:blank` or the
-/// browser's own error page, and such a page has not been anywhere. The
-/// check starts at the first address of the page that is not local.
+/// browser's own error page, and such a page has not been anywhere. After a
+/// `goto` the site answered with no page (a `204`, a `205`, a `304` the
+/// browser kept no page for) `url` is that `goto`'s address, since the tab
+/// still shows the page before (review of #106). The check starts at the
+/// first address of the page that is not local.
 ///
 /// # Errors
 ///
