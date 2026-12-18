@@ -448,6 +448,18 @@ baseline M5 recorded on 2026-10-09, which it replaces):
 Paper size and orientation of a PDF are the profile's (A4, portrait,
 backgrounds on): Firefox takes them from preferences, not per print, so
 the request's `format` and `landscape` are not honored on this engine.
+So is the file it prints into (`print_to_filename`, read when the browser
+starts): every PDF of a context is written to the same file. The engine
+prints one page at a time (F252): a print waits until the one before it
+ended, and a print whose step or request ended first (its time ran out)
+hands nothing over but still waits for the file it printed, within its
+20 s and at most 4 s after it ended (the next print's wait for it counts
+against that print's own time), and removes it, so that the next print
+neither takes that file for its own nor has its own file removed by the
+print before it. The file is still the profile's one: the prints are kept
+apart by their order. Before,
+the polling of a given-up print went on beside the next one, and could
+hand it the earlier page or delete its file.
 
 An error answer with an empty body (an empty `403`, as a provider's proxy
 refuses a plain `http://` target) is replaced by Firefox's own page,
