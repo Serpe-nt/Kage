@@ -1675,7 +1675,18 @@ empty `pointerType` on Firefox, wheel jumps without the browser's own
 delta and smooth scrolling, capitals without `Shift`, key holds equal to
 the key interval). The display's keyboard layout is the persona's
 (`setxkbmap` by locale), so `KeyboardEvent.code` relates to `key` as on
-that country's keyboard.
+that country's keyboard. The locale's language and country decide it
+together, then the country, then the language's main country: `fr-CA`
+types on Canadian French (`ca(fr)`, QWERTY), `fr-CH`, `it-CH` and `fr-LU`
+on the Swiss French layout (`ch(fr)`), `de-CH` on Swiss German, Spanish in
+Latin America on `latam`, `pt-BR` on ABNT2, Romanian on `ro`, the rest as
+the country's keyboards are sold (`de-AT` on `at`, `en-CA` on `us`);
+`US` for anything unknown. Up to F243 only the country or else the
+language decided (QA round four typing-03: a Quebec persona typed on
+France's AZERTY). The layout is not stored with the persona: it follows
+the persona's locale at every context, as the locale follows its place
+(§6.3): a persona whose locale's layout F243 changed types on the new one
+from its next context on.
 
 A persona has a motor profile, drawn once from its seed
 (`motor-profile-v1`, sixteen traits inside human bounds), so twenty

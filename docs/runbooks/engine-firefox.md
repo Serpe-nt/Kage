@@ -316,8 +316,10 @@ shows: `pointerType` is `mouse`, a wheel notch is the browser's own (114 px
 in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
 
 - The keyboard layout of the display is the persona's: `setxkbmap` with
-  the layout of the request's locale (`de`, `at`, `fr`, `gb`, `it`, …), so
-  `KeyboardEvent.code` relates to `key` as on that country's keyboard. A
+  the layout of the request's locale, by its language and country (`de`,
+  `at`, `fr`, `gb`, `ca(fr)` for `fr-CA`, `ch(fr)` for `fr-CH`, …; spec
+  §10.4), so `KeyboardEvent.code` relates to `key` as on that country's
+  keyboard. A
   character the layout cannot produce is typed through a spare key lent
   to it before the text's first key, so its press is as prompt as any
   other and held as long. Camoufox does not compose a dead key with the
