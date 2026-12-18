@@ -15,7 +15,7 @@ cargo_mutants_version := "27.1.0"
 
 # Installed by `setup-sqlx`, not through `rust_tools`: it is built with rustls
 # and Postgres only, which no prebuilt binary offers.
-sqlx_cli_version := "0.9.0"
+sqlx_cli_version := "0.9.1"
 
 # `tool@version,...` for taiki-e/install-action in CI: `just --evaluate rust_tools`.
 rust_tools := "cargo-deny@" + cargo_deny_version + ",cargo-audit@" + cargo_audit_version + ",cargo-llvm-cov@" + cargo_llvm_cov_version + ",cargo-cyclonedx@" + cargo_cyclonedx_version + ",cargo-mutants@" + cargo_mutants_version
