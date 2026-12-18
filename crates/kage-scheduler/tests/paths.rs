@@ -19,12 +19,13 @@ use kage_core::domain::{
     BreakerState, CoolingReason, Exit, HealthFailure, IDLE_DOMAIN, Level, Persona, PersonaState,
     ProxyState, Render, SubjectKind,
 };
-use kage_core::ids::PersonaId;
+use kage_core::ids::{PersonaId, ProxyId};
 use kage_core::outcome::Outcome;
 use kage_core::persona::pacing_factor;
 use kage_core::schedule::budget::{BudgetLevel, BudgetRules};
 use kage_core::schedule::planner::Refusal;
 use kage_core::schedule::queue::Priority;
+use kage_persona::Via;
 use kage_proxy::machine::{ExitObservation, ProbeReport};
 use kage_scheduler::pipeline::JobFetch;
 use kage_scheduler::pipeline::attempt_seed;
@@ -1575,7 +1576,12 @@ async fn tunnel_as(lab: &Lab, persona: PersonaId) -> String {
     let mut stream = TcpStream::connect(lab.forwarder.local_addr())
         .await
         .unwrap();
-    let credential = basic(&persona.to_string(), &lab.tokens.token(persona));
+    // As the lab's forwarder hands it out (F241).
+    let handed = lab
+        .forwarder
+        .egress()
+        .endpoint_for(persona, ProxyId::new(), Via::Http);
+    let credential = basic(handed.username.expose(), handed.password.expose());
     stream
         .write_all(
             format!(

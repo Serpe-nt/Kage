@@ -13,6 +13,11 @@
 //!   exactly one persona. A persona that is unknown, retired or cooling,
 //!   or whose proxy cannot carry traffic, is refused. A context that
 //!   outlived its persona can never leave through another one's address.
+//!   Nor does a persona this forwarder was never asked to hand out
+//!   ([`ForwarderEgress::endpoint_for`]): a browser that a process killed
+//!   while it read a page left open in a sidecar holds a credential still
+//!   good after the restart, and its navigation would leave through the
+//!   new process's forwarder (QA round four's lock-05, F241).
 //! - **Where to.** `CONNECT host:port` and absolute-form `http://`
 //!   requests only, and never to a target the SSRF guard refuses:
 //!   loopback, private, link-local and metadata addresses, local names,
@@ -332,6 +337,8 @@ impl Tokens {
 #[derive(Debug, Clone)]
 pub struct ForwarderEgress {
     tokens: Arc<Tokens>,
+    /// The personas handed the forwarder, shared with it.
+    handed: Arc<Handed>,
     /// The forwarder as the sidecars reach it.
     advertised: (String, u16),
     /// The forwarder as this process reaches it.
@@ -363,7 +370,11 @@ impl ForwarderEgress {
     /// credential of `persona`, for the proxy `upstream`: what a persona's
     /// browser or http client is handed, and what the stand-in of a proxy's
     /// self-test is handed (F105), which has an id and no persona row.
+    ///
+    /// The forwarder relays a persona's traffic only once it has been
+    /// handed out so (F241).
     pub fn endpoint_for(&self, persona: PersonaId, upstream: ProxyId, via: Via) -> ProxyEndpoint {
+        self.handed.hand(persona);
         let (host, port) = match via {
             Via::Browser => self.advertised.clone(),
             Via::Http => (self.local.ip().to_string(), self.local.port()),
@@ -382,6 +393,27 @@ impl ForwarderEgress {
 impl Egress for ForwarderEgress {
     fn endpoint(&self, persona: &Persona, upstream: &ProxyEndpoint, via: Via) -> ProxyEndpoint {
         self.endpoint_for(persona.id, upstream.id, via)
+    }
+}
+
+/// The personas a forwarder was asked to hand out in this process: the
+/// only ones whose traffic it relays (F241).
+#[derive(Debug, Default)]
+struct Handed(Mutex<HashSet<PersonaId>>);
+
+impl Handed {
+    fn hand(&self, persona: PersonaId) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(persona);
+    }
+
+    fn contains(&self, persona: PersonaId) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&persona)
     }
 }
 
@@ -1234,6 +1266,9 @@ enum Refused {
     BadRequest,
     /// No credential, or not a persona's.
     Credential,
+    /// A persona this forwarder was never asked to hand out: a context
+    /// another process opened (F241).
+    NotHanded,
     /// Nothing may be fetched.
     Stopped(&'static str),
     /// The target is one the guard refuses.
@@ -1384,6 +1419,8 @@ pub struct Forwarder {
     /// Set when the forwarder stops: the connections under way wind down
     /// ([`DRAIN_WITHIN`]).
     closing: watch::Sender<bool>,
+    /// The personas this forwarder was asked to hand out (F241).
+    handed: Arc<Handed>,
 }
 
 impl Forwarder {
@@ -1426,6 +1463,7 @@ impl Forwarder {
             denials: Arc::new(Denials::default()),
             unreachable: Mutex::new(HashMap::new()),
             closing: watch::Sender::new(false),
+            handed: Arc::new(Handed::default()),
         });
         Ok((forwarder, listener))
     }
@@ -1450,6 +1488,7 @@ impl Forwarder {
     pub fn egress(&self) -> ForwarderEgress {
         ForwarderEgress {
             tokens: Arc::clone(&self.tokens),
+            handed: Arc::clone(&self.handed),
             advertised: self.settings.advertised.clone(),
             local: self.local,
         }
@@ -1663,6 +1702,20 @@ impl Forwarder {
             return self.ask_for_credential(client, &head, (&host, port)).await;
         };
         let tunnel = head.is_connect();
+        if let Caller::Persona(persona) = caller
+            && !self.handed.contains(persona)
+        {
+            // Its token is good, and no context of this process has it: a
+            // browser a killed process left open. Refused like a route,
+            // noted nowhere: no attempt of this process is its.
+            tracing::info!(
+                persona = %persona,
+                host = %host,
+                port,
+                "the forwarder refused a persona it was not asked to hand out"
+            );
+            return refuse(client, tunnel, Refused::NotHanded).await;
+        }
         if let Err(reason) = self.check_target(&url, &host, port) {
             self.denials.record(caller, &host, &reason);
             return refuse(client, tunnel, Refused::Target(reason)).await;

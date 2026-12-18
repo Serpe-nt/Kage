@@ -346,6 +346,14 @@ and every new connection while a leak is on record or the budget is used
 up. In the log (`RUST_LOG=kage_scheduler=debug`) each refusal is one line,
 `the forwarder refused a connection`, with its reason.
 
+It also refuses a persona its own process has not handed out: the
+browser of a server that was killed while it read a page, still open in
+its sidecar under a credential as good after the restart (F241). Each is
+logged at `info`, `the forwarder refused a persona it was not asked to
+hand out`, with the persona and the target. A few such lines after a
+crash are that browser's last requests; they stop once the sidecar closes
+the idle context, or once the new server takes the persona up again.
+
 `kage persona selftest`, `kage selftest browser` and `kage selftest http`
 run in their own process with a forwarder of their own, which hands a
 persona's browser, or the stand-in of `kage selftest browser --proxy`

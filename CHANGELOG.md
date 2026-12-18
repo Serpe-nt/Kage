@@ -895,6 +895,17 @@ version's date is the day, in UTC, its tag was made.
   forwarder that stops now takes no new connection, stops reading its
   clients and reads what its proxies still send for at most 2 s; and
   what comes from a proxy counts once read.
+- **A killed server's browser leaves through no forwarder (F241, QA round
+  four lock-05).** A server killed while a page was read, and started
+  again at once, relayed the navigation of the browser it left open in
+  its sidecar: a persona's credential is made from the master key and is
+  as good after a restart, and the site was asked for the page of a job
+  cancelled meanwhile. A forwarder now relays a persona only once its own
+  process has handed the persona out; another's traffic gets a refused
+  route's bare `403` (a plain request no answer) and is logged at `info`.
+  The fetch end-to-end test's latency measurement, which made a persona's
+  credential itself, measures through a plain client's exit of the same
+  proxy instead.
 
 ### Changed
 
