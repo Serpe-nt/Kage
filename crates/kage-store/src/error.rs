@@ -41,6 +41,16 @@ pub enum StoreError {
     /// The database did not answer within the time given.
     #[error("the database did not answer within {0:?}")]
     Unreachable(std::time::Duration),
+    /// A write of a job under a lease that is not the writer's any more:
+    /// another claim took the job (its lease ran out), the job was given
+    /// back or ended, or it is gone. Nothing was written. The writer
+    /// stops working the job and writes nothing more of it; whoever holds
+    /// it now finds it as it stands (QA round four, F249).
+    #[error("job {job} is not held under this lease any more")]
+    LeaseLost {
+        /// The job.
+        job: kage_core::ids::JobId,
+    },
 }
 
 impl From<sqlx::Error> for StoreError {
@@ -63,6 +73,12 @@ impl StoreError {
     /// Whether the error is a unique-key conflict.
     pub const fn is_conflict(&self) -> bool {
         matches!(self, Self::Conflict { .. })
+    }
+
+    /// Whether a write of a job was refused because its lease is not the
+    /// writer's any more ([`StoreError::LeaseLost`]).
+    pub const fn is_lease_lost(&self) -> bool {
+        matches!(self, Self::LeaseLost { .. })
     }
 
     /// Whether the database could not be reached or could not run the
@@ -145,8 +161,16 @@ mod tests {
                 column: "items_total",
             },
             StoreError::Unnamed,
+            // A lease taken over is not waited out: the job is another's.
+            StoreError::LeaseLost {
+                job: kage_core::ids::JobId::new(),
+            },
         ] {
             assert!(!own.is_connection(), "{own}");
+            assert_eq!(
+                own.is_lease_lost(),
+                matches!(own, StoreError::LeaseLost { .. })
+            );
         }
         for (code, transient) in [
             ("08006", true),

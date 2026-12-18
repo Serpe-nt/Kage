@@ -520,12 +520,13 @@ pub(crate) async fn create(
     if let Some(start) = crawl_start {
         // What the crawl shows until its worker has begun, its
         // `max_pages` among it: kept before the next job of the key is
-        // weighed, which counts it.
+        // weighed, which counts it. A worker that claimed the crawl
+        // meanwhile keeps what it wrote (F249).
         let start = serde_json::to_value(start).map_err(|error| ApiError::internal(&error))?;
         state
             .store()
             .jobs()
-            .set_crawl(id, &start)
+            .set_crawl_unclaimed(id, &start)
             .await
             .map_err(|error| ApiError::internal(&error))?;
     }
