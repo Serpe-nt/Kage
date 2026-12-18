@@ -59,8 +59,8 @@ use tokio::task::JoinSet;
 use url::Url;
 
 use super::{
-    Alone, Ended, Ending, HOLD, ItemEnd, PATIENCE, Runner, STARVED, Tune, WorkError, default_wait,
-    error_of, later, waits_alone,
+    Alone, AloneWait, Ended, Ending, HOLD, ItemEnd, PATIENCE, PageEnd, Runner, STARVED, Tune,
+    WorkError, default_wait, error_of, later, page_lifts_alone, waits_alone,
 };
 use crate::error::ErrorCode;
 use crate::fetch::request::RobotsField;
@@ -659,10 +659,15 @@ impl Crawl {
                 // is its own: it waits by itself again, and the site's
                 // next page is asked, and told so when the site waits
                 // too (F240).
-                if until > runner.now() && runner.work.tried(item.request_id).await? {
-                    self.alone.insert(item.id, reason);
+                let tried = if until > runner.now() {
+                    runner.work.tried_by(item.request_id).await?
                 } else {
+                    Vec::new()
+                };
+                if tried.is_empty() {
                     self.held.insert(site.clone(), (until, reason));
+                } else {
+                    self.alone.insert(item.id, AloneWait { reason, tried });
                 }
             }
             self.again.entry(site).or_default().push_back((item, id));
@@ -697,15 +702,17 @@ impl Crawl {
     }
 
     /// When the first page that waits by itself may be sent, on a site
-    /// that is not held otherwise.
-    fn alone_until(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    /// that is not held otherwise, and what it waits for.
+    fn alone_until(&self, now: DateTime<Utc>) -> Option<(DateTime<Utc>, &str)> {
         self.again
             .iter()
             .filter(|(site, _)| !self.held.contains_key(*site))
             .flat_map(|(_, queue)| queue.iter())
             .filter(|(item, _)| waits_alone(&self.alone, item, now))
-            .filter_map(|(item, _)| item.not_before)
-            .min()
+            .filter_map(|(item, _)| {
+                Some((item.not_before?, self.alone.get(&item.id)?.reason.as_str()))
+            })
+            .min_by_key(|(until, _)| *until)
     }
 
     /// The visitors of a site: as many places as the crawl has visitors.
@@ -1769,6 +1776,10 @@ impl Crawl {
         match end {
             ItemEnd::Finished(report) => {
                 super::page_ended_on(&mut self.held, &site);
+                if let Some(queue) = self.again.get_mut(&site) {
+                    let items = queue.iter_mut().map(|(item, _)| item);
+                    page_lifts_alone(&mut self.alone, items, PageEnd::of(&report));
+                }
                 self.page_fetched(runner, item, landed, &report).await
             }
             ItemEnd::Stored {
@@ -1803,30 +1814,19 @@ impl Crawl {
                 if alone {
                     // Its retry waits for the end of a visit the site's
                     // other pages need not wait for (F240).
-                    self.alone.insert(item.id, reason);
-                    let queue = self.again.entry(site).or_default();
-                    let at = queue
-                        .iter()
-                        .position(|(other, _)| other.seq > item.seq)
-                        .unwrap_or(queue.len());
-                    queue.insert(at, (item, entry));
+                    let tried = runner.work.tried_by(item.request_id).await?;
+                    self.alone.insert(item.id, AloneWait { reason, tried });
                 } else {
                     self.held.insert(site.clone(), (until, reason));
-                    self.again
-                        .entry(site)
-                        .or_default()
-                        .push_front((item, entry));
                 }
+                put_back(self.again.entry(site).or_default(), item, entry);
                 Ok(())
             }
             ItemEnd::Stopped => {
                 // Nobody asked it to stop yet: it waits its turn again.
                 runner.store().job_items().defer(item.id, None).await?;
                 item.state = JobItemState::Queued;
-                self.again
-                    .entry(site)
-                    .or_default()
-                    .push_front((item, entry));
+                put_back(self.again.entry(site).or_default(), item, entry);
                 Ok(())
             }
         }
@@ -1846,7 +1846,7 @@ impl Crawl {
             .held
             .values()
             .map(|(_, reason)| reason.as_str())
-            .chain(self.alone.values().map(String::as_str))
+            .chain(self.alone.values().map(|wait| wait.reason.as_str()))
             .next()
             .unwrap_or("waiting")
             .to_owned();
@@ -2006,39 +2006,33 @@ impl Runner {
                 None => return crawl.end(self, Ending::Lost, set).await,
             }
 
-            // When to look again if nothing comes back first.
+            // When to look again if nothing comes back first, and what
+            // for: a held site's own reason, not that of a page of it that
+            // waits by itself (review of #109).
             let next = crawl
                 .held
                 .values()
-                .map(|(until, _)| *until)
+                .map(|(until, reason)| (*until, reason.as_str()))
                 .chain(crawl.alone_until(now))
-                .min();
+                .min_by_key(|(until, _)| *until)
+                .map(|(until, reason)| (until, reason.to_owned()));
             if set.is_empty() && !starved {
                 if !crawl.has_work() {
                     return crawl.complete(self).await;
                 }
-                if let Some(until) = next.filter(|until| *until > later(now, HOLD)) {
+                if let Some((until, reason)) =
+                    next.as_ref().filter(|(until, _)| *until > later(now, HOLD))
+                {
                     // Everything left waits: the job is given back, with
                     // what the first of it waits for.
-                    let alone = crawl.again.values().flatten().filter_map(|(item, _)| {
-                        Some((item.not_before?, crawl.alone.get(&item.id)?.as_str()))
-                    });
-                    let reason = crawl
-                        .held
-                        .values()
-                        .map(|(until, reason)| (*until, reason.as_str()))
-                        .chain(alone)
-                        .min_by_key(|(until, _)| *until)
-                        .map_or("waiting", |(_, reason)| reason)
-                        .to_owned();
                     crawl.persist(self).await?;
-                    self.release(Some((until, &reason))).await?;
+                    self.release(Some((*until, reason))).await?;
                     return Ok(());
                 }
             }
             let wake = if starved {
                 STARVED
-            } else if let Some(until) = next {
+            } else if let Some((until, _)) = next {
                 (until - now).to_std().unwrap_or(Duration::ZERO)
             } else if set.is_empty() {
                 // Something is left and nothing holds it: looked at again
@@ -2069,6 +2063,17 @@ impl Runner {
             }
         }
     }
+}
+
+/// Where a page that comes back goes in its site's `again`: at its place
+/// in the job's order, ahead of the pages after it and behind any that
+/// waits by itself from before it.
+fn put_back(queue: &mut VecDeque<(JobItem, EntryId)>, item: JobItem, entry: EntryId) {
+    let at = queue
+        .iter()
+        .position(|(other, _)| other.seq > item.seq)
+        .unwrap_or(queue.len());
+    queue.insert(at, (item, entry));
 }
 
 #[cfg(test)]

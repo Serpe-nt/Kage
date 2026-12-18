@@ -871,3 +871,38 @@ async fn a_retry_that_may_not_have_the_sites_visitor_waits_by_itself() {
     assert!(world.now() - asked < Span::minutes(1));
     world.shut_down().await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_pinned_retry_that_finds_no_persona_waits_with_its_site() {
+    // Review of #109: a session's page has its one persona, retry or not;
+    // it excludes nobody, so a retry of it that finds no persona waits for
+    // that persona as the session's every page does, never by itself.
+    // Here the persona's day on the site is over after the first attempt.
+    let mut world = World::with(2, false, DEFAULT_DOMAINS, &[]);
+    world.script.then(server_error(503)).then(ok());
+    let (_keep, stop) = never();
+    let PacingRequest::Custom(profile) = one_seat(&world, 1000.0) else {
+        panic!("a custom profile");
+    };
+    let order = FetchOrder {
+        pacing: Some(PacingRequest::Custom(PacingProfile {
+            daily_cap_per_persona_per_domain: 1,
+            ..profile
+        })),
+        max_retries: Some(1),
+        patience: Some(Duration::from_mins(5)),
+        pin: Some(common::id(0)),
+        ..page("https://one.example/1")
+    };
+    let waiting = deferred(
+        world
+            .pipeline
+            .fetch_for_job(RequestId::new(), order, None, stop)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(waiting.reason, Refusal::NoPersona);
+    assert!(!waiting.alone);
+    assert_eq!(world.script.personas(), [common::id(0)]);
+    world.shut_down().await;
+}
