@@ -798,7 +798,12 @@ the same after a restart. The forwarder then
   (`selftest.browser.pages`, `selftest.http.echo_url`) pass by name and
   port;
 - counts every byte in both directions per persona and per domain being
-  fetched (the attempt in flight for that persona; `(idle)` outside one);
+  fetched (the attempt in flight for that persona; `(idle)` outside one):
+  what went to the proxy once written, what came from it once read,
+  whether or not the client still took it. A forwarder that stops takes
+  no new connection, stops reading its clients and reads what its proxies
+  still send (the answer to a `CONNECT` on its way) for at most 2 s
+  (`DRAIN_WITHIN`), so that its count is the provider's (F251);
 - relays no new connection while a leak is on record (`egress_unsafe`) or
   the bandwidth budget is used up, and the open browsers are closed when
   such a stop begins.

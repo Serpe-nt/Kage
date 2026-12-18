@@ -887,6 +887,14 @@ version's date is the day, in UTC, its tag was made.
   the chain check refuses it: `ssrf_denied` at every level and in both
   engines, nothing kept, nothing against the site. The parity suite pins
   what each engine reports of such a redirect.
+- **What a proxy sent while Kage stopped is counted (F251).** The fetch
+  end-to-end test once found Kage's count 45 bytes short of the proxies':
+  an empty `403` to a `CONNECT`. A process that stopped dropped the
+  forwarder's connections at once, so a proxy's answer on its way was
+  never read, and a chunk a client no longer took was not counted. The
+  forwarder that stops now takes no new connection, stops reading its
+  clients and reads what its proxies still send for at most 2 s; and
+  what comes from a proxy counts once read.
 
 ### Changed
 

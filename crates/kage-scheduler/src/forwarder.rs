@@ -78,7 +78,7 @@ use kage_persona::{Egress, Via};
 use sha2::Sha256;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, watch};
 use tokio::time::Instant;
 use url::Url;
 use uuid::Uuid;
@@ -137,6 +137,14 @@ pub const PROXY_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// is back is tried again within seconds; the pool's probes never go
 /// through the forwarder and are not held by it.
 pub const UNREACHABLE_KEPT: Duration = Duration::from_secs(15);
+
+/// How long a forwarder that stops waits for the connections under way to
+/// end (F251). Each stops reading its client and reads what its proxy still
+/// sends until the proxy is done, so that every byte a proxy sent for Kage
+/// is counted, as the provider counts it: a proxy's answer to a `CONNECT`
+/// that was on its way was lost when the connection was dropped at once.
+/// What is still open at the end of this is dropped.
+pub const DRAIN_WITHIN: Duration = Duration::from_secs(2);
 
 /// Where a plain client's traffic leaves (spec §25): the host's own
 /// connection, or the one proxy of the pool that is a site's plain exit.
@@ -1373,6 +1381,9 @@ pub struct Forwarder {
     /// The proxies that could not be reached a moment ago, by where they
     /// are reached, and when.
     unreachable: Mutex<HashMap<(String, u16), Instant>>,
+    /// Set when the forwarder stops: the connections under way wind down
+    /// ([`DRAIN_WITHIN`]).
+    closing: watch::Sender<bool>,
 }
 
 impl Forwarder {
@@ -1414,6 +1425,7 @@ impl Forwarder {
             relayed: AtomicU64::new(0),
             denials: Arc::new(Denials::default()),
             unreachable: Mutex::new(HashMap::new()),
+            closing: watch::Sender::new(false),
         });
         Ok((forwarder, listener))
     }
@@ -1464,8 +1476,17 @@ impl Forwarder {
         *self.stop.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Accepts and relays until `shutdown` resolves. Connections under way
-    /// are dropped then.
+    /// Resolves once the forwarder stops.
+    async fn closed(&self) {
+        let mut closing = self.closing.subscribe();
+        let _ = closing.wait_for(|closing| *closing).await;
+    }
+
+    /// Accepts and relays until `shutdown` resolves. Then it takes no new
+    /// connection, and the connections under way wind down: each stops
+    /// reading its client, and reads and counts what its proxy still sends
+    /// until the proxy is done (a `CONNECT` sent is answered). What has
+    /// not ended within [`DRAIN_WITHIN`] is dropped (F251).
     pub async fn serve(
         self: Arc<Self>,
         listener: TcpListener,
@@ -1497,16 +1518,31 @@ impl Forwarder {
                 }
             }
         }
+        drop(listener);
+        self.closing.send_replace(true);
+        let drained = tokio::time::timeout(DRAIN_WITHIN, async {
+            while tasks.join_next().await.is_some() {}
+        })
+        .await;
+        if drained.is_err() {
+            tracing::debug!(
+                open = tasks.len(),
+                "the forwarder stops: connections still open are dropped"
+            );
+        }
         tasks.shutdown().await;
     }
 
     async fn connection(&self, mut client: TcpStream) {
         let _ = client.set_nodelay(true);
         let mut buffer = Vec::new();
-        // Nothing sent, too much sent, or too slowly: no answer.
-        let Ok(Ok(Some(head))) =
-            tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut client, &mut buffer)).await
-        else {
+        // Nothing sent, too much sent, or too slowly: no answer. Nothing
+        // has gone to a proxy yet when the forwarder stops.
+        let read = tokio::select! {
+            read = tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut client, &mut buffer)) => read,
+            () = self.closed() => return,
+        };
+        let Ok(Ok(Some(head))) = read else {
             return;
         };
         if let Err(refused) = self.relay(&mut client, head, buffer).await {
@@ -1932,20 +1968,22 @@ impl Forwarder {
         let (mut client_read, mut client_write) = client.split();
         let (mut server_read, mut server_write) = server.split();
         let idle = self.settings.idle_timeout;
+        // The client's side ends when the forwarder stops; the proxy's
+        // goes on until the proxy is done.
         let up = pump(
-            &mut client_read,
-            &mut server_write,
-            idle,
-            &active,
+            (&mut client_read, &mut server_write),
+            (idle, &active),
+            Tally::Written,
+            self.closed(),
             |bytes| {
                 self.meter.add_for(payer, bytes, 0);
             },
         );
         let down = pump(
-            &mut server_read,
-            &mut client_write,
-            idle,
-            &active,
+            (&mut server_read, &mut client_write),
+            (idle, &active),
+            Tally::Read,
+            std::future::pending(),
             |bytes| {
                 self.meter.add_for(payer, 0, bytes);
             },
@@ -2047,10 +2085,10 @@ impl Forwarder {
         let (mut client_read, mut client_write) = client.split();
         let (mut server_read, mut server_write) = server.split();
         let down = pump(
-            &mut server_read,
-            &mut client_write,
-            idle,
-            &active,
+            (&mut server_read, &mut client_write),
+            (idle, &active),
+            Tally::Read,
+            std::future::pending(),
             |bytes| {
                 self.meter.add_for(payer, 0, bytes);
             },
@@ -2082,9 +2120,14 @@ impl Forwarder {
                     Err(_) => break,
                 }
                 // The next request of the connection, when there is one.
+                // None once the forwarder stops: the answers under way
+                // still come.
                 let next = loop {
-                    match tokio::time::timeout(idle, read_head(&mut client_read, &mut buffer)).await
-                    {
+                    let read = tokio::select! {
+                        read = tokio::time::timeout(idle, read_head(&mut client_read, &mut buffer)) => read,
+                        () = self.closed() => break None,
+                    };
+                    match read {
                         Ok(Ok(next)) => break next,
                         // Nothing came: fine while answers still flow.
                         Err(_) if active.within(idle) => {}
@@ -2203,31 +2246,51 @@ impl Activity {
     }
 }
 
-/// Copies one direction until its end, counting. A direction that is quiet
-/// stays open while the other one moves.
+/// Which bytes of a direction are counted: those that crossed the proxy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tally {
+    /// What was read from the proxy, whether or not the client still
+    /// took it (F251: the provider counts what it sent).
+    Read,
+    /// What was written to the proxy.
+    Written,
+}
+
+/// Copies one direction until its end, or until `stop` resolves, counting.
+/// A direction that is quiet stays open while the other one moves.
 async fn pump<R, W>(
-    from: &mut R,
-    to: &mut W,
-    idle: Duration,
-    active: &Activity,
+    (from, to): (&mut R, &mut W),
+    (idle, active): (Duration, &Activity),
+    tally: Tally,
+    stop: impl Future<Output = ()>,
     count: impl Fn(u64),
 ) where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
     let mut chunk = vec![0_u8; CHUNK];
+    tokio::pin!(stop);
     loop {
-        let read = match tokio::time::timeout(idle, from.read(&mut chunk)).await {
+        let read = tokio::select! {
+            read = tokio::time::timeout(idle, from.read(&mut chunk)) => read,
+            () = &mut stop => break,
+        };
+        let read = match read {
             Ok(Ok(0) | Err(_)) => break,
             Ok(Ok(read)) => read,
             Err(_) if active.within(idle) => continue,
             Err(_) => break,
         };
         active.touch();
+        if tally == Tally::Read {
+            count(read as u64);
+        }
         if to.write_all(&chunk[..read]).await.is_err() {
             break;
         }
-        count(read as u64);
+        if tally == Tally::Written {
+            count(read as u64);
+        }
     }
     let _ = to.shutdown().await;
 }
@@ -2857,6 +2920,49 @@ mod tests {
         tokio::time::advance(super::UNRELAYED_KEPT).await;
         meter.note_unreached(Caller::Persona(other), "other.kage.test", 443);
         assert_eq!(meter.state().unreached.len(), 1);
+    }
+
+    /// F251: what the proxy sent counts though the client is gone, as the
+    /// provider counts it; what goes to the proxy counts once written.
+    #[tokio::test]
+    async fn the_proxys_side_of_a_connection_is_what_is_counted() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::time::Duration;
+
+        use super::{Activity, Tally};
+
+        for (tally, expected) in [(Tally::Read, 45), (Tally::Written, 0)] {
+            let (mut gone, client) = tokio::io::duplex(64);
+            drop(client);
+            let mut from: &[u8] = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n";
+            let counted = AtomicU64::new(0);
+            super::pump(
+                (&mut from, &mut gone),
+                (Duration::from_secs(1), &Activity::new()),
+                tally,
+                std::future::pending(),
+                |bytes| {
+                    counted.fetch_add(bytes, Ordering::Relaxed);
+                },
+            )
+            .await;
+            assert_eq!(counted.load(Ordering::Relaxed), expected, "{tally:?}");
+        }
+        // A side told to stop stops reading.
+        let (mut to, _kept) = tokio::io::duplex(64);
+        let (_open, mut from) = tokio::io::duplex(64);
+        let counted = AtomicU64::new(0);
+        super::pump(
+            (&mut from, &mut to),
+            (Duration::from_secs(60), &Activity::new()),
+            Tally::Written,
+            std::future::ready(()),
+            |bytes| {
+                counted.fetch_add(bytes, Ordering::Relaxed);
+            },
+        )
+        .await;
+        assert_eq!(counted.load(Ordering::Relaxed), 0);
     }
 
     #[test]
