@@ -160,6 +160,8 @@ export class X11Input implements InputDevice {
   private readonly prepared = new Map<string, number>();
   /** How many lendings hold each of those characters. */
   private readonly holders = new Map<string, number>();
+  /** Keys `unprepare` gave back and has not yet reset to no symbol (F252). */
+  private readonly returning = new Set<number>();
   /** Keys down, by the key code each went down on. */
   private readonly down = new Map<string, number>();
   /** The connection that announces a changed keyboard, once opened; `null` when it cannot be. */
@@ -313,7 +315,11 @@ export class X11Input implements InputDevice {
    */
   async prepare(text: string): Promise<Lending> {
     const taken = new Set(this.prepared.values());
-    const free = this.keymap.spares.filter((keycode) => !taken.has(keycode));
+    // A key on its way back is not lent again until it has no symbol: the
+    // reset would take a new character's symbol away (F252).
+    const free = this.keymap.spares.filter(
+      (keycode) => !taken.has(keycode) && !this.returning.has(keycode),
+    );
     const changes = new Map<number, number>();
     const characters: string[] = [];
     for (const character of new Set(text)) {
@@ -381,9 +387,20 @@ export class X11Input implements InputDevice {
     for (const character of freed.keys()) {
       this.prepared.delete(character);
     }
-    await this.connection.sync();
-    await sleep(REMAP_SETTLE_MS);
-    await this.remap(new Map([...keycodes].map((keycode) => [keycode, 0])));
+    // Held back from `prepare` until the reset is done: a typing that
+    // starts meanwhile lends another key (F252).
+    for (const keycode of keycodes) {
+      this.returning.add(keycode);
+    }
+    try {
+      await this.connection.sync();
+      await sleep(REMAP_SETTLE_MS);
+      await this.remap(new Map([...keycodes].map((keycode) => [keycode, 0])));
+    } finally {
+      for (const keycode of keycodes) {
+        this.returning.delete(keycode);
+      }
+    }
     // Applications read the keyboard again now, not while the next step's input comes.
     await sleep(PREPARE_SETTLE_MS);
   }
