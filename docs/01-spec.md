@@ -1681,7 +1681,7 @@ types on Canadian French (`ca(fr)`, QWERTY), `fr-CH`, `it-CH` and `fr-LU`
 on the Swiss French layout (`ch(fr)`), `de-CH` on Swiss German, Spanish in
 Latin America on `latam`, `pt-BR` on ABNT2, Romanian on `ro`, the rest as
 the country's keyboards are sold (`de-AT` on `at`, `en-CA` on `us`);
-`US` for anything unknown. Up to F243 only the country or else the
+`us` for anything unknown. Up to F243 only the country or else the
 language decided (QA round four typing-03: a Quebec persona typed on
 France's AZERTY). The layout is not stored with the persona: it follows
 the persona's locale at every context, as the locale follows its place
@@ -1760,7 +1760,8 @@ persona's seed and the request's seed, which the result records.
   key: the keyboard's change and the time applications take to read it
   come before the plan starts, never out of a hold or a gap (they took up
   to 60 ms out of the hold up to 2.0.4: holds of 0 to 29 ms), and each
-  such character has a key of its own. Only spare keys that a page hears
+  such character has a key of its own, a capital its small letter's (F244,
+  above). Only spare keys that a page hears
   with no `KeyboardEvent.code` are lent (others are `F13` to `F24`,
   `Lang5`, `IntlRo`, `IntlYen` to a page), so a page sees such a character
   with its own `key` and an empty `code`: no keyboard of the persona's
