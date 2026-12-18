@@ -973,9 +973,13 @@ version's date is the day, in UTC, its tag was made.
   it, allow `libsqlite3-sys` 0.40.0, which bundles SQLite 3.54.1. The
   crate is only an entry of `Cargo.lock` (sqlx's SQLite driver, which
   Kage never enables), so no binary built or linked it, and it is no
-  longer ignored. With sqlx 0.9.1 a `hostaddr` in `database.url` is the
-  address connected to while `host` names the server for TLS, as in
-  libpq; it was taken for `host` before.
+  longer ignored. Two changes of sqlx 0.9.1 reach `database.url`. A
+  `hostaddr` (or `PGHOSTADDR`) is the address connected to, while `host`
+  stays the name TLS verifies and sends, as in libpq; it was taken for
+  `host` before. And a URL that names no user, with no `PGUSER`, now
+  connects as the process's own user name (`nonroot` in the kage image)
+  where it connected as `anonymous`: such a URL authenticates as another
+  role than before, so name the user in the URL.
 - **RUSTSEC-2026-0440 is fixed (`astral-tokio-tar` gone).** The test
   suites move to `testcontainers` 0.29.2 and `testcontainers-modules`
   0.16.0, which pack the archives they exchange with Docker with `tar`, so
