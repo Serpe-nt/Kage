@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { DisplayPool, startXvfb, type VirtualDisplay } from '../display.js';
 
@@ -413,5 +413,63 @@ describe('the input of a display', () => {
     expect(await connection.keyboardMapping()).toEqual(before);
     connection.close();
     await input.close();
+  });
+
+  it('announces with one request for the shorter range, and opens its connection again after it failed (F239)', async () => {
+    // #105 asked for the range again after the shorter one: a request that
+    // changes nothing here and could widen a keyboard whose range differs
+    // from the one read at open. And a connection that could not be opened
+    // once announced nothing for the rest of the input's life.
+    const probe = await X11Connection.connect(display.name);
+    const xkb = (await probe.queryExtension('XKEYBOARD'))?.majorOpcode;
+    const { maxKeycode } = probe.setup;
+    probe.close();
+    expect(xkb).toBeDefined();
+    const sends = vi.spyOn(X11Connection.prototype, 'send');
+    const connects = vi.spyOn(X11Connection, 'connect');
+    try {
+      // The highest key code each announcement asked for.
+      const announced = () =>
+        sends.mock.calls
+          .filter(([opcode, minor]) => opcode === xkb && minor === 9)
+          .map(([, , body]) => body?.[7]);
+      const input = await X11Input.open(display.name);
+      connects.mockRejectedValueOnce(new X11Error('cannot connect to the X server: busy'));
+      const lending = await input.prepare('ж');
+      expect(input.levelsOf('ж').onLayout).toBe(false);
+      expect(announced()).toEqual([]);
+      await input.unprepare(lending);
+      expect(announced()).toEqual([maxKeycode - 1]);
+      const again = await input.prepare('ю');
+      await input.unprepare(again);
+      expect(announced()).toEqual([maxKeycode - 1, maxKeycode - 1, maxKeycode - 1]);
+      await input.close();
+    } finally {
+      sends.mockRestore();
+      connects.mockRestore();
+    }
+  });
+
+  it('announces nothing on a display without XKB, and does not look again (F239)', async () => {
+    const connect = X11Connection.connect.bind(X11Connection);
+    const connects = vi.spyOn(X11Connection, 'connect');
+    try {
+      const input = await X11Input.open(display.name);
+      // The announcer's connection finds no XKB.
+      connects.mockImplementationOnce(async (name) => {
+        const connection = await connect(name);
+        connection.queryExtension = () => Promise.resolve(null);
+        return connection;
+      });
+      for (const text of ['ж', 'ю', 'жю']) {
+        const lending = await input.prepare(text);
+        await input.unprepare(lending);
+      }
+      // X11Input.open's own connection, and the announcer's one look.
+      expect(connects).toHaveBeenCalledTimes(2);
+      await input.close();
+    } finally {
+      connects.mockRestore();
+    }
   });
 });
