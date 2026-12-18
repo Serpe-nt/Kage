@@ -4504,7 +4504,7 @@ export interface operations {
             };
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
-            /** @description No job was accepted, and the same request may be sent again later: no proxy pool, the server stops, or the database could not be reached to check a session's persona against the sites' scouts (`unavailable`). */
+            /** @description No job was accepted, and the same request may be sent again later: no proxy pool, the server stops, or the database could not be reached before the job was stored: its `Idempotency-Key` or the key's open jobs looked up, a session's persona checked against the sites' scouts (`unavailable`). */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -27,6 +27,21 @@ version's date is the day, in UTC, its tag was made.
 - **The tests of a key's daily page budget hold over midnight UTC.**
   They wait out the last two minutes of a UTC day before their job
   starts: one failed on a gate run at 23:59:57 UTC.
+- **The stop for the lock keeps its bound, and the API says `503` for
+  every lookup before a site is asked (QA round four, F258).** The 20 s
+  within which a server that stopped for its database's lock exits had no
+  margin (10 + 5 + 3 + 2 s), and a server that found its lock taken
+  waited for its runtime's blocking threads with no bound on its way out.
+  The parts are now 8 s for what runs, 4 s for the browsers, 3 s for its
+  sessions, 2 s for its traces and 1 s for the runtime, which no longer
+  waits for its blocking threads past it, with 2 s to spare. A session, the
+  key's carried fetches, the pages it spent today, a job's
+  `Idempotency-Key` and the key's open jobs that cannot be looked up
+  because the database cannot be reached answer `503 unavailable`, as a
+  site's scout or cached result does, where they answered `500 internal`;
+  nothing was asked of the site and nothing was stored. The lock's
+  connection is opened with the store's own options, never the pool's
+  that a fence points elsewhere, and a fenced store takes no lock.
 - **A worker whose lease was taken over writes nothing of the job (QA
   round four, F249).** The stop for the database's lock fenced the
   statements a server sent after its decision, not those already under

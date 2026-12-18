@@ -34,6 +34,10 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt;
 
+/// How long a server that stopped for its database's lock gives its last
+/// traces: part of the bound of spec §16.6.
+pub(crate) const TRACES_WITHIN: Duration = Duration::from_secs(2);
+
 /// The tracer of the process, kept to be shut down at the end: what is
 /// still queued is sent then.
 pub(crate) struct Telemetry {
@@ -51,12 +55,12 @@ impl Telemetry {
         }
     }
 
-    /// Shuts down as [`Telemetry::shut_down`], within two seconds when
-    /// `bounded`: a server that stopped for its database's lock exits
+    /// Shuts down as [`Telemetry::shut_down`], within [`TRACES_WITHIN`]
+    /// when `bounded`: a server that stopped for its database's lock exits
     /// within its bound (spec §16.6, QA round four lock-01).
     pub(crate) async fn shut_down_within(self, bounded: bool) {
         if bounded {
-            let _ = tokio::time::timeout(Duration::from_secs(2), self.shut_down()).await;
+            let _ = tokio::time::timeout(TRACES_WITHIN, self.shut_down()).await;
         } else {
             self.shut_down().await;
         }
