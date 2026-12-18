@@ -177,7 +177,11 @@ export interface DriverPage {
   selectOption(selector: string, value: string, options: { timeout: number }): Promise<unknown>;
   readonly keyboard: { press(key: string): Promise<void> };
   readonly mouse: { wheel(deltaX: number, deltaY: number): Promise<void> };
-  on(event: 'request', listener: (request: DriverRequest) => void): unknown;
+  /**
+   * A request that was sent (`request`), or that ended without an answer
+   * (`requestfailed`: the network failed it, or the browser broke it off).
+   */
+  on(event: 'request' | 'requestfailed', listener: (request: DriverRequest) => void): unknown;
   on(event: 'response', listener: (response: DriverResponse) => void): unknown;
   on(event: 'domcontentloaded' | 'load' | 'crash', listener: () => void): unknown;
   on(event: 'download', listener: (download: DriverDownload) => void): unknown;
@@ -1186,6 +1190,22 @@ export class PageSession {
    * read of it fails at once, and the next request takes a fresh tab.
    */
   private unanswering: Unanswering | null = null;
+  /**
+   * The request for a new document of the main frame the tab waits for:
+   * asked, and neither answered (a redirect is no answer: the tab is sent on)
+   * nor failed, and the tab still shows the document it showed when it was
+   * asked (`from`, its address then). `null` while the tab waits for none
+   * (QA round four, flow-01).
+   */
+  private sending: { readonly request: DriverRequest; readonly from: string } | null = null;
+  /**
+   * Why the page answers no read while the tab waits for the document of
+   * {@link PageSession.sending}: a read waited out the read limit for it.
+   * Chrome answers no read of a tab between two documents until the next
+   * one comes, so this is no stuck renderer: every read fails at once until
+   * that navigation ends, and the page is not given up (flow-01).
+   */
+  private waitedFor: { readonly sending: object; readonly why: Unanswering } | null = null;
   /** The reads under way, each with what cuts it short. */
   private readonly reading = new Set<(error: Error) => void>();
   /**
@@ -1235,7 +1255,12 @@ export class PageSession {
   /** Whether the open page has the focus: whether the persona's keys reach it. */
   private focused(): Promise<boolean> {
     // A page that cannot be asked (it is between two documents) is not
-    // taken for one that lost the focus.
+    // taken for one that lost the focus. Nor is it asked while the tab waits
+    // for the next document: Chrome's answer waits for that document, which
+    // may never come (QA round four, flow-01).
+    if (this.waitsForDocument()) {
+      return Promise.resolve(true);
+    }
     return this.read<boolean>('document.hasFocus()').catch(() => true);
   }
 
@@ -1324,6 +1349,7 @@ export class PageSession {
         if (asked.isNavigationRequest() && asked.frame() === this.page.mainFrame()) {
           this.documentsAsked += 1;
           this.document.sentTo = asked.url();
+          this.sending = { request: asked, from: page.url() };
         }
       } catch {
         // A request without a frame (a service worker's) is no navigation of the page.
@@ -1334,9 +1360,17 @@ export class PageSession {
         this.onResponse(response);
       }
     });
+    page.on('requestfailed', (failed) => {
+      // The document the tab waited for will not come (flow-01).
+      if (live() && this.sending?.request === failed) {
+        this.sending = null;
+      }
+    });
     page.on('download', () => {
       if (live()) {
         this.downloads += 1;
+        // The answer is a file the browser saves: no document comes (flow-01).
+        this.sending = null;
       }
     });
     page.on('domcontentloaded', () => {
@@ -1361,6 +1395,18 @@ export class PageSession {
     });
   }
 
+  /**
+   * A load that failed other than by its time: the browser broke it off (a
+   * `304` it kept no page for, an answer with no content) or shows its own
+   * page, and the tab waits for no document of it (QA round four, flow-01).
+   * One that ran out of time goes on loading.
+   */
+  private loadEnded(error: NavigationError): void {
+    if (error.code !== 'timeout') {
+      this.sending = null;
+    }
+  }
+
   /** Marks the open page as one that answers no read, and cuts every read under way. */
   private stopAnswering(why: Unanswering): void {
     this.unanswering ??= why;
@@ -1370,15 +1416,78 @@ export class PageSession {
   }
 
   /**
+   * Marks the page as one that answers no read until the navigation the
+   * tab waits for ends, and cuts every read under way: they all wait for
+   * the same document (QA round four, flow-01).
+   */
+  private stopWaiting(sending: object, why: Unanswering): void {
+    this.waitedFor = { sending, why };
+    for (const cut of [...this.reading]) {
+      cut(new PageUnanswering(`${why.code}: ${why.message}`));
+    }
+  }
+
+  /**
+   * Whether the tab waits for a new document of its main frame: one was
+   * asked for, no answer or failure has come, and the tab still shows the
+   * document it showed then (QA round four, flow-01). A redirect's hop is
+   * no answer: the tab is sent on. A load the browser broke off (a `304`
+   * it kept no page for, a `204`) or turned into a download waits for
+   * nothing.
+   */
+  private waitsForDocument(): boolean {
+    const sending = this.sending;
+    return sending !== null && this.page.url() === sending.from;
+  }
+
+  /**
+   * Why the page answers no read while the tab waits for its next document
+   * ({@link PageSession.waitedFor}); `null` once that navigation ended, or
+   * when no read waited out the limit for it (flow-01).
+   */
+  private waitingOn(): Unanswering | null {
+    const waited = this.waitedFor;
+    if (waited === null) {
+      return null;
+    }
+    if (waited.sending === this.sending && this.waitsForDocument()) {
+      return waited.why;
+    }
+    this.waitedFor = null;
+    return null;
+  }
+
+  /**
+   * Why the open page is read no further: it stopped answering (F103), or
+   * the tab waits for a next document that did not come within the read
+   * limit (flow-01); `null` for a page that answers.
+   */
+  private unreadable(): Unanswering | null {
+    return this.unanswering ?? this.waitingOn();
+  }
+
+  /**
    * A read of the open page, bounded (F103): it fails at once when the page
    * answers no read any more, and when it takes longer than the read limit
    * the page counts as one that does not answer. What the page never
    * answers is left behind; it settles, or not, when the tab is closed.
+   *
+   * A read that outlasts the limit while the tab waits for a new document
+   * is no stuck renderer (QA round four, flow-01): Chrome answers no read
+   * of a tab between two documents until the next one comes. That document
+   * did not come within the limit, a timeout of the address the tab was
+   * sent to: the reads under way are cut, and every read fails at once until
+   * that navigation ends, worded as a timeout so that a step that met it
+   * reports it as one. The page is not given up for it.
    */
   private answer<T>(work: Promise<T>, reads = 1): Promise<T> {
     work.catch(() => undefined);
     if (this.unanswering !== null) {
       return Promise.reject(new PageUnanswering(this.unanswering.message));
+    }
+    const waiting = this.waitingOn();
+    if (waiting !== null) {
+      return Promise.reject(new PageUnanswering(`${waiting.code}: ${waiting.message}`));
     }
     const limit = (this.parts.readLimitMs ?? READ_LIMIT_MS) * reads;
     return new Promise<T>((resolve, reject) => {
@@ -1391,6 +1500,14 @@ export class PageSession {
         reject(error);
       };
       const timer = setTimeout(() => {
+        const sending = this.sending;
+        if (sending !== null && this.waitsForDocument()) {
+          this.stopWaiting(sending, {
+            code: 'timeout',
+            message: `the page the tab was sent to (${sending.request.url()}) did not answer within ${limit} ms: the page cannot be read while the tab waits for it`,
+          });
+          return;
+        }
         this.stopAnswering({
           code: 'timeout',
           message: `the page did not answer a read within ${limit} ms: its renderer is stuck`,
@@ -1436,6 +1553,8 @@ export class PageSession {
         cut(new PageUnanswering('the tab was replaced'));
       }
       this.unanswering = null;
+      this.sending = null;
+      this.waitedFor = null;
       this.listen(this.page);
       this.shown.clear();
       this.documentsAsked = 0;
@@ -1509,6 +1628,10 @@ export class PageSession {
       // A redirect sends the tab on, though no request may follow it: one
       // to an address the browser refuses to ask for (a `file:` URL).
       this.document.sentTo = redirectTarget(response) ?? this.document.sentTo;
+      if (redirectTarget(response) === null) {
+        // The document the tab waited for is answered: it comes now (flow-01).
+        this.sending = null;
+      }
       return;
     }
     const kind = asked.resourceType();
@@ -1841,7 +1964,13 @@ export class PageSession {
       this.document.sentFrom = null;
     }
     const since = this.mark();
-    const before = await this.read<{ born: number }>(READ_SHOWN).catch(() => null);
+    // A tab that waits for its next document is not asked which one it
+    // shows: Chrome's answer would wait for that document, which may never
+    // come, and the way back breaks that navigation off (QA round four,
+    // flow-01). The way back is then seen by its response or its address.
+    const before = this.waitsForDocument()
+      ? null
+      : await this.read<{ born: number }>(READ_SHOWN).catch(() => null);
     const asked = this.documentsAsked;
     if (by === undefined) {
       // The driver is asked for the commit only, and the page itself for
@@ -2549,8 +2678,9 @@ export class PageSession {
     const seenResponse = pageless === null ? state.response : pageless.response;
     const seenSentTo = state.sentTo;
     // A page that answers no read is read no further: what it showed is
-    // unknown, and the result says why (F103).
-    const unanswering = this.unanswering;
+    // unknown, and the result says why (F103). So is one whose tab waits
+    // for a document that did not come within the read limit (flow-01).
+    const unanswering = this.unreadable();
     // Firefox shows its error page under the address it could not load:
     // the document says what it is (F167). Only a tab that had a document
     // can show one in its place.
@@ -2705,7 +2835,7 @@ export class PageSession {
       }
       throw thrown;
     };
-    if (loaded && this.unanswering === null && options.screenshot !== null) {
+    if (loaded && this.unreadable() === null && options.screenshot !== null) {
       const shot = await this.answer(driver.screenshot(options.screenshot), ARTIFACT_READS).catch(
         unlessUnanswering,
       );
@@ -2719,7 +2849,7 @@ export class PageSession {
         );
       }
     }
-    if (loaded && this.unanswering === null && options.pdf !== null) {
+    if (loaded && this.unreadable() === null && options.pdf !== null) {
       const printed = await this.answer(driver.pdf(options.pdf), ARTIFACT_READS).catch(
         unlessUnanswering,
       );
@@ -2732,6 +2862,10 @@ export class PageSession {
         );
       }
     }
+    // Why the page went unread by the end of the capture: it stopped
+    // answering (F103), or the tab waits for a document that did not come
+    // in time, which is that address's timeout (flow-01).
+    const unread = this.unreadable();
     return {
       url,
       final_url:
@@ -2747,10 +2881,10 @@ export class PageSession {
       redirects,
       // A page that stopped answering while it was read is reported as
       // unread: what came of it is a fragment, or nothing (F103).
-      title: loaded && this.unanswering === null ? extra.observation.title : null,
-      dom_html: this.unanswering === null ? domHtml : null,
-      dom_truncated: this.unanswering === null && domTruncated,
-      raw_body: this.unanswering === null ? rawBody : null,
+      title: loaded && unread === null ? extra.observation.title : null,
+      dom_html: unread === null ? domHtml : null,
+      dom_truncated: unread === null && domTruncated,
+      raw_body: unread === null ? rawBody : null,
       xhr: xhr.responses(),
       xhr_dropped: xhr.dropped,
       console: options.console && pageless === null ? driver.console.since(extra.consoleStart) : [],
@@ -2782,9 +2916,9 @@ export class PageSession {
         // A flow `goto` the site answered with no page reads as the typed
         // address so answered does (QA round four, b85-01).
         pageless?.error ??
-        (this.unanswering === null
+        (unread === null
           ? null
-          : { code: this.unanswering.code, message: this.unanswering.message, net_error: null }) ??
+          : { code: unread.code, message: unread.message, net_error: null }) ??
         (failedThere
           ? {
               code: 'navigation_failed',
@@ -2793,8 +2927,8 @@ export class PageSession {
             }
           : null),
       behavior: extra.behavior,
-      links: this.unanswering === null ? (links?.links ?? null) : null,
-      links_truncated: this.unanswering === null && (links?.truncated ?? false),
+      links: unread === null ? (links?.links ?? null) : null,
+      links_truncated: unread === null && (links?.truncated ?? false),
       unanswered_url: unansweredUrl,
     };
   }
@@ -2939,6 +3073,7 @@ export class PageSession {
         // refused the persona's, whatever name the browser gives the failure.
         error = { ...error, code: 'proxy_failed' };
       }
+      this.loadEnded(error);
       await driver.settleAfterFailure(error);
     }
 
@@ -3005,7 +3140,7 @@ export class PageSession {
           throw thrown;
         }
       }
-      if (error === null && (acting !== null || dwelled > 0) && this.unanswering === null) {
+      if (error === null && (acting !== null || dwelled > 0) && this.unreadable() === null) {
         // The page the result describes is the one the tab shows at the
         // capture: one that moved itself on during the persona's reading
         // or rest has another title by now (F201). What the challenge wait
@@ -3153,6 +3288,7 @@ export class PageSession {
           arrived = await this.load(url, { waitUntil: 'load', timeout });
         } catch (thrown) {
           const error = driver.classifyError(thrown);
+          this.loadEnded(error);
           await driver.settleAfterFailure(error);
           // Sampled before the wait for the answer: a navigation of the page
           // before may be under way by its end (review of #106).
@@ -3281,6 +3417,16 @@ export class PageSession {
       pdf: (options) => snapshot({ ...nothing, pdf: options }, null),
       keepFront: () => this.keepFront(),
       openedTabs: () => this.openedTabs(),
+      unansweredNavigation: async () => {
+        if (!this.waitsForDocument()) {
+          return null;
+        }
+        // One look, bounded by the read limit: Chrome answers it only once
+        // the next document came, Firefox at once (QA round four, flow-01).
+        await this.read<string>('document.readyState').catch(() => null);
+        const why = this.waitingOn();
+        return why === null ? null : `${why.code}: ${why.message}`;
+      },
     };
     try {
       // The final page is read as every step's is: a navigation the page

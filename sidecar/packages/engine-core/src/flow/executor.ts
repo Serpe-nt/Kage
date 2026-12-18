@@ -107,7 +107,21 @@ export interface FlowHost {
   keepFront(): Promise<void>;
   /** The addresses of the tabs the flow's page opened since the last time this was asked (F184). */
   openedTabs(): string[];
+  /**
+   * Why the page did not arrive, when a step failed while the tab waited
+   * for a new document that did not come in time: the timeout of the
+   * address the tab was sent to, worded `timeout: …`; `null` when the tab
+   * waits for nothing, or what it waits for came, or the page can still be
+   * read (QA round four, flow-01). A host that cannot tell leaves it out.
+   */
+  unansweredNavigation?(): Promise<string | null>;
 }
+
+/**
+ * The words of a step's failure that say the page did not arrive: a
+ * navigation's own error codes, as a `goto` reports them.
+ */
+const NAVIGATION_FAILURE = /^(timeout|navigation_failed|proxy_failed|aborted): /;
 
 /** A step failed; the message is what the step event reports. */
 export class FlowStepError extends Error {
@@ -590,6 +604,17 @@ export async function runFlow(
         }
       } catch (thrown) {
         error = (thrown instanceof Error ? thrown.message : String(thrown)).split('\n')[0] ?? '';
+        if (!NAVIGATION_FAILURE.test(error)) {
+          // A step that failed while the tab waited for a page that never
+          // came (a click sent it there, and the step after it waited for an
+          // address or an element of that page) failed because the page did
+          // not arrive: that is the timeout of where the tab was sent, which
+          // Kage books there, not the script's failure (QA round four, flow-01).
+          const unanswered = await host.unansweredNavigation?.().catch(() => null);
+          if (unanswered != null) {
+            error = `${unanswered}; the step: ${error}`;
+          }
+        }
       }
     }
     emit({
