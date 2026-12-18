@@ -693,9 +693,88 @@ fn shown(out: &[u8], result: anyhow::Result<()>) -> anyhow::Result<()> {
     audited(result)
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("cannot start the async runtime")?;
+    if let Command::Serve { bind } = cli.command {
+        let config_file = config_cmd::config_file(cli.config);
+        let (served, for_the_lock) = runtime.block_on(serve_command(config_file, bind));
+        stop_runtime(runtime, for_the_lock);
+        return served;
+    }
+    runtime.block_on(run(cli))
+}
+
+/// How long the runtime may take to stop once `kage serve` stopped for its
+/// database's lock: its blocking threads are not waited for past it (QA
+/// round four F258). Part of the bound of spec §16.6.
+pub(crate) const RUNTIME_STOP_WITHIN: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Stops the runtime once the command it ran is over. A server that
+/// stopped for its database's lock gives the runtime's blocking threads
+/// [`RUNTIME_STOP_WITHIN`] and exits without them, so that it exits within
+/// its bound whatever a blocking task waits for (F258); any other command
+/// waits for them, as a dropped runtime does.
+fn stop_runtime(runtime: tokio::runtime::Runtime, for_the_lock: bool) {
+    if for_the_lock {
+        runtime.shutdown_timeout(RUNTIME_STOP_WITHIN);
+    } else {
+        drop(runtime);
+    }
+}
+
+/// `kage serve`: what it came to, and whether it stopped for its
+/// database's lock.
+async fn serve_command(
+    config_file: Option<PathBuf>,
+    bind: Option<SocketAddr>,
+) -> (anyhow::Result<()>, bool) {
+    let config = match config_cmd::load(config_file.as_deref(), process_env()) {
+        Ok(config) => config,
+        Err(error) => return (Err(error), false),
+    };
+    // The server sends its traces where its configuration says, so its
+    // subscriber is installed once the configuration is read.
+    let telemetry = match telemetry::install(false, &config.telemetry) {
+        Ok(telemetry) => telemetry,
+        Err(error) => return (Err(error), false),
+    };
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        components = ?COMPONENTS,
+        traces = config.telemetry.otlp_endpoint.is_some(),
+        "kage starting"
+    );
+    let served = serve::run(config, bind).await;
+    // A server that could not confirm its database's lock exits with a
+    // code of its own: no other server was seen, and starting it again
+    // is right once the database can be reached (QA round three,
+    // lock-02; the first-start runbook).
+    let unconfirmed = served
+        .as_ref()
+        .err()
+        .filter(|error| error.is::<serve::LockUnconfirmed>());
+    if let Some(error) = unconfirmed {
+        tracing::error!(
+            %error,
+            exit_code = serve::EXIT_LOCK_UNCONFIRMED,
+            "kage serve stops"
+        );
+    }
+    let unconfirmed = unconfirmed.is_some();
+    let for_the_lock = served.as_ref().is_err_and(serve::stopped_for_the_lock);
+    telemetry.shut_down_within(for_the_lock).await;
+    if unconfirmed {
+        std::process::exit(i32::from(serve::EXIT_LOCK_UNCONFIRMED));
+    }
+    (served.context("serve failed"), for_the_lock)
+}
+
+/// Every command but `kage serve`.
+async fn run(cli: Cli) -> anyhow::Result<()> {
     let config_file = config_cmd::config_file(cli.config);
 
     // `config check` prints one JSON document on stdout, so it runs before
@@ -713,41 +792,6 @@ async fn main() -> anyhow::Result<()> {
         return print_openapi();
     }
 
-    // The server sends its traces where its configuration says, so its
-    // subscriber is installed once the configuration is read.
-    if let Command::Serve { bind } = cli.command {
-        let config = config_cmd::load(config_file.as_deref(), process_env())?;
-        let telemetry = telemetry::install(false, &config.telemetry)?;
-        tracing::info!(
-            version = env!("CARGO_PKG_VERSION"),
-            components = ?COMPONENTS,
-            traces = config.telemetry.otlp_endpoint.is_some(),
-            "kage starting"
-        );
-        let served = serve::run(config, bind).await;
-        // A server that could not confirm its database's lock exits with a
-        // code of its own: no other server was seen, and starting it again
-        // is right once the database can be reached (QA round three,
-        // lock-02; the first-start runbook).
-        let unconfirmed = served
-            .as_ref()
-            .err()
-            .filter(|error| error.is::<serve::LockUnconfirmed>());
-        if let Some(error) = unconfirmed {
-            tracing::error!(
-                %error,
-                exit_code = serve::EXIT_LOCK_UNCONFIRMED,
-                "kage serve stops"
-            );
-        }
-        let unconfirmed = unconfirmed.is_some();
-        let for_the_lock = served.as_ref().is_err_and(serve::stopped_for_the_lock);
-        telemetry.shut_down_within(for_the_lock).await;
-        if unconfirmed {
-            std::process::exit(i32::from(serve::EXIT_LOCK_UNCONFIRMED));
-        }
-        return served.context("serve failed");
-    }
     init_tracing(matches!(
         cli.command,
         Command::Proxy { .. }
@@ -915,6 +959,50 @@ mod tests {
     #[test]
     fn cli_definition_is_consistent() {
         Cli::command().debug_assert();
+    }
+
+    /// A runtime with a blocking task that waits for `held`.
+    fn runtime_holding(held: std::sync::mpsc::Receiver<()>) -> tokio::runtime::Runtime {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (started, start) = std::sync::mpsc::channel();
+        runtime.spawn_blocking(move || {
+            started.send(()).unwrap();
+            let _ = held.recv_timeout(Duration::from_secs(60));
+        });
+        start.recv().unwrap();
+        runtime
+    }
+
+    /// F258: a server that stopped for its database's lock exits within
+    /// its bound whatever a blocking task of its runtime waits for (the
+    /// runtime that `#[tokio::main]` dropped waited for it without one);
+    /// any other command's runtime waits for its blocking tasks.
+    #[test]
+    fn the_runtime_of_a_server_that_stopped_for_its_lock_stops_within_its_bound() {
+        let (_hold, held) = std::sync::mpsc::channel();
+        let runtime = runtime_holding(held);
+        let stopping = std::time::Instant::now();
+        super::stop_runtime(runtime, true);
+        let took = stopping.elapsed();
+        assert!(took >= super::RUNTIME_STOP_WITHIN, "{took:?}");
+        assert!(
+            took < super::RUNTIME_STOP_WITHIN + Duration::from_millis(500),
+            "{took:?}"
+        );
+
+        let (release, held) = std::sync::mpsc::channel();
+        let runtime = runtime_holding(held);
+        let releasing = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            release.send(()).unwrap();
+        });
+        let stopping = std::time::Instant::now();
+        super::stop_runtime(runtime, false);
+        assert!(stopping.elapsed() >= Duration::from_millis(300));
+        releasing.join().unwrap();
     }
 
     #[test]

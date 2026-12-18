@@ -120,7 +120,7 @@ pub(crate) async fn pinned(
         .sessions()
         .resolve(caller.key.id, session)
         .await
-        .map_err(|error| ApiError::internal(&error))?;
+        .map_err(|error| ApiError::store_before_asking(&error))?;
     let Some(found) = found else {
         return Err(ApiError::new(
             ErrorCode::SessionNotFound,
@@ -305,7 +305,7 @@ pub(crate) async fn fetch(
                     .requests()
                     .count_for_key_since(key, since)
                     .await
-                    .map_err(|error| ApiError::internal(&error))
+                    .map_err(|error| ApiError::store_before_asking(&error))
             })
             .await
             .inspect_err(|error| {

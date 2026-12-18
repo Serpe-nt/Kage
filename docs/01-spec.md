@@ -2821,11 +2821,14 @@ minute like any call.
   that was already waiting for a persona is answered `provider_error`
   with `shutting_down` (QA round three api-06). A fetch whose work failed
   inside Kage (a panic) is `500 internal`, never told as a stop (api-08).
-  A fetch whose site's scout or cached result could not be looked up,
-  and a job whose session's persona could not be checked against the
-  sites' scouts, because the database could not be reached, is `503
-  unavailable`: nothing was asked of the site, and the same request may
-  be sent again later. A database lost once the site may have been asked
+  A fetch whose site's scout or cached result, session, the key's
+  carried fetches or the pages the key spent today could not be looked
+  up, and a job whose `Idempotency-Key`, the key's open jobs or session's
+  persona could not be looked up or checked against the sites' scouts,
+  because the database could not be reached, is `503 unavailable`:
+  nothing was asked of the site, nothing was stored, and the same
+  request may be sent again later (QA round four F258; the key itself
+  looked up when the request comes is still `500 internal`). A database lost once the site may have been asked
   (an attempt, the result written) is `500 internal`: sending the
   request again would ask the site again (QA round four lock-01, review
   of #98).
@@ -3390,8 +3393,10 @@ has a deadline of its own: it answers within 5 s or confirms nothing. A
 look that confirmed nothing leaves the lock's connection behind what the
 network held up, so the next look takes the lock again on a new
 connection instead of queueing behind it, and ends a session of the
-server's own that still holds it; the first look after a cut heals
-confirms the lock (QA round four lock-04: a 28 s cut over one look
+server's own that still holds it (the lock's connection is opened with
+the store's own options, never its pool's, which the fence points
+elsewhere, and a fenced store takes no lock: F258); the first look after
+a cut heals confirms the lock (QA round four lock-04: a 28 s cut over one look
 stopped a server 7.7 s after the heal, its own session still holding the
 lock). A server decides to stop when a look made 40 s or more after its
 last confirmation fails to confirm too, which is 45 to 50 s after that
@@ -3411,8 +3416,12 @@ another server took the lock, and keeps trying every second while the
 database cannot be reached. It then cuts the pages under way at once
 (`interrupted`; no `jobs.wind_down`; nothing of them is written), and
 exits, with code 75 when no other server was seen, within 20 s of its
-decision (10 s for what runs to end, 5 s for the browsers, 3 s for its
-sessions, 2 s for its last traces). Postgres gives a silent session's
+decision: 8 s for what runs to end, 4 s for the browsers, 3 s for its
+sessions, 2 s for its last traces and 1 s for the runtime's blocking
+threads, which are not waited for past it, leave 2 s for what runs
+between them (QA round four F258: the parts were the whole 20 s, and a
+server that found its lock taken waited for its blocking threads with no
+bound). Postgres gives a silent session's
 lock up about a minute after its last answer, so the server has stopped
 sending new writes before another could take the lock. Every session of
 the server keeps the lock's short keepalives (an idle session) and a

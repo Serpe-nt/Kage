@@ -261,6 +261,26 @@ impl ApiError {
         )
     }
 
+    /// A failure of the database before anything was asked of a site or
+    /// stored (a session, a count of the key's, an `Idempotency-Key` looked
+    /// up): `503 unavailable` when the database could not be reached, since
+    /// nothing is wrong with the request and sending it again later does
+    /// what it asks once; [`ApiError::internal`] when the database refused
+    /// the statement for what it is (QA round four F258, as review of #98
+    /// answers the scheduler's own lookups).
+    pub fn store_before_asking(error: &kage_store::StoreError) -> Self {
+        if error.is_connection() {
+            tracing::warn!(%error, "the database cannot be reached: the request is answered 503");
+            Self::new(
+                ErrorCode::Unavailable,
+                "the database cannot be reached now; nothing was asked of the site and nothing \
+                 was stored",
+            )
+        } else {
+            Self::internal(error)
+        }
+    }
+
     /// The same error with one more member in its problem document.
     #[must_use]
     pub fn with(mut self, name: &str, value: impl Into<Value>) -> Self {
@@ -365,6 +385,30 @@ mod tests {
     use kage_core::ids::RequestId;
 
     use super::{ApiError, ErrorCode, PROBLEM_JSON};
+
+    /// F258: a database out of reach before anything was asked of a site
+    /// is `503 unavailable`; one that refused the statement for what it is
+    /// is Kage's own fault, and says nothing of its cause.
+    #[test]
+    fn a_database_out_of_reach_before_the_site_is_asked_is_unavailable() {
+        let cut = ApiError::store_before_asking(&kage_store::StoreError::Unreachable(
+            Duration::from_secs(3),
+        ));
+        assert_eq!(cut.code(), ErrorCode::Unavailable);
+        assert_eq!(cut.code().status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(
+            cut.detail().contains("nothing was asked"),
+            "{}",
+            cut.detail()
+        );
+        let closed = ApiError::store_before_asking(&kage_store::StoreError::Database(
+            sqlx::Error::PoolClosed,
+        ));
+        assert_eq!(closed.code(), ErrorCode::Unavailable);
+        let own = ApiError::store_before_asking(&kage_store::StoreError::Unnamed);
+        assert_eq!(own.code(), ErrorCode::Internal);
+        assert!(!own.detail().contains("sessions carry"), "{}", own.detail());
+    }
 
     #[test]
     fn codes_are_unique_snake_case_names_with_an_error_status() {
