@@ -877,6 +877,18 @@ version's date is the day, in UTC, its tag was made.
   same key comes 15 to 45 ms after its release, as in typing. These draw
   two numbers for every such key, so the later draws of a flow with such
   keys moved; nothing else of the timing changed.
+- **A persona types on the keyboard of its language and country (QA
+  round four typing-03, F243).** The display's layout followed the
+  locale's country where it had one in its table, else the language: a
+  Quebec persona (`fr-CA`) typed on France's AZERTY (`a` on `KeyQ`, `é`
+  on `Digit2`), Swiss French and Italian personas on Swiss German, and
+  Luxembourg's French on AZERTY. The language and the country now decide
+  together: `fr-CA` types on Canadian French (`ca(fr)`, QWERTY, `é` on
+  `Slash`), `fr-CH`, `it-CH` and `fr-LU` on Swiss French (`ch(fr)`),
+  Spanish of Latin America on `latam`, `pt-BR` on ABNT2, Romanian on
+  `ro` (it was `us`), `de-LI` on Swiss German. A layout's variant reaches
+  `setxkbmap` as `-variant`. The layout is not stored: such a persona
+  types on its new keyboard from its next context on.
 
 ### Changed
 

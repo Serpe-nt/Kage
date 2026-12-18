@@ -2979,6 +2979,30 @@ export function defineParitySuite(subject: ParitySubject): void {
       return inputReportOf(run.steps.at(-1)?.capture?.dom_html ?? null);
     };
 
+    it('types on the keyboard of the persona’s language and country: Quebec’s Canadian French (QA round four typing-03)', async () => {
+      // A `fr-CA` persona typed on France's AZERTY: `a` on `KeyQ`, `é` on
+      // `Digit2`. Keyboards sold in Quebec are Canadian French, QWERTY.
+      const report = await typeIntoField('fr-ca', 'aqzwm é', {
+        locale: 'fr-CA',
+        languages: ['fr-CA', 'fr', 'en-CA', 'en'],
+        timezone: 'America/Toronto',
+      });
+      expect(report.field).toBe('aqzwm é');
+      const codes = report.events
+        .filter((event) => event.type === 'keydown' && event.key !== 'Shift')
+        .map((event) => `${event.key ?? ''}:${event.code ?? ''}`);
+      measured('fr-CA keys', { codes });
+      expect(codes).toEqual([
+        'a:KeyA',
+        'q:KeyQ',
+        'z:KeyZ',
+        'w:KeyW',
+        'm:KeyM',
+        ' :Space',
+        'é:Slash',
+      ]);
+    });
+
     it('types a line break as one Enter, also where the text has CR LF (typing-02)', async () => {
       // `\r\n` was two Enters: a text area got an empty line the text does not have.
       const report = await typeIntoField('crlf', 'eins\r\nzwei\ndrei');
