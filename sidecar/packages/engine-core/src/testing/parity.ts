@@ -3636,7 +3636,9 @@ export function defineParitySuite(subject: ParitySubject): void {
           actions: [
             { action: 'goto', url: named('/onward?ms=30000') },
             { action: 'click', selector: '#onward', timeout_ms: 3000 },
-            { action: 'wait_for', url: '**/slow*', timeout_ms: 2000 },
+            // Longer than the read limit: the page's time is over when the
+            // step fails (review of #112).
+            { action: 'wait_for', url: '**/slow*', timeout_ms: 11_000 },
           ],
         }),
       );
@@ -3652,6 +3654,99 @@ export function defineParitySuite(subject: ParitySubject): void {
       } else {
         // Firefox reads the page before at once: the step's own words (F235).
         expect(step?.error ?? '').toMatch(/^the URL did not match/);
+      }
+    });
+
+    it('keeps the words of a short wait for the page a click sent the tab to (review of #112)', async () => {
+      const slow = named('/slow?ms=30000');
+      const run = await withContext('flow-onward-short-wait', (context) =>
+        flow(context, {
+          timeout_ms: 40_000,
+          actions: [
+            { action: 'goto', url: named('/onward?ms=30000') },
+            { action: 'click', selector: '#onward', timeout_ms: 3000 },
+            // Shorter than the read limit: the page may yet come, and the
+            // step failed on its own.
+            { action: 'wait_for', url: '**/slow*', timeout_ms: 2000 },
+          ],
+        }),
+      );
+      const step = run.steps.at(-1);
+      expect(step).toMatchObject({ action: 'wait_for', ok: false });
+      expect(step?.error ?? '').toMatch(/^the URL did not match/);
+      expect(run.final.result.unanswered_url).toBe(slow);
+      if (subject.name === 'chromium') {
+        // The last page waited for the document until its time was over.
+        expect(run.final.result.error).toMatchObject({ code: 'timeout' });
+        expect(run.final.result.error?.message).toContain(slow);
+      }
+    });
+
+    it.each(['1', 'first'])(
+      'waits on through the page changing its own address while the tab waits for where a click sent it (relabel=%s, review of #112)',
+      async (relabel) => {
+        const slow = named('/slow?ms=30000');
+        const run = await withContext('flow-onward-relabel', (context) =>
+          flow(context, {
+            timeout_ms: 40_000,
+            actions: [
+              { action: 'goto', url: named(`/onward?ms=30000&relabel=${relabel}`) },
+              { action: 'click', selector: '#onward', timeout_ms: 3000 },
+              { action: 'wait_for', ms: 1000 },
+              { action: 'assert', text_contains: 'Onward' },
+            ],
+          }),
+        );
+        const step = run.steps.at(-1);
+        expect(run.final.result.error?.message ?? '').not.toContain('renderer is stuck');
+        if (subject.name === 'chromium') {
+          // Still the wait for the page the click sent the tab to.
+          expect(step?.error ?? '').toMatch(/^timeout: /);
+          expect(step?.error).toContain(slow);
+          expect(run.final.result.unanswered_url).toBe(slow);
+        } else {
+          expect(step).toMatchObject({ ok: true, error: null });
+        }
+      },
+    );
+
+    it('waits for nothing after a click the browser broke off or refused to follow (review of #112)', async () => {
+      for (const to of [
+        '/status/not-modified?id=click-kept',
+        '/guard/redirect?to=file%3A%2F%2F%2Fetc%2Fhosts',
+      ]) {
+        const run = await withContext('flow-onward-ended', (context) =>
+          flow(context, {
+            timeout_ms: 30_000,
+            actions: [
+              { action: 'goto', url: named(`/onward?to=${encodeURIComponent(to)}`) },
+              { action: 'click', selector: '#onward', timeout_ms: 3000 },
+              { action: 'wait_for', ms: 500 },
+              {
+                action: 'extract',
+                capture: {
+                  dom: true,
+                  raw: false,
+                  xhr: null,
+                  console: false,
+                  screenshot: null,
+                  pdf: null,
+                },
+              },
+            ],
+          }),
+        );
+        // The browser ended the navigation at once: nothing waited for a
+        // document that will not come. (A click to an address the browser
+        // refuses to load fails as such, F102.)
+        for (const step of run.steps) {
+          expect(step.duration_ms).toBeLessThan(5000);
+          expect(step.error ?? '').not.toMatch(/^timeout: /);
+          expect(step.error ?? '').not.toContain('renderer is stuck');
+        }
+        expect(run.steps[1]).toMatchObject({ action: 'click' });
+        expect(run.final.result.error?.code ?? null).not.toBe('timeout');
+        expect(run.final.result.error?.message ?? '').not.toContain('renderer is stuck');
       }
     });
 
