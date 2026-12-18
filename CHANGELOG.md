@@ -1033,6 +1033,17 @@ version's date is the day, in UTC, its tag was made.
   open before the upgrade are taken up after it. The fetch end-to-end
   test's latency measurement, which made a persona's credential itself,
   measures through a plain client's exit of the same proxy instead.
+- **The keyboard's announcement, after #105's review (F239).** A new
+  keyboard is announced with one XKB request for a key code range one
+  shorter than the keyboard's, which the server keeps; the second request,
+  for the range as read when the input opened, changed nothing and could
+  have widened a keyboard whose range had changed since. A connection for
+  the announcement that could not be opened once, or broke, kept the
+  display from hearing of any later lending for the rest of the persona's
+  context; it is opened again at the next lending, and only a display
+  without XKB, or one that refuses the request, is left alone for good.
+  The parity case of typing-01 compares the lent keys letter by letter,
+  so that a fast hand's overlapping keys do not fail it.
 
 ### Changed
 

@@ -412,38 +412,64 @@ export class X11Input implements InputDevice {
    * XKB without asking for its map events, as Chrome does: a key lent
    * after Chrome's first key on the display was named `"\u0000"`, and only
    * the keys lent before that first key were named right (QA round four
-   * typing-01). Asking XKB for a smaller key code range than the
-   * keyboard's announces a new keyboard; the range is asked for again as it
-   * was, so nothing of the keyboard changes. It goes on a connection of its
-   * own, so that this one keeps the core MappingNotify it hears now. A
-   * display without XKB, or one that refuses, announces nothing.
+   * typing-01). Asking XKB for a key code range one shorter than the
+   * keyboard's announces a new keyboard, and the server keeps the range it
+   * has (it only ever widens one): one request, and nothing of the
+   * keyboard changes. (#105 asked for the range again as the connection's
+   * setup gave it at open, a request that changed nothing where the two
+   * agree and could have widened the keyboard where they did not; F239.)
+   * It goes on a connection of its own, so that this one keeps
+   * the core MappingNotify it hears now. A display without XKB, or one that
+   * refuses the request, announces nothing from then on; a connection that
+   * could not be opened or broke is opened again at the next lending.
    */
   private async announce(): Promise<void> {
     this.announcer ??= this.openAnnouncer();
-    const announcer = await this.announcer;
+    const pending = this.announcer;
+    let announcer: Announcer | null;
+    try {
+      announcer = await pending;
+    } catch {
+      // Not opened this time (F239): the next lending tries again. A
+      // keyboard announced or not, the keys are lent: typing goes on.
+      if (this.announcer === pending) {
+        this.announcer = null;
+      }
+      return;
+    }
     if (announcer === null) {
       return;
     }
     const { minKeycode, maxKeycode } = this.connection.setup;
     try {
-      for (const max of [maxKeycode - 1, maxKeycode]) {
-        const body = Buffer.alloc(32);
-        body.writeUInt16LE(XKB.useCoreKeyboard, 0);
-        body[6] = minKeycode;
-        body[7] = max;
-        announcer.connection.send(announcer.xkb, XKB.setMap, body);
-      }
+      const body = Buffer.alloc(32);
+      body.writeUInt16LE(XKB.useCoreKeyboard, 0);
+      body[6] = minKeycode;
+      body[7] = maxKeycode - 1;
+      announcer.connection.send(announcer.xkb, XKB.setMap, body);
       await announcer.connection.sync();
-    } catch {
-      // A keyboard announced or not, the keys are lent: typing goes on.
+    } catch (error) {
+      announcer.connection.close();
+      if (this.announcer === pending) {
+        // The display refused the request: it will refuse it again, and
+        // nothing is announced from now on. A connection that broke is
+        // opened again at the next lending.
+        this.announcer =
+          error instanceof X11Error && error.code !== null ? Promise.resolve(null) : null;
+      }
     }
   }
 
-  /** Opens the connection that announces a changed keyboard; `null` without XKB. */
+  /**
+   * Opens the connection that announces a changed keyboard; `null` for a
+   * display without XKB, which stays so.
+   *
+   * @throws {X11Error} when the connection could not be opened or broke:
+   *   nothing lasting, the next lending tries again.
+   */
   private async openAnnouncer(): Promise<Announcer | null> {
-    let connection: X11Connection | null = null;
+    const connection = await X11Connection.connect(this.display);
     try {
-      connection = await X11Connection.connect(this.display);
       const extension = await connection.queryExtension('XKEYBOARD');
       if (extension === null) {
         connection.close();
@@ -458,9 +484,9 @@ export class X11Input implements InputDevice {
         return null;
       }
       return { connection, xkb: extension.majorOpcode };
-    } catch {
-      connection?.close();
-      return null;
+    } catch (error) {
+      connection.close();
+      throw error;
     }
   }
 
@@ -569,7 +595,7 @@ export class X11Input implements InputDevice {
 
   async close(): Promise<void> {
     this.connection.close();
-    const announcer = await this.announcer;
+    const announcer = await this.announcer?.catch(() => null);
     announcer?.connection.close();
   }
 }
