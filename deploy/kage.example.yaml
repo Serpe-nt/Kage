@@ -568,7 +568,7 @@ jobs:
   # at once, at least 1; while it has as many, its next POST /v1/fetch is
   # refused with 429 jobs_limited when it is accepted. Counted then, so the
   # key's fetches still within sync_wall_time may add up to max_concurrent
-  # - 1 more (23 with the defaults).
+  # - 1 more: up to 23 open with the defaults.
   max_open_carried_per_key: 20
   # Items of its open jobs one key may have waiting at once, the new job's
   # included, a crawl's max_pages counted from its acceptance (at least
