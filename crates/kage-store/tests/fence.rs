@@ -122,7 +122,7 @@ async fn a_server_ends_its_own_sessions_and_the_next_takes_the_lock_at_once() {
     let theirs = sessions_of(&db.url, &other.application_name().unwrap()).await;
     let first = *theirs.first().expect("the other server has a session");
 
-    let lock = ServerLock::take(store.pool()).await.unwrap().unwrap();
+    let lock = ServerLock::take(&store).await.unwrap().unwrap();
     assert_eq!(holder(&db.url).await, Some(lock.pid()));
     // A statement that runs on, as one a cut network held up would.
     let under_way = {
@@ -147,7 +147,7 @@ async fn a_server_ends_its_own_sessions_and_the_next_takes_the_lock_at_once() {
     assert!(under_way.await.unwrap().is_err());
     let mut next = None;
     for _ in 0..20 {
-        next = ServerLock::take(other.pool()).await.unwrap();
+        next = ServerLock::take(&other).await.unwrap();
         if next.is_some() {
             break;
         }
@@ -202,12 +202,12 @@ async fn a_store_without_a_name_of_its_own_ends_no_session() {
 async fn a_lock_held_by_the_servers_own_silent_session_is_taken_back() {
     let db = TestDb::migrated().await;
     let store = server_store(&db.url, 2).await;
-    let mut old = ServerLock::take(store.pool()).await.unwrap().unwrap();
+    let mut old = ServerLock::take(&store).await.unwrap().unwrap();
     let stale = old.pid();
     // A new connection alone finds the lock held.
-    assert!(ServerLock::take(store.pool()).await.unwrap().is_none());
+    assert!(ServerLock::take(&store).await.unwrap().is_none());
 
-    let mut back = ServerLock::take_back(store.pool(), stale)
+    let mut back = ServerLock::take_back(&store, stale)
         .await
         .unwrap()
         .expect("its own session's lock is taken back");
@@ -219,7 +219,7 @@ async fn a_lock_held_by_the_servers_own_silent_session_is_taken_back() {
 
     // Taking back a lock that nobody holds takes it.
     back.release().await.unwrap();
-    let free = ServerLock::take_back(store.pool(), stale)
+    let free = ServerLock::take_back(&store, stale)
         .await
         .unwrap()
         .expect("a free lock is taken");
@@ -233,22 +233,17 @@ async fn another_servers_lock_is_left_alone() {
     let db = TestDb::migrated().await;
     let ours = server_store(&db.url, 2).await;
     let theirs = server_store(&db.url, 2).await;
-    let mine = ServerLock::take(ours.pool()).await.unwrap().unwrap();
+    let mine = ServerLock::take(&ours).await.unwrap().unwrap();
     let stale = mine.pid();
     mine.release().await.unwrap();
-    let mut other = ServerLock::take(theirs.pool()).await.unwrap().unwrap();
+    let mut other = ServerLock::take(&theirs).await.unwrap().unwrap();
 
-    assert!(
-        ServerLock::take_back(ours.pool(), stale)
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(ServerLock::take_back(&ours, stale).await.unwrap().is_none());
     // Nor when its session has the very backend number this server's had
     // (Postgres gives a number again once its session is gone): the
     // session is not of this process's.
     assert!(
-        ServerLock::take_back(ours.pool(), other.pid())
+        ServerLock::take_back(&ours, other.pid())
             .await
             .unwrap()
             .is_none()
@@ -272,13 +267,13 @@ async fn a_server_of_another_database_on_the_same_postgres_is_not_this_ones() {
     let second_url = format!("{server}/second");
     let here = server_store(&db.url, 2).await;
     let there = server_store(&second_url, 2).await;
-    let mut theirs = ServerLock::take(there.pool()).await.unwrap().unwrap();
+    let mut theirs = ServerLock::take(&there).await.unwrap().unwrap();
     // Each database has its own lock.
-    let mine = ServerLock::take(here.pool()).await.unwrap().unwrap();
+    let mine = ServerLock::take(&here).await.unwrap().unwrap();
     let stale = mine.pid();
     mine.release().await.unwrap();
 
-    let mut back = ServerLock::take_back(here.pool(), stale)
+    let mut back = ServerLock::take_back(&here, stale)
         .await
         .unwrap()
         .expect("the other database's lock is not this one's");
@@ -294,9 +289,9 @@ async fn a_server_of_another_database_on_the_same_postgres_is_not_this_ones() {
 async fn a_session_of_ours_under_another_backend_is_taken_back() {
     let db = TestDb::migrated().await;
     let store = server_store(&db.url, 2).await;
-    let mut left = ServerLock::take(store.pool()).await.unwrap().unwrap();
+    let mut left = ServerLock::take(&store).await.unwrap().unwrap();
     let left_pid = left.pid();
-    let mut back = ServerLock::take_back(store.pool(), left_pid + 100_000)
+    let mut back = ServerLock::take_back(&store, left_pid + 100_000)
         .await
         .unwrap()
         .expect("a session of ours, whatever its backend");
@@ -347,9 +342,9 @@ async fn a_transaction_under_way_when_the_fence_came_is_rolled_back() {
 async fn an_unnamed_pools_own_silent_session_is_taken_back_by_its_backend() {
     let db = TestDb::migrated().await;
     assert_eq!(db.store.application_name(), None);
-    let mut old = ServerLock::take(db.store.pool()).await.unwrap().unwrap();
+    let mut old = ServerLock::take(&db.store).await.unwrap().unwrap();
     let stale = old.pid();
-    let back = ServerLock::take_back(db.store.pool(), stale)
+    let back = ServerLock::take_back(&db.store, stale)
         .await
         .unwrap()
         .expect("its own session's lock is taken back");

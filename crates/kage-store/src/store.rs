@@ -226,6 +226,13 @@ impl Store {
         self.fenced.load(Ordering::SeqCst)
     }
 
+    /// How the store's sessions connect: its own options, never the
+    /// pool's, which the fence points elsewhere ([`Store::fence`]; QA
+    /// round four F258).
+    pub(crate) fn connect_options(&self) -> &PgConnectOptions {
+        &self.options
+    }
+
     /// The `application_name` this store's sessions carry, when it named
     /// them ([`Store::connect`]).
     pub fn application_name(&self) -> Option<String> {

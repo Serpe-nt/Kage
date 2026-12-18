@@ -75,14 +75,52 @@ const LOCK_UNCONFIRMED_LIMIT: Duration = Duration::from_secs(40);
 /// How long what runs may take to end once a server stopped for its lock:
 /// the pages are cut at once and every write fails at once, so it is
 /// quick; what is left after it is cut (QA round four lock-01).
-const FENCED_STOP_WITHIN: Duration = Duration::from_secs(10);
+const FENCED_STOP_WITHIN: Duration = Duration::from_secs(8);
 
 /// How long the browsers may take to close after that.
-const FENCED_ENGINE_STOP_WITHIN: Duration = Duration::from_secs(5);
+const FENCED_ENGINE_STOP_WITHIN: Duration = Duration::from_secs(4);
 
 /// How long a server that stopped for its lock tries to end its own
 /// sessions in the database on its way out (QA round four lock-02).
 const OWN_SESSIONS_WITHIN: Duration = Duration::from_secs(3);
+
+/// Within how long of its decision a server that stopped for its
+/// database's lock exits (spec §16.6).
+const LOCK_STOP_WITHIN: Duration = Duration::from_secs(20);
+
+/// What [`LOCK_STOP_WITHIN`] keeps besides its bounded parts, for what
+/// runs between them unbounded but short: the tasks aborted, the lock's
+/// keeper stopped, the error written (QA round four F258: the parts were
+/// the whole 20 s).
+const LOCK_STOP_MARGIN: Duration = Duration::from_secs(2);
+
+/// The parts of the way out of a server that stopped for its lock, in the
+/// order they run, each with its own bound: what runs to end, the
+/// browsers, its sessions, its last traces, the runtime's blocking
+/// threads.
+const LOCK_STOP_PARTS: [Duration; 5] = [
+    FENCED_STOP_WITHIN,
+    FENCED_ENGINE_STOP_WITHIN,
+    OWN_SESSIONS_WITHIN,
+    crate::telemetry::TRACES_WITHIN,
+    crate::RUNTIME_STOP_WITHIN,
+];
+
+/// The sum of `parts`, in milliseconds.
+const fn total_ms(parts: &[Duration]) -> u128 {
+    let mut total = 0;
+    let mut at = 0;
+    while at < parts.len() {
+        total += parts[at].as_millis();
+        at += 1;
+    }
+    total
+}
+
+// The parts and the margin fit in the bound the spec states.
+const _: () = assert!(
+    total_ms(&LOCK_STOP_PARTS) + LOCK_STOP_MARGIN.as_millis() <= LOCK_STOP_WITHIN.as_millis()
+);
 
 /// What a server that finds another one on its database is told.
 const ANOTHER_SERVER: &str = "another kage server is running on this database: it holds the \
@@ -217,7 +255,7 @@ async fn hold_the_lock(
     watch::Receiver<Option<LockLoss>>,
     Ending,
 )> {
-    let lock = ServerLock::take(store.pool())
+    let lock = ServerLock::take(store)
         .await
         .context("cannot take the database's server lock")?
         .ok_or_else(|| anyhow::anyhow!(ANOTHER_SERVER))?;
@@ -311,7 +349,7 @@ impl HeldLock for StoreLock {
 
     async fn take_again(&mut self) -> Result<bool, kage_store::StoreError> {
         Ok(
-            match ServerLock::take_back(self.store.pool(), self.lock.pid()).await? {
+            match ServerLock::take_back(&self.store, self.lock.pid()).await? {
                 Some(again) => {
                     self.lock = again;
                     true
@@ -1591,6 +1629,20 @@ mod lock_tests {
 
     /// Review of #98: both stops for the lock, and only they, exit within
     /// the bound.
+    /// F258: the way out of a server that stopped for its lock had no
+    /// margin (10 + 5 + 3 + 2 s of a 20 s bound, and a runtime that waited
+    /// for its blocking threads past it): its bounded parts, the runtime's
+    /// included, leave two seconds of the bound for what runs between them.
+    #[test]
+    fn the_way_out_for_the_lock_leaves_a_margin_within_its_bound() {
+        let parts: Duration = super::LOCK_STOP_PARTS.iter().sum();
+        assert_eq!(parts, Duration::from_secs(18));
+        assert!(super::LOCK_STOP_PARTS.iter().all(|part| !part.is_zero()));
+        assert!(parts + super::LOCK_STOP_MARGIN <= super::LOCK_STOP_WITHIN);
+        assert!(super::LOCK_STOP_MARGIN >= Duration::from_secs(2));
+        assert_eq!(super::total_ms(&super::LOCK_STOP_PARTS), parts.as_millis());
+    }
+
     #[test]
     fn only_a_stop_for_the_lock_is_one() {
         let unconfirmed = anyhow::Error::from(LockUnconfirmed {
