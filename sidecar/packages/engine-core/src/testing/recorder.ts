@@ -24,6 +24,8 @@ export interface RecordedEvent {
   readonly top?: number;
   readonly key?: string;
   readonly code?: string;
+  /** Whether Shift was down for a key event (`shiftKey`). */
+  readonly shift?: boolean;
   readonly value?: string | null;
 }
 
