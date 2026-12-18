@@ -3204,20 +3204,23 @@ whose visit it waits to end; the site's other items go on to that
 visitor meanwhile (QA round four, sched-03, F240: one page's retry held
 the whole batch, and a crawl, `paused` `no_persona` for
 `scheduler.visit_idle` while the site's visitor was free). Each of those
-pages makes the visit longer, so under one seat the retry is served
-after the job's last page of the site and `scheduler.visit_idle`, asked
-again and told a later time at every turn meanwhile; a job whose
-deadline comes first fails it `expired: no_persona`. It is asked again
-before its time when a page of the site says the visit may be over:
-another persona read the page, or the page did not succeed (a block, a
-cooling). It keeps its place in the job's order: a batch's item order,
-and among the crawl's pages that are asked again, ahead of the ones
-after it. A session's page excludes nobody, its persona is every page's,
-so its retry never waits by itself: it waits with the site. What an item
-waited for is not stored: a worker that takes the job up again lets an
-item whose request a persona tried wait by itself, and holds the site
-for any other. A job given back says the reason and the time of the
-first of its waits. An item waits in the scheduler for its
+pages makes the visit longer, so under one seat, while
+`scheduler.visit_idle` is longer than a job's five minutes of patience,
+the retry is served after the job's last page of the site and
+`scheduler.visit_idle`, asked again and told a later time at every turn
+meanwhile; a job whose deadline comes first fails it `expired: …`. It is
+asked again before its time when a page of the site says the visit may
+be over: a persona it may have read the page (in a crawl, a page of the
+same visitor's place), or one it may not have was blocked on it, which
+ends that persona's visit. It keeps its place in the job's order: a
+batch's item order, and among the crawl's pages that are asked again,
+ahead of the ones after it; a crawl's other places go on while a page
+waits for its own. A session's page excludes nobody, its persona is
+every page's, so its retry never waits by itself: it waits with the
+site. What an item waited for is not stored: a worker that takes the job
+up again lets an item whose request a persona tried wait by itself, and
+holds the site for any other. A job given back says the reason and the
+time of the first of its waits. An item waits in the scheduler for its
 visitor for up to five minutes and is told to come back only when nobody
 it may have could start in that time (a cooling, the daily cap, the
 night, whatever room the site has for a visit; F130): a visitor in the middle of a page
