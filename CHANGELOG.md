@@ -838,6 +838,17 @@ version's date is the day, in UTC, its tag was made.
   before #105 and is not measured since, and that giving a text's spare
   keys back announces a new keyboard as well (giving back the key lent at
   the press does not). The Firefox runbook's 4 to 44 ms says the same.
+- **The keyboard's announcement, after #105's review (F239).** A new
+  keyboard is announced with one XKB request for a key code range one
+  shorter than the keyboard's, which the server keeps; the second request,
+  for the range as read when the input opened, changed nothing and could
+  have widened a keyboard whose range had changed since. A connection for
+  the announcement that could not be opened once, or broke, kept the
+  display from hearing of any later lending for the rest of the persona's
+  context; it is opened again at the next lending, and only a display
+  without XKB, or one that refuses the request, is left alone for good.
+  The parity case of typing-01 compares the lent keys letter by letter,
+  so that a fast hand's overlapping keys do not fail it.
 
 ### Changed
 

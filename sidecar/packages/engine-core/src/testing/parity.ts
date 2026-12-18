@@ -2935,11 +2935,21 @@ export function defineParitySuite(subject: ParitySubject): void {
       for (const report of reports) {
         expect(keysAndHolds(report).keys.filter((event) => event.key === '\u0000')).toEqual([]);
       }
-      // Each lent letter is named as itself, down and up.
-      expect(lent).toEqual([
-        ['ñ', 'ж', 'з'].flatMap((letter) => [`keydown:${letter}`, `keyup:${letter}`]),
-        ['ю', 'я', 'ñ'].flatMap((letter) => [`keydown:${letter}`, `keyup:${letter}`]),
-      ]);
+      // Each lent letter is named as itself, down and up, once each, and
+      // nothing else is lent. Letter by letter: a fast hand's keys overlap,
+      // and the next letter may go down before the last comes up (F239).
+      const letters = [
+        ['ñ', 'ж', 'з'],
+        ['ю', 'я', 'ñ'],
+      ];
+      letters.forEach((expected, run) => {
+        const heard = lent[run] ?? [];
+        for (const letter of expected) {
+          expect(heard.filter((entry) => entry === `keydown:${letter}`)).toHaveLength(1);
+          expect(heard.filter((entry) => entry === `keyup:${letter}`)).toHaveLength(1);
+        }
+        expect(heard).toHaveLength(expected.length * 2);
+      });
     });
 
     it('stops a type step whose budget ran out: the next flow on the context hears none of its keys', async () => {
