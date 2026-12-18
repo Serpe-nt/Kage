@@ -1388,9 +1388,12 @@ export function defineParitySuite(subject: ParitySubject): void {
           went(run, first ? 1 : 2);
           site304(run.final.result, at);
           expect(hops(run.final.result), seen(run.final.result)).toEqual(chain);
-          if (chain.length === 0) {
-            expect(run.final.result.url, seen(run.final.result)).toBe(address);
-          }
+          // The page's `url`: the goto's address where the tab shows nothing
+          // of the answer (Chrome), the 304's own where it shows it
+          // (Camoufox), which is the same address on a straight road.
+          expect(run.final.result.url, seen(run.final.result)).toBe(
+            subject.name === 'chromium' ? address : at,
+          );
         }
         // A flow's goto answered with no content, straight (as its first
         // step too) and behind a redirect: a step that went where it was
@@ -1467,6 +1470,134 @@ export function defineParitySuite(subject: ParitySubject): void {
           });
           expect(after.final.result.unanswered_url ?? null, seen(after.final.result)).toBeNull();
         }
+      });
+    });
+
+    it('reports nothing of the page the tab still shows after a flow’s goto answered with no page, and that page once the tab leaves it (review of #106)', async () => {
+      const unkept = (id: string) => named(`/status/not-modified?id=${id}`);
+      const via = (id: string) =>
+        named(`/guard/redirect?to=${encodeURIComponent(`/status/not-modified?id=${id}`)}`);
+      const slow = named('/slow?ms=15000');
+      const json = { content_types: ['application/json'], max_bytes: 10_000 };
+      const look = (result: PageResult) =>
+        JSON.stringify({
+          url: result.url,
+          status: result.status,
+          final_url: result.final_url,
+          error: result.error,
+          xhr: result.xhr.map((entry) => entry.url),
+          console: result.console.length,
+          challenge: result.challenge,
+          unanswered_url: result.unanswered_url,
+        });
+      const steps = (run: Awaited<ReturnType<typeof flow>>) =>
+        run.steps.map((step) => [step.action, step.ok, step.error]);
+      // The answers with no page each engine breaks a load off at: a `204`
+      // in both (late, so that the page before asks for more meanwhile), and
+      // Chrome's unkept `304` (Camoufox shows that one, a page of its own).
+      const pageless = [
+        named('/no-content?delay=600'),
+        ...(subject.name === 'chromium' ? [unkept('review-polling')] : []),
+      ];
+      await withContext('pageless-review', async (context) => {
+        for (const address of pageless) {
+          // The page before goes on asking for data and writing to its
+          // console: none of that, and none of its signals, is the capture's.
+          const polled = await flow(context, {
+            actions: [
+              { action: 'goto', url: named('/polling') },
+              { action: 'goto', url: address },
+              { action: 'wait_for', ms: 300 },
+              { action: 'extract', capture: { ...NO_CAPTURE, xhr: json, console: true } },
+            ],
+          });
+          const capture = polled.steps.at(-1)?.capture;
+          expect(capture, JSON.stringify(steps(polled))).toBeDefined();
+          if (capture === undefined || capture === null) {
+            continue;
+          }
+          expect(capture, look(capture)).toMatchObject({
+            url: address,
+            xhr: [],
+            console: [],
+            challenge: { interstitial: false, vendors: [], script_hosts: [] },
+            dom_html: null,
+          });
+          // The page before gave itself another address by a step no watch
+          // saw: the flow's page is that page again, not the answer.
+          const moved = await flow(context, {
+            actions: [
+              { action: 'goto', url: named('/spa') },
+              { action: 'goto', url: address },
+              { action: 'click', selector: '#push', human: false },
+              { action: 'wait_for', url: '/spa/second?view=2', timeout_ms: 5000 },
+              { action: 'extract', capture: DOM },
+            ],
+          });
+          expect(
+            steps(moved).every(([, ok]) => ok === true),
+            JSON.stringify(steps(moved)),
+          ).toBe(true);
+          const spa = moved.steps.at(-1)?.capture ?? null;
+          expect(spa, spa === null ? 'no capture' : look(spa)).toMatchObject({
+            status: 200,
+            final_url: named('/spa/second?view=2'),
+            error: null,
+          });
+          expect(spa?.dom_html).toContain('<h1 id="view">second view</h1>');
+          // The page before's link to the next page: a document of its own,
+          // with nothing of the page before in it.
+          const next = await flow(context, {
+            actions: [
+              { action: 'goto', url: named('/polling') },
+              { action: 'goto', url: address },
+              { action: 'click', selector: '#next' },
+              { action: 'extract', capture: { ...NO_CAPTURE, xhr: json } },
+            ],
+          });
+          const landed = next.steps.at(-1)?.capture ?? null;
+          expect(
+            landed,
+            landed === null ? JSON.stringify(steps(next)) : look(landed),
+          ).toMatchObject({ status: 200, final_url: named('/landing?from=polling'), xhr: [] });
+          // The page before's link where nothing answers, by a redirect:
+          // its last hop is named, as without the goto before it (sched-01).
+          const onward = await flow(context, {
+            timeout_ms: 30_000,
+            actions: [
+              { action: 'goto', url: named('/onward?via=redirect') },
+              { action: 'goto', url: address },
+              { action: 'click', selector: '#onward', timeout_ms: 3000 },
+            ],
+          });
+          expect(onward.final.result.unanswered_url, look(onward.final.result)).toBe(slow);
+        }
+        // Straight to where nothing answers, after a redirect's unkept 304
+        // (Chrome; Camoufox shows the 304): that address is named, the 304's
+        // is not.
+        if (subject.name === 'chromium') {
+          const straight = await flow(context, {
+            timeout_ms: 30_000,
+            actions: [
+              { action: 'goto', url: named('/onward') },
+              { action: 'goto', url: via('review-onward') },
+              { action: 'click', selector: '#onward', timeout_ms: 3000 },
+            ],
+          });
+          expect(straight.final.result.unanswered_url, look(straight.final.result)).toBe(slow);
+        }
+        // The goto's fragment is no part of the page's address.
+        const fragment = await flow(context, {
+          actions: [
+            { action: 'goto', url: named('/landing') },
+            { action: 'goto', url: named('/no-content?id=fragment#part') },
+          ],
+        });
+        expect(fragment.final.result, look(fragment.final.result)).toMatchObject({
+          url: named('/no-content?id=fragment'),
+          final_url: named('/no-content?id=fragment'),
+          status: 204,
+        });
       });
     });
 
