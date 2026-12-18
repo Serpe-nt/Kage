@@ -1148,3 +1148,78 @@ async fn a_keys_carried_fetches_are_counted_apart_from_its_jobs() {
     assert_eq!(jobs.open_carried_of_key(other.id).await.unwrap(), 1);
     assert_eq!(jobs.open_carried_of_key(ApiKeyId::new()).await.unwrap(), 0);
 }
+
+/// F250: `open_carried_of_key` runs on every fetch the cache does not hold.
+/// For a key with many retained jobs it reads the partial index of the
+/// carried fetches under way, not every job of the key. The query is taken
+/// from the committed `.sqlx/` data, so the check follows the query's own
+/// text: an index whose predicate the query does not imply is never chosen.
+#[tokio::test]
+async fn counting_a_keys_carried_fetches_reads_their_partial_index() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let other = common::seed_key(&db.store).await;
+    let jobs = db.store.jobs();
+    let start = now();
+
+    // Two thousand jobs the key had, kept until the retention deletes them;
+    // two hundred jobs it asked for that are open; three hundred carried
+    // fetches of another key under way; and one of its own. Every other
+    // index that could serve the query (the key's jobs, the open jobs)
+    // holds hundreds of rows for it.
+    let seed = "INSERT INTO jobs (id, api_key_id, kind, state, origin, spec, created_at, finished_at) \
+                SELECT gen_random_uuid(), $1, 'batch', $2, $3, '{}'::jsonb, now(), \
+                       CASE WHEN $2 = 'succeeded' THEN now() END \
+                FROM generate_series(1, $4)";
+    for (owner, state, origin, rows) in [
+        (key.id, "succeeded", "api", 1000),
+        (key.id, "succeeded", "sync_overflow", 1000),
+        (key.id, "queued", "api", 200),
+        (other.id, "running", "sync_overflow", 300),
+    ] {
+        sqlx::query(seed)
+            .bind(owner.as_uuid())
+            .bind(state)
+            .bind(origin)
+            .bind(rows)
+            .execute(db.store.pool())
+            .await
+            .unwrap();
+    }
+    let mut open = job(key.id, start, 1);
+    open.origin = JobOrigin::SyncOverflow;
+    jobs.create(&open, &items(&open, &["c.example"]), start)
+        .await
+        .unwrap();
+    sqlx::query("ANALYZE jobs")
+        .execute(db.store.pool())
+        .await
+        .unwrap();
+    assert_eq!(jobs.open_carried_of_key(key.id).await.unwrap(), 1);
+
+    let query = committed_query(r#"AS "carried!""#);
+    let plan: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("EXPLAIN {query}")))
+        .bind(key.id.as_uuid())
+        .fetch_all(db.store.pool())
+        .await
+        .unwrap();
+    let plan = plan.join("\n");
+    assert!(plan.contains("jobs_key_open_carried_idx"), "{plan}");
+}
+
+/// The text of the one query in the committed `.sqlx/` data that contains
+/// `marker`.
+fn committed_query(marker: &str) -> String {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.sqlx");
+    let found: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+        .filter_map(|text| {
+            let data: serde_json::Value = serde_json::from_str(&text).unwrap();
+            data["query"].as_str().map(str::to_owned)
+        })
+        .filter(|query| query.contains(marker))
+        .collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    found.into_iter().next().unwrap()
+}
