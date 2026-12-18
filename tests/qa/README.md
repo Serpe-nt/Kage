@@ -45,11 +45,15 @@ for `infra/timers/obs.yaml` the observability images at their digests) before
   fresh one; `verify2.sh` is round two's reproduction of its own findings;
   `verify.sh` and `fresh.sh` are round one's. A repro leaves the stack it was
   given up, as it found it, and no stack of its own up; the sweep holds every
-  lane to that (QA round four, F245): it brings the shared stack up again
-  when a repro took it down, and brings down a stack a repro left up (its
-  own, or one named after the stack it was given), each time with a `note:`
-  line in `summary.txt`. A repro that adds to a stack that is up leaves
-  `own-stack` off its second line, and the sweep gives it one.
+  lane to that as far as a stack's being up shows it (QA round four, F245):
+  it brings the shared stack up again when a repro took it down, and brings
+  down a stack a repro left up (its own, or one named after the stack it was
+  given), each time with a `note:` line in `summary.txt`. It cannot see a
+  repro that took the shared stack down and brought it up again with other
+  settings. A repro that adds to a stack that is up leaves `own-stack` off
+  its second line, and the sweep gives it one. Its stacks are named
+  `sw-<tag>-...`, the tag being `SWEEP_TAG` or the sweep's process id, so
+  that sweeps run at the same time in one container never share a stack.
 - `cli/k.sh` runs the CLI of the commit under test with the shipped defaults
   and throwaway secrets (made at run time), for `kage config check`;
   `ssrf/lib.mjs`, `extract/lib.mjs`, `crawl/h.mjs` are helpers round one's

@@ -1,24 +1,31 @@
 #!/usr/bin/env bash
 # Round two's regression sweep: round one's 111 repro.sh as filed, against
 # the stacks of this round. Usage: sweep.sh LANE ID...
-#   LANE shared: one stack `sw-<lane>` with `fast`, every id on it in turn.
-#   LANE own:    each id brings its own stack (their second line says how).
-#   LANE fresh:  each id on a fresh stack of its own (stack.sh up + fast).
+#   LANE shared: one stack `sw-<tag>-shared` with `fast`, every id on it in turn.
+#   LANE own:    each id brings its own stack `sw-<tag>-own-<id>` (their
+#                second line says how).
+#   LANE fresh:  each id on a fresh stack of its own `sw-<tag>-f-<id>`
+#                (stack.sh up + fast).
+# <tag> is SWEEP_TAG, else this sweep's process id: sweeps that run at the
+# same time in one container never share a stack name.
 # Writes /out/qa2/sweep/<id>[-fresh].log and appends `<id> <verdict> <seconds>`
 # to /out/qa2/sweep/summary.txt.
 #
 # What a repro leaves: the stack it was given, up, as it found it, and no
-# stack of its own. The sweep holds every lane to that (QA round four, F245:
-# round two's pool-03 left its own stack up, brought down by hand; the round
-# names round three's api-08 with it): the shared stack is brought up again
-# before the next id when a repro took it down, and a stack a repro left up
-# (its own, or one named after the stack it was given, `<stack>-...`) is
-# brought down after it; each time a `note:` line in summary.txt says so.
+# stack of its own. The sweep holds every lane to that as far as a stack's
+# being up shows it (QA round four, F245: round two's pool-03 left its own
+# stack up, brought down by hand; the round names round three's api-08 with
+# it): the shared stack is brought up again before the next id when a repro
+# took it down, and a stack a repro left up (its own, or one named after the
+# stack it was given, `<stack>-...`) is brought down after it; each time a
+# `note:` line in summary.txt says so. A repro that took the shared stack
+# down and brought it up again itself, with other settings, is not seen.
 set -uo pipefail
 lane="${1:?lane}"
 shift
 out="${SWEEP_OUT:-/out/qa2/sweep}"
 mkdir -p "${out}"
+tag="${SWEEP_TAG:-$$}"
 stack_sh=/scripts/qa/stack.sh
 findings="${SWEEP_FINDINGS:-/out/qa1/findings}"
 verdict_of() {
@@ -59,20 +66,25 @@ leftovers() {
         bash "${stack_sh}" down "${left}" > /dev/null 2>&1
     done
 }
+# shared_up STACK ID: brings the shared stack up for ID, or leaves none
+# (not even one half made) and ends the lane.
 shared_up() {
-    bash "${stack_sh}" up "$1" >> "${out}/$1-up.log" 2>&1 || return 1
-    bash "${stack_sh}" fast "$1" >> "${out}/$1-up.log" 2>&1
+    if bash "${stack_sh}" up "$1" >> "${out}/$1-up.log" 2>&1 \
+        && bash "${stack_sh}" fast "$1" >> "${out}/$1-up.log" 2>&1; then
+        return 0
+    fi
+    echo "stack $1 failed before $2" | tee -a "${out}/summary.txt"
+    if is_up "$1"; then bash "${stack_sh}" down "$1" > /dev/null 2>&1; fi
+    exit 1
 }
 case "${lane}" in
 shared)
-    stack="sw-shared"
+    stack="sw-${tag}-shared"
     for id in "$@"; do
-        if ! is_up "${stack}"; then
-            shared_up "${stack}" || { echo "stack ${stack} failed before ${id}" | tee -a "${out}/summary.txt"; exit 1; }
-        fi
+        if ! is_up "${stack}"; then shared_up "${stack}" "${id}"; fi
         run_one "${id}" "${stack}" ""
         if ! is_up "${stack}"; then
-            echo "note: ${id} took the shared stack ${stack} down; the next id gets it up again" | tee -a "${out}/summary.txt"
+            echo "note: ${id} took the shared stack ${stack} down; it is brought up again before the next id, if any" | tee -a "${out}/summary.txt"
         fi
         leftovers "${id}" "${stack}" after
     done
@@ -80,13 +92,13 @@ shared)
     ;;
 own)
     for id in "$@"; do
-        run_one "${id}" "sw-own-${id}" ""
-        leftovers "${id}" "sw-own-${id}"
+        run_one "${id}" "sw-${tag}-own-${id}" ""
+        leftovers "${id}" "sw-${tag}-own-${id}"
     done
     ;;
 fresh)
     for id in "$@"; do
-        stack="sw-f-${id}"
+        stack="sw-${tag}-f-${id}"
         bash "${stack_sh}" up "${stack}" > "${out}/${id}-fresh-up.log" 2>&1
         bash "${stack_sh}" fast "${stack}" >> "${out}/${id}-fresh-up.log" 2>&1
         run_one "${id}" "${stack}" "-fresh"
@@ -96,8 +108,8 @@ fresh)
     ;;
 alt)
     # A corrected copy of a repro (round B's), on its own stack: alt ID FILE
-    run_one "$1" "sw-alt-$1" "-alt" "$2"
-    leftovers "$1" "sw-alt-$1"
+    run_one "$1" "sw-${tag}-alt-$1" "-alt" "$2"
+    leftovers "$1" "sw-${tag}-alt-$1"
     ;;
 esac
 echo "lane ${lane} done $(date -u +%H:%M:%SZ)" | tee -a "${out}/summary.txt"
