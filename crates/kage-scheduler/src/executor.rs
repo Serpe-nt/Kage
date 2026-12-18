@@ -2933,6 +2933,116 @@ mod tests {
             serving.abort();
         }
 
+        /// A host persona's route, from the host's own connection.
+        #[derive(Debug)]
+        struct HostRoute(PersonaId);
+
+        #[async_trait]
+        impl Routes for HostRoute {
+            async fn upstream(&self, persona: PersonaId) -> Result<Upstream, RouteRefusal> {
+                if persona == self.0 {
+                    Ok(Upstream::Direct)
+                } else {
+                    Err(RouteRefusal::UnknownPersona)
+                }
+            }
+
+            async fn plain(&self, route: PlainRoute) -> Result<Upstream, RouteRefusal> {
+                match route {
+                    PlainRoute::Host => Ok(Upstream::Direct),
+                    PlainRoute::Pool(_) => Err(RouteRefusal::NotConfigured),
+                }
+            }
+        }
+
+        /// `shop.kage.test` is this machine; every other name has no address.
+        #[derive(Debug)]
+        struct ShopHere;
+
+        #[async_trait]
+        impl kage_http::HopResolver for ShopHere {
+            async fn resolve(&self, host: &str) -> Result<Vec<std::net::IpAddr>, String> {
+                if host == "shop.kage.test" {
+                    Ok(vec![std::net::Ipv4Addr::LOCALHOST.into()])
+                } else {
+                    Err(format!("{host} is unknown"))
+                }
+            }
+        }
+
+        /// F246 (#92's review, guard-03's road without a proxy): under
+        /// `egress.mode: direct` (a host persona, or level 0 from the
+        /// host), a target none of whose addresses answers, or that has
+        /// none, is the target's failed connection: the client's failed
+        /// proxy is the site's failure, with a server error's courtesy,
+        /// and never `proxy_failed`, which would report the host's own
+        /// connection to the pool as a failed proxy.
+        #[tokio::test]
+        async fn a_target_the_hosts_connection_could_not_reach_is_the_sites_failure() {
+            let persona = PersonaId::new();
+            let settings = ForwarderSettings {
+                advertised: ("kage".to_owned(), 0),
+                connect_timeout: Duration::from_millis(500),
+                idle_timeout: Duration::from_secs(5),
+                max_connections: 16,
+                operator_hosts: HashSet::new(),
+                private_names: HashSet::from(["shop.kage.test".to_owned()]),
+                resolver: Arc::new(ShopHere),
+                resolve_names: false,
+            };
+            let (forwarder, listener) = Forwarder::bind(
+                "127.0.0.1:0".parse().unwrap(),
+                settings,
+                Tokens::new(&KEY),
+                Arc::new(HostRoute(persona)),
+            )
+            .await
+            .unwrap();
+            let meter = Arc::clone(forwarder.meter());
+            let serving =
+                tokio::spawn(Arc::clone(&forwarder).serve(listener, std::future::pending::<()>()));
+            let (gone, _held) = dead_proxy();
+            let port = gone.port();
+            let failed_proxy = || {
+                AttemptOutput::failed(Outcome::ProviderError, "proxy_failed", Courtesy::NotTheSite)
+            };
+
+            for host in ["shop.kage.test", "nowhere.kage.test"] {
+                let page = Url::parse(&format!("https://{host}:{port}/a")).unwrap();
+                let started = tokio::time::Instant::now();
+                let authority = format!("{host}:{port}");
+                let answer = ask(
+                    &forwarder,
+                    persona,
+                    &format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n"),
+                )
+                .await;
+                assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+                let output = whose_failure(
+                    Some(&meter),
+                    failed_proxy(),
+                    Caller::Persona(persona),
+                    &page,
+                    started,
+                );
+                assert_eq!(
+                    output.reason.as_deref(),
+                    Some("connection_failed"),
+                    "{host}"
+                );
+                assert_eq!(output.courtesy, Courtesy::ServerError, "{host}");
+                assert!(
+                    output
+                        .classification
+                        .evidence
+                        .contains(&"target_unreached:proxy_failed".to_owned()),
+                    "{:?}",
+                    output.classification.evidence
+                );
+            }
+            serving.abort();
+        }
+
         /// QA round two's tls-03 and tls-01 (F170): the proxy opened the
         /// page's own tunnel, and the client still named a failed proxy:
         /// Firefox does for a site's own `407` inside TLS. That was the

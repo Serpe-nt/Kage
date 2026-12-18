@@ -963,6 +963,14 @@ at `info`, and an attempt its client reports as a failed tunnel or proxy
 (Chrome's `ERR_TUNNEL_CONNECTION_FAILED`, the http client's failed
 `CONNECT`) is `connection_failed` (`navigation_failed` for a browser's
 page), the site's, with a server error's courtesy; the pool is not told.
+So is a target the forwarder itself could not reach where there is no
+proxy (under `egress.mode: direct`, or a plain client from the host's
+own connection): no address of its name answered, or the name has none
+where that is no refusal of the guard's (without
+`security.resolve_on_host`). The client still gets the bare `403` (a
+plain request no answer), and the forwarder notes and logs it as a
+proxy's `5xx` (F246); the host's connection is no proxy and is never
+reported to the pool.
 Any other answer to a tunnel than a success, a `4xx` or a `5xx` (a
 `3xx`, a `1xx`) is the proxy's own failure.
 A proxy that answers a tunnel with a `4xx` other than `407` refuses the

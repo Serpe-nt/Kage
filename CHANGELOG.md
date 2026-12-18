@@ -866,6 +866,17 @@ version's date is the day, in UTC, its tag was made.
   before #105 and is not measured since, and that giving a text's spare
   keys back announces a new keyboard as well (giving back the key lent at
   the press does not). The Firefox runbook's 4 to 44 ms says the same.
+- **A target the host's own connection could not reach is the target's
+  failed connection (F246, guard-03's road without a proxy).** Under
+  `egress.mode: direct`, and for level 0 from the host, a target none of
+  whose addresses answered, or whose name had none, was answered with the
+  forwarder's bare `403` and noted nowhere, so the client's failed tunnel
+  stood as `proxy_failed`: the host's connection was blamed as a proxy
+  and reported to the pool. The forwarder now notes it as it notes a
+  proxy's `5xx` for a target and logs it at `info`; the attempt is
+  `connection_failed` (`navigation_failed` for a browser's page) with a
+  server error's courtesy. Under `security.resolve_on_host` a name with no
+  address stays the guard's refusal, `ssrf_denied`.
 
 ### Changed
 

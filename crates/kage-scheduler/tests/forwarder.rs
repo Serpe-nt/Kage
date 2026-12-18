@@ -1194,6 +1194,109 @@ async fn a_route_with_no_upstream_connects_only_to_addresses_it_checked() {
     rig.stop().await;
 }
 
+/// F246 (#92's review, guard-03's road without a proxy): a route with no
+/// upstream that reaches no address of its target, or finds none where
+/// that is no refusal of the guard's, notes the target's failed
+/// connection, as a proxy's `5xx` for it is noted, and never a failure of
+/// its exit: the client's failed proxy is the site's failure, and the
+/// host's own connection is nothing to report to the pool.
+#[tokio::test]
+async fn a_route_with_no_upstream_that_reaches_no_address_notes_the_targets_failure() {
+    let mut rig = Rig::start(ForwarderSettings {
+        private_names: HashSet::from(["shop.kage.test".to_owned()]),
+        connect_timeout: Duration::from_millis(500),
+        ..settings()
+    })
+    .await;
+    rig.table.set_plain(PlainRoute::Host, Ok(Upstream::Direct));
+    rig.table.set_direct(id(1));
+    let host = rig.plain_credential(PlainRoute::Host);
+    let meter = Arc::clone(rig.forwarder.meter());
+    // Bound and never listening: a connection to it is refused, and no
+    // other test's listener takes the port meanwhile.
+    let closed = tokio::net::TcpSocket::new_v4().unwrap();
+    closed.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let dead = closed.local_addr().unwrap().port();
+    let began = tokio::time::Instant::now();
+
+    for (caller, credential) in [
+        (Caller::Plain(PlainRoute::Host), host.clone()),
+        (Caller::Persona(id(1)), rig.credential(id(1))),
+    ] {
+        // No address of the name answers: a tunnel gets the bare `403` it
+        // got before, and a plain request no answer.
+        let authority = format!("shop.kage.test:{dead}");
+        let (mut client, head) = rig.tunnel_with(&credential, &authority).await;
+        assert!(head.starts_with("HTTP/1.1 403 "), "{head}");
+        assert_eq!(client.rest().await, "");
+        let mut client = rig.client().await;
+        client
+            .send(&format!(
+                "GET http://shop.kage.test:{dead}/page HTTP/1.1\r\nHost: shop.kage.test:{dead}\r\n\
+                 Proxy-Authorization: {credential}\r\n\r\n"
+            ))
+            .await;
+        assert_eq!(client.rest().await, "");
+        // And a name with no address at all, which is no refusal of the
+        // guard's without `security.resolve_on_host`.
+        let (mut client, head) = rig.tunnel_with(&credential, "unknown.kage.test:443").await;
+        assert!(head.starts_with("HTTP/1.1 403 "), "{head}");
+        assert_eq!(client.rest().await, "");
+
+        for target in [("shop.kage.test", dead), ("unknown.kage.test", 443)] {
+            assert!(
+                meter.unreached_since(caller, [target], began),
+                "{caller:?} {target:?}"
+            );
+            assert!(
+                !meter.unrelayed_since(caller, [target], began),
+                "{target:?}"
+            );
+            assert_eq!(meter.refused_since(caller, [target], began), None);
+        }
+    }
+    // Another caller's, or another port's, is not noted.
+    assert!(!meter.unreached_since(Caller::Persona(id(2)), [("shop.kage.test", dead)], began));
+    assert!(!meter.unreached_since(
+        Caller::Plain(PlainRoute::Host),
+        [("shop.kage.test", 443)],
+        began
+    ));
+    // Nothing went through the pool.
+    assert_eq!(rig.provider.seen().len(), 0);
+    drop(closed);
+    rig.stop().await;
+
+    // Under `security.resolve_on_host` a name with no address is the
+    // guard's refusal (F98, F57): kept for the caller, and no failure of
+    // the target's.
+    let mut rig = Rig::start(ForwarderSettings {
+        resolve_names: true,
+        ..settings()
+    })
+    .await;
+    rig.table.set_plain(PlainRoute::Host, Ok(Upstream::Direct));
+    let host = rig.plain_credential(PlainRoute::Host);
+    let mark = rig.forwarder.denials().mark();
+    let began = tokio::time::Instant::now();
+    let (mut client, head) = rig.tunnel_with(&host, "unknown.kage.test:443").await;
+    assert!(head.starts_with("HTTP/1.1 403 "), "{head}");
+    assert_eq!(client.rest().await, "");
+    let caller = Caller::Plain(PlainRoute::Host);
+    assert!(
+        rig.forwarder
+            .denials()
+            .since(caller, mark, &["unknown.kage.test".to_owned()])
+            .is_some()
+    );
+    assert!(
+        !rig.forwarder
+            .meter()
+            .unreached_since(caller, [("unknown.kage.test", 443)], began)
+    );
+    rig.stop().await;
+}
+
 #[tokio::test]
 async fn a_plain_clients_credential_names_its_exit_and_nothing_else() {
     let mut rig = Rig::start(settings()).await;

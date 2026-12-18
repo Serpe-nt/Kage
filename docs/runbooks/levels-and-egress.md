@@ -284,7 +284,13 @@ seen by the sites it reads. Under `direct`:
   refused so ends `ssrf_denied`, at its first attempt, at every level and
   in both engines (F102): the outcome of the guard, not a failed
   connection, so a name you forgot to list shows as what it is. A name
-  that does not resolve at all is a failed connection (`provider_error`).
+  that does not resolve at all, or none of whose addresses answers, is
+  the site's failed connection (`connection_failed`,
+  `navigation_failed` for a browser's page), with a server error's
+  courtesy as a proxy's `5xx` for it is, never `proxy_failed`: the host's
+  connection is no proxy, and nothing is reported to the pool (F246).
+  The forwarder logs it at `info`: `the forwarder could not reach the
+  target of a route with no upstream`.
 - **`egress.direct.private_names`** lists exact host names (no scheme, no
   port, no path, no wildcard: `*.home.arpa` would match nothing and is
   refused; at most 64) that may resolve to a private or loopback
