@@ -119,6 +119,9 @@ struct Wanted {
     /// The `robots.txt` scout of the domain's site, which reads none of
     /// its pages (spec §14; QA round four's pool0-04).
     scout: Option<PersonaId>,
+    /// The domain, normalized: what a new session records, so that its
+    /// persona never becomes the scout of the site (F248).
+    host: Option<String>,
 }
 
 impl Wanted {
@@ -137,8 +140,8 @@ impl Wanted {
                 )
             })?);
         }
-        let (policy, scout) = match &request.domain {
-            None => (None, None),
+        let (policy, scout, host) = match &request.domain {
+            None => (None, None, None),
             Some(domain) => {
                 let host = normalize_host(domain)
                     .ok_or_else(|| ApiError::field("domain", "a host name, without a scheme"))?;
@@ -152,6 +155,7 @@ impl Wanted {
                 (
                     Some(state.policies().current().domains.resolve(&host)),
                     scout,
+                    Some(host),
                 )
             }
         };
@@ -160,6 +164,7 @@ impl Wanted {
             engines: hints.engines.iter().copied().map(Engine::from).collect(),
             policy,
             scout,
+            host,
         })
     }
 
@@ -195,7 +200,10 @@ impl Wanted {
 /// `201` for a new session, `200` for one that is open under the id. The
 /// persona is the ready one with the fewest open sessions among those the
 /// hints and the domain's policy allow, and never the `robots.txt` scout of
-/// the domain's site, which reads none of its pages (`robots.scout`).
+/// the domain's site, which reads none of its pages (`robots.scout`). A new
+/// session for a domain keeps its persona from becoming the scout of the
+/// domain's site while it is open; one that was open keeps the domain it
+/// was opened for, if any.
 #[utoipa::path(
     post,
     path = "/v1/sessions",
@@ -219,12 +227,18 @@ pub(crate) async fn open(
     caller.require(Scope::Sessions)?;
     let engine = engine(&state)?;
     let id = request.id.as_deref().map(session_id).transpose()?;
+    // No scout is chosen between the look at the site's scout and the
+    // session stored for the site (F248).
+    let _choosing = match &request.domain {
+        Some(_) => Some(engine.pipeline.choosing_scouts().await),
+        None => None,
+    };
     let wanted = Wanted::of(&request, &state, engine).await?;
 
     let pinned = engine
         .personas
         .sessions()
-        .open(caller.key.id, id, |persona| {
+        .open_for(caller.key.id, id, wanted.host.clone(), |persona| {
             wanted.failed_by(persona).is_none()
         })
         .await
@@ -368,6 +382,7 @@ mod tests {
                     .resolve("example.org")
             }),
             scout: None,
+            host: None,
         };
 
         assert_eq!(wanted(&[], &[], None).failed_by(&german_chrome), None);

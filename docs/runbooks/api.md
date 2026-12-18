@@ -372,7 +372,9 @@ domains:
   (`robots.scout_quarantine`), nobody asks (`reason: "robots_no_scout"`
   under `enforce`). After the 30 days a persona that read the site may
   become its scout. A site's only Firefox is not taken as its scout while
-  another persona can ask. For a request at level 0 the file is asked for
+  another persona can ask, nor the persona of an open session opened
+  with a `domain` of the site (`POST /v1/sessions`): such sessions count
+  as readers, so a site whose every persona holds one has nobody to ask. For a request at level 0 the file is asked for
   by the plain client from the site's plain exit, which under the pool is
   the scout's proxy; under `egress.mode: direct` from the host, where a
   lone host persona is its own scout
@@ -913,6 +915,11 @@ persona's, so a fetch at level 0 cannot name one
   policy, exclude the session's persona is `409 session_persona_conflict`
   with the `constraint` that failed; nothing is fetched. Drop the
   constraint or open another session.
+- Open a session for a site with its `domain`: the session records it,
+  and while it is open its persona never becomes the site's `robots.txt`
+  scout, which reads nothing of the site (`robots.scout`). A session
+  opened without one can find its persona made the scout later and then
+  fetch nothing more there.
 - A session's persona that is blocked is not replaced: the result is the
   block.
 - Sessions are a key's own; another key's id is not found.

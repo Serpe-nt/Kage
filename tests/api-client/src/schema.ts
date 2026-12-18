@@ -592,7 +592,10 @@ export interface paths {
          * @description `201` for a new session, `200` for one that is open under the id. The
          *     persona is the ready one with the fewest open sessions among those the
          *     hints and the domain's policy allow, and never the `robots.txt` scout of
-         *     the domain's site, which reads none of its pages (`robots.scout`).
+         *     the domain's site, which reads none of its pages (`robots.scout`). A new
+         *     session for a domain keeps its persona from becoming the scout of the
+         *     domain's site while it is open; one that was open keeps the domain it
+         *     was opened for, if any.
          */
         post: operations["open_session"];
         delete?: never;
@@ -4203,7 +4206,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             408: components["responses"]["RequestTimeout"];
-            /** @description `no_matching_persona`: nobody else may ask the site (every other persona that may read it is needed to read it, read it lately, or is not ready); the site keeps the scout it has. */
+            /** @description `no_matching_persona`: nobody else may ask the site (every other persona that may read it is needed to read it, read it lately, holds a session opened for it, or is not ready); the site keeps the scout it has. */
             409: {
                 headers: {
                     [name: string]: unknown;

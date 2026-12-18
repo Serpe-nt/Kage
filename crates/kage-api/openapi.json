@@ -1491,7 +1491,7 @@
             "$ref": "#/components/responses/RequestTimeout"
           },
           "409": {
-            "description": "`no_matching_persona`: nobody else may ask the site (every other persona that may read it is needed to read it, read it lately, or is not ready); the site keeps the scout it has.",
+            "description": "`no_matching_persona`: nobody else may ask the site (every other persona that may read it is needed to read it, read it lately, holds a session opened for it, or is not ready); the site keeps the scout it has.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2436,7 +2436,7 @@
           "sessions"
         ],
         "summary": "Open a session, or return the open one.",
-        "description": "`201` for a new session, `200` for one that is open under the id. The\npersona is the ready one with the fewest open sessions among those the\nhints and the domain's policy allow, and never the `robots.txt` scout of\nthe domain's site, which reads none of its pages (`robots.scout`).",
+        "description": "`201` for a new session, `200` for one that is open under the id. The\npersona is the ready one with the fewest open sessions among those the\nhints and the domain's policy allow, and never the `robots.txt` scout of\nthe domain's site, which reads none of its pages (`robots.scout`). A new\nsession for a domain keeps its persona from becoming the scout of the\ndomain's site while it is open; one that was open keeps the domain it\nwas opened for, if any.",
         "operationId": "open_session",
         "requestBody": {
           "content": {

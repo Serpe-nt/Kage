@@ -181,6 +181,64 @@ async fn the_sites_scout_is_never_a_sessions_persona_there() {
     api.shut_down().await;
 }
 
+/// QA round four's F248: a session opened for a site before the site had
+/// a scout could get its own persona made the scout later, and then read
+/// nothing more of the site (`robots.scout`). The session records its
+/// domain, and while it is open its persona is never chosen as the site's
+/// scout: the operator's word gives the site the other persona, and then
+/// nobody, and the session reads the site.
+#[tokio::test]
+async fn a_sessions_persona_never_becomes_the_scout_of_its_site() {
+    let mut api = Api::start(2, 149, FAST).await;
+    let token = api.key(&[Scope::Fetch, Scope::Sessions]).await;
+    serve(&api, "/a").await;
+
+    let opened = api
+        .post(
+            &token,
+            "/v1/sessions",
+            &json!({ "id": "visit", "domain": "WWW.kage.test" }),
+        )
+        .await;
+    assert_eq!(opened.status, StatusCode::CREATED, "{:?}", opened.json());
+    assert_eq!(scout_of_site(&api).await, None);
+    let visitor = persona_of(&api, "visit").await;
+    let domain: Option<String> =
+        sqlx::query_scalar("SELECT domain FROM sessions WHERE id = 'visit'")
+            .fetch_one(api.lab.store().pool())
+            .await
+            .unwrap();
+    assert_eq!(domain.as_deref(), Some("www.kage.test"));
+
+    // The operator gives the site a scout, and then another: the first is
+    // the other persona, and nobody else may ask after it.
+    let admin = api.key(&[Scope::Admin]).await;
+    let first = api
+        .post(&admin, "/v1/admin/sites/kage.test/scout", &json!({}))
+        .await;
+    assert_eq!(first.status, StatusCode::OK, "{:?}", first.json());
+    let scout = scout_of_site(&api).await.unwrap();
+    assert_ne!(scout, visitor);
+    let second = api
+        .post(&admin, "/v1/admin/sites/kage.test/scout", &json!({}))
+        .await;
+    second.problem(StatusCode::CONFLICT, "no_matching_persona");
+    assert_eq!(scout_of_site(&api).await, Some(scout));
+
+    // The session reads the site.
+    let reply = api
+        .post(
+            &token,
+            "/v1/fetch",
+            &json!({ "url": Api::url("/a"), "level": 1, "session_id": "visit" }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+    assert_eq!(reply.json()["outcome"], "ok");
+    assert_eq!(api.lab.received("/a").await.len(), 1);
+    api.shut_down().await;
+}
+
 #[tokio::test]
 async fn a_session_is_opened_once_looked_at_and_ended() {
     let mut api = Api::start(2, 149, FAST).await;
