@@ -86,10 +86,14 @@ version's date is the day, in UTC, its tag was made.
   `aborted`, status `302`, `final_url` `about:blank`). A flow's `goto`
   the site answers with no page (that `304`, a `204` or a `205`, a
   redirect before it included) is a step that went where it was sent, and
-  the flow goes on, its page that answer at its own address (its
-  `final_url`, not the page the tab still shows), as a typed address's
-  is: the step failed `aborted` (`flow_step_failed`, the job `failed`),
-  on Chrome for the `304`, in both engines for a `204` or `205`.
+  the flow goes on, its page that answer, as a typed address's is, until
+  the tab shows another page. Before, the step failed `aborted`
+  (`flow_step_failed`, the job `failed`), on Chrome for the `304` and in
+  both engines for a `204` or `205`. Such a capture's `url` is now the
+  `goto`'s address without its fragment (it was the address the tab
+  showed), its `final_url` the address that answered, and it carries
+  nothing of the page the tab still shows: no XHR, console line or
+  challenge signal.
 - **A revalidated page's header order on Chrome, documented (QA round
   four, b85-02).** A page Chrome revalidated (answered `304`) has its
   lines in the order Chrome's debugger announces them, not the site's:

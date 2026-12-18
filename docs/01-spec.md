@@ -1810,13 +1810,18 @@ driver and is visible to a page as such. The first step that fails ends
 the flow; a flow's `behavior` gives the seed and whether typing makes
 typos. A `goto` the site answers with no page (a `204`, a `205`, a `304`
 the browser kept no page for, a redirect before it included) succeeds,
-and a capture after it, until a step leads the tab to another document
-or address, is that answer, asked for at the `goto`'s address
-(§10.2; QA round four, b85-01); the steps after it act on what the tab
-shows: the page before (or `about:blank`) after a `204` or `205`, and on
-Chrome after such a `304`, while Camoufox shows the 304's empty page under
-a history entry of its own. The challenge signals of such a capture are
-read from the page the tab shows (review of #106).
+and a capture after it, until the tab shows another document or address
+(by a step, watched or not, or by a script), is that answer as it stood
+when the step ended: its `url` the `goto`'s address without its
+fragment, its `final_url` the address that answered (§10.2; QA round
+four, b85-01). The steps after it act on what the tab shows: the page
+before (or `about:blank`) after a `204` or `205`, and on Chrome after
+such a `304`, while Camoufox shows the 304's empty page under a history
+entry of its own. Such a capture carries nothing of the page the tab
+shows, whose address no check of it sees: no XHR, no console line, no
+challenge signal, no document (reviews of #106). A navigation that page
+starts is a document of its own, and one where nothing answered is named
+as from that page (sched-01).
 
 **Pacing (contract 1.2.0).** With `behavior.pace` a flow paces itself the
 way a person does. After every step that arrived on a page (a `goto`, or a

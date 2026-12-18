@@ -568,6 +568,13 @@ const routes = {
     return send(res, 302, 'text/plain', '', { location: `/guard/chain?n=${n - 1}` });
   },
   '/landing': (_req, res) => html(res, page('Landing', '<h1 id="landing">Landed</h1>'), { 'x-fixture': 'landing' }),
+  // A page that keeps asking for data and writing to its console, by a
+  // script of its own, with a link on: what the tab still shows after a
+  // flow's `goto` answered with no page (the review of #106).
+  '/polling': (_req, res) =>
+    html(res, page('Polling', '<h1>Polling</h1><p><a id="next" href="/landing?from=polling">next</a></p><script src="/polling.js"></script>')),
+  '/polling.js': (_req, res) =>
+    send(res, 200, 'text/javascript', "setInterval(() => { fetch('/api/time?poll=1'); console.log('polling'); }, 50);"),
   '/slow': (_req, res, url) => {
     setTimeout(() => html(res, page('Slow', '<h1>Slow</h1>')), Number(url.searchParams.get('ms') ?? '1000'));
   },
