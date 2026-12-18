@@ -400,6 +400,20 @@ renderer of the page crashed"), a read that takes longer than 10 s ends it
 the page is kept, and the persona's next request gets a fresh tab. Kage
 retries such an attempt as it retries a timeout.
 
+A read is not answered either while the tab waits for its next document:
+Chrome answers none of the engine's reads of such a tab until that
+document comes (measured 2026-12-18 with a click to a page that answers
+after 30 s: the first read after the click waited out the limit). A click
+to a page that never answers is no stuck renderer (QA round four,
+flow-01): once a read has waited the 10 s for that document, every read
+fails at once ("the page the tab was sent to (…) did not answer within
+10000 ms") until the navigation ends, a step that fails meanwhile (it
+read the page, or waited for an address or an element of the page that
+never came) fails `timeout: …` with its own words after it, the result
+names the address as `unanswered_url`, and Kage books the timeout to its
+site. The tab is not given up for it, and the look at the focus between a
+flow's steps and its way back do not ask such a tab anything.
+
 One page does more on Chromium: a script that nests a few thousand
 elements (about 1750 and more, measured 2026-11-02 on Chrome 155) overflows
 the renderer's native stack, 8 MB as the container's `ulimit -s` leaves it,
