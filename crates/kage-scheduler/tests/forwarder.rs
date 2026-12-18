@@ -20,7 +20,7 @@ use kage_core::domain::{Exit, IDLE_DOMAIN, ProxyEndpoint, ProxyScheme};
 use kage_core::ids::{PersonaId, ProxyId};
 use kage_http::HopResolver;
 use kage_persona::{Egress, Via};
-use kage_scheduler::forwarder::RouteRefusal;
+use kage_scheduler::forwarder::{DRAIN_WITHIN, RouteRefusal};
 use kage_scheduler::{Caller, Forwarder, ForwarderSettings, PlainRoute, Routes, Tokens, Upstream};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -1036,20 +1036,92 @@ async fn a_tunnel_on_which_nothing_moves_is_closed() {
 }
 
 #[tokio::test]
-async fn stopping_the_forwarder_drops_what_is_under_way() {
+async fn stopping_the_forwarder_ends_what_is_under_way_and_takes_nothing_new() {
     let mut rig = Rig::start(settings()).await;
     let shop = shop().await;
     rig.provider.route("shop.kage.test:443", *shop.address());
     let (mut client, _) = rig.tunnel(id(0), "shop.kage.test:443").await;
 
+    let started = std::time::Instant::now();
     rig.stop().await;
 
+    assert!(
+        started.elapsed() < DRAIN_WITHIN + Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
     assert_eq!(client.rest().await, "");
     assert!(
         TcpStream::connect(rig.forwarder.local_addr())
             .await
             .is_err()
     );
+}
+
+/// A proxy's empty refusal of a tunnel, as the e2e's proxies send it.
+const EMPTY_REFUSAL: &str = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n";
+
+/// F251: a proxy's answer to a `CONNECT` that was on its way when the
+/// forwarder stopped is read, counted and relayed; the connection was
+/// dropped at once, and the 45 bytes of an empty `403` that the proxy sent
+/// were in the provider's count and not in Kage's. The proxy holds its
+/// answer until the forwarder has stopped taking connections, so the test
+/// waits for nothing but the events themselves.
+#[tokio::test]
+async fn a_proxys_answer_on_its_way_when_the_forwarder_stops_is_counted() {
+    let mut rig = Rig::start(settings()).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy = listener.local_addr().unwrap();
+    let (heard, connect_heard) = oneshot::channel::<usize>();
+    let (answer, answer_now) = oneshot::channel::<()>();
+    let provider = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = Vec::new();
+        while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+            let mut chunk = [0_u8; 4096];
+            let read = stream.read(&mut chunk).await.unwrap();
+            assert!(read > 0, "the forwarder closed before its CONNECT");
+            request.extend_from_slice(&chunk[..read]);
+        }
+        heard.send(request.len()).unwrap();
+        answer_now.await.unwrap();
+        // Before F251 the forwarder had dropped the connection by now.
+        let _ = stream.write_all(EMPTY_REFUSAL.as_bytes()).await;
+        let _ = stream.shutdown().await;
+    });
+    rig.table.set(
+        id(0),
+        Ok(ProxyEndpoint {
+            id: ProxyId::new(),
+            host: proxy.ip().to_string(),
+            port: proxy.port(),
+            username: kage_core::secret::Secret::new(PROXY_USER),
+            password: kage_core::secret::Secret::new(PROXY_PASS),
+            scheme: ProxyScheme::Http,
+        }),
+    );
+    let mut client = rig.client().await;
+    client
+        .send(&format!(
+            "CONNECT shop.kage.test:443 HTTP/1.1\r\nHost: shop.kage.test:443\r\nProxy-Authorization: {}\r\n\r\n",
+            rig.credential(id(0))
+        ))
+        .await;
+    let sent = connect_heard.await.unwrap();
+
+    // The forwarder stops while the proxy's answer is on its way: once it
+    // takes no new connection, the proxy answers.
+    rig.stop.take().unwrap().send(()).unwrap();
+    while TcpStream::connect(rig.forwarder.local_addr()).await.is_ok() {
+        tokio::task::yield_now().await;
+    }
+    answer.send(()).unwrap();
+    rig.serving.take().unwrap().await.unwrap();
+    provider.await.unwrap();
+
+    assert_eq!(client.head().await, EMPTY_REFUSAL);
+    assert_eq!(EMPTY_REFUSAL.len(), 45);
+    assert_eq!(rig.forwarder.meter().totals(), (sent as u64, 45));
 }
 
 #[tokio::test]
