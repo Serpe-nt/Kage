@@ -767,7 +767,7 @@ const NULL: &str = "null";
 pub const MAX_DATABASE_CONNECTIONS: u32 = 1000;
 
 /// The parameters of a database URL the Postgres driver reads (sqlx
-/// 0.9.0, `PgConnectOptions::parse_from_url`); `options[...]` besides.
+/// 0.9.1, `PgConnectOptions::parse_from_url`); `options[...]` besides.
 const DATABASE_PARAMETERS: [&str; 18] = [
     "sslmode",
     "ssl-mode",

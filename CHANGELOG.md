@@ -968,11 +968,14 @@ version's date is the day, in UTC, its tag was made.
   sidecar with any other volume. Compose creates the volume at the next
   `docker compose up`; a file a sidecar wrote at that moment and kage had
   not yet taken is lost with its page's screenshot or PDF.
-- **RUSTSEC-2026-0459 is accepted (`libsqlite3-sys` 0.37.0).** The
-  advisory names C SQLite's CVE-2026-119375; the crate is only an entry
-  of `Cargo.lock` (sqlx's SQLite driver, which Kage never enables), so no
-  binary builds or links it. Ignored until 2026-12-31 or the first sqlx on
-  `libsqlite3-sys` 0.39 (`docs/security-review.md`).
+- **RUSTSEC-2026-0459 is fixed (`libsqlite3-sys` 0.40.0).** The advisory
+  names C SQLite's CVE-2026-119375; sqlx 0.9.1, and `sqlx-cli` 0.9.1 with
+  it, allow `libsqlite3-sys` 0.40.0, which bundles SQLite 3.54.1. The
+  crate is only an entry of `Cargo.lock` (sqlx's SQLite driver, which
+  Kage never enables), so no binary built or linked it, and it is no
+  longer ignored. With sqlx 0.9.1 a `hostaddr` in `database.url` is the
+  address connected to while `host` names the server for TLS, as in
+  libpq; it was taken for `host` before.
 - **Five advisories against the lockfile, fixed by patch releases.**
   `just deny` failed on them from 2026-11-20. `url` 2.5.9 fixes a stack
   overflow in `Url::origin()` on nested `blob:` URLs (RUSTSEC-2026-0592).
