@@ -1721,7 +1721,24 @@ persona's seed and the request's seed, which the result records.
   and `q@` as `q` after it, QA round three, browser-06). The key is the
   one the persona's layout puts the character on, as the display's
   keyboard says. Only those presses move; the holds and every other
-  interval are drawn as before.
+  interval are drawn as before. A typo's wrong key is one next to the key
+  meant on the persona's own keyboard, on the same level (a capital's is
+  a capital): the table of neighbours is the keys' (by key code), not the
+  German letters' it was for every layout up to F244 (QA round four
+  typing-04: on AZERTY a slip `y` for `s`); a German persona's typos are
+  the ones they were, draw for draw, and a letter on a key the table does
+  not have (`m` on AZERTY, `ö` in Germany) is typed without typos. A line
+  break is one `Enter`, `\r\n` too (typing-02: two). A capital lent a key
+  (below) is lent its small letter's key, which carries both, and typed
+  with `Shift`, as a hand types it (F244). An accent the layout has only
+  as a dead key (`^` and `` ` `` on the German layout) is that dead key
+  and the space bar where the browser composes (Chrome), as a German
+  typist types it; Camoufox lends it a key, as before. A key pressed right
+  after another of the hand's keys, with nothing between (a `select`'s
+  arrows and its `Enter`), keeps a key interval from it, drawn as above,
+  and on the same key comes 15 to 45 ms after the release; they followed
+  one another with no gap up to F244. Those two draws are made for every
+  such key, so a flow's later draws moved with F244.
 - A letter the persona's layout has no key for but makes with a dead key
   (`é`, `è`, `ç`, `û` on the German layout) is typed as a person types it,
   the dead key and then the letter, two keystrokes with an interval between

@@ -1051,6 +1051,27 @@ version's date is the day, in UTC, its tag was made.
   lent the same key, and the reset took its character away, so the key
   typed nothing. A key on its way back is now held back from lending until
   it has no symbol; a text that starts meanwhile gets another spare key.
+- **Typing as a person of the persona's keyboard types (QA round four
+  typing-02, typing-04, the browsers report's proposals; F244).** A
+  `\r\n` in a typed text was two `Enter`s, and a text area got an empty
+  line the text does not have; it is one. A typo's wrong key came from a
+  table of German QWERTZ neighbours by character on every layout (on a
+  French persona `y` for `s`); it is now a key next to the one meant on
+  the persona's own keyboard, on the same level. The table is the keys'
+  that the German letters stood for, so a German persona's typos are the
+  ones they were, draw for draw; a letter on a key the table does not
+  have (`m` on AZERTY) is typed without typos. A capital lent a key
+  (`Ñ`; `É` in Camoufox) was typed without `Shift`; it is lent its small
+  letter's key, which carries both, and typed with `Shift`. `^` and the
+  grave accent on the German layout were typed on a lent key; where the
+  browser composes (Chrome) they are the dead key and the space bar, as a
+  German typist types them, and Camoufox lends them a key as before. A
+  `select` chosen by the keyboard pressed its arrows each as the last came
+  up; a key right after another of the hand's keys now keeps a key
+  interval from it (60 to 220 ms around the persona's median), and on the
+  same key comes 15 to 45 ms after its release, as in typing. These draw
+  two numbers for every such key, so the later draws of a flow with such
+  keys moved; nothing else of the timing changed.
 
 ### Changed
 
