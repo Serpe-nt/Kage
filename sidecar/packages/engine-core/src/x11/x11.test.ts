@@ -415,6 +415,31 @@ describe('the input of a display', () => {
     await input.close();
   });
 
+  it('lends a key given back only once it has no symbol: a typing that starts meanwhile keeps its own (F252)', async () => {
+    // `unprepare` frees a key at once and resets it a moment later: a
+    // `prepare` in between was lent the same key, and the reset took its
+    // character away (#88's lending, #96's review).
+    const input = await X11Input.open(display.name);
+    const connection = await X11Connection.connect(display.name);
+    const { minKeycode } = connection.setup;
+    const first = await input.prepare('ж');
+    const given = input.levelsOf('ж').keycode ?? -1;
+    const giving = input.unprepare(first);
+    const second = await input.prepare('ю');
+    await giving;
+    const lent = input.levelsOf('ю').keycode ?? -1;
+    const rows = await connection.keyboardMapping();
+    expect(input.levelsOf('ю').onLayout).toBe(false);
+    expect(rows[lent - minKeycode]?.slice(0, 2)).toEqual([unicodeKeysym('ю'), unicodeKeysym('ю')]);
+    expect(rows[given - minKeycode]?.every((keysym) => keysym === 0)).toBe(true);
+    await input.unprepare(second);
+    expect(
+      (await connection.keyboardMapping())[lent - minKeycode]?.every((keysym) => keysym === 0),
+    ).toBe(true);
+    connection.close();
+    await input.close();
+  });
+
   it('announces with one request for the shorter range, and opens its connection again after it failed (F239)', async () => {
     // #105 asked for the range again after the shorter one: a request that
     // changes nothing here and could widen a keyboard whose range differs
