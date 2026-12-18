@@ -72,8 +72,19 @@ export interface ParitySubject {
    * browser as nobody configured it. `null` where the browser has no such call.
    */
   readonly autoplayPolicy: { readonly mediaelement: string; readonly audiocontext: string } | null;
-  /** How the browser names a refused tunnel and a proxy that is not there; `null` when it gives no name. */
-  readonly netErrors: { readonly tunnel: string | null; readonly deadProxy: string | null };
+  /**
+   * How the browser names a refused tunnel and a proxy that is not there;
+   * `null` when it gives no name. `invalidRedirect`: how it names a
+   * redirect whose `Location` does not parse where the capture can name no
+   * hop of it (Chrome refuses it before its debugger hears the answer);
+   * `null` where the capture names the redirect and where it pointed
+   * (Firefox). Kage's chain check refuses either (F242).
+   */
+  readonly netErrors: {
+    readonly tunnel: string | null;
+    readonly deadProxy: string | null;
+    readonly invalidRedirect: string | null;
+  };
   /**
    * What the probe's window must read where the engine's document fixes
    * it, for an engine whose document holds the browser's values (Firefox:
@@ -1005,6 +1016,37 @@ export function defineParitySuite(subject: ParitySubject): void {
         });
         expect(moved).toMatchObject({ final_url: gone, status: null, dom_html: null, title: null });
         expect(moved.error?.code).toBe('navigation_failed');
+      });
+    });
+
+    it('names a redirect whose Location does not parse, or the browser’s own refusal of it (F242)', async () => {
+      await withContext('unparsed', async (context) => {
+        // Locations no browser follows (QA round four, guard-02). Firefox
+        // names the redirect and where it pointed; Chrome refuses it before
+        // its debugger hears the answer, and only its error says what it
+        // was. Kage's chain check refuses either as a hop that is no URL:
+        // `ssrf_denied`, as at level 0.
+        for (const target of [
+          'http://qa.kage.test:99999/x',
+          'http://[zz]/x',
+          'http://:8091/x',
+          'http://%zz/x',
+        ]) {
+          const start = named(`/guard/redirect?to=${encodeURIComponent(target)}`);
+          const refused = await go(context, start, { capture: DOM, timeout_ms: 15_000 });
+          expect(refused, target).toMatchObject({ status: null, dom_html: null, title: null });
+          expect(refused.error?.code, target).toBe('navigation_failed');
+          if (subject.netErrors.invalidRedirect === null) {
+            expect(refused.redirects, target).toEqual([
+              { url: start, status: 302, location: target },
+            ]);
+            expect(refused.final_url, target).toBe(target);
+          } else {
+            expect(refused.error?.net_error, target).toBe(subject.netErrors.invalidRedirect);
+            expect(refused.redirects, target).toEqual([]);
+            expect(refused.final_url, target).toBe(start);
+          }
+        }
       });
     });
 
