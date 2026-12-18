@@ -256,6 +256,7 @@ All ids are UUIDv7. Timestamps are UTC.
 | api_key_id | owner |
 | persona_id | pinned persona: the ready persona with the fewest open sessions when the session is opened; it never moves |
 | created_at, last_used_at, expires_at | idle TTL default 10 min, max lifetime default 6 h (`sessions.idle_ttl`, `sessions.max_lifetime`); ended at once when the persona is retired; an id whose session has ended names a new session |
+| domain | the host the session was opened for (`domain` of `POST /v1/sessions`, normalized), recorded when the session is new and never changed; `NULL` for one opened for no host. While the session is open its persona is never chosen as the `robots.txt` scout of the host's site (§14; QA round four's F248) |
 
 ### FetchRequest (API) — see §16.3
 
@@ -2498,8 +2499,15 @@ never fetch what the file disallows, keep to its `Crawl-delay`).
   too: a session opened for the site is not pinned to it, and a session
   whose persona it is, or has become since, fetches nothing of the site
   (`409 session_persona_conflict`, constraint `robots.scout`; QA round
-  four's pool0-04). It is remembered (`site_scouts`), so that one
-  address is marked and no other.
+  four's pool0-04). Nor does the persona of a session opened for a host
+  of the site become its scout while the session is open: the session
+  records its host (`sessions.domain`), and the scout is chosen, by a
+  fetch or on the operator's word, as if that persona had read the site,
+  with no session opened between the look at the scout and the session
+  stored (F248). A session opened for no host, or one whose persona was
+  the scout already, is kept from the site by the `409` alone. It is
+  remembered (`site_scouts`), so that one address is marked and no
+  other.
   The scout is, in this order: the persona that asked before; a ready
   persona the site's policy keeps from reading anyway (another country or
   engine), which costs the site no reader; a ready persona that has not
@@ -2868,7 +2876,10 @@ policy, exclude the session's persona, or that reaches a site whose
 `robots.txt` scout the session's persona is (`robots.scout`, §14), is
 `409 session_persona_conflict` naming the constraint, and nothing is
 fetched; a job is refused so when it is accepted, and its item when it
-is run.
+is run. A session opened with a `domain` keeps its persona from becoming
+the scout of the domain's site while it is open (F248), so that it can
+meet `robots.scout` only when it was opened for no host, or for one
+whose scout its persona was already.
 
 ### 16.4 FetchRequest
 
@@ -3647,7 +3658,8 @@ Tables: `proxies`, `personas`, `persona_domain_state`, `sessions`,
 with the persona and with the proxy), `bandwidth_usage` (bytes up and down
 through the forwarder per hour, persona and domain; §7.5),
 `webhook_deliveries` and `webhook_attempts` (one row per event of a job on
-its way to the job's webhook, and one per attempt at it; §16.6). A job
+its way to the job's webhook, and one per attempt at it; §16.6). A
+session keeps the host it was opened for (`domain`, §5). A job
 keeps its lease (`worker`, the token of the claim that holds it, new for
 every claim, and `lease_until`; §16.6), its deadline, why and until
 when it is paused, the keyed fingerprint of the request its

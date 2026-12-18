@@ -1088,6 +1088,81 @@ async fn sessions_are_unique_per_key_and_expire() {
     );
 }
 
+/// QA round four's F248: a session records the host it was opened for,
+/// and the personas of the open sessions for a host of a site are the ones
+/// that may not become its `robots.txt` scout.
+#[tokio::test]
+async fn the_personas_of_a_sites_open_sessions_are_known() {
+    let db = TestDb::migrated().await;
+    let sessions = db.store.sessions();
+    let key = common::seed_key(&db.store).await;
+    let limits = SessionLimits::default();
+    let start = now();
+    let mut personas = Vec::new();
+    for _ in 0..5 {
+        personas.push(common::seed_persona(&db.store).await.id);
+    }
+    let open = |name: &str, persona: usize, domain: Option<&str>, at| {
+        Session::open(name.parse().unwrap(), key.id, personas[persona], at, limits)
+            .for_domain(domain.map(str::to_owned))
+    };
+    let shop = open("shop", 0, Some("shop.example.org"), start);
+    for session in [
+        shop.clone(),
+        open("site", 1, Some("example.org"), start),
+        // Only the same site counts: not a name that merely ends alike.
+        open("alike", 2, Some("badexample.org"), start),
+        open("none", 3, None, start),
+        // Ended by the time the scout is chosen.
+        open(
+            "old",
+            4,
+            Some("www.example.org"),
+            start - Duration::hours(1),
+        ),
+    ] {
+        sessions.insert(&session).await.unwrap();
+    }
+    // The host comes back as it was stored.
+    assert_eq!(
+        sessions.get(key.id, &shop.id).await.unwrap(),
+        Some(shop.clone())
+    );
+    assert_eq!(shop.domain.as_deref(), Some("shop.example.org"));
+
+    let mut expected = vec![personas[0], personas[1]];
+    expected.sort_unstable();
+    assert_eq!(
+        sessions
+            .personas_for_site("example.org", start)
+            .await
+            .unwrap(),
+        expected
+    );
+    assert_eq!(
+        sessions
+            .personas_for_site("badexample.org", start)
+            .await
+            .unwrap(),
+        vec![personas[2]]
+    );
+    assert_eq!(
+        sessions
+            .personas_for_site("other.example", start)
+            .await
+            .unwrap(),
+        Vec::new()
+    );
+    // Ten idle minutes later every session has ended.
+    assert_eq!(
+        sessions
+            .personas_for_site("example.org", start + Duration::minutes(10))
+            .await
+            .unwrap(),
+        Vec::new()
+    );
+}
+
 #[tokio::test]
 async fn audit_events_page_newest_first_and_outlive_their_key() {
     let db = TestDb::migrated().await;

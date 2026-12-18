@@ -304,6 +304,15 @@ impl Pipeline {
         self.site_scout(&kage_crawl::site::of_host(&host)).await
     }
 
+    /// Holds the choice of scouts: while the guard lives, no site is
+    /// given a scout. A session for a host is opened under it, so that the
+    /// scout looked up for the session's site is still the scout once the
+    /// session is stored, and a scout chosen after it sees the session
+    /// (QA round four's F248).
+    pub async fn choosing_scouts(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.desk.choosing.lock().await
+    }
+
     async fn choose_scout(
         &self,
         site: &str,
@@ -316,6 +325,9 @@ impl Pipeline {
         let personas = self.backend().personas().await?;
         let mut all_readers = self.backend().readers(site, self.lately()).await?;
         all_readers.extend_from_slice(readers);
+        // A persona whose session was opened for the site reads it as a
+        // person: never its scout (QA round four's F248).
+        all_readers.extend(self.backend().session_personas(site, self.now()).await?);
         let policy = self.verdicts.policies().current().domains.resolve(host);
         let picked = robots::pick_scout(
             site,
@@ -359,6 +371,7 @@ impl Pipeline {
         let personas = self.backend().personas().await?;
         let mut readers = self.backend().readers(site, self.lately()).await?;
         readers.extend(previous);
+        readers.extend(self.backend().session_personas(site, self.now()).await?);
         let policy = self.verdicts.policies().current().domains.resolve(site);
         let Some(scout) = robots::pick_scout(site, None, &personas, &readers, &policy, 1) else {
             return Ok(None);
