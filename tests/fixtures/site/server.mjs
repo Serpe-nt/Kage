@@ -616,13 +616,22 @@ setInterval(() => {
   '/onward': (_req, res, url) => {
     const slow = `/slow?ms=${Number(url.searchParams.get('ms') ?? '15000')}`;
     const href =
-      url.searchParams.get('via') === 'redirect'
+      url.searchParams.get('to') ??
+      (url.searchParams.get('via') === 'redirect'
         ? `/guard/redirect?to=${encodeURIComponent(`/guard/redirect?to=${encodeURIComponent(slow)}`)}`
-        : slow;
+        : slow);
     // `#leave` gives the page another address and then sends the tab
     // where nothing answers, by a script (the review of #106).
     const leave = `<p><button id="leave" type="button">Leave</button></p><script>document.getElementById("leave").addEventListener("click", () => { history.pushState(null, "", "/onward/pushed"); location.href = ${JSON.stringify(slow)}; });</script>`;
-    html(res, page('Onward', `<p><a id="onward" href="${attribute(href)}">Onward</a></p>${leave}`), {}, Number(url.searchParams.get('status') ?? '200'));
+    // With `relabel=1` the page's own script changes its address while the
+    // tab waits for where the link sent it, with `relabel=first` before the
+    // link sends it on (the review of #112).
+    const relabels = {
+      1: ` onclick="setTimeout(() => { history.replaceState(null, '', '#moved'); history.replaceState(null, '', '?moved=1'); }, 300)"`,
+      first: ` onclick="history.replaceState(null, '', '?moved=1')"`,
+    };
+    const relabel = relabels[url.searchParams.get('relabel') ?? ''] ?? '';
+    html(res, page('Onward', `<p><a id="onward" href="${attribute(href)}"${relabel}>Onward</a></p>${leave}`), {}, Number(url.searchParams.get('status') ?? '200'));
   },
   '/late': (_req, res) =>
     html(res, page('Late', '<h1>Late</h1><script>setTimeout(() => { const p = document.createElement("p"); p.id = "late"; p.textContent = "here"; document.body.appendChild(p); }, 700);</script>')),

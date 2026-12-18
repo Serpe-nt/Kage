@@ -110,11 +110,15 @@ export interface FlowHost {
   /**
    * Why the page did not arrive, when a step failed while the tab waited
    * for a new document that did not come in time: the timeout of the
-   * address the tab was sent to, worded `timeout: …`; `null` when the tab
-   * waits for nothing, or what it waits for came, or the page can still be
-   * read (QA round four, flow-01). A host that cannot tell leaves it out.
+   * address the tab was sent to, worded `timeout: …`. `null` when the tab
+   * waits for nothing, or for a navigation begun after the step began, or
+   * one whose document's time is not over yet: then the step failed on its
+   * own (QA round four, flow-01; review of #112). Asks the page nothing. A
+   * host that cannot tell leaves it out.
+   *
+   * @param stepBegan when the step that failed began, in milliseconds since the epoch.
    */
-  unansweredNavigation?(): Promise<string | null>;
+  unansweredNavigation?(stepBegan: number): string | null;
 }
 
 /**
@@ -573,6 +577,9 @@ export async function runFlow(
     let paced = 0;
     let capture: PageResult | null = null;
     let error: string | null = null;
+    // When the step itself began; a failure before it (the pace, the tab in
+    // front) met no navigation of the step's.
+    let stepBegan = Number.NEGATIVE_INFINITY;
     if (left <= 0) {
       error = 'the budget of the flow ran out before this step';
     } else {
@@ -587,6 +594,7 @@ export async function runFlow(
           await host.keepFront();
         }
         const timeout = Math.min(action.timeout_ms ?? DEFAULT_STEP_TIMEOUT_MS, Math.max(0, left));
+        stepBegan = Date.now();
         // Human steps take the time a person takes; the step's budget still ends them.
         const performed = await withTimeout(
           (stopping) => perform(action, host, timeout, pacer !== null, stopping),
@@ -610,8 +618,10 @@ export async function runFlow(
           // address or an element of that page) failed because the page did
           // not arrive: that is the timeout of where the tab was sent, which
           // Kage books there, not the script's failure (QA round four, flow-01).
-          const unanswered = await host.unansweredNavigation?.().catch(() => null);
-          if (unanswered != null) {
+          // Only a navigation under way when the step began, whose document's
+          // time was over (review of #112).
+          const unanswered = host.unansweredNavigation?.(stepBegan) ?? null;
+          if (unanswered !== null) {
             error = `${unanswered}; the step: ${error}`;
           }
         }

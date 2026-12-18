@@ -594,12 +594,13 @@ describe('the flow executor', () => {
   it('reports a step that failed while the page the tab was sent to never came as that timeout (QA round four, flow-01)', async () => {
     const waiting = rig();
     let asked = 0;
-    const unanswered = () => {
+    const began: number[] = [];
+    const unanswered = (stepBegan: number) => {
       asked += 1;
-      return Promise.resolve(
-        'timeout: the page the tab was sent to (https://later.example/) did not answer',
-      );
+      began.push(stepBegan);
+      return 'timeout: the page the tab was sent to (https://later.example/) did not answer';
     };
+    const before = Date.now();
     waiting.host.unansweredNavigation = unanswered;
     const ok = await waiting.run([
       { action: 'goto', url: 'https://example.org/' },
@@ -613,8 +614,10 @@ describe('the flow executor', () => {
       error:
         'timeout: the page the tab was sent to (https://later.example/) did not answer; the step: the URL did not match **/never within 100 ms',
     });
-    // Asked only for the step that failed.
+    // Asked only for the step that failed, with when that step began.
     expect(asked).toBe(1);
+    expect(began[0]).toBeGreaterThanOrEqual(before);
+    expect(began[0]).toBeLessThanOrEqual(Date.now());
 
     // A failure that names the navigation's own error is reported as it is;
     // so is any failure while the tab waits for nothing.
@@ -626,13 +629,27 @@ describe('the flow executor', () => {
       { ok: false, error: 'navigation_failed: no server answered' },
     ]);
     const nothing = rig({ missing: ['#gone'] });
-    nothing.host.unansweredNavigation = () => Promise.resolve(null);
+    nothing.host.unansweredNavigation = () => null;
     await nothing.run([
       { action: 'goto', url: 'https://example.org/' },
       { action: 'assert', selector: '#gone' },
     ]);
     expect(asked).toBe(1);
     expect(nothing.events.at(-1)).toMatchObject({ ok: false, error: 'no element matches #gone' });
+
+    // A step that failed before it began (the pace's look, the tab in
+    // front) met no navigation of its own: the host is told so.
+    const front = rig();
+    const told: number[] = [];
+    front.host.unansweredNavigation = (stepBegan) => {
+      told.push(stepBegan);
+      return null;
+    };
+    front.host.keepFront = () =>
+      Promise.reject(new FlowStepError('a tab the page opened stays in front'));
+    await front.run([{ action: 'click', selector: '#next' }]);
+    expect(told).toEqual([Number.NEGATIVE_INFINITY]);
+    expect(front.events.at(-1)).toMatchObject({ error: 'a tab the page opened stays in front' });
   });
 
   it('reports a wait for an address in the words of the context when it has better ones', async () => {

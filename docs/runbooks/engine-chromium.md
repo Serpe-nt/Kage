@@ -406,14 +406,20 @@ Chrome answers none of the engine's reads of such a tab until that
 document comes (measured 2026-12-18 with a click to a page that answers
 after 30 s: the first read after the click waited out the limit). A click
 to a page that never answers is no stuck renderer (QA round four,
-flow-01): once a read has waited the 10 s for that document, every read
-fails at once ("the page the tab was sent to (…) did not answer within
-10000 ms") until the navigation ends, a step that fails meanwhile (it
-read the page, or waited for an address or an element of the page that
-never came) fails `timeout: …` with its own words after it, the result
+flow-01; the review of #112). The engine says so of itself
+(`readsWaitForCommit`), and the session counts the read limit from when
+the navigation was asked, its redirect hops included, never past the end
+of a flow: once that is over, every read fails at once without asking
+Chrome ("the page the tab was sent to (…) did not answer within … ms of
+being asked") until the navigation ends. A step that read meanwhile fails
+`timeout: …`; one that failed otherwise (a wait for an address or an
+element that never came) fails so, with its own words after it, when the
+navigation was under way as it began and its time was over when it
+failed; deciding that asks the page nothing and costs no time. The result
 names the address as `unanswered_url`, and Kage books the timeout to its
-site. The tab is not given up for it, and the look at the focus between a
-flow's steps and its way back do not ask such a tab anything.
+site. The tab is kept within the request and replaced at the next one;
+the look at the focus between a flow's steps does not ask such a tab, nor
+does the way back's first look.
 
 One page does more on Chromium: a script that nests a few thousand
 elements (about 1750 and more, measured 2026-11-02 on Chrome 155) overflows
