@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET crawl = $2\n             WHERE id = $1 AND worker IS NULL AND finished_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ba42eb92532f56cf62bc6c2bcdc05c37eb2ca4c0ba826b9e47739587f19e391d"
+}

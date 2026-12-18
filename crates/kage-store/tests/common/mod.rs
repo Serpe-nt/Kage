@@ -20,6 +20,7 @@ use kage_core::domain::{
 use kage_core::ids::{ApiKeyId, PersonaId, ProxyId, RequestId};
 use kage_core::secret::SealedSecret;
 use kage_store::Store;
+use kage_store::repo::Lease;
 use sqlx::postgres::PgPoolOptions;
 use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, ImageExt};
@@ -65,6 +66,27 @@ impl TestDb {
         db.store.migrate().await.unwrap();
         db
     }
+}
+
+/// Holds a job under a new lease, as a claim of it would, whatever else
+/// waits: the token is new, and the lease runs for an hour from `at`.
+pub async fn hold(store: &Store, job: kage_core::ids::JobId, at: DateTime<Utc>) -> Lease {
+    let token = uuid::Uuid::now_v7();
+    let done = sqlx::query(
+        "UPDATE jobs SET worker = $2, lease_until = $3,
+                state = CASE WHEN state = 'queued' THEN 'running' ELSE state END,
+                started_at = COALESCE(started_at, $4)
+         WHERE id = $1 AND finished_at IS NULL",
+    )
+    .bind(job.as_uuid())
+    .bind(token)
+    .bind(at + chrono::Duration::hours(1))
+    .bind(at)
+    .execute(store.pool())
+    .await
+    .unwrap();
+    assert_eq!(done.rows_affected(), 1, "the job is there to hold");
+    Lease::new(job, token)
 }
 
 /// The current time at microsecond precision, which is what `timestamptz`

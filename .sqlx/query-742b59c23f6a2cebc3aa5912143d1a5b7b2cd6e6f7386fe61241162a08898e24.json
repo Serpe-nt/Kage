@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH held AS (\n                   SELECT id FROM jobs WHERE id = $1 AND worker = $4 FOR SHARE\n               ), claimed AS (\n                   UPDATE crawl_frontier\n                   SET state = 'fetching', item_id = $3\n                   WHERE id = (\n                       SELECT id FROM crawl_frontier\n                       WHERE job_id IN (SELECT id FROM held) AND seq = $2 AND state = 'queued'\n                       FOR UPDATE SKIP LOCKED\n                   )\n                   RETURNING id\n               )\n               SELECT EXISTS (SELECT 1 FROM held) AS \"held!\",\n                      EXISTS (SELECT 1 FROM claimed) AS \"done!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "held!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "done!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "742b59c23f6a2cebc3aa5912143d1a5b7b2cd6e6f7386fe61241162a08898e24"
+}

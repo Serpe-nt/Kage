@@ -26,7 +26,9 @@ use kage_core::outcome::{Block, BlockType, Outcome, Vendor};
 use kage_core::secret::SealedSecret;
 use kage_core::seed::Seed;
 use kage_store::StoreError;
-use kage_store::repo::{BrowserUpgrade, OpenOfKey, ResponseCacheEntry, RobotsCacheEntry, Upgraded};
+use kage_store::repo::{
+    BrowserUpgrade, Lease, OpenOfKey, ResponseCacheEntry, RobotsCacheEntry, Upgraded,
+};
 
 // One proxy followed through its whole life: each step needs the one before.
 #[allow(clippy::too_many_lines)]
@@ -1748,6 +1750,9 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
     other_crawl.kind = JobKind::Crawl;
     db.store.jobs().insert(&other_crawl).await.unwrap();
     let start = now();
+    // Each crawl is worked under a lease of its own (F249).
+    let mine = common::hold(&db.store, crawl.id, start).await;
+    let theirs = common::hold(&db.store, other_crawl.id, start).await;
     let entry = |job_id: JobId, seq: u64, url: &str, url_key: &str, depth: u32| FrontierEntry {
         id: FrontierId::new(),
         job_id,
@@ -1824,15 +1829,18 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
     from_sitemap.discovered_from = None;
     from_sitemap.lastmod = Some(start - Duration::days(3));
     // Nothing is written of a set that is empty; a set is written whole.
-    frontier.save(&[]).await.unwrap();
+    frontier.save(mine, &[]).await.unwrap();
     frontier
-        .save(&[
-            seed.clone(),
-            page_a.clone(),
-            page_b.clone(),
-            hidden.clone(),
-            from_sitemap.clone(),
-        ])
+        .save(
+            mine,
+            &[
+                seed.clone(),
+                page_a.clone(),
+                page_b.clone(),
+                hidden.clone(),
+                from_sitemap.clone(),
+            ],
+        )
         .await
         .unwrap();
     // Another crawl has a frontier of its own, with the same addresses.
@@ -1844,7 +1852,7 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
         0,
     );
     frontier
-        .save(std::slice::from_ref(&elsewhere))
+        .save(theirs, std::slice::from_ref(&elsewhere))
         .await
         .unwrap();
 
@@ -1888,7 +1896,7 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
     );
     assert!(
         frontier
-            .save(&[fine, respelled])
+            .save(mine, &[fine, respelled])
             .await
             .unwrap_err()
             .is_conflict()
@@ -1904,18 +1912,18 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
     );
     unexplained.state = FrontierState::Skipped;
     assert!(matches!(
-        frontier.save(&[unexplained]).await.unwrap_err(),
+        frontier.save(mine, &[unexplained]).await.unwrap_err(),
         StoreError::Database(_)
     ));
 
     // An entry is claimed for the item that reads its page, once.
     let item = JobItemId::new();
-    assert!(frontier.claim(crawl.id, 0, item).await.unwrap());
-    assert!(!frontier.claim(crawl.id, 0, JobItemId::new()).await.unwrap());
+    assert!(frontier.claim(mine, 0, item).await.unwrap());
+    assert!(!frontier.claim(mine, 0, JobItemId::new()).await.unwrap());
     // What is not waiting is nobody's, and neither is what is not there.
-    assert!(!frontier.claim(crawl.id, 3, item).await.unwrap());
-    assert!(!frontier.claim(crawl.id, 99, item).await.unwrap());
-    assert!(!frontier.claim(other_crawl.id, 1, item).await.unwrap());
+    assert!(!frontier.claim(mine, 3, item).await.unwrap());
+    assert!(!frontier.claim(mine, 99, item).await.unwrap());
+    assert!(!frontier.claim(theirs, 1, item).await.unwrap());
     let claimed = frontier.at(crawl.id, &[0]).await.unwrap().remove(0);
     assert_eq!(claimed.state, FrontierState::Fetching);
     assert_eq!(claimed.item_id, Some(item));
@@ -1927,9 +1935,9 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
         .execute(&mut *held)
         .await
         .unwrap();
-    assert!(!frontier.claim(crawl.id, 1, JobItemId::new()).await.unwrap());
+    assert!(!frontier.claim(mine, 1, JobItemId::new()).await.unwrap());
     held.rollback().await.unwrap();
-    assert!(frontier.claim(crawl.id, 1, JobItemId::new()).await.unwrap());
+    assert!(frontier.claim(mine, 1, JobItemId::new()).await.unwrap());
 
     assert_eq!(
         frontier
@@ -1969,7 +1977,7 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
     same.duplicate_of = Some(0);
     same.left_site = true;
     frontier
-        .save(&[read.clone(), nearly.clone(), same.clone()])
+        .save(mine, &[read.clone(), nearly.clone(), same.clone()])
         .await
         .unwrap();
     read.url = seed.url.clone();
@@ -1990,7 +1998,7 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
     let jobs = db.store.jobs();
     assert_eq!(jobs.crawl(crawl.id).await.unwrap(), serde_json::Value::Null);
     let kept = serde_json::json!({ "begun": 3, "tabs": { "example.org": [[0, 1]] } });
-    jobs.set_crawl(crawl.id, &kept).await.unwrap();
+    jobs.set_crawl(mine, &kept).await.unwrap();
     assert_eq!(jobs.crawl(crawl.id).await.unwrap(), kept);
     assert_eq!(
         jobs.crawl(other_crawl.id).await.unwrap(),
@@ -2022,10 +2030,10 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
         started_at: Some(start),
         finished_at: None,
     };
-    assert_eq!(items.append(&page(item)).await.unwrap(), Some(0));
+    assert_eq!(items.append(mine, &page(item)).await.unwrap(), 0);
     assert_eq!(
-        items.append(&page(JobItemId::new())).await.unwrap(),
-        Some(1)
+        items.append(mine, &page(JobItemId::new())).await.unwrap(),
+        1
     );
     let grown = jobs.get(crawl.id).await.unwrap().unwrap();
     assert_eq!(grown.items_total, 2);
@@ -2037,10 +2045,26 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
     assert_eq!(listed[0].id, item);
     assert_eq!(listed[0].state, JobItemState::Running);
     assert_eq!(listed[0].claims, 1);
-    // A job that is gone grows by nothing.
-    let mut orphan = page(JobItemId::new());
-    orphan.job_id = JobId::new();
-    assert_eq!(items.append(&orphan).await.unwrap(), None);
+    // A job that is gone grows by nothing, and neither does one held
+    // under another lease.
+    let orphan = page(JobItemId::new());
+    let gone = Lease::new(JobId::new(), uuid::Uuid::now_v7());
+    assert!(
+        items
+            .append(gone, &orphan)
+            .await
+            .unwrap_err()
+            .is_lease_lost()
+    );
+    let stale = Lease::new(crawl.id, uuid::Uuid::now_v7());
+    assert!(
+        items
+            .append(stale, &orphan)
+            .await
+            .unwrap_err()
+            .is_lease_lost()
+    );
+    assert_eq!(jobs.get(crawl.id).await.unwrap().unwrap().items_total, 2);
 
     // L2: an open crawl counts what it may still grow to against its key's
     // waiting items: its `max_pages` less the pages it has begun, never
@@ -2056,23 +2080,20 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
         }
     );
     let kept = serde_json::json!({ "progress": { "max_pages": 5 } });
-    jobs.set_crawl(crawl.id, &kept).await.unwrap();
+    jobs.set_crawl(mine, &kept).await.unwrap();
     assert_eq!(open(100).await.unwrap().queued_items, 3 + 100);
     let mut waiting = page(JobItemId::new());
     waiting.state = JobItemState::Queued;
-    items.append(&waiting).await.unwrap();
+    items.append(mine, &waiting).await.unwrap();
     // Two begun and one waiting of five: three it may still add.
     assert_eq!(open(100).await.unwrap().queued_items, 3 + 100);
-    jobs.set_crawl(
-        crawl.id,
-        &serde_json::json!({ "progress": { "max_pages": 2 } }),
-    )
-    .await
-    .unwrap();
+    jobs.set_crawl(mine, &serde_json::json!({ "progress": { "max_pages": 2 } }))
+        .await
+        .unwrap();
     // Its one waiting item counts, whatever its pages.
     assert_eq!(open(100).await.unwrap().queued_items, 1 + 100);
     jobs.set_crawl(
-        other_crawl.id,
+        theirs,
         &serde_json::json!({ "progress": { "max_pages": 7 } }),
     )
     .await
