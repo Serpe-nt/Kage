@@ -190,10 +190,12 @@ wiremock = { version = "=0.6.5" }
 # Property tests for the pool state machine. Without the default `fork` and
 # `timeout` features, which only add process isolation for crashing tests.
 proptest = { version = "=1.11.0", default-features = false, features = ["std"] }
-# testcontainers-modules 0.15.0 requires testcontainers ^0.27, so the two move
-# together: 0.28.0 exists but nothing in the modules crate supports it yet.
-testcontainers = { version = "=0.27.3", default-features = false }
-testcontainers-modules = { version = "=0.15.0", default-features = false }
+# testcontainers-modules 0.16.0 requires testcontainers ^0.29.2, so the two
+# move together. Since 0.29 testcontainers packs the archives it exchanges
+# with Docker with `tar`, not the unmaintained `astral-tokio-tar`
+# (RUSTSEC-2026-0440).
+testcontainers = { version = "=0.29.2", default-features = false }
+testcontainers-modules = { version = "=0.16.0", default-features = false }
 tempfile = { version = "=3.27.0" }
 # Makes a throwaway certificate authority and server certificate for the
 # tests that run the fingerprint echo.

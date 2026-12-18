@@ -12,8 +12,9 @@ yanked = "deny"
 # and the same ignore in .cargo/audit.toml. RUSTSEC-2024-0449
 # (`unsafe-libyaml`) went with the YAML parser it came with (F45, M12),
 # RUSTSEC-2026-0391, -0398 and -0403 with `zstd` 0.13.4 and `zstd-safe`
-# 7.4.0 under wreq-util (F91), and RUSTSEC-2026-0459 with `libsqlite3-sys`
-# 0.40.0 under sqlx 0.9.1.
+# 7.4.0 under wreq-util (F91), RUSTSEC-2026-0459 with `libsqlite3-sys`
+# 0.40.0 under sqlx 0.9.1, and RUSTSEC-2026-0440 (`astral-tokio-tar`) with
+# testcontainers 0.29.2, which packs its archives with `tar`.
 ignore = [
     # `chrono` 0.4.45 and `chrono-tz` 0.10.4 are unmaintained: their
     # maintainer wound them down in favour of `jiff` (chronotope/chrono#1768,
@@ -23,14 +24,6 @@ ignore = [
     # convention and needs an ADR. Review by 2027-03-31.
     { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained (chronotope/chrono#1768, jiff recommended), no flaw named; it carries every timestamp of Kage and leaving it needs an ADR; review by 2027-03-31" },
     { id = "RUSTSEC-2026-0555", reason = "chrono-tz is unmaintained (chronotope/chrono#1768), no flaw named; kage-core reads a persona's local day and waking hours from it, and leaving it goes with chrono; review by 2027-03-31" },
-    # `astral-tokio-tar` 0.6.4 comes only with testcontainers 0.27.3, a
-    # dev-dependency of the test suites (kage, kage-api, kage-http,
-    # kage-persona, kage-proxy, kage-scheduler, kage-store): it packs and
-    # unpacks the archives Docker's API exchanges with a test container,
-    # and no shipped binary links it. The advisory is "unmaintained", no
-    # flaw; testcontainers 0.28.0, the newest, still requires it. Review
-    # by 2026-12-31, or drop it with the first testcontainers without it.
-    { id = "RUSTSEC-2026-0440", reason = "astral-tokio-tar 0.6.4 is unmaintained (Astral ended it on 2026-11-03), not vulnerable; it comes only with testcontainers, a dev-dependency of the test suites that is never in a shipped binary, and testcontainers 0.28.0, the newest, still requires it; review by 2026-12-31 or with the first testcontainers without it" },
 ]
 
 [licenses]

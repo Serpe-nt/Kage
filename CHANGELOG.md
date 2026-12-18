@@ -976,6 +976,11 @@ version's date is the day, in UTC, its tag was made.
   longer ignored. With sqlx 0.9.1 a `hostaddr` in `database.url` is the
   address connected to while `host` names the server for TLS, as in
   libpq; it was taken for `host` before.
+- **RUSTSEC-2026-0440 is fixed (`astral-tokio-tar` gone).** The test
+  suites move to `testcontainers` 0.29.2 and `testcontainers-modules`
+  0.16.0, which pack the archives they exchange with Docker with `tar`, so
+  the unmaintained `astral-tokio-tar` left `Cargo.lock` and is no longer
+  ignored. It was never in a shipped binary.
 - **Five advisories against the lockfile, fixed by patch releases.**
   `just deny` failed on them from 2026-11-20. `url` 2.5.9 fixes a stack
   overflow in `Url::origin()` on nested `blob:` URLs (RUSTSEC-2026-0592).
