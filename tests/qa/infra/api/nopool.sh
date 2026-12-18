@@ -15,6 +15,12 @@ set -uo pipefail
 name="${1:?a stack name}"; what="${2:-up}"
 s=/scripts/qa/stack.sh
 run=/target/qa/runs/${name}
+# It brings up no stack of its own (QA round four, F245: round three's api-09
+# says `own-stack`, and the sweep's own lane gave it none).
+if [ ! -f "${run}/env.sh" ]; then
+    echo "no stack ${name}: nopool.sh adds a server beside a stack that is up (stack.sh up ${name} first)" >&2
+    exit 2
+fi
 # shellcheck disable=SC1091
 source "${run}/env.sh"
 port3=$((KAGE_PUBLISH_PORT + 2000))
