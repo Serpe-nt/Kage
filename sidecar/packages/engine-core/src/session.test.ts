@@ -173,6 +173,8 @@ interface Tabs {
   readsWait: boolean;
   /** How often a page was asked to evaluate an expression. */
   evaluated: number;
+  /** Every read of a page: the tab it was asked of (`0` the first, `1` the first fresh one), and what (F252). */
+  readonly reads: { readonly tab: number; readonly what: string }[];
 }
 
 /**
@@ -222,6 +224,12 @@ interface Tabs {
  * with stays an entry, every navigation adds one, and the browser's own way
  * back moves to the entry before without asking anyone for it.
  */
+/** Waits `ms` milliseconds. */
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
 function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs } {
   const driven: Driven = { loaded: [], input: [], opened: 0 };
   let reportTab: () => void = () => undefined;
@@ -233,6 +241,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     frontable: true,
     readsWait: true,
     evaluated: 0,
+    reads: [],
     open: (url) => {
       const entry = {
         url,
@@ -259,7 +268,10 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     driven.input.push(what);
     return Promise.reject(new Error(`no ${what} in this test`));
   };
+  let pages = 0;
   const makePage = (): DriverPage => {
+    const number = pages;
+    pages += 1;
     // Each event has listeners of its own type; the page hands each the value of its event.
     const listeners = new Map<string, ((value: never) => void)[]>();
     const emit = (event: string, value?: unknown) => {
@@ -281,6 +293,8 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     const never = new Promise<never>(() => undefined);
     // The document the tab waits for, while it waits: no read is answered before it comes.
     let committing: Promise<void> | null = null;
+    // How long the next look at the document's address takes (F252).
+    let holdFor = 0;
     const reading = <T>(value: T): Promise<T> =>
       stuck ? never : committing !== null ? committing.then(() => value) : Promise.resolve(value);
     const mainFrame = { url: () => address };
@@ -322,8 +336,14 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     };
     const page: DriverPage = {
       url: () => address,
-      title: () => reading(title),
-      content: () => reading('<html><body><p>A page</p></body></html>'),
+      title: () => {
+        tabs.reads.push({ tab: number, what: 'title' });
+        return reading(title);
+      },
+      content: () => {
+        tabs.reads.push({ tab: number, what: 'content' });
+        return reading('<html><body><p>A page</p></body></html>');
+      },
       mainFrame: () => mainFrame,
       frames: () => [mainFrame],
       goto: (url, options) => {
@@ -454,6 +474,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
           address = ffmoves;
           documentUri = `about:neterror?e=connectionFailure&u=${encodeURIComponent(ffmoves)}&c=UTF-8`;
         }
+        holdFor = Number(sent('holds') ?? '0');
         refreshTo = sent('refreshes');
         readFailure = sent('readbreaks');
         const later = sent('later');
@@ -579,6 +600,13 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
       // A page that has loaded and holds no text: every other read finds nothing.
       evaluate: (expression: string) => {
         tabs.evaluated += 1;
+        tabs.reads.push({ tab: number, what: expression });
+        if (holdFor > 0 && expression === 'document.documentURI') {
+          // The first look at the document takes its time (F252).
+          const ms = holdFor;
+          holdFor = 0;
+          return sleep(ms).then(() => reading((documentUri ?? address) as never));
+        }
         if (expression.includes('innerWidth')) {
           if (refreshTo !== null) {
             // The meta refresh sends the tab on while the hand reads the page.
@@ -1731,6 +1759,93 @@ describe('a page that stops answering (F103)', () => {
     const final = events.flatMap((event) => (event.type === 'final' ? [event] : []))[0];
     return { steps, final };
   };
+
+  it('lets a step its flow gave up on read nothing of the tab the next request was given (F252)', async () => {
+    const { session: on, tabs } = session(10_000);
+    // The extract's first look at the page takes 2.5 s: its step gives up
+    // after 100 ms and the grace, and the flow returns while it still runs.
+    const run = await flowOn(on, [
+      { action: 'goto', url: site('/a?holds=2500') },
+      { action: 'extract', capture: { ...capture, links: true }, timeout_ms: 100 },
+    ]);
+    expect(run.steps[1]?.error).toBe('extract did not finish within 100 ms');
+    // The next request is given a fresh tab and is served.
+    const next = await navigate(on, site('/b'));
+    expect(next.error).toBeNull();
+    expect(tabs.fresh).toBe(1);
+    const served = tabs.reads.length;
+    // The given-up extract goes on once its look came back: it reads
+    // nothing more of any tab's page, least of all the fresh one.
+    await sleep(2800);
+    expect(tabs.reads.slice(served).filter((read) => read.tab === 1)).toEqual([]);
+    // And it changed nothing of the request after it: the tab is its own.
+    const after = await navigate(on, site('/c'));
+    expect(after.error).toBeNull();
+    expect(after.final_url).toBe(site('/c'));
+  }, 15_000);
+
+  it('asks the driver for no print of the tab the next request was given, for a capture its flow gave up on (F252)', async () => {
+    const { driver, tabs } = scriptedDriver();
+    const first = driver.page;
+    // For each picture or print asked of the driver: whether the tab it
+    // has open then is the flow's own.
+    const asked: { readonly what: string; readonly own: boolean }[] = [];
+    Object.assign(driver, {
+      screenshot: () => {
+        asked.push({ what: 'screenshot', own: driver.page === first });
+        return Promise.resolve({ data: Buffer.from('png'), sideEffects: [], format: 'png' });
+      },
+      pdf: () => {
+        asked.push({ what: 'pdf', own: driver.page === first });
+        return Promise.resolve({ data: Buffer.from('%PDF'), sideEffects: [] });
+      },
+    });
+    const on = new PageSession({
+      driver,
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: silentLog,
+      readLimitMs: 10_000,
+    });
+    // Keeping the picture takes 3 s: the extract's step gives up long
+    // before, and its capture goes on once the picture was kept.
+    const writer = new ArtifactWriter(await mkdtemp(path.join(tmpdir(), 'kage-given-up-')));
+    const slow: OperationEnv = {
+      artifacts: {
+        write: async (...args: Parameters<ArtifactWriter['write']>) => {
+          await sleep(3000);
+          return writer.write(...args);
+        },
+      } as unknown as ArtifactWriter,
+      defaultArtifactPrefix: 'sidecar/test',
+    };
+    const events: FlowEvent[] = [];
+    await on.flow(
+      {
+        actions: [
+          { action: 'goto', url: site('/a') },
+          {
+            action: 'extract',
+            capture: { ...capture, screenshot: { full_page: false, format: 'png' }, pdf: {} },
+            timeout_ms: 300,
+          },
+        ],
+        capture,
+      },
+      slow,
+      (event) => events.push(event),
+    );
+    const steps = events.flatMap((event) => (event.type === 'step' ? [event] : []));
+    expect(steps[1]?.error).toBe('extract did not finish within 300 ms');
+    // The next request is given a fresh tab, while the extract still waits.
+    const next = await navigate(on, site('/b'));
+    expect(next.error).toBeNull();
+    expect(tabs.fresh).toBe(1);
+    await sleep(3000);
+    // The extract asked for its picture of its own tab, and for no print of
+    // the tab the next request was given.
+    expect(asked).toEqual([{ what: 'screenshot', own: true }]);
+  }, 15_000);
 
   it('takes a read that waits for the next document past the limit for a timeout of where the tab was sent, not a stuck renderer (flow-01)', async () => {
     const { session: on, tabs } = session(1000);

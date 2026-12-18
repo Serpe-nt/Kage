@@ -403,6 +403,76 @@ describe('the flow executor', () => {
     }
   });
 
+  it('reports a driver action that ran out of what was left of its step’s time with the step’s budget (F255)', async () => {
+    const stepErrorOf = (events: readonly FlowEvent[]): string | null => {
+      const first = events[0];
+      return first !== undefined && 'error' in first && typeof first.error === 'string'
+        ? first.error
+        : null;
+    };
+    const base = rig().host;
+    // The driver's own words for its timeout name the time it was given,
+    // what the wait for the element left of the step's.
+    const late = (timeout: number) => {
+      const error = new Error(`locator.click: Timeout ${String(timeout)}ms exceeded.\nCall log: …`);
+      error.name = 'TimeoutError';
+      return Promise.reject(error);
+    };
+    const host: FlowHost = {
+      ...base,
+      driver: {
+        ...base.driver,
+        click: (_selector, timeout) => late(timeout),
+        hover: (_selector, timeout) => late(timeout),
+        fill: (_selector, _text, timeout) => late(timeout),
+        select: (_selector, _value, timeout) => late(timeout),
+      },
+    };
+    const steps: FlowAction[] = [
+      { action: 'click', selector: '#a', human: false, timeout_ms: 1000 },
+      { action: 'hover', selector: '#a', human: false, timeout_ms: 1000 },
+      { action: 'type', selector: '#a', text: 'x', human: false, timeout_ms: 1000 },
+      { action: 'select', selector: '#a', value: 'v', human: false, timeout_ms: 1000 },
+    ];
+    const errors: (string | null)[] = [];
+    for (const step of steps) {
+      for (const pace of [undefined, {}]) {
+        const events: FlowEvent[] = [];
+        await runFlow(
+          { actions: [step], capture, ...(pace === undefined ? {} : { behavior: { pace } }) },
+          host,
+          (event) => events.push(event),
+        );
+        errors.push(stepErrorOf(events));
+      }
+    }
+    expect(errors).toEqual([
+      'click did not finish within 1000 ms',
+      'click did not finish within 1000 ms',
+      'hover did not finish within 1000 ms',
+      'hover did not finish within 1000 ms',
+      'type did not finish within 1000 ms',
+      'type did not finish within 1000 ms',
+      'select did not finish within 1000 ms',
+      'select did not finish within 1000 ms',
+    ]);
+    // Any other failure of the driver is reported in its own words.
+    const refused: FlowHost = {
+      ...base,
+      driver: {
+        ...base.driver,
+        click: () => Promise.reject(new Error('locator.click: Element is not visible')),
+      },
+    };
+    const events: FlowEvent[] = [];
+    await runFlow(
+      { actions: [{ action: 'click', selector: '#a', human: false }], capture },
+      refused,
+      (event) => events.push(event),
+    );
+    expect(stepErrorOf(events)).toBe('locator.click: Element is not visible');
+  });
+
   it('waits for one condition, captures where asked, and checks what it is told to check', async () => {
     const { calls, events, run } = rig();
     expect(

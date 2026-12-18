@@ -1792,7 +1792,10 @@ acts through the driver, not the display: after the wait for its element
 it is given only what is left of the step's time, so its action ends with
 the step's budget and never acts after the flow returned (before the
 review of #96 it was given the whole budget again, up to twice the step's
-time on the flow's own page).
+time on the flow's own page). A driver that runs out of that time fails
+the step as its budget does, `<action> did not finish within <timeout>
+ms`, the step's own budget: the driver's words name only what was left of
+it (`Timeout 37ms exceeded`; F255).
 Work that had not stopped within the grace (a hand still reaching its
 element) is written to the sidecar's log, and the flow goes on; the work
 does nothing more. Up to 2.0.4 a `type` typed on after the flow had
@@ -1872,7 +1875,19 @@ reads the tab before the flow's own first navigation reads a blank one;
 nothing a request left in the tab reaches another request, another key's
 least of all (§16.5), and nor does the persona's input: no move, button,
 wheel notch or key of a request reaches the display once it returned (its
-input grant is revoked, see the steps above; QA round four, input-01). One exception, Kage's own: a crawl's pages name their
+input grant is revoked, see the steps above; QA round four, input-01).
+Nor does other work of a request that is over, such as a step its flow
+gave up on that is still running after the flow returned: it keeps the
+tab and the document state of its own request, a tab that is closed by
+then, reads nothing of the next request's tab (its reads fail at once),
+asks the driver for no picture, print or kept body of it, and changes
+nothing of the next request's state (F252). On Firefox, which prints
+every PDF of a context into one file (the profile names it), one print
+runs at a time: a print whose step or request ended hands nothing over,
+waits for its own file within its time and at most 4 s after it ended,
+and removes it, and the next print
+begins after that, so that no print takes another's file for its own or
+has its own removed (F252). One exception, Kage's own: a crawl's pages name their
 job as their tab (contract 1.7.0, `tab`) and share it, so that the next page
 is reached by a click on the page before (§13); a navigation of another
 name, or of none, replaces the tab first. A fresh tab is a new tab of the

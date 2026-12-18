@@ -25,6 +25,7 @@ import {
   GatedInput,
   PageSession,
   X11Input,
+  currentGrant,
   toBrowserCookieParam,
   type BrowserCookie,
   type DriverPage,
@@ -149,6 +150,129 @@ export async function pressPrint(
   await device.flush();
 }
 
+/** How often a print looks whether its file is complete. */
+const PRINT_LOOK_MS = 200;
+
+/**
+ * How long a print whose step or request ended still waits for its file
+ * (F252): the print after it waits for it, and that wait counts against
+ * the next print's own time, so a given-up print keeps it short.
+ */
+const PRINT_GIVEN_UP_MS = 4000;
+
+/** What printing reads of the file system, and how it waits between looks. */
+export interface PrintFiles {
+  /** The size of the file; `-1` when there is none. */
+  size(path: string): Promise<number>;
+  read(path: string): Promise<Buffer>;
+  /** Removes the file; one that is not there is no error. */
+  remove(path: string): Promise<void>;
+  wait(ms: number): Promise<void>;
+}
+
+const printFiles: PrintFiles = {
+  size: (path) =>
+    stat(path).then(
+      (found) => found.size,
+      () => -1,
+    ),
+  read: (path) => readFile(path),
+  remove: (path) => rm(path, { force: true }),
+  wait: sleep,
+};
+
+/**
+ * Prints pages into the one file the profile prints to (F252). Firefox
+ * takes the file's name from a preference it reads when it starts, so
+ * every print of a context is written to the same file: one print at a
+ * time, then, each waiting until the one before it ended.
+ *
+ * A print belongs to the step or request that asked for it (its input
+ * grant): once that ended, the print hands nothing over. It still waits
+ * for the file it printed, within its own time and at most
+ * `PRINT_GIVEN_UP_MS` after it ended, and removes it, so that the print
+ * after it never takes that file for its own, nor has its own removed by
+ * the one before it. The file is still the profile's one: the prints are
+ * kept apart by their order, not by their files.
+ */
+export class PdfPrinter {
+  /** The print under way, or the last one: settled once it ended. */
+  private last: Promise<void> = Promise.resolve();
+
+  /**
+   * @param path the file the browser prints into.
+   * @param press asks the browser to print, as a person does.
+   * @param files the file system and the waits; the real ones by default.
+   * @param timeoutMs how long a print waits for its file.
+   * @param givenUpMs how long a print whose step or request ended still waits for it.
+   */
+  constructor(
+    private readonly path: string,
+    private readonly press: () => Promise<void>,
+    private readonly files: PrintFiles = printFiles,
+    private readonly timeoutMs: number = PRINT_TIMEOUT_MS,
+    private readonly givenUpMs: number = PRINT_GIVEN_UP_MS,
+  ) {}
+
+  /**
+   * Prints the page and reads the file.
+   *
+   * @throws EngineError `internal` when the browser wrote no file in time, or the step or request that asked ended first.
+   */
+  async print(): Promise<Buffer> {
+    const before = this.last;
+    let ended: () => void = () => undefined;
+    this.last = new Promise<void>((resolve) => {
+      ended = resolve;
+    });
+    try {
+      await before;
+      return await this.printNow();
+    } finally {
+      ended();
+    }
+  }
+
+  private async printNow(): Promise<Buffer> {
+    const grant = currentGrant();
+    const asked = () => grant === null || grant.active;
+    const nobodys = () =>
+      new EngineError('internal', 'the step or request that asked for the PDF has ended');
+    await this.files.remove(this.path);
+    if (!asked()) {
+      throw nobodys();
+    }
+    await this.press();
+    let size = -1;
+    let givenUp: number | null = null;
+    for (let waited = 0; waited < this.timeoutMs; waited += PRINT_LOOK_MS) {
+      if (!asked()) {
+        givenUp ??= waited;
+        if (waited - givenUp >= this.givenUpMs) {
+          break;
+        }
+      }
+      await this.files.wait(PRINT_LOOK_MS);
+      const current = await this.files.size(this.path);
+      // The file is complete when it stopped growing.
+      if (current > 0 && current === size) {
+        const data = await this.files.read(this.path);
+        await this.files.remove(this.path);
+        if (!asked()) {
+          throw nobodys();
+        }
+        return data;
+      }
+      size = current;
+    }
+    await this.files.remove(this.path);
+    if (!asked()) {
+      throw nobodys();
+    }
+    throw new EngineError('internal', `Firefox wrote no PDF within ${String(this.timeoutMs)} ms`);
+  }
+}
+
 /** What the engine hands over when a context is open. */
 export interface FirefoxContextParts {
   readonly context: BrowserContext;
@@ -199,12 +323,19 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   private closed = false;
   /** Whether {@link FirefoxContext.freshPage} is opening a tab: its report is no page's (F184). */
   private opening = false;
+  /** Prints the open page, one print at a time (F252). */
+  private readonly printer: PdfPrinter;
 
   constructor(private readonly parts: FirefoxContextParts) {
     this.browserVersion = parts.browserVersion;
     this.applied = parts.applied;
     this.current = parts.page;
     this.listen(parts.page);
+    // Through the gate, as every key of the persona's: a `pdf` step whose
+    // time ran out presses nothing once its grant is revoked (review of #96).
+    this.printer = new PdfPrinter(parts.pdfPath, async () => {
+      await pressPrint(new GatedInput(await this.device()));
+    });
     this.pageSession = new PageSession({
       driver: this,
       personaSeed: parts.personaSeed,
@@ -342,27 +473,8 @@ export class FirefoxContext implements EngineContext, SessionDriver {
    * backgrounds): Firefox takes them from preferences, not per print.
    */
   async pdf(): Promise<{ data: Buffer; sideEffects: SideEffect[] }> {
-    const { pdfPath } = this.parts;
-    await rm(pdfPath, { force: true });
-    // Through the gate, as every key of the persona's: a `pdf` step whose
-    // time ran out presses nothing once its grant is revoked (review of #96).
-    await pressPrint(new GatedInput(await this.device()));
-    let size = -1;
-    for (let waited = 0; waited < PRINT_TIMEOUT_MS; waited += 200) {
-      await sleep(200);
-      const current = await stat(pdfPath).then(
-        (found) => found.size,
-        () => -1,
-      );
-      // The file is complete when it stopped growing.
-      if (current > 0 && current === size) {
-        const data = await readFile(pdfPath);
-        await rm(pdfPath, { force: true });
-        return { data, sideEffects: ['beforeprint', 'afterprint'] };
-      }
-      size = current;
-    }
-    throw new EngineError('internal', `Firefox wrote no PDF within ${PRINT_TIMEOUT_MS} ms`);
+    const data = await this.printer.print();
+    return { data, sideEffects: ['beforeprint', 'afterprint'] };
   }
 
   /**
