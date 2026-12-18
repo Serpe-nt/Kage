@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { DisplayPool, FIRST_DISPLAY, keyboardLayoutOf, startXvfb } from './display.js';
+import {
+  DisplayPool,
+  FIRST_DISPLAY,
+  keyboardLayoutOf,
+  setxkbmapArguments,
+  startXvfb,
+} from './display.js';
 import { EngineError } from './engine.js';
 import { X11Connection } from './x11/connection.js';
 
@@ -103,10 +109,116 @@ describe('keyboard layouts', () => {
     const error: unknown = await startXvfb(
       second,
       { width: 800, height: 600, depth: 24 },
-      { layout: 'no-such-layout' },
+      { layout: 'nosuchlayout' },
     ).catch((thrown: unknown) => thrown);
     pool.release(second);
     expect(error).toBeInstanceOf(EngineError);
     expect((error as EngineError).message).toContain('could not be prepared');
+    expect(() => setxkbmapArguments('no-such-layout')).toThrow(/not a keyboard layout/);
+    expect(setxkbmapArguments('ch(fr)')).toEqual(['-layout', 'ch', '-variant', 'fr']);
+    expect(setxkbmapArguments('de')).toEqual(['-layout', 'de']);
+  });
+
+  /**
+   * Every locale a persona's place gives it (kage-core `persona/locale.rs`,
+   * `resolve`; `en-JP` stands for a country the table does not know), and
+   * some an operator may declare (`egress.direct.locale`), with the layout
+   * its people type on.
+   */
+  const LAYOUTS: Readonly<Record<string, string>> = {
+    'de-AT': 'at',
+    'nl-BE': 'be',
+    'fr-BE': 'be',
+    'en-CA': 'us',
+    'fr-CA': 'ca(fr)',
+    'de-CH': 'ch',
+    'fr-CH': 'ch(fr)',
+    'it-CH': 'ch(fr)',
+    'de-DE': 'de',
+    'es-ES': 'es',
+    'fr-FR': 'fr',
+    'en-GB': 'gb',
+    'en-IE': 'ie',
+    'it-IT': 'it',
+    'fr-LU': 'ch(fr)',
+    'nl-NL': 'us',
+    'pl-PL': 'pl',
+    'pt-PT': 'pt',
+    'ro-RO': 'ro',
+    'sv-SE': 'se',
+    'en-US': 'us',
+    'en-JP': 'us',
+    'es-MX': 'latam',
+    'es-AR': 'latam',
+    'es-419': 'latam',
+    'en-MX': 'us',
+    'pt-BR': 'br',
+    'de-LU': 'de',
+    'de-LI': 'ch',
+    'sv-FI': 'fi',
+    'ro-MD': 'ro',
+    'en-AU': 'us',
+    'fr-MC': 'fr',
+  };
+
+  it('gives a locale the layout its people type on, by its language and its country (QA round four typing-03)', () => {
+    // A Quebec persona typed on France's AZERTY, Swiss French and Italian
+    // personas on Swiss German, Luxembourg's French on AZERTY.
+    expect(
+      Object.fromEntries(Object.keys(LAYOUTS).map((locale) => [locale, keyboardLayoutOf(locale)])),
+    ).toEqual(LAYOUTS);
+  });
+
+  it('starts a display with every layout a locale can get, each with its own keys (QA round four typing-03)', async () => {
+    // A key each layout has where the others do not, plain: by key code
+    // (evdev), the symbol (Latin-1 symbols are the code point).
+    const sign: Readonly<Record<string, readonly [number, string]>> = {
+      at: [29, 'z'],
+      be: [24, 'a'],
+      br: [47, 'ç'],
+      'ca(fr)': [61, 'é'],
+      ch: [47, 'ö'],
+      'ch(fr)': [47, 'é'],
+      de: [29, 'z'],
+      es: [47, 'ñ'],
+      fi: [47, 'ö'],
+      fr: [24, 'a'],
+      gb: [94, '\\'],
+      ie: [94, '\\'],
+      it: [47, 'ò'],
+      latam: [47, 'ñ'],
+      pl: [38, 'a'],
+      pt: [47, 'ç'],
+      ro: [38, 'a'],
+      se: [47, 'ö'],
+      us: [29, 'y'],
+    };
+    expect(Object.keys(sign).sort()).toEqual([...new Set(Object.values(LAYOUTS))].sort());
+    const pool = new DisplayPool();
+    for (const [layout, [keycode, symbol]] of Object.entries(sign)) {
+      const { number, display } = await pool.start(
+        { width: 640, height: 480, depth: 24 },
+        { layout },
+      );
+      try {
+        const connection = await X11Connection.connect(display.name);
+        const rows = await connection.keyboardMapping();
+        expect(rows[keycode - connection.setup.minKeycode]?.[0], layout).toBe(
+          symbol.codePointAt(0),
+        );
+        if (layout === 'ca(fr)') {
+          // Canadian French is QWERTY: `a` where a US keyboard has it, not AZERTY's `q`.
+          expect(rows[38 - connection.setup.minKeycode]?.[0]).toBe('a'.codePointAt(0));
+        }
+        if (layout === 'ro') {
+          // Romanian: `ă` with AltGr on `a` (`abreve`), not the US layout.
+          expect(rows[38 - connection.setup.minKeycode]?.[4]).toBe(0x1e3);
+        }
+        connection.close();
+      } finally {
+        await display.stop();
+        pool.release(number);
+      }
+    }
   });
 });

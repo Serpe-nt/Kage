@@ -156,7 +156,8 @@ function stopProcess(child: ChildProcess): Promise<void> {
 export interface DisplayOptions {
   /**
    * The keyboard layout of the display, as the X keyboard extension names
-   * it (`de`, `fr`, `gb`, …). The keys the behavior engine presses produce
+   * it (`de`, `fr`, `gb`, …), with a variant in parentheses (`ch(fr)`;
+   * {@link keyboardLayoutOf}). The keys the behavior engine presses produce
    * this layout's characters, and `KeyboardEvent.code` relates to `key` as
    * on that keyboard. Absent: the server's default, `us`.
    */
@@ -169,10 +170,52 @@ export interface DisplayOptions {
   readonly workArea?: WorkArea;
 }
 
+/**
+ * Layouts by language and region, where people of the language in that
+ * country type on another layout than the country's main one, or than the
+ * language's (QA round four typing-03): Quebec's keyboards are Canadian
+ * French (QWERTY), French- and Italian-speaking Switzerland types on the
+ * Swiss French layout (the Swiss keyboard, `é` where Swiss German has
+ * `ö`), and so does Luxembourg's French; Brazil types on ABNT2. Each is
+ * the default the operating systems give the locale.
+ */
+const LAYOUT_BY_LOCALE: Readonly<Record<string, string>> = {
+  'fr-ca': 'ca(fr)',
+  'fr-ch': 'ch(fr)',
+  'it-ch': 'ch(fr)',
+  'fr-lu': 'ch(fr)',
+  'pt-br': 'br',
+};
+
+/** Countries of Latin America (and `419`, the region itself), whose Spanish is typed on `latam`. */
+const LATIN_AMERICA: ReadonlySet<string> = new Set([
+  '419',
+  'ar',
+  'bo',
+  'cl',
+  'co',
+  'cr',
+  'cu',
+  'do',
+  'ec',
+  'gt',
+  'hn',
+  'mx',
+  'ni',
+  'pa',
+  'pe',
+  'pr',
+  'py',
+  'sv',
+  'uy',
+  've',
+]);
+
 const LAYOUT_BY_REGION: Readonly<Record<string, string>> = {
   de: 'de',
   at: 'at',
   ch: 'ch',
+  li: 'ch',
   fr: 'fr',
   be: 'be',
   gb: 'gb',
@@ -202,20 +245,50 @@ const LAYOUT_BY_LANGUAGE: Readonly<Record<string, string>> = {
   fi: 'fi',
   cs: 'cz',
   nb: 'no',
+  ro: 'ro',
 };
 
 /**
- * The keyboard layout people of a locale type on. The region decides where
- * there is one; a language alone falls back to its main country, and
- * anything unknown to the layout most keyboards are sold with.
+ * The keyboard layout people of a locale type on, as `setxkbmap` names it,
+ * with its variant in parentheses where it is not the layout's default
+ * (`ch(fr)`). The language and the region together decide first (`fr-CA`,
+ * `fr-CH`, Spanish in Latin America), then the region alone (`de-AT`),
+ * then the language's main country; anything unknown gets the layout
+ * most keyboards are sold with. Up to F243 only the region or else the
+ * language decided: `fr-CA` typed on France's AZERTY, `fr-CH` and `it-CH`
+ * on Swiss German, `fr-LU` on AZERTY.
  */
 export function keyboardLayoutOf(locale: string): string {
   const [language = 'en', region] = locale.toLowerCase().split('-');
+  if (region === undefined) {
+    return LAYOUT_BY_LANGUAGE[language] ?? 'us';
+  }
+  if (language === 'es' && LATIN_AMERICA.has(region)) {
+    return 'latam';
+  }
   return (
-    (region === undefined ? undefined : LAYOUT_BY_REGION[region]) ??
+    LAYOUT_BY_LOCALE[`${language}-${region}`] ??
+    LAYOUT_BY_REGION[region] ??
     LAYOUT_BY_LANGUAGE[language] ??
     'us'
   );
+}
+
+/**
+ * The arguments of `setxkbmap` for a layout as {@link keyboardLayoutOf}
+ * names it: `ch(fr)` is the layout `ch` with the variant `fr`.
+ *
+ * @throws {EngineError} `browser_launch_failed` for a name that is no layout.
+ */
+export function setxkbmapArguments(layout: string): string[] {
+  const match = /^([a-z]+)(?:\(([a-z0-9_]+)\))?$/.exec(layout);
+  if (match?.[1] === undefined) {
+    throw new EngineError(
+      'browser_launch_failed',
+      `not a keyboard layout: ${JSON.stringify(layout)}`,
+    );
+  }
+  return ['-layout', match[1], ...(match[2] === undefined ? [] : ['-variant', match[2]])];
 }
 
 /**
@@ -309,7 +382,9 @@ export async function startXvfb(
   try {
     await Promise.race([ready, failure]);
     if (options.layout !== undefined) {
-      await run('setxkbmap', ['-display', name, '-layout', options.layout], { timeout: 10_000 });
+      await run('setxkbmap', ['-display', name, ...setxkbmapArguments(options.layout)], {
+        timeout: 10_000,
+      });
     }
     if (options.workArea !== undefined) {
       hint = await announceWorkArea(name, options.workArea);
