@@ -930,6 +930,16 @@ version's date is the day, in UTC, its tag was made.
   `connection_failed` (`navigation_failed` for a browser's page) with a
   server error's courtesy. Under `security.resolve_on_host` a name with no
   address stays the guard's refusal, `ssrf_denied`.
+- **A redirect whose `Location` does not parse is one outcome (F242, QA
+  round four guard-02).** A `Location` such as `http://host:99999/x`,
+  `http://[zz]/x`, `http://:8091/x` or a `%zz` host was `ssrf_denied` at
+  level 0 and in Firefox, but `navigation_failed` in Chromium, where it
+  counted toward the site's server-error pause: Chrome refuses such a
+  redirect before its debugger hears the answer, so the capture named no
+  hop. Chrome's `net::ERR_INVALID_REDIRECT` now stands for that hop, and
+  the chain check refuses it: `ssrf_denied` at every level and in both
+  engines, nothing kept, nothing against the site. The parity suite pins
+  what each engine reports of such a redirect.
 
 ### Changed
 

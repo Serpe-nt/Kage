@@ -3871,7 +3871,15 @@ are gzip-compressed on disk.
   by itself (Chrome then tells only its debugger, which the Chromium
   engine reads for the main frame's document requests) or showed its own
   error page there (Firefox keeps the address in the tab and only the
-  document's URI, `about:neterror?...`, says what the page is) (F167). In a flow, a
+  document's URI, `about:neterror?...`, says what the page is) (F167). A
+  `Location` that is no URL at all (a port past 65535, `http://[zz]/`, an
+  empty host, a `%zz` host) is a refused hop too, `ssrf_denied` at every
+  level and in both engines: the http path refuses it as no valid URL,
+  Firefox names the redirect and where it pointed, which the chain check
+  refuses the same way, and Chrome refuses it by itself before its
+  debugger hears the answer, so its error (`net::ERR_INVALID_REDIRECT`)
+  stands for the hop, named by the address that answered with it (QA
+  round four's guard-02, F242). In a flow, a
   click or the way back that leaves for an address the browser could not
   load ends the step `navigation_failed` with that address, and a `goto`
   after a driver's click that no pace watched does the same: the flow ends

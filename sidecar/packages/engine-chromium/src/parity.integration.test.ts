@@ -17,7 +17,12 @@ defineParitySuite({
   webpScreenshot: 'image/webp',
   // Chrome has no navigator.getAutoplayPolicy().
   autoplayPolicy: null,
-  netErrors: { tunnel: 'ERR_TUNNEL_CONNECTION_FAILED', deadProxy: 'ERR_PROXY_CONNECTION_FAILED' },
+  netErrors: {
+    tunnel: 'ERR_TUNNEL_CONNECTION_FAILED',
+    deadProxy: 'ERR_PROXY_CONNECTION_FAILED',
+    // The debugger hears no answer of such a redirect (F242).
+    invalidRedirect: 'ERR_INVALID_REDIRECT',
+  },
   // The driver's default switches turned ThirdPartyStoragePartitioning off
   // (found in the Camoufox 156 milestone); the engine starts Chrome with
   // its own (ADR 0014), and a frame of another site sees none of its

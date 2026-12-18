@@ -821,6 +821,108 @@ async fn a_browsers_redirect_to_a_scheme_is_ssrf_denied_at_once() {
     lab.shut_down().await;
 }
 
+/// F242 (QA round four, guard-02): a redirect whose `Location` names no
+/// URL a browser can follow is one outcome at every level and in both
+/// engines: `ssrf_denied` at the first attempt, nothing kept, nothing
+/// against the site. The http path refuses the hop as no valid URL;
+/// Firefox names the redirect and where it pointed, which the chain check
+/// refuses the same way; Chrome refuses the redirect by itself and says so
+/// only by its error (`net::ERR_INVALID_REDIRECT`), which was a failed
+/// navigation, counted toward the site's server-error pause.
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // Three levels and two engines' reports of one redirect.
+async fn a_redirect_whose_location_does_not_parse_is_ssrf_denied_at_every_level() {
+    let mut lab = Lab::start(2, 149, FAST).await;
+    let targets = [
+        "http://qa.kage.test:99999/x",
+        "http://[zz]/x",
+        "http://:8091/x",
+        "http://%zz/x",
+    ];
+    for (n, target) in targets.iter().enumerate() {
+        let redirect = format!("/unparsed-{n}");
+        serve(
+            &lab,
+            &redirect,
+            ResponseTemplate::new(302).insert_header("location", *target),
+        )
+        .await;
+        // Level 0 and the persona's http path follow the redirect
+        // themselves and refuse the hop.
+        for level in [Level::Plain, Level::Emulated] {
+            let report = lab.pipeline.fetch(at(level, &redirect)).await.unwrap();
+            assert_eq!(report.outcome, Outcome::SsrfDenied, "{level:?} {target}");
+            assert_eq!(report.reason.as_deref(), Some("ssrf_denied"));
+            assert_eq!(report.attempts.len(), 1, "{level:?} {target}");
+        }
+
+        // The browsers report what they saw of it.
+        let (firefox_path, chrome_path) = (
+            format!("/unparsed-firefox-{n}"),
+            format!("/unparsed-chrome-{n}"),
+        );
+        let firefox = Lab::url(&firefox_path).to_string();
+        let chrome = Lab::url(&chrome_path).to_string();
+        lab.chromium.with(|sidecar| {
+            sidecar.pages.insert(
+                firefox.clone(),
+                json!({
+                    "final_url": target,
+                    "status": null,
+                    "redirects": [{ "url": firefox, "status": 302, "location": target }],
+                    "dom_html": null,
+                    "error": {
+                        "code": "navigation_failed",
+                        "message": "page.goto: NS_ERROR_CORRUPTED_CONTENT",
+                        "net_error": "NS_ERROR_CORRUPTED_CONTENT",
+                    },
+                }),
+            );
+            sidecar.pages.insert(
+                chrome.clone(),
+                json!({
+                    "final_url": chrome,
+                    "status": null,
+                    "redirects": [],
+                    "dom_html": null,
+                    "error": {
+                        "code": "navigation_failed",
+                        "message": format!("page.goto: net::ERR_INVALID_REDIRECT at {chrome}"),
+                        "net_error": "ERR_INVALID_REDIRECT",
+                    },
+                }),
+            );
+        });
+        for (seen, final_url) in [(&firefox_path, *target), (&chrome_path, chrome.as_str())] {
+            let report = lab.pipeline.fetch(get(seen)).await.unwrap();
+            assert_eq!(report.outcome, Outcome::SsrfDenied, "{seen}");
+            assert_eq!(report.reason.as_deref(), Some("ssrf_denied"), "{seen}");
+            assert_eq!(report.attempts.len(), 1, "{seen}: never tried again");
+            let last = report.last.as_ref().unwrap();
+            assert_eq!(last.final_url.as_deref(), Some(final_url), "{seen}");
+            assert!(
+                last.classification
+                    .evidence
+                    .iter()
+                    .any(|evidence| evidence.starts_with("redirect:1:")),
+                "{seen}: {:?}",
+                last.classification.evidence
+            );
+        }
+    }
+    // Nothing is booked against the site: no cooldown, no pause.
+    let facts = lab.backend.facts(SITE).await.unwrap();
+    assert!(
+        facts
+            .states
+            .values()
+            .all(|state| state.cooldown_until.is_none()),
+        "{:?}",
+        facts.states
+    );
+    lab.shut_down().await;
+}
+
 #[tokio::test]
 async fn without_an_http_path_level_one_is_refused_and_the_browser_is_not() {
     // Chromium 155: no profile exists for it, as in this release.
