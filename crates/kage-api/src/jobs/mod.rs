@@ -334,7 +334,7 @@ async fn check_session(
         (status = 409, description = "`idempotency_key_reused`, `session_persona_conflict`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "The job cannot be accepted as asked; `code` says why, `item` (a batch's item, a crawl's seed) or `step` which part.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "A limit of the key or of the API; `jobs_limited`: the key has as many open jobs (`jobs.max_open_per_key`) or waiting items (`jobs.max_queued_items_per_key`) as it may have.", body = Problem, content_type = "application/problem+json"),
-        (status = 503, description = "No job was accepted, and the same request may be sent again later: no proxy pool, the server stops, or the database could not be reached before the job was stored: its `Idempotency-Key` or the key's open jobs looked up, a session's persona checked against the sites' scouts (`unavailable`).", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "No job was accepted, and the same request may be sent again later: no proxy pool, the server stops, or the database could not be reached before the job was written: its `Idempotency-Key` or the key's open jobs looked up, a session's persona checked against the sites' scouts (`unavailable`). A database lost while the job itself is written is `500 internal`: it may have been stored, and the same `Idempotency-Key` sent again says so.", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = ["jobs"]))
 )]
