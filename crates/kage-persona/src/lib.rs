@@ -47,7 +47,8 @@ pub mod warmup;
 mod test_support;
 
 pub use contexts::{
-    BrowserGate, Contexts, DirectEgress, Egress, Held, Judged, Lease, Permit, Purpose, Via,
+    BrowserGate, ContextRuns, Contexts, DirectEgress, Egress, Held, Judged, Lease, PROBE_ORIGIN,
+    Permit, Purpose, Via, probe_context,
 };
 pub use domain_state::{DomainStates, Eligibility};
 pub use error::PersonaError;

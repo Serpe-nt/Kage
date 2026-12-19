@@ -27,7 +27,7 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
-use kage_browser::contract::{ExportStateRequest, PersonaSummary, UpgradePersonaRequest};
+use kage_browser::contract::{PersonaSummary, UpgradePersonaRequest};
 use kage_core::alert::AlertSeverity;
 use kage_core::domain::{Engine, Persona, ProxyEndpoint};
 use kage_core::ids::PersonaId;
@@ -35,14 +35,10 @@ use kage_store::repo::{BrowserUpgrade, Upgraded};
 use serde_json::json;
 
 use crate::PersonaError;
-use crate::contexts::{Held, Lease};
+use crate::contexts::{ContextRuns, Held, Lease, probe_context};
 use crate::identity::profile_for;
 use crate::manager::PersonaManager;
 use crate::sidecar::{domain_engine, domain_os, domain_screen};
-
-/// The origin the probe of a context's operation asks the cookies of: one
-/// no page can be on, so that the probe reads nothing of any site.
-const PROBE_ORIGIN: &str = "https://context-probe.invalid";
 
 /// Where the sidecars keep a profile's copy, below the personas volume.
 pub const UPGRADE_DIR: &str = ".upgrade";
@@ -104,21 +100,14 @@ impl PersonaManager {
         lease.set_owned(owned);
     }
 
-    /// Whether the context of `lease` runs no operation in its sidecar: a
-    /// second one is refused `context_busy` before it does anything (spec
-    /// §10.1). Asked with `state/export` of an origin no page can be on,
-    /// without storage, which touches no page.
+    /// Whether the sidecar says the context of `lease` runs no operation
+    /// ([`probe_context`]). A sidecar that does not say (it failed, timed
+    /// out) leaves the context unowned: owning it is for the process's
+    /// life, and a busy browser that starves its sidecar is just what
+    /// keeps the probe from an answer (review of #114).
     async fn runs_nothing(&self, lease: &Lease) -> bool {
-        let probe = ExportStateRequest {
-            include_storage: Some(false),
-            origin: PROBE_ORIGIN.to_owned(),
-        };
-        let asked = self
-            .sidecars()
-            .of(lease.engine())
-            .export_state(lease.context(), &probe)
-            .await;
-        !matches!(asked, Err(error) if error.is_context_busy())
+        let sidecar = self.sidecars().of(lease.engine());
+        probe_context(sidecar, lease.context()).await == ContextRuns::Nothing
     }
 
     /// [`Self::open_browser`] for the manager's own work, a warm-up visit or

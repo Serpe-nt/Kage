@@ -272,6 +272,7 @@ impl Scheduler {
 
     /// Until when a domain is paused after server errors in a row; `None`
     /// when it may be asked now.
+    #[doc(hidden)] // For tests: the planner's pause, read where the scheduler runs it.
     pub fn server_error_pause(&self, domain: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
         self.inner().planner.server_error_pause(domain, now)
     }

@@ -1907,6 +1907,9 @@ impl Forwarder {
             return refuse(client, tunnel, Refused::Closing).await;
         }
         let mut server = match self.connect_upstream(&upstream).await {
+            // The forwarder stopped while the proxy was connected to:
+            // nothing is written to it.
+            Ok(_) if self.is_closing() => return refuse(client, tunnel, Refused::Closing).await,
             Ok(server) => server,
             Err(reason) => {
                 self.meter.note_unrelayed(caller, &host, port);
@@ -2009,11 +2012,12 @@ impl Forwarder {
                 return refuse(client, tunnel, Refused::Address(reason)).await;
             }
         };
-        if self.is_closing() {
-            return refuse(client, tunnel, Refused::Closing).await;
-        }
         let mut server = None;
         for address in addresses {
+            // The forwarder stopped while an address before was tried.
+            if self.is_closing() {
+                return refuse(client, tunnel, Refused::Closing).await;
+            }
             let connecting = TcpStream::connect(SocketAddr::new(address, port));
             if let Ok(Ok(connected)) =
                 tokio::time::timeout(self.settings.connect_timeout, connecting).await
@@ -2028,6 +2032,11 @@ impl Forwarder {
                 .unreached_directly(client, tunnel, caller, (host, port), &reason)
                 .await;
         };
+        // The forwarder stopped while the target was connected to: the
+        // client is not told the tunnel is open, nor is anything written.
+        if self.is_closing() {
+            return refuse(client, tunnel, Refused::Closing).await;
+        }
         let _ = server.set_nodelay(true);
         tracing::trace!(?caller, %host, port, tunnel, "relaying with no upstream");
         if !tunnel {
@@ -2301,6 +2310,15 @@ impl Forwarder {
         // With no upstream the connection reaches one target, and only
         // requests for that target may follow on it.
         let opened_for = target_of(&first).map(|asked| (asked.host, asked.port));
+        // Every request of the connection comes from the client the first
+        // came from: a persona's browser and its http client are one
+        // caller with two credentials, and only the first was admitted as
+        // what it is (F241).
+        let client_of = |head: &Head| {
+            head.credentials()
+                .and_then(|(username, password)| self.tokens.verify_client(&username, &password))
+        };
+        let first_client = client_of(&first).filter(|(first, _)| *first == caller);
         self.relayed.fetch_add(1, Ordering::Relaxed);
         let active = Activity::new();
         let idle = self.settings.idle_timeout;
@@ -2363,10 +2381,8 @@ impl Forwarder {
                     }
                 };
                 let Some(next) = next else { break };
-                let same_caller = next.credentials().and_then(|(username, password)| {
-                    self.tokens.verify_caller(&username, &password)
-                }) == Some(caller);
-                let allowed = same_caller
+                let same_client = first_client.is_some() && client_of(&next) == first_client;
+                let allowed = same_client
                     && !next.is_connect()
                     && (upstream.is_none() || self.stopped().is_none())
                     && self

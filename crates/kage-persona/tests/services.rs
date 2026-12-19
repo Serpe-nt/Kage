@@ -988,8 +988,9 @@ async fn scheduled_self_tests_load_only_the_operators_pages_and_cool_a_failing_p
 /// until the operation ends: the forwarder would refuse its traffic, so a
 /// self-test waits as for a persona making an attempt, and a warm-up visit
 /// waits, neither asking the sidecar for anything on it nor failing the
-/// persona. Once the context is free it is this process's, and the visit
-/// is made.
+/// persona, and so it does while the sidecar cannot say what the context
+/// runs. Once the context is free it is this process's, and the visit is
+/// made.
 #[tokio::test]
 async fn a_context_another_process_runs_is_neither_tested_nor_visited_until_it_is_free() {
     let harness = Harness::start_with(|config| {
@@ -1057,8 +1058,19 @@ async fn a_context_another_process_runs_is_neither_tested_nor_visited_until_it_i
         .unwrap();
     assert_eq!(runs.len(), 0, "{runs:?}");
 
+    // A sidecar that cannot say what the context runs (it failed, or the
+    // busy browser starves it) does not make it this process's: owning it
+    // is for the process's life (review of #114).
+    sidecar.with(|state| {
+        state.busy.clear();
+        state.failing = true;
+    });
+    assert_eq!(harness.manager.warm_up_due().await.unwrap(), 0);
+    assert!(!harness.egress.owns(persona.id));
+    assert_eq!(sidecar.with(|state| state.navigated.len()), 0);
+
     // The killed server's page is over: the context is this process's.
-    sidecar.with(|state| state.busy.clear());
+    sidecar.with(|state| state.failing = false);
     assert_eq!(harness.manager.warm_up_due().await.unwrap(), 1);
     assert!(harness.egress.owns(persona.id));
     assert_eq!(sidecar.with(|state| state.navigated.len()), 1);
