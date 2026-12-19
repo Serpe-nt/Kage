@@ -1049,6 +1049,10 @@ async fn a_click_to_a_denied_address_that_never_answered_is_the_guards_refusal()
     assert_eq!(last.final_url.as_deref(), Some(refused));
     assert_eq!(last.flow, None);
     assert_eq!(last.page.as_ref().unwrap().dom_html, None);
+    // The refused host is no site of anybody's: nothing is kept for it.
+    let there = lab.backend.facts("10.0.0.5").await.unwrap();
+    assert!(there.states.is_empty(), "{:?}", there.states);
+    assert_eq!(there.breaker, None);
 
     // An address the guard allows is a timeout, as ever.
     lab.chromium.with(|sidecar| {
@@ -1066,6 +1070,106 @@ async fn a_click_to_a_denied_address_that_never_answered_is_the_guards_refusal()
         timed_out.reason
     );
     lab.shut_down().await;
+}
+
+/// The fourth review of #112: the page a step timed out on sent the tab
+/// nowhere that answered, and then to another site, which did. The timeout
+/// is the silent site's, whatever page the flow ended on.
+#[tokio::test]
+async fn a_steps_timeout_is_the_silent_sites_though_another_site_answered_after_it() {
+    const SILENT: &str = "silent.kage.test";
+    let mut lab = Lab::start(1, 149, BROWSER_FAST).await;
+    let silent = format!("http://{SILENT}/next");
+    lab.chromium.with(|sidecar| {
+        sidecar.next_flows.push_back(json!({
+            "fail": {
+                "index": 1,
+                "error": format!("timeout: the page the tab was sent to ({silent}) did not answer"),
+            },
+            "final": {
+                "url": site("/start"),
+                "final_url": format!("http://{PAY}/later"),
+                "status": 200,
+                "unanswered_url": silent,
+            },
+        }));
+    });
+    let mut clicked = flow(&json!([
+        { "action": "goto", "url": site("/start") },
+        { "action": "click", "selector": "a.next" },
+    ]));
+    clicked.max_retries = Some(0);
+
+    let report = lab.pipeline.fetch(clicked).await.unwrap();
+
+    assert_eq!(report.outcome, Outcome::Timeout, "{:?}", report.reason);
+    let persona = report.attempts[0].persona_id.unwrap();
+    let there = lab.backend.facts(SILENT).await.unwrap();
+    assert_eq!(there.states[&persona].last_outcome, Some(Outcome::Timeout));
+    // The site that answered is told of no timeout, nor is the shop.
+    for (name, facts) in [
+        (PAY, lab.backend.facts(PAY).await.unwrap()),
+        (SITE, lab.backend.facts(SITE).await.unwrap()),
+    ] {
+        assert_ne!(
+            facts
+                .states
+                .get(&persona)
+                .and_then(|state| state.last_outcome),
+            Some(Outcome::Timeout),
+            "{name}"
+        );
+    }
+    lab.shut_down().await;
+}
+
+/// The fourth review of #112: under `security.resolve_on_host` the address
+/// that never answered is held to the standard of the chain's hops, its
+/// name judged by its addresses; without the setting the proxy resolves.
+#[tokio::test]
+async fn with_resolve_on_host_an_address_that_never_answered_is_judged_by_its_addresses() {
+    let hidden = format!("http://{HIDDEN}/admin");
+    for resolve in [true, false] {
+        let mut lab = Box::pin(Lab::start_with(1, 149, BROWSER_FAST, |config| {
+            config.security.resolve_on_host = resolve;
+        }))
+        .await;
+        lab.chromium.with(|sidecar| {
+            sidecar.next_flows.push_back(json!({
+                "fail": {
+                    "index": 1,
+                    "error": format!("timeout: the page the tab was sent to ({hidden}) did not answer"),
+                },
+                "final": {
+                    "url": site("/start"),
+                    "final_url": site("/start"),
+                    "unanswered_url": hidden,
+                },
+            }));
+        });
+        let mut clicked = flow(&json!([
+            { "action": "goto", "url": site("/start") },
+            { "action": "click", "selector": "a.admin" },
+        ]));
+        clicked.max_retries = Some(0);
+
+        let report = lab.pipeline.fetch(clicked).await.unwrap();
+
+        let there = lab.backend.facts(HIDDEN).await.unwrap();
+        if resolve {
+            assert_eq!(report.outcome, Outcome::SsrfDenied, "{:?}", report.reason);
+            let evidence = &report.last.as_ref().unwrap().classification.evidence;
+            assert!(
+                evidence.iter().any(|seen| seen.contains("10.0.0.9")),
+                "{evidence:?}"
+            );
+            assert!(there.states.is_empty(), "{:?}", there.states);
+        } else {
+            assert_eq!(report.outcome, Outcome::Timeout, "{:?}", report.reason);
+            assert!(!there.states.is_empty());
+        }
+        lab.shut_down().await;
+    }
 }
 
 /// F57 (QA round two, ssrf-01): under `security.resolve_on_host` every page

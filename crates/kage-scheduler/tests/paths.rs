@@ -699,6 +699,48 @@ async fn a_redirect_chain_that_leaves_for_a_private_address_ends_the_request() {
     lab.shut_down().await;
 }
 
+/// The fourth review of #112: a page whose script sent the tab to an address
+/// the guard refuses, which never answered, is the guard's refusal for a
+/// navigation as for a flow; also where the browser named a failed proxy,
+/// which the forwarder's notes may make the site's failure afterwards.
+#[tokio::test]
+async fn a_page_that_sent_its_tab_to_a_denied_address_in_vain_is_the_guards_refusal() {
+    let mut lab = Lab::start(2, 149, FAST).await;
+    let refused = "http://10.0.0.5/admin";
+    for (path, code, status) in [
+        ("/silent", "timeout", json!(200)),
+        ("/broken", "proxy_failed", json!(null)),
+    ] {
+        lab.chromium.with(|sidecar| {
+            sidecar.pages.insert(
+                Lab::url(path).to_string(),
+                json!({
+                    "status": status,
+                    "unanswered_url": refused,
+                    "error": { "code": code, "message": "nothing came", "net_error": null },
+                }),
+            );
+        });
+
+        let report = lab.pipeline.fetch(get(path)).await.unwrap();
+
+        assert_eq!(
+            report.outcome,
+            Outcome::SsrfDenied,
+            "{path}: {:?}",
+            report.reason
+        );
+        assert_eq!(report.attempts.len(), 1, "{path}");
+        let last = report.last.as_ref().unwrap();
+        assert_eq!(last.final_url.as_deref(), Some(refused), "{path}");
+        assert_eq!(last.page.as_ref().unwrap().dom_html, None, "{path}");
+        let there = lab.backend.facts("10.0.0.5").await.unwrap();
+        assert!(there.states.is_empty(), "{path}: {:?}", there.states);
+        assert_eq!(there.breaker, None, "{path}");
+    }
+    lab.shut_down().await;
+}
+
 /// F57 (QA round two, ssrf-01): under `security.resolve_on_host` a browser's
 /// chain is judged by its addresses after the fact, with the http path's
 /// own check: a public page's redirect, or its script, that took the tab to
@@ -713,6 +755,7 @@ async fn with_resolve_on_host_a_browsers_chain_is_judged_by_its_addresses() {
     let hidden = format!("http://{HIDDEN}:8091/secret");
     let redirected = Lab::url("/go").to_string();
     let moved = Lab::url("/moves").to_string();
+    let waiting = Lab::url("/waits").to_string();
     lab.chromium.with(|sidecar| {
         sidecar.pages.insert(
             redirected.clone(),
@@ -726,9 +769,14 @@ async fn with_resolve_on_host_a_browsers_chain_is_judged_by_its_addresses() {
             moved.clone(),
             json!({ "final_url": hidden, "dom_html": "<html><body>INTERNAL</body></html>" }),
         );
+        // Sent there too, though nothing answered (the fourth review of #112).
+        sidecar.pages.insert(
+            waiting.clone(),
+            json!({ "unanswered_url": hidden, "dom_html": "<html><body>Hello</body></html>" }),
+        );
     });
 
-    for path in ["/go", "/moves"] {
+    for path in ["/go", "/moves", "/waits"] {
         let report = lab.pipeline.fetch(get(path)).await.unwrap();
 
         assert_eq!(report.outcome, Outcome::SsrfDenied, "{path}");

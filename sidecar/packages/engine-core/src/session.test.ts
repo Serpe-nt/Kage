@@ -185,6 +185,10 @@ interface Tabs {
    * and the browser shows its own error page (the third review of #112).
    */
   sendOn: (to: string, fails?: boolean) => void;
+  /** Has the page go to an address that answers at once (the fourth review of #112). */
+  goes: (to: string) => void;
+  /** Reports an answer of another navigation of the tab, which goes on waiting (the fourth review of #112). */
+  answers: (url: string) => void;
 }
 
 /**
@@ -252,6 +256,8 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     evaluated: 0,
     breakOff: () => undefined,
     sendOn: () => undefined,
+    goes: () => undefined,
+    answers: () => undefined,
     open: (url) => {
       const entry = {
         url,
@@ -317,6 +323,16 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
       } else {
         committing = never;
       }
+    };
+    tabs.goes = (to) => {
+      const there = answer(to);
+      emit('request', there.request());
+      committing = null;
+      address = to;
+      emit('response', there);
+    };
+    tabs.answers = (url) => {
+      emit('response', answer(url));
     };
     // What a look at an answer's head sets off, once (review of #112).
     let onHeaders: (() => void) | null = null;
@@ -2419,25 +2435,96 @@ describe('a page that stops answering (F103)', () => {
     expect(result?.unanswered_url).toBe(dead);
   });
 
-  it('names no address a step was failed for once the tab was sent elsewhere since (the third review of #112)', async () => {
-    const { session: on, tabs } = session(300);
+  it('names the address a step was failed for though the page sent the tab elsewhere since, whatever came of that (the fourth review of #112)', async () => {
     const dead = site('/dead');
     const later = site('/later');
-    const { failed, result } = await flowThen(
-      on,
-      [
-        { action: 'goto', url: site(`/a?waits=${encodeURIComponent(dead)}`) },
-        { action: 'wait_for', url: '**/never', timeout_ms: 600 },
-      ],
-      () => {
-        tabs.breakOff();
-        tabs.sendOn(later, true);
+    for (const answers of [false, true]) {
+      const { session: on, tabs } = session(300);
+      const { failed, result } = await flowThen(
+        on,
+        [
+          { action: 'goto', url: site(`/a?waits=${encodeURIComponent(dead)}`) },
+          { action: 'wait_for', url: '**/never', timeout_ms: 600 },
+        ],
+        () => {
+          tabs.breakOff();
+          if (answers) {
+            tabs.goes(later);
+          } else {
+            tabs.sendOn(later, true);
+          }
+        },
+      );
+      expect(failed).toContain(dead);
+      // The page is the one the tab went to last, which the guard judges as
+      // any; the timeout stays the silent address's.
+      expect(result?.final_url).toBe(later);
+      expect(result?.status ?? null).toBe(answers ? 200 : null);
+      expect(result?.unanswered_url).toBe(dead);
+      // It is that request's: the next one names nothing of it.
+      const next = await navigate(on, site('/b'), { tab: 'job' });
+      expect(next.unanswered_url ?? null).toBeNull();
+    }
+  });
+
+  it('goes on waiting for a navigation when another one is answered (the fourth review of #112)', async () => {
+    const { session: on, tabs } = session(300);
+    const dead = site('/dead');
+    const events: FlowEvent[] = [];
+    await on.flow(
+      {
+        actions: [
+          { action: 'goto', url: site('/a') },
+          { action: 'wait_for', ms: 400 },
+          { action: 'assert', text_contains: 'A page' },
+        ],
+        capture,
+      },
+      env,
+      (event) => {
+        events.push(event);
+        if (event.type === 'step' && event.index === 0) {
+          tabs.sendOn(dead);
+          // The answer of a navigation before it, which came late.
+          tabs.answers(site('/earlier'));
+        }
       },
     );
-    expect(failed).toContain(dead);
-    // Where the tab went last is what the last page says and the guard judges.
-    expect(result?.final_url).toBe(later);
-    expect(result?.unanswered_url ?? null).toBeNull();
+    const steps = events.flatMap((event) => (event.type === 'step' ? [event] : []));
+    expect(steps[2]?.error).toMatch(/^timeout: the page the tab was sent to \(/);
+    expect(steps[2]?.error).toContain(dead);
+  });
+
+  it('takes no navigation of the page before for the load of a typed address that is broken off (the fourth review of #112)', async () => {
+    const { driver, tabs } = scriptedDriver();
+    const dead = site('/dead');
+    const on = new PageSession({
+      driver,
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: silentLog,
+      readLimitMs: 200,
+    });
+    const goto = driver.page.goto.bind(driver.page);
+    Object.assign(driver.page, {
+      goto: (url: string, options: Parameters<typeof goto>[1]) => {
+        if (url.includes('lost')) {
+          // The page before sends the tab on before the load's own request,
+          // and the browser breaks the load off.
+          tabs.sendOn(dead);
+          return Promise.reject(new Error('page.goto: net::ERR_ABORTED'));
+        }
+        return goto(url, options);
+      },
+    });
+    expect((await navigate(on, site('/a'), { tab: 'job' })).error).toBeNull();
+    const lost = await navigate(on, site('/lost'), { tab: 'job' });
+    expect(lost.error?.code).toBe('aborted');
+    // The tab still waits for where the page before sent it: the next
+    // request takes a fresh one.
+    const next = await navigate(on, site('/b'), { tab: 'job' });
+    expect(next.error).toBeNull();
+    expect(tabs.fresh).toBe(1);
   });
 
   it('reads the page of a redirect Chrome does not follow (the third review of #112)', async () => {
@@ -2457,7 +2544,24 @@ describe('a page that stops answering (F103)', () => {
       ).toEqual([null, null, null]);
       expect(run.steps[2]?.capture, status).toMatchObject({ error: null, title: 'Where it went' });
       expect(run.final?.result.error, status).toBeNull();
+      // Where its `Location` points was never asked.
+      expect(run.final?.result.unanswered_url ?? null, status).toBeNull();
     }
+  });
+
+  it('knows a page whose status no browser follows as the one a pending redirect left (the fourth review of #112)', async () => {
+    const { session: on } = session(5000);
+    const later = site('/silent');
+    const run = await flowOn(on, [
+      { action: 'goto', url: site('/a') },
+      {
+        action: 'goto',
+        url: site(`/b?waits=${encodeURIComponent(site('/choices'))}&nofollow=300`),
+      },
+      { action: 'wait_for', ms: 100 },
+      { action: 'goto', url: site(`/r?pending=${encodeURIComponent(later)}`), timeout_ms: 1000 },
+    ]);
+    expect(run.final?.result.unanswered_url).toBe(later);
   });
 
   it('goes on waiting for a navigation the page before began while a goto was answered with no page (the third review of #112)', async () => {

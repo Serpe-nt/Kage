@@ -1113,7 +1113,8 @@ fn answered_at(page: &PageResult) -> String {
 }
 
 /// The hosts of every address a page result names: the URL asked for, the
-/// redirect hops with where each pointed, and where the page ended.
+/// redirect hops with where each pointed, where the page ended, and where
+/// its tab was sent that never answered.
 fn hosts_of(page: &PageResult) -> Vec<String> {
     let mut urls: Vec<Url> = Vec::new();
     urls.extend(Url::parse(&page.url).ok());
@@ -1125,6 +1126,7 @@ fn hosts_of(page: &PageResult) -> Vec<String> {
         urls.push(from);
     }
     urls.extend(Url::parse(&page.final_url).ok());
+    urls.extend(ssrf::unanswered_hop(page).map(|(_, url)| url));
     urls.iter().filter_map(host_of).collect()
 }
 
@@ -1193,13 +1195,23 @@ pub(crate) fn found_no_answer(outcome: Outcome, reason: Option<&str>) -> bool {
     outcome == Outcome::Timeout || matches!(reason, Some("navigation_failed" | "connection_failed"))
 }
 
+/// The hops of a page whose names `security.resolve_on_host` judges by their
+/// addresses: `chain`, the page's own, and the address its tab was sent to
+/// that never answered (the fourth review of #112).
+fn hops_with_unanswered(
+    chain: Vec<(usize, Url)>,
+    page: &PageResult,
+) -> impl Iterator<Item = (usize, Url)> {
+    chain.into_iter().chain(ssrf::unanswered_hop(page))
+}
+
 /// The hops of every page a flow captured and of the page it ended on.
 fn flow_hops(steps: &[FlowStep], page: &PageResult) -> Vec<(usize, Url)> {
     steps
         .iter()
         .filter_map(|step| step.capture.as_deref())
         .chain(std::iter::once(page))
-        .flat_map(ssrf::capture_hops)
+        .flat_map(|page| hops_with_unanswered(ssrf::capture_hops(page), page))
         .collect()
 }
 
@@ -2229,11 +2241,14 @@ impl PathExecutor {
         // A navigation that found no answer is booked to the address the
         // tab was sent to: one the SSRF guard refuses is no site's, and the
         // attempt is the guard's refusal, booked to no host, as it is where
-        // the tab arrived there (the third review of #112).
-        if courtesy == Courtesy::ServerError
-            && found_no_answer(outcome, reason.as_deref())
-            && let Err(denied) = ssrf::check_unanswered(&page, self.security)
-        {
+        // the tab arrived there (the third review of #112). So is a failed
+        // proxy's, which may turn out to be the site's failure once the
+        // forwarder's notes are read (`blame_the_site`). Its name was
+        // judged by its addresses with the page's chain.
+        let at_an_address = (courtesy == Courtesy::ServerError
+            && found_no_answer(outcome, reason.as_deref()))
+            || reason.as_deref() == Some(PROXY_FAILED);
+        if at_an_address && let Err(denied) = ssrf::check_unanswered(&page, self.security) {
             tracing::warn!(
                 context = %context,
                 reason = %denied.reason,
@@ -2343,7 +2358,8 @@ impl PathExecutor {
                 // Under `security.resolve_on_host` every name of the chain is
                 // judged by its addresses too, as the http path judges its
                 // hops (F57).
-                if let Some(denied) = self.denied_by_address(ssrf::chain_hops(&page)).await {
+                let hops = hops_with_unanswered(ssrf::chain_hops(&page), &page).collect();
+                if let Some(denied) = self.denied_by_address(hops).await {
                     return Err(Box::new(denied_hop(denied, page, behavior)));
                 }
                 Ok((page, behavior))
@@ -3899,8 +3915,14 @@ mod tests {
             location: Some("//Hidden.Example/x".to_owned()),
         }];
         page.final_url = "http://10.0.0.1:8091/x".to_owned();
+        page.unanswered_url = Some("http://Silent.Example/next".to_owned());
         let hosts = hosts_of(&page);
-        for host in ["shop.example", "hidden.example", "10.0.0.1"] {
+        for host in [
+            "shop.example",
+            "hidden.example",
+            "10.0.0.1",
+            "silent.example",
+        ] {
             assert!(hosts.iter().any(|seen| seen == host), "{host} in {hosts:?}");
         }
 

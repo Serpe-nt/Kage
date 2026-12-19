@@ -137,13 +137,17 @@ version's date is the day, in UTC, its tag was made.
   time by the read limit (a wait for an address or an element that never
   came) fails `timeout` with its own words after it, decided without
   asking the page. The result names the address (`unanswered_url`) either
-  way, even if its request failed after the step, unless the page sent
-  the tab elsewhere since, and Kage books the timeout there; an address
-  the SSRF guard refuses makes the attempt `ssrf_denied` and is booked
-  nothing. A step that failed sooner keeps its own words. The look at the focus does not ask such a
-  tab, nor does the way back's first look; Firefox, whose reads the page
-  before answers, is as it was (F235); a page whose reads go unanswered
-  while no navigation is under way is still a stuck renderer (F103).
+  way, even if its request failed after the step or the page sent the tab
+  elsewhere since, and Kage books the timeout there; an address the SSRF
+  guard refuses (under `security.resolve_on_host` also by the addresses
+  of its name) makes the attempt `ssrf_denied` and is booked nothing. A
+  `300` or `305` with a `Location`, which no browser follows, no longer
+  makes the result name the address it points to as one that never
+  answered. A step that failed sooner keeps its own words. The look at
+  the focus does not ask such a tab, nor does the way back's first look;
+  Firefox, whose reads the page before answers, is as it was (F235); a
+  page whose reads go unanswered while no navigation is under way is
+  still a stuck renderer (F103).
 - **Chrome's way back from a redirect still under way (F253).** A `back`
   right after a click whose redirect had not arrived failed on Chromium
   ("the page before did not finish loading") because the steps before it
