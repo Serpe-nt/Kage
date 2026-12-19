@@ -22,7 +22,8 @@ use kage_core::schedule::breaker::{Admission, BreakerChange, BreakerRules};
 use kage_core::schedule::planner::{DomainFacts, PersonaView};
 use kage_core::schedule::selection::Network;
 use kage_persona::identity::http_spec;
-use kage_store::repo::{ResponseCacheEntry, RobotsCacheEntry};
+use kage_store::StoreError;
+use kage_store::repo::{Lease, ResponseCacheEntry, RobotsCacheEntry};
 
 use crate::SchedulerError;
 use crate::backend::{Backend, CacheHit};
@@ -44,6 +45,8 @@ struct State {
     /// Sessions opened for a host: the host, the persona and when the
     /// session ends.
     sessions: Vec<(String, PersonaId, DateTime<Utc>)>,
+    /// Leases another claim took: a write under one of them is lost.
+    lost: Vec<Lease>,
 }
 
 /// See the module documentation.
@@ -162,6 +165,12 @@ impl MemoryBackend {
     /// The scout of a site, when it has one.
     pub fn scout_of(&self, site: &str) -> Option<PersonaId> {
         self.state().scouts.get(site).copied()
+    }
+
+    /// Marks a lease as taken by another claim: a write under it from now
+    /// on writes nothing (QA round four F249). Every other lease is held.
+    pub fn lose_lease(&self, lease: Lease) {
+        self.state().lost.push(lease);
     }
 
     /// Opens a session of `persona` for `host` that ends at `expires_at`.
@@ -343,6 +352,13 @@ impl Backend for MemoryBackend {
         }
         state.records.push(record.clone());
         Ok(())
+    }
+
+    async fn finish_under(&self, record: &FetchRecord, lease: Lease) -> Result<(), SchedulerError> {
+        if self.state().lost.contains(&lease) {
+            return Err(StoreError::LeaseLost { job: lease.job }.into());
+        }
+        self.finish(record).await
     }
 
     async fn robots(&self, origin: &str) -> Result<Option<RobotsCacheEntry>, SchedulerError> {

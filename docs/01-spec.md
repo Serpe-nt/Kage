@@ -3295,7 +3295,19 @@ is refused too: the claim waits for the row it locks, or the write waits
 for the claim's and finds the token changed. A lease that ran out and
 that nobody claimed is still its runner's. The records of a request (its
 attempts, its result) are not the job's and are written whoever holds
-it: they are what the next holder finds the page came to. Kage is single-instance (ADR 0005): a server holds
+it: they are what the next holder finds the page came to. The result that
+ends a request the site never answered (an item cancelled, expired or
+failed before its attempt, F109) says nothing the site said, and is
+written under the lease like the job's own writes: a runner that lost
+the job ends none of its requests (review of #113). A claim that takes a
+job over while the other runner's attempt is under way runs the page
+again, and the site may then be asked for it twice at once, by the same
+persona or another; whichever writes the request's attempt or result
+second meets the first's, and its item ends from the stored result or,
+while there is none, waits (`request_under_way`) to be taken up again
+from the attempts written, never failed (review of #113). A server keeps
+one nudge per job, its holder's: a runner that stops after another
+claim of the job began on the same server leaves the new one's. Kage is single-instance (ADR 0005): a server holds
 a Postgres advisory lock on its database for its whole life, on a
 connection of its own, and a second server on the same database refuses to
 start and says so; one that lost its connection and finds the lock taken

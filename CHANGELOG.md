@@ -45,7 +45,13 @@ version's date is the day, in UTC, its tag was made.
   the statement, against the job's row locked for it, so that a write
   whose lease changed hands, under way or not, changes nothing. Its runner
   stops working the job quietly (no pause for `error`, no retry) and the
-  one that holds the lease takes it up as it stands.
+  one that holds the lease takes it up as it stands. The result that ends
+  a request the site never answered is written under the lease too, an
+  item whose request the other runner wrote meanwhile ends from that
+  record (or waits, `request_under_way`, while it has no result) instead
+  of failing `internal`, a runner that stops leaves the holder's cancel
+  nudge in place, and an item is counted in `kage_job_items_total` once
+  its end is written (review of #113).
 - **A retry that waits for a visit to end holds no other page (QA round
   four, sched-03, F240).** Under `domain_concurrency: 1` a job's page
   whose first attempt failed may not have the persona that tried it, which

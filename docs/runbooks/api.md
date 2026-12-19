@@ -1059,7 +1059,11 @@ under way then writes nothing of a job another server claimed: a job is
 held under the token of its claim, and a write under a token that is not
 the job's any more is refused (F249). The log says so at `info`, "the
 job's lease was taken over by another claim", and the job goes on under
-the server that holds it; it is never `paused` for `error` by it.
+the server that holds it; it is never `paused` for `error` by it. A page
+the two had under way at once is one request: "an item's request was
+under way elsewhere as well" at `info`, and its item ends from the stored
+result, or waits as `request_under_way` for a minute while there is none
+(the site may have been asked for it twice).
 
 For jobs: `kage_jobs{job_type,state}` (a growing `paused` is sites that
 are closed or personas that sleep; a growing `queued` is more work than
