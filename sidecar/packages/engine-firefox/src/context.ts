@@ -608,6 +608,18 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     }
   }
 
+  /**
+   * `window.stop()`, which is what Firefox's Stop button comes to and its
+   * driver has no command for, asked in the driver's own world, where the
+   * page before has replaced nothing. Firefox asks for no page again by
+   * itself once it shows its own: there is nothing to stop then (F261).
+   */
+  async stopLoading(failed: boolean): Promise<void> {
+    if (!failed) {
+      await this.current.evaluate('window.stop()');
+    }
+  }
+
   async screenshot(
     options: ScreenshotOptions,
   ): Promise<{ data: Buffer; sideEffects: SideEffect[]; format: 'png' | 'jpeg' }> {

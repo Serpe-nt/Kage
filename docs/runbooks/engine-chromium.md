@@ -431,6 +431,29 @@ navigation is under way;
 the look at the focus between a flow's steps does not ask such a tab, nor
 does the way back's first look.
 
+A load that failed or never came is stopped once its request is over
+(F261, spec §10.6). Chrome's error page reloads itself
+(`NetErrorAutoReloader`; 1, 5, 30 and 60 s after one another, then after
+5, 10 and 30 minutes) while its tab is visible, with no switch of Kage's
+against it: `--disable-auto-reload` would also change what a flow finds
+after its click, and a site could tell. Instead the engine sends
+`Page.stopLoading`, which is what the Stop button calls
+(`WebContents::Stop`) and what ends those reloads until the next error
+page. Measured on Chrome 155 (2026-12-19), in requests the site got after
+the attempt had ended:
+
+| What was left | Before | Now |
+|---|---|---|
+| a connection closed without an answer, 45 s idle | 9, three each at 1, 6 and 36 s | none |
+| a tunnel the proxy refused, 9 s idle | the tunnel asked for again at 1 and 6 s | none |
+| an attempt of 2 s at a site that hangs up after 4 s, 22 s idle | 5, at 2, 6, 11, 15 and 19 s | none |
+
+The stop took 1 to 5 ms, and held right after a load failed, between two
+such reloads and while one was on its way (62 flows ended at moments
+100 ms or 250 ms apart). A stop that fails or takes longer than 1 s is a
+warning in the sidecar's log (`the load a request left behind could not be
+stopped`), and the tab is replaced at the next request.
+
 One page does more on Chromium: a script that nests a few thousand
 elements (about 1750 and more, measured 2026-11-02 on Chrome 155) overflows
 the renderer's native stack, 8 MB as the container's `ulimit -s` leaves it,

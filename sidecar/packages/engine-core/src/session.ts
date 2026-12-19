@@ -112,6 +112,8 @@ export interface DriverRequest {
   headers(): Record<string, string>;
   redirectedFrom(): DriverRequest | null;
   response(): Promise<DriverResponse | null>;
+  /** Why the request failed, in the browser's own name for it; `null` while it has not. */
+  failure(): { readonly errorText: string } | null;
 }
 
 /** A response as the driver reports it. */
@@ -251,6 +253,14 @@ export interface SessionDriver {
   classifyError(thrown: unknown): NavigationError;
   /** Waits until the browser has settled after a failed navigation. */
   settleAfterFailure(error: NavigationError): Promise<void>;
+  /**
+   * Stops what the open tab still loads, as a person's Stop button does,
+   * once the request it was for is over (F261).
+   *
+   * @param failed whether the load failed, the browser showing its own
+   * page in its place or about to, rather than being under way still.
+   */
+  stopLoading(failed: boolean): Promise<void>;
   /**
    * Takes a screenshot. `format` is the format of the data, which is the
    * one asked for wherever the browser can encode it.
@@ -1124,6 +1134,16 @@ const READ_DOCUMENT_URI = 'document.documentURI';
  */
 const ERROR_PAGE_LOOK_MS = 100;
 
+/**
+ * How long a request that is over waits for the browser to stop what its
+ * tab still loads (F261). It answers in milliseconds; one that does not
+ * costs the tab, never the request.
+ */
+const STOP_LIMIT_MS = 1000;
+
+/** How long after a load failed its tab may still be without the browser's own page (F261). */
+const ERROR_PAGE_COMES_MS = 500;
+
 /** A load that ended on the browser's own error page in place of an error answer. */
 const SHOWS_ERROR_PAGE = Symbol('shows its own error page');
 
@@ -1402,6 +1422,17 @@ export class PageSession {
    * turned into a download. `null` while the tab waits for none.
    */
   private sending: Sending | null = null;
+  /**
+   * When a navigation of the main frame last failed, the browser about to
+   * show its own page for it (F261); `0` for never.
+   */
+  private failedAt = 0;
+  /**
+   * Whether the next request is given a fresh tab, whatever it names: a
+   * load of the tab was stopped before its document came, or could not be
+   * stopped and may still be (F261).
+   */
+  private tabSpent = false;
   /**
    * Why the page answers no read while the tab waits for the navigation of
    * {@link PageSession.sending}: its document did not come in time. Chrome
@@ -1765,6 +1796,7 @@ export class PageSession {
                   from: this.document.response,
                   redirected: false,
                 };
+            this.failedAt = 0;
             if (!carried) {
               const load = this.document.loadAsked;
               if (typeof load === 'string' && plainAddress(asked.url()) === plainAddress(load)) {
@@ -1795,6 +1827,9 @@ export class PageSession {
         // The document the tab waited for will not come (flow-01).
         if (live() && this.sending?.request === failed) {
           this.sending = null;
+          if (!BROKEN_OFF.test(failed.failure()?.errorText ?? '')) {
+            this.failedAt = Date.now();
+          }
         }
       }),
     );
@@ -2167,10 +2202,15 @@ export class PageSession {
   private async tabFor(name: string | null): Promise<void> {
     // A page that answers no read is given up, whoever named its tab (F103).
     // So is one whose tab waits for a document, in time or not: the next
-    // request must not meet that navigation (review of #112).
+    // request must not meet that navigation (review of #112), nor a stop of
+    // it that comes late (F261).
     const replace =
       this.tabUsed &&
-      (name === null || name !== this.tab || this.unreadable() !== null || this.pending() !== null);
+      (name === null ||
+        name !== this.tab ||
+        this.tabSpent ||
+        this.unreadable() !== null ||
+        this.pending() !== null);
     // Work of the request before is over from now on, while the tab is
     // swapped too: the driver points at the fresh tab before the old one is
     // closed, which may take long (the review of #116).
@@ -2193,6 +2233,8 @@ export class PageSession {
       this.unanswering = null;
       this.sending = null;
       this.waitedFor = null;
+      this.failedAt = 0;
+      this.tabSpent = false;
       this.listen(this.page);
       this.shown.clear();
       this.documentsAsked = 0;
@@ -3821,15 +3863,72 @@ export class PageSession {
    * request returns (QA round four, input-01): nothing the request started
    * moves the persona's mouse or presses its keys after it ended, in the
    * next request's tab least of all (§16.5, F96). Every step of a flow has
-   * a grant inside it, revoked when the step ends.
+   * a grant inside it, revoked when the step ends. What the tab still loads
+   * for the request is stopped then (F261).
    */
   private async granted<T>(work: () => Promise<T>): Promise<T> {
     const grant = childGrant();
+    // The request's work carries the use of the tab it is given (F252).
+    const request: { use: TabUse | null } = { use: null };
     try {
-      // The request's work carries the use of the tab it is given (F252).
-      return await working.run({ use: null }, () => withInputGrant(grant, work));
+      return await working.run(request, () => withInputGrant(grant, work));
     } finally {
       await grant.revoke();
+      await outsideRequest(() => this.stopLoad(request.use));
+    }
+  }
+
+  /**
+   * Ends the load a request leaves behind in its tab (F261): one that
+   * failed, which Chrome asks for again by itself 1 s, 5 s, 30 s, 60 s
+   * later and so on for as long as it shows its own page, and one that was
+   * not answered in time, which either browser goes on waiting for and asks
+   * again when the site closes the connection. Nobody would read what came
+   * of it, and the site would see a visitor who cannot let go. It is the
+   * browser's own Stop: what the page before was still loading ends with
+   * it, as under a person's hand.
+   *
+   * A page that arrived is left alone, though it was still loading when
+   * the request's time ran out: what it goes on asking for is its own.
+   *
+   * Done when all of the request was read, and before it returns, so that
+   * no stop reaches the request after it. A stop that fails or does not
+   * answer in time is logged, and the next request gets a fresh tab: the
+   * stop may still come, to the one it was meant for.
+   *
+   * @param use the tab as the request was given it; `null` when it was given none.
+   */
+  private async stopLoad(use: TabUse | null): Promise<void> {
+    const { driver, log } = this.parts;
+    if (use === null || use !== this.use || use.page !== driver.page) {
+      return;
+    }
+    const waits = this.sending;
+    const failed =
+      waits === null &&
+      (isBrowserErrorPage(use.page.url()) || Date.now() - this.failedAt < ERROR_PAGE_COMES_MS);
+    if (waits === null && !failed) {
+      return;
+    }
+    const url = waits?.request.url() ?? this.document.sentTo;
+    // The next request's tab, as ever after a load that was not answered.
+    const spent = this.pending() !== null;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        driver.stopLoading(failed),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error(`the browser did not answer within ${String(STOP_LIMIT_MS)} ms`));
+          }, STOP_LIMIT_MS);
+        }),
+      ]);
+      this.tabSpent = spent;
+    } catch (error) {
+      this.tabSpent = true;
+      log.warn({ err: error, url }, 'the load a request left behind could not be stopped');
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -4510,7 +4609,14 @@ export class PageSession {
     return { httpStatus: response?.status() ?? null, text, rows, published, screenshot: shot };
   }
 
-  async selftest(request: SelftestRequest, env: OperationEnv): Promise<SelftestResponse> {
+  selftest(request: SelftestRequest, env: OperationEnv): Promise<SelftestResponse> {
+    return this.granted(() => this.selftestNow(request, env));
+  }
+
+  private async selftestNow(
+    request: SelftestRequest,
+    env: OperationEnv,
+  ): Promise<SelftestResponse> {
     // A self-test is a request in the persona's tab like any other: a fresh one (F96).
     await this.tabFor(null);
     return runSelftest({ load: (page, options) => this.loadForSelftest(page, options) }, request, {
