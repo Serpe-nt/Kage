@@ -1405,9 +1405,11 @@ not know the content of Kage's environment or secrets (security review
 S1). A navigation that fails is a page result too, with a typed `error`
 (`timeout`, `navigation_failed`, `proxy_failed`, `aborted`) and whatever
 was captured of its own page until then: where none came (an answer with
-no page, a file, none in time), nothing is reported of the page a tab used
-again still shows. A navigation the browser broke off because the
-site's answer holds no page is no failure (F116, F120): a `204` or `205`
+no page, a file, none in time, or too little of one for the browser to
+show it), nothing is reported of the page a tab used again still shows
+(an earlier load of the address that answered is taken for this one). A
+navigation the browser broke off because the site's answer holds no page
+is no failure (F116, F120): a `204` or `205`
 (the tab stays on what it showed, and nothing of that is returned) is
 `ok` with its status, as at level 0, typed (a flow's `goto` included) or
 clicked, and its `final_url` is the answer's address, not the page the tab
@@ -1977,12 +1979,12 @@ to the page it was on when they were written; what the page before asks
 for or logs while the tab waits for its next document is nobody's. A page
 a flow comes back to has its own again. Two known gaps: what comes between
 a page's answer and the browser's commit of it is counted as that page's,
-and a capture taken there may name the one's answer and the other's
-document, a window the browser bounds, not Kage (Chrome waits for body
-bytes to sniff a page sent without a `Content-Type`, so the next site
-decides how long it lasts); and a plain navigation whose page moves itself on (a challenge that resolves itself, a
-meta refresh, a script) is the last page's and still carries what the ones
-before it fetched and logged.
+and a capture taken there with no failed load may name the one's answer
+and the other's document, a window the browser bounds, not Kage (Chrome
+waits for body bytes to sniff a page sent without a `Content-Type`, so the
+next site decides how long it lasts); and a plain navigation whose page
+moves itself on (a challenge that resolves itself, a meta refresh, a script) is the
+last page's and still carries what the ones before it fetched and logged.
 
 **Pacing (contract 1.2.0).** With `behavior.pace` a flow paces itself the
 way a person does. After every step that arrived on a page (a `goto`, or a

@@ -254,8 +254,10 @@ const sleep = (ms: number) =>
  * for; with `stuck` in it too, the page before answers no read from then on.
  * One with `stays=<what>` leaves the tab on the page before, which fetches,
  * logs a line and asks for a challenge vendor's script before and after the
- * answer: a `204`, a `file` the browser saves, a redirect (`hop`) whose
- * target never answers, or `never`. One with `logs=<line>` logs it once it
+ * answer: a `204`, a `file` the browser saves, a `body` that does not come
+ * after its head or is `broken` off, a redirect (`hop`) whose
+ * target never answers, or `never`; `came` is a page that did come, gave
+ * itself another address and loaded no further. One with `logs=<line>` logs it once it
  * loaded, and `asksin` has the page before ask for data that comes after
  * the answer.
  * Each tab keeps a history as Chrome keeps it: the blank page it began
@@ -442,6 +444,8 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     // A navigation of the page's own whose answer arrives at the next look
     // at the document's URI (the review of #106).
     let movesOnLook: string | null = null;
+    // The address a page with another now was loaded from.
+    let cameFrom: string | null = null;
     const page: DriverPage = {
       url: () => address,
       title: () => {
@@ -575,6 +579,10 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
           if (stays !== 'never') {
             emit('response', there);
           }
+          if (stays === 'came') {
+            address = site('/moved');
+            cameFrom = url;
+          }
           if (stays === 'hop') {
             emit('request', answer(site('/silent'), 200, undefined, there.request()).request());
           }
@@ -585,7 +593,9 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
                 ? 'page.goto: net::ERR_ABORTED'
                 : stays === 'file'
                   ? 'page.goto: Download is starting'
-                  : 'page.goto: Timeout 100ms exceeded.',
+                  : stays === 'broken'
+                    ? 'page.goto: <unknown error>'
+                    : 'page.goto: Timeout 100ms exceeded.',
             ),
           );
         }
@@ -724,6 +734,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
         holdFor = Number(sent('holds') ?? '0');
         refreshTo = sent('refreshes');
         readFailure = sent('readbreaks');
+        cameFrom = null;
         const later = sent('later');
         if (later !== null) {
           setTimeout(() => {
@@ -908,6 +919,9 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
           if (readFailure !== null) {
             return Promise.reject(new Error(readFailure));
           }
+        }
+        if (cameFrom !== null && expression.includes("getEntriesByType('navigation')")) {
+          return reading({ from: cameFrom, born: 1 } as never);
         }
         return reading(
           (expression === 'document.readyState'
@@ -1238,6 +1252,8 @@ describe('the tab a request runs in (F96)', () => {
       ['file', true, 200, 'aborted'],
       ['hop', true, 302, 'timeout'],
       // Firefox answers the reads of the page before meanwhile.
+      ['body', false, 200, 'timeout'],
+      ['broken', false, 200, 'navigation_failed'],
       ['hop', false, 302, 'timeout'],
       ['never', true, null, 'timeout'],
       ['never', false, null, 'timeout'],
@@ -1265,8 +1281,24 @@ describe('the tab a request runs in (F96)', () => {
         challenge: { vendors: [], script_hosts: [], iframe_hosts: [], interstitial: false },
       });
       // The file's own bytes are the answer's, not the page's.
-      expect(result.raw_body === null).toBe(stays !== 'file' && stays !== '204' && stays !== 'hop');
+      expect(result.raw_body === null).toBe(stays === 'never');
     }
+  });
+
+  it('still reports the page that came and failed after it, whatever address it gave itself', async () => {
+    const { session: on } = session();
+    await navigate(on, site('/a'), { tab: 'job', capture });
+    const url = site('/b?stays=came');
+    const result = await navigate(on, url, { tab: 'job', capture: { ...capture, console: true } });
+    expect(result).toMatchObject({
+      url,
+      final_url: site('/moved'),
+      status: 200,
+      error: { code: 'timeout' },
+      title: 'A page',
+      console: [{ text: 'polled' }],
+    });
+    expect(result.dom_html).not.toBeNull();
   });
 
   it('reports nothing of a page that went on by itself to an answer with no page, which the result then is', async () => {
