@@ -1072,10 +1072,12 @@ the outcome, and is not in the request's record. A job given back
 `paused` with that reason looks again a minute later.
 `kage_job_items_total` counts the item once. Ten such waits of one item
 under one claim fail it `internal` with a `warn` line, "an item's
-request was found written by another worker too many times"; so does a
-request the run made itself that meets a record ("an item's own new
-request was written by another worker"): report either, with the log
-around it.
+request was found written by another worker too many times": report it,
+with the log around it. A request the run made itself that meets a record
+fails its item the same way ("an item's own new request was written by
+another worker"); a runner that lost its job logs it when the holder ran
+the page meanwhile, and then says for the same job that its lease was
+taken over by another claim. Without such a line, report it.
 
 For jobs: `kage_jobs{job_type,state}` (a growing `paused` is sites that
 are closed or personas that sleep; a growing `queued` is more work than
