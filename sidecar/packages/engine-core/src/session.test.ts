@@ -2261,18 +2261,22 @@ describe('a page that stops answering (F103)', () => {
       slow,
       (event) => events.push(event),
     );
-    const steps = events.flatMap((event) => (event.type === 'step' ? [event] : []));
-    expect(steps[1]?.error).toBe('extract did not finish within 300 ms');
-    // The next request is given a fresh tab, while the extract still waits.
-    const next = await navigate(on, site('/b'));
-    expect(next.error).toBeNull();
-    expect(tabs.fresh).toBe(1);
-    kept();
-    await sleep(200);
-    // The extract asked for its picture of its own tab, and for no print of
-    // the tab the next request was given.
-    expect(asked).toEqual([{ what: 'screenshot', own: true }]);
-    await rm(dir, { recursive: true, force: true });
+    try {
+      const steps = events.flatMap((event) => (event.type === 'step' ? [event] : []));
+      expect(steps[1]?.error).toBe('extract did not finish within 300 ms');
+      // The next request is given a fresh tab, while the extract still waits.
+      const next = await navigate(on, site('/b'));
+      expect(next.error).toBeNull();
+      expect(tabs.fresh).toBe(1);
+      kept();
+      await sleep(200);
+      // The extract asked for its picture of its own tab, and for no print
+      // of the tab the next request was given.
+      expect(asked).toEqual([{ what: 'screenshot', own: true }]);
+    } finally {
+      kept();
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('takes a read that waits for the next document past the limit for a timeout of where the tab was sent, not a stuck renderer (flow-01)', async () => {
