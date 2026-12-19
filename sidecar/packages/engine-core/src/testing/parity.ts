@@ -1773,6 +1773,14 @@ export function defineParitySuite(subject: ParitySubject): void {
         // Nothing answered in time, straight and behind a redirect.
         [named('/slow?ms=15000'), named('/slow?ms=15000'), null, 'timeout'],
         [via('/slow?ms=15000'), via('/slow?ms=15000'), 302, 'timeout'],
+        // Answered, and too little of it came for the browser to show it:
+        // only Camoufox's driver names such an answer.
+        [
+          named('/slow/body?ms=15000'),
+          named('/slow/body?ms=15000'),
+          subject.name === 'firefox' ? 200 : null,
+          'timeout',
+        ],
         // Chrome's 304 of a page it has not kept (Camoufox shows it).
         ...(subject.name === 'chromium'
           ? ([

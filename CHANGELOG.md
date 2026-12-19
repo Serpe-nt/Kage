@@ -16,7 +16,10 @@ version's date is the day, in UTC, its tag was made.
   that page's address as its `final_url`, its title, its screenshot and
   its challenge signals, so a crawl took the file for landed there. On
   Camoufox a redirect whose target did not answer in time came with the
-  page's document, address and title. An answer with no content, a `304`
+  page's document, address and title, and so did a page that was answered
+  and whose document never came to the tab, its load broken off or out of
+  time: with the new page's status, and the old one's links, screenshot
+  and PDF too. An answer with no content, a `304`
   Chrome kept no page for and an address that did not answer in time came
   with its XHRs, log lines or challenge signals. None of it is reported
   now; a file's `final_url` is the address that answered with it.

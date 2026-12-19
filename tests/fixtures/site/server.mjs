@@ -624,6 +624,15 @@ setInterval(() => {
   '/slow': (_req, res, url) => {
     setTimeout(() => html(res, page('Slow', '<h1>Slow</h1>')), Number(url.searchParams.get('ms') ?? '1000'));
   },
+  // A page whose head and first byte come at once, with no `Content-Type`,
+  // and whose rest comes after `ms`: a browser waits for more of it to tell
+  // what it is, and shows the page before until then (follow-up of #106).
+  '/slow/body': (_req, res, url) => {
+    res.writeHead(200, { 'cache-control': 'no-store' });
+    res.write('<');
+    const rest = page('Slow body', '<h1>Slow body</h1>').slice(1);
+    setTimeout(() => res.end(rest), Number(url.searchParams.get('ms') ?? '1000'));
+  },
   // A link to a page that answers after 15 s: a click on it sends the
   // tab where nothing answers in time (QA round three, flows-04). With
   // `via=redirect` the link goes there by two redirects, and with

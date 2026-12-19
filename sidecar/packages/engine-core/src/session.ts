@@ -3122,6 +3122,16 @@ export class PageSession {
 
   // --- capture ----------------------------------------------------------
 
+  /** Whether the document the tab shows was loaded from an address; `false` where it cannot say. */
+  private async shows(address: string): Promise<boolean> {
+    if (withoutFragment(this.page.url()) === address) {
+      return true;
+    }
+    // A script may have given the page another address since.
+    const shown = await this.read<{ from: string | null }>(READ_SHOWN).catch(() => null);
+    return shown?.from != null && withoutFragment(shown.from) === address;
+  }
+
   /** Reads the page as it is into a page result. Captures a page can notice come last. */
   private async capture(
     url: string,
@@ -3261,14 +3271,22 @@ export class PageSession {
     // address is the answer's, and nothing of the page shown is read
     // (F116, crawl-02).
     const empty = noContentStatus(response) !== null;
-    // So does a file the browser saves: the load was broken off at its
-    // answer (F120). Its address, head and bytes are the result's.
-    const saved = extra.error?.code === 'aborted' && response !== null && !empty;
+    // So does an answer whose load failed before the browser showed it: a
+    // file it saves (F120), or a document of which too little came in time.
+    // The answer's address, head and bytes are the result's. A page that
+    // came and failed later (its time ran out on a selector) is still read.
+    const unseen =
+      extra.error !== null &&
+      !failedThere &&
+      !empty &&
+      response !== null &&
+      !isFollowed(response) &&
+      (extra.error.code === 'aborted' || !(await this.shows(withoutFragment(response.url()))));
     // Whether the page the tab shows is this result's at all. Where it is
     // not (an answer with no page, one that had not come by now), nothing
     // of it is reported: its address is none the result names, so that no
     // check of the result sees it either (the reviews of #106).
-    const own = held && pageless === null && unshown === null && !empty && !saved;
+    const own = held && pageless === null && unshown === null && !empty && !unseen;
     const loaded = own && !failedThere && unanswering === null;
     let domHtml: string | null = null;
     let domTruncated = false;
@@ -3386,7 +3404,7 @@ export class PageSession {
         failedThere || refusedTo !== null
           ? (sentTo ?? url)
           : (unshownAt ??
-            (empty || saved ? withoutFragment(response?.url() ?? url) : loaded ? shown : url)),
+            (empty || unseen ? withoutFragment(response?.url() ?? url) : loaded ? shown : url)),
       status: shownHead?.status ?? response?.status() ?? replacedStatus ?? unshown?.status ?? null,
       http_version:
         response === null || unanswering !== null
