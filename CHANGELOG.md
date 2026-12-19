@@ -22,7 +22,9 @@ version's date is the day, in UTC, its tag was made.
   a session holds its site's only while it re-reads the scout and stores
   the session, so a session for one site never holds up another site's
   `robots.txt`; a session for an IPv6 address counts for its site
-  (review of #113).
+  (review of #113). Whether a persona is the site's scout, and whether it
+  is still ready, is decided under that lock alone, so a scout replaced
+  meanwhile is no reason to refuse the session.
 - **The stop for the lock keeps its bound, and the API says `503` for
   every lookup before a site is asked (QA round four, F258).** The 20 s
   within which a server that stopped for its database's lock exits had no
