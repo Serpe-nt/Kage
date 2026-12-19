@@ -487,7 +487,27 @@ impl Backend for StoreBackend {
     }
 
     async fn save_attempt(&self, attempt: &Attempt) -> Result<(), SchedulerError> {
-        Ok(self.store.attempts().insert(attempt).await?)
+        match self.store.attempts().insert(attempt).await {
+            // Another worker of the job wrote an attempt of this number
+            // first: a claim that took the job over while the other's
+            // attempt was under way. This attempt reached the site too, and
+            // the request's record says so, under the next free number; the
+            // conflict is still reported, so that the job's worker ends the
+            // item from the request's record instead of going on beside the
+            // other worker (review of #113).
+            Err(error) if error.is_attempt_number_taken() => {
+                match self.store.attempts().insert_next(attempt).await {
+                    Ok(n) => {
+                        tracing::info!(request = %attempt.request_id, n, "an attempt whose number another worker wrote first is written after it");
+                    }
+                    Err(again) => {
+                        tracing::warn!(request = %attempt.request_id, error = %again, "an attempt whose number another worker wrote first could not be written");
+                    }
+                }
+                Err(error.into())
+            }
+            written => Ok(written?),
+        }
     }
 
     async fn finish(&self, record: &FetchRecord) -> Result<(), SchedulerError> {

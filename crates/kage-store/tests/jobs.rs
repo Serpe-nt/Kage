@@ -1635,13 +1635,48 @@ async fn a_worker_whose_lease_was_taken_over_ends_none_of_the_jobs_requests() {
         .insert_under(
             &FetchRecord {
                 id: ResultId::new(),
-                ..ended
+                ..ended.clone()
             },
             new,
         )
         .await
         .unwrap_err();
     assert!(again.is_record_conflict(), "{again}");
+
+    // A request of another job is not the lease's to end (review of #113).
+    let elsewhere = job(key.id, start, 1);
+    db.store
+        .jobs()
+        .create(&elsewhere, &items_of(&elsewhere), start)
+        .await
+        .unwrap();
+    let mut theirs = common::request(Some(key.id));
+    theirs.job_id = Some(elsewhere.id);
+    db.store.requests().insert(&theirs).await.unwrap();
+    let refused = db
+        .store
+        .results()
+        .insert_under(
+            &FetchRecord {
+                id: ResultId::new(),
+                request_id: theirs.id,
+                ..ended
+            },
+            new,
+        )
+        .await
+        .unwrap_err();
+    assert!(refused.is_lease_lost(), "{refused}");
+    assert!(
+        db.store
+            .results()
+            .get_by_request(theirs.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let open = db.store.requests().get(theirs.id).await.unwrap().unwrap();
+    assert_eq!((open.outcome, open.finished_at), (None, None));
 }
 
 /// The API writes what a crawl shows before its worker begins only while

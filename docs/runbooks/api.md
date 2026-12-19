@@ -1060,10 +1060,15 @@ held under the token of its claim, and a write under a token that is not
 the job's any more is refused (F249). The log says so at `info`, "the
 job's lease was taken over by another claim", and the job goes on under
 the server that holds it; it is never `paused` for `error` by it. A page
-the two had under way at once is one request: "an item's request was
+the two had under way at once is one request: "an item's request is
 under way elsewhere as well" at `info`, and its item ends from the stored
-result, or waits as `request_under_way` for a minute while there is none
-(the site may have been asked for it twice).
+result, or waits by itself as `request_under_way` for a minute while there
+is none (the site may have been asked for it twice; the second attempt is
+recorded under the next number). A job given back `paused` with that
+reason looks again a minute later. `kage_job_items_total` counts the item
+once. Ten such waits in a row under one claim fail the item `internal`
+with a `warn` line, "an item's request was found written by another
+worker too many times": a bug, not the lock; report it.
 
 For jobs: `kage_jobs{job_type,state}` (a growing `paused` is sites that
 are closed or personas that sleep; a growing `queued` is more work than
