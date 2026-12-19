@@ -694,9 +694,9 @@ describe('launchPlan', () => {
       return launchPlan(document, request(document, { locale }), host, '/p/page.pdf').layout;
     };
     for (const os of ['windows', 'macos'] as const) {
-      // Windows' and macOS's default for Quebec is the Canadian Multilingual
-      // Standard, for Romanian the standard layout.
-      expect(layoutOf(os, 'fr-CA')).toBe('ca(multix)');
+      // Windows' default for Romanian is the standard layout, for Quebec
+      // the Canadian French keyboard, as on Linux; macOS follows Windows.
+      expect(layoutOf(os, 'fr-CA')).toBe('ca(fr)');
       expect(layoutOf(os, 'ro-RO')).toBe('ro(std)');
       expect(layoutOf(os, 'de-DE')).toBe('de');
     }

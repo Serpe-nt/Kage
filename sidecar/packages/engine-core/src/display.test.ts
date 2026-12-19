@@ -77,14 +77,14 @@ describe('displays', () => {
 
 describe('keyboard layouts', () => {
   it('gives a locale the layout of its country, a language its main one, the rest the common one', () => {
-    expect(keyboardLayoutOf('de-DE')).toBe('de');
-    expect(keyboardLayoutOf('de-AT')).toBe('at');
-    expect(keyboardLayoutOf('en-GB')).toBe('gb');
-    expect(keyboardLayoutOf('fr-FR')).toBe('fr');
-    expect(keyboardLayoutOf('it-IT')).toBe('it');
-    expect(keyboardLayoutOf('fr')).toBe('fr');
-    expect(keyboardLayoutOf('en')).toBe('us');
-    expect(keyboardLayoutOf('ja-JP')).toBe('us');
+    expect(keyboardLayoutOf('de-DE', 'linux')).toBe('de');
+    expect(keyboardLayoutOf('de-AT', 'linux')).toBe('at');
+    expect(keyboardLayoutOf('en-GB', 'linux')).toBe('gb');
+    expect(keyboardLayoutOf('fr-FR', 'linux')).toBe('fr');
+    expect(keyboardLayoutOf('it-IT', 'linux')).toBe('it');
+    expect(keyboardLayoutOf('fr', 'linux')).toBe('fr');
+    expect(keyboardLayoutOf('en', 'linux')).toBe('us');
+    expect(keyboardLayoutOf('ja-JP', 'linux')).toBe('us');
   });
 
   it('gives a display its layout and its work area, and says so when it cannot', async () => {
@@ -168,12 +168,12 @@ describe('keyboard layouts', () => {
   };
 
   /**
-   * The locales whose people type on another keyboard under Windows and
-   * macOS than under Linux, with that keyboard; any other gets the one
-   * above (the review of #115).
+   * The locales whose people type on another keyboard under Windows than
+   * under Linux, with that keyboard (Microsoft's "Default Input Profiles
+   * (Input Locales) in Windows"); macOS follows Windows, unsourced. Any
+   * other gets the one above (the review of #115).
    */
   const LAYOUTS_OFF_LINUX: Readonly<Record<string, string>> = {
-    'fr-CA': 'ca(multix)',
     'ro-RO': 'ro(std)',
     'ro-MD': 'ro(std)',
   };
@@ -182,7 +182,9 @@ describe('keyboard layouts', () => {
     // A Quebec persona typed on France's AZERTY, Swiss French and Italian
     // personas on Swiss German, Luxembourg's French on AZERTY.
     expect(
-      Object.fromEntries(Object.keys(LAYOUTS).map((locale) => [locale, keyboardLayoutOf(locale)])),
+      Object.fromEntries(
+        Object.keys(LAYOUTS).map((locale) => [locale, keyboardLayoutOf(locale, 'linux')]),
+      ),
     ).toEqual(LAYOUTS);
   });
 
@@ -195,7 +197,11 @@ describe('keyboard layouts', () => {
       ).toEqual({ ...LAYOUTS, ...LAYOUTS_OFF_LINUX });
       expect(keyboardLayoutOf('ro', os)).toBe('ro(std)');
     }
-    expect(keyboardLayoutOf('fr-CA', 'linux')).toBe('ca(fr)');
+    // Windows' default for Quebec is the Canadian French keyboard too, not
+    // the Canadian Multilingual Standard (it was, up to round 3 of #115).
+    for (const os of ['linux', 'windows', 'macos'] as const) {
+      expect(keyboardLayoutOf('fr-CA', os)).toBe('ca(fr)');
+    }
     expect(keyboardLayoutOf('ro-RO', 'linux')).toBe('ro');
     // A script is not a country: Serbia's Latin is Serbia's, Taiwan's Han is Taiwan's.
     expect(languageAndRegionOf('sr-Latn-RS')).toEqual({ language: 'sr', region: 'rs' });
@@ -204,7 +210,7 @@ describe('keyboard layouts', () => {
     expect(languageAndRegionOf('de_AT')).toEqual({ language: 'de', region: 'at' });
     expect(languageAndRegionOf('fr')).toEqual({ language: 'fr', region: undefined });
     // Read as the country, `Latn` hid Austria: its people type on `at`, not `de`.
-    expect(keyboardLayoutOf('de-Latn-AT')).toBe('at');
+    expect(keyboardLayoutOf('de-Latn-AT', 'linux')).toBe('at');
   });
 
   it('starts a display with every layout a locale can get, each with its own keys (QA round four typing-03)', async () => {
@@ -215,7 +221,6 @@ describe('keyboard layouts', () => {
       be: [24, 'a'],
       br: [47, 'ç'],
       'ca(fr)': [61, 'é'],
-      'ca(multix)': [49, '/'],
       ch: [47, 'ö'],
       'ch(fr)': [47, 'é'],
       de: [29, 'z'],
