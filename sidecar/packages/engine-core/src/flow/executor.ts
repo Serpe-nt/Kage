@@ -594,6 +594,8 @@ export async function runFlow(
           await host.keepFront();
         }
         const timeout = Math.min(action.timeout_ms ?? DEFAULT_STEP_TIMEOUT_MS, Math.max(0, left));
+        // The wall clock, not the flow's `now`: the host compares it with
+        // when the browser asked for a navigation.
         stepBegan = Date.now();
         // Human steps take the time a person takes; the step's budget still ends them.
         const performed = await withTimeout(

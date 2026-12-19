@@ -408,16 +408,21 @@ after 30 s: the first read after the click waited out the limit). A click
 to a page that never answers is no stuck renderer (QA round four,
 flow-01; the review of #112). The engine says so of itself
 (`readsWaitForCommit`), and the session counts the read limit from when
-the navigation was asked, its redirect hops included, never past the end
-of a flow: once that is over, every read fails at once without asking
-Chrome ("the page the tab was sent to (…) did not answer within … ms of
-being asked") until the navigation ends. A step that read meanwhile fails
+the navigation was asked, its redirect hops included (patchright reports
+a hop's request finished before the next hop is asked: that ends no
+wait), and never lets a read wait past the end of a flow: once that is
+over, every read fails at once without asking Chrome anything ("the page
+the tab was sent to (…) did not answer within … ms of being asked") until
+the navigation ends. A step that read meanwhile fails
 `timeout: …`; one that failed otherwise (a wait for an address or an
 element that never came) fails so, with its own words after it, when the
-navigation was under way as it began and its time was over when it
-failed; deciding that asks the page nothing and costs no time. The result
+navigation was under way as it began and its time (the read limit from
+when it was asked, not the flow's end) was over when it failed; deciding
+that asks the page nothing and costs no time. The result
 names the address as `unanswered_url`, and Kage books the timeout to its
-site. The tab is kept within the request and replaced at the next one;
+site, even when that request failed after the step. The tab is kept
+within the request and replaced at the next one, as is any tab whose
+navigation is under way;
 the look at the focus between a flow's steps does not ask such a tab, nor
 does the way back's first look.
 

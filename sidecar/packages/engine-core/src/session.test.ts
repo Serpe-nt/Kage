@@ -171,8 +171,14 @@ interface Tabs {
   open(url: string): void;
   /** Whether a read waits for the document the tab waits for, as Chrome's does; Firefox's does not. */
   readsWait: boolean;
-  /** How often a page was asked to evaluate an expression. */
+  /** How often a page was asked anything: an expression, its title or its content. */
   evaluated: number;
+  /**
+   * Has the request the tab waits for fail, the browser showing its own
+   * error page in place of the page before (`waits=`; the second review
+   * of #112).
+   */
+  breakOff: () => void;
 }
 
 /**
@@ -211,7 +217,8 @@ interface Tabs {
  * response reported; with `reads` the page answers its reads meanwhile, as
  * Firefox's does (QA round four, flow-01). With `asks=<ms>` the tab is sent
  * there only that much later; with `hops=<n>&every=<ms>` the address
- * redirects to itself every `every` ms; with `relabels=<ms>` the page
+ * redirects to itself every `every` ms, each hop reported finished before
+ * the next is asked, as patchright reports it; with `relabels=<ms>` the page
  * changes its own address then, with `downloads=<ms>` a download of another
  * address begins then, with `commits=onheaders` the document comes as the
  * head of the page before is looked at (review of #112). One with
@@ -233,6 +240,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     frontable: true,
     readsWait: true,
     evaluated: 0,
+    breakOff: () => undefined,
     open: (url) => {
       const entry = {
         url,
@@ -361,8 +369,14 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     let movesOnLook: string | null = null;
     const page: DriverPage = {
       url: () => address,
-      title: () => reading(title),
-      content: () => reading('<html><body><p>A page</p></body></html>'),
+      title: () => {
+        tabs.evaluated += 1;
+        return reading(title);
+      },
+      content: () => {
+        tabs.evaluated += 1;
+        return reading('<html><body><p>A page</p></body></html>');
+      },
       mainFrame: () => mainFrame,
       frames: () => [mainFrame],
       goto: (url, options) => {
@@ -641,6 +655,9 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
                   status: () => 302,
                   headers: () => ({ 'content-type': 'text/html', location: waits }),
                 });
+                // As patchright reports a hop: finished, before the next is
+                // asked (the second review of #112).
+                emit('requestfinished', moved.request());
                 asked = answer(waits, 200, undefined, moved.request());
                 emit('request', asked.request());
               }, every * hop);
@@ -650,6 +667,11 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
               emit('requestfailed', asked.request());
               ended();
             });
+            tabs.breakOff = () => {
+              emit('requestfailed', asked.request());
+              address = 'chrome-error://chromewebdata/';
+              ended();
+            };
             // Its answer read to the end with no response reported.
             after('finishes', () => {
               emit('requestfinished', asked.request());
@@ -2217,7 +2239,10 @@ describe('a page that stops answering (F103)', () => {
     // past it.
     expect(Date.now() - began).toBeLessThan(1500 + 2500);
     expect(run.steps).toHaveLength(2);
-    expect(run.steps[1]?.error).toMatch(/^timeout: the page the tab was sent to \(/);
+    // The flow's end is no end of the document's time: the step keeps its
+    // own words (the second review of #112); the last page, which could not
+    // be read by then, is the timeout of where the tab was sent.
+    expect(run.steps[1]?.error).toMatch(/^the URL did not match/);
     expect(run.final?.result).toMatchObject({ error: { code: 'timeout' }, unanswered_url: dead });
   });
 
@@ -2252,6 +2277,83 @@ describe('a page that stops answering (F103)', () => {
     expect(steps[3]?.duration_ms).toBeLessThan(200);
     // Nor did it ask the page: Chrome would hold that question too.
     expect(evaluated[3]).toBe(evaluated[1]);
+  });
+
+  it('counts a redirect that came during a step from when its navigation was asked (the second review of #112)', async () => {
+    const { session: on } = session(500);
+    const dead = site('/dead');
+    const run = await flowOn(on, [
+      // The tab is sent on at once; the redirect comes 300 ms later, while
+      // the next step waits.
+      { action: 'goto', url: site(`/a?waits=${encodeURIComponent(dead)}&hops=1&every=300`) },
+      { action: 'wait_for', url: '**/never', timeout_ms: 900 },
+    ]);
+    // The navigation was under way as the step began, a redirect's hop is
+    // no new one, and its time was over when the step failed.
+    expect(run.steps[1]?.error).toMatch(/^timeout: the page the tab was sent to \(/);
+    expect(run.final?.result.unanswered_url).toBe(dead);
+  });
+
+  it('keeps the words of a step whose flow ran out before the document it waited for was out of time (the second review of #112)', async () => {
+    const { session: on } = session(5000);
+    const dead = site('/dead');
+    const run = await flowOn(
+      on,
+      [
+        { action: 'goto', url: site(`/a?waits=${encodeURIComponent(dead)}&asks=300`) },
+        { action: 'wait_for', ms: 500 },
+        // Under way when this step began, asked 5 s before its time is over:
+        // the flow's end comes first.
+        { action: 'wait_for', url: '**/never' },
+      ],
+      1500,
+    );
+    expect(run.steps[2]).toMatchObject({ ok: false });
+    expect(run.steps[2]?.error ?? '').not.toMatch(/^timeout: /);
+  });
+
+  it('names the address a failed step was reported a timeout of, though its request failed before the last page (the second review of #112)', async () => {
+    const { session: on, tabs } = session(500);
+    const dead = site('/dead');
+    const events: FlowEvent[] = [];
+    await on.flow(
+      {
+        actions: [
+          { action: 'goto', url: site(`/a?waits=${encodeURIComponent(dead)}`) },
+          { action: 'wait_for', url: '**/never', timeout_ms: 900 },
+        ],
+        capture,
+      },
+      env,
+      (event) => {
+        events.push(event);
+        if (event.type === 'step' && !event.ok) {
+          // The request fails between the step and the last page: the
+          // browser shows its own error page.
+          tabs.breakOff();
+        }
+      },
+    );
+    const steps = events.flatMap((event) => (event.type === 'step' ? [event] : []));
+    const final = events.flatMap((event) => (event.type === 'final' ? [event] : []))[0];
+    expect(steps[1]?.error).toMatch(/^timeout: /);
+    expect(final?.result.unanswered_url).toBe(dead);
+  });
+
+  it('gives a named tab whose page sent it on meanwhile a fresh tab for the next request (the second review of #112)', async () => {
+    const { session: on, tabs } = session(5000);
+    const dead = site('/dead');
+    // The page's script sends the tab on once it was read: the navigation
+    // is under way, its time not over, as the next request comes.
+    const first = await navigate(on, site(`/a?waits=${encodeURIComponent(dead)}&asks=200`), {
+      tab: 'job',
+    });
+    expect(first.error).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const next = await navigate(on, site('/b'), { tab: 'job' });
+    expect(tabs.fresh).toBe(1);
+    expect(next.error).toBeNull();
+    expect(next.unanswered_url ?? null).toBeNull();
   });
 
   it('reports a page whose document came while it was captured as unread all the same (review of #112)', async () => {

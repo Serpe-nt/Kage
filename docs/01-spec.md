@@ -2114,9 +2114,12 @@ within the read limit of being asked (§10.6), and a step fails so when it
 read the page then. A step that failed otherwise (a wait for an address
 or an element of the page that never came, a step out of its budget)
 fails so too, `timeout: …` with its own words after it, when the
-navigation was under way as the step began and its document's time was
-over when the step failed; a step that failed sooner, or while a
-navigation begun during it was under way, keeps its own words. The
+navigation was under way as the step began and its document's time (the
+read limit from when it was asked; the flow's end bounds the reads, not
+that time) was over when the step failed; a step that failed sooner, or
+while a navigation begun during it was under way, keeps its own words.
+The final page names the address such a step was failed for even when
+its request failed after the step (the browser's error page). The
 consequence for Kage: the first is booked as the address's timeout,
 which Kage retries as it retries a timeout, the second as the flow's
 own failure (`flow_step_failed`), not retried, and no site is booked a
@@ -2195,15 +2198,21 @@ takes a fresh tab whatever it names. In Chrome, which answers no read of
 a tab between two documents until the next one comes, a read while the
 tab waits for a new document of its main frame (asked for, and neither
 it nor a redirect's next hop of it answered, failed, finished or turned
-into a download; the hops of one redirect chain are one wait, and a
-change of address by the page's own script ends nothing) is no stuck
+into a download; the hops of one redirect chain are one wait, a hop the
+driver reports finished before its next hop is asked included, and a
+change of address by the page's own script, before the navigation is
+asked or after, ends nothing) is no stuck
 renderer's either: it waits until the read limit counted from when that
-navigation was asked, and no longer than the flow that runs has time.
-That document did not come in time: every read then fails at once, as a
-`timeout` of the address the tab was sent to, without asking the
-browser, until that navigation ends; the page is not given up for it
-within the request, a read after that navigation is bounded anew, and
-the next request takes a fresh tab. A step of a flow that met it fails
+navigation was asked, whatever the read (a screenshot's too), and no
+longer than the flow that runs has time; a read already under way when
+the navigation is asked is bounded so from then on. That document did not
+come in time: every read then fails at once, as a `timeout` of the
+address the tab was sent to, without asking the browser anything, until
+that navigation ends; the page is not given up for it within the
+request, a read after that navigation is bounded anew, and the next
+request takes a fresh tab, as it does whenever a navigation of the tab is
+under way, in time or not. A redirect's hops are described from what
+the driver reported of them, not asked again. A step of a flow that met it fails
 `timeout: …` (§10.5), and a capture reports it as its error with the
 address as `unanswered_url`; a capture that began so reports it so even
 when the document comes while it runs. The look at the focus around a

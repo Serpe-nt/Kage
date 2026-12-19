@@ -4138,6 +4138,10 @@ export function defineParitySuite(subject: ParitySubject): void {
         // The step reports what kept it from the page, as a navigation's
         // timeout, which Kage books to the address that never answered.
         const step = run.steps.at(-1);
+        // The hand's click itself takes its usual time (41a88333 gave it room).
+        expect(run.steps.find((done) => done.action === 'click')?.duration_ms ?? 0).toBeLessThan(
+          5000,
+        );
         expect(step).toMatchObject({ action: 'assert', ok: false });
         expect(step?.error ?? '').toMatch(/^timeout: /);
         expect(step?.error).toContain(slow);
@@ -4162,6 +4166,10 @@ export function defineParitySuite(subject: ParitySubject): void {
         }),
       );
       const step = run.steps.at(-1);
+      // The hand's click itself takes its usual time (41a88333 gave it room).
+      expect(run.steps.find((done) => done.action === 'click')?.duration_ms ?? 0).toBeLessThan(
+        5000,
+      );
       expect(step).toMatchObject({ action: 'wait_for', ok: false });
       expect(run.final.result.unanswered_url).toBe(slow);
       if (subject.name === 'chromium') {
@@ -4172,6 +4180,33 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(step?.error).toContain('the URL did not match');
       } else {
         // Firefox reads the page before at once: the step's own words (F235).
+        expect(step?.error ?? '').toMatch(/^the URL did not match/);
+      }
+    });
+
+    it('counts a redirect that comes during a step from when the click sent the tab on (the second review of #112)', async () => {
+      const slow = named('/slow?ms=30000');
+      // The link's address answers its redirect only 4 s after the click,
+      // while the next step waits.
+      const hop = `/redirect/slow?ms=4000&to=${encodeURIComponent('/slow?ms=30000')}`;
+      const run = await withContext('flow-onward-slow-hop', (context) =>
+        flow(context, {
+          timeout_ms: 40_000,
+          actions: [
+            { action: 'goto', url: named(`/onward?to=${encodeURIComponent(hop)}`) },
+            { action: 'click', selector: '#onward', timeout_ms: 8000 },
+            { action: 'wait_for', url: '**/slow*', timeout_ms: 11_000 },
+          ],
+        }),
+      );
+      const step = run.steps.at(-1);
+      expect(step).toMatchObject({ action: 'wait_for', ok: false });
+      expect(run.final.result.unanswered_url).toBe(slow);
+      if (subject.name === 'chromium') {
+        // One navigation, its redirect included, under way since the click.
+        expect(step?.error ?? '').toMatch(/^timeout: /);
+        expect(step?.error).toContain(slow);
+      } else {
         expect(step?.error ?? '').toMatch(/^the URL did not match/);
       }
     });
@@ -4191,6 +4226,10 @@ export function defineParitySuite(subject: ParitySubject): void {
         }),
       );
       const step = run.steps.at(-1);
+      // The hand's click itself takes its usual time (41a88333 gave it room).
+      expect(run.steps.find((done) => done.action === 'click')?.duration_ms ?? 0).toBeLessThan(
+        5000,
+      );
       expect(step).toMatchObject({ action: 'wait_for', ok: false });
       expect(step?.error ?? '').toMatch(/^the URL did not match/);
       expect(run.final.result.unanswered_url).toBe(slow);
@@ -4217,6 +4256,10 @@ export function defineParitySuite(subject: ParitySubject): void {
           }),
         );
         const step = run.steps.at(-1);
+        // The hand's click itself takes its usual time (41a88333 gave it room).
+        expect(run.steps.find((done) => done.action === 'click')?.duration_ms ?? 0).toBeLessThan(
+          5000,
+        );
         expect(run.final.result.error?.message ?? '').not.toContain('renderer is stuck');
         if (subject.name === 'chromium') {
           // Still the wait for the page the click sent the tab to.
