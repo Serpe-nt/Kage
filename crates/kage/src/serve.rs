@@ -166,14 +166,16 @@ const SAY_WITHIN: Duration = Duration::from_millis(500);
 /// Calls `exit` once `within` is over, and says first that the stop ran
 /// out of time (`say`) from a thread of its own: a log that does not
 /// return (a stdout nobody reads) never holds the exit up past
-/// [`SAY_WITHIN`], which is part of `within` (review of #113).
+/// [`SAY_WITHIN`], or half of `within` if that is less, which is part of
+/// `within` (review of #113).
 fn watch_the_stop(
     within: Duration,
     code: i32,
     say: impl FnOnce() + Send + 'static,
     exit: impl FnOnce(i32),
 ) {
-    std::thread::sleep(within.saturating_sub(SAY_WITHIN));
+    let grace = SAY_WITHIN.min(within / 2);
+    std::thread::sleep(within.saturating_sub(grace));
     let (said, heard) = std::sync::mpsc::channel();
     // A thread that could not be started drops the sender with it: the
     // wait below ends at once.
@@ -183,7 +185,7 @@ fn watch_the_stop(
             say();
             let _ = said.send(());
         });
-    let _ = heard.recv_timeout(SAY_WITHIN);
+    let _ = heard.recv_timeout(grace);
     exit(code);
 }
 
@@ -1758,6 +1760,30 @@ mod lock_tests {
         });
         assert_eq!(exited.recv_timeout(Duration::from_secs(5)), Ok(1));
         assert!(began.elapsed() < Duration::from_secs(3));
+        watching.join().unwrap();
+
+        // A time shorter than the log's grace is kept all the same.
+        let (told, exited) = std::sync::mpsc::channel();
+        let (_held, stuck) = std::sync::mpsc::channel::<()>();
+        let began = std::time::Instant::now();
+        let watching = std::thread::spawn(move || {
+            super::watch_the_stop(
+                Duration::from_millis(200),
+                1,
+                move || {
+                    let _ = stuck.recv();
+                },
+                move |code| {
+                    let _ = told.send(code);
+                },
+            );
+        });
+        assert_eq!(exited.recv_timeout(Duration::from_secs(5)), Ok(1));
+        assert!(
+            began.elapsed() < Duration::from_millis(450),
+            "{:?}",
+            began.elapsed()
+        );
         watching.join().unwrap();
     }
 
