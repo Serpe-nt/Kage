@@ -1736,6 +1736,121 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('reports nothing of another page: of the one a reused tab still shows where the address typed into it brought none, and in a flow the log lines of each page as its own', async () => {
+      const json = { content_types: ['application/json'], max_bytes: 10_000 };
+      const all: CaptureOptions = {
+        ...NO_CAPTURE,
+        dom: true,
+        links: true,
+        xhr: json,
+        console: true,
+        screenshot: { full_page: false, format: 'png' },
+      };
+      const look = (result: PageResult) =>
+        JSON.stringify({
+          final_url: result.final_url,
+          status: result.status,
+          title: result.title,
+          dom: result.dom_html?.slice(0, 80),
+          xhr: result.xhr.length,
+          console: result.console.length,
+          challenge: result.challenge,
+          error: result.error,
+        });
+      const via = (to: string) => named(`/guard/redirect?to=${encodeURIComponent(to)}`);
+      const typed: [address: string, at: string, status: number | null, error: string][] = [
+        ...(['/no-content?delay=400', '/no-content?status=205&delay=400'] as const).map(
+          (path): [string, string, number, string] => [
+            named(path),
+            named(path),
+            path.includes('205') ? 205 : 204,
+            'aborted',
+          ],
+        ),
+        // A file the browser saves: its tab stays where it was (F120).
+        [named('/download?typed'), named('/download?typed'), 200, 'aborted'],
+        [via('/download?via'), named('/download?via'), 200, 'aborted'],
+        // Nothing answered in time, straight and behind a redirect.
+        [named('/slow?ms=15000'), named('/slow?ms=15000'), null, 'timeout'],
+        [via('/slow?ms=15000'), via('/slow?ms=15000'), 302, 'timeout'],
+        // Chrome's 304 of a page it has not kept (Camoufox shows it).
+        ...(subject.name === 'chromium'
+          ? ([
+              [
+                named('/status/not-modified?id=typed'),
+                named('/status/not-modified?id=typed'),
+                304,
+                'aborted',
+              ],
+            ] as [string, string, number, string][])
+          : []),
+      ];
+      await withContext('provenance', async (context) => {
+        for (const [index, [address, at, status, error]] of typed.entries()) {
+          const tab = `job-${index}`;
+          const before = await go(context, named('/polling'), {
+            tab,
+            capture: all,
+            wait: { until: 'load', extra_ms: 400 },
+          });
+          // What the page in the tab has to give, so that the rest says something.
+          expect(before.xhr.length, look(before)).toBeGreaterThan(0);
+          expect(before.console.length, look(before)).toBeGreaterThan(0);
+          expect(before.challenge.vendors, look(before)).toEqual(['cloudflare']);
+          const result = await go(context, address, { tab, capture: all, timeout_ms: 1500 });
+          expect(result, `${address} ${look(result)}`).toMatchObject({
+            url: address,
+            final_url: at,
+            status,
+            error: { code: error },
+            title: null,
+            dom_html: null,
+            links: null,
+            screenshot: null,
+            xhr: [],
+            console: [],
+            challenge: {
+              vendors: [],
+              script_hosts: [],
+              iframe_hosts: [],
+              interstitial: false,
+              marker: null,
+            },
+          });
+        }
+        if (subject.name === 'chromium') {
+          // Chrome's own line on an error document comes with that document,
+          // and is its.
+          const missing = await go(context, named('/polling/missing'), { capture: all });
+          expect(missing.console, look(missing)).toMatchObject([
+            { source: 'network', url: named('/polling/missing') },
+          ]);
+        }
+        const run = await flow(context, {
+          actions: [
+            { action: 'goto', url: named('/polling') },
+            { action: 'wait_for', ms: 1000 },
+            { action: 'goto', url: named('/landing') },
+            { action: 'extract', capture: { ...NO_CAPTURE, console: true } },
+            { action: 'back' },
+            { action: 'wait_for', ms: 200 },
+            { action: 'extract', capture: { ...NO_CAPTURE, console: true } },
+          ],
+        });
+        const [landed, again] = run.steps.flatMap((step) =>
+          step.capture === null ? [] : [step.capture],
+        );
+        // About twenty lines were the page before's. The few it wrote between
+        // the next page's answer and the browser's commit of it still count
+        // as that one's.
+        expect(landed?.final_url).toBe(named('/landing'));
+        expect(landed?.console.length).toBeLessThanOrEqual(8);
+        // The page that came back has lines of its own again.
+        expect(again?.final_url).toBe(named('/polling'));
+        expect(again?.console.length).toBeGreaterThan(0);
+      });
+    });
+
     it('reports failures as what they are and keeps what it has', async () => {
       await withContext('failures', async (context) => {
         const slow = await go(context, named('/slow?ms=4000'), { timeout_ms: 1000 });

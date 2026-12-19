@@ -9,6 +9,30 @@ version's date is the day, in UTC, its tag was made.
 
 ### Fixed
 
+- **A crawl's result says nothing of the page its tab was on before
+  (follow-up of #106's reviews).** An address typed into a tab that is
+  used again (a crawl's) and that brought no page left the page before in
+  the tab, and the result carried it. A file the browser saved came with
+  that page's address as its `final_url`, its title, its screenshot and
+  its challenge signals, so a crawl took the file for landed there. On
+  Camoufox a redirect whose target did not answer in time came with the
+  page's document, address and title. An answer with no content, a `304`
+  Chrome kept no page for and an address that did not answer in time came
+  with its XHRs, log lines or challenge signals. None of it is reported
+  now; a file's `final_url` is the address that answered with it.
+- **The content of a flow's capture is its own page's (follow-up of #106's
+  reviews).** The `console` of a capture held every line since the flow's
+  start, whatever page logged it; it now holds those of the page it
+  names, and so does the result of a navigation that came by a link of
+  another page. Data a page asked for and got after the tab had gone on
+  counted as the next page's. The capture of a `goto` the site answered
+  with no page is that answer also where a navigation of the page before
+  was answered as the capture began: it had that one's status at the page
+  before's address.
+- **`kage fetch --json` says nothing of a page the SSRF guard refused.**
+  Its `challenge` named the hosts of that page's scripts and frames and
+  the vendor it saw; the page's links were kept on the result inside Kage
+  too, where nothing read them.
 - **A crawl's retry that waits by itself keeps only who tried it
   (review of #109, F240).** It kept who it might not have when it began
   to wait, the crawl's scouts and other places' visitors with those that
@@ -280,11 +304,7 @@ version's date is the day, in UTC, its tag was made.
   brings a page comes. Still open: what arrives between that answer and
   the browser's commit of the new document is counted as the new page's
   (a window the browser bounds: Chrome waits for body bytes to sniff a
-  page sent without a `Content-Type`); a typed address in a reused tab,
-  or a crawl's click, answered with no page (`204`, `205`, a `304` the
-  browser kept no page for) still carries the XHRs, console lines and
-  challenge signals of the page the tab shows; and a flow's console lines
-  are the flow's, from its start.
+  page sent without a `Content-Type`).
 - **A revalidated page's header order on Chrome, documented (QA round
   four, b85-02).** A page Chrome revalidated (answered `304`) has its
   lines in the order Chrome's debugger announces them, not the site's:

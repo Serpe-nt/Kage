@@ -188,7 +188,10 @@ interface Tabs {
   /** Has the page go to an address that answers at once (the fourth review of #112). */
   goes: (to: string) => void;
   /** Reports an answer of another navigation of the tab, which goes on waiting (the fourth review of #112). */
-  answers: (url: string) => void;
+  /** With `status` as that one: a `204` leaves the tab where it is. */
+  answers: (url: string, status?: number) => void;
+  /** Has the page ask for data; what is returned reports the answer. */
+  asks: (url: string) => () => void;
   /** Has the page fetch data whose body takes `ms` to read (the second review of #116). */
   fetches: (url: string, ms: number) => void;
   /** Every read of a page: the tab it was asked of (`0` the first, `1` the first fresh one), and what (F252). */
@@ -249,6 +252,12 @@ const sleep = (ms: number) =>
  * `brokenoff` in it is asked for and broken off with no answer, the tab
  * still on the page before, as Chrome breaks off a `304` it kept no page
  * for; with `stuck` in it too, the page before answers no read from then on.
+ * One with `stays=<what>` leaves the tab on the page before, which fetches,
+ * logs a line and asks for a challenge vendor's script before and after the
+ * answer: a `204`, a `file` the browser saves, a redirect (`hop`) whose
+ * target never answers, or `never`. One with `logs=<line>` logs it once it
+ * loaded, and `asksin` has the page before ask for data that comes after
+ * the answer.
  * Each tab keeps a history as Chrome keeps it: the blank page it began
  * with stays an entry, every navigation adds one, and the browser's own way
  * back moves to the entry before without asking anyone for it.
@@ -268,6 +277,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     sendOn: () => undefined,
     goes: () => undefined,
     answers: () => undefined,
+    asks: () => () => undefined,
     fetches: () => undefined,
     reads: [],
     open: (url) => {
@@ -348,8 +358,15 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
       address = to;
       emit('response', there);
     };
-    tabs.answers = (url) => {
-      emit('response', answer(url));
+    tabs.answers = (url, status = 200) => {
+      emit('response', answer(url, status));
+    };
+    tabs.asks = (url) => {
+      const there = fetched(url);
+      emit('request', there.request());
+      return () => {
+        emit('response', there);
+      };
     };
     tabs.fetches = (url, ms) => {
       emit('response', fetched(url, { ms, first: () => undefined }));
@@ -537,6 +554,41 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
           }
           return Promise.reject(new Error('page.goto: net::ERR_ABORTED'));
         }
+        const stays = sent('stays');
+        if (stays !== null) {
+          const polled = () => {
+            tabs.asks(site('/api/polled'))();
+            const script = answer(site('/cdn-cgi/challenge-platform/polled.js')).request();
+            emit('request', {
+              ...script,
+              resourceType: () => 'script',
+              isNavigationRequest: () => false,
+            });
+            consoleLog.add({ level: 'info', source: 'console-api', text: 'polled', url: address });
+          };
+          const there =
+            stays === 'hop'
+              ? answer(url, 302, site('/silent'))
+              : answer(url, stays === '204' ? 204 : 200);
+          emit('request', there.request());
+          polled();
+          if (stays !== 'never') {
+            emit('response', there);
+          }
+          if (stays === 'hop') {
+            emit('request', answer(site('/silent'), 200, undefined, there.request()).request());
+          }
+          polled();
+          return Promise.reject(
+            new Error(
+              stays === '204'
+                ? 'page.goto: net::ERR_ABORTED'
+                : stays === 'file'
+                  ? 'page.goto: Download is starting'
+                  : 'page.goto: Timeout 100ms exceeded.',
+            ),
+          );
+        }
         const toUnkept = sent('tounkept');
         if (toUnkept !== null) {
           // Chrome: a redirect to a `304` it kept no page for; the driver
@@ -643,14 +695,21 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
         const response = answer(url, url.includes('revalidated') ? 304 : 200);
         emit('request', response.request());
         if (url.includes('stray')) {
-          // The page the tab still shows fetches before this one answers.
+          // The page the tab still shows fetches and logs before this one answers.
           emit('response', fetched(site('/api/stray')));
+          consoleLog.add({ level: 'info', source: 'console-api', text: 'stray', url: address });
         }
+        const late = url.includes('asksin') ? tabs.asks(site('/api/late')) : null;
         address = url;
         history.push(url);
         emit('response', response);
+        late?.();
         emit('domcontentloaded');
         emit('load');
+        const line = sent('logs');
+        if (line !== null) {
+          consoleLog.add({ level: 'info', source: 'console-api', text: line, url });
+        }
         if (moves !== null) {
           // The page's own script sends the tab on; nothing answers.
           emit('request', answer(moves).request());
@@ -917,13 +976,15 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
       return tabs.readsWait;
     },
     classifyError: (thrown) =>
-      String(thrown).includes('ERR_ABORTED')
+      /ERR_ABORTED|Download is starting/.test(String(thrown))
         ? { code: 'aborted', message: String(thrown), net_error: 'ERR_ABORTED' }
-        : {
-            code: 'navigation_failed',
-            message: String(thrown),
-            net_error: 'ERR_NAME_NOT_RESOLVED',
-          },
+        : / \d+ms exceeded/.test(String(thrown))
+          ? { code: 'timeout', message: String(thrown), net_error: null }
+          : {
+              code: 'navigation_failed',
+              message: String(thrown),
+              net_error: 'ERR_NAME_NOT_RESOLVED',
+            },
     settleAfterFailure: () => {
       const settle = onSettle;
       onSettle = null;
@@ -974,6 +1035,9 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
   };
   return { driver, driven, tabs };
 }
+
+/** A filter for the data the pages of these tests fetch. */
+const JSON_DATA = { content_types: ['application/json'], max_bytes: 10_000 };
 
 describe('the tab a request runs in (F96)', () => {
   const env: OperationEnv = {
@@ -1153,13 +1217,141 @@ describe('the tab a request runs in (F96)', () => {
         error: { code: 'aborted' },
       },
     });
-    // Answered before the capture looks, while it waits for the bodies of
-    // what was fetched: that navigation took the state over, and nothing
-    // the page before fetched until then is its.
-    const taken = await finalAfter(
-      site(`/nocontent?latemoves=${encodeURIComponent(site('/elsewhere'))}`),
+    // Answered while the body of what the page before fetched comes: the
+    // capture does not wait for that body, and is the answer too. It was a
+    // mix of both, the status of the one at the address of the other.
+    const late = site(`/nocontent?latemoves=${encodeURIComponent(site('/elsewhere'))}`);
+    expect(await finalAfter(late)).toMatchObject({
+      url: late,
+      final_url: late,
+      status: 204,
+      error: { code: 'aborted' },
+      xhr: [],
+      console: [],
+    });
+  });
+
+  it('reports nothing of the page the tab still shows for a typed address that brought none', async () => {
+    const wanted = { ...capture, raw: true, xhr: JSON_DATA, console: true };
+    for (const [stays, reads, status, error] of [
+      ['204', true, 204, 'aborted'],
+      ['file', true, 200, 'aborted'],
+      ['hop', true, 302, 'timeout'],
+      // Firefox answers the reads of the page before meanwhile.
+      ['hop', false, 302, 'timeout'],
+      ['never', true, null, 'timeout'],
+      ['never', false, null, 'timeout'],
+    ] as const) {
+      const { session: on, tabs } = session();
+      tabs.readsWait = reads;
+      const before = await navigate(on, site('/a?logs=before'), { tab: 'job', capture: wanted });
+      expect(before).toMatchObject({ title: 'A page', console: [{ text: 'before' }] });
+      const url = site(`/b?stays=${stays}`);
+      const result = await navigate(on, url, {
+        tab: 'job',
+        capture: { ...wanted, screenshot: { full_page: false, format: 'png' } },
+      });
+      expect(tabs.fresh).toBe(0);
+      expect(result, `${stays} ${String(reads)}`).toMatchObject({
+        url,
+        final_url: url,
+        status,
+        error: { code: error },
+        title: null,
+        dom_html: null,
+        screenshot: null,
+        xhr: [],
+        console: [],
+        challenge: { vendors: [], script_hosts: [], iframe_hosts: [], interstitial: false },
+      });
+      // The file's own bytes are the answer's, not the page's.
+      expect(result.raw_body === null).toBe(stays !== 'file' && stays !== '204' && stays !== 'hop');
+    }
+  });
+
+  it('reports nothing of a page that went on by itself to an answer with no page, which the result then is', async () => {
+    const { session: on, tabs } = session();
+    const wanted = { ...capture, xhr: JSON_DATA, console: true };
+    setTimeout(() => {
+      tabs.answers(site('/gone'), 204);
+    }, 100);
+    const result = await navigate(on, site('/y?polls&logs=first'), {
+      capture: wanted,
+      dwell_ms: 300,
+    });
+    expect(result).toMatchObject({
+      final_url: site('/gone'),
+      status: 204,
+      title: null,
+      dom_html: null,
+      xhr: [],
+      console: [],
+    });
+  });
+
+  it('gives each page of a flow the log lines written while the tab was on it', async () => {
+    const { session: on } = session();
+    const lines = { ...capture, dom: false, console: true };
+    const events: FlowEvent[] = [];
+    await on.flow(
+      {
+        actions: [
+          { action: 'goto', url: site('/a?logs=one') },
+          // The page before logs once more while the tab waits for this one.
+          { action: 'goto', url: site('/b?stray&logs=two') },
+          { action: 'extract', capture: lines },
+          { action: 'back', human: false },
+          { action: 'extract', capture: lines },
+          { action: 'goto', url: site('/c?logs=three') },
+        ],
+        capture: lines,
+      },
+      env,
+      (event) => events.push(event),
     );
-    expect(taken).toMatchObject({ status: 200, error: null, xhr: [] });
+    const said = events.flatMap((event) => {
+      const result = event.type === 'final' ? event.result : event.capture;
+      return result === null ? [] : [result.console.map((entry) => entry.text)];
+    });
+    expect(said).toEqual([['two'], ['one'], ['three']]);
+  });
+
+  it('gives data to the page that asked for it, whenever it comes', async () => {
+    const { session: on, tabs } = session();
+    const data = { ...capture, dom: false, xhr: JSON_DATA };
+    const events: FlowEvent[] = [];
+    const answers: (() => void)[] = [];
+    await on.flow(
+      {
+        actions: [
+          { action: 'goto', url: site('/a') },
+          // Asked by the page before, after the tab was sent on.
+          { action: 'goto', url: site('/b?asksin') },
+          { action: 'extract', capture: data },
+          { action: 'back', human: false },
+        ],
+        capture: data,
+      },
+      env,
+      (event) => {
+        events.push(event);
+        if (event.type === 'step' && event.index === 0) {
+          answers.push(tabs.asks(site('/api/of-a')));
+        }
+        if (event.type === 'step' && event.index === 1) {
+          // The first page's data comes while the second is there.
+          tabs.asks(site('/api/of-b'))();
+          for (const come of answers) {
+            come();
+          }
+        }
+      },
+    );
+    const got = events.flatMap((event) => {
+      const result = event.type === 'final' ? event.result : event.capture;
+      return result === null ? [] : [result.xhr.map((entry) => entry.url)];
+    });
+    expect(got).toEqual([[site('/api/of-b')], [site('/api/of-a')]]);
   });
 
   it('reads the final page as every step’s: a navigation the page starts meanwhile is a document of its own (review of #106)', async () => {
