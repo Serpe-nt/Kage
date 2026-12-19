@@ -13,6 +13,7 @@ import type {
 import {
   DisplayPool,
   EngineError,
+  focusTopWindow,
   KeptHeads,
   majorOfVersion,
   parseFingerprint,
@@ -201,6 +202,10 @@ export class FirefoxEngine implements Engine {
         },
       });
       const page = browser.pages()[0] ?? (await browser.newPage());
+      // No window manager gives the window the keyboard focus: the engine
+      // does, as one does to a window that opens. Firefox composes dead
+      // keys only in a window that has it (`basePreferences`).
+      await focusTopWindow(display.name);
       const applied: AppliedIdentity = {
         claimed_os: document.claimed_os,
         user_agent: document.user_agent,

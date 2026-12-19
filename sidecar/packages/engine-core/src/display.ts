@@ -2,6 +2,8 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { promisify } from 'node:util';
 
+import type { ClaimedOs } from '@kage/contract';
+
 import { EngineError } from './engine.js';
 import { X11Connection } from './x11/connection.js';
 import { announceWorkArea, type WorkArea } from './x11/workarea.js';
@@ -184,7 +186,22 @@ const LAYOUT_BY_LOCALE: Readonly<Record<string, string>> = {
   'fr-ch': 'ch(fr)',
   'it-ch': 'ch(fr)',
   'fr-lu': 'ch(fr)',
+  'lb-lu': 'ch(fr)',
   'pt-br': 'br',
+  'es-us': 'latam',
+};
+
+/**
+ * Where Windows and macOS give a locale another keyboard than a Linux
+ * desktop does (QA round four typing-03, the review of #115): Canadian
+ * French is the Canadian Multilingual Standard (CSA) there, which has
+ * `à`, `è`, `ù`, `ç` on keys of their own, and Romanian is the
+ * standard layout (`ă`, `â`, `î` on keys, no AltGr), which xkb has as
+ * a variant (Linux defaults to the secondary layout of the standard).
+ */
+const LAYOUT_BY_LOCALE_OFF_LINUX: Readonly<Record<string, string>> = {
+  'fr-ca': 'ca(multix)',
+  ro: 'ro(std)',
 };
 
 /** Countries of Latin America (and `419`, the region itself), whose Spanish is typed on `latam`. */
@@ -257,9 +274,21 @@ const LAYOUT_BY_LANGUAGE: Readonly<Record<string, string>> = {
  * most keyboards are sold with. Up to F243 only the region or else the
  * language decided: `fr-CA` typed on France's AZERTY, `fr-CH` and `it-CH`
  * on Swiss German, `fr-LU` on AZERTY.
+ *
+ * @param os the operating system the persona claims: where Windows and
+ *   macOS give a locale another keyboard than Linux does, the persona
+ *   types on theirs (`fr-CA`, Romanian).
  */
-export function keyboardLayoutOf(locale: string): string {
-  const [language = 'en', region] = locale.toLowerCase().split('-');
+export function keyboardLayoutOf(locale: string, os: ClaimedOs = 'linux'): string {
+  const { language, region } = languageAndRegionOf(locale);
+  const offLinux =
+    os === 'linux'
+      ? undefined
+      : (LAYOUT_BY_LOCALE_OFF_LINUX[region === undefined ? language : `${language}-${region}`] ??
+        (region === undefined ? undefined : LAYOUT_BY_LOCALE_OFF_LINUX[language]));
+  if (offLinux !== undefined) {
+    return offLinux;
+  }
   if (region === undefined) {
     return LAYOUT_BY_LANGUAGE[language] ?? 'us';
   }
@@ -272,6 +301,22 @@ export function keyboardLayoutOf(locale: string): string {
     LAYOUT_BY_LANGUAGE[language] ??
     'us'
   );
+}
+
+/**
+ * The language and the region of a BCP 47 tag, skipping a script
+ * (`sr-Latn-RS`: `sr` and `rs`); the region is two letters or three
+ * digits (`419`). Lower case. Up to the review of #115 a script was read
+ * as the region.
+ */
+export function languageAndRegionOf(locale: string): {
+  readonly language: string;
+  readonly region: string | undefined;
+} {
+  const [language = 'en', ...rest] = locale.toLowerCase().split(/[-_]/);
+  const subtags = /^[a-z]{4}$/.test(rest[0] ?? '') ? rest.slice(1) : rest;
+  const region = /^([a-z]{2}|\d{3})$/.test(subtags[0] ?? '') ? subtags[0] : undefined;
+  return { language: language === '' ? 'en' : language, region };
 }
 
 /**

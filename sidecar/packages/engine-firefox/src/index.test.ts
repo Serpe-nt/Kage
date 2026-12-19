@@ -683,6 +683,23 @@ describe('launchPlan', () => {
     });
     // Nothing of the launcher's own input simulation is switched on.
     expect(plan.config).not.toHaveProperty(['humanize']);
+    // Firefox runs with the focus its own, so that its input method
+    // composes dead keys (the review of #115): the build turns test mode on.
+    expect(plan.preferences['focusmanager.testmode']).toBe(false);
+  });
+
+  it('types on the keyboard the claimed system gives the locale (the review of #115)', () => {
+    const layoutOf = (os: 'windows' | 'macos', locale: string) => {
+      const document = generate(os);
+      return launchPlan(document, request(document, { locale }), host, '/p/page.pdf').layout;
+    };
+    for (const os of ['windows', 'macos'] as const) {
+      // Windows' and macOS's default for Quebec is the Canadian Multilingual
+      // Standard, for Romanian the standard layout.
+      expect(layoutOf(os, 'fr-CA')).toBe('ca(multix)');
+      expect(layoutOf(os, 'ro-RO')).toBe('ro(std)');
+      expect(layoutOf(os, 'de-DE')).toBe('de');
+    }
   });
 
   it('sends only what the build reads of a document, and neither DNT nor GPC', () => {

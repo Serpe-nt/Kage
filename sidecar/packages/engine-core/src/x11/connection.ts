@@ -42,9 +42,13 @@ export interface X11Setup {
 /** Core request opcodes this client uses. */
 export const OPCODE = {
   createWindow: 1,
+  getWindowAttributes: 3,
+  getGeometry: 14,
+  queryTree: 15,
   internAtom: 16,
   changeProperty: 18,
   queryPointer: 38,
+  setInputFocus: 42,
   getInputFocus: 43,
   queryExtension: 98,
   changeKeyboardMapping: 100,
@@ -340,6 +344,42 @@ export class X11Connection {
     body.writeUInt16LE(2, 18);
     this.send(OPCODE.createWindow, 0, body);
     return id;
+  }
+
+  /** The children of a window, bottom of the stack first. */
+  async queryTree(window: number): Promise<number[]> {
+    const body = Buffer.alloc(4);
+    body.writeUInt32LE(window, 0);
+    const reply = await this.request(OPCODE.queryTree, 0, body);
+    const count = reply.readUInt16LE(16);
+    return Array.from({ length: count }, (_unused, index) => reply.readUInt32LE(32 + index * 4));
+  }
+
+  /**
+   * Whether a window is shown and can take input (mapped, viewable and
+   * not input-only), and its size.
+   */
+  async windowState(
+    window: number,
+  ): Promise<{ readonly viewable: boolean; readonly width: number; readonly height: number }> {
+    const body = Buffer.alloc(4);
+    body.writeUInt32LE(window, 0);
+    const attributes = await this.request(OPCODE.getWindowAttributes, 0, body);
+    const geometry = await this.request(OPCODE.getGeometry, 0, body);
+    // Class 1 is InputOutput; map state 2 is Viewable.
+    return {
+      viewable: attributes.readUInt16LE(12) === 1 && attributes[26] === 2,
+      width: geometry.readUInt16LE(16),
+      height: geometry.readUInt16LE(18),
+    };
+  }
+
+  /** Gives a window the keyboard focus; it goes back to the window under the pointer when the window goes. */
+  setInputFocus(window: number): void {
+    const body = Buffer.alloc(8);
+    body.writeUInt32LE(window, 0);
+    // Revert to PointerRoot (1); time CurrentTime (0).
+    this.send(OPCODE.setInputFocus, 1, body);
   }
 
   /** Where the pointer is, in pixels of the root window. */
