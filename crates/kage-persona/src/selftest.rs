@@ -374,7 +374,9 @@ impl PersonaManager {
         };
         let started_at = self.now();
         let outcome = {
-            let (lease, moved) = self.open_browser(&persona, &endpoint).await?;
+            // A context another process runs is not tested on: the
+            // persona would fail a test it never took (F241).
+            let (lease, moved) = self.open_own_browser(&persona, &endpoint).await?;
             // A persona whose engine runs a newer browser is tested as it
             // was moved and stored.
             if let Some(moved) = moved {
