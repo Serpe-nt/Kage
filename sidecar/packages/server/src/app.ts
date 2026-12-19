@@ -80,12 +80,15 @@ export interface AppOptions {
   /** Where the log goes; default stdout. */
   readonly logStream?: DestinationStream;
   /**
-   * How long the engine may not answer (an operation that outlasted its
-   * bound and does not end) before `onStalled` is called (F103); 0 or
+   * How long the engine may not answer (an operation or a browser's close
+   * that outlasted its bound and does not end) before `onStalled` is called (F103); 0 or
    * absent never.
    */
   readonly stallMs?: number;
-  /** How long an abandoned operation may go on before the engine counts as stalled; 60 s unless said. */
+  /**
+   * How long an operation or a browser's close may go on past its bound
+   * before the engine counts as one that does not answer; 60 s unless said.
+   */
   readonly abandonedGraceMs?: number;
   /** What is done with an engine that stopped answering; the entry point ends the process. */
   readonly onStalled?: (reason: string) => void;
@@ -472,7 +475,7 @@ export function buildApp(options: AppOptions): App {
           () =>
             manager.run(
               id,
-              true,
+              'loads',
               (context) => context.navigate(body, operationEnv(id)),
               options.operationBoundMs ?? navigateBoundMs(body),
             ),
@@ -543,7 +546,7 @@ export function buildApp(options: AppOptions): App {
         () =>
           manager.run(
             id,
-            true,
+            'loads',
             (context) =>
               context.flow(body, { ...operationEnv(id), signal: hungUp.signal }, (event) => {
                 // A flow that outlasted its bound sends nothing more.
@@ -578,14 +581,14 @@ export function buildApp(options: AppOptions): App {
     ENDPOINTS.exportState,
     ExportStateResponseSchema,
     (body, request) =>
-      manager.run(contextId(request), false, (context) => context.exportState(body)),
+      manager.run(contextId(request), 'reads', (context) => context.exportState(body)),
   );
 
   json<typeof ENDPOINTS.importState.request, typeof ImportStateResponseSchema>(
     ENDPOINTS.importState,
     ImportStateResponseSchema,
     (body, request) =>
-      manager.run(contextId(request), false, (context) => context.importState(body)),
+      manager.run(contextId(request), 'sets', (context) => context.importState(body)),
   );
 
   json<typeof ENDPOINTS.selftest.request, typeof SelftestResponseSchema>(
@@ -593,7 +596,7 @@ export function buildApp(options: AppOptions): App {
     SelftestResponseSchema,
     async (body, request) => {
       const id = contextId(request);
-      const result = await manager.run(id, true, (context) =>
+      const result = await manager.run(id, 'loads', (context) =>
         context.selftest(body, operationEnv(id)),
       );
       metrics.selftested(!result.passed ? 'failed' : result.complete ? 'passed' : 'incomplete');

@@ -1802,7 +1802,8 @@ export interface components {
             session_id?: string | null;
             /**
              * @description Events a capture fired in the page (`resize` for a full-page
-             *     screenshot on chromium, `beforeprint` and `afterprint` for a PDF).
+             *     screenshot on chromium, `beforeprint` and `afterprint` for a PDF), or
+             *     may have fired, where a print was asked for and gave no file.
              */
             side_effects: string[];
             /**

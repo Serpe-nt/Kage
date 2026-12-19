@@ -605,6 +605,8 @@ describe('lifecycle and metrics', () => {
     const { app, engine } = await start({ maxPagesPerBrowser: 2 });
     const id = await open(app);
     for (let index = 0; index < 5; index += 1) {
+      // Every request of Kage's opens the context first.
+      expect(await open(app)).toBe(id);
       expect(
         (await post(app, `/v1/contexts/${id}/navigate`, exampleOf('NavigateRequest'))).statusCode,
       ).toBe(200);

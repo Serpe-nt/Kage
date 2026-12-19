@@ -4741,7 +4741,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Events a capture fired in the page (`resize` for a full-page\nscreenshot on chromium, `beforeprint` and `afterprint` for a PDF)."
+            "description": "Events a capture fired in the page (`resize` for a full-page\nscreenshot on chromium, `beforeprint` and `afterprint` for a PDF), or\nmay have fired, where a print was asked for and gave no file."
           },
           "state": {
             "$ref": "#/components/schemas/ResultState",

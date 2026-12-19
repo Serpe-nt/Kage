@@ -27,7 +27,14 @@ export interface ContextLimits {
    * answer (F103); 60 s unless said.
    */
   readonly abandonedGraceMs?: number;
-  /** How long a browser may take to close before nothing waits for it any more; 15 s unless said. */
+  /**
+   * How long a browser may take to close, 15 s unless said: what a request
+   * of Kage's waits for at most (a replacement, the next open of the
+   * persona's context, a close that was asked for, the close after a failed
+   * operation). Past it the engine starts to count as one that does not
+   * answer. The idle sweep and the shutdown hold up no request and wait
+   * until the browser ended.
+   */
   readonly closeBoundMs?: number;
 }
 
@@ -47,12 +54,20 @@ interface Closing {
   readonly inTime: Promise<boolean>;
 }
 
+/**
+ * What an operation does to its context: `loads` pages, which counts toward
+ * the recycle limit, `sets` state that the next page is to find, or only
+ * `reads` what is there.
+ */
+export type Use = 'loads' | 'sets' | 'reads';
+
 /** One open context as the manager keeps it. */
 export interface ManagedContext {
   readonly id: string;
   readonly personaId: string;
-  readonly openedAt: Date;
-  /** The engine's context; replaced when the browser is recycled. */
+  /** When its browser was opened: the one it has now. */
+  openedAt: Date;
+  /** The engine's context; another one once its browser was replaced. */
   context: EngineContext;
 }
 
@@ -62,6 +77,10 @@ interface Entry extends ManagedContext {
   readonly requestHash: string;
   lastUsed: number;
   busy: boolean;
+  /** Whether it was opened again while the operation that runs now ran. */
+  wanted: boolean;
+  /** Settles once the replacement of its browser that runs now ended; `null` while none does. */
+  replacing: Promise<void> | null;
   navigations: number;
 }
 
@@ -95,9 +114,15 @@ const hashRequest = (request: OpenContextRequest): string =>
  *   busy and not queued, because Kage paces a persona itself.
  * - A context that was not used for `idleMs` is closed; its profile stays
  *   on disk and Kage opens it again on demand.
- * - After `maxPagesPerBrowser` navigations a context's browser is restarted
- *   before the next one, with the same profile and under the same id. So is
- *   one its engine says must be replaced ({@link EngineContext.worn}).
+ * - After `maxPagesPerBrowser` navigations a context's browser is replaced
+ *   when the context is opened next, before anything is handed to it, with
+ *   the same profile and under the same id; the context counts as opened
+ *   then, not as reused. So is one its engine says must be replaced
+ *   ({@link EngineContext.worn}). A context that was busy as it was opened
+ *   gets its new browser as soon as that operation ends, and stays busy
+ *   until then. One that is used on without being opened again gets it
+ *   before the next operation that loads pages or sets state, which is
+ *   refused as busy.
  * - No browser is started on a profile while the one before it has not
  *   ended. A close that outlasts `closeBoundMs` is left behind: the
  *   persona's context is not opened again until it ended.
@@ -142,14 +167,18 @@ export class ContextManager {
    */
   async open(request: OpenContextRequest): Promise<{ managed: ManagedContext; reused: boolean }> {
     const requestHash = hashRequest(request);
-    const inFlight = this.opening.get(request.persona_id);
-    if (inFlight !== undefined) {
-      // A second open for the same persona while the first is starting its
-      // browser: wait for that one instead of starting another.
-      await inFlight.catch(() => undefined);
+    // An open for the same persona whose browser another call is starting
+    // waits for that one instead of starting another, and looks again: of
+    // several that waited for one that failed, the first starts the next.
+    for (
+      let starting = this.starting(request.persona_id);
+      starting !== null;
+      starting = this.starting(request.persona_id)
+    ) {
+      await starting.catch(() => undefined);
     }
-    const existingId = this.byPersona.get(request.persona_id);
-    const existing = existingId === undefined ? undefined : this.entries.get(existingId);
+    // Nothing is awaited from here until the open or the replacement is noted.
+    const existing = this.entryOf(request.persona_id);
     if (existing !== undefined) {
       if (existing.requestHash !== requestHash) {
         this.events.opened('refused');
@@ -159,6 +188,21 @@ export class ContextManager {
         );
       }
       existing.lastUsed = this.now();
+      // A busy browser is its operation's: it is replaced once that ended.
+      existing.wanted = existing.busy;
+      const due = existing.busy ? null : this.due(existing);
+      if (due !== null) {
+        try {
+          await this.replace(existing, due);
+        } catch (error) {
+          this.events.opened('failed');
+          throw error;
+        }
+        // The session it had ended with its browser: what is there is what
+        // the profile keeps.
+        this.events.opened('opened');
+        return { managed: existing, reused: false };
+      }
       this.events.opened('reused');
       return { managed: existing, reused: true };
     }
@@ -193,6 +237,8 @@ export class ContextManager {
         requestHash,
         lastUsed: this.now(),
         busy: false,
+        wanted: false,
+        replacing: null,
         navigations: 0,
       };
       this.entries.set(entry.id, entry);
@@ -210,6 +256,71 @@ export class ContextManager {
     } finally {
       this.opening.delete(request.persona_id);
     }
+  }
+
+  private entryOf(personaId: string): Entry | undefined {
+    const id = this.byPersona.get(personaId);
+    return id === undefined ? undefined : this.entries.get(id);
+  }
+
+  /** The start of a browser for the persona that runs now, its first or one in place of another. */
+  private starting(personaId: string): Promise<unknown> | null {
+    return this.opening.get(personaId) ?? this.entryOf(personaId)?.replacing ?? null;
+  }
+
+  /** Why the browser of a context is to be replaced before it loads another page; `null` while it is not. */
+  private due(entry: Entry): string | null {
+    const worn = entry.context.worn ?? null;
+    if (worn !== null) {
+      return worn;
+    }
+    return entry.navigations >= this.limits.maxPagesPerBrowser
+      ? `it ran ${entry.navigations} navigations`
+      : null;
+  }
+
+  /**
+   * Puts another browser in place of the one a context has, on the same
+   * profile and under the same id. The context is busy meanwhile; one whose
+   * browser could not be replaced is closed.
+   *
+   * @throws {EngineError} `internal` when the old browser did not close in time, or what the engine throws.
+   */
+  private replace(entry: Entry, reason: string): Promise<void> {
+    const { id, personaId } = entry;
+    entry.busy = true;
+    const work = async (): Promise<void> => {
+      try {
+        this.log[entry.context.worn == null ? 'info' : 'warn'](
+          { context_id: id, persona: personaId, reason },
+          'the browser is replaced before its next operation',
+        );
+        if (!(await this.shut(entry).inTime)) {
+          throw new EngineError(
+            'internal',
+            'the browser to be replaced did not close in time; its context was closed',
+          );
+        }
+        entry.context = await this.engine.openContext(entry.request);
+        entry.openedAt = new Date(this.now());
+        entry.navigations = 0;
+        this.events.recycled();
+        this.log.info({ context_id: id, persona: personaId }, 'browser recycled');
+      } catch (error) {
+        this.log.error(
+          { err: error, context_id: id, persona: personaId },
+          'replacing a browser failed; its context is closed',
+        );
+        this.forget(entry, 'failed');
+        throw error;
+      } finally {
+        entry.replacing = null;
+        entry.busy = false;
+        entry.lastUsed = this.now();
+      }
+    };
+    entry.replacing = work();
+    return entry.replacing;
   }
 
   private entry(id: string): Entry {
@@ -234,13 +345,21 @@ export class ContextManager {
    * (which ends the browser it hangs on), and the request is answered
    * `internal`. Kage opens the context again for its next request.
    *
-   * @param navigation whether the operation loads pages and counts toward the recycle limit.
+   * A browser that is to be replaced is replaced as its context is opened,
+   * or, where this operation runs then, as soon as it ended: whoever opened
+   * it finds it busy until then, and puts nothing into the browser that is
+   * thrown away. One that is to be replaced all the same when an operation
+   * comes was not opened since it wore out, which Kage always does: the
+   * replacement starts and the operation is refused as busy, so that none of
+   * it is counted as the page's time. What only reads is let through.
+   *
+   * @param use what the operation does to the context.
    * @param boundMs longest the operation is waited for; none when absent.
    * @throws {EngineError} `context_not_found`, `context_busy`, `internal` past the bound, or what the operation throws.
    */
   async run<T>(
     id: string,
-    navigation: boolean,
+    use: Use,
     operation: (context: EngineContext) => Promise<T>,
     boundMs?: number,
   ): Promise<T> {
@@ -248,30 +367,16 @@ export class ContextManager {
     if (entry.busy) {
       throw new EngineError('context_busy', `context ${id} is running another operation`);
     }
+    const due = use === 'reads' ? null : this.due(entry);
+    if (due !== null) {
+      // Its failure is logged, and the context is gone then.
+      this.replace(entry, due).catch(() => undefined);
+      throw new EngineError('context_busy', `the browser of context ${id} is being replaced`);
+    }
     entry.busy = true;
     entry.lastUsed = this.now();
     try {
-      const worn = navigation ? (entry.context.worn ?? null) : null;
-      if (worn !== null) {
-        this.log.warn(
-          { context_id: id, persona: entry.personaId, reason: worn },
-          'the browser is replaced before its next operation',
-        );
-      }
-      if (worn !== null || (navigation && entry.navigations >= this.limits.maxPagesPerBrowser)) {
-        if (!(await this.shut(entry).inTime)) {
-          void this.remove(entry, 'failed');
-          throw new EngineError(
-            'internal',
-            'the browser to be replaced did not close in time; its context was closed',
-          );
-        }
-        entry.context = await this.engine.openContext(entry.request);
-        entry.navigations = 0;
-        this.events.recycled();
-        this.log.info({ context_id: id, persona: entry.personaId }, 'browser recycled');
-      }
-      if (navigation) {
+      if (use === 'loads') {
         entry.navigations += 1;
       }
       const work = operation(entry.context);
@@ -282,12 +387,17 @@ export class ContextManager {
           { err: error, context_id: id, persona: entry.personaId },
           'operation failed; closing the context',
         );
-        await this.remove(entry, 'failed');
+        await this.remove(entry, 'failed')?.inTime;
       }
       throw error;
     } finally {
       entry.busy = false;
       entry.lastUsed = this.now();
+      const worn = entry.wanted && this.entries.has(id) ? this.due(entry) : null;
+      entry.wanted = false;
+      if (worn !== null) {
+        this.replace(entry, worn).catch(() => undefined);
+      }
     }
   }
 
@@ -313,7 +423,7 @@ export class ContextManager {
           { context_id: entry.id, persona: entry.personaId, bound_ms: boundMs },
           'an operation outlasted its bound; closing its context',
         );
-        void this.remove(entry, 'failed');
+        this.remove(entry, 'failed');
         reject(
           new EngineError(
             'internal',
@@ -350,12 +460,19 @@ export class ContextManager {
     return null;
   }
 
-  private async remove(entry: Entry, reason: CloseReason): Promise<void> {
-    if (this.entries.delete(entry.id)) {
-      this.byPersona.delete(entry.personaId);
-      this.events.closed(reason);
-      await this.shut(entry).ended;
+  /** Takes a context off the table; `false` when it was off already. */
+  private forget(entry: Entry, reason: CloseReason): boolean {
+    if (!this.entries.delete(entry.id)) {
+      return false;
     }
+    this.byPersona.delete(entry.personaId);
+    this.events.closed(reason);
+    return true;
+  }
+
+  /** Takes a context off the table and closes its browser; `null` when it was off already. */
+  private remove(entry: Entry, reason: CloseReason): Closing | null {
+    return this.forget(entry, reason) ? this.shut(entry) : null;
   }
 
   /**
@@ -403,14 +520,19 @@ export class ContextManager {
   /**
    * Closes a context and flushes its profile.
    *
-   * @throws {EngineError} `context_not_found`, or `context_busy` while an operation runs on it.
+   * @throws {EngineError} `context_not_found`, `context_busy` while an operation runs on it, or `internal` when its browser did not end within `closeBoundMs`: the context is gone, its profile may not be flushed.
    */
   async close(id: string): Promise<void> {
     const entry = this.entry(id);
     if (entry.busy) {
       throw new EngineError('context_busy', `context ${id} is running an operation`);
     }
-    await this.remove(entry, 'requested');
+    if ((await this.remove(entry, 'requested')?.inTime) === false) {
+      throw new EngineError(
+        'internal',
+        `the browser of context ${id} did not close in time; its context was closed`,
+      );
+    }
   }
 
   /** Closes every context that was idle for too long. Returns how many. */
@@ -420,12 +542,12 @@ export class ContextManager {
       (entry) => !entry.busy && entry.lastUsed <= cutoff,
     );
     await Promise.all(
-      idle.map((entry) => {
+      idle.map(async (entry) => {
         this.log.info(
           { context_id: entry.id, persona: entry.personaId },
           'closing an idle context',
         );
-        return this.remove(entry, 'idle');
+        await this.remove(entry, 'idle')?.ended;
       }),
     );
     return idle.length;
@@ -437,7 +559,14 @@ export class ContextManager {
       clearInterval(this.timer);
       this.timer = null;
     }
-    await Promise.allSettled([...this.opening.values()]);
-    await Promise.all([...this.entries.values()].map((entry) => this.remove(entry, 'shutdown')));
+    await Promise.allSettled([
+      ...this.opening.values(),
+      ...[...this.entries.values()].flatMap((entry) => entry.replacing ?? []),
+    ]);
+    await Promise.all(
+      [...this.entries.values()].map(async (entry) => {
+        await this.remove(entry, 'shutdown')?.ended;
+      }),
+    );
   }
 }

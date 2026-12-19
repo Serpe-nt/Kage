@@ -88,7 +88,7 @@ export const OpenContextResponseSchema = z
     reused: z
       .boolean()
       .describe(
-        'True when the persona already had an open context with the same parameters and that one is returned.',
+        'True when the persona already had an open context with the same parameters and that one is returned as it is. False for a context opened now, and for an open one whose browser was replaced by this call (its navigation limit, or a print whose file never came): it keeps its id and what its profile holds, and its session cookies are gone.',
       ),
     browser_version: z.string().describe('Full version of the browser that runs the context.'),
     applied: AppliedIdentitySchema.describe('What the engine applied.'),

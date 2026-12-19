@@ -1336,7 +1336,8 @@ profile is a browser process of its own, so a container runs one Chrome per
 open context, each on its own X display.
 
 Opening is idempotent per persona: the same request again answers with the
-open context (`reused: true`), a different request for a persona whose
+open context (`reused: true`; `false` under the same id where this open
+replaced its browser, §10.6), a different request for a persona whose
 context is open answers `context_conflict`, one context more than the cap
 answers `context_limit`, and a second operation on a context that is busy
 answers `context_busy`. For Kage that refusal, and `context_conflict` from
@@ -2046,9 +2047,9 @@ by the time alone. A print asked for meanwhile waits for it, no longer
 than its own time, which ends before the session's limit for a PDF, and
 then fails (the print before it is still running). A file that has not
 come 120 s after its keys is lost: the browser prints nothing more. From
-when a print ended without its file until that file came, the browser is
-replaced before its next operation (§10.6): a page that has the
-keyboard and keeps the keys from the browser (`preventDefault` on
+when a print's keys went out until its file was taken or removed, the
+browser is one to replace once its operation ended (§10.6): a page that
+has the keyboard and keeps the keys from the browser (`preventDefault` on
 `Ctrl+P`, after a click into it) has no file come at all, and costs the
 persona one replacement for each operation that asked for a PDF in vain. So of the prints Kage asks for none is handed another's
 file, as long as no page prints itself: nothing ties a file to the keys
@@ -2227,18 +2228,29 @@ they take a lease (`BrowserGate`): they come after synchronous requests
 and jobs, and leave the last free session to a request that waits for one.
 An operator's self-test counts as a synchronous request. All of them close
 a context only when they opened it. A browser process is recycled after
-`SIDECAR_MAX_PAGES_PER_BROWSER` (default 500) navigations: the context is
-reopened from the same request before the next operation, which the
-metrics count. So is a browser its engine can no longer trust: Firefox,
-while a print's file has not come (§10.5). The next operation is one that
-loads pages (a navigation, a flow, a self-test); reading or setting a
-context's state replaces nothing. No browser is started on a persona's
-profile while the one before it has not ended: a close is waited for
-15 s, after which the operation, or the next open of that persona's
-context, fails `internal`, until the browser ended; one that does not end
-within a minute more makes the engine count as one that does not answer
-(below; the third review of #116). A context whose browser died is closed
-and reported, never left in the table.
+`SIDECAR_MAX_PAGES_PER_BROWSER` (default 500) navigations, and so is one
+its engine can no longer trust: Firefox, while a print's file has not come
+(§10.5). It is replaced as its context is opened next, from the same
+request, on the same profile and under the same id, before anything is
+handed to it: the cookies of the persona's http path (§6.4) go into the
+browser that loads the page. The open answers `reused: false`, for the
+session the browser had is over and only what its profile keeps is there,
+and the metrics count it. A context that runs an operation as it is opened is handed over as it is:
+its browser is never replaced under the operation, but as soon as that
+ended, and the context answers `context_busy` until the new one is there,
+which Kage waits out as any busy context (§10.1). So no cookie goes into
+the browser that is thrown away, and no replacement takes of the time a
+page has. An operation that loads pages or sets a context's state
+(a navigation, a flow, a self-test, an import of cookies) and comes to
+such a browser without opening its context is refused `context_busy` while
+it is replaced; reading a context's state replaces nothing. No browser is
+started on a persona's profile while the one before it has not ended: a
+close is waited for 15 s, after which the open fails `internal`, until the browser ended, and
+so does a close Kage asked for (the context is gone, its profile may not
+be flushed); one that does not end within a minute more makes the engine
+count as one that does not answer (below; the third and fourth reviews of
+#116). A context whose browser died is closed and reported, never left in
+the table.
 
 **A page cannot stop a sidecar (F103).** Every read of a page (its title,
 text, document, links, a measurement of the behavior engine, a

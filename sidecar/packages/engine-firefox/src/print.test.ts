@@ -311,6 +311,32 @@ describe('printing a Firefox page to its file (F252, the review of #116)', () =>
     expect(printer.lost).toBeNull();
   });
 
+  it('says the browser is worn from the keys of a print on, not from its next look at the file (the fourth review of #116)', async () => {
+    const { files, write } = printedFiles();
+    let pressed: () => void = () => undefined;
+    let seen: string | null = null;
+    const printer: PdfPrinter = new PdfPrinter(
+      '/profile/print/page.pdf',
+      (sent) => {
+        expect(printer.worn).toBeNull();
+        sent();
+        // The step may be over now, and its operation with it.
+        seen = printer.worn;
+        pressed();
+        write('a page', 1);
+        return Promise.resolve();
+      },
+      files,
+    );
+    const keys = new Promise<void>((resolve) => (pressed = resolve));
+    const print = printed(printer);
+    await keys;
+    expect(seen).toContain('ended without its file');
+    // Taken by the print that asked for it, it wore nothing.
+    expect((await print).toString()).toBe('a page');
+    expect(printer.worn).toBeNull();
+  });
+
   it('prints nothing more once a file never came, so that it cannot come as another print’s (the second review of #116)', async () => {
     const { files, log, write } = printedFiles();
     let presses = 0;
