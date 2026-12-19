@@ -2,6 +2,7 @@ import {
   GatedInput,
   InputGrant,
   InputRevoked,
+  PrintUnavailable,
   withInputGrant,
   type InputDevice,
 } from '@kage/engine-core';
@@ -139,21 +140,6 @@ function printedFiles(): {
 /** A print of a step whose grant is active. */
 const printed = (printer: PdfPrinter) => withInputGrant(new InputGrant(), () => printer.print());
 
-/** The next print that finds the file free: one asked for while the print before keeps it fails. */
-async function nextFree(printer: PdfPrinter): Promise<Buffer> {
-  for (let tries = 0; tries < 500; tries += 1) {
-    try {
-      return await printed(printer);
-    } catch (thrown) {
-      if (!(thrown instanceof Error) || !thrown.message.includes('still running')) {
-        throw thrown;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 2));
-    }
-  }
-  throw new Error('the file was never free');
-}
-
 /** Waits until `log` holds `entry`. */
 async function until(log: readonly string[], entry: string): Promise<void> {
   while (!log.includes(entry)) {
@@ -167,7 +153,8 @@ describe('printing a Firefox page to its file (F252, the review of #116)', () =>
     let presses = 0;
     const printer = new PdfPrinter(
       '/profile/print/page.pdf',
-      () => {
+      (sent) => {
+        sent();
         presses += 1;
         log.push(`press ${String(presses)}`);
         write(presses === 1 ? 'the first page' : 'the second page', presses === 1 ? 4 : 1);
@@ -196,7 +183,8 @@ describe('printing a Firefox page to its file (F252, the review of #116)', () =>
     let presses = 0;
     const printer = new PdfPrinter(
       '/profile/print/page.pdf',
-      () => {
+      (sent) => {
+        sent();
         presses += 1;
         log.push(`press ${String(presses)}`);
         // The first page is long: the browser writes it 30 looks (6 s) on.
@@ -212,9 +200,8 @@ describe('printing a Firefox page to its file (F252, the review of #116)', () =>
     // The step's time runs out while the browser still prints its page.
     await grant.revoke();
     await expect(first).rejects.toThrow(/has ended/);
-    // A print asked for now fails at once: the file is the first's until it came.
-    await expect(printed(printer)).rejects.toThrow(/still running/);
-    expect((await nextFree(printer)).toString()).toBe('the next page');
+    // A print asked for now waits: the file is the first's until it came.
+    expect((await printed(printer)).toString()).toBe('the next page');
     expect(log).toEqual([
       'press 1',
       'written the first page',
@@ -231,7 +218,8 @@ describe('printing a Firefox page to its file (F252, the review of #116)', () =>
     let presses = 0;
     const printer = new PdfPrinter(
       '/profile/print/page.pdf',
-      () => {
+      (sent) => {
+        sent();
         presses += 1;
         write('a page', 1);
         return Promise.resolve();
@@ -250,7 +238,8 @@ describe('printing a Firefox page to its file (F252, the review of #116)', () =>
     let presses = 0;
     const printer = new PdfPrinter(
       '/profile/print/page.pdf',
-      () => {
+      (sent) => {
+        sent();
         presses += 1;
         // Each page takes the browser 50 looks, 10 s.
         write(presses === 1 ? 'the first page' : 'the second page', 50);
@@ -272,46 +261,180 @@ describe('printing a Firefox page to its file (F252, the review of #116)', () =>
     expect(failedAt).toBeLessThanOrEqual(18_000 + 200);
   });
 
-  it('fails a print whose file never came, keeps the file until the browser’s time for it is over, and lets the next one print', async () => {
+  it('never hands a print a file that came after the one asking for it gave up, 21 s from its keys (the second review of #116)', async () => {
     const { files, log, write } = printedFiles();
     let presses = 0;
     const printer = new PdfPrinter(
       '/profile/print/page.pdf',
-      () => {
+      (sent) => {
+        sent();
         presses += 1;
-        if (presses === 2) {
-          write('a page', 1);
-        }
+        log.push(`press ${String(presses)}`);
+        write(presses === 1 ? 'the first page' : 'the next page', presses === 1 ? 105 : 1);
         return Promise.resolve();
       },
       files,
-      600,
-      1000,
     );
-    await expect(printed(printer)).rejects.toThrow('Firefox wrote no PDF within 600 ms');
-    await expect(printed(printer)).rejects.toThrow(/still running/);
-    expect((await nextFree(printer)).toString()).toBe('a page');
-    expect(log).toEqual(['written a page', 'read a page', 'remove a page']);
+    await expect(printed(printer)).rejects.toThrow('Firefox wrote no PDF within 18000 ms');
+    // Asked 3 s before that file comes, the next print waits for it and
+    // prints its own page.
+    expect((await printed(printer)).toString()).toBe('the next page');
+    expect(files.now()).toBeGreaterThan(21_000);
+    expect(log).toEqual([
+      'press 1',
+      'written the first page',
+      'remove the first page',
+      'press 2',
+      'written the next page',
+      'read the next page',
+      'remove the next page',
+    ]);
+    expect(printer.lost).toBeNull();
   });
 
-  it('ends a print whose keys never reach the browser within its time', async () => {
+  it('prints nothing more once a file never came, so that it cannot come as another print’s (the second review of #116)', async () => {
+    const { files, log, write } = printedFiles();
+    let presses = 0;
+    const printer = new PdfPrinter(
+      '/profile/print/page.pdf',
+      (sent) => {
+        sent();
+        presses += 1;
+        return Promise.resolve();
+      },
+      files,
+    );
+    await expect(printed(printer)).rejects.toBeInstanceOf(PrintUnavailable);
+    // The file may still come: a print asked for now waits its own time out.
+    const asked = files.now();
+    await expect(printed(printer)).rejects.toThrow(/still running/);
+    expect(files.now() - asked).toBeGreaterThanOrEqual(15_000);
+    expect(files.now() - asked).toBeLessThanOrEqual(18_000);
+    expect(printer.lost).toBeNull();
+    while (printer.lost === null) {
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+    expect(files.now()).toBeGreaterThanOrEqual(120_000);
+    expect(printer.lost).toContain('wrote no file for a print within 120000 ms');
+    // Written after all, it is nobody's: no print is asked for any more.
+    write('the first page', 1);
+    await files.wait(200);
+    await expect(printed(printer)).rejects.toBeInstanceOf(PrintUnavailable);
+    expect(presses).toBe(1);
+    expect(log).toEqual(['written the first page']);
+  });
+
+  it('holds the file for a press that failed after its keys went out, and not for one before them (the second review of #116)', async () => {
+    const { files, log, write } = printedFiles();
+    let presses = 0;
+    const printer = new PdfPrinter(
+      '/profile/print/page.pdf',
+      (sent) => {
+        presses += 1;
+        if (presses === 1) {
+          // Refused before the key that prints: no file is to come.
+          return Promise.reject(new Error('no display'));
+        }
+        sent();
+        log.push(`press ${String(presses)}`);
+        write(presses === 2 ? 'the refused page' : 'the next page', presses === 2 ? 10 : 1);
+        return presses === 2 ? Promise.reject(new Error('flush refused')) : Promise.resolve();
+      },
+      files,
+    );
+    await expect(printed(printer)).rejects.toThrow('no display');
+    await expect(printed(printer)).rejects.toThrow('flush refused');
+    expect((await printed(printer)).toString()).toBe('the next page');
+    expect(log).toEqual([
+      'press 2',
+      'written the refused page',
+      'remove the refused page',
+      'press 3',
+      'written the next page',
+      'read the next page',
+      'remove the next page',
+    ]);
+  });
+
+  it('presses nothing once the print ended, however late the device answers (the second review of #116)', async () => {
+    const { files, write } = printedFiles();
+    const { acts, device } = recording();
+    let presses = 0;
+    let answer: () => void = () => undefined;
+    const printer = new PdfPrinter(
+      '/profile/print/page.pdf',
+      async (sent) => {
+        presses += 1;
+        if (presses === 1) {
+          await new Promise<void>((resolve) => {
+            answer = resolve;
+          });
+        } else {
+          write('a page', 1);
+        }
+        await pressPrint(new GatedInput(device), quick, sent);
+      },
+      files,
+    );
+    // The step that asked is still running when its print gives up.
+    const grant = new InputGrant();
+    await expect(withInputGrant(grant, () => printer.print())).rejects.toThrow(
+      'Firefox wrote no PDF within 18000 ms',
+    );
+    expect(grant.active).toBe(true);
+    answer();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(acts).toEqual([]);
+    // Its keys never went out: the file is free.
+    expect((await printed(printer)).toString()).toBe('a page');
+    expect(acts).toEqual(['down Control', 'down p', 'up p', 'up Control', 'flush']);
+  });
+
+  it('presses nothing where the print before left it too little time for a page', async () => {
     const { files, write } = printedFiles();
     let presses = 0;
     const printer = new PdfPrinter(
       '/profile/print/page.pdf',
-      () => {
+      (sent) => {
+        sent();
         presses += 1;
-        if (presses === 1) {
-          return new Promise<void>(() => undefined);
-        }
-        write('a page', 1);
+        // 16 s: the print behind it has less than 2 s left then.
+        write('the first page', 80);
         return Promise.resolve();
       },
       files,
-      600,
-      1000,
     );
-    await expect(printed(printer)).rejects.toThrow('Firefox wrote no PDF within 600 ms');
-    expect((await nextFree(printer)).toString()).toBe('a page');
+    const first = printed(printer);
+    await expect(printed(printer)).rejects.toThrow(/still running/);
+    expect((await first).toString()).toBe('the first page');
+    expect(presses).toBe(1);
+  });
+
+  it('lets go of the profile’s file when the context closes: it is the next browser’s', async () => {
+    const { files, log, write } = printedFiles();
+    const printer = new PdfPrinter(
+      '/profile/print/page.pdf',
+      (sent) => {
+        sent();
+        log.push('press');
+        return Promise.resolve();
+      },
+      files,
+    );
+    const grant = new InputGrant();
+    const given = withInputGrant(grant, () => printer.print());
+    given.catch(() => undefined);
+    await until(log, 'press');
+    await grant.revoke();
+    await expect(given).rejects.toThrow(/has ended/);
+    printer.close();
+    // The next browser prints into the same file of the profile.
+    write('the next browser’s page', 2);
+    for (let look = 0; look < 10; look += 1) {
+      await files.wait(200);
+      await files.size('/profile/print/page.pdf');
+    }
+    expect(log).toEqual(['press', 'written the next browser’s page']);
+    await expect(printed(printer)).rejects.toThrow(/has ended/);
   });
 });

@@ -19,6 +19,7 @@ export interface FakeContext extends EngineContext {
   readonly request: OpenContextRequest;
   readonly navigated: { url: string; env: OperationEnv }[];
   closes: number;
+  worn?: string | null;
 }
 
 /** A scripted engine: no browser, every call recorded. */
