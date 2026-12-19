@@ -1678,15 +1678,27 @@ the key interval). The display's keyboard layout is the persona's
 that country's keyboard. The locale's language and country decide it
 together, then the country, then the language's main country: `fr-CA`
 types on Canadian French (`ca(fr)`, QWERTY), `fr-CH`, `it-CH` and `fr-LU`
-on the Swiss French layout (`ch(fr)`), `de-CH` on Swiss German, Spanish in
-Latin America on `latam`, `pt-BR` on ABNT2, Romanian on `ro`, the rest as
-the country's keyboards are sold (`de-AT` on `at`, `en-CA` on `us`);
-`us` for anything unknown. Up to F243 only the country or else the
-language decided (QA round four typing-03: a Quebec persona typed on
-France's AZERTY). The layout is not stored with the persona: it follows
-the persona's locale at every context, as the locale follows its place
-(§6.3): a persona whose locale's layout F243 changed types on the new one
-from its next context on.
+on the Swiss French layout (`ch(fr)`, `lb-LU` too), `de-CH` on Swiss
+German, Spanish in Latin America and the US on `latam`, `pt-BR` on ABNT2,
+Romanian on `ro`, the rest as the country's keyboards are sold (`de-AT`
+on `at`, `en-CA` on `us`); `us` for anything unknown. A script in the
+tag is skipped (`sr-Latn-RS` is Serbia's). Where Windows and macOS give a
+locale another keyboard than a Linux desktop does, a persona that claims
+one of them types on theirs: `fr-CA` on the Canadian Multilingual
+Standard (`ca(multix)`, `à`, `è`, `ù`, `ç` on keys), Romanian on the
+standard layout (`ro(std)`, its letters on keys, no AltGr). Up to F243
+only the country or else the language decided (QA round four typing-03:
+a Quebec persona typed on France's AZERTY). The layout is not stored with
+the persona (ADR 0015): it follows the persona's locale and claimed
+system at every context, as the locale follows its place (§6.3), and a
+persona whose layout a fix changed types on the new one from its next
+context on (owner decision, 2026-12-19).
+
+Camoufox runs with the focus its own (`focusmanager.testmode` off, which
+the build and Playwright turn on), and the engine gives its window the
+display's keyboard focus when it starts, as a window manager gives a
+window that opens: with neither, Firefox never gave its input method the
+focus and composed no dead key (the review of #115).
 
 A persona has a motor profile, drawn once from its seed
 (`motor-profile-v1`, sixteen traits inside human bounds), so twenty
@@ -1741,22 +1753,38 @@ persona's seed and the request's seed, which the result records.
   not have (`m` on AZERTY, `ö` in Germany) is typed without typos. A line
   break is one `Enter`, `\r\n` too (typing-02: two). A capital lent a key
   (below) is lent its small letter's key, which carries both, and typed
-  with `Shift`, as a hand types it (F244). An accent the layout has only
-  as a dead key (`^` and `` ` `` on the German layout) is that dead key
-  and the space bar where the browser composes (Chrome), as a German
-  typist types it; Camoufox lends it a key, as before. A key pressed right
+  with `Shift`, as a hand types it (F244), also where the small letter has
+  a key of its own (`Ç` on AZERTY: `ç` keeps its key, `Ç` is typed with
+  Shift on a key lent both). An accent the layout has only as a dead key
+  (`^` and `` ` `` on the German layout, `~` on Portugal's) is that dead key
+  and the space bar, as a typist there types it. A key pressed right
   after another of the hand's keys, with nothing between (a `select`'s
-  arrows and its `Enter`), keeps a key interval from it, drawn as above,
-  and on the same key comes 15 to 45 ms after the release; they followed
-  one another with no gap up to F244. Those two draws are made for every
-  such key, so a flow's later draws moved with F244.
+  arrows and its `Enter`, a key after a typed text), keeps a key interval
+  from it, drawn as above; the same key tapped again comes 140 to 300 ms
+  after the last press (around 1.5 times the persona's key interval: one
+  finger taps 3 to 7 times a second) and 15 to 45 ms after the release;
+  they followed one another with no gap up to F244. A key after the mouse
+  (a click, the wheel) comes 250 to 700 ms after it (around three times
+  the persona's Fitts intercept): the hand goes from the mouse to the
+  keyboard; the first arrow of a `select` followed its click within
+  milliseconds up to the review of #115. These are drawn for every such
+  key, two numbers after a key and one after the mouse (a text's one
+  after its plan, so the plan of a text is the one it was), so a flow's
+  later draws moved with them; the profile (`motor-profile-v1`) is
+  unchanged.
 - A letter the persona's layout has no key for but makes with a dead key
   (`é`, `è`, `ç`, `û` on the German layout) is typed as a person types it,
   the dead key and then the letter, two keystrokes with an interval between
-  them, in Chrome (QA round three, browser-07). Camoufox does not compose
-  dead keys on the display, so there, and in both engines for a character
-  no dead key makes (`ñ` on the German layout, Cyrillic, emoji), the
-  character is typed on a spare key lent to it before the text's first
+  them, in both engines (QA round three, browser-07; Camoufox since the
+  review of #115, before which it lent such a letter a key). Chrome sends
+  what Chrome on a Linux desktop sends (`Process` for both keys); Firefox
+  sends what Firefox on Linux with GTK's input method sends: `Dead` for
+  the dead key, then the letter's key named as the plain letter (`e` on
+  `KeyE`, no `keypress`), and the composed letter in the field. A persona
+  that claims Windows or macOS would send `é` as the second key's `key`
+  there (not measured here); that difference is left. A character no dead
+  key makes (`ñ` on the German layout, `Ç` and `œ` on AZERTY, Cyrillic,
+  emoji) is typed on a spare key lent to it before the text's first
   key: the keyboard's change and the time applications take to read it
   come before the plan starts, never out of a hold or a gap (they took up
   to 60 ms out of the hold up to 2.0.4: holds of 0 to 29 ms), and each
@@ -1776,7 +1804,11 @@ persona's seed and the request's seed, which the result records.
   typing-01). A text with more such characters than spare keys (twelve
   on the German layout) types the rest on the one key lent at the press,
   as before; lending that key announces a new keyboard too since #105,
-  giving it back at the release does not. Measured before #105, when that
+  giving it back at the release does not, and it is lent again only once
+  it has no symbol (the review of #115, as F252 for the text's keys). The
+  plan of a text treats each lent character as a key of its own, whichever
+  key it gets: how many spare keys are free depends on another typing's
+  on their way back, and the plan's draws do not (the review of #115). Measured before #105, when that
   press announced nothing, Chrome named such a key `"\u0000"`, and it and
   its neighbours were held 1 to 51 ms (in Camoufox, which names the
   character, 4 to 44 ms); what Chrome names it, and how long they are

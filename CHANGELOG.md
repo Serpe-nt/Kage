@@ -1041,7 +1041,10 @@ version's date is the day, in UTC, its tag was made.
   the announcement that could not be opened once, or broke, kept the
   display from hearing of any later lending for the rest of the persona's
   context; it is opened again at the next lending, and only a display
-  without XKB, or one that refuses the request, is left alone for good.
+  without XKB, or one that refuses the extension or the request (an X
+  error, such as `BadAccess`), is left alone for good (a refusal of the
+  extension was taken for a broken connection and tried again at every
+  lending, up to the review of #115).
   The parity case of typing-01 compares the lent keys letter by letter,
   so that a fast hand's overlapping keys do not fail it.
 - **A key given back is not lent again before it is reset (F252, its
@@ -1051,6 +1054,10 @@ version's date is the day, in UTC, its tag was made.
   lent the same key, and the reset took its character away, so the key
   typed nothing. A key on its way back is now held back from lending until
   it has no symbol; a text that starts meanwhile gets another spare key.
+  The one key lent at the press, past the spare keys, is held back the
+  same way while it is reset (the review of #115), and the plan of a text
+  treats each lent character as a key of its own whichever key it gets,
+  so that its draws do not depend on how many spare keys are free.
 - **Typing as a person of the persona's keyboard types (QA round four
   typing-02, typing-04, the browsers report's proposals; F244).** A
   `\r\n` in a typed text was two `Enter`s, and a text area got an empty
@@ -1061,17 +1068,43 @@ version's date is the day, in UTC, its tag was made.
   that the German letters stood for, so a German persona's typos are the
   ones they were, draw for draw; a letter on a key the table does not
   have (`m` on AZERTY) is typed without typos. A capital lent a key
-  (`Ñ`; `É` in Camoufox) was typed without `Shift`; it is lent its small
-  letter's key, which carries both, and typed with `Shift`. `^` and the
-  grave accent on the German layout were typed on a lent key; where the
-  browser composes (Chrome) they are the dead key and the space bar, as a
-  German typist types them, and Camoufox lends them a key as before. A
-  `select` chosen by the keyboard pressed its arrows each as the last came
-  up; a key right after another of the hand's keys now keeps a key
-  interval from it (60 to 220 ms around the persona's median), and on the
-  same key comes 15 to 45 ms after its release, as in typing. These draw
-  two numbers for every such key, so the later draws of a flow with such
-  keys moved; nothing else of the timing changed.
+  (`Ñ`) was typed without `Shift`; it is lent its small letter's key,
+  which carries both, and typed with `Shift`, also where the small letter
+  has a key of its own (`Ç` on AZERTY and the Swiss keyboard: `ç` keeps
+  its key). `^`, the grave accent and `~` where the layout has them only
+  (`~` on Portugal's layout)
+  as dead keys were typed on a lent key; they are the dead key and the
+  space bar, as a typist there types them. A `select` chosen by the
+  keyboard pressed its arrows each as the last came up, the first one
+  within milliseconds of its click. A key right after another of the
+  hand's keys (also the first after a typed text) now keeps a key interval
+  from it (60 to 220 ms around the persona's median); the same key tapped
+  again comes 140 to 300 ms after its last press (around 1.5 times the
+  persona's key interval) and 15 to 45 ms after its release; a key after
+  the mouse (a click, the wheel) comes 250 to 700 ms after it (around
+  three times the persona's Fitts intercept), as the hand goes to the
+  keyboard, a typed text's first key too. A key after a key draws two
+  numbers and one after the mouse draws one (a text's after its plan, so
+  a text is planned as it was), so the later draws of a flow with such
+  keys moved; the motor profile and its id are unchanged.
+- **Camoufox composes dead keys (the review of #115).** The build turns
+  `focusmanager.testmode` on, as Playwright does, and no window manager
+  gave Firefox's window the display's keyboard focus: Firefox never gave
+  its input method the focus, and a dead key and the letter after it
+  arrived apart (`´`, `e` as `e`). Every letter a dead key makes was
+  typed on a lent key with no `code`, which no keyboard has: on a Quebec
+  persona `à`, `è`, `ù`, `ç`, `ê` in every sentence, on a French one `ê`,
+  `â`, `î`. The preference is now off, the engine gives the window the
+  display's focus at launch as a window manager does, and Firefox types
+  such letters as the dead key and the letter, with the events of Firefox
+  on Linux (`Dead`, then the letter's key named as the plain letter).
+  `document.hasFocus()` is `true` on a page nobody touched.
+- **Polish, Czech, Romanian and Baltic letters on their keys (the review
+  of #115).** The X symbols of Latin-2, -3 and -4 (`aogonek`, `lstroke`,
+  `abreve`, …) were not known but for `š` and `ž`: `ą`, `ć`, `ę`, `ń`,
+  `ś`, `ź`, `ż` on the Polish layout were typed with dead keys instead of
+  AltGr, `ł` on a lent key, and `ă` on the Romanian standard layout with
+  a dead breve. They are typed on their keys.
 - **A persona types on the keyboard of its language and country (QA
   round four typing-03, F243).** The display's layout followed the
   locale's country where it had one in its table, else the language: a
@@ -1081,9 +1114,15 @@ version's date is the day, in UTC, its tag was made.
   together: `fr-CA` types on Canadian French (`ca(fr)`, QWERTY, `é` on
   `Slash`), `fr-CH`, `it-CH` and `fr-LU` on Swiss French (`ch(fr)`),
   Spanish of Latin America on `latam`, `pt-BR` on ABNT2, Romanian on
-  `ro` (it was `us`), `de-LI` on Swiss German. A layout's variant reaches
-  `setxkbmap` as `-variant`. The layout is not stored: such a persona
-  types on its new keyboard from its next context on.
+  `ro` (it was `us`), `de-LI` on Swiss German, `es-US` on `latam`,
+  `lb-LU` on Swiss French. A persona that claims Windows or macOS types
+  on those systems' default where it differs from Linux's: `fr-CA` on the
+  Canadian Multilingual Standard (`ca(multix)`, `à`, `è`, `ù`, `ç` on
+  keys), Romanian on the standard layout (`ro(std)`). A script in the
+  locale (`sr-Latn-RS`) was read as its country; it is skipped. A
+  layout's variant reaches `setxkbmap` as `-variant`. The layout is not
+  stored (ADR 0015, owner decision 2026-12-19): the personas of these
+  locales type on their new keyboard from their next context on.
 
 ### Changed
 

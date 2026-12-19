@@ -316,17 +316,34 @@ shows: `pointerType` is `mouse`, a wheel notch is the browser's own (114 px
 in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
 
 - The keyboard layout of the display is the persona's: `setxkbmap` with
-  the layout of the request's locale, by its language and country (`de`,
-  `at`, `fr`, `gb`, `ca(fr)` for `fr-CA`, `ch(fr)` for `fr-CH`, …; spec
-  §10.4), so `KeyboardEvent.code` relates to `key` as on that country's
-  keyboard. A
-  character the layout cannot produce is typed through a spare key lent
-  to it before the text's first key, so its press is as prompt as any
-  other and held as long. Camoufox does not compose a dead key with the
-  next letter on the display (`´`, `e` arrives as `e`), so here `é` on a
-  German layout is such a character too, where Chrome types `´`, `e`. A
-  page sees it with its own `key` and an empty `code`: the tell left
-  (QA round three, browser-07; spec §10.4). The German layout has twelve
+  the layout of the request's locale and the system the persona claims,
+  by language and country (`de`, `at`, `fr`, `gb`, `ch(fr)` for `fr-CH`;
+  for a persona that claims Windows or macOS `ca(multix)` for `fr-CA`
+  and `ro(std)` for Romanian, those systems' defaults; spec §10.4, ADR
+  0015), so `KeyboardEvent.code` relates to `key` as on that country's
+  keyboard.
+- Firefox composes a dead key with the next letter (`´`, `e` as `é`), as
+  Chrome does, since the review of #115. Up to then it did not: the
+  build turns `focusmanager.testmode` on (as Playwright does), with which
+  Firefox never gives its input method the focus, and no window manager
+  gave its window the display's keyboard focus either, so every letter a
+  dead key makes was lent a key with no `code`: on a Quebec persona `à`,
+  `è`, `ù`, `ç`, `ê` in every sentence. Kage now turns the preference off
+  (`basePreferences`) and gives the window the display's focus at launch
+  (`focusTopWindow`, as a window manager does to a window that opens);
+  `document.hasFocus()` is `true` on a page nobody touched (parity). The
+  events are those of Firefox on Linux with GTK's input method: `Dead`
+  for the dead key, then the letter's key named as the plain letter (`e`
+  on `KeyE`, no `keypress`), and the composed letter in the field. Firefox
+  on Windows or macOS, which most Camoufox personas claim, would name the
+  second key `é` (not measured here, no such host): that difference is
+  left, and it is smaller than a key no keyboard has.
+- A character the layout cannot produce, with a key or a dead key, is
+  typed through a spare key lent to it before the text's first key, so
+  its press is as prompt as any other and held as long (`ñ` on a German
+  layout, `Ç` and `œ` on AZERTY, Cyrillic). A page sees it with its own
+  `key` and an empty `code`: the tell left (QA round three, browser-07;
+  spec §10.4). The German layout has twelve
   such spare keys; further distinct characters of one text are typed on
   the one key lent at the press, and those were held 4 to 44 ms, as every
   such key was before 2.0.4, measured before such a press announced a new
@@ -339,13 +356,13 @@ in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
   A request has its own stream from the persona's seed and the request's;
   the result returns that seed and the profile's id (`behavior.seed`,
   `behavior.profile_id`), with which a run can be replayed.
-- Since F244 a lent capital (`Ñ`, and `É` here, where nothing composes
-  it) is lent its small letter's key, which carries both, and typed with
+- Since F244 a lent capital (`Ñ`; `Ç` on AZERTY, where `ç` keeps its own
+  key) is lent its small letter's key, which carries both, and typed with
   `Shift`: the page sees `shiftKey` as for any capital, and still an empty
   `code`. `^` and `` ` ``, which the German layout has only as dead keys,
-  are lent keys here too (Chrome types them as the dead key and the space
-  bar). A typo slips onto a key next to the one meant on the persona's
-  layout, and a `\r\n` is one `Enter`.
+  are the dead key and the space bar, as in Chrome. A typo slips onto a
+  key next to the one meant on the persona's layout, and a `\r\n` is one
+  `Enter`.
 - A navigation without `behavior` sends no input at all. Kage asks for
   human behavior on every level-3 visit (`dwell: "human"`, a scroll
   depth, wander): a page load with no scroll and no dwell is not a
