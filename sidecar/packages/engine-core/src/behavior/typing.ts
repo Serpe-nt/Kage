@@ -48,26 +48,45 @@ export function drawKeyInterval(profile: MotorProfile, random: SeededRandom): nu
 }
 
 /**
+ * A log-normal draw inside its bounds: drawn again while it falls outside
+ * them (at most eight times, then the median), so that no share of a
+ * persona's draws piles up on a bound as a clamp would put it there.
+ */
+function drawInside(
+  random: SeededRandom,
+  median: number,
+  sigma: number,
+  [min, max]: readonly [number, number],
+): number {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const value = random.logNormal(median, sigma);
+    if (value >= min && value <= max) {
+      return value;
+    }
+  }
+  return clamp(median, min, max);
+}
+
+/**
  * Milliseconds from one press of a key to the next press of the same key
- * tapped again (a `select`'s arrows), around 1.5 times the persona's key
- * interval and inside `HUMAN_BOUNDS.keyRepeatMs`: one finger tapping one
- * key repeats at 3 to 7 a second, not at a typist's pace (the review of
- * #115: 20 arrows at 9.5 a second).
+ * tapped again (a `select`'s arrows): around the persona's median key
+ * interval plus 70 ms (175 to 255 ms), inside `HUMAN_BOUNDS.keyRepeatMs`.
+ * One finger tapping one key repeats at 3 to 7 a second, not at a typist's
+ * pace (the review of #115: 20 arrows at 9.5 a second).
  */
 export function drawKeyRepeat(profile: MotorProfile, random: SeededRandom): number {
-  const [min, max] = HUMAN_BOUNDS.keyRepeatMs;
-  return clamp(random.logNormal(1.5 * profile.typing.interval, 0.2), min, max);
+  return drawInside(random, profile.typing.interval + 70, 0.15, HUMAN_BOUNDS.keyRepeatMs);
 }
 
 /**
  * Milliseconds from the hand's last pointer input to its first key, as it
- * goes from the mouse to the keyboard: around three times the persona's
- * Fitts intercept (the time it takes to start a movement), inside
- * `HUMAN_BOUNDS.handTravelMs`.
+ * goes from the mouse to the keyboard: around 330 to 560 ms, the slower
+ * the persona's Fitts intercept (the time it takes to start a movement),
+ * inside `HUMAN_BOUNDS.handTravelMs`.
  */
 export function drawHandTravel(profile: MotorProfile, random: SeededRandom): number {
-  const [min, max] = HUMAN_BOUNDS.handTravelMs;
-  return clamp(random.logNormal(3 * profile.fitts.a, 0.3), min, max);
+  const median = 330 + (profile.fitts.a - 90) * 2.3;
+  return drawInside(random, median, 0.25, HUMAN_BOUNDS.handTravelMs);
 }
 
 /**
