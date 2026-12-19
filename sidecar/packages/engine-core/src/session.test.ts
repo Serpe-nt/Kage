@@ -235,6 +235,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
   };
   // What only the browser's debugger saw of the latest navigation (F167).
   let unanswered: RedirectHop[] = [];
+  const consoleLog = new ConsoleLog();
   const refuse = (what: string) => () => {
     driven.input.push(what);
     return Promise.reject(new Error(`no ${what} in this test`));
@@ -261,7 +262,12 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     const never = new Promise<never>(() => undefined);
     const reading = <T>(value: T): Promise<T> => (stuck ? never : Promise.resolve(value));
     const mainFrame = { url: () => address };
-    const answer = (url: string, status = 200, location?: string): DriverResponse => {
+    const answer = (
+      url: string,
+      status = 200,
+      location?: string,
+      from: DriverRequest | null = null,
+    ): DriverResponse => {
       const request: DriverRequest = {
         url: () => url,
         method: () => 'GET',
@@ -269,7 +275,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
         isNavigationRequest: () => true,
         frame: () => mainFrame,
         headers: () => ({}),
-        redirectedFrom: () => null,
+        redirectedFrom: () => from,
         response: () => Promise.resolve(response),
       };
       const response: DriverResponse = {
@@ -285,6 +291,41 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
       };
       return response;
     };
+    // What the page's own script fetched: data, answered at once; its body
+    // read after `later` ms when given, and `first` done right before.
+    const fetched = (url: string, later?: { ms: number; first: () => void }): DriverResponse => {
+      const request: DriverRequest = {
+        url: () => url,
+        method: () => 'GET',
+        resourceType: () => 'fetch',
+        isNavigationRequest: () => false,
+        frame: () => mainFrame,
+        headers: () => ({}),
+        redirectedFrom: () => null,
+        response: () => Promise.resolve(response),
+      };
+      const body = Buffer.from('{"polled":true}');
+      const response: DriverResponse = {
+        url: () => url,
+        status: () => 200,
+        headers: () => ({ 'content-type': 'application/json' }),
+        headersArray: () => Promise.resolve([{ name: 'content-type', value: 'application/json' }]),
+        body: () =>
+          later === undefined
+            ? Promise.resolve(body)
+            : new Promise((resolve) =>
+                setTimeout(() => {
+                  later.first();
+                  resolve(body);
+                }, later.ms),
+              ),
+        request: () => request,
+      };
+      return response;
+    };
+    // A navigation of the page's own whose answer arrives at the next look
+    // at the document's URI (the review of #106).
+    let movesOnLook: string | null = null;
     const page: DriverPage = {
       url: () => address,
       title: () => reading(title),
@@ -333,6 +374,68 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
           );
         }
         const sent = (key: string) => new URL(url).searchParams.get(key);
+        if (url.includes('nocontent')) {
+          // The site answers with no page: the tab stays on the page before,
+          // which goes on fetching and logging, and the browser breaks the
+          // load off. With `thenmoves=<address>` the page before's own
+          // navigation is answered at the next look at the document's URI,
+          // with `latemoves=<address>` while its last fetch's body is read
+          // (the review of #106).
+          const empty = answer(url, 204);
+          emit('request', empty.request());
+          emit('response', empty);
+          const late = sent('latemoves');
+          emit(
+            'response',
+            fetched(
+              site('/api/polled'),
+              late === null
+                ? undefined
+                : {
+                    ms: 300,
+                    first: () => {
+                      const moved = answer(late);
+                      emit('request', moved.request());
+                      emit('response', moved);
+                    },
+                  },
+            ),
+          );
+          consoleLog.add({ level: 'info', source: 'console-api', text: 'polled', url: address });
+          movesOnLook = sent('thenmoves');
+          return Promise.reject(new Error('page.goto: net::ERR_ABORTED'));
+        }
+        if (url.includes('unkept')) {
+          // Chrome: a `304` it kept no page for, which its driver names no
+          // response for, only its debugger heard. With
+          // `thenrefused=<address>` the page before is then sent on by a
+          // redirect there, which the browser refuses (review of #106).
+          emit('request', answer(url).request());
+          const refusedLater = sent('thenrefused');
+          if (refusedLater !== null) {
+            setTimeout(() => {
+              unanswered = [{ url: site('/moving'), status: 302, location: refusedLater }];
+            }, 50);
+          }
+          return Promise.reject(new Error('page.goto: net::ERR_ABORTED'));
+        }
+        const strayVia = sent('strayvia');
+        if (strayVia !== null) {
+          // A redirect, and the page the tab still shows fetches before the
+          // page it leads to answers.
+          const moved = answer(url, 302, strayVia);
+          emit('request', moved.request());
+          emit('response', moved);
+          emit('response', fetched(site('/api/stray?via')));
+          const there = answer(strayVia, 200, undefined, moved.request());
+          emit('request', there.request());
+          address = strayVia;
+          history.push(strayVia);
+          emit('response', there);
+          emit('domcontentloaded');
+          emit('load');
+          return Promise.resolve(there);
+        }
         const refused = sent('refused');
         if (refused !== null) {
           unanswered = [{ url, status: 302, location: refused }];
@@ -397,6 +500,10 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
         const moves = sent('moves');
         const response = answer(url, url.includes('revalidated') ? 304 : 200);
         emit('request', response.request());
+        if (url.includes('stray')) {
+          // The page the tab still shows fetches before this one answers.
+          emit('response', fetched(site('/api/stray')));
+        }
         address = url;
         history.push(url);
         emit('response', response);
@@ -461,6 +568,15 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
       waitForLoadState: () => Promise.resolve(),
       // A page that has loaded and holds no text: every other read finds nothing.
       evaluate: (expression: string) => {
+        const lookedAt = (uri: string) => {
+          if (movesOnLook !== null) {
+            const moved = answer(movesOnLook);
+            movesOnLook = null;
+            emit('request', moved.request());
+            emit('response', moved);
+          }
+          return uri;
+        };
         if (expression.includes('innerWidth')) {
           if (refreshTo !== null) {
             // The meta refresh sends the tab on while the hand reads the page.
@@ -483,7 +599,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
           (expression === 'document.readyState'
             ? 'complete'
             : expression === 'document.documentURI'
-              ? (documentUri ?? address)
+              ? lookedAt(documentUri ?? address)
               : expression === 'document.hasFocus()'
                 ? tabs.focused
                 : '') as never,
@@ -542,16 +658,19 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     get page() {
       return current;
     },
-    classifyError: (thrown) => ({
-      code: 'navigation_failed',
-      message: String(thrown),
-      net_error: 'ERR_NAME_NOT_RESOLVED',
-    }),
+    classifyError: (thrown) =>
+      String(thrown).includes('ERR_ABORTED')
+        ? { code: 'aborted', message: String(thrown), net_error: 'ERR_ABORTED' }
+        : {
+            code: 'navigation_failed',
+            message: String(thrown),
+            net_error: 'ERR_NAME_NOT_RESOLVED',
+          },
     settleAfterFailure: () => Promise.resolve(),
     screenshot: () => Promise.reject(new Error('no screenshot in this test')),
     pdf: () => Promise.reject(new Error('no PDF in this test')),
     protocolOf: () => Promise.resolve('http/1.1'),
-    console: new ConsoleLog(),
+    console: consoleLog,
     cookies: () => Promise.resolve([]),
     setCookie: () => Promise.resolve(true),
     windowOrigin: () => ({ x: 0, y: 0 }),
@@ -578,6 +697,8 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
           : null,
       ),
     replacedStatus: (url) => (url.includes('chrome403') ? 403 : null),
+    unshownAnswer: (url) =>
+      url.includes('unkept') ? { status: 304, headers: [{ name: 'ETag', value: '"x"' }] } : null,
     otherTabs: () => tabs.opened.filter((entry) => !entry.closed).map((entry) => entry.tab),
     front: () => {
       tabs.fronts += 1;
@@ -679,6 +800,103 @@ describe('the tab a request runs in (F96)', () => {
         { action: 'back', human: false },
       ]),
     ).toBe(nowhere);
+  });
+
+  it('reports nothing the page before fetched while a flow’s goto waited for its answer (review of #106)', async () => {
+    const xhr = { content_types: ['application/json'], max_bytes: 10_000 };
+    const fetchedAfter = async (to: string) => {
+      const { session: on } = session();
+      const events: FlowEvent[] = [];
+      await on.flow(
+        {
+          actions: [
+            { action: 'goto', url: site('/a') },
+            { action: 'goto', url: to },
+          ],
+          capture: { ...capture, xhr },
+        },
+        env,
+        (event) => events.push(event),
+      );
+      const final = events.find((event) => event.type === 'final');
+      expect(final).toMatchObject({ ok: true });
+      return final?.result.xhr.map((entry) => entry.url) ?? null;
+    };
+    // The page answered at once.
+    expect(await fetchedAfter(site('/b?stray'))).toEqual([]);
+    // By a redirect: the tab still showed the page before between the hops.
+    expect(await fetchedAfter(site(`/r?strayvia=${encodeURIComponent(site('/b'))}`))).toEqual([]);
+  });
+
+  it('reports a flow’s goto answered with no page as it stood, whatever the page before does while the capture is read (review of #106)', async () => {
+    const xhr = { content_types: ['application/json'], max_bytes: 10_000 };
+    const finalAfter = async (to: string) => {
+      const { session: on } = session();
+      const events: FlowEvent[] = [];
+      await on.flow(
+        {
+          actions: [
+            { action: 'goto', url: site('/a') },
+            { action: 'goto', url: to },
+          ],
+          capture: { ...capture, dom: false, xhr, console: true },
+        },
+        env,
+        (event) => events.push(event),
+      );
+      const final = events.find((event) => event.type === 'final');
+      if (final === undefined) {
+        throw new Error('the flow sent no final event');
+      }
+      expect(final).toMatchObject({ ok: true });
+      return final.result;
+    };
+    // The page before's own navigation is answered while the capture
+    // looks at the document: the capture is still the answer with no page,
+    // and carries nothing of the page before.
+    const looked = site(`/nocontent?thenmoves=${encodeURIComponent(site('/elsewhere'))}`);
+    expect(await finalAfter(looked)).toMatchObject({
+      url: looked,
+      final_url: looked,
+      status: 204,
+      error: { code: 'aborted' },
+      xhr: [],
+      console: [],
+    });
+    // Chrome's `304` it kept no page for: the redirects the page before
+    // is sent on by later are no part of it.
+    const unkept = site(`/unkept?thenrefused=${encodeURIComponent('file:///etc/hosts')}`);
+    const { session: on } = session();
+    const events: FlowEvent[] = [];
+    await on.flow(
+      {
+        actions: [
+          { action: 'goto', url: site('/a') },
+          { action: 'goto', url: unkept },
+          { action: 'wait_for', ms: 150 },
+        ],
+        capture,
+      },
+      env,
+      (event) => events.push(event),
+    );
+    expect(events.find((event) => event.type === 'final')).toMatchObject({
+      ok: true,
+      result: {
+        url: unkept,
+        final_url: unkept,
+        status: 304,
+        redirects: [],
+        error: { code: 'aborted' },
+      },
+    });
+    // Answered before the capture looks, while it waits for the bodies of
+    // what was fetched: that navigation took the state over, and nothing
+    // the page before fetched until then is its.
+    const taken = await finalAfter(
+      site(`/nocontent?latemoves=${encodeURIComponent(site('/elsewhere'))}`),
+    );
+    expect(taken).toMatchObject({ status: 200, error: null, xhr: [] });
   });
 
   it('ends a load the browser turns into a download at once, in the driver’s words (F120)', async () => {

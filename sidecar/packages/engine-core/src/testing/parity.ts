@@ -1500,6 +1500,26 @@ export function defineParitySuite(subject: ParitySubject): void {
         ...(subject.name === 'chromium' ? [unkept('review-polling')] : []),
       ];
       await withContext('pageless-review', async (context) => {
+        // What the page before gives a capture of its own: data, console
+        // lines (Chrome's own log, for the address that is not there),
+        // scripts and a challenge vendor's frame. So the captures below
+        // that carry none of it say something.
+        const before = await flow(context, {
+          actions: [
+            { action: 'goto', url: named('/polling') },
+            { action: 'wait_for', ms: 300 },
+            { action: 'extract', capture: { ...NO_CAPTURE, xhr: json, console: true } },
+          ],
+        });
+        const own = before.steps.at(-1)?.capture ?? null;
+        expect(own, JSON.stringify(steps(before))).not.toBeNull();
+        expect(own?.xhr.length ?? 0, own === null ? '' : look(own)).toBeGreaterThan(0);
+        expect(own?.console.length ?? 0, own === null ? '' : look(own)).toBeGreaterThan(0);
+        expect(own?.challenge, own === null ? '' : look(own)).toMatchObject({
+          vendors: ['cloudflare'],
+          iframe_hosts: ['fixture.kage.test'],
+          script_hosts: ['fixture.kage.test'],
+        });
         for (const address of pageless) {
           // The page before goes on asking for data and writing to its
           // console: none of that, and none of its signals, is the capture's.
@@ -1520,7 +1540,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             url: address,
             xhr: [],
             console: [],
-            challenge: { interstitial: false, vendors: [], script_hosts: [] },
+            challenge: { interstitial: false, vendors: [], script_hosts: [], iframe_hosts: [] },
             dom_html: null,
           });
           // The page before gave itself another address by a step no watch
@@ -1559,7 +1579,34 @@ export function defineParitySuite(subject: ParitySubject): void {
           expect(
             landed,
             landed === null ? JSON.stringify(steps(next)) : look(landed),
-          ).toMatchObject({ status: 200, final_url: named('/landing?from=polling'), xhr: [] });
+          ).toMatchObject({ status: 200, final_url: named('/landing?from=polling') });
+          // What came to the page before between the answer and the moment
+          // the tab showed the next page (a few milliseconds) is still
+          // counted as the next page's: one at most at the page before's
+          // pace, where everything since the `goto` was before.
+          expect(landed?.xhr.length ?? 0, landed === null ? '' : look(landed)).toBeLessThanOrEqual(
+            1,
+          );
+          // The page before gave itself another address and sent the tab
+          // where nothing answers since: that address is named, as from
+          // that page (review of #106, the carry of sched-01). Camoufox
+          // only: Chrome answered no read of the page while that load was
+          // under way, before this review's changes too (F238).
+          if (subject.name === 'firefox') {
+            const left = await flow(context, {
+              timeout_ms: 30_000,
+              actions: [
+                { action: 'goto', url: named('/onward') },
+                { action: 'goto', url: address },
+                // The persona's hand: the driver's click waits for the load.
+                { action: 'click', selector: '#leave', timeout_ms: 3000 },
+              ],
+            });
+            expect(left.final.result, look(left.final.result)).toMatchObject({
+              final_url: named('/onward/pushed'),
+              unanswered_url: slow,
+            });
+          }
           // The page before's link where nothing answers, by a redirect:
           // its last hop is named, as without the goto before it (sched-01).
           const onward = await flow(context, {
@@ -1586,6 +1633,44 @@ export function defineParitySuite(subject: ParitySubject): void {
           });
           expect(straight.final.result.unanswered_url, look(straight.final.result)).toBe(slow);
         }
+        // A `goto` answered with a page, late: what the page before fetched
+        // while it waited is not the next page's (review of #106). One at
+        // most, where it arrived between the answer and the moment the tab
+        // showed the page.
+        const waited = await flow(context, {
+          actions: [
+            { action: 'goto', url: named('/polling') },
+            { action: 'goto', url: named('/slow?ms=1000') },
+            { action: 'extract', capture: { ...NO_CAPTURE, xhr: json } },
+          ],
+        });
+        const late = waited.steps.at(-1)?.capture ?? null;
+        expect(late, late === null ? JSON.stringify(steps(waited)) : look(late)).toMatchObject({
+          status: 200,
+          final_url: named('/slow?ms=1000'),
+        });
+        expect(late?.xhr.length ?? 0, late === null ? '' : look(late)).toBeLessThanOrEqual(1);
+        // One address, a page and then no page: the tab still shows the
+        // page, which a script then gives another address. That page is the
+        // flow's again, not the answer, though it was loaded from the very
+        // address that answered with none (review of #106).
+        const flip = `${subject.name}-${Date.now().toString(36)}`;
+        const flipped = await flow(context, {
+          actions: [
+            { action: 'goto', url: named(`/spa?flip=${flip}`) },
+            { action: 'goto', url: named(`/spa?flip=${flip}`) },
+            { action: 'click', selector: '#push', human: false },
+            { action: 'wait_for', url: '/spa/second?view=2', timeout_ms: 5000 },
+            { action: 'extract', capture: DOM },
+          ],
+        });
+        const again = flipped.steps.at(-1)?.capture ?? null;
+        expect(again, again === null ? JSON.stringify(steps(flipped)) : look(again)).toMatchObject({
+          status: 200,
+          final_url: named('/spa/second?view=2'),
+          error: null,
+        });
+        expect(again?.dom_html).toContain('<h1 id="view">second view</h1>');
         // The goto's fragment is no part of the page's address.
         const fragment = await flow(context, {
           actions: [
