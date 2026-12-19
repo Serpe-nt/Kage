@@ -204,7 +204,8 @@ export class FirefoxEngine implements Engine {
       const page = browser.pages()[0] ?? (await browser.newPage());
       // No window manager gives the window the keyboard focus: the engine
       // does, as one does to a window that opens. Firefox composes dead
-      // keys only in a window that has it (`basePreferences`).
+      // keys once `focusmanager.testmode` is off (`basePreferences`); the
+      // measured build did so without this too, one earlier trial did not.
       await focusTopWindow(display.name);
       const applied: AppliedIdentity = {
         claimed_os: document.claimed_os,

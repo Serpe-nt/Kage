@@ -327,9 +327,9 @@ export class FirefoxContext implements EngineContext, SessionDriver {
 
   private device(): Promise<X11Input> {
     // Firefox composes a dead key and the letter after it (`´`, `e` as
-    // `é`) in a window that has the display's keyboard focus, which the
-    // engine gives it at launch (the review of #115; QA round three,
-    // browser-07, typed such letters on lent keys here).
+    // `é`) once its focus is its own (`focusmanager.testmode` off; the
+    // review of #115; QA round three, browser-07, typed such letters on
+    // lent keys here).
     this.input ??= X11Input.open(this.parts.display, { deadKeys: true });
     return this.input;
   }

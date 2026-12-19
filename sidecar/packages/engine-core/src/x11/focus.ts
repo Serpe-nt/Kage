@@ -5,11 +5,10 @@ import { X11Connection } from './connection.js';
  * window manager does with the window it activates.
  *
  * A bare X server has no window manager: the keyboard goes to the window
- * under the pointer, and a window is never told that it has the focus.
- * Firefox then never focuses its input method (GTK's), and a dead key
- * and the letter after it arrive apart (`´`, `e` as `e`; QA round three
- * browser-07): it composes them once its window has the focus, as on any
- * desktop. A window that is not shown yet is waited for, up to
+ * under the pointer, and no window is given the focus when it opens. The
+ * Firefox engine gives its window the focus at launch, as a desktop does
+ * (the review of #115, with Firefox's composing of dead keys). A window
+ * that is not shown yet is waited for, up to
  * `waitMs`. Returns the window, or `null` when none was shown in time.
  *
  * @throws {X11Error} when the display cannot be reached.

@@ -325,13 +325,14 @@ in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
 - Firefox composes a dead key with the next letter (`´`, `e` as `é`), as
   Chrome does, since the review of #115. Up to then it did not: the
   build turns `focusmanager.testmode` on (as Playwright does), with which
-  Firefox never gives its input method the focus, and no window manager
-  gave its window the display's keyboard focus either, so every letter a
-  dead key makes was lent a key with no `code`: on a Quebec persona `à`,
-  `è`, `ù`, `ç`, `ê` in every sentence. Kage now turns the preference off
-  (`basePreferences`) and gives the window the display's focus at launch
-  (`focusTopWindow`, as a window manager does to a window that opens);
-  `document.hasFocus()` is `true` on a page nobody touched (parity). The
+  Firefox never gives its input method the focus, so every letter a dead
+  key makes was lent a key with no `code`: on a Quebec persona `à`, `è`,
+  `ù`, `ç`, `ê` in every sentence. Kage now turns the preference off
+  (`basePreferences`), and also gives the window the display's focus at
+  launch (`focusTopWindow`, as a window manager does to a window that
+  opens; with the preference off alone the measured build composed too,
+  one earlier trial did not). `document.hasFocus()` is `true` on a page
+  nobody touched, and after a window the page opened (parity). The
   events are those of Firefox on Linux with GTK's input method: `Dead`
   for the dead key, then the letter's key named as the plain letter (`e`
   on `KeyE`, no `keypress`), and the composed letter in the field. Firefox
