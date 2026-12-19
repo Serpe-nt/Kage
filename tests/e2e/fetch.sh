@@ -407,7 +407,7 @@ echo "==> what the forwarder adds to a connection across the compose bridge"
 # shellcheck disable=SC1091
 . deploy/.env
 # As a plain client whose exit is proxy-a, the proxy it is compared with:
-# the server relays no persona it did not hand out itself (F241).
+# the server relays no browser whose context it does not own (F241).
 exit_a="$(value "$(kage proxy list --json)" "d.proxies.find((p) => p.host === 'proxy-a').id")"
 latency="$("${compose[@]}" exec -T \
     --env "MASTER_KEY=${KAGE_MASTER_KEY}" --env "EXIT=${exit_a}" \
