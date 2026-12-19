@@ -121,6 +121,18 @@
           document.getElementById('kage-input-report').setAttribute('data-count', String(events.length));
           return report;
         };
+        // `?stall=<key>`: the page's main thread is busy for 300 ms at that
+        // key's keydown, after it is recorded, as a slow page's is; what
+        // comes meanwhile is handled late, together.
+        const stall = new URLSearchParams(location.search).get('stall');
+        if (stall !== null) {
+          addEventListener('keydown', (event) => {
+            if (event.key === stall) {
+              const until = performance.now() + 300;
+              while (performance.now() < until);
+            }
+          }, { capture: true });
+        }
         // A person or a test that cannot run script in the page asks with a key.
         addEventListener('keydown', (event) => {
           if (event.key === 'F9') {
