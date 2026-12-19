@@ -2029,22 +2029,29 @@ flow's final capture runs (the first step that fails ends the flow):
 from the moment the request is over (the next request is given the tab)
 or the step's grant is revoked, it keeps the tab and the document state
 of its own request, a tab that is closed by then, asks the page nothing
-(its reads fail at once), asks the driver for no picture, print or kept
-body of the tab (what it reads of the whole context, such as its
-cookies, is no tab's), notes nothing in the state of the request after
+(its reads fail at once), asks the driver for no click, key, way back,
+picture, print or kept body of the tab (what it reads of the whole
+context, such as its cookies, is no tab's), notes nothing in the state of the request after
 it, and puts no new document state in place of its own request's while
 that still runs; what the browser reports of the tab fills that state
-as always (F252; the review of #116). On Firefox, which prints every PDF of a
-context into one file (the profile names it), the prints are kept apart
-by their order: one runs at a time, and one that ended without its file
-(its step ended, or its time ran out) hands nothing over and keeps the
-file until the browser wrote it and it was removed, or the browser's
-20 s for it are over. A print asked for meanwhile fails at once (the
-print before it is still running), and one that waits for a print under
-way waits no longer than its own time, which ends before the session's
-limit for a PDF; no print takes another's file for its own (F252; the
-review of #116). One exception, Kage's own: a crawl's pages name their
-job as their tab (contract 1.7.0, `tab`) and share it, so that the next page
+as always (F252; the review of #116). The tab a request leaves goes on
+until the fresh one is there, and what it reports until then stays in
+its own request's document state (the second review of #116). On Firefox, which
+prints every PDF of a context into one file (the profile names it), the
+prints are kept apart by their order: one runs at a time, and one that
+ended without its file (its step ended, its time ran out, or its keys
+failed after they went out) hands nothing over, presses nothing more,
+and holds the file until the browser wrote it and it was removed, never
+by the time alone. A print asked for meanwhile waits for it, no longer
+than its own time, which ends before the session's limit for a PDF, and
+then fails (the print before it is still running). A file that has not
+come 120 s after its keys is lost: the context prints nothing more, and
+its browser is replaced before it loads its next page (§10.6). So the
+file of one print Kage asked for is never another's (F252; the reviews
+of #116). A PDF the browser could not print in time fails the step or
+navigation that asked for it; of a flow's final page it is left out, and
+the rest of the page is kept. One exception, Kage's own: a crawl's
+pages name their job as their tab (contract 1.7.0, `tab`) and share it, so that the next page
 is reached by a click on the page before (§13); a navigation of another
 name, or of none, replaces the tab first. A fresh tab is a new tab of the
 same window: the page it loads reads the same window as before, and a
@@ -2215,7 +2222,8 @@ An operator's self-test counts as a synchronous request. All of them close
 a context only when they opened it. A browser process is recycled after
 `SIDECAR_MAX_PAGES_PER_BROWSER` (default 500) navigations: the context is
 reopened from the same request before the next operation, which the
-metrics count. A context whose browser died is closed and reported, never
+metrics count. So is a browser its engine can no longer trust with the
+next page: Firefox, once a print's file never came (§10.5). A context whose browser died is closed and reported, never
 left in the table.
 
 **A page cannot stop a sidecar (F103).** Every read of a page (its title,

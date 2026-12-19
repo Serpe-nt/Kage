@@ -44,6 +44,17 @@ export class EngineError extends Error {
   }
 }
 
+/**
+ * The browser could not print the page for now, or not any more until it
+ * is replaced: no other part of a capture is the worse for it (the review
+ * of #116).
+ */
+export class PrintUnavailable extends EngineError {
+  constructor(message: string) {
+    super('internal', message);
+  }
+}
+
 /** What an operation on a context may use besides its request. */
 export interface OperationEnv {
   /** Writes files below the artifacts volume. */
@@ -64,6 +75,12 @@ export interface EngineContext {
   readonly browserVersion: string;
   /** What the engine really applied. */
   readonly applied: AppliedIdentity;
+  /**
+   * Why the context's browser must be replaced before it loads anything
+   * more, with the same profile; `null` while it need not be. An engine
+   * whose browser never wears out leaves it out.
+   */
+  readonly worn?: string | null;
   navigate(request: NavigateRequest, env: OperationEnv): Promise<PageResult>;
   /**
    * Runs a flow. Every finished step and the final result are handed to

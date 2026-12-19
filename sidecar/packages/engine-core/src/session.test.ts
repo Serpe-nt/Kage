@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest';
 import { ArtifactWriter } from './artifacts.js';
 import { motorProfile, type InputDevice } from './behavior/index.js';
 import { ConsoleLog } from './console-log.js';
-import { EngineError, silentLog, type OperationEnv } from './engine.js';
+import { EngineError, PrintUnavailable, silentLog, type OperationEnv } from './engine.js';
 import {
   PageMoved,
   PageSession,
@@ -189,6 +189,8 @@ interface Tabs {
   goes: (to: string) => void;
   /** Reports an answer of another navigation of the tab, which goes on waiting (the fourth review of #112). */
   answers: (url: string) => void;
+  /** Has the page fetch data whose body takes `ms` to read (the second review of #116). */
+  fetches: (url: string, ms: number) => void;
   /** Every read of a page: the tab it was asked of (`0` the first, `1` the first fresh one), and what (F252). */
   readonly reads: { readonly tab: number; readonly what: string }[];
 }
@@ -266,6 +268,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     sendOn: () => undefined,
     goes: () => undefined,
     answers: () => undefined,
+    fetches: () => undefined,
     reads: [],
     open: (url) => {
       const entry = {
@@ -347,6 +350,9 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     };
     tabs.answers = (url) => {
       emit('response', answer(url));
+    };
+    tabs.fetches = (url, ms) => {
+      emit('response', fetched(url, { ms, first: () => undefined }));
     };
     // What a look at an answer's head sets off, once (review of #112).
     let onHeaders: (() => void) | null = null;
@@ -2189,19 +2195,221 @@ describe('a page that stops answering (F103)', () => {
 
   it('lets a step whose time ran out read nothing more of the page, though no request took the tab since (the review of #116)', async () => {
     const { session: on, tabs } = session(10_000);
-    // The extract's first look at the page takes 1.6 s: its step gives up
+    // The extract's first look at the page takes 3 s: its step gives up
     // after 100 ms, the grace and the wait for it to stop (1.35 s), and
     // the flow ends with its capture of the page while that look runs.
     const run = await flowOn(on, [
-      { action: 'goto', url: site('/a?holds=1600') },
+      { action: 'goto', url: site('/a?holds=3000') },
       { action: 'extract', capture: { ...capture, links: true }, timeout_ms: 100 },
     ]);
     expect(run.steps[1]?.error).toBe('extract did not finish within 100 ms');
     // No request took the tab since: only the step's revoked grant says
     // its work is over. Its look comes back meanwhile.
-    await sleep(800);
+    await sleep(2200);
     // The flow asks for no links: a look at them is the given-up step's.
     expect(tabs.reads.filter((read) => read.what.includes('furniture'))).toEqual([]);
+  }, 15_000);
+
+  it('puts nothing of the tab it leaves in the next request’s document, which that tab still reports while the fresh one opens (the second review of #116)', async () => {
+    const { driver, tabs } = scriptedDriver();
+    const on = new PageSession({
+      driver,
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: silentLog,
+    });
+    const xhr = { content_types: ['application/json'], max_bytes: 1000 };
+    const before = await navigate(on, site('/a'), { capture: { ...capture, xhr } });
+    expect(before.error).toBeNull();
+    // The page before navigates and fetches on while the next request's
+    // tab opens.
+    const open = driver.freshPage.bind(driver);
+    Object.assign(driver, {
+      freshPage: async () => {
+        tabs.sendOn(site('/secret'));
+        tabs.fetches(site('/api/secret'), 1);
+        await sleep(20);
+        await open();
+      },
+    });
+    const events: FlowEvent[] = [];
+    // A flow that reads its tab before it goes anywhere.
+    await on.flow(
+      { actions: [{ action: 'wait_for', ms: 10 }], capture: { ...capture, xhr } },
+      env,
+      (event) => events.push(event),
+    );
+    const final = events.flatMap((event) => (event.type === 'final' ? [event] : []))[0];
+    expect(final?.ok).toBe(true);
+    expect(final?.result).toMatchObject({ status: null, final_url: 'about:blank' });
+    expect(final?.result.xhr ?? []).toEqual([]);
+    expect(JSON.stringify(final?.result)).not.toContain('secret');
+  });
+
+  it.each([
+    ['back', { action: 'back', human: false, timeout_ms: 100 }, 'entryBefore'],
+    ['click', { action: 'click', selector: 'a', human: false, timeout_ms: 100 }, 'waitForSelector'],
+  ] as const)(
+    'asks the driver for nothing of a `%s` given up on before the driver was asked (the second review of #116)',
+    async (_name, action, waits) => {
+      const { driver } = scriptedDriver();
+      const on = new PageSession({
+        driver,
+        personaSeed: PERSONA_SEED,
+        selftestPages: [],
+        log: silentLog,
+      });
+      const asked: string[] = [];
+      let over = false;
+      Object.assign(driver.page, {
+        // The step's grace ends after 1.35 s, while this still waits.
+        [waits]: () =>
+          sleep(2500).then(() => {
+            over = true;
+            return site('/a');
+          }),
+        goBack: () => {
+          asked.push('back');
+          return Promise.resolve(null);
+        },
+        click: () => {
+          asked.push('click');
+          return Promise.resolve();
+        },
+      });
+      const run = await flowOn(on, [
+        { action: 'goto', url: site('/a') },
+        { action: 'goto', url: site('/b') },
+        action,
+      ]);
+      expect(run.steps[2]?.error).toContain('did not finish within 100 ms');
+      await sleep(1500);
+      expect(over).toBe(true);
+      expect(asked).toEqual([]);
+    },
+    15_000,
+  );
+
+  it('keeps the flow’s page in front of a tab opened by what a finished step left running (the second review of #116)', async () => {
+    const { driver, tabs } = scriptedDriver();
+    const on = new PageSession({
+      driver,
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: silentLog,
+    });
+    let openedAt = 0;
+    let frontedAt = 0;
+    const front = driver.front.bind(driver);
+    Object.assign(driver, {
+      front: () => {
+        frontedAt ||= Date.now();
+        return front();
+      },
+    });
+    Object.assign(driver.page, {
+      click: () => {
+        // The driver reports the tab from a timer of the click's own call.
+        setTimeout(() => {
+          openedAt = Date.now();
+          tabs.open(site('/ad'));
+        }, 100);
+        return Promise.resolve();
+      },
+    });
+    const run = await flowOn(on, [
+      { action: 'goto', url: site('/a') },
+      { action: 'click', selector: 'a', human: false },
+      { action: 'wait_for', ms: 2000 },
+    ]);
+    expect(run.final?.ok).toBe(true);
+    expect(openedAt).toBeGreaterThan(0);
+    // At once, not when the wait is over.
+    expect(frontedAt - openedAt).toBeLessThan(1000);
+  }, 15_000);
+
+  it('takes no answer of no page for a goto given up on while it waited for that answer (the second review of #116)', async () => {
+    const { driver, tabs } = scriptedDriver();
+    const on = new PageSession({
+      driver,
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: silentLog,
+    });
+    const events: FlowEvent[] = [];
+    const givenUp = () => events.some((event) => event.type === 'step' && event.index === 1);
+    let answered = false;
+    Object.assign(driver, {
+      // The browser settles until the flow gave the step up; a fetch of
+      // the page keeps the flow's final page waiting past the answer.
+      settleAfterFailure: async () => {
+        tabs.fetches(site('/api/slow'), 2000);
+        while (!givenUp()) {
+          await sleep(5);
+        }
+      },
+      // The answer is heard only once the flow gave the step up, by the
+      // step's own look, which comes before the final page's.
+      unshownAnswer: () => {
+        if (!givenUp() || answered) {
+          return null;
+        }
+        answered = true;
+        return { status: 304, headers: [] };
+      },
+    });
+    await on.flow(
+      {
+        actions: [
+          { action: 'goto', url: site('/a') },
+          { action: 'goto', url: site('/brokenoff'), timeout_ms: 100 },
+        ],
+        capture: { ...capture, xhr: { content_types: ['application/json'], max_bytes: 1000 } },
+      },
+      env,
+      (event) => events.push(event),
+    );
+    const final = events.flatMap((event) => (event.type === 'final' ? [event] : []))[0];
+    expect(givenUp()).toBe(true);
+    expect(answered).toBe(true);
+    // The tab is still on the page before, and that is the flow's page.
+    expect(final?.result.status).not.toBe(304);
+    expect(final?.result.url).toBe(site('/a'));
+  }, 15_000);
+
+  it('loses no other part of a flow’s final page to a PDF the browser could not print, and fails a step that asks for one (the second review of #116)', async () => {
+    const { driver } = scriptedDriver();
+    Object.assign(driver, {
+      pdf: () => Promise.reject(new PrintUnavailable('the print before it is still running')),
+    });
+    const on = new PageSession({
+      driver,
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: silentLog,
+    });
+    const wanted = { ...capture, pdf: {} };
+    const events: FlowEvent[] = [];
+    await on.flow(
+      {
+        actions: [
+          { action: 'goto', url: site('/a') },
+          { action: 'pdf', options: {} },
+        ],
+        capture: wanted,
+      },
+      env,
+      (event) => events.push(event),
+    );
+    const steps = events.flatMap((event) => (event.type === 'step' ? [event] : []));
+    const final = events.flatMap((event) => (event.type === 'final' ? [event] : []))[0];
+    expect(steps.map((step) => step.error)).toEqual([null, 'the print before it is still running']);
+    expect(final?.result).toMatchObject({ status: 200, final_url: site('/a'), pdf: null });
+    expect(final?.result.dom_html).toContain('A page');
+    // A navigation of its own is asked for again by its caller, whole.
+    await expect(navigate(on, site('/b'), { capture: wanted })).rejects.toBeInstanceOf(
+      PrintUnavailable,
+    );
   });
 
   it('asks the driver for no print of the tab the next request was given, for a capture its flow gave up on (F252)', async () => {

@@ -107,6 +107,29 @@ describe('ContextManager', () => {
     expect(events.at(-1)).toBe('closed:failed');
   });
 
+  it('replaces a browser its engine says is worn before the next page, with the same profile and id (the second review of #116)', async () => {
+    const { engine, manager, events } = setup();
+    const { managed } = await manager.open(request());
+    const [worn] = engine.contexts;
+    if (worn !== undefined) {
+      worn.worn = 'a print’s file never came';
+    }
+    // What reads the open page or the cookies loads nothing: the browser stays.
+    await manager.run(managed.id, false, (context) => {
+      expect(context).toBe(worn);
+      return Promise.resolve();
+    });
+    await manager.run(managed.id, true, (context) => {
+      expect(context).not.toBe(worn);
+      expect(worn?.closes).toBe(1);
+      return Promise.resolve();
+    });
+    await manager.run(managed.id, true, () => Promise.resolve());
+    expect(engine.contexts).toHaveLength(2);
+    expect(engine.contexts[1]?.request).toEqual(worn?.request);
+    expect(events).toEqual(['opened:opened', 'recycled']);
+  });
+
   it('survives a context that fails to close', async () => {
     const { engine, manager } = setup();
     const { managed } = await manager.open(request());

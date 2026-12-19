@@ -84,7 +84,7 @@ import {
   type BrowserCookie,
 } from './cookies.js';
 import type { ConsoleLog } from './console-log.js';
-import { EngineError, type EngineLog, type OperationEnv } from './engine.js';
+import { EngineError, PrintUnavailable, type EngineLog, type OperationEnv } from './engine.js';
 import {
   CAPTURE_RESERVE_MS,
   DEFAULT_FLOW_TIMEOUT_MS,
@@ -429,6 +429,21 @@ const working = new AsyncLocalStorage<{ use: TabUse | null }>();
 export function outsideRequest<T>(work: () => T): T {
   return working.exit(() => withoutInputGrant(work));
 }
+
+/**
+ * A listener of what the browser reports of its tabs. Such a report is no
+ * request's or step's work, whatever work's timer or call it came by (a
+ * driver may emit an event from inside a step's call): it fills the state
+ * of the document the tab is on, never as work that is over (the review
+ * of #116).
+ */
+const heard =
+  <A extends unknown[]>(listener: (...args: A) => void) =>
+  (...args: A): void => {
+    outsideRequest(() => {
+      listener(...args);
+    });
+  };
 
 /**
  * A read the persona's hand made failed because the page moved itself
@@ -1354,9 +1369,11 @@ export class PageSession {
   constructor(private readonly parts: SessionParts) {
     this.use = { page: parts.driver.page, document: newDocument() };
     this.listen(parts.driver.page);
-    parts.driver.onOpenedTab(() => {
-      this.tabOpened();
-    });
+    parts.driver.onOpenedTab(
+      heard(() => {
+        this.tabOpened();
+      }),
+    );
   }
 
   /**
@@ -1437,6 +1454,7 @@ export class PageSession {
     for (const tab of others) {
       tabs.fronted.add(tab);
     }
+    this.mine();
     await driver.front();
     for (let look = 0; look < FRONT_LOOKS; look += 1) {
       if (await this.focused()) {
@@ -1476,7 +1494,10 @@ export class PageSession {
     }
     // A step whose grant was revoked, its flow having given up on it, is
     // over too, though its request goes on (the review of #116): it reads
-    // and acts on nothing more, and notes nothing in the request's state.
+    // nothing more, and a document state it would put in place is dropped
+    // (the setter below). It still holds the request's own state object:
+    // what notes in that, or acts in the tab, after a wait asks
+    // {@link PageSession.mine} first.
     if (currentGrant()?.active === false) {
       return use ?? this.use;
     }
@@ -1535,19 +1556,6 @@ export class PageSession {
    */
   private listen(page: DriverPage): void {
     const live = () => this.parts.driver.page === page;
-    // What the browser reports of the open tab is no request's or step's
-    // work, whatever work's timer or call it came by (a driver may emit an
-    // event from inside a step's call): it fills the state of the document
-    // the tab is on, never as work that is over (the review of #116).
-    const heard =
-      <A extends unknown[]>(listener: (...args: A) => void) =>
-      (...args: A): void => {
-        working.exit(() => {
-          withoutInputGrant(() => {
-            listener(...args);
-          });
-        });
-      };
     page.on(
       'request',
       heard((asked: DriverRequest) => {
@@ -1884,7 +1892,10 @@ export class PageSession {
     // Work of the request before is over from now on, while the tab is
     // swapped too: the driver points at the fresh tab before the old one is
     // closed, which may take long (the review of #116).
-    this.use = { page: this.use.page, document: replace ? newDocument() : this.use.document };
+    // Until the fresh tab is there the driver's tab is the old one, and what
+    // it still reports is its own request's: the document stays the old one
+    // (the review of #116).
+    this.use = { page: this.use.page, document: this.use.document };
     if (replace) {
       this.replacing = true;
       try {
@@ -1907,7 +1918,10 @@ export class PageSession {
     // The request's own use of the tab: work of a request before it that
     // still runs (a step its flow gave up on) keeps its own, and reads and
     // acts on nothing of this one's (F252).
-    this.use = { page: this.parts.driver.page, document: this.use.document };
+    this.use = {
+      page: this.parts.driver.page,
+      document: replace ? newDocument() : this.use.document,
+    };
     const request = working.getStore();
     if (request !== undefined) {
       request.use = this.use;
@@ -2344,6 +2358,9 @@ export class PageSession {
       this.page.entryBefore === undefined
         ? undefined
         : await this.page.entryBefore().catch(() => undefined);
+    // A step given up on during a wait moves nothing and notes nothing in
+    // the document its flow's final page is read of (the review of #116).
+    this.mine();
     if (entry === null || (entry !== undefined && !/^https?:\/\//i.test(entry))) {
       // The tab holds no web page before the open one: the blank page a tab
       // begins with, or the browser's own error page, is none (F96).
@@ -2370,6 +2387,7 @@ export class PageSession {
         ? null
         : await this.read<{ born: number }>(READ_SHOWN).catch(() => null);
     const asked = this.documentsAsked;
+    this.mine();
     if (by === undefined) {
       // The driver is asked for the commit only, and the page itself for
       // the rest: a page that comes back out of the back/forward cache
@@ -3058,6 +3076,8 @@ export class PageSession {
       readonly consoleStart: number;
       readonly behavior: BehaviorReport | null;
       readonly started: number;
+      /** Whether the capture goes on without a PDF the browser could not print. */
+      readonly spareThePdf?: boolean;
     },
   ): Promise<PageResult> {
     // A capture of a request that is over reads nothing of the open tab (F252).
@@ -3271,7 +3291,13 @@ export class PageSession {
     if (loaded && this.unreadable() === null && printing !== null) {
       this.mine();
       const printed = await this.answer(() => driver.pdf(printing), ARTIFACT_READS).catch(
-        unlessUnanswering,
+        (thrown: unknown) => {
+          if (extra.spareThePdf === true && thrown instanceof PrintUnavailable) {
+            this.parts.log.warn({ url, err: thrown }, 'a flow ends without the PDF it asked for');
+            return null;
+          }
+          return unlessUnanswering(thrown);
+        },
       );
       if (printed !== null) {
         sideEffects.push(...printed.sideEffects);
@@ -3635,7 +3661,11 @@ export class PageSession {
     this.filters = filters.filter((filter): filter is XhrCapture => filter !== null);
     this.freshOnNavigation = 'always';
     this.remembered = new Map();
-    const snapshot = async (options: CaptureOptions, error: NavigationError | null) => {
+    const snapshot = async (
+      options: CaptureOptions,
+      error: NavigationError | null,
+      spareThePdf = false,
+    ) => {
       const brokenOff = this.document.brokenOff;
       if (
         brokenOff === null
@@ -3686,6 +3716,7 @@ export class PageSession {
           consoleStart,
           behavior: null,
           started,
+          spareThePdf,
         },
       );
     };
@@ -3837,16 +3868,32 @@ export class PageSession {
           return { index: select.selectedIndex, wanted };
         })()`),
       driver: {
-        click: (selector, timeout) => page.click(selector, { timeout }),
-        hover: (selector, timeout) => page.hover(selector, { timeout }),
-        fill: (selector, text, timeout) => page.fill(selector, text, { timeout }),
-        press: (key) => page.keyboard.press(key),
+        // Asked for after the step's waits: one given up on meanwhile acts
+        // no more (the review of #116).
+        click: async (selector, timeout) => {
+          this.mine();
+          await page.click(selector, { timeout });
+        },
+        hover: async (selector, timeout) => {
+          this.mine();
+          await page.hover(selector, { timeout });
+        },
+        fill: async (selector, text, timeout) => {
+          this.mine();
+          await page.fill(selector, text, { timeout });
+        },
+        press: async (key) => {
+          this.mine();
+          await page.keyboard.press(key);
+        },
         select: async (selector, value, timeout) => {
+          this.mine();
           await page.selectOption(selector, value, { timeout });
         },
         scroll: async (depth) => {
           const metrics = await this.surface.metrics();
           const target = Math.max(0, metrics.scrollHeight - metrics.viewport.height) * depth;
+          this.mine();
           await page.mouse.wheel(0, target - metrics.scrollY);
         },
       },
@@ -3887,7 +3934,9 @@ export class PageSession {
         await this.closeOtherTabs();
         return;
       }
-      const result = await snapshot(request.capture, null);
+      // A PDF the browser could not print takes nothing else of the final
+      // page with it (the review of #116).
+      const result = await snapshot(request.capture, null, true);
       // The tabs the flow's page opened end with the flow, before it is
       // reported done (F184).
       this.flowTabs = null;

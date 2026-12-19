@@ -84,7 +84,8 @@ const hashRequest = (request: OpenContextRequest): string =>
  * - A context that was not used for `idleMs` is closed; its profile stays
  *   on disk and Kage opens it again on demand.
  * - After `maxPagesPerBrowser` navigations a context's browser is restarted
- *   before the next one, with the same profile and under the same id.
+ *   before the next one, with the same profile and under the same id. So is
+ *   one its engine says must be replaced ({@link EngineContext.worn}).
  */
 export class ContextManager {
   private readonly entries = new Map<string, Entry>();
@@ -219,7 +220,14 @@ export class ContextManager {
     entry.busy = true;
     entry.lastUsed = this.now();
     try {
-      if (navigation && entry.navigations >= this.limits.maxPagesPerBrowser) {
+      const worn = navigation ? (entry.context.worn ?? null) : null;
+      if (worn !== null) {
+        this.log.warn(
+          { context_id: id, persona: entry.personaId, reason: worn },
+          'the browser is replaced before its next page',
+        );
+      }
+      if (worn !== null || (navigation && entry.navigations >= this.limits.maxPagesPerBrowser)) {
         await entry.context.close();
         entry.context = await this.engine.openContext(entry.request);
         entry.navigations = 0;

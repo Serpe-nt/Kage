@@ -165,14 +165,19 @@ version's date is the day, in UTC, its tag was made.
   class). Such work, and a step whose time ran out while its flow's final
   page is captured, now keeps the tab and the document of its own
   request: it asks the page nothing (its reads fail at once), asks the
-  driver for no picture, print or kept body of the tab, notes nothing in
-  the next request's state, and puts no new document state in place of
-  its own request's. On Firefox, which prints every PDF of a context into one file,
-  a given-up print's polling went on beside the next print and could hand
-  it the earlier page or remove its file; one page is printed at a time
-  now, within the print's own time, and a print that ended without its
-  file keeps the file until Firefox wrote it and it was removed (or 20 s
-  are over), a print asked for meanwhile failing at once.
+  driver for no click, picture, print or kept body of the tab, notes
+  nothing in the next request's state, and puts no new document state in place of
+  its own request's; nor does the tab a request leaves put anything in
+  the next request's while the fresh tab opens. On Firefox, which prints
+  every PDF of a context into one file, a given-up print's polling went on
+  beside the next print and could hand it the earlier page or remove its
+  file. One page is printed at a time now, within the print's own time; a
+  print that ended without its file holds the file until Firefox wrote it
+  and it was removed, and one asked for meanwhile waits within its own
+  time. A file that has not come after 120 s is never waited for again:
+  the context prints nothing more and its browser is replaced before its
+  next page. A PDF that could not be printed no longer takes the rest of a
+  flow's final page with it.
 - **A crawl's link answered with no content (QA round three, crawl-02).**
   At level 2 a clicked link the site answered `204` or `205` came back
   `ok`, reason `download`, with no status, in Chromium and Camoufox, or,
