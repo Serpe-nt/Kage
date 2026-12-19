@@ -34,7 +34,7 @@
 use kage_core::ssrf::{RedirectChain, SsrfDenial, SsrfPolicy, check_url};
 use url::Url;
 
-use crate::contract::PageResult;
+use crate::contract::{ChallengeSignals, PageResult};
 
 /// Schemes a browser shows without asking the network: a document that
 /// navigated itself there has not been anywhere.
@@ -296,9 +296,12 @@ pub fn check_unanswered(result: &PageResult, policy: SsrfPolicy) -> Result<(), D
 }
 
 /// Removes everything a navigation captured, and keeps what describes it:
-/// the URLs, the status, the redirect chain, the timing and the error. Used
-/// when a hop was refused: the result is kept for the record, its content is
-/// not.
+/// the URLs, the status, the redirect chain, the timing, the error and what
+/// Kage itself did there (`behavior`, `side_effects`). Used when a hop was
+/// refused: the result is kept for the record, its content is not. The links
+/// and the bot-protection signals are content too: they name the hosts of
+/// the page's scripts and frames (`kage fetch --json` printed those of a
+/// refused page).
 pub fn drop_captures(result: &mut PageResult) {
     result.headers.clear();
     result.title = None;
@@ -310,6 +313,17 @@ pub fn drop_captures(result: &mut PageResult) {
     result.console.clear();
     result.screenshot = None;
     result.pdf = None;
+    result.links = None;
+    result.links_truncated = false;
+    result.challenge = ChallengeSignals {
+        vendors: Vec::new(),
+        script_hosts: Vec::new(),
+        iframe_hosts: Vec::new(),
+        interstitial: false,
+        marker: None,
+        resolved: None,
+        waited_ms: 0,
+    };
 }
 
 #[cfg(test)]
@@ -317,7 +331,7 @@ mod tests {
     use kage_core::ssrf::{DEFAULT_MAX_REDIRECTS, DeniedRange, SsrfDenial, SsrfPolicy};
 
     use super::{check_capture, check_chain, check_unanswered, drop_captures};
-    use crate::contract::{PageResult, RedirectHop};
+    use crate::contract::{PageLink, PageResult, RedirectHop};
 
     fn result(url: &str, redirects: &[(&str, &str)], final_url: &str) -> PageResult {
         let examples: serde_json::Value =
@@ -801,7 +815,57 @@ mod tests {
             "http://127.0.0.1/",
         );
         assert!(page.dom_html.is_some() && !page.xhr.is_empty() && page.screenshot.is_some());
+        page.xhr_dropped = 3;
+        page.links = Some(vec![PageLink {
+            url: "http://127.0.0.1/admin".to_owned(),
+            text: "Admin".to_owned(),
+            rel: Vec::new(),
+            visible: true,
+            furniture: false,
+        }]);
+        page.links_truncated = true;
+        page.challenge.vendors = vec!["cloudflare".to_owned()];
+        page.challenge.script_hosts = vec!["scripts.lan".to_owned()];
+        page.challenge.iframe_hosts = vec!["frames.lan".to_owned()];
+        page.challenge.interstitial = true;
+        page.challenge.marker = Some("cf-chl".to_owned());
+        page.challenge.resolved = Some(false);
+        page.challenge.waited_ms = 5;
         drop_captures(&mut page);
+        // Every field but the record's own is empty, one the contract gains
+        // later included.
+        let empty = |value: &serde_json::Value| match value {
+            serde_json::Value::Null => true,
+            serde_json::Value::Bool(set) => !set,
+            serde_json::Value::Number(number) => number.as_f64() == Some(0.0),
+            serde_json::Value::String(text) => text.is_empty(),
+            serde_json::Value::Array(items) => items.is_empty(),
+            serde_json::Value::Object(_) => false,
+        };
+        let left = serde_json::to_value(&page).unwrap();
+        for (name, value) in left.as_object().unwrap() {
+            let record = [
+                "url",
+                "final_url",
+                "status",
+                "http_version",
+                "redirects",
+                "timing",
+                "error",
+                "behavior",
+                "side_effects",
+                "console_capture",
+                "unanswered_url",
+            ];
+            let dropped = match value {
+                serde_json::Value::Object(parts) => parts.values().all(empty),
+                other => empty(other),
+            };
+            assert!(
+                record.contains(&name.as_str()) || dropped,
+                "{name} is left: {value}"
+            );
+        }
         assert_eq!(page.dom_html, None);
         assert_eq!(page.raw_body, None);
         assert_eq!(page.title, None);
