@@ -405,6 +405,16 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
           movesOnLook = sent('thenmoves');
           return Promise.reject(new Error('page.goto: net::ERR_ABORTED'));
         }
+        const toUnkept = sent('tounkept');
+        if (toUnkept !== null) {
+          // Chrome: a redirect to a `304` it kept no page for; the driver
+          // names the redirect, only the debugger heard the `304`.
+          const moved = answer(url, 302, toUnkept);
+          emit('request', moved.request());
+          emit('response', moved);
+          emit('request', answer(toUnkept).request());
+          return Promise.reject(new Error('page.goto: net::ERR_ABORTED'));
+        }
         if (url.includes('unkept')) {
           // Chrome: a `304` it kept no page for, which its driver names no
           // response for, only its debugger heard. With
@@ -542,6 +552,11 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
         return Promise.resolve(response);
       },
       goBack: () => {
+        if ((history[history.length - 2] ?? '').includes('backaborts')) {
+          // The page before is asked for again and answered with no page:
+          // the browser breaks the way back off, the tab stays.
+          return Promise.reject(new Error('page.goBack: net::ERR_ABORTED'));
+        }
         if (history.length >= 2) {
           history.pop();
           const entry = history[history.length - 1] ?? 'about:blank';
@@ -897,6 +912,25 @@ describe('the tab a request runs in (F96)', () => {
       site(`/nocontent?latemoves=${encodeURIComponent(site('/elsewhere'))}`),
     );
     expect(taken).toMatchObject({ status: 200, error: null, xhr: [] });
+  });
+
+  it('fails a way back from a redirect that led to an unkept 304 where the browser breaks it off (review of #106)', async () => {
+    const { session: on } = session();
+    const run = await flow(on, [
+      { action: 'goto', url: site('/a?backaborts') },
+      { action: 'goto', url: site('/b') },
+      { action: 'goto', url: site(`/r?tounkept=${encodeURIComponent(site('/unkept'))}`) },
+      { action: 'back', human: false },
+    ]);
+    // The redirect is over, answered with no page: the way back is no
+    // way out of a redirect under way, and what broke it off is the step's.
+    expect(run.steps.map((step) => [step.action, step.ok])).toEqual([
+      ['goto', true],
+      ['goto', true],
+      ['goto', true],
+      ['back', false],
+    ]);
+    expect(run.steps.at(-1)?.error).toContain('net::ERR_ABORTED');
   });
 
   it('ends a load the browser turns into a download at once, in the driver’s words (F120)', async () => {
