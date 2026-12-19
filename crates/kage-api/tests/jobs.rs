@@ -1726,9 +1726,10 @@ async fn an_item_whose_request_was_ended_elsewhere_meanwhile_ends_from_its_resul
         results,
         [("ok".to_owned(), Some("the other runner".to_owned()))]
     );
-    // Review of #113's second round: the holder's attempt reached the site
-    // too, and is recorded after the other runner's.
-    assert_eq!(attempts.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [1, 2]);
+    // Review of #113's third round: the record keeps the other runner's
+    // attempt; the holder's visit is logged, not stored, so that neither
+    // takes the number the other writes next.
+    assert_eq!(attempts.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [1]);
 }
 
 /// Review of #113 (F249): with no result yet, the request is still under
@@ -1745,7 +1746,7 @@ async fn an_item_whose_request_is_under_way_elsewhere_waits() {
     assert!(item.not_before.is_some(), "{item:?}");
     assert_eq!(item.error, None, "{item:?}");
     assert!(results.is_empty(), "{results:?}");
-    assert_eq!(attempts.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(attempts.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [1]);
 }
 
 /// Review of #113's second round: a request the run minted itself is no
@@ -2810,6 +2811,20 @@ async fn a_request_whose_job_ended_without_it_is_answered_with_what_ended_it() {
 
 #[tokio::test]
 async fn a_carried_fetch_that_held_a_credential_and_lost_its_server_ends_interrupted() {
+    carried_and_lost(true).await;
+}
+
+/// Review of #113's third round: a carried fetch whose request was written
+/// after its job (its begin outlasted the wall time) is no job's in the
+/// database. Its end is written under the lease all the same, and makes it
+/// the job's; before, the write said the lease was lost, and the job was
+/// claimed again for ever.
+#[tokio::test]
+async fn a_carried_fetch_whose_request_is_no_jobs_ends_interrupted() {
+    carried_and_lost(false).await;
+}
+
+async fn carried_and_lost(adopted: bool) {
     // F109 (auth-03): a fetch at level 0 with the caller's cookie, carried
     // on as a job; its server was killed while the page was being read.
     // What is left is what such a server leaves: the request, the job in
@@ -2900,7 +2915,15 @@ async fn a_carried_fetch_that_held_a_credential_and_lost_its_server_ends_interru
         )
         .await
         .unwrap();
-    store.requests().adopt(request, job).await.unwrap();
+    // The job's creation made the request the job's; one written after it
+    // is no job's.
+    if !adopted {
+        sqlx::query("UPDATE requests SET job_id = NULL WHERE id = $1")
+            .bind(request.as_uuid())
+            .execute(store.pool())
+            .await
+            .unwrap();
+    }
     let waiting = api.get(&token, &format!("/v1/results/{request}")).await;
     assert_eq!(waiting.status, StatusCode::ACCEPTED);
 
@@ -2917,6 +2940,12 @@ async fn a_carried_fetch_that_held_a_credential_and_lost_its_server_ends_interru
     assert_eq!(result.json()["reason"], "interrupted");
     // Nothing was asked of the site without the cookie.
     assert_eq!(asked(&api, "/kept").await.len(), 0);
+    let owner: Option<uuid::Uuid> = sqlx::query_scalar("SELECT job_id FROM requests WHERE id = $1")
+        .bind(request.as_uuid())
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(owner, Some(job.as_uuid()));
     work.stop().await;
     api.shut_down().await;
 }

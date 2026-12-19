@@ -3307,24 +3307,37 @@ ends a request the site never answered because its job's worker gave it
 up (an item cancelled, expired or failed by the worker before its
 attempt, F109), which says nothing the site said. A runner that lost the
 job ends none of its requests that way, and stops at the first it tries
-(review of #113). A result the pipeline itself comes to (the site's
+(review of #113). That result is written for a request of the job, or of
+no job (a fetch carried on as a job whose request was written after the
+job, which is made the job's then); a request of another job is refused
+as such, never as a lease lost. A result the pipeline itself comes to (the site's
 answer, and its refusals of the page: `ssrf_denied`, a robots.txt that
 denies it, a wait it may not wait as a job) is the request's record, like
 its attempts, and is written whoever holds the job. A claim that takes a
 job over while the other runner's attempt is under way runs the page
 again, and the site may then be asked for it twice at once, by the same
-persona or another. Whichever writes an attempt of a number second writes
-it under the request's next free number (it reached the site, and the
-record says so) and stops there; whichever writes the request's result
-second writes none, and the bodies it kept are artifacts no result names,
-removed when they expire (`artifacts.retention_days`). The item of the claim
-that met the other's record ends from the stored result or, while there is
-none, waits by itself (`request_under_way`, a minute; its site's other
-pages go on unless nobody is known to have tried it) to be taken up again
-from the attempts written. Only an item whose request was stored before
-this claim ran it is ended so, and at most ten such waits: a request it
-minted itself, or one found written by another worker more often, fails
-`internal` and says so at `warn` (review of #113). A server keeps one
+persona or another. Each worker numbers its attempts on from what it read
+when it began, so the record keeps the attempt of a number that was
+written first; the other's visit reached the site all the same, and is
+logged (`info`: the request, the number, the persona and the outcome),
+not stored, and its worker stops there. Whichever writes the request's
+result second writes none, and the bodies it kept are artifacts no result
+names, removed when they expire (`artifacts.retention_days`). The item of
+the claim that met the other's record ends from the stored result or,
+while there is none, waits by itself (`request_under_way`, a minute;
+nothing the site's other pages do ends the wait early, and they go on
+unless nobody is known to have tried it) to be taken up again from the
+attempts written. A flow waits with its job, and a job whose every item
+waits so for longer than it holds a wait is given back `paused`
+(`request_under_way`). Only an item whose request was stored before this
+claim ran it is ended so: a request it minted itself that meets a record
+fails `internal` and says so at `warn`. Ten such waits of one item under
+one claim fail it the same way: a safety net, since a claim that gives
+the job back and the next claim count afresh (review of #113). A request
+taken up again whose last attempt read the page but whose result was never
+written (the process went away between them) and that has no attempt
+left ends `provider_error`, `interrupted`: the page went with the
+process. A server keeps one
 nudge per job, its holder's: a runner that stops after another claim of
 the job began on the same server leaves the new one's. Kage is single-instance (ADR 0005): a server holds
 a Postgres advisory lock on its database for its whole life, on a

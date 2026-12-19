@@ -1063,12 +1063,17 @@ the server that holds it; it is never `paused` for `error` by it. A page
 the two had under way at once is one request: "an item's request is
 under way elsewhere as well" at `info`, and its item ends from the stored
 result, or waits by itself as `request_under_way` for a minute while there
-is none (the site may have been asked for it twice; the second attempt is
-recorded under the next number). A job given back `paused` with that
-reason looks again a minute later. `kage_job_items_total` counts the item
-once. Ten such waits in a row under one claim fail the item `internal`
-with a `warn` line, "an item's request was found written by another
-worker too many times": a bug, not the lock; report it.
+is none. The site may have been asked for it twice: the second visit is
+logged at `info`, "an attempt whose number another worker of the job
+wrote first is not stored", with the request, the number, the persona and
+the outcome, and is not in the request's record. A job given back
+`paused` with that reason looks again a minute later.
+`kage_job_items_total` counts the item once. Ten such waits of one item
+under one claim fail it `internal` with a `warn` line, "an item's
+request was found written by another worker too many times"; so does a
+request the run made itself that meets a record ("an item's own new
+request was written by another worker"): report either, with the log
+around it.
 
 For jobs: `kage_jobs{job_type,state}` (a growing `paused` is sites that
 are closed or personas that sleep; a growing `queued` is more work than

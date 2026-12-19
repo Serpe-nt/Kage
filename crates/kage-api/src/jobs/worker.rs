@@ -277,9 +277,14 @@ enum WorkError {
 
 impl WorkError {
     /// Whether a write of the job was refused because its lease is not
-    /// this runner's any more (F249).
+    /// this runner's any more (F249), by the store or through the
+    /// pipeline (a flow's request ended under the lease; review of #113).
     fn is_lease_lost(&self) -> bool {
-        matches!(self, Self::Store(error) if error.is_lease_lost())
+        match self {
+            Self::Store(error) => error.is_lease_lost(),
+            Self::Scheduler(error) => error.is_lease_lost(),
+            Self::Task(_) => false,
+        }
     }
 }
 
@@ -426,6 +431,22 @@ struct AloneWait {
     reason: String,
     /// The personas it may not have when it was told so.
     tried: Vec<PersonaId>,
+    /// Whether a page of the site that ends may lift it before its time
+    /// ([`page_lifts_alone`]). A request under way elsewhere waits for the
+    /// other worker's attempt, which no page here ends (review of #113).
+    liftable: bool,
+}
+
+impl AloneWait {
+    /// A wait for `reason` of an item that may not have `tried`.
+    fn new(reason: String, tried: Vec<PersonaId>) -> Self {
+        let liftable = reason != UNDER_WAY;
+        Self {
+            reason,
+            tried,
+            liftable,
+        }
+    }
 }
 
 /// The items of a job that wait by themselves: a retry that may not have
@@ -471,12 +492,14 @@ fn page_lifts_alone<'a>(
 ) {
     for item in items {
         let lifted = alone.get(&item.id).is_some_and(|wait| {
-            page.reader
-                .is_some_and(|reader| !wait.tried.contains(&reader))
-                || page
-                    .blocked
-                    .iter()
-                    .any(|persona| wait.tried.contains(persona))
+            wait.liftable
+                && (page
+                    .reader
+                    .is_some_and(|reader| !wait.tried.contains(&reader))
+                    || page
+                        .blocked
+                        .iter()
+                        .any(|persona| wait.tried.contains(persona)))
         });
         if lifted {
             alone.remove(&item.id);
@@ -864,6 +887,17 @@ impl Work {
             // #113).
             Err(error) if taken_up && error.is_record_conflict() => {
                 self.taken_up_elsewhere(request).await
+            }
+            // A request this run minted met a record: a runner that lost
+            // the job, whose page the holder ran meanwhile, or a bug. The
+            // item fails; its end is fenced, so a lost runner writes none
+            // of it (review of #113).
+            Err(error) if error.is_record_conflict() => {
+                tracing::warn!(job = %self.job, %request, %error, "an item's own new request was written by another worker; the item fails");
+                ItemEnd::Failed {
+                    error: "internal".to_owned(),
+                    outcome: None,
+                }
             }
             Err(error) => {
                 tracing::error!(job = %self.job, %request, %error, "an item of a job failed inside");
@@ -1456,13 +1490,7 @@ impl Runner {
                     held.insert(site.clone(), (until, waited_for.clone()));
                     break;
                 }
-                alone.insert(
-                    item.id,
-                    AloneWait {
-                        reason: waited_for.clone(),
-                        tried,
-                    },
-                );
+                alone.insert(item.id, AloneWait::new(waited_for.clone(), tried));
             }
         }
         let mut running: HashMap<String, u32> = HashMap::new();
@@ -1660,7 +1688,7 @@ impl Runner {
                 if tried.is_empty() {
                     held.insert(site.clone(), (until, reason));
                 } else {
-                    alone.insert(item.id, AloneWait { reason, tried });
+                    alone.insert(item.id, AloneWait::new(reason, tried));
                 }
                 put_back(queues.entry(site).or_default(), item, |item| item.seq);
             }
@@ -2396,7 +2424,9 @@ pub(crate) async fn carry_on(
         started_at: Some(now),
         finished_at: None,
     };
-    // The carried job's lease is new, as every claim's is (F249).
+    // The carried job's lease is new, as every claim's is (F249). The
+    // request is made the job's with it, in one transaction (review of
+    // #113).
     let token = Uuid::now_v7();
     state
         .store()
@@ -2409,7 +2439,6 @@ pub(crate) async fn carry_on(
             later(now, config.lease.get()),
         )
         .await?;
-    state.store().requests().adopt(request, job.id).await?;
 
     let id = job.id;
     // Counted before the task begins: a server that stops in between
@@ -2451,6 +2480,17 @@ async fn wait_or_cancel(
     }
 }
 
+/// Makes a carried fetch's request its job's once the fetch is back: one
+/// written after the job (its begin outlasted the wall time) is no job's
+/// until then (review of #113).
+async fn adopt_carried(state: &ApiState, job: JobId, item: &JobItem) {
+    if let Some(request) = item.request_id
+        && let Err(error) = state.store().requests().adopt(request, job).await
+    {
+        tracing::warn!(%job, %request, %error, "a carried request could not be made its job's");
+    }
+}
+
 /// Waits for a fetch that is carried on as a job and writes what it came
 /// to into the job: its end, or that the job worker is to take it up
 /// again. A cancel of the job reaches the fetch at once: what waits for a
@@ -2488,6 +2528,7 @@ async fn carried(
     let told = signal.clone();
     let runner = Runner::new(work, job, signal);
     let fetched = wait_or_cancel(running, told).await;
+    adopt_carried(&state, id, &item).await;
     let cancel = *runner.signal.borrow() == Signal::Cancel;
     let written = match fetched {
         Ok(JobFetch::Finished(report)) => {
@@ -2582,6 +2623,24 @@ mod tests {
     use kage_core::domain::{JobItem, JobItemState};
     use kage_core::ids::{JobId, JobItemId, PersonaId};
     use std::collections::VecDeque;
+
+    /// Review of #113: a lease lost is told whether the store said so or
+    /// the pipeline passed it on (a flow's request ended under the lease).
+    #[test]
+    fn a_lost_lease_is_told_through_the_pipeline_too() {
+        let lost = || kage_store::StoreError::LeaseLost { job: JobId::new() };
+        assert!(super::WorkError::Store(lost()).is_lease_lost());
+        assert!(
+            super::WorkError::Scheduler(kage_scheduler::SchedulerError::Store(lost()))
+                .is_lease_lost()
+        );
+        assert!(
+            !super::WorkError::Scheduler(kage_scheduler::SchedulerError::Store(
+                kage_store::StoreError::Unnamed
+            ))
+            .is_lease_lost()
+        );
+    }
 
     /// Review of #113: a runner that lost its job on this server, and
     /// stops after another claim of the job began here, leaves the new
@@ -2704,10 +2763,7 @@ mod tests {
     }
 
     fn wait(reason: &str, tried: &[PersonaId]) -> AloneWait {
-        AloneWait {
-            reason: reason.to_owned(),
-            tried: tried.to_vec(),
-        }
+        AloneWait::new(reason.to_owned(), tried.to_vec())
     }
 
     /// F240: an item waits by itself while its time is ahead, and a site
@@ -2792,6 +2848,18 @@ mod tests {
             assert_eq!(items[0].not_before, None);
             // An item that waits with its site keeps its time.
             assert_eq!(items[1].not_before, until);
+        }
+
+        // Review of #113: a request under way elsewhere waits for the other
+        // worker's attempt, which no page here ends: nothing lifts it.
+        for (reader, blocked) in [(Some(other), &[][..]), (None, &[visitor][..])] {
+            let retry = item(1, until);
+            let mut alone: Alone = HashMap::new();
+            alone.insert(retry.id, wait(super::UNDER_WAY, &[visitor]));
+            let mut items = [retry];
+            page_lifts_alone(&mut alone, items.iter_mut(), &page(reader, blocked));
+            assert_eq!(alone.len(), 1, "{reader:?} {blocked:?}");
+            assert_eq!(items[0].not_before, until);
         }
     }
 

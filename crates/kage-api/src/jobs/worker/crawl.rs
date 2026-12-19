@@ -673,7 +673,7 @@ impl Crawl {
                 } else {
                     let slot = self.slot_of(id);
                     let tried = self.may_not_have(runner, &site, slot, tried);
-                    self.alone.insert(item.id, AloneWait { reason, tried });
+                    self.alone.insert(item.id, AloneWait::new(reason, tried));
                 }
             }
             self.again.entry(site).or_default().push_back((item, id));
@@ -1869,7 +1869,7 @@ impl Crawl {
                     self.held.insert(site.clone(), (until, reason));
                 } else {
                     let tried = self.may_not_have(runner, &site, flight.slot, tried);
-                    self.alone.insert(item.id, AloneWait { reason, tried });
+                    self.alone.insert(item.id, AloneWait::new(reason, tried));
                 }
                 put_back(
                     self.again.entry(site).or_default(),

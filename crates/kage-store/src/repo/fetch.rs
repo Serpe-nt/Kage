@@ -13,10 +13,6 @@ use crate::convert::{
     to_u32, to_u64,
 };
 
-/// How many times [`AttemptRepo::insert_next`] tries again when another
-/// write took the next number at the same moment.
-const NEXT_TRIES: u32 = 3;
-
 repository!(
     /// Fetch requests as they were accepted.
     RequestRepo
@@ -348,63 +344,6 @@ impl AttemptRepo<'_> {
         Ok(())
     }
 
-    /// Stores a finished attempt under the request's next free number,
-    /// whatever number it was given, and returns that number: the attempt
-    /// of a worker whose number another worker of the job wrote first (a
-    /// claim that took the job over while the attempt was under way). It
-    /// reached the site, and the request's record says so (review of
-    /// #113). Two such writes at once are tried again, a few times.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Conflict`] when the number was taken every time;
-    /// fails when the query fails.
-    pub async fn insert_next(&self, attempt: &Attempt) -> Result<u32, StoreError> {
-        let mut tries = 0;
-        loop {
-            match self.insert_after_last(attempt).await {
-                Err(error) if error.is_record_conflict() && tries < NEXT_TRIES => tries += 1,
-                written => return written,
-            }
-        }
-    }
-
-    async fn insert_after_last(&self, attempt: &Attempt) -> Result<u32, StoreError> {
-        const TABLE: &str = "attempts";
-        let n = sqlx::query_scalar!(
-            r#"INSERT INTO attempts (id, request_id, n, persona_id, engine, exit, render, started_at,
-                                   finished_at, status, final_url, outcome, block, timing, seed,
-                                   reason, patience_ms, truncated)
-             SELECT $1, $2, coalesce(max(n), 0) + 1, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
-                    $13, $14, $15, $16, $17
-               FROM attempts WHERE request_id = $2
-             RETURNING n AS "n!""#,
-            attempt.id.as_uuid(),
-            attempt.request_id.as_uuid(),
-            attempt.persona_id.map(|id| id.as_uuid()),
-            attempt.engine.map(Engine::as_str),
-            attempt.exit.map(Exit::as_str),
-            attempt.render.as_str(),
-            attempt.started_at,
-            attempt.finished_at,
-            attempt.status.map(i32::from),
-            attempt.final_url,
-            attempt.outcome.as_str(),
-            to_json_opt((TABLE, "block"), attempt.block.as_ref())?,
-            to_json((TABLE, "timing"), &attempt.timing)?,
-            attempt.seed.map(|seed| seed.to_string()),
-            attempt.reason,
-            attempt
-                .patience_ms
-                .map(|millis| to_i64((TABLE, "patience_ms"), millis))
-                .transpose()?,
-            attempt.truncated,
-        )
-        .fetch_one(self.pool)
-        .await?;
-        to_u32((TABLE, "n"), n)
-    }
-
     /// Every attempt of a request, in order.
     ///
     /// # Errors
@@ -508,9 +447,12 @@ impl ResultRepo<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::LeaseLost`] when the job is not held under `lease`,
-    /// or the request is not one of the job's, and nothing is written;
-    /// [`StoreError::Conflict`] when the request already has a result.
+    /// [`StoreError::LeaseLost`] when the job is not held under `lease`;
+    /// [`StoreError::OtherJob`] when the request is another job's; in both
+    /// nothing is written. [`StoreError::Conflict`] when the request
+    /// already has a result. A request of no job is made the lease's job's:
+    /// a fetch carried on as a job whose request was written after the job
+    /// (review of #113).
     pub async fn insert_under(
         &self,
         record: &FetchRecord,
@@ -520,7 +462,8 @@ impl ResultRepo<'_> {
         super::jobs::hold(&mut transaction, lease).await?;
         insert_result(&mut *transaction, record).await?;
         let ended = sqlx::query!(
-            "UPDATE requests SET outcome = $2, finished_at = $3 WHERE id = $1 AND job_id = $4",
+            "UPDATE requests SET outcome = $2, finished_at = $3, job_id = $4
+             WHERE id = $1 AND (job_id = $4 OR job_id IS NULL)",
             record.request_id.as_uuid(),
             record.outcome.as_str(),
             record.created_at,
@@ -531,7 +474,10 @@ impl ResultRepo<'_> {
         // A request of another job is not this lease's to end: nothing is
         // written (the transaction is dropped).
         if ended.rows_affected() != 1 {
-            return Err(StoreError::LeaseLost { job: lease.job });
+            return Err(StoreError::OtherJob {
+                request: record.request_id,
+                job: lease.job,
+            });
         }
         transaction.commit().await?;
         Ok(())
