@@ -3303,12 +3303,21 @@ export function defineParitySuite(subject: ParitySubject): void {
         0.75 * median(ordinary.map(([, , held]) => held)),
       );
       expect(keys.filter((event) => event.key === '\u0000')).toEqual([]);
-      // Chrome composes the dead keys: only `ñ`, for which the German
-      // layout has no dead key, is lent one (`code` empty). Camoufox does
-      // not compose them on this display, so each such letter is lent a
-      // key, named as itself with an empty `code`.
-      const lent = subject.name === 'firefox' ? /^[éñíçèû]$/ : /^ñ$/;
-      expect(keys.filter((event) => event.code === '' && !lent.test(event.key ?? ''))).toEqual([]);
+      // Both engines compose the dead keys: only `ñ`, for which the German
+      // layout has no dead key, is lent one (`code` empty). Camoufox
+      // composed none up to the review of #115 (its window never had the
+      // display's keyboard focus): each such letter was lent a key.
+      expect(keys.filter((event) => event.code === '' && event.key !== 'ñ')).toEqual([]);
+      if (subject.name === 'firefox') {
+        // Firefox on Linux (GTK): the dead key, then the letter's key named
+        // as the plain letter, and the composed letter in the field.
+        expect(
+          report.events
+            .filter((event) => event.type === 'keydown')
+            .slice(3, 6)
+            .map((event) => `${event.key ?? ''}:${event.code ?? ''}`),
+        ).toEqual(['f:KeyF', 'Dead:Equal', 'e:KeyE']);
+      }
     });
 
     it('lends each of twelve characters a spare key of its own, each held as a hand holds it (browser-07)', async () => {
@@ -3463,9 +3472,9 @@ export function defineParitySuite(subject: ParitySubject): void {
     });
 
     it('types a lent capital with Shift, as a hand does (F244)', async () => {
-      // The German layout has no key for `Ñ` (nor, in Camoufox, which does
-      // not compose dead keys, for `É`): it was typed on a lent key without
-      // Shift. Now its small letter's key is lent, and Shift held for it.
+      // The German layout has no key for `Ñ`: it was typed on a lent key
+      // without Shift. Now its small letter's key is lent, and Shift held
+      // for it. `É` is the dead key and Shift with `E` in both engines.
       const text = 'Ñu Élan ñ';
       const report = await typeIntoField('lent-capital', text);
       expect(report.field).toBe(text);
@@ -3475,10 +3484,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       measured('lent capitals', {
         capitals: capitals.map((event) => [event.key, event.code, event.shift]),
       });
-      // Chrome composes `É` from the dead key and Shift with `E`.
-      expect(capitals.map((event) => event.key)).toEqual(
-        subject.name === 'firefox' ? ['Ñ', 'É'] : ['Ñ'],
-      );
+      expect(capitals.map((event) => event.key)).toEqual(['Ñ']);
       expect(capitals.every((event) => event.shift === true && event.code === '')).toBe(true);
       // A small letter on the same key is typed without Shift.
       const small = report.events.filter((event) => event.type === 'keydown' && event.key === 'ñ');
@@ -3487,8 +3493,7 @@ export function defineParitySuite(subject: ParitySubject): void {
 
     it('types `^` and the grave accent with their dead key and a space where the browser composes (F244)', async () => {
       // A German typist types `^` as its dead key and then the space bar;
-      // Chrome composes it so. Camoufox does not compose dead keys on the
-      // display: there they are lent a key, as before.
+      // both engines compose it so (Camoufox since the review of #115).
       const text = 'x^2 `ls` 3^4';
       const report = await typeIntoField('spacing-accents', text);
       expect(report.field).toBe(text);
@@ -3496,15 +3501,129 @@ export function defineParitySuite(subject: ParitySubject): void {
       measured('spacing accents', {
         keys: keys.map((event) => [event.key, event.code]),
       });
-      const lent = keys.filter((event) => event.code === '');
-      if (subject.name === 'firefox') {
-        expect(lent.map((event) => event.key)).toEqual(['^', '`', '`', '^']);
-      } else {
-        expect(lent).toEqual([]);
-        expect(
-          keys.filter((event) => event.code === 'Backquote' || event.code === 'Equal'),
-        ).toHaveLength(4);
+      expect(keys.filter((event) => event.code === '')).toEqual([]);
+      expect(
+        keys.filter((event) => event.code === 'Backquote' || event.code === 'Equal'),
+      ).toHaveLength(4);
+    });
+
+    it('types every letter of French in Quebec on a key or with a dead key (the review of #115)', async () => {
+      // On Canadian French `à`, `è`, `ù` come from the dead grave, `ç`
+      // from the dead cedilla, `â`, `ê` from the dead circumflex: Camoufox
+      // composed none of them, and lent each a key with no `code`, in
+      // every sentence. (A persona claiming Windows types on the Canadian
+      // Multilingual Standard, which has `à`, `è`, `ù`, `ç` on keys.)
+      const text = 'Ça va à Montréal, très où? Être, ÉTÉ, Noël.';
+      const report = await typeIntoField('fr-ca-letters', text, {
+        locale: 'fr-CA',
+        languages: ['fr-CA', 'fr', 'en-CA', 'en'],
+        timezone: 'America/Toronto',
+      });
+      expect(report.field).toBe(text);
+      const keys = report.events.filter((event) => event.type === 'keydown');
+      measured('fr-CA letters', {
+        keys: keys.map((event) => [event.key, event.code, event.shift]),
+      });
+      expect(keys.filter((event) => event.code === '')).toEqual([]);
+      // Capitals with Shift: `Ç` and `É` too.
+      const capitals = keys.filter((event) => /^[A-ZÇÉ]$/.test(event.key ?? ''));
+      expect(capitals.every((event) => event.shift === true)).toBe(true);
+    });
+
+    it('types Romanian on the persona’s Romanian keyboard, every letter on a key (the review of #115)', async () => {
+      // `ă` was not known by its X symbol (`abreve`): typed with a dead
+      // breve, or on a lent key.
+      const text = 'Știință și țară, Ăla în față.';
+      const report = await typeIntoField('ro', text, {
+        locale: 'ro-RO',
+        languages: ['ro-RO', 'ro', 'en'],
+        timezone: 'Europe/Bucharest',
+      });
+      expect(report.field).toBe(text);
+      const keys = report.events.filter((event) => event.type === 'keydown');
+      measured('ro letters', { keys: keys.map((event) => [event.key, event.code, event.shift]) });
+      expect(keys.filter((event) => event.code === '' || event.key === 'Dead')).toEqual([]);
+    });
+
+    it('types a capital its layout lacks, whose small letter has a key, with Shift (the review of #115)', async () => {
+      // `Ç` on France's AZERTY: `ç` is a key, `Ç` on none. It was lent a
+      // key of its own, typed without Shift; now `ç` keeps its key and `Ç`
+      // is typed with Shift on a key lent both.
+      const text = 'Ça, ça';
+      const report = await typeIntoField('fr-capital', text, {
+        locale: 'fr-FR',
+        languages: ['fr-FR', 'fr', 'en'],
+        timezone: 'Europe/Paris',
+      });
+      expect(report.field).toBe(text);
+      const keys = report.events.filter((event) => event.type === 'keydown');
+      measured('fr capital', { keys: keys.map((event) => [event.key, event.code, event.shift]) });
+      expect(
+        keys.filter((event) => event.key === 'Ç').map((event) => [event.code, event.shift]),
+      ).toEqual([['', true]]);
+      expect(keys.filter((event) => event.key === 'ç').map((event) => event.code)).toEqual([
+        'Digit9',
+      ]);
+    });
+
+    it('types a tilde with its dead key and the space bar where the layout has only that (the review of #115)', async () => {
+      // Portugal's layout has `~` only as a dead key: a typist there types
+      // it, then the space bar. Brazil's ABNT2 on a Linux display has `~`
+      // with AltGr on the same key too, which is typed so; `ã` is the dead
+      // tilde and `a` on both.
+      for (const [locale, timezone] of [
+        ['pt-PT', 'Europe/Lisbon'],
+        ['pt-BR', 'America/Sao_Paulo'],
+      ] as const) {
+        const text = 'a~b ~ ão';
+        const report = await typeIntoField(`tilde-${locale}`, text, {
+          locale,
+          languages: [locale, 'pt', 'en'],
+          timezone,
+        });
+        expect(report.field).toBe(text);
+        const keys = report.events.filter((event) => event.type === 'keydown');
+        measured(`tilde ${locale}`, { keys: keys.map((event) => [event.key, event.code]) });
+        expect(keys.filter((event) => event.code === '')).toEqual([]);
+        const dead = keys.filter((event) => event.key === 'Dead' || event.key === 'Process');
+        // Chrome names both keys of a composition `Process`, Firefox the
+        // dead key `Dead` and the next key as itself.
+        const each = subject.name === 'firefox' ? 1 : 2;
+        expect(dead).toHaveLength(each * (locale === 'pt-PT' ? 3 : 1));
       }
+    });
+
+    it('types a capital past the spare keys with Shift on the key lent at the press (F244)', async () => {
+      // Twelve letters take the twelve spare keys of the German layout;
+      // `Ж`'s small letter is not among them: it is lent the key at the
+      // press, with `ж` and `Ж` on it, and typed with Shift.
+      const text = 'абвгдеёзийкл Ж';
+      const report = await typeIntoField('spare-capital', text);
+      expect(report.field).toBe(text);
+      const capital = report.events.filter(
+        (event) => event.type === 'keydown' && event.key === 'Ж',
+      );
+      measured('spare capital', { capital: capital.map((event) => [event.code, event.shift]) });
+      expect(capital.map((event) => [event.code, event.shift])).toEqual([['', true]]);
+    });
+
+    it('gives the window the keyboard focus a desktop gives it: a page with no input has it (the review of #115)', async () => {
+      // Camoufox runs with the focus its own (`focusmanager.testmode` off):
+      // the engine gives its window the display's focus at launch.
+      const run = await withContext('focus', (context) =>
+        flow(context, {
+          timeout_ms: 60_000,
+          actions: [
+            { action: 'goto', url: named('/input/') },
+            { action: 'wait_for', selector: 'body[data-ready]' },
+            { action: 'wait_for', ms: 600 },
+            { action: 'extract', capture: DOM },
+          ],
+        }),
+      );
+      expect(run.steps.every((step) => step.ok)).toBe(true);
+      const report = inputReportOf(run.steps.at(-1)?.capture?.dom_html ?? null);
+      expect(report.focused).toBe(true);
     });
 
     it('stops a type step whose budget ran out: the next flow on the context hears none of its keys', async () => {
