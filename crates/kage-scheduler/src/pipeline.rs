@@ -927,9 +927,6 @@ struct Course {
 }
 
 impl Course {
-    /// What the request has come to when nothing more is attempted: its
-    /// last attempt's outcome, whether this process made it or an earlier
-    /// one did.
     /// Whether the fetch is a job's by now: made for one, or a
     /// synchronous fetch that outlasted its wall time.
     fn waits_like_a_job(&self) -> bool {
@@ -2488,6 +2485,10 @@ impl Pipeline {
         // The last attempt as the record has it, when this process made
         // none: the request was taken up again and went no further.
         let recorded = course.attempts.last().filter(|_| last.is_none());
+        // A page read whose body went with the process is no status of what
+        // the request came to (review of #113).
+        let shown =
+            recorded.filter(|attempt| outcome.is_success() || !attempt.outcome.is_success());
         let block = last
             .as_ref()
             .and_then(|last| last.classification.block.clone())
@@ -2514,7 +2515,7 @@ impl Pipeline {
             status: last
                 .as_ref()
                 .and_then(|last| last.status)
-                .or_else(|| recorded.and_then(|attempt| attempt.status)),
+                .or_else(|| shown.and_then(|attempt| attempt.status)),
             headers: headers.clone(),
             final_url: last
                 .as_ref()
