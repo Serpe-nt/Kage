@@ -1581,13 +1581,15 @@ export function defineParitySuite(subject: ParitySubject): void {
             landed === null ? JSON.stringify(steps(next)) : look(landed),
           ).toMatchObject({ status: 200, final_url: named('/landing?from=polling') });
           // What came to the page before between the answer and the moment
-          // the tab showed the next page (a few milliseconds) is still
-          // counted as the next page's: a few at most at the page before's
-          // pace, where everything since the `goto` was before. And the next
+          // the browser committed the next page (its own time: Chrome waits
+          // for body bytes to sniff a page sent without a `Content-Type`) is
+          // still counted as the next page's: a handful at most here, at the
+          // page before's pace, where everything since the `goto` was
+          // before (about twenty, with the drop undone). And the next
           // page is a document of its own, timed from its own answer, not
           // the `goto`'s state taken over (the second review of #106).
           expect(landed?.xhr.length ?? 0, landed === null ? '' : look(landed)).toBeLessThanOrEqual(
-            3,
+            8,
           );
           expect(
             landed?.timing.ttfb_ms ?? Number.POSITIVE_INFINITY,
@@ -1640,9 +1642,9 @@ export function defineParitySuite(subject: ParitySubject): void {
           expect(straight.final.result.unanswered_url, look(straight.final.result)).toBe(slow);
         }
         // A `goto` answered with a page, late: what the page before fetched
-        // while it waited is not the next page's (review of #106). A few at
-        // most, where they arrived between the answer and the moment the
-        // tab showed the page.
+        // while it waited is not the next page's (review of #106). A handful
+        // at most, where they arrived between the answer and the browser's
+        // commit of the page (about twenty, with the drop undone).
         const waited = await flow(context, {
           actions: [
             { action: 'goto', url: named('/polling') },
@@ -1655,7 +1657,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           status: 200,
           final_url: named('/slow?ms=1000'),
         });
-        expect(late?.xhr.length ?? 0, late === null ? '' : look(late)).toBeLessThanOrEqual(3);
+        expect(late?.xhr.length ?? 0, late === null ? '' : look(late)).toBeLessThanOrEqual(8);
         // One address, a page and then no page: the tab still shows the
         // page, which a script then gives another address. That page is the
         // flow's again, not the answer, though it was loaded from the very

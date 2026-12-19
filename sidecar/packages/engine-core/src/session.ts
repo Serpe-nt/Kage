@@ -1924,14 +1924,17 @@ export class PageSession {
    * for it: Chrome's driver may reject the load before its debugger heard
    * the 304's status (review of #106).
    */
-  private async pagelessAnswer(url: string): Promise<{
+  private async pagelessAnswer(
+    url: string,
+    state: DocumentState,
+  ): Promise<{
     readonly at: string;
     readonly head: ShownHead | null;
     readonly response: DriverResponse | null;
   } | null> {
     const until = Date.now() + RESPONSE_GRACE_MS;
     for (;;) {
-      const { response, sentTo } = this.document;
+      const { response, sentTo } = state;
       if (noContentStatus(response) !== null && response !== null) {
         return { at: withoutFragment(response.url()), head: null, response };
       }
@@ -2551,14 +2554,20 @@ export class PageSession {
     // Firefox shows its error page under the address it could not load:
     // the document says what it is (F167). Only a tab that had a document
     // can show one in its place.
+    // A `goto` answered with no page looks at nothing of the tab: the
+    // page before may be the browser's error page, and that is no answer of
+    // the `goto`'s (review of #106).
     const errorDocument =
-      isBrowserErrorPage(shown) || seenResponse === null || unanswering !== null
+      pageless !== null ||
+      isBrowserErrorPage(shown) ||
+      seenResponse === null ||
+      unanswering !== null
         ? null
         : await this.read<string>(READ_DOCUMENT_URI).then(
             (uri) => (isBrowserErrorPage(uri) ? uri : null),
             () => null,
           );
-    const failedThere = isBrowserErrorPage(shown) || errorDocument !== null;
+    const failedThere = pageless === null && (isBrowserErrorPage(shown) || errorDocument !== null);
     // A redirect the browser refused to follow, which its driver never saw
     // (Chrome's to a scheme it does not load): the hops and where the last
     // one pointed, so that the chain check sees the refused hop (F167). A
@@ -3136,30 +3145,39 @@ export class PageSession {
         // this `goto` names where it went for that page only (review of #95).
         const left = this.sentOnFrom(this.document) ?? withoutFragment(page.url());
         this.leave(this.document);
-        this.document = newDocument();
-        this.document.sentFrom = left;
+        const state = newDocument();
+        state.sentFrom = left;
+        this.document = state;
         let arrived: DriverResponse | null | typeof SHOWS_ERROR_PAGE;
         try {
           arrived = await this.load(url, { waitUntil: 'load', timeout });
         } catch (thrown) {
           const error = driver.classifyError(thrown);
           await driver.settleAfterFailure(error);
-          const answer = error.code === 'aborted' ? await this.pagelessAnswer(url) : null;
+          // Sampled before the wait for the answer: a navigation of the page
+          // before may be under way by its end (review of #106).
+          const unanswered = driver.unansweredRedirects?.() ?? [];
+          const answer = error.code === 'aborted' ? await this.pagelessAnswer(url, state) : null;
           if (answer !== null) {
             // The site answered with no page (a `204` or `205`, a `304` the
             // browser kept no page for), a redirect before it included: the
             // step went where it was sent, as a typed address does, and the
             // capture reports the answer (QA round four, b85-01), as it
-            // stands now (review of #106).
-            this.document.brokenOff = {
-              error,
-              url: withoutFragment(url),
-              at: answer.at,
-              head: answer.head,
-              response: answer.response,
-              unanswered: driver.unansweredRedirects?.() ?? [],
-              shownAt: withoutFragment(page.url()),
-            };
+            // stands now (review of #106). Only while the state is still
+            // the `goto`'s: a navigation of the page before that was
+            // answered meanwhile made a document of its own, which the tab
+            // is on now.
+            if (this.document === state) {
+              state.brokenOff = {
+                error,
+                url: withoutFragment(url),
+                at: answer.at,
+                head: answer.head,
+                response: answer.response,
+                unanswered,
+                shownAt: withoutFragment(page.url()),
+              };
+            }
             return;
           }
           throw new Error(`${error.code}: ${error.message}`, { cause: thrown });
@@ -3265,9 +3283,9 @@ export class PageSession {
       openedTabs: () => this.openedTabs(),
     };
     try {
-      const outcome = await runFlow(request, host, emit, Date.now, env.signal).finally(() => {
-        this.freshOnNavigation = 'never';
-      });
+      // The final page is read as every step's is: a navigation the page
+      // starts meanwhile is a document of its own (review of #106).
+      const outcome = await runFlow(request, host, emit, Date.now, env.signal);
       if (outcome.stopped === true) {
         // Its caller went away (F175): nobody reads a final page, and the
         // tabs the flow's page opened end with it.
@@ -3289,6 +3307,7 @@ export class PageSession {
           done === null ? null : this.report(done.seed, done.human.counts, outcome.dwellMs, null),
       });
     } finally {
+      this.freshOnNavigation = 'never';
       this.remembered = null;
       if (this.flowTabs !== null) {
         this.flowTabs = null;

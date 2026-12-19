@@ -127,9 +127,15 @@ version's date is the day, in UTC, its tag was made.
   came to the page a tab showed between the start of a navigation (a
   flow's `goto`, a typed address in a reused tab, a redirect's hops) and
   the answer to it were reported in the next page's capture, which named
-  only the next page's address. They are dropped when the answer comes.
-  What arrives between the answer and the moment the browser shows the
-  new document is still counted as the new page's.
+  only the next page's address. They are dropped when an answer that
+  brings a page comes. Still open: what arrives between that answer and
+  the browser's commit of the new document is counted as the new page's
+  (a window the browser bounds: Chrome waits for body bytes to sniff a
+  page sent without a `Content-Type`); a typed address in a reused tab,
+  or a crawl's click, answered with no page (`204`, `205`, a `304` the
+  browser kept no page for) still carries the XHRs, console lines and
+  challenge signals of the page the tab shows; and a flow's console lines
+  are the flow's, from its start.
 - **A revalidated page's header order on Chrome, documented (QA round
   four, b85-02).** A page Chrome revalidated (answered `304`) has its
   lines in the order Chrome's debugger announces them, not the site's:
