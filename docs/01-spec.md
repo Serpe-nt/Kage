@@ -3426,9 +3426,12 @@ result second writes none, and the bodies it kept are artifacts no result
 names, removed when they expire (`artifacts.retention_days`). The item of
 the claim that met the other's record ends from the stored result or,
 while there is none, waits by itself (`request_under_way`, a minute;
-nothing the site's other pages do ends the wait early, and they go on
-unless nobody is known to have tried it) to be taken up again from the
-attempts written. A flow waits with its job, and a job whose every item
+within the claim nothing the site's other pages do ends the wait early,
+and they go on unless nobody is known to have tried it) to be taken up
+again from the attempts written. Which wait an item waits is not stored: a
+claim that takes the job up again gives each item that waits by itself
+the reason the job was given back with, and a page's end lifts the wait
+or not by that reason. A flow waits with its job, and a job whose every item
 waits so for longer than it holds a wait is given back `paused`
 (`request_under_way`). Only an item whose request was stored before this
 claim ran it is ended so: a request it minted itself that meets a record
