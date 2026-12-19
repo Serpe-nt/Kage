@@ -511,6 +511,13 @@ async fn a_request_that_is_taken_up_again_keeps_its_attempts_and_its_budget() {
     assert_eq!(ended.reason.as_deref(), Some("interrupted"));
     assert_eq!(ended.attempts, [read]);
     assert_eq!(world.script.seen().len(), seen);
+    let record = world
+        .backend
+        .records()
+        .into_iter()
+        .find(|record| record.request_id == unwritten)
+        .unwrap();
+    assert_eq!(record.status, None);
     world.shut_down().await;
 }
 
