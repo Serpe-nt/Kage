@@ -1821,6 +1821,12 @@ async fn heal(api: &Api, table: &str) {
 /// answer: a session's persona, the key's carried fetches, the pages the
 /// key spent today, a job's `Idempotency-Key` and the key's open jobs. The
 /// same request sent again once the database answers does what it asks.
+///
+/// The cut is a stand-in: the table is read through a view whose function
+/// raises SQLSTATE 08006, the class a lost connection has, so this checks
+/// that each lookup maps such an error to `503`. That a real pool timeout
+/// or I/O error is such an error is `StoreError::is_connection`'s unit
+/// test (review of #113).
 #[tokio::test]
 async fn a_database_out_of_reach_before_the_site_is_asked_is_unavailable() {
     let mut api = Api::start(2, 149, FAST).await;

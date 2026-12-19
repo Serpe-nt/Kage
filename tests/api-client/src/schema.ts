@@ -4507,7 +4507,7 @@ export interface operations {
             };
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
-            /** @description No job was accepted, and the same request may be sent again later: no proxy pool, the server stops, or the database could not be reached before the job was stored: its `Idempotency-Key` or the key's open jobs looked up, a session's persona checked against the sites' scouts (`unavailable`). */
+            /** @description No job was accepted, and the same request may be sent again later: no proxy pool, the server stops, or the database could not be reached before the job was written: its `Idempotency-Key` or the key's open jobs looked up, a session's persona checked against the sites' scouts (`unavailable`). A database lost while the job itself is written is `500 internal`: it may have been stored, and the same `Idempotency-Key` sent again says so. */
             503: {
                 headers: {
                     [name: string]: unknown;

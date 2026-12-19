@@ -122,6 +122,41 @@ const _: () = assert!(
     total_ms(&LOCK_STOP_PARTS) + LOCK_STOP_MARGIN.as_millis() <= LOCK_STOP_WITHIN.as_millis()
 );
 
+/// The exit code of a server that stopped for its lock, as `main` gives
+/// it: [`EXIT_LOCK_UNCONFIRMED`] when the lock could not be confirmed, 1
+/// when another server took it.
+fn lock_exit_code(loss: LockLoss) -> i32 {
+    match loss {
+        LockLoss::Unconfirmed { .. } => i32::from(EXIT_LOCK_UNCONFIRMED),
+        LockLoss::Taken => 1,
+    }
+}
+
+/// Makes the bound of a stop for the lock a guarantee: a thread of its
+/// own, which no task can hold up, exits the process with `code` once
+/// `within` is over (spec §16.6; review of #113). A server that exits
+/// before then never hears of it. One that cannot start the thread says
+/// so and goes on: the bounded parts still apply.
+fn arm_the_watchdog(within: Duration, code: i32) {
+    let started = std::thread::Builder::new()
+        .name("kage-lock-stop".to_owned())
+        .spawn(move || watch_the_stop(within, code, |code| std::process::exit(code)));
+    if let Err(error) = started {
+        tracing::warn!(%error, "the watchdog of the stop for the lock could not be started");
+    }
+}
+
+/// Waits `within`, then says the stop ran out of time and calls `exit`.
+fn watch_the_stop(within: Duration, code: i32, exit: impl FnOnce(i32)) {
+    std::thread::sleep(within);
+    tracing::error!(
+        within_s = within.as_secs(),
+        exit_code = code,
+        "the server that stopped for its lock had not exited in time: it exits now"
+    );
+    exit(code);
+}
+
 /// What a server that finds another one on its database is told.
 const ANOTHER_SERVER: &str = "another kage server is running on this database: it holds the \
      lock every server holds for its life. Kage is single-instance (ADR 0005): stop the other \
@@ -793,9 +828,12 @@ async fn serve_api(
     // `jobs.wind_down` could still run when Postgres gives the lock to
     // another server, which claims the same items once their leases run
     // out (lock-02, QA round four lock-01).
-    if stopped_for.is_some() {
+    if let Some(loss) = stopped_for {
         store.fence();
         state.stop_at_once();
+        // The bound holds whatever hangs: past it the process exits from a
+        // thread of its own (review of #113).
+        arm_the_watchdog(LOCK_STOP_WITHIN, lock_exit_code(loss));
     }
     // Whatever runs on when a fenced stop runs out of time is cut.
     let mut cut = vec![api.abort_handle(), upkeep.abort_handle()];
@@ -1631,8 +1669,6 @@ mod lock_tests {
         assert!(unreachable.ends_with("(exit code 75)"), "{unreachable}");
     }
 
-    /// Review of #98: both stops for the lock, and only they, exit within
-    /// the bound.
     /// F258: the way out of a server that stopped for its lock had no
     /// margin (10 + 5 + 3 + 2 s of a 20 s bound, and a runtime that waited
     /// for its blocking threads past it): its bounded parts, the runtime's
@@ -1647,6 +1683,31 @@ mod lock_tests {
         assert_eq!(super::total_ms(&super::LOCK_STOP_PARTS), parts.as_millis());
     }
 
+    /// Review of #113: the watchdog of a stop for the lock exits with the
+    /// stop's code once its time is over, whatever still runs.
+    #[test]
+    fn the_watchdog_of_a_stop_for_the_lock_exits_once_its_time_is_over() {
+        assert_eq!(
+            super::lock_exit_code(LockLoss::Unconfirmed {
+                after: Duration::from_secs(50)
+            }),
+            75
+        );
+        assert_eq!(super::lock_exit_code(LockLoss::Taken), 1);
+        let (told, exited) = std::sync::mpsc::channel();
+        let began = std::time::Instant::now();
+        let watching = std::thread::spawn(move || {
+            super::watch_the_stop(Duration::from_millis(200), 75, move |code| {
+                let _ = told.send(code);
+            });
+        });
+        assert_eq!(exited.recv_timeout(Duration::from_secs(5)), Ok(75));
+        assert!(began.elapsed() >= Duration::from_millis(200));
+        watching.join().unwrap();
+    }
+
+    /// Review of #98: both stops for the lock, and only they, exit within
+    /// the bound.
     #[test]
     fn only_a_stop_for_the_lock_is_one() {
         let unconfirmed = anyhow::Error::from(LockUnconfirmed {

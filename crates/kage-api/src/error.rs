@@ -273,8 +273,8 @@ impl ApiError {
             tracing::warn!(%error, "the database cannot be reached: the request is answered 503");
             Self::new(
                 ErrorCode::Unavailable,
-                "the database cannot be reached now; nothing was asked of the site and nothing \
-                 was stored",
+                "the database cannot be reached now; nothing was asked of the site, and no job \
+                 and no result was stored",
             )
         } else {
             Self::internal(error)
