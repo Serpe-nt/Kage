@@ -20,7 +20,7 @@ use chrono::{DateTime, Utc};
 use kage_core::domain::{CountryCode, Engine, Persona, Scope, Session, SessionId};
 use kage_core::ids::PersonaId;
 use kage_core::policy::{EffectivePolicy, normalize_host};
-use kage_persona::SessionError;
+use kage_persona::{Opening, SessionError};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -110,6 +110,15 @@ fn session_id(text: &str) -> ApiResult<SessionId> {
         .map_err(|error| ApiError::new(ErrorCode::InvalidSessionId, error.to_string()))
 }
 
+/// The `robots.txt` scout of the site of `page`, when it has one.
+async fn scout_of(engine: &EngineParts, page: &url::Url) -> ApiResult<Option<PersonaId>> {
+    engine
+        .pipeline
+        .scout_at(page)
+        .await
+        .map_err(|error| ApiError::internal(&error))
+}
+
 /// What a session's persona must be.
 #[derive(Debug, Clone, Default)]
 struct Wanted {
@@ -119,6 +128,9 @@ struct Wanted {
     /// The `robots.txt` scout of the domain's site, which reads none of
     /// its pages (spec §14; QA round four's pool0-04).
     scout: Option<PersonaId>,
+    /// The domain, normalized: what a new session records, so that its
+    /// persona never becomes the scout of the site (F248).
+    host: Option<String>,
 }
 
 impl Wanted {
@@ -137,21 +149,18 @@ impl Wanted {
                 )
             })?);
         }
-        let (policy, scout) = match &request.domain {
-            None => (None, None),
+        let (policy, scout, host) = match &request.domain {
+            None => (None, None, None),
             Some(domain) => {
                 let host = normalize_host(domain)
                     .ok_or_else(|| ApiError::field("domain", "a host name, without a scheme"))?;
                 let site = url::Url::parse(&format!("https://{host}/"))
                     .map_err(|_| ApiError::field("domain", "a host name, without a scheme"))?;
-                let scout = engine
-                    .pipeline
-                    .scout_at(&site)
-                    .await
-                    .map_err(|error| ApiError::internal(&error))?;
+                let scout = scout_of(engine, &site).await?;
                 (
                     Some(state.policies().current().domains.resolve(&host)),
                     scout,
+                    Some(host),
                 )
             }
         };
@@ -160,11 +169,33 @@ impl Wanted {
             engines: hints.engines.iter().copied().map(Engine::from).collect(),
             policy,
             scout,
+            host,
         })
+    }
+
+    /// The scout of the domain's site as it stands now, read again: the
+    /// one [`Wanted::of`] read may have been chosen since.
+    async fn scout_now(&self, engine: &EngineParts) -> ApiResult<Option<PersonaId>> {
+        match &self.host {
+            Some(host) => {
+                let site = url::Url::parse(&format!("https://{host}/"))
+                    .map_err(|_| ApiError::field("domain", "a host name, without a scheme"))?;
+                scout_of(engine, &site).await
+            }
+            None => Ok(None),
+        }
     }
 
     /// The first condition a persona fails.
     fn failed_by(&self, persona: &Persona) -> Option<&'static str> {
+        self.asked_by(persona)
+            .or_else(|| (self.scout == Some(persona.id)).then_some("robots.scout"))
+    }
+
+    /// The first condition of the hints and the domain's policy a persona
+    /// fails: what does not move while a session is opened. Whether it is
+    /// the site's scout is decided under the site's lock (review of #113).
+    fn asked_by(&self, persona: &Persona) -> Option<&'static str> {
         if !self.countries.is_empty()
             && !persona
                 .country
@@ -183,9 +214,6 @@ impl Wanted {
                 return Some("policy.countries");
             }
         }
-        if self.scout == Some(persona.id) {
-            return Some("robots.scout");
-        }
         None
     }
 }
@@ -195,7 +223,10 @@ impl Wanted {
 /// `201` for a new session, `200` for one that is open under the id. The
 /// persona is the ready one with the fewest open sessions among those the
 /// hints and the domain's policy allow, and never the `robots.txt` scout of
-/// the domain's site, which reads none of its pages (`robots.scout`).
+/// the domain's site, which reads none of its pages (`robots.scout`). A new
+/// session for a domain keeps its persona from becoming the scout of the
+/// domain's site while it is open; one that was open keeps the domain it
+/// was opened for, if any.
 #[utoipa::path(
     post,
     path = "/v1/sessions",
@@ -220,22 +251,44 @@ pub(crate) async fn open(
     let engine = engine(&state)?;
     let id = request.id.as_deref().map(session_id).transpose()?;
     let wanted = Wanted::of(&request, &state, engine).await?;
-
-    let pinned = engine
-        .personas
-        .sessions()
-        .open(caller.key.id, id, |persona| {
-            wanted.failed_by(persona).is_none()
+    let refused = |error| match error {
+        SessionError::NoPersona => ApiError::new(
+            ErrorCode::NoMatchingPersona,
+            "no persona that is ready matches the hints and the domain's policy, other \
+             than the robots.txt scout of the domain's site",
+        ),
+        SessionError::Store(error) => ApiError::internal(&error),
+    };
+    let sessions = engine.personas.sessions();
+    let opening = sessions
+        .prepare(caller.key.id, id, |persona| {
+            wanted.asked_by(persona).is_none()
         })
         .await
-        .map_err(|error| match error {
-            SessionError::NoPersona => ApiError::new(
-                ErrorCode::NoMatchingPersona,
-                "no persona that is ready matches the hints and the domain's policy, other \
-                 than the robots.txt scout of the domain's site",
-            ),
-            SessionError::Store(error) => ApiError::internal(&error),
-        })?;
+        .map_err(refused)?;
+    let pinned = match (opening, &wanted.host) {
+        (Opening::Open(pinned), _) => *pinned,
+        (Opening::New(prepared), None) => sessions
+            .open_prepared(caller.key.id, prepared, None, |persona| {
+                wanted.failed_by(persona).is_none()
+            })
+            .await
+            .map_err(refused)?,
+        // No scout is chosen for the site between the look at its scout
+        // and the session stored (F248). Only that is done under the
+        // site's lock: the personas were ranked before (review of #113).
+        (Opening::New(prepared), Some(host)) => {
+            let site = kage_crawl::site::of_host(host);
+            let _choosing = engine.pipeline.choosing_scouts(&site).await;
+            let scout = wanted.scout_now(engine).await?;
+            sessions
+                .open_prepared(caller.key.id, prepared, Some(host.clone()), |persona| {
+                    scout != Some(persona.id)
+                })
+                .await
+                .map_err(refused)?
+        }
+    };
     // A session that was open is the persona it has; it is not moved to
     // one the request would rather have.
     if !pinned.created
@@ -368,6 +421,7 @@ mod tests {
                     .resolve("example.org")
             }),
             scout: None,
+            host: None,
         };
 
         assert_eq!(wanted(&[], &[], None).failed_by(&german_chrome), None);

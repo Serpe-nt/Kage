@@ -435,42 +435,97 @@ impl ResultRepo<'_> {
     ///
     /// [`StoreError::Conflict`] when the request already has a result.
     pub async fn insert(&self, record: &FetchRecord) -> Result<(), StoreError> {
-        const TABLE: &str = "results";
-        sqlx::query!(
-            "INSERT INTO results (id, request_id, outcome, status, headers, final_url, redirects,
+        insert_result(self.pool, record).await
+    }
+
+    /// Stores the result of a request of a job and ends the request, both
+    /// only while the job is held under `lease`: a result that says what
+    /// ended a request the site never answered (an item that ended before
+    /// its attempt, F109) is the holder's to write, never a worker's that
+    /// lost the job (QA round four F249, review of #113). The job's row is
+    /// locked first, as every write under a lease locks it.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::LeaseLost`] when the job is not held under `lease`;
+    /// [`StoreError::OtherJob`] when the request is another job's; in both
+    /// nothing is written. [`StoreError::Conflict`] when the request
+    /// already has a result. A request of no job is made the lease's job's:
+    /// a fetch carried on as a job whose request was written after the job
+    /// (review of #113).
+    pub async fn insert_under(
+        &self,
+        record: &FetchRecord,
+        lease: super::Lease,
+    ) -> Result<(), StoreError> {
+        let mut transaction = self.pool.begin().await?;
+        super::jobs::hold(&mut transaction, lease).await?;
+        insert_result(&mut *transaction, record).await?;
+        let ended = sqlx::query!(
+            "UPDATE requests SET outcome = $2, finished_at = $3, job_id = $4
+             WHERE id = $1 AND (job_id = $4 OR job_id IS NULL)",
+            record.request_id.as_uuid(),
+            record.outcome.as_str(),
+            record.created_at,
+            lease.job.as_uuid(),
+        )
+        .execute(&mut *transaction)
+        .await?;
+        // A request of another job is not this lease's to end: nothing is
+        // written (the transaction is dropped).
+        if ended.rows_affected() != 1 {
+            return Err(StoreError::OtherJob {
+                request: record.request_id,
+                job: lease.job,
+            });
+        }
+        transaction.commit().await?;
+        Ok(())
+    }
+}
+
+/// Inserts a result through the pool or a transaction.
+async fn insert_result<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    record: &FetchRecord,
+) -> Result<(), StoreError> {
+    const TABLE: &str = "results";
+    sqlx::query!(
+        "INSERT INTO results (id, request_id, outcome, status, headers, final_url, redirects,
                                   extract, xhr, artifacts, persona, block, robots, cached,
                                   cached_at, reason, visit, reading, created_at, truncated)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
                      $17, $18, $19, $20)",
-            record.id.as_uuid(),
-            record.request_id.as_uuid(),
-            record.outcome.as_str(),
-            record.status.map(i32::from),
-            to_json((TABLE, "headers"), &record.headers)?,
-            record.final_url,
-            &record.redirects,
-            record.extract,
-            record.xhr,
-            to_json((TABLE, "artifacts"), &record.artifacts)?,
-            to_json_opt((TABLE, "persona"), record.persona.as_ref())?,
-            to_json_opt((TABLE, "block"), record.block.as_ref())?,
-            to_json_opt((TABLE, "robots"), record.robots.as_ref())?,
-            record.cached,
-            record.cached_at,
-            record.reason,
-            to_json_opt(
-                (TABLE, "visit"),
-                Some(&record.visit).filter(|visit| !visit.is_empty()),
-            )?,
-            record.reading,
-            record.created_at,
-            record.truncated,
-        )
-        .execute(self.pool)
-        .await?;
-        Ok(())
-    }
+        record.id.as_uuid(),
+        record.request_id.as_uuid(),
+        record.outcome.as_str(),
+        record.status.map(i32::from),
+        to_json((TABLE, "headers"), &record.headers)?,
+        record.final_url,
+        &record.redirects,
+        record.extract,
+        record.xhr,
+        to_json((TABLE, "artifacts"), &record.artifacts)?,
+        to_json_opt((TABLE, "persona"), record.persona.as_ref())?,
+        to_json_opt((TABLE, "block"), record.block.as_ref())?,
+        to_json_opt((TABLE, "robots"), record.robots.as_ref())?,
+        record.cached,
+        record.cached_at,
+        record.reason,
+        to_json_opt(
+            (TABLE, "visit"),
+            Some(&record.visit).filter(|visit| !visit.is_empty()),
+        )?,
+        record.reading,
+        record.created_at,
+        record.truncated,
+    )
+    .execute(executor)
+    .await?;
+    Ok(())
+}
 
+impl ResultRepo<'_> {
     /// The result with this id.
     ///
     /// # Errors

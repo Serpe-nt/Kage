@@ -11,7 +11,7 @@ use std::time::Duration;
 use axum::http::{Method, StatusCode};
 use common::sched::lab::{FAST, article};
 use common::{Api, ask, request};
-use kage_core::domain::{ContentHash, Level, Scope};
+use kage_core::domain::{ContentHash, KeyLimits, Level, Scope};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use wiremock::matchers::{method, path};
@@ -1778,5 +1778,111 @@ async fn a_plain_client_says_it_is_kage_sends_the_callers_headers_and_keeps_no_c
     for member in ["level", "outcome", "persona", "attempts", "raw_body"] {
         assert_eq!(stored[member], result[member], "{member}");
     }
+    api.shut_down().await;
+}
+
+/// Makes `table` answer as a database that cannot be reached answers
+/// (SQLSTATE 08006, `connection_failure`), every other table as before: a
+/// cut that comes after the key was looked up. Undone by [`heal`]. The
+/// function is `STABLE` so that Postgres runs it once for the statement,
+/// before it reads a row: a `VOLATILE` one is a filter of each row, and a
+/// query that finds no row would never run it.
+async fn cut(api: &Api, table: &str) {
+    for statement in [
+        "CREATE OR REPLACE FUNCTION kage_test_cut() RETURNS boolean LANGUAGE plpgsql STABLE \
+         AS $$ BEGIN RAISE EXCEPTION 'the test cut this table' USING ERRCODE = '08006'; END $$"
+            .to_owned(),
+        format!("ALTER TABLE {table} RENAME TO {table}_cut"),
+        format!("CREATE VIEW {table} AS SELECT * FROM {table}_cut WHERE kage_test_cut()"),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .execute(api.lab.store().pool())
+            .await
+            .unwrap();
+    }
+}
+
+/// Undoes [`cut`].
+async fn heal(api: &Api, table: &str) {
+    for statement in [
+        format!("DROP VIEW {table}"),
+        format!("ALTER TABLE {table}_cut RENAME TO {table}"),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .execute(api.lab.store().pool())
+            .await
+            .unwrap();
+    }
+}
+
+/// F258: everything the API looks up in the database before a site is
+/// asked, or anything is stored, answers `503 unavailable` when the
+/// database cannot be reached, as #98 made the scheduler's own lookups
+/// answer: a session's persona, the key's carried fetches, the pages the
+/// key spent today, a job's `Idempotency-Key` and the key's open jobs. The
+/// same request sent again once the database answers does what it asks.
+///
+/// The cut is a stand-in: the table is read through a view whose function
+/// raises SQLSTATE 08006, the class a lost connection has, so this checks
+/// that each lookup maps such an error to `503`. That a real pool timeout
+/// or I/O error is such an error is `StoreError::is_connection`'s unit
+/// test (review of #113).
+#[tokio::test]
+async fn a_database_out_of_reach_before_the_site_is_asked_is_unavailable() {
+    let mut api = Api::start(2, 149, FAST).await;
+    serve(&api, "/page", page("A page")).await;
+    let limits = KeyLimits {
+        daily_page_budget: Some(100),
+        ..common::ROOMY
+    };
+    let (_, token) = api
+        .key_with(&[Scope::Fetch, Scope::Jobs, Scope::Sessions], limits)
+        .await;
+    let fetch = json!({ "url": Api::url("/page"), "level": 1 });
+    let job = json!({ "type": "batch", "urls": [Api::url("/page")], "defaults": { "level": 1 } });
+    let unavailable = |reply: &common::Reply, what: &str| {
+        let problem = reply.problem(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+        let detail = problem["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains("nothing was asked"), "{what}: {problem}");
+    };
+
+    // The key's carried fetches (a fetch), its open jobs (a job), a job's
+    // `Idempotency-Key`.
+    cut(&api, "jobs").await;
+    let reply = api.post(&token, "/v1/fetch", &fetch).await;
+    unavailable(&reply, "the carried fetches");
+    let reply = api.post(&token, "/v1/jobs", &job).await;
+    unavailable(&reply, "the open jobs");
+    let mut keyed = request(Method::POST, "/v1/jobs", Some(&token), Some(&job));
+    keyed
+        .headers_mut()
+        .insert("idempotency-key", "nightly-1".parse().unwrap());
+    unavailable(&api.send(keyed).await, "the idempotency key");
+    heal(&api, "jobs").await;
+
+    // A session's persona.
+    cut(&api, "sessions").await;
+    let pinned = json!({ "url": Api::url("/page"), "level": 1, "session_id": "visit" });
+    let reply = api.post(&token, "/v1/fetch", &pinned).await;
+    unavailable(&reply, "the session");
+    heal(&api, "sessions").await;
+
+    // The pages the key spent today.
+    cut(&api, "requests").await;
+    let reply = api.post(&token, "/v1/fetch", &fetch).await;
+    unavailable(&reply, "the pages spent");
+    heal(&api, "requests").await;
+
+    // Nothing was asked of the site, nor stored, and the same fetch now
+    // fetches.
+    let asked = api.lab.site.received_requests().await.unwrap_or_default();
+    assert!(
+        asked.iter().all(|seen| seen.url.path() != "/page"),
+        "{asked:?}"
+    );
+    assert_eq!(count_requests(&api).await, 0);
+    let reply = api.post(&token, "/v1/fetch", &fetch).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+    assert_eq!(reply.json()["outcome"], "ok");
     api.shut_down().await;
 }

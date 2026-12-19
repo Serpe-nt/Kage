@@ -334,7 +334,7 @@ async fn check_session(
         (status = 409, description = "`idempotency_key_reused`, `session_persona_conflict`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "The job cannot be accepted as asked; `code` says why, `item` (a batch's item, a crawl's seed) or `step` which part.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "A limit of the key or of the API; `jobs_limited`: the key has as many open jobs (`jobs.max_open_per_key`) or waiting items (`jobs.max_queued_items_per_key`) as it may have.", body = Problem, content_type = "application/problem+json"),
-        (status = 503, description = "No job was accepted, and the same request may be sent again later: no proxy pool, the server stops, or the database could not be reached to check a session's persona against the sites' scouts (`unavailable`).", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "No job was accepted, and the same request may be sent again later: no proxy pool, the server stops, or the database could not be reached before the job was written: its `Idempotency-Key` or the key's open jobs looked up, a session's persona checked against the sites' scouts (`unavailable`). A database lost while the job itself is written is `500 internal`: it may have been stored, and the same `Idempotency-Key` sent again says so.", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = ["jobs"]))
 )]
@@ -520,12 +520,13 @@ pub(crate) async fn create(
     if let Some(start) = crawl_start {
         // What the crawl shows until its worker has begun, its
         // `max_pages` among it: kept before the next job of the key is
-        // weighed, which counts it.
+        // weighed, which counts it. A worker that claimed the crawl
+        // meanwhile keeps what it wrote (F249).
         let start = serde_json::to_value(start).map_err(|error| ApiError::internal(&error))?;
         state
             .store()
             .jobs()
-            .set_crawl(id, &start)
+            .set_crawl_unclaimed(id, &start)
             .await
             .map_err(|error| ApiError::internal(&error))?;
     }
@@ -562,7 +563,7 @@ async fn made_by_key(
         .jobs()
         .find_by_idempotency_key(caller.key.id, key)
         .await
-        .map_err(|error| ApiError::internal(&error))?
+        .map_err(|error| ApiError::store_before_asking(&error))?
         .filter(|job| job.idempotency_until.is_none_or(|until| until > now)))
 }
 
@@ -580,7 +581,7 @@ async fn within_key_limits(state: &ApiState, caller: &Caller, adding: usize) -> 
         .jobs()
         .open_of_key(caller.key.id, limits.max_items)
         .await
-        .map_err(|error| ApiError::internal(&error))?;
+        .map_err(|error| ApiError::store_before_asking(&error))?;
     let adding = u64::try_from(adding).unwrap_or(u64::MAX);
     let jobs_full = open.jobs >= u64::from(limits.max_open_per_key);
     let items_full = open.queued_items.saturating_add(adding) > u64::from(most_items);
@@ -629,7 +630,7 @@ pub(crate) async fn within_carried_limit(state: &ApiState, caller: &Caller) -> A
         .jobs()
         .open_carried_of_key(caller.key.id)
         .await
-        .map_err(|error| ApiError::internal(&error))?;
+        .map_err(|error| ApiError::store_before_asking(&error))?;
     if open < u64::from(most) {
         return Ok(());
     }

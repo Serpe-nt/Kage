@@ -221,6 +221,7 @@ struct SessionRow {
     created_at: DateTime<Utc>,
     last_used_at: DateTime<Utc>,
     expires_at: DateTime<Utc>,
+    domain: Option<String>,
 }
 
 impl TryFrom<SessionRow> for Session {
@@ -234,6 +235,7 @@ impl TryFrom<SessionRow> for Session {
             created_at: row.created_at,
             last_used_at: row.last_used_at,
             expires_at: row.expires_at,
+            domain: row.domain,
         })
     }
 }
@@ -247,14 +249,16 @@ impl SessionRepo<'_> {
     /// id.
     pub async fn insert(&self, session: &Session) -> Result<(), StoreError> {
         sqlx::query!(
-            "INSERT INTO sessions (api_key_id, id, persona_id, created_at, last_used_at, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6)",
+            "INSERT INTO sessions (api_key_id, id, persona_id, created_at, last_used_at, expires_at,
+                                   domain)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
             session.api_key_id.as_uuid(),
             session.id.as_str(),
             session.persona_id.as_uuid(),
             session.created_at,
             session.last_used_at,
             session.expires_at,
+            session.domain.as_deref(),
         )
         .execute(self.pool)
         .await?;
@@ -273,7 +277,7 @@ impl SessionRepo<'_> {
     ) -> Result<Option<Session>, StoreError> {
         sqlx::query_as!(
             SessionRow,
-            "SELECT api_key_id, id, persona_id, created_at, last_used_at, expires_at
+            "SELECT api_key_id, id, persona_id, created_at, last_used_at, expires_at, domain
              FROM sessions WHERE api_key_id = $1 AND id = $2",
             api_key_id.as_uuid(),
             id.as_str(),
@@ -367,6 +371,34 @@ impl SessionRepo<'_> {
         .fetch_one(self.pool)
         .await?;
         Ok(u64::try_from(count).unwrap_or(0))
+    }
+
+    /// The personas of the sessions of any key that were opened for a host
+    /// of `site` (the site itself or a host below it) and have not expired
+    /// by `now`. None of them may become the site's `robots.txt` scout
+    /// (spec §14; QA round four's F248). A session's host that is an IPv6
+    /// address is stored in brackets (`[::1]`) and its site is the bare
+    /// address (`::1`): the brackets are not compared (review of #113).
+    ///
+    /// # Errors
+    ///
+    /// Fails when the query fails.
+    pub async fn personas_for_site(
+        &self,
+        site: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<PersonaId>, StoreError> {
+        let personas = sqlx::query_scalar!(
+            "SELECT DISTINCT persona_id FROM sessions
+             WHERE expires_at > $2
+               AND (btrim(domain, '[]') = $1 OR right(domain, length($1) + 1) = '.' || $1)
+             ORDER BY persona_id",
+            site,
+            now,
+        )
+        .fetch_all(self.pool)
+        .await?;
+        Ok(personas.into_iter().map(PersonaId::from_uuid).collect())
     }
 }
 

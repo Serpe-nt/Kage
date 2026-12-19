@@ -256,6 +256,7 @@ All ids are UUIDv7. Timestamps are UTC.
 | api_key_id | owner |
 | persona_id | pinned persona: the ready persona with the fewest open sessions when the session is opened; it never moves |
 | created_at, last_used_at, expires_at | idle TTL default 10 min, max lifetime default 6 h (`sessions.idle_ttl`, `sessions.max_lifetime`); ended at once when the persona is retired; an id whose session has ended names a new session |
+| domain | the host the session was opened for (`domain` of `POST /v1/sessions`, normalized), recorded when the session is new and never changed; `NULL` for one opened for no host. While the session is open its persona is never chosen as the `robots.txt` scout of the host's site (§14; QA round four's F248) |
 
 ### FetchRequest (API) — see §16.3
 
@@ -2498,8 +2499,15 @@ never fetch what the file disallows, keep to its `Crawl-delay`).
   too: a session opened for the site is not pinned to it, and a session
   whose persona it is, or has become since, fetches nothing of the site
   (`409 session_persona_conflict`, constraint `robots.scout`; QA round
-  four's pool0-04). It is remembered (`site_scouts`), so that one
-  address is marked and no other.
+  four's pool0-04). Nor does the persona of a session opened for a host
+  of the site become its scout while the session is open: the session
+  records its host (`sessions.domain`), and the scout is chosen, by a
+  fetch or on the operator's word, as if that persona had read the site,
+  with no session opened between the look at the scout and the session
+  stored (F248). A session opened for no host, or one whose persona was
+  the scout already, is kept from the site by the `409` alone. It is
+  remembered (`site_scouts`), so that one address is marked and no
+  other.
   The scout is, in this order: the persona that asked before; a ready
   persona the site's policy keeps from reading anyway (another country or
   engine), which costs the site no reader; a ready persona that has not
@@ -2731,11 +2739,16 @@ minute like any call.
   that was already waiting for a persona is answered `provider_error`
   with `shutting_down` (QA round three api-06). A fetch whose work failed
   inside Kage (a panic) is `500 internal`, never told as a stop (api-08).
-  A fetch whose site's scout or cached result could not be looked up,
-  and a job whose session's persona could not be checked against the
-  sites' scouts, because the database could not be reached, is `503
-  unavailable`: nothing was asked of the site, and the same request may
-  be sent again later. A database lost once the site may have been asked
+  A fetch whose site's scout or cached result, session, the key's
+  carried fetches or the pages the key spent today could not be looked
+  up, and a job whose `Idempotency-Key`, the key's open jobs or session's
+  persona could not be looked up or checked against the sites' scouts,
+  because the database could not be reached, is `503 unavailable`:
+  nothing was asked of the site, no job and no result was stored, and
+  the same request may be sent again later (QA round four F258; the key
+  itself looked up when the request comes is still `500 internal`, and
+  so is a database lost while a job itself is written: it may have been
+  stored, and its `Idempotency-Key` sent again says so). A database lost once the site may have been asked
   (an attempt, the result written) is `500 internal`: sending the
   request again would ask the site again (QA round four lock-01, review
   of #98).
@@ -2865,7 +2878,14 @@ policy, exclude the session's persona, or that reaches a site whose
 `robots.txt` scout the session's persona is (`robots.scout`, §14), is
 `409 session_persona_conflict` naming the constraint, and nothing is
 fetched; a job is refused so when it is accepted, and its item when it
-is run.
+is run. A session opened with a `domain` keeps its persona from becoming
+the scout of the domain's site while it is open (F248), so that it can
+meet `robots.scout` only when it was opened for no host, or for one
+whose scout its persona was already. The sessions of every key count: a
+key that holds sessions for a site on every ready persona leaves the
+site with nobody to ask for its `robots.txt` for every key
+(`robots_no_scout`) until they end; a cap on a key's sessions is not
+made yet (review of #113).
 
 ### 16.4 FetchRequest
 
@@ -3264,7 +3284,63 @@ page (F39).
 **The worker.** Jobs are claimed with `SELECT ... FOR UPDATE SKIP LOCKED`
 under a lease (`jobs.lease`, renewed while the job is worked), at most
 `jobs.max_running` at once and `jobs.max_items_in_flight` items of all
-jobs in the scheduler. Kage is single-instance (ADR 0005): a server holds
+jobs in the scheduler. The lease is a fencing token (F249): every claim
+writes a token of its own into the job (`worker`, new for every claim,
+the same server's included), and every write a runner makes of its job
+under the lease (the job's end, pause, release, renewal, visitors and
+what a crawl keeps; an item begun, deferred, ended or added; a crawl's
+frontier written or one of its pages claimed) names the token in the
+statement itself, against the job's row locked for it. A write whose
+token is not the job's any more (another claim took the lease after it
+ran out, or the job ended) changes nothing and is refused as such
+(`LeaseLost`): its runner writes nothing more of the job, waits for what
+it has in the scheduler and lets it go, with no pause for `error` and
+nothing tried again; the one that holds the lease takes the items up as
+it finds them. A write that was under way when the lease changed hands
+is refused too: the claim waits for the row it locks, or the write waits
+for the claim's and finds the token changed. A lease that ran out and
+that nobody claimed is still its runner's. The records of a request (its
+attempts, its result) are not the job's and are written whoever holds
+it: they are what the next holder finds the page came to. Of the results
+that end a request, only one is written under the lease: the one that
+ends a request the site never answered because its job's worker gave it
+up (an item cancelled, expired or failed by the worker before its
+attempt, F109), which says nothing the site said. A runner that lost the
+job ends none of its requests that way, and stops at the first it tries
+(review of #113). That result is written for a request of the job, or of
+no job (a fetch carried on as a job whose request was written after the
+job, which is made the job's then); a request of another job is refused
+as such, never as a lease lost. A result the pipeline itself comes to (the site's
+answer, and its refusals of the page: `ssrf_denied`, a robots.txt that
+denies it, a wait it may not wait as a job) is the request's record, like
+its attempts, and is written whoever holds the job. A claim that takes a
+job over while the other runner's attempt is under way runs the page
+again, and the site may then be asked for it twice at once, by the same
+persona or another. Each worker numbers its attempts on from what it read
+when it began, so the record keeps the attempt of a number that was
+written first; the other's visit reached the site all the same, and is
+logged (`info`: the request, the number, the persona and the outcome),
+not stored; its worker goes no further with that request in this run, and
+its item ends from the other's record or waits for it. Whichever writes the request's
+result second writes none, and the bodies it kept are artifacts no result
+names, removed when they expire (`artifacts.retention_days`). The item of
+the claim that met the other's record ends from the stored result or,
+while there is none, waits by itself (`request_under_way`, a minute;
+nothing the site's other pages do ends the wait early, and they go on
+unless nobody is known to have tried it) to be taken up again from the
+attempts written. A flow waits with its job, and a job whose every item
+waits so for longer than it holds a wait is given back `paused`
+(`request_under_way`). Only an item whose request was stored before this
+claim ran it is ended so: a request it minted itself that meets a record
+fails `internal` and says so at `warn`. Ten such waits of one item under
+one claim fail it the same way: a safety net, since a claim that gives
+the job back and the next claim count afresh (review of #113). A request
+taken up again whose last attempt read the page but whose result was never
+written (the process went away between them) and that has no attempt
+left ends `provider_error`, `interrupted`: the page went with the
+process. A server keeps one
+nudge per job, its holder's: a runner that stops after another claim of
+the job began on the same server leaves the new one's. Kage is single-instance (ADR 0005): a server holds
 a Postgres advisory lock on its database for its whole life, on a
 connection of its own, and a second server on the same database refuses to
 start and says so; one that lost its connection and finds the lock taken
@@ -3273,8 +3349,10 @@ has a deadline of its own: it answers within 5 s or confirms nothing. A
 look that confirmed nothing leaves the lock's connection behind what the
 network held up, so the next look takes the lock again on a new
 connection instead of queueing behind it, and ends a session of the
-server's own that still holds it; the first look after a cut heals
-confirms the lock (QA round four lock-04: a 28 s cut over one look
+server's own that still holds it (the lock's connection is opened with
+the store's own options, never its pool's, which the fence points
+elsewhere, and a fenced store takes no lock: F258); the first look after
+a cut heals confirms the lock (QA round four lock-04: a 28 s cut over one look
 stopped a server 7.7 s after the heal, its own session still holding the
 lock). A server decides to stop when a look made 40 s or more after its
 last confirmation fails to confirm too, which is 45 to 50 s after that
@@ -3284,7 +3362,9 @@ is closed, so no new statement of the server's leaves for the database
 from then on (no claim, lease renewal, item, job, persona or session
 write), and its runners take their jobs as no longer theirs. A statement
 or transaction already under way on a connection in use when the fence
-came is not called back by it, and may still commit: the server ends its
+came is not called back by it, and may still commit, though never a
+write of a job that another server claimed meanwhile (the lease's token,
+above; QA round four F249): the server ends its
 own sessions in the database (their `application_name` is `kage <id>`,
 an id of the process's own) over a new connection as soon as the
 database answers, which rolls back what was under way, at once when
@@ -3292,8 +3372,15 @@ another server took the lock, and keeps trying every second while the
 database cannot be reached. It then cuts the pages under way at once
 (`interrupted`; no `jobs.wind_down`; nothing of them is written), and
 exits, with code 75 when no other server was seen, within 20 s of its
-decision (10 s for what runs to end, 5 s for the browsers, 3 s for its
-sessions, 2 s for its last traces). Postgres gives a silent session's
+decision: 8 s for what runs to end, 4 s for the browsers, 3 s for its
+sessions, 2 s for its last traces and 1 s for the runtime's blocking
+threads, which are not waited for past it, leave 2 s for what runs
+between them (QA round four F258: the parts were the whole 20 s, and a
+server that found its lock taken waited for its blocking threads with no
+bound). The browsers' 4 s include the stop of the proxy forwarder, which
+drains nothing when the store is fenced. Past the 20 s a watchdog thread
+of its own, which no task can hold up, exits the process with the code
+it would have had (review of #113). Postgres gives a silent session's
 lock up about a minute after its last answer, so the server has stopped
 sending new writes before another could take the lock. Every session of
 the server keeps the lock's short keepalives (an idle session) and a
@@ -3619,8 +3706,10 @@ Tables: `proxies`, `personas`, `persona_domain_state`, `sessions`,
 with the persona and with the proxy), `bandwidth_usage` (bytes up and down
 through the forwarder per hour, persona and domain; §7.5),
 `webhook_deliveries` and `webhook_attempts` (one row per event of a job on
-its way to the job's webhook, and one per attempt at it; §16.6). A job
-keeps its lease (`worker`, `lease_until`), its deadline, why and until
+its way to the job's webhook, and one per attempt at it; §16.6). A
+session keeps the host it was opened for (`domain`, §5). A job
+keeps its lease (`worker`, the token of the claim that holds it, new for
+every claim, and `lease_until`; §16.6), its deadline, why and until
 when it is paused, the keyed fingerprint of the request its
 `Idempotency-Key` named and the visitors of each of its sites; an item its
 site, the time before which it is not to be taken up, how often it was

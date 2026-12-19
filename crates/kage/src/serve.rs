@@ -75,14 +75,119 @@ const LOCK_UNCONFIRMED_LIMIT: Duration = Duration::from_secs(40);
 /// How long what runs may take to end once a server stopped for its lock:
 /// the pages are cut at once and every write fails at once, so it is
 /// quick; what is left after it is cut (QA round four lock-01).
-const FENCED_STOP_WITHIN: Duration = Duration::from_secs(10);
+const FENCED_STOP_WITHIN: Duration = Duration::from_secs(8);
 
 /// How long the browsers may take to close after that.
-const FENCED_ENGINE_STOP_WITHIN: Duration = Duration::from_secs(5);
+const FENCED_ENGINE_STOP_WITHIN: Duration = Duration::from_secs(4);
 
 /// How long a server that stopped for its lock tries to end its own
 /// sessions in the database on its way out (QA round four lock-02).
 const OWN_SESSIONS_WITHIN: Duration = Duration::from_secs(3);
+
+/// Within how long of its decision a server that stopped for its
+/// database's lock exits (spec §16.6).
+const LOCK_STOP_WITHIN: Duration = Duration::from_secs(20);
+
+/// What [`LOCK_STOP_WITHIN`] keeps besides its bounded parts, for what
+/// runs between them unbounded but short: the tasks aborted, the lock's
+/// keeper stopped, the error written (QA round four F258: the parts were
+/// the whole 20 s).
+const LOCK_STOP_MARGIN: Duration = Duration::from_secs(2);
+
+/// The parts of the way out of a server that stopped for its lock, in the
+/// order they run, each with its own bound: what runs to end, the
+/// browsers, its sessions, its last traces, the runtime's blocking
+/// threads.
+const LOCK_STOP_PARTS: [Duration; 5] = [
+    FENCED_STOP_WITHIN,
+    FENCED_ENGINE_STOP_WITHIN,
+    OWN_SESSIONS_WITHIN,
+    crate::telemetry::TRACES_WITHIN,
+    crate::RUNTIME_STOP_WITHIN,
+];
+
+/// The sum of `parts`, in milliseconds.
+const fn total_ms(parts: &[Duration]) -> u128 {
+    let mut total = 0;
+    let mut at = 0;
+    while at < parts.len() {
+        total += parts[at].as_millis();
+        at += 1;
+    }
+    total
+}
+
+// The parts and the margin fit in the bound the spec states.
+const _: () = assert!(
+    total_ms(&LOCK_STOP_PARTS) + LOCK_STOP_MARGIN.as_millis() <= LOCK_STOP_WITHIN.as_millis()
+);
+
+/// The exit code of a server that stopped for its lock, as `main` gives
+/// it: [`EXIT_LOCK_UNCONFIRMED`] when the lock could not be confirmed, 1
+/// when another server took it.
+fn lock_exit_code(loss: LockLoss) -> i32 {
+    match loss {
+        LockLoss::Unconfirmed { .. } => i32::from(EXIT_LOCK_UNCONFIRMED),
+        LockLoss::Taken => 1,
+    }
+}
+
+/// Makes the bound of a stop for the lock a guarantee: a thread of its
+/// own, which no task can hold up, exits the process with `code` once
+/// `within` is over (spec §16.6; review of #113). A server that exits
+/// before then never hears of it. One that cannot start the thread says
+/// so and goes on: the bounded parts still apply.
+fn arm_the_watchdog(within: Duration, code: i32) {
+    let started = std::thread::Builder::new()
+        .name("kage-lock-stop".to_owned())
+        .spawn(move || {
+            watch_the_stop(
+                within,
+                code,
+                move || {
+                    tracing::error!(
+                        within_s = within.as_secs(),
+                        exit_code = code,
+                        "the server that stopped for its lock had not exited in time: it exits now"
+                    );
+                },
+                |code| std::process::exit(code),
+            );
+        });
+    if let Err(error) = started {
+        tracing::warn!(%error, "the watchdog of the stop for the lock could not be started");
+    }
+}
+
+/// How long the watchdog waits for its last log line before it exits
+/// anyway.
+const SAY_WITHIN: Duration = Duration::from_millis(500);
+
+/// Calls `exit` once `within` is over, and says first that the stop ran
+/// out of time (`say`) from a thread of its own: a log that does not
+/// return (a stdout nobody reads) never holds the exit up past
+/// [`SAY_WITHIN`], or half of `within` if that is less, which is part of
+/// `within` (review of #113).
+fn watch_the_stop(
+    within: Duration,
+    code: i32,
+    say: impl FnOnce() + Send + 'static,
+    exit: impl FnOnce(i32),
+) {
+    let grace = SAY_WITHIN.min(within / 2);
+    std::thread::sleep(within.saturating_sub(grace));
+    let (said, heard) = std::sync::mpsc::channel();
+    // A thread that could not be started drops the sender with it: the
+    // wait below ends at once.
+    let _ = std::thread::Builder::new()
+        .name("kage-lock-stop-log".to_owned())
+        .spawn(move || {
+            say();
+            let _ = said.send(());
+        });
+    let _ = heard.recv_timeout(grace);
+    exit(code);
+}
 
 /// What a server that finds another one on its database is told.
 const ANOTHER_SERVER: &str = "another kage server is running on this database: it holds the \
@@ -217,7 +322,7 @@ async fn hold_the_lock(
     watch::Receiver<Option<LockLoss>>,
     Ending,
 )> {
-    let lock = ServerLock::take(store.pool())
+    let lock = ServerLock::take(store)
         .await
         .context("cannot take the database's server lock")?
         .ok_or_else(|| anyhow::anyhow!(ANOTHER_SERVER))?;
@@ -311,7 +416,7 @@ impl HeldLock for StoreLock {
 
     async fn take_again(&mut self) -> Result<bool, kage_store::StoreError> {
         Ok(
-            match ServerLock::take_back(self.store.pool(), self.lock.pid()).await? {
+            match ServerLock::take_back(&self.store, self.lock.pid()).await? {
                 Some(again) => {
                     self.lock = again;
                     true
@@ -751,9 +856,12 @@ async fn serve_api(
     // `jobs.wind_down` could still run when Postgres gives the lock to
     // another server, which claims the same items once their leases run
     // out (lock-02, QA round four lock-01).
-    if stopped_for.is_some() {
+    if let Some(loss) = stopped_for {
         store.fence();
         state.stop_at_once();
+        // The bound holds whatever hangs: past it the process exits from a
+        // thread of its own (review of #113).
+        arm_the_watchdog(LOCK_STOP_WITHIN, lock_exit_code(loss));
     }
     // Whatever runs on when a fenced stop runs out of time is cut.
     let mut cut = vec![api.abort_handle(), upkeep.abort_handle()];
@@ -1587,6 +1695,96 @@ mod lock_tests {
             "{unreachable}"
         );
         assert!(unreachable.ends_with("(exit code 75)"), "{unreachable}");
+    }
+
+    /// F258: the way out of a server that stopped for its lock had no
+    /// margin (10 + 5 + 3 + 2 s of a 20 s bound, and a runtime that waited
+    /// for its blocking threads past it): its bounded parts, the runtime's
+    /// included, leave two seconds of the bound for what runs between them.
+    #[test]
+    fn the_way_out_for_the_lock_leaves_a_margin_within_its_bound() {
+        let parts: Duration = super::LOCK_STOP_PARTS.iter().sum();
+        assert_eq!(parts, Duration::from_secs(18));
+        assert!(super::LOCK_STOP_PARTS.iter().all(|part| !part.is_zero()));
+        assert!(parts + super::LOCK_STOP_MARGIN <= super::LOCK_STOP_WITHIN);
+        assert!(super::LOCK_STOP_MARGIN >= Duration::from_secs(2));
+        assert_eq!(super::total_ms(&super::LOCK_STOP_PARTS), parts.as_millis());
+    }
+
+    /// Review of #113: the watchdog of a stop for the lock exits with the
+    /// stop's code once its time is over, whatever still runs.
+    #[test]
+    fn the_watchdog_of_a_stop_for_the_lock_exits_once_its_time_is_over() {
+        assert_eq!(
+            super::lock_exit_code(LockLoss::Unconfirmed {
+                after: Duration::from_secs(50)
+            }),
+            75
+        );
+        assert_eq!(super::lock_exit_code(LockLoss::Taken), 1);
+        let (told, exited) = std::sync::mpsc::channel();
+        let (spoke, heard) = std::sync::mpsc::channel();
+        let began = std::time::Instant::now();
+        let watching = std::thread::spawn(move || {
+            super::watch_the_stop(
+                Duration::from_millis(800),
+                75,
+                move || {
+                    let _ = spoke.send(());
+                },
+                move |code| {
+                    let _ = told.send(code);
+                },
+            );
+        });
+        assert_eq!(exited.recv_timeout(Duration::from_secs(5)), Ok(75));
+        assert!(began.elapsed() >= Duration::from_millis(300));
+        assert_eq!(heard.try_recv(), Ok(()));
+        watching.join().unwrap();
+
+        // Review of #113: a log that never returns holds nothing up.
+        let (told, exited) = std::sync::mpsc::channel();
+        let (_held, stuck) = std::sync::mpsc::channel::<()>();
+        let began = std::time::Instant::now();
+        let watching = std::thread::spawn(move || {
+            super::watch_the_stop(
+                Duration::from_millis(800),
+                1,
+                move || {
+                    let _ = stuck.recv();
+                },
+                move |code| {
+                    let _ = told.send(code);
+                },
+            );
+        });
+        assert_eq!(exited.recv_timeout(Duration::from_secs(5)), Ok(1));
+        assert!(began.elapsed() < Duration::from_secs(3));
+        watching.join().unwrap();
+
+        // A time shorter than the log's grace is kept all the same.
+        let (told, exited) = std::sync::mpsc::channel();
+        let (_held, stuck) = std::sync::mpsc::channel::<()>();
+        let began = std::time::Instant::now();
+        let watching = std::thread::spawn(move || {
+            super::watch_the_stop(
+                Duration::from_millis(20),
+                1,
+                move || {
+                    let _ = stuck.recv();
+                },
+                move |code| {
+                    let _ = told.send(code);
+                },
+            );
+        });
+        assert_eq!(exited.recv_timeout(Duration::from_secs(5)), Ok(1));
+        assert!(
+            began.elapsed() < Duration::from_millis(400),
+            "{:?}",
+            began.elapsed()
+        );
+        watching.join().unwrap();
     }
 
     /// Review of #98: both stops for the lock, and only they, exit within

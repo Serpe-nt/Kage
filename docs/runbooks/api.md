@@ -372,7 +372,9 @@ domains:
   (`robots.scout_quarantine`), nobody asks (`reason: "robots_no_scout"`
   under `enforce`). After the 30 days a persona that read the site may
   become its scout. A site's only Firefox is not taken as its scout while
-  another persona can ask. For a request at level 0 the file is asked for
+  another persona can ask, nor the persona of an open session opened
+  with a `domain` of the site (`POST /v1/sessions`): such sessions count
+  as readers, so a site whose every persona holds one has nobody to ask. For a request at level 0 the file is asked for
   by the plain client from the site's plain exit, which under the pool is
   the scout's proxy; under `egress.mode: direct` from the host, where a
   lone host persona is its own scout
@@ -911,6 +913,11 @@ persona's, so a fetch at level 0 cannot name one
   policy, exclude the session's persona is `409 session_persona_conflict`
   with the `constraint` that failed; nothing is fetched. Drop the
   constraint or open another session.
+- Open a session for a site with its `domain`: the session records it,
+  and while it is open its persona never becomes the site's `robots.txt`
+  scout, which reads nothing of the site (`robots.scout`). A session
+  opened without one can find its persona made the scout later and then
+  fetch nothing more there.
 - A session's persona that is blocked is not replaced: the result is the
   block.
 - Sessions are a key's own; another key's id is not found.
@@ -1047,7 +1054,26 @@ server keeps itself whatever the database does. The age at a scrape,
 stays under about 30 s on a healthy server (at most about 20 s at a scrape); past 30 s at a scrape the server is cut off from its database
 (`KageServerLockUnconfirmed`), and it stops writing and stops by itself
 45 to 50 s after its last confirmation, before Postgres could give the
-lock to another server (spec §16.6).
+lock to another server (spec §16.6). Whatever of its writes was still
+under way then writes nothing of a job another server claimed: a job is
+held under the token of its claim, and a write under a token that is not
+the job's any more is refused (F249). The log says so at `info`, "the
+job's lease was taken over by another claim", and the job goes on under
+the server that holds it; it is never `paused` for `error` by it. A page
+the two had under way at once is one request: "an item's request is
+under way elsewhere as well" at `info`, and its item ends from the stored
+result, or waits by itself as `request_under_way` for a minute while there
+is none. The site may have been asked for it twice: the second visit is
+logged at `info`, "an attempt whose number another worker of the job
+wrote first is not stored", with the request, the number, the persona and
+the outcome, and is not in the request's record. A job given back
+`paused` with that reason looks again a minute later.
+`kage_job_items_total` counts the item once. Ten such waits of one item
+under one claim fail it `internal` with a `warn` line, "an item's
+request was found written by another worker too many times"; so does a
+request the run made itself that meets a record ("an item's own new
+request was written by another worker"): report either, with the log
+around it.
 
 For jobs: `kage_jobs{job_type,state}` (a growing `paused` is sites that
 are closed or personas that sleep; a growing `queued` is more work than
@@ -1131,5 +1157,5 @@ behind a residential provider.
 | `webhook_origin_not_allowed` | `422`: the webhook's receiver is not in `webhooks.allowed_origins`. |
 | `driver_input_denied` | `422`: a flow step with `human: false` on a site whose policy does not have `driver_input: true`. |
 | `session_not_found`, `session_persona_conflict`, `no_matching_persona` | Sessions (above). |
-| `unavailable` | `503`: no proxy pool is configured, the server is stopping (a fetch or a job sent once the stop began; send it to another server or again after the restart), or the database could not be reached before the site was asked (a site's scout or cached result looked up, a session's persona checked; send it again later). Nothing was asked of the site. A database lost while a page is fetched is `500 internal`: the site may have been asked already. |
+| `unavailable` | `503`: no proxy pool is configured, the server is stopping (a fetch or a job sent once the stop began; send it to another server or again after the restart), or the database could not be reached before the site was asked (a site's scout or cached result, a session, the key's carried fetches, the pages it spent today, a job's `Idempotency-Key` or the key's open jobs looked up, a session's persona checked; send it again later). Nothing was asked of the site, and no job and no result was stored. A database lost while a job itself is written is `500 internal`: it may have been stored, and sending it again with its `Idempotency-Key` says so. A database lost while a page is fetched is `500 internal`: the site may have been asked already. |
 | `internal` | `500`. The cause is in the log under `request_id`, never in the answer. |

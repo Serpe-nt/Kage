@@ -41,6 +41,26 @@ pub enum StoreError {
     /// The database did not answer within the time given.
     #[error("the database did not answer within {0:?}")]
     Unreachable(std::time::Duration),
+    /// A write of a job under a lease that is not the writer's any more:
+    /// another claim took the job (its lease ran out), the job was given
+    /// back or ended, or it is gone. Nothing was written. The writer
+    /// stops working the job and writes nothing more of it; whoever holds
+    /// it now finds it as it stands (QA round four, F249).
+    #[error("job {job} is not held under this lease any more")]
+    LeaseLost {
+        /// The job.
+        job: kage_core::ids::JobId,
+    },
+    /// A write under a job's lease named a request of another job, and
+    /// nothing was written. The job is still the writer's: this is no
+    /// [`StoreError::LeaseLost`] (review of #113).
+    #[error("request {request} is not one of job {job}'s")]
+    OtherJob {
+        /// The request.
+        request: kage_core::ids::RequestId,
+        /// The job the write was made for.
+        job: kage_core::ids::JobId,
+    },
 }
 
 impl From<sqlx::Error> for StoreError {
@@ -59,10 +79,46 @@ impl From<sqlx::Error> for StoreError {
     }
 }
 
+/// The unique constraints of a request's record (migration 0004): the
+/// request's id, an attempt's number, the request's one result.
+const RECORD_CONSTRAINTS: [&str; 3] = [
+    "requests_pkey",
+    "attempts_request_id_n_key",
+    "results_request_id_key",
+];
+
 impl StoreError {
     /// Whether the error is a unique-key conflict.
     pub const fn is_conflict(&self) -> bool {
         matches!(self, Self::Conflict { .. })
+    }
+
+    /// Whether the error is a request's record written twice: the request
+    /// itself, its attempt of one number or its result, which exist
+    /// already. A request of a job that two of its workers ran at once (a
+    /// claim that took the job over while the other's attempt was under
+    /// way) is refused so (QA round four F249, review of #113).
+    pub fn is_record_conflict(&self) -> bool {
+        matches!(
+            self,
+            Self::Conflict { constraint }
+                if RECORD_CONSTRAINTS.contains(&constraint.as_str())
+        )
+    }
+
+    /// Whether the error is an attempt whose number the request has
+    /// already: another worker of the job wrote it first.
+    pub fn is_attempt_number_taken(&self) -> bool {
+        matches!(
+            self,
+            Self::Conflict { constraint } if constraint == RECORD_CONSTRAINTS[1]
+        )
+    }
+
+    /// Whether a write of a job was refused because its lease is not the
+    /// writer's any more ([`StoreError::LeaseLost`]).
+    pub const fn is_lease_lost(&self) -> bool {
+        matches!(self, Self::LeaseLost { .. })
     }
 
     /// Whether the database could not be reached or could not run the
@@ -145,8 +201,16 @@ mod tests {
                 column: "items_total",
             },
             StoreError::Unnamed,
+            // A lease taken over is not waited out: the job is another's.
+            StoreError::LeaseLost {
+                job: kage_core::ids::JobId::new(),
+            },
         ] {
             assert!(!own.is_connection(), "{own}");
+            assert_eq!(
+                own.is_lease_lost(),
+                matches!(own, StoreError::LeaseLost { .. })
+            );
         }
         for (code, transient) in [
             ("08006", true),

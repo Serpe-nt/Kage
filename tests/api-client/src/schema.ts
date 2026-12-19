@@ -592,7 +592,10 @@ export interface paths {
          * @description `201` for a new session, `200` for one that is open under the id. The
          *     persona is the ready one with the fewest open sessions among those the
          *     hints and the domain's policy allow, and never the `robots.txt` scout of
-         *     the domain's site, which reads none of its pages (`robots.scout`).
+         *     the domain's site, which reads none of its pages (`robots.scout`). A new
+         *     session for a domain keeps its persona from becoming the scout of the
+         *     domain's site while it is open; one that was open keeps the domain it
+         *     was opened for, if any.
          */
         post: operations["open_session"];
         delete?: never;
@@ -2330,8 +2333,12 @@ export interface components {
              *     `egress_unsafe`, `budget_exhausted`, `no_persona` (its visitor
              *     is on a break or asleep, or no persona is ready), `server_errors`
              *     (the site paused itself with its own 5xx and timeouts in a row, at
-             *     any level; nothing of Kage's is wrong) or `crawl_delay` (level 0
-             *     keeps to the `Crawl-delay` of the site's enforced robots.txt).
+             *     any level; nothing of Kage's is wrong), `crawl_delay` (level 0
+             *     keeps to the `Crawl-delay` of the site's enforced robots.txt),
+             *     `request_under_way` (a page's request was being run by a worker
+             *     that lost the job, which ends it within its attempt), `store` (the
+             *     database could not be read or written) or `error` (the job's worker
+             *     failed inside and the job is tried again in 30 s).
              * @example domain_paused
              */
             reason: string;
@@ -4203,7 +4210,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             408: components["responses"]["RequestTimeout"];
-            /** @description `no_matching_persona`: nobody else may ask the site (every other persona that may read it is needed to read it, read it lately, or is not ready); the site keeps the scout it has. */
+            /** @description `no_matching_persona`: nobody else may ask the site (every other persona that may read it is needed to read it, read it lately, holds a session opened for it, or is not ready); the site keeps the scout it has. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4504,7 +4511,7 @@ export interface operations {
             };
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
-            /** @description No job was accepted, and the same request may be sent again later: no proxy pool, the server stops, or the database could not be reached to check a session's persona against the sites' scouts (`unavailable`). */
+            /** @description No job was accepted, and the same request may be sent again later: no proxy pool, the server stops, or the database could not be reached before the job was written: its `Idempotency-Key` or the key's open jobs looked up, a session's persona checked against the sites' scouts (`unavailable`). A database lost while the job itself is written is `500 internal`: it may have been stored, and the same `Idempotency-Key` sent again says so. */
             503: {
                 headers: {
                     [name: string]: unknown;

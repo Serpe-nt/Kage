@@ -44,6 +44,23 @@ pub struct Pinned {
     pub created: bool,
 }
 
+/// What [`Sessions::prepare`] found under a session's id.
+#[derive(Debug)]
+pub enum Opening {
+    /// The session is open: it stays as it is, with a use recorded.
+    Open(Box<Pinned>),
+    /// A new session, for [`Sessions::open_prepared`] to store.
+    New(Prepared),
+}
+
+/// A new session's id and the personas it may be pinned to, the best
+/// first. Only [`Sessions::prepare`] makes one.
+#[derive(Debug)]
+pub struct Prepared {
+    id: SessionId,
+    ranked: Vec<Persona>,
+}
+
 /// The sessions service.
 #[derive(Debug, Clone)]
 pub struct Sessions {
@@ -118,14 +135,54 @@ impl Sessions {
         id: Option<SessionId>,
         allowed: impl Fn(&Persona) -> bool,
     ) -> Result<Pinned, SessionError> {
+        self.open_for(key, id, None, allowed).await
+    }
+
+    /// As [`Sessions::open`], for a host: a session that is new records
+    /// `domain` (normalized by the caller; [`Session::domain`]), and its
+    /// persona is never the `robots.txt` scout chosen for the host's site
+    /// while it is open. A session that was open keeps the host it had.
+    ///
+    /// # Errors
+    ///
+    /// As [`Sessions::open`].
+    pub async fn open_for(
+        &self,
+        key: ApiKeyId,
+        id: Option<SessionId>,
+        domain: Option<String>,
+        allowed: impl Fn(&Persona) -> bool,
+    ) -> Result<Pinned, SessionError> {
+        match self.prepare(key, id, allowed).await? {
+            Opening::Open(pinned) => Ok(*pinned),
+            Opening::New(prepared) => self.open_prepared(key, prepared, domain, |_| true).await,
+        }
+    }
+
+    /// The first half of [`Sessions::open_for`], which reads and writes
+    /// nothing a scout's choice reads: the key's open session with this
+    /// id, or else the personas a new one may be pinned to, the ready ones
+    /// `allowed` lets through, fewest open sessions first. A caller that
+    /// must hold something while the session is stored holds it for
+    /// [`Sessions::open_prepared`] alone (review of #113).
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store fails.
+    pub async fn prepare(
+        &self,
+        key: ApiKeyId,
+        id: Option<SessionId>,
+        allowed: impl Fn(&Persona) -> bool,
+    ) -> Result<Opening, SessionError> {
         if let Some(id) = &id
             && let Some(pinned) = self.resolve(key, id).await?
         {
-            return Ok(pinned);
+            return Ok(Opening::Open(Box::new(pinned)));
         }
         let id = id.unwrap_or_else(SessionId::mint);
         let now = self.clock.now();
-        let mut chosen: Option<(u64, u64, Persona)> = None;
+        let mut ranked: Vec<((u64, u64), Persona)> = Vec::new();
         for persona in self.store.personas().list_live().await? {
             if !persona.is_ready() || !allowed(&persona) {
                 continue;
@@ -135,18 +192,51 @@ impl Sessions {
                 .sessions()
                 .count_for_persona(persona.id, now)
                 .await?;
-            let rank = (load, tie_break(key, &id, persona.id));
-            if chosen
-                .as_ref()
-                .is_none_or(|(load, tie, _)| rank < (*load, *tie))
-            {
-                chosen = Some((rank.0, rank.1, persona));
+            ranked.push(((load, tie_break(key, &id, persona.id)), persona));
+        }
+        ranked.sort_by_key(|(rank, _)| *rank);
+        Ok(Opening::New(Prepared {
+            id,
+            ranked: ranked.into_iter().map(|(_, persona)| persona).collect(),
+        }))
+    }
+
+    /// Stores the new session [`Sessions::prepare`] prepared, pinned to
+    /// the first of its personas that is still ready, read again, and that
+    /// `allowed` lets through, for `domain` ([`Session::domain`]). The
+    /// same id opened at the same moment by another request is that
+    /// session.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::NoPersona`] when no persona is left; fails when the
+    /// store fails.
+    pub async fn open_prepared(
+        &self,
+        key: ApiKeyId,
+        prepared: Prepared,
+        domain: Option<String>,
+        allowed: impl Fn(&Persona) -> bool,
+    ) -> Result<Pinned, SessionError> {
+        let Prepared { id, ranked } = prepared;
+        // A persona may have gone to sleep or been retired since it was
+        // ranked: they are read again, at once (review of #113).
+        let mut now_live: Vec<Persona> = self.store.personas().list_live().await?;
+        let mut chosen = None;
+        for candidate in ranked {
+            if let Some(at) = now_live.iter().position(|persona| {
+                persona.id == candidate.id && persona.is_ready() && allowed(persona)
+            }) {
+                chosen = Some(now_live.swap_remove(at));
+                break;
             }
         }
-        let Some((_, _, persona)) = chosen else {
+        let Some(persona) = chosen else {
             return Err(SessionError::NoPersona);
         };
-        let session = Session::open(id.clone(), key, persona.id, now, self.limits);
+        let now = self.clock.now();
+        let session =
+            Session::open(id.clone(), key, persona.id, now, self.limits).for_domain(domain);
         match self.store.sessions().insert(&session).await {
             Ok(()) => Ok(Pinned {
                 session,

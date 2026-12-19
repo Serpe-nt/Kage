@@ -9,6 +9,67 @@ version's date is the day, in UTC, its tag was made.
 
 ### Fixed
 
+- **A session's persona never becomes the scout of the site it was opened
+  for (QA round four, F248).** A session opened with a `domain` before
+  the site had a `robots.txt` scout could have its persona chosen as the
+  scout later, by a fetch or by `POST /v1/admin/sites/{site}/scout`, and
+  then read nothing more of the site (`409 session_persona_conflict`,
+  `robots.scout`). A new session now records its host (migration
+  `0022_sessions_domain`, `sessions.domain`), and the scout of a site is
+  chosen among the personas that hold no open session for it; a session
+  is opened for a host with no scout chosen meanwhile. The `409` stays for
+  sessions opened for no host. The choice of a scout is held per site, and
+  a session holds its site's only while it re-reads the scout and stores
+  the session, so a session for one site never holds up another site's
+  `robots.txt`; a session for an IPv6 address counts for its site
+  (review of #113). Whether a persona is the site's scout, and whether it
+  is still ready, is decided under that lock alone, so a scout replaced
+  meanwhile is no reason to refuse the session.
+- **The stop for the lock keeps its bound, and the API says `503` for
+  every lookup before a site is asked (QA round four, F258).** The 20 s
+  within which a server that stopped for its database's lock exits had no
+  margin (10 + 5 + 3 + 2 s), and a server that found its lock taken
+  waited for its runtime's blocking threads with no bound on its way out.
+  The parts are now 8 s for what runs, 4 s for the browsers, 3 s for its
+  sessions, 2 s for its traces and 1 s for the runtime, which no longer
+  waits for its blocking threads past it, with 2 s to spare. A session, the
+  key's carried fetches, the pages it spent today, a job's
+  `Idempotency-Key` and the key's open jobs that cannot be looked up
+  because the database cannot be reached answer `503 unavailable`, as a
+  site's scout or cached result does, where they answered `500 internal`;
+  nothing was asked of the site, and no job and no result was stored. A
+  server that stopped for its lock also exits from a watchdog thread once
+  the 20 s are over, whatever still runs, its last log line included. The lock's
+  connection is opened with the store's own options, never the pool's
+  that a fence points elsewhere, and a fenced store takes no lock.
+- **A worker whose lease was taken over writes nothing of the job (QA
+  round four, F249).** The stop for the database's lock fenced the
+  statements a server sent after its decision, not those already under
+  way, and a runner whose lease had run out learnt it only at its next
+  renewal: until then it could end items, end the job or write a crawl's
+  frontier that another worker held. The lease is now a fencing token:
+  every claim writes a token of its own into the job (`jobs.worker`, new
+  for every claim), and every write of the job under the lease names it in
+  the statement, against the job's row locked for it, so that a write
+  whose lease changed hands, under way or not, changes nothing. Its runner
+  stops working the job quietly (no pause for `error`, no retry) and the
+  one that holds the lease takes it up as it stands. The result that ends
+  a request the site never answered is written under the lease too, an
+  item whose request the other runner wrote meanwhile ends from that
+  record (or waits, `request_under_way`, while it has no result) instead
+  of failing `internal`, a runner that stops leaves the holder's cancel
+  nudge in place, and an item is counted in `kage_job_items_total` once
+  its end is written (review of #113). Only an item whose request was
+  stored before its run waits so, by itself (its site's other pages go
+  on, and none of them ends the wait early), and at most ten times under
+  one claim, a safety net; the attempt whose number the other runner wrote
+  first is logged, not stored; a runner that lost the job stops at the
+  first request it would have ended, and a request a carried fetch wrote
+  after its job is made the job's instead of being taken for a lease
+  lost. A request taken up again whose last attempt read the page but
+  whose result was never written, with no attempt left, ends
+  `provider_error`, `interrupted`, where it ended `ok` with no page
+  (review of #113's second and third rounds).
 - **A retry that waits for a visit to end holds no other page (QA round
   four, sched-03, F240).** Under `domain_concurrency: 1` a job's page
   whose first attempt failed may not have the persona that tried it, which

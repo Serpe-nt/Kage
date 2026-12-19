@@ -113,6 +113,11 @@ pub struct Session {
     pub last_used_at: DateTime<Utc>,
     /// When the session ends unless it is used again.
     pub expires_at: DateTime<Utc>,
+    /// The host the session was opened for (`domain` of `POST
+    /// /v1/sessions`), normalized; `None` for a session opened for no
+    /// host. While the session is open its persona is never chosen as the
+    /// `robots.txt` scout of the host's site (spec §14).
+    pub domain: Option<String>,
 }
 
 impl Session {
@@ -131,9 +136,17 @@ impl Session {
             created_at: now,
             last_used_at: now,
             expires_at: now,
+            domain: None,
         };
         session.touch(now, limits);
         session
+    }
+
+    /// The same session, opened for a host (see [`Session::domain`]).
+    #[must_use]
+    pub fn for_domain(mut self, domain: Option<String>) -> Self {
+        self.domain = domain;
+        self
     }
 
     /// Records a use at `now` and pushes the expiry out by the idle TTL,

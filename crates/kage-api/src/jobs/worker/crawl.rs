@@ -523,7 +523,11 @@ impl Crawl {
             .into_iter()
             .filter_map(|id| self.row(runner, id))
             .collect();
-        runner.store().crawl_frontier().save(&rows).await?;
+        runner
+            .store()
+            .crawl_frontier()
+            .save(runner.lease(), &rows)
+            .await?;
         let counts = self.frontier.counts();
         for (reason, count) in &counts.skipped {
             let before = self
@@ -564,7 +568,7 @@ impl Crawl {
         runner
             .store()
             .jobs()
-            .set_crawl(runner.job.id, &kept)
+            .set_crawl(runner.lease(), &kept)
             .await?;
         Ok(())
     }
@@ -669,7 +673,7 @@ impl Crawl {
                 } else {
                     let slot = self.slot_of(id);
                     let tried = self.may_not_have(runner, &site, slot, tried);
-                    self.alone.insert(item.id, AloneWait { reason, tried });
+                    self.alone.insert(item.id, AloneWait::new(reason, tried));
                 }
             }
             self.again.entry(site).or_default().push_back((item, id));
@@ -954,7 +958,7 @@ impl Crawl {
         if !runner
             .store()
             .crawl_frontier()
-            .claim(runner.job.id, seq, item.id)
+            .claim(runner.lease(), seq, item.id)
             .await?
         {
             tracing::warn!(job = %runner.job.id, seq, "a page of a crawl is another worker's");
@@ -972,9 +976,11 @@ impl Crawl {
                 .map(position),
         };
         self.kept.flights.insert(seq, Flight { slot, from });
-        let Some(at) = runner.store().job_items().append(&item).await? else {
-            return Ok(Begun::Lost);
-        };
+        let at = runner
+            .store()
+            .job_items()
+            .append(runner.lease(), &item)
+            .await?;
         self.persist(runner).await?;
         let item = JobItem { seq: at, ..item };
         self.send(runner, set, item, pick.entry, place);
@@ -1269,7 +1275,12 @@ impl Crawl {
             set.spawn(async move {
                 let _place = place;
                 let end = match work.spend_page().await {
-                    Ok(()) => work.fetch(RequestId::new(), order, None, signals).await,
+                    // A sitemap's request is minted here: nobody else
+                    // writes it.
+                    Ok(()) => {
+                        work.fetch((RequestId::new(), false), order, None, signals)
+                            .await
+                    }
                     Err(end) => end,
                 };
                 Back::Sitemap {
@@ -1842,7 +1853,7 @@ impl Crawl {
                 runner
                     .store()
                     .job_items()
-                    .defer(item.id, Some(until))
+                    .defer(runner.lease(), item.id, Some(until))
                     .await?;
                 item.state = JobItemState::Queued;
                 item.not_before = Some(until);
@@ -1858,7 +1869,7 @@ impl Crawl {
                     self.held.insert(site.clone(), (until, reason));
                 } else {
                     let tried = self.may_not_have(runner, &site, flight.slot, tried);
-                    self.alone.insert(item.id, AloneWait { reason, tried });
+                    self.alone.insert(item.id, AloneWait::new(reason, tried));
                 }
                 put_back(
                     self.again.entry(site).or_default(),
@@ -1869,7 +1880,11 @@ impl Crawl {
             }
             ItemEnd::Stopped => {
                 // Nobody asked it to stop yet: it waits its turn again.
-                runner.store().job_items().defer(item.id, None).await?;
+                runner
+                    .store()
+                    .job_items()
+                    .defer(runner.lease(), item.id, None)
+                    .await?;
                 item.state = JobItemState::Queued;
                 put_back(
                     self.again.entry(site).or_default(),
@@ -1906,54 +1921,82 @@ impl Crawl {
             Ending::Shutdown | Ending::Lost => (JobItemState::Queued, ""),
         };
         let over = matches!(ending, Ending::Cancelled | Ending::Expired);
+        // A lease taken over while the crawl ends turns the end into a
+        // lost one: what is left is waited for and nothing more is written
+        // (F249).
+        let mut ending = ending;
         while let Some(joined) = set.join_next().await {
-            match (ending, joined?) {
-                // Not this runner's job any more: whoever has it finds
-                // everything as it stands.
-                (Ending::Lost, _) => {}
-                (_, Back::Sitemap { site, url, end }) => {
-                    self.sitemap_back(runner, site, &url, *end).await?;
-                }
-                (_, Back::Robots { site, url, read }) => {
-                    self.robots_back(runner, site, &url, read).await?;
-                }
-                (_, Back::RobotsFirst { site, url, read }) => {
-                    self.robots_first_back(runner, site, &url, read).await?;
-                }
-                (
-                    _,
-                    Back::Page {
-                        entry,
-                        flight,
-                        ended,
-                    },
-                ) => {
-                    let waits = matches!(ended.end, ItemEnd::Deferred { .. } | ItemEnd::Stopped);
-                    if !waits {
-                        // A page that was under way is finished and kept.
-                        self.page_back(runner, entry, &flight, *ended).await?;
-                    } else if over {
-                        // It was never asked for.
-                        runner.work.abandon(&ended.item, reason).await;
-                        self.kept.flights.remove(&position(entry));
-                        self.frontier.put_back(entry);
-                        runner
-                            .finish_item(ended.item, state, None, Some(reason.to_owned()))
-                            .await?;
-                    } else {
-                        let until = match &ended.end {
-                            ItemEnd::Deferred { until, .. } => *until,
-                            _ => None,
-                        };
-                        runner
-                            .store()
-                            .job_items()
-                            .defer(ended.item.id, until)
-                            .await?;
+            let back = joined?;
+            let written: Result<(), WorkError> = async {
+                match (ending, back) {
+                    // Not this runner's job any more: whoever has it finds
+                    // everything as it stands.
+                    (Ending::Lost, _) => {}
+                    (_, Back::Sitemap { site, url, end }) => {
+                        self.sitemap_back(runner, site, &url, *end).await?;
+                    }
+                    (_, Back::Robots { site, url, read }) => {
+                        self.robots_back(runner, site, &url, read).await?;
+                    }
+                    (_, Back::RobotsFirst { site, url, read }) => {
+                        self.robots_first_back(runner, site, &url, read).await?;
+                    }
+                    (
+                        _,
+                        Back::Page {
+                            entry,
+                            flight,
+                            ended,
+                        },
+                    ) => {
+                        let waits =
+                            matches!(ended.end, ItemEnd::Deferred { .. } | ItemEnd::Stopped);
+                        if !waits {
+                            // A page that was under way is finished and kept.
+                            self.page_back(runner, entry, &flight, *ended).await?;
+                        } else if over {
+                            // It was never asked for.
+                            runner.work.abandon(&ended.item, reason).await?;
+                            self.kept.flights.remove(&position(entry));
+                            self.frontier.put_back(entry);
+                            runner
+                                .finish_item(ended.item, state, None, Some(reason.to_owned()))
+                                .await?;
+                        } else {
+                            let until = match &ended.end {
+                                ItemEnd::Deferred { until, .. } => *until,
+                                _ => None,
+                            };
+                            runner
+                                .store()
+                                .job_items()
+                                .defer(runner.lease(), ended.item.id, until)
+                                .await?;
+                        }
                     }
                 }
+                Ok(())
+            }
+            .await;
+            if runner.kept(written)?.is_none() {
+                ending = Ending::Lost;
             }
         }
+        let done = self.ended(runner, ending, state, reason).await;
+        runner.kept(done)?;
+        Ok(())
+    }
+
+    /// What is written when the crawl has stopped and nothing of it is in
+    /// the scheduler any more: the job ended, given back, or (lost)
+    /// nothing.
+    async fn ended(
+        &mut self,
+        runner: &Runner,
+        ending: Ending,
+        state: JobItemState,
+        reason: &str,
+    ) -> Result<(), WorkError> {
         match ending {
             Ending::Lost => {}
             Ending::Shutdown => {
@@ -1964,7 +2007,7 @@ impl Crawl {
                 // What waited to go into the scheduler again was never
                 // asked for either.
                 for (item, entry) in std::mem::take(&mut self.again).into_values().flatten() {
-                    runner.work.abandon(&item, reason).await;
+                    runner.work.abandon(&item, reason).await?;
                     self.kept.flights.remove(&position(entry));
                     self.frontier.put_back(entry);
                     runner
@@ -2041,6 +2084,10 @@ impl Runner {
         crawl.resume(self).await?;
         let mut set: JoinSet<Back> = JoinSet::new();
 
+        // A write refused because another claim took the lease (F249) is
+        // noted by `kept`, and the top of the loop then ends the crawl as
+        // lost: what is in the scheduler is waited for, nothing written.
+
         loop {
             if let Some(ending) = self.ending() {
                 return crawl.end(self, ending, set).await;
@@ -2048,11 +2095,15 @@ impl Runner {
             let now = self.now();
             // What a site waited for is over once its time has come.
             crawl.held.retain(|_, (until, _)| *until > now);
-            let mut starved = crawl.start_sitemaps(self, &mut set, now).await?;
-            match crawl.start_pages(self, &mut set, now).await? {
-                Some(full) => starved |= full,
+            let Some(mut starved) = self.kept(crawl.start_sitemaps(self, &mut set, now).await)?
+            else {
+                continue;
+            };
+            match self.kept(crawl.start_pages(self, &mut set, now).await)? {
+                Some(Some(full)) => starved |= full,
                 // Another worker has the job.
-                None => return crawl.end(self, Ending::Lost, set).await,
+                Some(None) => return crawl.end(self, Ending::Lost, set).await,
+                None => continue,
             }
 
             // When to look again if nothing comes back first, and what
@@ -2092,20 +2143,21 @@ impl Runner {
             };
             tokio::select! {
                 Some(joined) = set.join_next(), if !set.is_empty() => {
-                    match joined? {
+                    let written = match joined? {
                         Back::Page { entry, flight, ended } => {
-                            crawl.page_back(self, entry, &flight, *ended).await?;
+                            crawl.page_back(self, entry, &flight, *ended).await
                         }
                         Back::Sitemap { site, url, end } => {
-                            crawl.sitemap_back(self, site, &url, *end).await?;
+                            crawl.sitemap_back(self, site, &url, *end).await
                         }
                         Back::Robots { site, url, read } => {
-                            crawl.robots_back(self, site, &url, read).await?;
+                            crawl.robots_back(self, site, &url, read).await
                         }
                         Back::RobotsFirst { site, url, read } => {
-                            crawl.robots_first_back(self, site, &url, read).await?;
+                            crawl.robots_first_back(self, site, &url, read).await
                         }
-                    }
+                    };
+                    self.kept(written)?;
                 }
                 _ = self.signal.changed() => {}
                 () = tokio::time::sleep(wake) => {}

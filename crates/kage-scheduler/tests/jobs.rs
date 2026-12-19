@@ -17,16 +17,18 @@ use std::time::Duration;
 
 use chrono::Duration as Span;
 use common::{DEFAULT_DOMAINS, World, blocked, ok, server_error, timed_out};
-use kage_core::domain::{BreakerState, Level};
-use kage_core::ids::RequestId;
+use kage_core::domain::{Attempt, BreakerState, Level};
+use kage_core::ids::{JobId, RequestId};
 use kage_core::outcome::Outcome;
 use kage_core::pacing::{Distribution, PacingProfile, Uniform};
 use kage_core::policy::PacingRequest;
 use kage_core::schedule::planner::{Refusal, Visitors};
 use kage_core::schedule::queue::Priority;
 use kage_scheduler::{Deferred, FetchOrder, FetchReport, JobFetch, Stop, Synchronous};
+use kage_store::repo::Lease;
 use tokio::sync::watch;
 use url::Url;
+use uuid::Uuid;
 
 fn page(url: &str) -> FetchOrder {
     FetchOrder {
@@ -334,6 +336,7 @@ async fn a_stop_takes_waiting_work_out_of_the_queue_and_never_cuts_an_attempt() 
             page("https://shop.example/2"),
             Vec::new(),
             "cancelled",
+            Lease::new(JobId::new(), Uuid::now_v7()),
         )
         .await
         .unwrap();
@@ -344,6 +347,39 @@ async fn a_stop_takes_waiting_work_out_of_the_queue_and_never_cuts_an_attempt() 
     let stored = world.backend.records();
     assert_eq!(stored.len(), 2);
     assert_eq!(stored[1].reason.as_deref(), Some("cancelled"));
+
+    // QA round four F249, review of #113: a worker that lost its job ends
+    // none of the job's requests; the holder does.
+    let third = RequestId::new();
+    let taken = Lease::new(JobId::new(), Uuid::now_v7());
+    world.backend.lose_lease(taken);
+    let lost = world
+        .pipeline
+        .abandon(
+            third,
+            page("https://shop.example/4"),
+            Vec::new(),
+            "cancelled",
+            taken,
+        )
+        .await
+        .unwrap_err();
+    assert!(lost.is_lease_lost(), "{lost}");
+    assert_eq!(world.backend.records().len(), 2);
+    let held = Lease::new(taken.job, Uuid::now_v7());
+    let ended = world
+        .pipeline
+        .abandon(
+            third,
+            page("https://shop.example/4"),
+            Vec::new(),
+            "cancelled",
+            held,
+        )
+        .await
+        .unwrap();
+    assert_eq!(ended.request, third);
+    assert_eq!(world.backend.records().len(), 3);
 
     // A signal whose sender is gone never stops anything.
     let (gone, stop) = never();
@@ -448,6 +484,33 @@ async fn a_request_that_is_taken_up_again_keeps_its_attempts_and_its_budget() {
         .unwrap();
     assert_eq!(record.status, last.status);
     assert_eq!(record.block, last.block);
+
+    // Review of #113: one whose last attempt read the page, and whose
+    // result was never written (the process went away between them), has
+    // no page to show: it is no success, and is not asked again.
+    let unwritten = RequestId::new();
+    let read = Attempt {
+        request_id: unwritten,
+        outcome: Outcome::Ok,
+        status: Some(200),
+        block: None,
+        ..earlier[0].clone()
+    };
+    let order = FetchOrder {
+        max_retries: Some(0),
+        ..page("https://shop.example/c")
+    };
+    let ended = finished(
+        world
+            .pipeline
+            .fetch_for_job(unwritten, order, Some(vec![read.clone()]), never().1)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(ended.outcome, Outcome::ProviderError);
+    assert_eq!(ended.reason.as_deref(), Some("interrupted"));
+    assert_eq!(ended.attempts, [read]);
+    assert_eq!(world.script.seen().len(), seen);
     world.shut_down().await;
 }
 

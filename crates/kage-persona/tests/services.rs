@@ -21,7 +21,7 @@ use kage_core::outcome::Outcome;
 use kage_core::persona::mix::MixEntry;
 use kage_persona::identity::{HttpPathOff, http_spec};
 use kage_persona::selftest::{Verdict, pages};
-use kage_persona::{Eligibility, PersonaError, PersonaEvent, SessionError};
+use kage_persona::{Eligibility, Opening, PersonaError, PersonaEvent, SessionError};
 use kage_proxy::Clock;
 use serde_json::json;
 use uuid::Uuid;
@@ -182,6 +182,47 @@ async fn sessions_pin_a_callers_requests_to_one_persona_until_they_end() {
     } else {
         first.id
     };
+
+    // Review of #113: a persona that stopped being ready after the
+    // personas were ranked is passed over when the session is stored, and
+    // the decision of who may not have it is the caller's at that moment.
+    harness
+        .store()
+        .personas()
+        .modify(pinned.persona.id, |persona| {
+            persona.state = PersonaState::Active;
+            persona.cooling_reason = None;
+        })
+        .await
+        .unwrap();
+    let pinned_only = |persona: &kage_core::domain::Persona| persona.id == pinned.persona.id;
+    let Opening::New(prepared) = sessions.prepare(alice, None, pinned_only).await.unwrap() else {
+        panic!("no session is open under no id");
+    };
+    harness
+        .store()
+        .personas()
+        .modify(pinned.persona.id, |persona| {
+            persona.state = PersonaState::Cooling;
+            persona.cooling_reason = Some(CoolingReason::SelftestFailed);
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        sessions
+            .open_prepared(alice, prepared, None, everyone)
+            .await,
+        Err(SessionError::NoPersona)
+    ));
+    let Opening::New(prepared) = sessions.prepare(alice, None, everyone).await.unwrap() else {
+        panic!("no session is open under no id");
+    };
+    assert!(matches!(
+        sessions
+            .open_prepared(alice, prepared, None, |persona| persona.id != other)
+            .await,
+        Err(SessionError::NoPersona)
+    ));
     for n in 0..6 {
         let new = sessions
             .open(alice, Some(id(&format!("new-{n}"))), everyone)

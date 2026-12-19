@@ -304,6 +304,16 @@ impl Pipeline {
         self.site_scout(&kage_crawl::site::of_host(&host)).await
     }
 
+    /// Holds the choice of `site`'s scout: while the guard lives, the site
+    /// is given no scout, and every other site may be. A new session for a
+    /// host of the site is stored under it, so that the scout looked up
+    /// under it is still the scout once the session is stored, and a scout
+    /// chosen after it sees the session (QA round four's F248; one lock per
+    /// site since the review of #113).
+    pub async fn choosing_scouts(&self, site: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        self.desk.choosing(site).lock_owned().await
+    }
+
     async fn choose_scout(
         &self,
         site: &str,
@@ -311,11 +321,14 @@ impl Pipeline {
         readers: &[PersonaId],
         readers_needed: usize,
     ) -> Result<Option<PersonaId>, SchedulerError> {
-        let _one = self.desk.choosing.lock().await;
+        let _one = self.desk.choosing(site).lock_owned().await;
         let remembered = self.backend().scout(site).await?;
         let personas = self.backend().personas().await?;
         let mut all_readers = self.backend().readers(site, self.lately()).await?;
         all_readers.extend_from_slice(readers);
+        // A persona whose session was opened for the site reads it as a
+        // person: never its scout (QA round four's F248).
+        all_readers.extend(self.backend().session_personas(site, self.now()).await?);
         let policy = self.verdicts.policies().current().domains.resolve(host);
         let picked = robots::pick_scout(
             site,
@@ -354,11 +367,12 @@ impl Pipeline {
     ///
     /// Fails when the backend fails.
     pub async fn replace_scout(&self, site: &str) -> Result<Option<NewScout>, SchedulerError> {
-        let _one = self.desk.choosing.lock().await;
+        let _one = self.desk.choosing(site).lock_owned().await;
         let previous = self.backend().scout(site).await?;
         let personas = self.backend().personas().await?;
         let mut readers = self.backend().readers(site, self.lately()).await?;
         readers.extend(previous);
+        readers.extend(self.backend().session_personas(site, self.now()).await?);
         let policy = self.verdicts.policies().current().domains.resolve(site);
         let Some(scout) = robots::pick_scout(site, None, &personas, &readers, &policy, 1) else {
             return Ok(None);

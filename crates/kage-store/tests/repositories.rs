@@ -26,7 +26,9 @@ use kage_core::outcome::{Block, BlockType, Outcome, Vendor};
 use kage_core::secret::SealedSecret;
 use kage_core::seed::Seed;
 use kage_store::StoreError;
-use kage_store::repo::{BrowserUpgrade, OpenOfKey, ResponseCacheEntry, RobotsCacheEntry, Upgraded};
+use kage_store::repo::{
+    BrowserUpgrade, Lease, OpenOfKey, ResponseCacheEntry, RobotsCacheEntry, Upgraded,
+};
 
 // One proxy followed through its whole life: each step needs the one before.
 #[allow(clippy::too_many_lines)]
@@ -1086,6 +1088,87 @@ async fn sessions_are_unique_per_key_and_expire() {
     );
 }
 
+/// QA round four's F248: a session records the host it was opened for,
+/// and the personas of the open sessions for a host of a site are the ones
+/// that may not become its `robots.txt` scout.
+#[tokio::test]
+async fn the_personas_of_a_sites_open_sessions_are_known() {
+    let db = TestDb::migrated().await;
+    let sessions = db.store.sessions();
+    let key = common::seed_key(&db.store).await;
+    let limits = SessionLimits::default();
+    let start = now();
+    let mut personas = Vec::new();
+    for _ in 0..5 {
+        personas.push(common::seed_persona(&db.store).await.id);
+    }
+    let open = |name: &str, persona: usize, domain: Option<&str>, at| {
+        Session::open(name.parse().unwrap(), key.id, personas[persona], at, limits)
+            .for_domain(domain.map(str::to_owned))
+    };
+    let shop = open("shop", 0, Some("shop.example.org"), start);
+    for session in [
+        shop.clone(),
+        open("site", 1, Some("example.org"), start),
+        // Only the same site counts: not a name that merely ends alike.
+        open("alike", 2, Some("badexample.org"), start),
+        open("none", 3, None, start),
+        // Ended by the time the scout is chosen.
+        open(
+            "old",
+            4,
+            Some("www.example.org"),
+            start - Duration::hours(1),
+        ),
+        // An address is its own site, written in brackets when it is v6.
+        open("v6", 3, Some("[::1]"), start),
+    ] {
+        sessions.insert(&session).await.unwrap();
+    }
+    // The host comes back as it was stored.
+    assert_eq!(
+        sessions.get(key.id, &shop.id).await.unwrap(),
+        Some(shop.clone())
+    );
+    assert_eq!(shop.domain.as_deref(), Some("shop.example.org"));
+
+    let mut expected = vec![personas[0], personas[1]];
+    expected.sort_unstable();
+    assert_eq!(
+        sessions
+            .personas_for_site("example.org", start)
+            .await
+            .unwrap(),
+        expected
+    );
+    assert_eq!(
+        sessions
+            .personas_for_site("badexample.org", start)
+            .await
+            .unwrap(),
+        vec![personas[2]]
+    );
+    assert_eq!(
+        sessions
+            .personas_for_site("other.example", start)
+            .await
+            .unwrap(),
+        Vec::new()
+    );
+    assert_eq!(
+        sessions.personas_for_site("::1", start).await.unwrap(),
+        vec![personas[3]]
+    );
+    // Ten idle minutes later every session has ended.
+    assert_eq!(
+        sessions
+            .personas_for_site("example.org", start + Duration::minutes(10))
+            .await
+            .unwrap(),
+        Vec::new()
+    );
+}
+
 #[tokio::test]
 async fn audit_events_page_newest_first_and_outlive_their_key() {
     let db = TestDb::migrated().await;
@@ -1352,14 +1435,19 @@ async fn requests_attempts_and_results_round_trip() {
         id: AttemptId::new(),
         ..blocked.clone()
     };
+    let taken = store.attempts().insert(&duplicate).await.unwrap_err();
+    assert!(taken.is_conflict());
+    // Review of #113: a conflict of a request's record is told by the
+    // constraint's name, for the attempt's number and for the request.
+    assert!(taken.is_record_conflict(), "{taken}");
+    let twice = store.requests().insert(&request).await.unwrap_err();
     assert!(
-        store
-            .attempts()
-            .insert(&duplicate)
-            .await
-            .unwrap_err()
-            .is_conflict()
+        matches!(&twice, StoreError::Conflict { constraint } if constraint == "requests_pkey"),
+        "{twice:?}"
     );
+    assert!(twice.is_record_conflict());
+    assert!(taken.is_attempt_number_taken());
+    assert!(!twice.is_attempt_number_taken());
 
     let finished_at = now();
     assert!(
@@ -1748,6 +1836,9 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
     other_crawl.kind = JobKind::Crawl;
     db.store.jobs().insert(&other_crawl).await.unwrap();
     let start = now();
+    // Each crawl is worked under a lease of its own (F249).
+    let mine = common::hold(&db.store, crawl.id, start).await;
+    let theirs = common::hold(&db.store, other_crawl.id, start).await;
     let entry = |job_id: JobId, seq: u64, url: &str, url_key: &str, depth: u32| FrontierEntry {
         id: FrontierId::new(),
         job_id,
@@ -1824,15 +1915,18 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
     from_sitemap.discovered_from = None;
     from_sitemap.lastmod = Some(start - Duration::days(3));
     // Nothing is written of a set that is empty; a set is written whole.
-    frontier.save(&[]).await.unwrap();
+    frontier.save(mine, &[]).await.unwrap();
     frontier
-        .save(&[
-            seed.clone(),
-            page_a.clone(),
-            page_b.clone(),
-            hidden.clone(),
-            from_sitemap.clone(),
-        ])
+        .save(
+            mine,
+            &[
+                seed.clone(),
+                page_a.clone(),
+                page_b.clone(),
+                hidden.clone(),
+                from_sitemap.clone(),
+            ],
+        )
         .await
         .unwrap();
     // Another crawl has a frontier of its own, with the same addresses.
@@ -1844,7 +1938,7 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
         0,
     );
     frontier
-        .save(std::slice::from_ref(&elsewhere))
+        .save(theirs, std::slice::from_ref(&elsewhere))
         .await
         .unwrap();
 
@@ -1888,7 +1982,7 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
     );
     assert!(
         frontier
-            .save(&[fine, respelled])
+            .save(mine, &[fine, respelled])
             .await
             .unwrap_err()
             .is_conflict()
@@ -1904,18 +1998,18 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
     );
     unexplained.state = FrontierState::Skipped;
     assert!(matches!(
-        frontier.save(&[unexplained]).await.unwrap_err(),
+        frontier.save(mine, &[unexplained]).await.unwrap_err(),
         StoreError::Database(_)
     ));
 
     // An entry is claimed for the item that reads its page, once.
     let item = JobItemId::new();
-    assert!(frontier.claim(crawl.id, 0, item).await.unwrap());
-    assert!(!frontier.claim(crawl.id, 0, JobItemId::new()).await.unwrap());
+    assert!(frontier.claim(mine, 0, item).await.unwrap());
+    assert!(!frontier.claim(mine, 0, JobItemId::new()).await.unwrap());
     // What is not waiting is nobody's, and neither is what is not there.
-    assert!(!frontier.claim(crawl.id, 3, item).await.unwrap());
-    assert!(!frontier.claim(crawl.id, 99, item).await.unwrap());
-    assert!(!frontier.claim(other_crawl.id, 1, item).await.unwrap());
+    assert!(!frontier.claim(mine, 3, item).await.unwrap());
+    assert!(!frontier.claim(mine, 99, item).await.unwrap());
+    assert!(!frontier.claim(theirs, 1, item).await.unwrap());
     let claimed = frontier.at(crawl.id, &[0]).await.unwrap().remove(0);
     assert_eq!(claimed.state, FrontierState::Fetching);
     assert_eq!(claimed.item_id, Some(item));
@@ -1927,9 +2021,9 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
         .execute(&mut *held)
         .await
         .unwrap();
-    assert!(!frontier.claim(crawl.id, 1, JobItemId::new()).await.unwrap());
+    assert!(!frontier.claim(mine, 1, JobItemId::new()).await.unwrap());
     held.rollback().await.unwrap();
-    assert!(frontier.claim(crawl.id, 1, JobItemId::new()).await.unwrap());
+    assert!(frontier.claim(mine, 1, JobItemId::new()).await.unwrap());
 
     assert_eq!(
         frontier
@@ -1969,7 +2063,7 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
     same.duplicate_of = Some(0);
     same.left_site = true;
     frontier
-        .save(&[read.clone(), nearly.clone(), same.clone()])
+        .save(mine, &[read.clone(), nearly.clone(), same.clone()])
         .await
         .unwrap();
     read.url = seed.url.clone();
@@ -1990,7 +2084,7 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
     let jobs = db.store.jobs();
     assert_eq!(jobs.crawl(crawl.id).await.unwrap(), serde_json::Value::Null);
     let kept = serde_json::json!({ "begun": 3, "tabs": { "example.org": [[0, 1]] } });
-    jobs.set_crawl(crawl.id, &kept).await.unwrap();
+    jobs.set_crawl(mine, &kept).await.unwrap();
     assert_eq!(jobs.crawl(crawl.id).await.unwrap(), kept);
     assert_eq!(
         jobs.crawl(other_crawl.id).await.unwrap(),
@@ -2022,10 +2116,10 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
         started_at: Some(start),
         finished_at: None,
     };
-    assert_eq!(items.append(&page(item)).await.unwrap(), Some(0));
+    assert_eq!(items.append(mine, &page(item)).await.unwrap(), 0);
     assert_eq!(
-        items.append(&page(JobItemId::new())).await.unwrap(),
-        Some(1)
+        items.append(mine, &page(JobItemId::new())).await.unwrap(),
+        1
     );
     let grown = jobs.get(crawl.id).await.unwrap().unwrap();
     assert_eq!(grown.items_total, 2);
@@ -2037,10 +2131,26 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
     assert_eq!(listed[0].id, item);
     assert_eq!(listed[0].state, JobItemState::Running);
     assert_eq!(listed[0].claims, 1);
-    // A job that is gone grows by nothing.
-    let mut orphan = page(JobItemId::new());
-    orphan.job_id = JobId::new();
-    assert_eq!(items.append(&orphan).await.unwrap(), None);
+    // A job that is gone grows by nothing, and neither does one held
+    // under another lease.
+    let orphan = page(JobItemId::new());
+    let gone = Lease::new(JobId::new(), uuid::Uuid::now_v7());
+    assert!(
+        items
+            .append(gone, &orphan)
+            .await
+            .unwrap_err()
+            .is_lease_lost()
+    );
+    let stale = Lease::new(crawl.id, uuid::Uuid::now_v7());
+    assert!(
+        items
+            .append(stale, &orphan)
+            .await
+            .unwrap_err()
+            .is_lease_lost()
+    );
+    assert_eq!(jobs.get(crawl.id).await.unwrap().unwrap().items_total, 2);
 
     // L2: an open crawl counts what it may still grow to against its key's
     // waiting items: its `max_pages` less the pages it has begun, never
@@ -2056,23 +2166,20 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
         }
     );
     let kept = serde_json::json!({ "progress": { "max_pages": 5 } });
-    jobs.set_crawl(crawl.id, &kept).await.unwrap();
+    jobs.set_crawl(mine, &kept).await.unwrap();
     assert_eq!(open(100).await.unwrap().queued_items, 3 + 100);
     let mut waiting = page(JobItemId::new());
     waiting.state = JobItemState::Queued;
-    items.append(&waiting).await.unwrap();
+    items.append(mine, &waiting).await.unwrap();
     // Two begun and one waiting of five: three it may still add.
     assert_eq!(open(100).await.unwrap().queued_items, 3 + 100);
-    jobs.set_crawl(
-        crawl.id,
-        &serde_json::json!({ "progress": { "max_pages": 2 } }),
-    )
-    .await
-    .unwrap();
+    jobs.set_crawl(mine, &serde_json::json!({ "progress": { "max_pages": 2 } }))
+        .await
+        .unwrap();
     // Its one waiting item counts, whatever its pages.
     assert_eq!(open(100).await.unwrap().queued_items, 1 + 100);
     jobs.set_crawl(
-        other_crawl.id,
+        theirs,
         &serde_json::json!({ "progress": { "max_pages": 7 } }),
     )
     .await

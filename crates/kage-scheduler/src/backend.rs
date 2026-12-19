@@ -28,7 +28,7 @@ use kage_core::schedule::selection::Network;
 use kage_persona::identity::http_spec;
 use kage_proxy::{Pool, machine};
 use kage_store::Store;
-use kage_store::repo::{ResponseCacheEntry, RobotsCacheEntry};
+use kage_store::repo::{Lease, ResponseCacheEntry, RobotsCacheEntry};
 use tokio::time::Instant;
 
 use crate::SchedulerError;
@@ -127,6 +127,11 @@ pub trait Backend: Send + Sync + fmt::Debug {
     /// Stores the result of a request and marks the request finished.
     async fn finish(&self, record: &FetchRecord) -> Result<(), SchedulerError>;
 
+    /// As [`Backend::finish`], only while the request's job is held under
+    /// `lease`: fails with [`kage_store::StoreError::LeaseLost`], and
+    /// writes nothing, when it is not.
+    async fn finish_under(&self, record: &FetchRecord, lease: Lease) -> Result<(), SchedulerError>;
+
     /// What is kept of the `robots.txt` of an origin, however old.
     async fn robots(&self, origin: &str) -> Result<Option<RobotsCacheEntry>, SchedulerError>;
 
@@ -179,6 +184,14 @@ pub trait Backend: Send + Sync + fmt::Debug {
         &self,
         site: &str,
         since: DateTime<Utc>,
+    ) -> Result<Vec<PersonaId>, SchedulerError>;
+
+    /// The personas of the sessions opened for a host of a site that are
+    /// open at `now`: none of them may become its scout (spec §14).
+    async fn session_personas(
+        &self,
+        site: &str,
+        now: DateTime<Utc>,
     ) -> Result<Vec<PersonaId>, SchedulerError>;
 
     /// The entry of the response cache under a key that has not expired
@@ -474,7 +487,29 @@ impl Backend for StoreBackend {
     }
 
     async fn save_attempt(&self, attempt: &Attempt) -> Result<(), SchedulerError> {
-        Ok(self.store.attempts().insert(attempt).await?)
+        match self.store.attempts().insert(attempt).await {
+            // Another worker of the job wrote an attempt of this number
+            // first: a claim that took the job over while the other's
+            // attempt was under way. Each worker numbers the attempts it
+            // makes on from what it read when it began, so the record keeps
+            // the first writer's, and this one's visit is logged, not
+            // stored: written under another number, it would take the
+            // number the other writes next (review of #113). The conflict
+            // is reported, so that the job's worker ends the item from the
+            // request's record, or waits, instead of going on beside the
+            // other worker.
+            Err(error) if error.is_attempt_number_taken() => {
+                tracing::info!(
+                    request = %attempt.request_id,
+                    n = attempt.n,
+                    persona = ?attempt.persona_id,
+                    outcome = attempt.outcome.as_str(),
+                    "an attempt whose number another worker of the job wrote first is not stored"
+                );
+                Err(error.into())
+            }
+            written => Ok(written?),
+        }
     }
 
     async fn finish(&self, record: &FetchRecord) -> Result<(), SchedulerError> {
@@ -484,6 +519,10 @@ impl Backend for StoreBackend {
             .finish(record.request_id, record.outcome, record.created_at)
             .await?;
         Ok(())
+    }
+
+    async fn finish_under(&self, record: &FetchRecord, lease: Lease) -> Result<(), SchedulerError> {
+        Ok(self.store.results().insert_under(record, lease).await?)
     }
 
     async fn robots(&self, origin: &str) -> Result<Option<RobotsCacheEntry>, SchedulerError> {
@@ -548,6 +587,14 @@ impl Backend for StoreBackend {
         since: DateTime<Utc>,
     ) -> Result<Vec<PersonaId>, SchedulerError> {
         Ok(self.store.site_scouts().readers(site, since).await?)
+    }
+
+    async fn session_personas(
+        &self,
+        site: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<PersonaId>, SchedulerError> {
+        Ok(self.store.sessions().personas_for_site(site, now).await?)
     }
 
     async fn cached(

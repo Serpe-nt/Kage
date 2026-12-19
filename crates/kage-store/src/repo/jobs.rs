@@ -13,6 +13,19 @@
 //! claimed for its item with `SELECT ... FOR UPDATE SKIP LOCKED`
 //! ([`FrontierRepo::claim`]), so that no page is asked for twice even when
 //! the job changed hands.
+//!
+//! # The lease is the fencing token
+//!
+//! A claim writes a token of its own into the job's `worker`, new for
+//! every claim ([`JobRepo::claim`], [`JobRepo::create_leased`]). Every
+//! write a worker makes of a job it holds names its [`Lease`], and writes
+//! only while the job still carries that token: a worker whose lease ran
+//! out and was claimed by another (another server, or this one again)
+//! writes nothing more of the job, and is told so
+//! ([`StoreError::LeaseLost`]). The check and the write are one: each
+//! write locks the job's row, so that no claim moves the job between them
+//! (QA round four, F249: the fence of a server that may have lost its
+//! database's lock stops new statements, not one that was under way).
 
 use chrono::{DateTime, Utc};
 use kage_core::domain::{
@@ -171,6 +184,56 @@ pub struct OpenOfKey {
     pub queued_items: u64,
 }
 
+/// The lease a worker holds a job under: the job, and the token its claim
+/// wrote into the job's `worker` (QA round four, F249). A write that names
+/// a lease the job no longer carries (another claim took the job, it was
+/// given back or ended, or it is gone) writes nothing and fails with
+/// [`StoreError::LeaseLost`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lease {
+    /// The job.
+    pub job: JobId,
+    /// The token of the claim that holds it.
+    pub token: Uuid,
+}
+
+impl Lease {
+    /// The lease of `job` under the claim token `token`.
+    pub const fn new(job: JobId, token: Uuid) -> Self {
+        Self { job, token }
+    }
+
+    /// The error of a write under this lease that found the job not held
+    /// under it.
+    const fn lost(self) -> StoreError {
+        StoreError::LeaseLost { job: self.job }
+    }
+}
+
+/// Locks the row of a job held under `lease` for the rest of the
+/// transaction, against a claim (which skips a locked row) and the job's
+/// other writes; fails with [`StoreError::LeaseLost`] when the job does not
+/// carry the lease's token. The first statement of every transaction that
+/// writes a held job: the job's row is always locked before its items' or
+/// its frontier's, so that two writes of one job never wait for each other
+/// in a circle.
+pub(super) async fn hold(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    lease: Lease,
+) -> Result<(), StoreError> {
+    let held = sqlx::query_scalar!(
+        "SELECT id FROM jobs WHERE id = $1 AND worker = $2 FOR NO KEY UPDATE",
+        lease.job.as_uuid(),
+        lease.token,
+    )
+    .fetch_optional(&mut **transaction)
+    .await?;
+    if held.is_none() {
+        return Err(lease.lost());
+    }
+    Ok(())
+}
+
 /// Inserts the items of a new job, a chunk per statement.
 async fn insert_items(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -255,7 +318,11 @@ impl JobRepo<'_> {
     /// Stores a new job that a worker holds from its first moment, under a
     /// lease until `lease_until`: a fetch that is under way in that worker
     /// and is carried on as a job. No other worker claims it while the
-    /// lease is renewed.
+    /// lease is renewed. `token` is the lease's, new for this job
+    /// ([`Lease`]). The requests its items name, accepted by themselves,
+    /// are made the job's in the same transaction; one that is not written
+    /// yet is made the job's when its end is written under the lease
+    /// ([`super::ResultRepo::insert_under`]; review of #113).
     ///
     /// # Errors
     ///
@@ -265,10 +332,10 @@ impl JobRepo<'_> {
         job: &Job,
         items: &[JobItem],
         now: DateTime<Utc>,
-        worker: Uuid,
+        token: Uuid,
         lease_until: DateTime<Utc>,
     ) -> Result<Created, StoreError> {
-        self.create_with(job, items, now, Some((worker, lease_until)))
+        self.create_with(job, items, now, Some((token, lease_until)))
             .await
     }
 
@@ -344,6 +411,19 @@ impl JobRepo<'_> {
             };
         }
         insert_items(&mut transaction, job.id, items).await?;
+        if lease.is_some() {
+            let requests: Vec<Uuid> = items
+                .iter()
+                .filter_map(|item| item.request_id.map(|id| id.as_uuid()))
+                .collect();
+            sqlx::query!(
+                "UPDATE requests SET job_id = $1 WHERE id = ANY($2) AND job_id IS NULL",
+                job.id.as_uuid(),
+                &requests,
+            )
+            .execute(&mut *transaction)
+            .await?;
+        }
         transaction.commit().await?;
         Ok(Created::New)
     }
@@ -432,8 +512,11 @@ impl JobRepo<'_> {
     /// running or paused ones whose worker's lease ran out, oldest first,
     /// each under a lease until `lease_until`. A paused job is left alone
     /// until what it waits for is over, unless it was cancelled meanwhile.
-    /// Rows another worker is claiming at this moment are skipped, not
-    /// waited for. A queued job becomes `running`.
+    /// Rows another worker is claiming or writing at this moment are
+    /// skipped, not waited for. A queued job becomes `running`. `worker` is
+    /// the token of this claim, which every job it takes carries from now
+    /// on: a new one for every claim, so that a worker that held a job
+    /// before writes nothing more of it ([`Lease`]).
     ///
     /// # Errors
     ///
@@ -529,19 +612,21 @@ impl JobRepo<'_> {
     }
 
     /// Renews a worker's lease on a job. `None` when the job is no longer
-    /// this worker's (its lease ran out and another took it, or it is
-    /// gone); otherwise the job as it stands, so that the worker sees a
-    /// cancel that was asked for meanwhile.
+    /// held under `lease` (its lease ran out and another claim took it, it
+    /// was given back or ended, or it is gone); otherwise the job as it
+    /// stands, so that the worker sees a cancel that was asked for
+    /// meanwhile. A lease that ran out and that nobody claimed is renewed:
+    /// it is still the only one the job carries.
     ///
     /// # Errors
     ///
     /// Fails when the query fails or the row does not parse.
     pub async fn renew(
         &self,
-        id: JobId,
-        worker: Uuid,
+        lease: Lease,
         lease_until: DateTime<Utc>,
     ) -> Result<Option<Job>, StoreError> {
+        let (id, worker) = (lease.job, lease.token);
         sqlx::query_as!(
             JobRow,
             "UPDATE jobs SET lease_until = $3
@@ -567,13 +652,13 @@ impl JobRepo<'_> {
     ///
     /// # Errors
     ///
-    /// Fails when the query fails.
+    /// [`StoreError::LeaseLost`] when the job is not held under `lease`;
+    /// fails when the query fails.
     pub async fn release(
         &self,
-        id: JobId,
-        worker: Uuid,
+        lease: Lease,
         paused: Option<(DateTime<Utc>, &str)>,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<(), StoreError> {
         let (until, reason) = match paused {
             Some((until, reason)) => (Some(until), Some(reason)),
             None => (None, None),
@@ -583,14 +668,17 @@ impl JobRepo<'_> {
              SET lease_until = NULL, worker = NULL, paused_until = $3, paused_reason = $4,
                  state = CASE WHEN $3::timestamptz IS NULL THEN 'running' ELSE 'paused' END
              WHERE id = $1 AND worker = $2 AND finished_at IS NULL",
-            id.as_uuid(),
-            worker,
+            lease.job.as_uuid(),
+            lease.token,
             until,
             reason,
         )
         .execute(self.pool)
         .await?;
-        Ok(done.rows_affected() == 1)
+        if done.rows_affected() == 0 {
+            return Err(lease.lost());
+        }
+        Ok(())
     }
 
     /// Marks a job that is being worked as `running` again after a pause,
@@ -598,28 +686,33 @@ impl JobRepo<'_> {
     ///
     /// # Errors
     ///
-    /// Fails when the query fails.
+    /// [`StoreError::LeaseLost`] when the job is not held under `lease`;
+    /// fails when the query fails.
     pub async fn set_paused(
         &self,
-        id: JobId,
+        lease: Lease,
         paused: Option<(DateTime<Utc>, &str)>,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<(), StoreError> {
         let (until, reason) = match paused {
             Some((until, reason)) => (Some(until), Some(reason)),
             None => (None, None),
         };
         let done = sqlx::query!(
             "UPDATE jobs
-             SET paused_until = $2, paused_reason = $3,
-                 state = CASE WHEN $2::timestamptz IS NULL THEN 'running' ELSE 'paused' END
-             WHERE id = $1 AND finished_at IS NULL",
-            id.as_uuid(),
+             SET paused_until = $3, paused_reason = $4,
+                 state = CASE WHEN $3::timestamptz IS NULL THEN 'running' ELSE 'paused' END
+             WHERE id = $1 AND worker = $2 AND finished_at IS NULL",
+            lease.job.as_uuid(),
+            lease.token,
             until,
             reason,
         )
         .execute(self.pool)
         .await?;
-        Ok(done.rows_affected() == 1)
+        if done.rows_affected() == 0 {
+            return Err(lease.lost());
+        }
+        Ok(())
     }
 
     /// Asks a job to stop (spec §16.3, cooperative cancel). Returns the job
@@ -639,31 +732,33 @@ impl JobRepo<'_> {
         self.get(id).await
     }
 
-    /// Ends a job: its state, why it failed when it did, and when.
-    /// Returns the job as it stands, or `None` when it had ended already or
-    /// is gone.
+    /// Ends a job held under `lease`: its state, why it failed when it
+    /// did, and when. Returns the job as it stands; the lease ends with it.
     ///
     /// # Errors
     ///
-    /// Fails when the query fails or the row does not parse.
+    /// [`StoreError::LeaseLost`] when the job is not held under `lease`
+    /// (an ended job is held by nobody); fails when the query fails or the
+    /// row does not parse.
     pub async fn finish(
         &self,
-        id: JobId,
+        lease: Lease,
         state: JobState,
         error: Option<&str>,
         at: DateTime<Utc>,
-    ) -> Result<Option<Job>, StoreError> {
+    ) -> Result<Job, StoreError> {
         sqlx::query_as!(
             JobRow,
             "UPDATE jobs
-             SET state = $2, error = $3, finished_at = $4, lease_until = NULL, worker = NULL,
+             SET state = $3, error = $4, finished_at = $5, lease_until = NULL, worker = NULL,
                  paused_until = NULL, paused_reason = NULL
-             WHERE id = $1 AND finished_at IS NULL
+             WHERE id = $1 AND worker = $2 AND finished_at IS NULL
              RETURNING id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,
                        idempotency_until, origin, webhook_url, webhook_secret, items_total,
                        items_succeeded, items_failed, items_cancelled, cancel_requested, error,
                        deadline, paused_until, paused_reason, created_at, started_at, finished_at",
-            id.as_uuid(),
+            lease.job.as_uuid(),
+            lease.token,
             state.as_str(),
             error,
             at,
@@ -671,7 +766,8 @@ impl JobRepo<'_> {
         .fetch_optional(self.pool)
         .await?
         .map(Job::try_from)
-        .transpose()
+        .transpose()?
+        .ok_or_else(|| lease.lost())
     }
 
     /// The personas that visit each site for a job, as the worker keeps
@@ -689,23 +785,29 @@ impl JobRepo<'_> {
         )
     }
 
-    /// Writes back the personas that visit each site for a job.
+    /// Writes back the personas that visit each site for a job held under
+    /// `lease`.
     ///
     /// # Errors
     ///
-    /// Fails when the query fails.
+    /// [`StoreError::LeaseLost`] when the job is not held under `lease`;
+    /// fails when the query fails.
     pub async fn set_visitors(
         &self,
-        id: JobId,
+        lease: Lease,
         visitors: &serde_json::Value,
     ) -> Result<(), StoreError> {
-        sqlx::query!(
-            "UPDATE jobs SET visitors = $2 WHERE id = $1",
-            id.as_uuid(),
+        let done = sqlx::query!(
+            "UPDATE jobs SET visitors = $3 WHERE id = $1 AND worker = $2",
+            lease.job.as_uuid(),
+            lease.token,
             visitors,
         )
         .execute(self.pool)
         .await?;
+        if done.rows_affected() == 0 {
+            return Err(lease.lost());
+        }
         Ok(())
     }
 
@@ -726,20 +828,53 @@ impl JobRepo<'_> {
         )
     }
 
-    /// Writes back what a crawl keeps about itself.
+    /// Writes back what a crawl held under `lease` keeps about itself.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::LeaseLost`] when the job is not held under `lease`;
+    /// fails when the query fails.
+    pub async fn set_crawl(
+        &self,
+        lease: Lease,
+        crawl: &serde_json::Value,
+    ) -> Result<(), StoreError> {
+        let done = sqlx::query!(
+            "UPDATE jobs SET crawl = $3 WHERE id = $1 AND worker = $2",
+            lease.job.as_uuid(),
+            lease.token,
+            crawl
+        )
+        .execute(self.pool)
+        .await?;
+        if done.rows_affected() == 0 {
+            return Err(lease.lost());
+        }
+        Ok(())
+    }
+
+    /// Writes what a crawl that nobody has claimed yet shows until its
+    /// worker begins (the API, as it accepts the crawl). Returns whether it
+    /// was written: a crawl a worker holds already keeps what its worker
+    /// wrote.
     ///
     /// # Errors
     ///
     /// Fails when the query fails.
-    pub async fn set_crawl(&self, id: JobId, crawl: &serde_json::Value) -> Result<(), StoreError> {
-        sqlx::query!(
-            "UPDATE jobs SET crawl = $2 WHERE id = $1",
+    pub async fn set_crawl_unclaimed(
+        &self,
+        id: JobId,
+        crawl: &serde_json::Value,
+    ) -> Result<bool, StoreError> {
+        let done = sqlx::query!(
+            "UPDATE jobs SET crawl = $2
+             WHERE id = $1 AND worker IS NULL AND finished_at IS NULL",
             id.as_uuid(),
             crawl
         )
         .execute(self.pool)
         .await?;
-        Ok(())
+        Ok(done.rows_affected() == 1)
     }
 
     /// What one key has open (the security review's L2): the jobs it asked
@@ -984,19 +1119,20 @@ impl JobItemRepo<'_> {
         Ok(())
     }
 
-    /// Adds an item at the end of a job that grows as it is worked (a
-    /// crawl: one item for every page it asks for) and counts it. The
-    /// position is given here, whatever the item says. Returns it; `None`
-    /// when the job is gone.
+    /// Adds an item at the end of a job held under `lease` that grows as it
+    /// is worked (a crawl: one item for every page it asks for) and counts
+    /// it. The position is given here, whatever the item says, and so is
+    /// the job: the lease's. Returns the position.
     ///
     /// # Errors
     ///
-    /// Fails when the statement fails or a number is out of range.
-    pub async fn append(&self, item: &JobItem) -> Result<Option<u64>, StoreError> {
+    /// [`StoreError::LeaseLost`] when the job is not held under `lease`;
+    /// fails when the statement fails or a number is out of range.
+    pub async fn append(&self, lease: Lease, item: &JobItem) -> Result<u64, StoreError> {
         const TABLE: &str = "job_items";
         let seq = sqlx::query_scalar!(
             "WITH grown AS (
-                 UPDATE jobs SET items_total = items_total + 1 WHERE id = $2
+                 UPDATE jobs SET items_total = items_total + 1 WHERE id = $2 AND worker = $15
                  RETURNING items_total
              )
              INSERT INTO job_items (id, job_id, seq, state, input, site, request_id, outcome,
@@ -1007,7 +1143,7 @@ impl JobItemRepo<'_> {
              FROM grown
              RETURNING seq",
             item.id.as_uuid(),
-            item.job_id.as_uuid(),
+            lease.job.as_uuid(),
             item.state.as_str(),
             item.input,
             item.site,
@@ -1020,10 +1156,12 @@ impl JobItemRepo<'_> {
             item.created_at,
             item.started_at,
             item.finished_at,
+            lease.token,
         )
         .fetch_optional(self.pool)
-        .await?;
-        seq.map(|seq| to_u64((TABLE, "seq"), seq)).transpose()
+        .await?
+        .ok_or_else(|| lease.lost())?;
+        to_u64((TABLE, "seq"), seq)
     }
 
     /// A page of a job's items in position order. Pass the `seq` of the last
@@ -1107,52 +1245,86 @@ impl JobItemRepo<'_> {
         .transpose()
     }
 
-    /// Marks an item as being worked under the request that carries it
-    /// out, and counts the claim.
+    /// Marks an item of a job held under `lease` as being worked under the
+    /// request that carries it out, and counts the claim. Returns whether
+    /// the item was open. The job's row is locked for the statement, so
+    /// that no claim moves the job between the check and the write.
     ///
     /// # Errors
     ///
-    /// Fails when the query fails.
+    /// [`StoreError::LeaseLost`] when the job is not held under `lease`;
+    /// fails when the query fails.
     pub async fn start(
         &self,
+        lease: Lease,
         id: JobItemId,
         request_id: Option<RequestId>,
         at: DateTime<Utc>,
     ) -> Result<bool, StoreError> {
-        let done = sqlx::query!(
-            "UPDATE job_items
-             SET state = 'running', request_id = COALESCE($2, request_id),
-                 started_at = COALESCE(started_at, $3), claims = claims + 1, not_before = NULL
-             WHERE id = $1 AND state IN ('queued', 'running')",
+        let row = sqlx::query!(
+            r#"WITH held AS (
+                   SELECT id FROM jobs WHERE id = $4 AND worker = $5 FOR SHARE
+               ), started AS (
+                   UPDATE job_items
+                   SET state = 'running', request_id = COALESCE($2, request_id),
+                       started_at = COALESCE(started_at, $3), claims = claims + 1,
+                       not_before = NULL
+                   WHERE id = $1 AND job_id IN (SELECT id FROM held)
+                     AND state IN ('queued', 'running')
+                   RETURNING id
+               )
+               SELECT EXISTS (SELECT 1 FROM held) AS "held!",
+                      EXISTS (SELECT 1 FROM started) AS "done!""#,
             id.as_uuid(),
             request_id.map(|id| id.as_uuid()),
             at,
+            lease.job.as_uuid(),
+            lease.token,
         )
-        .execute(self.pool)
+        .fetch_one(self.pool)
         .await?;
-        Ok(done.rows_affected() == 1)
+        if !row.held {
+            return Err(lease.lost());
+        }
+        Ok(row.done)
     }
 
-    /// Puts an item that could not be attempted back in the queue, not to
-    /// be taken up before `not_before`.
+    /// Puts an item of a job held under `lease` that could not be
+    /// attempted back in the queue, not to be taken up before
+    /// `not_before`. Returns whether the item was open.
     ///
     /// # Errors
     ///
-    /// Fails when the query fails.
+    /// [`StoreError::LeaseLost`] when the job is not held under `lease`;
+    /// fails when the query fails.
     pub async fn defer(
         &self,
+        lease: Lease,
         id: JobItemId,
         not_before: Option<DateTime<Utc>>,
     ) -> Result<bool, StoreError> {
-        let done = sqlx::query!(
-            "UPDATE job_items SET state = 'queued', not_before = $2
-             WHERE id = $1 AND state IN ('queued', 'running')",
+        let row = sqlx::query!(
+            r#"WITH held AS (
+                   SELECT id FROM jobs WHERE id = $3 AND worker = $4 FOR SHARE
+               ), deferred AS (
+                   UPDATE job_items SET state = 'queued', not_before = $2
+                   WHERE id = $1 AND job_id IN (SELECT id FROM held)
+                     AND state IN ('queued', 'running')
+                   RETURNING id
+               )
+               SELECT EXISTS (SELECT 1 FROM held) AS "held!",
+                      EXISTS (SELECT 1 FROM deferred) AS "done!""#,
             id.as_uuid(),
             not_before,
+            lease.job.as_uuid(),
+            lease.token,
         )
-        .execute(self.pool)
+        .fetch_one(self.pool)
         .await?;
-        Ok(done.rows_affected() == 1)
+        if !row.held {
+            return Err(lease.lost());
+        }
+        Ok(row.done)
     }
 
     /// Writes back an item's state, request, outcome, output, error and
@@ -1182,22 +1354,24 @@ impl JobItemRepo<'_> {
         Ok(done.rows_affected() == 1)
     }
 
-    /// Ends an item and moves its job's counters by it, in one
-    /// transaction, so that the counters are always the items'. An item
-    /// that had ended already changes nothing. Returns the job as it stands
-    /// afterwards.
+    /// Ends an item of a job held under `lease` and moves the job's
+    /// counters by it, in one transaction, so that the counters are always
+    /// the items'. An item that had ended already changes nothing. Returns
+    /// the job as it stands afterwards.
     ///
     /// # Errors
     ///
-    /// Fails when a statement fails or a row does not parse.
-    pub async fn finish(&self, item: &JobItem) -> Result<Option<Job>, StoreError> {
+    /// [`StoreError::LeaseLost`] when the job is not held under `lease`;
+    /// fails when a statement fails or a row does not parse.
+    pub async fn finish(&self, lease: Lease, item: &JobItem) -> Result<Job, StoreError> {
         let tally = Tally::of(item.state);
         let mut transaction = self.pool.begin().await?;
+        hold(&mut transaction, lease).await?;
         let ended = sqlx::query!(
             "UPDATE job_items
              SET state = $2, request_id = $3, error = $4, started_at = $5, finished_at = $6,
                  outcome = $7, output = $8, not_before = NULL
-             WHERE id = $1 AND state IN ('queued', 'running')",
+             WHERE id = $1 AND job_id = $9 AND state IN ('queued', 'running')",
             item.id.as_uuid(),
             item.state.as_str(),
             item.request_id.map(|id| id.as_uuid()),
@@ -1206,6 +1380,7 @@ impl JobItemRepo<'_> {
             item.finished_at,
             item.outcome.map(Outcome::as_str),
             item.output,
+            lease.job.as_uuid(),
         )
         .execute(&mut *transaction)
         .await?
@@ -1230,7 +1405,7 @@ impl JobItemRepo<'_> {
                        idempotency_until, origin, webhook_url, webhook_secret, items_total,
                        items_succeeded, items_failed, items_cancelled, cancel_requested, error,
                        deadline, paused_until, paused_reason, created_at, started_at, finished_at",
-            item.job_id.as_uuid(),
+            lease.job.as_uuid(),
             succeeded,
             failed,
             cancelled,
@@ -1238,28 +1413,31 @@ impl JobItemRepo<'_> {
         .fetch_optional(&mut *transaction)
         .await?
         .map(Job::try_from)
-        .transpose()?;
+        .transpose()?
+        .ok_or_else(|| lease.lost())?;
         transaction.commit().await?;
         Ok(job)
     }
 
-    /// Ends every item of a job that waits in the queue as `state` with
-    /// `error` (a cancel, or the job's deadline), and moves the job's
-    /// counters by them. Items that are being worked are left to their
-    /// worker. Returns the job as it stands afterwards.
+    /// Ends every item of a job held under `lease` that waits in the queue
+    /// as `state` with `error` (a cancel, or the job's deadline), and moves
+    /// the job's counters by them. Items that are being worked are left to
+    /// their worker. Returns the job as it stands afterwards.
     ///
     /// # Errors
     ///
-    /// Fails when a statement fails, a row does not parse, or `state` is
-    /// not an end.
+    /// [`StoreError::LeaseLost`] when the job is not held under `lease`;
+    /// fails when a statement fails or a row does not parse.
     pub async fn end_queued(
         &self,
-        job_id: JobId,
+        lease: Lease,
         state: JobItemState,
         error: Option<&str>,
         at: DateTime<Utc>,
-    ) -> Result<Option<Job>, StoreError> {
+    ) -> Result<Job, StoreError> {
+        let job_id = lease.job;
         let mut transaction = self.pool.begin().await?;
+        hold(&mut transaction, lease).await?;
         let ended = sqlx::query!(
             "UPDATE job_items SET state = $2, error = $3, finished_at = $4, not_before = NULL
              WHERE job_id = $1 AND state = 'queued'",
@@ -1294,7 +1472,8 @@ impl JobItemRepo<'_> {
         .fetch_optional(&mut *transaction)
         .await?
         .map(Job::try_from)
-        .transpose()?;
+        .transpose()?
+        .ok_or_else(|| lease.lost())?;
         transaction.commit().await?;
         Ok(job)
     }
@@ -1404,22 +1583,26 @@ impl TryFrom<FrontierRow> for FrontierEntry {
 }
 
 impl FrontierRepo<'_> {
-    /// Writes entries of a crawl, all or nothing: one the crawl does not
-    /// have at its position yet is added, one it has is brought up to
-    /// date (its address and its key never change). The item of an entry
-    /// is kept when the entry written names none.
+    /// Writes entries of a crawl held under `lease`, all or nothing: one
+    /// the crawl does not have at its position yet is added, one it has is
+    /// brought up to date (its address and its key never change). The item
+    /// of an entry is kept when the entry written names none. The entries
+    /// are the lease's job's: what an entry says of its job is not read.
     ///
     /// # Errors
     ///
+    /// [`StoreError::LeaseLost`] when the job is not held under `lease`
+    /// (nothing to write asks nothing);
     /// [`StoreError::Conflict`] when an entry's key is another position's
     /// in the same crawl; fails when a statement fails or a number is out
     /// of range.
-    pub async fn save(&self, entries: &[FrontierEntry]) -> Result<(), StoreError> {
+    pub async fn save(&self, lease: Lease, entries: &[FrontierEntry]) -> Result<(), StoreError> {
         const TABLE: &str = "crawl_frontier";
         if entries.is_empty() {
             return Ok(());
         }
         let mut transaction = self.pool.begin().await?;
+        hold(&mut transaction, lease).await?;
         for entry in entries {
             let near = entry.near_duplicate_of;
             sqlx::query!(
@@ -1446,7 +1629,7 @@ impl FrontierRepo<'_> {
                      item_id = COALESCE(EXCLUDED.item_id, crawl_frontier.item_id),
                      fetched_at = EXCLUDED.fetched_at",
                 entry.id.as_uuid(),
-                entry.job_id.as_uuid(),
+                lease.job.as_uuid(),
                 to_i64((TABLE, "seq"), entry.seq)?,
                 entry.url,
                 entry.url_key,
@@ -1550,32 +1733,44 @@ impl FrontierRepo<'_> {
     /// the caller's: `false` for an entry that is not queued, and for one
     /// another worker holds at this moment (`SELECT ... FOR UPDATE SKIP
     /// LOCKED`), so that no page of a crawl is asked for twice even when a
-    /// job changed hands.
+    /// job changed hands. The crawl is the one held under `lease`.
     ///
     /// # Errors
     ///
-    /// Fails when the query fails or the position is out of range.
+    /// [`StoreError::LeaseLost`] when the job is not held under `lease`;
+    /// fails when the query fails or the position is out of range.
     pub async fn claim(
         &self,
-        job_id: JobId,
+        lease: Lease,
         seq: u64,
         item_id: JobItemId,
     ) -> Result<bool, StoreError> {
-        let done = sqlx::query!(
-            "UPDATE crawl_frontier
-             SET state = 'fetching', item_id = $3
-             WHERE id = (
-                 SELECT id FROM crawl_frontier
-                 WHERE job_id = $1 AND seq = $2 AND state = 'queued'
-                 FOR UPDATE SKIP LOCKED
-             )",
-            job_id.as_uuid(),
+        let row = sqlx::query!(
+            r#"WITH held AS (
+                   SELECT id FROM jobs WHERE id = $1 AND worker = $4 FOR SHARE
+               ), claimed AS (
+                   UPDATE crawl_frontier
+                   SET state = 'fetching', item_id = $3
+                   WHERE id = (
+                       SELECT id FROM crawl_frontier
+                       WHERE job_id IN (SELECT id FROM held) AND seq = $2 AND state = 'queued'
+                       FOR UPDATE SKIP LOCKED
+                   )
+                   RETURNING id
+               )
+               SELECT EXISTS (SELECT 1 FROM held) AS "held!",
+                      EXISTS (SELECT 1 FROM claimed) AS "done!""#,
+            lease.job.as_uuid(),
             to_i64(("crawl_frontier", "seq"), seq)?,
             item_id.as_uuid(),
+            lease.token,
         )
-        .execute(self.pool)
+        .fetch_one(self.pool)
         .await?;
-        Ok(done.rows_affected() == 1)
+        if !row.held {
+            return Err(lease.lost());
+        }
+        Ok(row.done)
     }
 
     /// How many of a crawl's entries are in `state`.

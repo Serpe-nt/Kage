@@ -18,10 +18,11 @@
 
 use std::time::Duration;
 
-use sqlx::{Connection, Executor, PgConnection, PgPool};
+use sqlx::postgres::PgConnectOptions;
+use sqlx::{Connection, Executor, PgConnection};
 
-use crate::StoreError;
 use crate::store::APPLICATION_NAME_PREFIX;
+use crate::{Store, StoreError};
 
 /// The key of the advisory lock a server holds on its database: the bytes
 /// of `kageserv`. No other advisory lock of Kage's has this key (the
@@ -63,16 +64,28 @@ pub struct ServerLock {
     pid: i32,
 }
 
+/// How the lock's session connects for `store`: the store's own options,
+/// never its pool's, which the fence points at a socket that is never there
+/// (QA round four F258). A fenced store takes no lock: a server that fenced
+/// its store is stopping, and nothing of it may run on.
+fn options_of(store: &Store) -> Result<&PgConnectOptions, StoreError> {
+    if store.fenced() {
+        return Err(StoreError::Database(sqlx::Error::PoolClosed));
+    }
+    Ok(store.connect_options())
+}
+
 impl ServerLock {
-    /// Takes the lock on the database of `pool`, on a connection of its
+    /// Takes the lock on the database of `store`, on a connection of its
     /// own. `None` when another session holds it: another server runs on
     /// the database.
     ///
     /// # Errors
     ///
-    /// Fails when the database cannot be reached.
-    pub async fn take(pool: &PgPool) -> Result<Option<Self>, StoreError> {
-        let mut connection = PgConnection::connect_with(&pool.connect_options()).await?;
+    /// Fails when the database cannot be reached, and at once for a fenced
+    /// store (`PoolClosed`).
+    pub async fn take(store: &Store) -> Result<Option<Self>, StoreError> {
+        let mut connection = PgConnection::connect_with(options_of(store)?).await?;
         // A peer that vanished is found out within about a minute.
         connection.execute(KEEPALIVES).await?;
         let (held, pid): (bool, i32) =
@@ -94,26 +107,27 @@ impl ServerLock {
     /// lock is ended first: its connection waits behind what the network
     /// held up and answers nothing in time, though the database is
     /// reachable again (QA round four lock-04). A session is ours when it
-    /// carries the pool's own `application_name` (`kage <id>`, of this
+    /// carries the store's own `application_name` (`kage <id>`, of this
     /// process alone), whatever its backend: a session an earlier take of
     /// this process left behind holds the lock under another number. It is
     /// ended by its backend and its name together, so that a backend number
     /// that Postgres gave to another session since is never ended. Only a
-    /// pool whose sessions carry no name of a server's (a test's) goes by
+    /// store whose sessions carry no name of a server's (a test's) goes by
     /// the backend `ours`. A holder whose name cannot be read (it is
     /// leaving) is looked at again. `None` when another session holds the
     /// lock: another server took it.
     ///
     /// # Errors
     ///
-    /// Fails when the database cannot be reached.
-    pub async fn take_back(pool: &PgPool, ours: i32) -> Result<Option<Self>, StoreError> {
-        let options = pool.connect_options();
+    /// Fails when the database cannot be reached, and at once for a fenced
+    /// store (`PoolClosed`).
+    pub async fn take_back(store: &Store, ours: i32) -> Result<Option<Self>, StoreError> {
+        let options = options_of(store)?;
         let name = options
             .get_application_name()
             .filter(|name| name.starts_with(APPLICATION_NAME_PREFIX))
             .map(str::to_owned);
-        let mut connection = PgConnection::connect_with(&options).await?;
+        let mut connection = PgConnection::connect_with(options).await?;
         connection.execute(KEEPALIVES).await?;
         let mut ended = None;
         for _ in 0..TAKE_BACK_TRIES {

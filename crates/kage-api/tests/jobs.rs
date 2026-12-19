@@ -25,11 +25,14 @@ use kage_api::jobs::webhook::retry_wait;
 use kage_api::{DirectTransport, WebhookSender};
 use kage_core::config::Config;
 use kage_core::domain::{
-    Job, JobItem, JobItemState, JobKind, JobOrigin, JobState, KeyLimits, Level, RenderMode,
-    RequestRecord, Scope,
+    Attempt, Engine, FetchRecord, Job, JobItem, JobItemState, JobKind, JobOrigin, JobState,
+    KeyLimits, Level, Render, RenderMode, RequestRecord, Scope, Timing, Visit,
 };
 use kage_core::duration::HumanDuration;
-use kage_core::ids::{JobId, JobItemId, RequestId, WebhookDeliveryId};
+use kage_core::ids::{
+    AttemptId, JobId, JobItemId, PersonaId, RequestId, ResultId, WebhookDeliveryId,
+};
+use kage_core::outcome::Outcome;
 use kage_proxy::{Clock, CredentialCipher, ManualClock};
 use serde_json::{Value, json};
 use sha2::Sha256;
@@ -1338,7 +1341,7 @@ async fn a_fetch_that_overflowed_is_a_job_and_its_result_is_there_after_a_restar
     assert!(
         attempts
             .iter()
-            .all(|attempt| attempt.render == kage_core::domain::Render::Http),
+            .all(|attempt| attempt.render == Render::Http),
         "{attempts:?}"
     );
     assert!(
@@ -1396,10 +1399,7 @@ async fn a_carried_fetch_that_is_being_read_when_the_server_stops_is_finished_an
     assert!(attempts[0].outcome.is_success(), "{attempts:?}");
     assert_eq!(attempts[0].reason, None);
     let stored = store.results().get_by_request(request).await.unwrap();
-    assert_eq!(
-        stored.map(|record| record.outcome),
-        Some(kage_core::outcome::Outcome::Ok)
-    );
+    assert_eq!(stored.map(|record| record.outcome), Some(Outcome::Ok));
     let ended = store.jobs().get(job).await.unwrap().unwrap();
     assert_eq!(ended.state, JobState::Succeeded);
     assert_eq!(asked(&api, "/slow").await.len(), 1);
@@ -1473,6 +1473,290 @@ async fn a_server_that_may_have_lost_its_lock_cuts_the_page_under_way_at_once() 
         "{attempts:?}"
     );
     api.shut_down().await;
+}
+
+/// F249: the lease is the fencing token. A runner whose lease another
+/// claim took while its page was being read writes nothing of the job when
+/// the page comes back: the item stays as the new holder found it, the job
+/// stays the new holder's, and the runner gives nothing back (no pause for
+/// `error`, no retry), so that two workers never write one job.
+#[tokio::test]
+async fn a_runner_whose_lease_was_taken_over_writes_nothing_of_the_job() {
+    let rules = "defaults: { pacing: fast, active_hours: ignore }\ndomains: {}\n";
+    let mut api = Api::start_with(2, 149, rules, |config| {
+        quick(config);
+        // No renewal comes between: the takeover is the test's, not the
+        // clock's.
+        config.jobs.lease = HumanDuration::new(Duration::from_mins(10));
+    })
+    .await;
+    let token = api.key(&[Scope::Jobs]).await;
+    Mock::given(method("GET"))
+        .and(path("/held/1"))
+        .respond_with(page("Held").set_delay(Duration::from_millis(1500)))
+        .mount(&api.lab.site)
+        .await;
+    let work = Background::worker_only(&api.state);
+    let reply = api
+        .post(
+            &token,
+            "/v1/jobs",
+            &json!({
+                "type": "batch",
+                "urls": [Api::url("/held/1")],
+                "defaults": { "level": 1 },
+            }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id: JobId = reply.json()["id"].as_str().unwrap().parse().unwrap();
+    while asked(&api, "/held").await.is_empty() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // The page is being read. Another worker claims the job as if the
+    // runner's lease had run out (its own clock, ten minutes on).
+    let store = api.lab.store();
+    let later = Utc::now() + chrono::Duration::minutes(11);
+    let other = uuid::Uuid::now_v7();
+    let claimed = store
+        .jobs()
+        .claim(other, later, later + chrono::Duration::minutes(10), 10)
+        .await
+        .unwrap();
+    assert_eq!(
+        claimed.iter().map(|job| job.id).collect::<Vec<_>>(),
+        [id],
+        "the job is the other worker's"
+    );
+    // The page comes back, and the runner is done with the job.
+    while count(&api, "results").await == 0 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    work.stop().await;
+
+    // The runner wrote nothing of it: the item is as the other worker
+    // found it, the job is the other worker's and not given back.
+    let items = store.job_items().list(id, None, 10).await.unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].state, JobItemState::Running, "{items:?}");
+    assert_eq!(items[0].finished_at, None);
+    let job = store.jobs().get(id).await.unwrap().unwrap();
+    assert_eq!(job.state, JobState::Running, "{job:?}");
+    assert_eq!((job.items_succeeded, job.items_failed), (0, 0));
+    assert_eq!(job.paused_reason, None, "{job:?}");
+    assert_eq!(job.finished_at, None);
+    let holder: Option<uuid::Uuid> = sqlx::query_scalar("SELECT worker FROM jobs WHERE id = $1")
+        .bind(id.as_uuid())
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(holder, Some(other));
+    // The site was asked once: the page the other worker takes up is
+    // found stored under the item's request.
+    assert_eq!(asked(&api, "/held").await.len(), 1);
+    api.shut_down().await;
+}
+
+/// Review of #113 (F249): a claim that takes a job over while the
+/// runner that lost it still has a page under way runs the page's request
+/// again, and the two write its record at the same time. Here the lost
+/// runner's attempt (and, when `with_result`, its result) is written
+/// while the holder's page is being read, so that the holder's attempt
+/// meets it. Returns the item once it ended or waits, the results of its
+/// request and its attempts (number, reason).
+///
+/// `taken_up`: the item's request id is stored before the worker runs it,
+/// as for an item a claim takes over (review of #113's second round: only
+/// such an item's record may be written by another worker; a request the
+/// run minted itself that meets a record is no other worker's).
+async fn written_meanwhile(with_result: bool, taken_up: bool) -> Meanwhile {
+    let mut api = Api::start_with(2, 149, FAST, quick).await;
+    pages(
+        &api,
+        "/twice",
+        page("Twice").set_delay(Duration::from_millis(1500)),
+    )
+    .await;
+    let token = api.key(&[Scope::Jobs]).await;
+    let reply = api
+        .post(
+            &token,
+            "/v1/jobs",
+            &json!({ "type": "batch", "urls": [Api::url("/twice/1")], "defaults": { "level": 1 } }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id: JobId = reply.json()["id"].as_str().unwrap().parse().unwrap();
+    let store = api.lab.store();
+    if taken_up {
+        sqlx::query("UPDATE job_items SET request_id = $1 WHERE job_id = $2")
+            .bind(uuid::Uuid::now_v7())
+            .bind(id.as_uuid())
+            .execute(store.pool())
+            .await
+            .unwrap();
+    }
+    let work = api.work();
+    while asked(&api, "/twice").await.is_empty() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let request = store.job_items().list(id, None, 10).await.unwrap()[0]
+        .request_id
+        .unwrap();
+    // The other runner's first attempt of the request, and its result.
+    let persona: uuid::Uuid = sqlx::query_scalar("SELECT id FROM personas LIMIT 1")
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    let now = Utc::now();
+    store
+        .attempts()
+        .insert(&Attempt {
+            id: AttemptId::new(),
+            request_id: request,
+            n: 1,
+            persona_id: Some(PersonaId::from_uuid(persona)),
+            engine: Some(Engine::Chromium),
+            exit: None,
+            render: Render::Browser,
+            started_at: now,
+            finished_at: now,
+            status: Some(200),
+            final_url: None,
+            truncated: false,
+            outcome: Outcome::Ok,
+            block: None,
+            timing: Timing::default(),
+            seed: None,
+            reason: None,
+            patience_ms: None,
+        })
+        .await
+        .unwrap();
+    if with_result {
+        store
+            .results()
+            .insert(&FetchRecord {
+                id: ResultId::new(),
+                request_id: request,
+                outcome: Outcome::Ok,
+                status: Some(200),
+                headers: Vec::new(),
+                final_url: None,
+                redirects: Vec::new(),
+                truncated: false,
+                extract: None,
+                xhr: None,
+                artifacts: Vec::new(),
+                persona: None,
+                block: None,
+                robots: None,
+                cached: false,
+                cached_at: None,
+                reason: Some("the other runner".to_owned()),
+                visit: Visit::default(),
+                reading: None,
+                created_at: now,
+            })
+            .await
+            .unwrap();
+    }
+    // Until the item ended or was put back to wait, for 15 s at most.
+    let mut item = None;
+    for _ in 0..150 {
+        let now = store
+            .job_items()
+            .list(id, None, 10)
+            .await
+            .unwrap()
+            .remove(0);
+        let settled = now.state != JobItemState::Running
+            && (now.state != JobItemState::Queued || now.not_before.is_some());
+        item = Some(now);
+        if settled {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let results: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT outcome, reason FROM results WHERE request_id = $1")
+            .bind(request.as_uuid())
+            .fetch_all(store.pool())
+            .await
+            .unwrap();
+    let attempts: Vec<(i32, Option<String>)> =
+        sqlx::query_as("SELECT n, reason FROM attempts WHERE request_id = $1 ORDER BY n")
+            .bind(request.as_uuid())
+            .fetch_all(store.pool())
+            .await
+            .unwrap();
+    work.stop().await;
+    api.shut_down().await;
+    Meanwhile {
+        item: item.unwrap(),
+        results,
+        attempts,
+    }
+}
+
+/// What [`written_meanwhile`] found.
+struct Meanwhile {
+    item: JobItem,
+    results: Vec<(String, Option<String>)>,
+    attempts: Vec<(i32, Option<String>)>,
+}
+
+/// Review of #113 (F249): the other runner's result is the request's
+/// record, and the item ends from it. Before, the holder's attempt met
+/// the other's and the item was written `failed` `internal`, beside a
+/// result that said `ok`.
+#[tokio::test]
+async fn an_item_whose_request_was_ended_elsewhere_meanwhile_ends_from_its_result() {
+    let Meanwhile {
+        item,
+        results,
+        attempts,
+    } = written_meanwhile(true, true).await;
+    assert_eq!(item.state, JobItemState::Succeeded, "{item:?}");
+    assert_eq!(item.outcome, Some(Outcome::Ok), "{item:?}");
+    assert_eq!(item.error, None, "{item:?}");
+    // The record is the other runner's, alone.
+    assert_eq!(
+        results,
+        [("ok".to_owned(), Some("the other runner".to_owned()))]
+    );
+    // Review of #113's third round: the record keeps the other runner's
+    // attempt; the holder's visit is logged, not stored, so that neither
+    // takes the number the other writes next.
+    assert_eq!(attempts.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [1]);
+}
+
+/// Review of #113 (F249): with no result yet, the request is still under
+/// way elsewhere: the item waits (`request_under_way`) to be taken up
+/// again from the attempts written, never failed.
+#[tokio::test]
+async fn an_item_whose_request_is_under_way_elsewhere_waits() {
+    let Meanwhile {
+        item,
+        results,
+        attempts,
+    } = written_meanwhile(false, true).await;
+    assert_eq!(item.state, JobItemState::Queued, "{item:?}");
+    assert!(item.not_before.is_some(), "{item:?}");
+    assert_eq!(item.error, None, "{item:?}");
+    assert!(results.is_empty(), "{results:?}");
+    assert_eq!(attempts.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [1]);
+}
+
+/// Review of #113's second round: a request the run minted itself is no
+/// other worker's, and a record of it met meanwhile is no reason to wait:
+/// the item fails `internal`, as any write the database refuses.
+#[tokio::test]
+async fn an_item_whose_own_new_request_meets_a_record_fails() {
+    let Meanwhile { item, .. } = written_meanwhile(false, false).await;
+    assert_eq!(item.state, JobItemState::Failed, "{item:?}");
+    assert_eq!(item.error.as_deref(), Some("internal"), "{item:?}");
 }
 
 /// The rows a job and its items have in the database, asked over a pool of
@@ -2527,6 +2811,20 @@ async fn a_request_whose_job_ended_without_it_is_answered_with_what_ended_it() {
 
 #[tokio::test]
 async fn a_carried_fetch_that_held_a_credential_and_lost_its_server_ends_interrupted() {
+    carried_and_lost(true).await;
+}
+
+/// Review of #113's third round: a carried fetch whose request was written
+/// after its job (its begin outlasted the wall time) is no job's in the
+/// database. Its end is written under the lease all the same, and makes it
+/// the job's; before, the write said the lease was lost, and the job was
+/// claimed again for ever.
+#[tokio::test]
+async fn a_carried_fetch_whose_request_is_no_jobs_ends_interrupted() {
+    carried_and_lost(false).await;
+}
+
+async fn carried_and_lost(adopted: bool) {
     // F109 (auth-03): a fetch at level 0 with the caller's cookie, carried
     // on as a job; its server was killed while the page was being read.
     // What is left is what such a server leaves: the request, the job in
@@ -2617,7 +2915,15 @@ async fn a_carried_fetch_that_held_a_credential_and_lost_its_server_ends_interru
         )
         .await
         .unwrap();
-    store.requests().adopt(request, job).await.unwrap();
+    // The job's creation made the request the job's; one written after it
+    // is no job's.
+    if !adopted {
+        sqlx::query("UPDATE requests SET job_id = NULL WHERE id = $1")
+            .bind(request.as_uuid())
+            .execute(store.pool())
+            .await
+            .unwrap();
+    }
     let waiting = api.get(&token, &format!("/v1/results/{request}")).await;
     assert_eq!(waiting.status, StatusCode::ACCEPTED);
 
@@ -2634,6 +2940,12 @@ async fn a_carried_fetch_that_held_a_credential_and_lost_its_server_ends_interru
     assert_eq!(result.json()["reason"], "interrupted");
     // Nothing was asked of the site without the cookie.
     assert_eq!(asked(&api, "/kept").await.len(), 0);
+    let owner: Option<uuid::Uuid> = sqlx::query_scalar("SELECT job_id FROM requests WHERE id = $1")
+        .bind(request.as_uuid())
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(owner, Some(job.as_uuid()));
     work.stop().await;
     api.shut_down().await;
 }
