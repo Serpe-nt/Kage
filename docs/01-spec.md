@@ -2024,15 +2024,17 @@ least of all (§16.5), and nor does the persona's input: no move, button,
 wheel notch or key of a request reaches the display once it returned (its
 input grant is revoked, see the steps above; QA round four, input-01).
 Nor does other work of a request that is over, such as a step its flow
-gave up on that is still running after the flow returned, or a step
-whose time ran out within a flow that goes on: from the moment the
-request is over (the next request is given the tab) or the step's grant
-is revoked, it keeps the tab and the document state of its own request,
-a tab that is closed by then, asks the page nothing (its reads fail at
-once), asks the driver for no picture, print or kept body of the tab
-(what it reads of the whole context, such as its cookies, is no tab's),
-and notes nothing in the state of the request or flow that goes on
-(F252; the review of #116). On Firefox, which prints every PDF of a
+gave up on that is still running after the flow returned, or while the
+flow's final capture runs (the first step that fails ends the flow):
+from the moment the request is over (the next request is given the tab)
+or the step's grant is revoked, it keeps the tab and the document state
+of its own request, a tab that is closed by then, asks the page nothing
+(its reads fail at once), asks the driver for no picture, print or kept
+body of the tab (what it reads of the whole context, such as its
+cookies, is no tab's), notes nothing in the state of the request after
+it, and puts no new document state in place of its own request's while
+that still runs; what the browser reports of the tab fills that state
+as always (F252; the review of #116). On Firefox, which prints every PDF of a
 context into one file (the profile names it), the prints are kept apart
 by their order: one runs at a time, and one that ended without its file
 (its step ended, or its time ran out) hands nothing over and keeps the

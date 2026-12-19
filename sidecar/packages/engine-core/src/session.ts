@@ -421,13 +421,13 @@ interface TabUse {
 const working = new AsyncLocalStorage<{ use: TabUse | null }>();
 
 /**
- * Runs `work` as no request's (F252): for what outlives the request that
- * happens to start it, such as the input device of a context, which would
- * otherwise hold that request's tab and document for as long as it lives
- * (the review of #116).
+ * Runs `work` as no request's and under no input grant (F252): for what
+ * outlives the request that happens to start it, such as the input device
+ * of a context, which would otherwise hold that request's tab, document
+ * and grant for as long as it lives (the review of #116).
  */
 export function outsideRequest<T>(work: () => T): T {
-  return working.exit(work);
+  return working.exit(() => withoutInputGrant(work));
 }
 
 /**
@@ -1506,8 +1506,9 @@ export class PageSession {
   private set document(state: DocumentState) {
     const stale = this.stale();
     if (stale !== null && stale === this.use) {
-      // A step whose grant was revoked, in a flow that goes on: what it
-      // still notes is dropped (the review of #116).
+      // A step whose grant was revoked, while its flow's final capture or
+      // its request still runs: the document state it would put in place
+      // is dropped (the review of #116).
       return;
     }
     (stale ?? this.use).document = state;
@@ -3728,6 +3729,9 @@ export class PageSession {
           // before may be under way by its end (review of #106).
           const unanswered = driver.unansweredRedirects?.() ?? [];
           const answer = error.code === 'aborted' ? await this.pagelessAnswer(url, state) : null;
+          // A step given up on during that wait notes no answer (the review
+          // of #116).
+          this.mine();
           if (answer !== null) {
             // The site answered with no page (a `204` or `205`, a `304` the
             // browser kept no page for), a redirect before it included: the

@@ -162,11 +162,12 @@ version's date is the day, in UTC, its tag was made.
 - **Work of a request that is over keeps to its own tab (F252).** A step a
   flow gave up on, still running after the flow returned, read the next
   request's tab and noted what it saw in that request's state (F96's
-  class). Such work, and a step whose time ran out in a flow that goes
-  on, now keeps the tab and the document of its own request: it asks the
-  page nothing (its reads fail at once), asks the driver for no picture,
-  print or kept body of the tab, and notes nothing in the state of what
-  goes on. On Firefox, which prints every PDF of a context into one file,
+  class). Such work, and a step whose time ran out while its flow's final
+  page is captured, now keeps the tab and the document of its own
+  request: it asks the page nothing (its reads fail at once), asks the
+  driver for no picture, print or kept body of the tab, notes nothing in
+  the next request's state, and puts no new document state in place of
+  its own request's. On Firefox, which prints every PDF of a context into one file,
   a given-up print's polling went on beside the next print and could hand
   it the earlier page or remove its file; one page is printed at a time
   now, within the print's own time, and a print that ended without its
