@@ -23,9 +23,9 @@ conventional commits enforced by a check.
 | Require signed commits | off for 1.0 (recommended below) |
 
 `ci-ok` is the last job of `ci.yaml`. It fails unless the `commits`, `rust`,
-`node`, `security` and `images` jobs all passed, so it is the only check that
-has to be marked as required, and adding a job to CI does not need a settings
-change.
+`node`, `node-coverage`, `security` and `images` jobs all passed, so it is
+the only check that has to be marked as required, and adding a job to CI does
+not need a settings change.
 
 Apply the protection with an admin token:
 
@@ -155,7 +155,8 @@ queue. Each job calls the same `just` targets a developer runs locally, and
 |---|---|---|
 | `commits` | `scripts/check-conventional-commits.sh` | PR title and commit subjects |
 | `rust` | `fmt-check-rust`, `lint-rust`, `setup-sqlx`, `sqlx-check`, `test-rust`, `cov-rust` | rustfmt, clippy `-D warnings`, migrations and committed query data, tests, 80 % line coverage on the gated crates |
-| `node` | `fmt-check-node`, `lint-node`, `lint-observability`, `lint-docs`, `lint-scripts`, `test-scripts`, `contract-check`, `test-node`, `cov-node` | prettier, tsc, eslint, the dashboards and alert rules (promtool), the README's badges and figures, every `*.sh` executable in git, the gate scripts' own tests, the sidecar contract, vitest, 80 % line coverage on each of the sidecar's five packages |
+| `node` | `fmt-check-node`, `lint-node`, `lint-observability`, `lint-docs`, `lint-scripts`, `test-scripts`, `contract-check`, `test-node` | prettier, tsc, eslint, the dashboards and alert rules (promtool), the README's badges and figures, every `*.sh` executable in git, the gate scripts' own tests, the sidecar contract, vitest with both engines' parity suites |
+| `node-coverage` | `cov-node` | the same vitest suite under coverage, 80 % line coverage on each of the sidecar's five packages; a job of its own because the two runs no longer fit one job's hour |
 | `security` | `deny`, `hardening`, `secrets`, `sbom` | cargo-deny, cargo-audit, pnpm audit, sidecar license policy, `openssl-sys` check, the container checklist on the Dockerfiles and compose files, gitleaks, CycloneDX SBOMs |
 | `images` | `build-images`, `hardening-images`, `scan-images`, `sbom-images`, `test-e2e` | image builds, the container checklist on the images, Trivy (fixable HIGH and CRITICAL), SBOM per image, the stack end to end and the load test's design A |
 | `mutants` | `mutants` | reported on every pull request, as far as a 26-minute budget reaches (the job ends green when the budget is spent, so the run is not cancelled and the CI badge does not read it as failing); the gate (70 % on `kage-core`) is run before a milestone is merged |

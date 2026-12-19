@@ -307,7 +307,7 @@ The last three are new in M12, for `release.yaml` only; their releases
 are of 2026-05-07, 2026-08-06 and 2026-03-18, cosign v3.1.3 of 2026-08-06
 (read from GitHub's API on 2026-10-17, the tags resolved to their
 commits). actions/cache is new in the Camoufox 156 milestone, for the
-node job's copy of the Camoufox archive keyed by its checksum; v6.1.0 is
+node jobs' copy of the Camoufox archive keyed by its checksum; v6.1.0 is
 the latest release, of 2026-06-26 (read from GitHub's API on
 2026-10-18).
 

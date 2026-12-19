@@ -73,12 +73,11 @@ jobs:
   node:
     name: node
     runs-on: ubuntu-24.04
-    # The engines' integration tests start real browsers, twice (the tests
-    # and the coverage run). The job took 23.5 minutes for 1.0.0; the
-    # Camoufox 156 build is twice the download and the parity suite grew:
-    # 35 to 39 minutes by round D (2026-11-08), when #72's cases took it
-    # past 40 and the coverage run was cut. Running the suite once, or the
-    # parity cases in a job of their own, is the plan's lasting fix.
+    # The engines' integration tests start real browsers. The suite runs
+    # twice, here and under coverage in `node-coverage`: in one job the two
+    # runs grew with the parity cases from 23.5 minutes (1.0.0) to 48 to 55,
+    # and #115's cases took them past the 60 the job had, so the coverage
+    # run was cut (2026-12-19). Each job takes about half of that.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -127,6 +126,45 @@ jobs:
           # What the engines' parity suites measured (timings, input events
           # a page saw): the runner's numbers next to a workstation's.
           KAGE_PARITY_NOTES: ${{ runner.temp }}/parity-notes.jsonl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: parity-notes
+          path: ${{ runner.temp }}/parity-notes.jsonl
+          if-no-files-found: ignore
+
+  # The sidecar's suite once more, instrumented, with the coverage gates: a
+  # job of its own beside `node`, which says why.
+  node-coverage:
+    name: node coverage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - name: Install the pinned Chrome, Xvfb and Mesa
+        run: just setup-chrome
+      # The Camoufox archive is 1.29 GB: kept between runs under its pinned
+      # checksum, so that it is downloaded once per build. setup-camoufox.sh
+      # verifies a kept copy against that checksum like a download.
+      - name: The pinned Camoufox archive's checksum
+        id: camoufox
+        run: echo "sha256=$(sed -n 's/^ARG CAMOUFOX_SHA256=//p' deploy/docker/sidecar.Dockerfile)" >> "${GITHUB_OUTPUT}"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/camoufox.zip
+          key: camoufox-${{ steps.camoufox.outputs.sha256 }}
+      - name: Install the pinned Camoufox build and the libraries it needs
+        run: just setup-camoufox
+        env:
+          KAGE_CAMOUFOX_ARCHIVE: ${{ runner.temp }}/camoufox.zip
+      - name: Let Chrome's sandbox create user namespaces
+        # Ubuntu 24.04 restricts unprivileged user namespaces to programs
+        # with an AppArmor profile. Chrome's sandbox needs them, and the
+        # tests run Chrome sandboxed, as production does.
+        run: sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
       - name: Coverage with the per-package gates
         run: just cov-node
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -134,12 +172,6 @@ jobs:
         with:
           name: sidecar-coverage
           path: sidecar/coverage/
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: parity-notes
-          path: ${{ runner.temp }}/parity-notes.jsonl
           if-no-files-found: ignore
 
   security:
@@ -299,7 +331,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [commits, rust, node, security, images]
+    needs: [commits, rust, node, node-coverage, security, images]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
