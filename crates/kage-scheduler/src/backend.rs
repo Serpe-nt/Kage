@@ -490,20 +490,22 @@ impl Backend for StoreBackend {
         match self.store.attempts().insert(attempt).await {
             // Another worker of the job wrote an attempt of this number
             // first: a claim that took the job over while the other's
-            // attempt was under way. This attempt reached the site too, and
-            // the request's record says so, under the next free number; the
-            // conflict is still reported, so that the job's worker ends the
-            // item from the request's record instead of going on beside the
-            // other worker (review of #113).
+            // attempt was under way. Each worker numbers the attempts it
+            // makes on from what it read when it began, so the record keeps
+            // the first writer's, and this one's visit is logged, not
+            // stored: written under another number, it would take the
+            // number the other writes next (review of #113). The conflict
+            // is reported, so that the job's worker ends the item from the
+            // request's record, or waits, instead of going on beside the
+            // other worker.
             Err(error) if error.is_attempt_number_taken() => {
-                match self.store.attempts().insert_next(attempt).await {
-                    Ok(n) => {
-                        tracing::info!(request = %attempt.request_id, n, "an attempt whose number another worker wrote first is written after it");
-                    }
-                    Err(again) => {
-                        tracing::warn!(request = %attempt.request_id, error = %again, "an attempt whose number another worker wrote first could not be written");
-                    }
-                }
+                tracing::info!(
+                    request = %attempt.request_id,
+                    n = attempt.n,
+                    persona = ?attempt.persona_id,
+                    outcome = attempt.outcome.as_str(),
+                    "an attempt whose number another worker of the job wrote first is not stored"
+                );
                 Err(error.into())
             }
             written => Ok(written?),
