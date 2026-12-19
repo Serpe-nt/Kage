@@ -1087,7 +1087,7 @@ merged branches on GitHub.
   by [Serpe-nt/Kage#77](https://github.com/Serpe-nt/Kage/pull/77) (a key's open jobs and waiting items, crawls reserving
   their pages; a bound on the `domain` label; the sidecars' own volume):
   F57 is closed (2026-11-08).
-- **F58 (CI):** the report-only mutants job reaches 78 of 2375 mutants
+- **F58 (CI, fixed by [Serpe-nt/Kage#120](https://github.com/Serpe-nt/Kage/pull/120)):** the report-only mutants job reaches 78 of 2375 mutants
   in its 30 min on a runner; run the mutants of the pull request's diff
   (`cargo mutants --in-diff`) or a weekly job on a larger runner. The
   release workflow pushes an image before Trivy scans it; scan before
@@ -1536,8 +1536,8 @@ before the tag.
   advisories of the same `zstd-safe` 7.3.0 (RUSTSEC-2026-0395 to -0402,
   -0405, -0406), which do not fail the gate: review whether any reaches the
   read decoder `wreq-util` uses. And RUSTSEC-2026-0440 (`astral-tokio-tar`
-  unmaintained, test-only through `testcontainers`) is accepted until
-  2026-12-31 or the first `testcontainers` without it ([Serpe-nt/Kage#54](https://github.com/Serpe-nt/Kage/pull/54)).
+  unmaintained, test-only through `testcontainers`) was accepted until it
+  went with `testcontainers` 0.29.2 ([Serpe-nt/Kage#110](https://github.com/Serpe-nt/Kage/pull/110); [Serpe-nt/Kage#54](https://github.com/Serpe-nt/Kage/pull/54)).
 - **F92 (fixed by [Serpe-nt/Kage#25](https://github.com/Serpe-nt/Kage/pull/25)):**
   the README's CI badge read "failing" while `ci-ok` was green, because
   the report-only mutants job reached its 30-minute cap and
@@ -1766,7 +1766,7 @@ order of severity (the report's "Proposed plan items" names the rows):
   the changelog's dates, `docker compose` commands with their file, the
   pacing "that never fetches", D2, D4, D17 and D38 marked as replaced,
   the first-start sizes (docs-01, policy-05, docs-03 to docs-09).
-- **F146 (high):** a scripted page a few thousand elements deep cannot
+- **F146 (high, fixed by [Serpe-nt/Kage#128](https://github.com/Serpe-nt/Kage/pull/128)):** a scripted page a few thousand elements deep cannot
   tie up a Chromium persona: the sidecar hands the document back, or the
   fetch ends with a typed outcome, within a bound; today Chromium's
   sidecar does not answer the navigation of a page whose script nests
@@ -1785,6 +1785,13 @@ order of severity (the report's "Proposed plan items" names the rows):
   change of a fingerprint-critical package in a pull request of its own).
   The owner keeps the bound (2026-11-03): no change of the renderer's
   stack and no patch of patchright-core, so F146 stays a watch item.
+  The owner's decision of 2026-12-20: try a cure at run time, the package
+  unchanged. Fixed by [Serpe-nt/Kage#128](https://github.com/Serpe-nt/Kage/pull/128): a crashed frame fails at once with
+  the driver's own error, the engine's own sessions fail what they wait for
+  as a tab crashes or closes or the browser ends, and a browser that ended
+  is replaced (ADR 0016). What a crash still costs is in §10.6: one as a
+  tab opens ends `internal`, a flow's wait for an element runs its step's
+  budget, and one while printing gives a raw error.
 - **F147 (medium, fixed by [Serpe-nt/Kage#66](https://github.com/Serpe-nt/Kage/pull/66)):** the parse of a page is bounded in time as it is in
   bytes: html5ever's parse grows with the square of the nesting depth
   (5000 elements 31 ms, 20 000 479 ms, 200 000 77 s), so a page under
@@ -1818,7 +1825,7 @@ order of severity (the report's "Proposed plan items" names the rows):
   F111's; the guard tells a pool-wide outage from a scrape of failures,
   or the gauge reads the probes' verdicts under the freeze as it does
   through a backoff (found by the F111 session).
-- **F152 (medium):** the live http self-test (`tests/live/http-selftest.sh`)
+- **F152 (medium, fixed by [Serpe-nt/Kage#120](https://github.com/Serpe-nt/Kage/pull/120), the script only, never run live):** the live http self-test (`tests/live/http-selftest.sh`)
   tries another proxy when one does not open the tunnel, and its report
   says which; today one proxy fails the night: the nightly of 2026-11-02
   ended on "the proxy did not open the tunnel" through one proxy for both
@@ -2180,7 +2187,7 @@ Rounds D to F and their reviews found these:
   image of v2.0.3, which the scan refused, carried `2.0.3`, `2.0` and
   `latest` unsigned; images go by digest and a `tags` job tags them once
   both are scanned, signed and attested.
-- **F217 (medium, by 2026-11-21):** `.trivyignore` accepts CVE-2026-76844
+- **F217 (fixed on 2026-12-17, the Debian 13.8 base):** `.trivyignore` accepts CVE-2026-76844
   and CVE-2026-85091 in the distroless base's `zlib1g` until 2026-11-21 (the
   `kage` binary never loads `libz.so.1`); move `RUNTIME_IMAGE` to the first
   `cc-debian13` build with Debian's `+deb13u1` and drop both lines, or every
@@ -2203,13 +2210,13 @@ Rounds D to F and their reviews found these:
 - **F222 (low, fingerprint-critical, research):** the 15 to 45 ms uniform
   pause before a key pressed again after its release (F202): measure
   same-key up-to-down gaps of real typists and draw from their shape.
-- **F223 (low):** tests that lean on wall clocks: F147's deep-page test
+- **F223 (low, fixed by [Serpe-nt/Kage#120](https://github.com/Serpe-nt/Kage/pull/120)):** tests that lean on wall clocks: F147's deep-page test
   outran the 10 s parse budget under coverage (fixed by #86), the e2e byte
   count compared once after 2 s (fixed in
   [Serpe-nt/Kage#84](https://github.com/Serpe-nt/Kage/pull/84)), and
   kage-api's `a_job_waits_where_it_must…` (paused against failed, seen once
   in a gate) is still open.
-- **F224 (low):** the `node` CI job ran 35 to 39 minutes against its
+- **F224 (low, fixed by [Serpe-nt/Kage#120](https://github.com/Serpe-nt/Kage/pull/120)):** the `node` CI job ran 35 to 39 minutes against its
   40-minute limit and past it once #72's parity cases landed; it has an hour
   since [Serpe-nt/Kage#73](https://github.com/Serpe-nt/Kage/pull/73). Run
   the browsers once (tests and coverage in one pass) or the parity cases in
@@ -2288,12 +2295,11 @@ Where each finding went:
 - pool0-02, pool0-03: [Serpe-nt/Kage#99](https://github.com/Serpe-nt/Kage/pull/99).
 - api-01 to api-07, guard-01, guard-04, obs-01, sched-02: [Serpe-nt/Kage#97](https://github.com/Serpe-nt/Kage/pull/97).
 - input-01 (high): [Serpe-nt/Kage#96](https://github.com/Serpe-nt/Kage/pull/96).
-- flow-01 (high): its own session (F238).
+- flow-01 (high): [Serpe-nt/Kage#112](https://github.com/Serpe-nt/Kage/pull/112) (F238).
 - typing-01 (high by the rule): [Serpe-nt/Kage#105](https://github.com/Serpe-nt/Kage/pull/105) (F239).
 - sched-03, lock-05, guard-02, typing-02, typing-03, typing-04: F240 to
   F245.
-- b85-01, b85-02: [Serpe-nt/Kage#106](https://github.com/Serpe-nt/Kage/pull/106) (open, on hold: its review found the flow
-  `goto`'s `final_url` overwritten on the roads without a redirect).
+- b85-01, b85-02: [Serpe-nt/Kage#106](https://github.com/Serpe-nt/Kage/pull/106).
 - After #85 merged, a short pass over its areas (`docs/qa/2026-11-09-browsers-85.md`,
   [Serpe-nt/Kage#104](https://github.com/Serpe-nt/Kage/pull/104)): round three's nine repros hold;
   b85-01 and b85-02 are F256 and F257.
@@ -2301,7 +2307,7 @@ Where each finding went:
 The owner's decisions of 2026-11-09: a key's carried fetches are capped
 (`jobs.max_open_carried_per_key`, default 20; security review L2, in
 [Serpe-nt/Kage#97](https://github.com/Serpe-nt/Kage/pull/97)); RUSTSEC-2026-0459 (`libsqlite3-sys`, only an entry of
-`Cargo.lock`) is accepted until 2026-12-31 ([Serpe-nt/Kage#100](https://github.com/Serpe-nt/Kage/pull/100)); the planner
+`Cargo.lock`) was accepted until `sqlx` 0.9.1 ([Serpe-nt/Kage#110](https://github.com/Serpe-nt/Kage/pull/110)) fixed it ([Serpe-nt/Kage#100](https://github.com/Serpe-nt/Kage/pull/100)); the planner
 pushes #85 with a lease where its session's own push was refused.
 
 Round four's fixes and their reviews found these:
@@ -2313,7 +2319,7 @@ Round four's fixes and their reviews found these:
   pending redirect names nothing, `unanswered_url` is never the shown page,
   only http(s) targets; the driver's back that aborts a pending hop is no
   failure.
-- **F238 (high):** flows-04's fix books a click's unanswered navigation
+- **F238 (high, fixed by [Serpe-nt/Kage#112](https://github.com/Serpe-nt/Kage/pull/112)):** flows-04's fix books a click's unanswered navigation
   only when the click is the flow's last step (flow-01): a later step's
   read waits on the pending navigation (Chrome's `keepFront` reads
   `document.hasFocus()`; patchright's evaluate waits for the commit), hits
@@ -2331,94 +2337,327 @@ Round four's fixes and their reviews found these:
   no-op that could widen a range read once at open); cache only a lasting
   "no XKB" as permanent; compare the parity case per letter; say that
   giving keys back announces too.
-- **F240 (medium):** under `domain_concurrency: 1` one page whose retry
+- **F240 (medium, fixed by [Serpe-nt/Kage#109](https://github.com/Serpe-nt/Kage/pull/109) and [Serpe-nt/Kage#117](https://github.com/Serpe-nt/Kage/pull/117)):** under `domain_concurrency: 1` one page whose retry
   waits for the visit to end holds the whole batch `paused` `no_persona`
   for `scheduler.visit_idle` while the site's visitor is free (sched-03).
-- **F241 (low):** a server killed while a page is read and started again at
+- **F241 (low, fixed by [Serpe-nt/Kage#114](https://github.com/Serpe-nt/Kage/pull/114)):** a server killed while a page is read and started again at
   once relays the dead server's browser navigation (round three's lock-03,
   now lock-05): refuse a context the forwarder never opened, or close the
   sidecars' contexts before it listens.
-- **F242 (low):** an unparseable redirect `Location` is `ssrf_denied` at
+- **F242 (low, fixed by [Serpe-nt/Kage#114](https://github.com/Serpe-nt/Kage/pull/114)):** an unparseable redirect `Location` is `ssrf_denied` at
   level 0 and in Firefox, `navigation_failed` in Chromium (guard-02): one
   outcome at every level.
-- **F243 (medium):** a persona's keyboard layout follows its language
+- **F243 (medium, fixed by [Serpe-nt/Kage#115](https://github.com/Serpe-nt/Kage/pull/115)):** a persona's keyboard layout follows its language
   only: fr-CA types France's AZERTY (Canadian French is QWERTY), fr-CH and
   it-CH get Swiss German, fr-LU AZERTY (typing-03).
-- **F244 (low):** `\r\n` is typed as two Enters (typing-02); the typo
+- **F244 (low, fixed by [Serpe-nt/Kage#115](https://github.com/Serpe-nt/Kage/pull/115)):** `\r\n` is typed as two Enters (typing-02); the typo
   neighbour table is German QWERTZ for every layout (typing-04); a lent
   capital is typed without Shift; `^` and the grave accent on the German
   layout are typed on a lent key, not as the dead key and a space; the `select`'s
   arrow keys follow one another with no gap (the browsers report's
   proposals).
-- **F245 (low):** the round's harness: round three's api-09 script says it
+- **F245 (low, fixed by [Serpe-nt/Kage#111](https://github.com/Serpe-nt/Kage/pull/111)):** the round's harness: round three's api-09 script says it
   needs a stack that is up; pool-03 and api-08 bring their stacks down; a
   round that sweeps ops-02 and ops-03 pulls the 2.0.2 images before its
   firewall.
-- **F246 (low):** under `egress.mode: direct` or a host row, a target with no
+- **F246 (low, fixed by [Serpe-nt/Kage#114](https://github.com/Serpe-nt/Kage/pull/114)):** under `egress.mode: direct` or a host row, a target with no
   address that answers is `Refused::Unreached`, answered `403` and noted
   nowhere, so the client's `proxy_failed` stands and the host row is
   reported to the pool (#92's review; guard-03's road without a proxy).
-- **F247 (low):** §25 says what happens to the address of a scout the
+- **F247 (low, fixed by [Serpe-nt/Kage#111](https://github.com/Serpe-nt/Kage/pull/111)):** §25 says what happens to the address of a scout the
   operator replaced (it said `kage` at level 0 and may read the site as a
   person afterwards; `replace_scout`'s comment says it reads like anybody),
   as §14 and `levels-and-egress.md` do (the core report; #93's review).
-- **F248 (low):** a session opened before its site had a scout can see its
+- **F248 (low, fixed by [Serpe-nt/Kage#113](https://github.com/Serpe-nt/Kage/pull/113)):** a session opened before its site had a scout can see its
   persona chosen as the scout later; its fetches there are then `409
   robots.scout`. Avoiding it needs sessions to record their domain (#93's
   review).
-- **F249 (low):** the stop for the lock fences new statements, not
+- **F249 (low, fixed by [Serpe-nt/Kage#113](https://github.com/Serpe-nt/Kage/pull/113)):** the stop for the lock fences new statements, not
   transactions already under way; ownership predicates on the job writes
   (`worker = $me AND lease_until > now()`) would be the fencing token
   (#98's review).
-- **F250 (low):** `open_carried_of_key` runs on every uncached fetch and
+- **F250 (low, fixed by [Serpe-nt/Kage#109](https://github.com/Serpe-nt/Kage/pull/109)):** `open_carried_of_key` runs on every uncached fetch and
   scans the key's retained jobs; a partial index on `jobs (api_key_id)`
   where the job is a carried one under way would make it cheap (#97's
   review).
-- **F251 (low):** the fetch e2e's byte count missed 45 bytes once, exactly a
+- **F251 (low, fixed by [Serpe-nt/Kage#114](https://github.com/Serpe-nt/Kage/pull/114)):** the fetch e2e's byte count missed 45 bytes once, exactly a
   proxy's empty `403` to a refused tunnel (#93's CI): a tunnel refusal's
   answer is sometimes not counted.
-- **F252 (low):** #96's review, older than it: `unprepare`'s reset of a key
+- **F252 (low, fixed by [Serpe-nt/Kage#115](https://github.com/Serpe-nt/Kage/pull/115) and [Serpe-nt/Kage#116](https://github.com/Serpe-nt/Kage/pull/116)):** #96's review, older than it: `unprepare`'s reset of a key
   to "no symbol" can race a new `prepare` of the same keycode (#88);
   abandoned step work still reads `this.page`/`this.document`, which
   name the next request's tab after `freshPage` (F96's class); Firefox's
   PDF polling loop outlives its step and shares `pdfPath` with the next
   PDF.
-- **F253 (low):** #101: Chrome's back from a pending redirect fails while
+- **F253 (low, fixed by [Serpe-nt/Kage#112](https://github.com/Serpe-nt/Kage/pull/112)):** #101: Chrome's back from a pending redirect fails while
   F238 stands (a read after the hand's click waits on the navigation); its
   parity case asserts the failure until F238's fix.
-- **F254 (low):** `jobs.max_open_carried_per_key` is counted when a fetch
+- **F254 (low, documented by [Serpe-nt/Kage#111](https://github.com/Serpe-nt/Kage/pull/111)):** `jobs.max_open_carried_per_key` is counted when a fetch
   is accepted, so a key may hold `max_open_carried_per_key + max_concurrent
   - 1` (23 at the defaults); the documents say so (#97's review).
-- **F255 (low):** a driver step (`human: false`) now gets only the time
+- **F255 (low, fixed by [Serpe-nt/Kage#116](https://github.com/Serpe-nt/Kage/pull/116)):** a driver step (`human: false`) now gets only the time
   left after its element wait, and a Playwright timeout then names that
   left-over time (`Timeout 37ms exceeded`), not the step's budget; rethrow
   it as the step's own `did not finish within <timeout> ms` (#96's
   follow-up check).
-- **F258 (low):** #98's last check: the stop's 20 s bound has no margin (10 +
+- **F258 (low, fixed by [Serpe-nt/Kage#113](https://github.com/Serpe-nt/Kage/pull/113)):** #98's last check: the stop's 20 s bound has no margin (10 +
   5 + 3 + 2 s), and the "taken" road returns from `main`, where dropping the
   runtime waits for blocking threads with no bound; the 503 covers less than
   everything before the site is asked (a session lookup, the carried count,
   a job's idempotency lookup still answer 500, which is safe); the lock code
   reads the pool's options, which the fence redirects (nothing calls it
   after a fence today).
-- **F259 (low):** `a_key_may_have_so_many_fetches_carried_on_as_jobs_open`
+- **F259 (low, fixed by [Serpe-nt/Kage#109](https://github.com/Serpe-nt/Kage/pull/109)):** `a_key_may_have_so_many_fetches_carried_on_as_jobs_open`
   (#97) fills the cache with a fetch under a 300 ms `sync_wall_time`; on a
   loaded runner that fetch is carried on (`202`, not `200`) and the test
   fails (seen once in #98's CI).
-- **F260 (low):** #106's review beyond its blocking point: the click road to
+- **F260 (low, open: the click road):** #106's review beyond its blocking point: the click road to
   Chrome's unkept `304` is still `timeout` (straight) or reason `download`
   (behind a redirect); §10.5 should say what the steps after a page-less
   `goto` act on (Chrome stays on the page before, Camoufox shows the
   `304`'s empty page).
-- **F256 (high by the round's rule, harm low):** class-02's fix (#85) reaches
+- **F256 (high by the round's rule, harm low, fixed by [Serpe-nt/Kage#106](https://github.com/Serpe-nt/Kage/pull/106)):** class-02's fix (#85) reaches
   only a typed address: in Chromium a `304` to an address nothing was kept
   for, behind a `302` or as a flow's `goto`, is `provider_error aborted`
   (`final_url` about:blank; the goto `flow_step_failed`), where spec §10.2
   says `ok 304` in both engines (QA round four's pass over #85, b85-01;
   `docs/qa/2026-11-09-browsers-85.md`).
-- **F257 (low):** Chrome's revalidated page (a `304`) over HTTP/1 has its
+- **F257 (low, fixed by [Serpe-nt/Kage#106](https://github.com/Serpe-nt/Kage/pull/106)):** Chrome's revalidated page (a `304`) over HTTP/1 has its
   header lines sorted by name again: browser-04's order from the wire
   reaches only pages that were not revalidated (b85-02).
+
+---
+
+## Round G (2026-12-18 to 21)
+
+Round G fixed what QA round four had left open, in lanes of one branch
+each, every pull request reviewed by a session that had not written it:
+
+- [Serpe-nt/Kage#106](https://github.com/Serpe-nt/Kage/pull/106): F256, F257 and what their reviews found (a flow's page-less
+  `goto` carries nothing of the tab).
+- [Serpe-nt/Kage#109](https://github.com/Serpe-nt/Kage/pull/109), [Serpe-nt/Kage#117](https://github.com/Serpe-nt/Kage/pull/117): F240, F250, F259.
+- [Serpe-nt/Kage#110](https://github.com/Serpe-nt/Kage/pull/110): `sqlx` 0.9.1 and `testcontainers` 0.29.2, for the last two
+  accepted advisories.
+- [Serpe-nt/Kage#111](https://github.com/Serpe-nt/Kage/pull/111): F245, F247, F254 and F239's documents.
+- [Serpe-nt/Kage#112](https://github.com/Serpe-nt/Kage/pull/112): F238 and F253. A tab that waits for its next page is no stuck
+  renderer, and a timeout is booked to the address that was silent.
+- [Serpe-nt/Kage#113](https://github.com/Serpe-nt/Kage/pull/113): F248, F249, F258.
+- [Serpe-nt/Kage#114](https://github.com/Serpe-nt/Kage/pull/114): F241, F242, F246, F251.
+- [Serpe-nt/Kage#115](https://github.com/Serpe-nt/Kage/pull/115): F243, F244, the code of F239 and F252's race. The owner's
+  decision of 2026-12-19 is D54 and ADR 0015: an existing persona gets the
+  corrected keyboard at its next context. With it the coverage run became
+  a CI job of its own (`node-coverage`): the two runs of the sidecar's
+  suite no longer fit the `node` job's 60 minutes.
+- [Serpe-nt/Kage#116](https://github.com/Serpe-nt/Kage/pull/116): F255 and the rest of F252. A worn browser is replaced as its
+  context is opened, before the cookies go in.
+- [Serpe-nt/Kage#118](https://github.com/Serpe-nt/Kage/pull/118): F261. A load that failed or never came ends with its
+  request, as by the browser's own Stop button.
+- [Serpe-nt/Kage#119](https://github.com/Serpe-nt/Kage/pull/119): F263, and the jobs test of F259 that still failed now and
+  then.
+- [Serpe-nt/Kage#120](https://github.com/Serpe-nt/Kage/pull/120): a pull request's run in about 20 minutes (it took 48) with
+  every test still run once: the sidecar's suite in five jobs under
+  coverage, the images built once, the end-to-end scripts in four legs
+  (F224); the mutants of a pull request's own lines (F58); four tests that
+  judged the machine (F223, F274); F152.
+- [Serpe-nt/Kage#121](https://github.com/Serpe-nt/Kage/pull/121): F262. A PDF on Firefox is never another request's print.
+- [Serpe-nt/Kage#122](https://github.com/Serpe-nt/Kage/pull/122): F264. No key's sessions close a site for every key, and a key
+  has at most `sessions.max_open_per_key` (100) open.
+- [Serpe-nt/Kage#125](https://github.com/Serpe-nt/Kage/pull/125), [Serpe-nt/Kage#126](https://github.com/Serpe-nt/Kage/pull/126), [Serpe-nt/Kage#127](https://github.com/Serpe-nt/Kage/pull/127): F280, and what the review of #121
+  found of a crawl's next PDF. A tab whose site has not answered ends with
+  its request, and a flow looks at it and goes back to its page after a
+  pause (the owner's decision of 2026-12-20, for both browsers).
+- [Serpe-nt/Kage#128](https://github.com/Serpe-nt/Kage/pull/128): F146. A page whose renderer crashes ends its own request
+  only; the engine wraps two private methods of the pinned driver while it
+  runs, the package unchanged (the owner's decision of 2026-12-20, ADR 0016).
+
+lock-05 (F241) was run again on the compose stack after [Serpe-nt/Kage#114](https://github.com/Serpe-nt/Kage/pull/114) merged,
+with the commit before it as the control. Before, a killed server's browser
+asked the site for the cancelled page after the restart (Chromium 6 of 6
+runs while the page loaded; both engines 3 of 3 for a page that navigates
+by itself); on `main` no such request was seen in any run. A page that
+polls under a persona that is taken up again gets at most one request
+through, as §7 says. The server that lost its lock exited after about 12 s
+(three runs; the bound is 20 s).
+
+What the round's fixes, reviews and runs found:
+
+- **F261 (medium, fixed by [Serpe-nt/Kage#118](https://github.com/Serpe-nt/Kage/pull/118)):** a load that failed or timed out is asked for again
+  after Kage's attempt has ended, by the browser alone, outside pacing,
+  breakers and cancels. Chrome reloads its error page after about 1, 5, 30
+  and 60 s, then after minutes; after a timeout both engines retry the load
+  that is still under way. The tab's load is stopped now once the attempt
+  is over; a young one, as a form a flow's last step submitted, is let
+  arrive for up to 10 s. The launch switch that turns Chrome's reload off
+  works too, but a site that hangs up could tell, flows would end
+  differently, and it does not reach the timeouts. What it left is F277.
+- **F262 (high, fixed by [Serpe-nt/Kage#121](https://github.com/Serpe-nt/Kage/pull/121) and [Serpe-nt/Kage#127](https://github.com/Serpe-nt/Kage/pull/127)):** in Firefox a page's own `window.print()` writes the file
+  Kage's PDFs are read from, and nothing tied a file to the keys that asked
+  for it. Measured on local pages: the page of the request before, printing
+  itself about 110 ms after the next request was asked, was returned as
+  that request's PDF in 6 of 6 runs, and a page that queued several prints
+  had its 100 pages returned as the next request's PDF up to 8.5 s later
+  (15 of 15). A PDF is now the first file Firefox writes after Kage's own
+  print, in a folder of its own per launch, and it is refused where another
+  print may have come first; a Firefox that loaded another request's page
+  and could still print is replaced first, at about 0.8 to 1 s. A crawl's
+  page whose click opened a tab no longer refuses the next PDF (#127). The
+  limit that stays: a page's own `window.print()` in the request's own tab
+  may come instead of Kage's, which the page itself asked for.
+- **F263 (medium, security class, fixed by [Serpe-nt/Kage#119](https://github.com/Serpe-nt/Kage/pull/119)):** a capture can say something of another
+  page than its own: the console of every page a flow passed, the requests
+  and the challenge of the page that stayed open under an answer with no
+  page outside a flow, the words of steps on pages that were not captured
+  (#106's reviews). What it left is F278.
+- **F264 (medium, fixed by [Serpe-nt/Kage#122](https://github.com/Serpe-nt/Kage/pull/122)):** nothing capped the sessions of one key, so one key's
+  sessions could hold every persona that could be a site's scout, for all
+  keys (#113's review). A site's scout is chosen before a session takes a
+  persona, a last resort takes one from the key with the most sessions, and
+  a key has at most `sessions.max_open_per_key` open (`429
+  sessions_limited`). What it left is F283.
+- **F265 (low):** where a step timed out on one address and the page has
+  just sent the tab to another that is still unanswered, the timeout is
+  booked to the second. It needs the failed address reported apart from
+  where the tab is (#112's review).
+- **F266 (low):** a flow's final PDF may be missing though the flow
+  succeeded, and only the sidecar's log says why: a field of the result
+  that names what is missing and the reason. And an open refused because
+  the persona's old browser still closes answers `internal` and costs the
+  request an attempt, where `context_busy` would cost none; both change the
+  contract (#116's reviews).
+- **F267 (low):** the stop for the lock always uses the whole 8 s of its
+  first part, because something still waits for a database connection (not
+  traced); a `SIGTERM` followed by a lost lock is not watched; the lookup
+  of a key and a session's scout lookup still answer `500` when the store
+  is gone (#113's reviews, the run above).
+- **F268 (low):** of a job's retry that waits by itself: a proxy's failure
+  does not end the wait; a crawl whose visitor changes asks once more; a
+  counted retry waits with a site whose budget is held; the expired reason
+  is the job's and not the item's; the attempt of a writer that lost its
+  lease is missing from the metrics; a cached fetch is not counted to a
+  key's carried cap (#109's, #113's and #117's reviews).
+- **F269 (low):** an index is created without `CONCURRENTLY` and holds the
+  table's writes while the server starts, which matters on a large `jobs`
+  (#109's review).
+- **F270 (low):** typing: two presses that both need Shift get no wait for
+  Shift's own release; the same key with and without Shift counts as two
+  keys; the key intervals are clamped at their bounds and not drawn inside
+  them (#115's reviews).
+- **F271 (low):** Firefox's focus is given once, to the largest window: one
+  that is just going takes it along, and a second popup can get it in the
+  middle of a step; the half second bounds the search, not the connection
+  to the display; the function that must never fail a launch has no test of
+  its own (#115's review).
+- **F272 (low, needs machines we lack):** keyboards not measured on the
+  system claimed: the events of composed letters in Firefox on Windows
+  (the shape measured is GTK's), Canadian French on a Mac (Microsoft's
+  table says nothing of Apple's default), Dutch on `us(intl)`; no input
+  method is pinned (`GTK_IM_MODULE`) (#115's reviews).
+- **F273 (low):** a `wait_for` on an error page waits out its whole time
+  instead of failing at once; outside a flow nothing bounds a read across
+  several navigations (#112's reviews, F261's lane).
+- **F274 (low, fixed by [Serpe-nt/Kage#120](https://github.com/Serpe-nt/Kage/pull/120)):** tests that judge the machine and not the code: the parity
+  suite's `intervalSpread` (`parity.ts`, fails when a move has one
+  interval, seen once in CI), its stall test (it depends on the second
+  key), the live suite's strict dwell floor (`tests/live/check-jobs.mjs`;
+  a timer may end a millisecond early, as #113's CI showed for the
+  end-to-end one); the parity title that calls Firefox's fresh tab one "of
+  the same window" (it is a window of its own).
+- **F275 (low):** small things of the documents and the harness: the
+  Firefox runbook's `ro(std)` holds for the systems personas claim, not for
+  every persona; its count of changed preferences (23 of 401) was corrected
+  by hand, so run the audit script again; `stack.sh fast` and `add-domains`
+  can exit 141 after a reload that worked (`head -n 1` under `pipefail`).
+- **F276 (low):** an answered page whose body stalls costs its request on
+  Camoufox up to 10 s beyond its own time: the driver tells the answer's
+  protocol only once the whole body is there, and the read of it waits out
+  the read limit (F103). If the body comes within those 10 s the result is
+  still a timeout, and the page then loads and may ask the site (#118's
+  and #119's lanes).
+- **F277 (low):** of a load that outlives its request (#118's reviews):
+  Firefox's own tries at a site that hangs up at once go on inside the
+  10 s a young load has (8 requests at a site that hangs up after 0.7 s);
+  a caller who leaves during a plain navigation or a self-test is not
+  seen; a flow that ends on a `back` from Chrome's error page has that
+  load cut as Chrome's own retry; where the page before changes only its
+  fragment while it is at the stalled load's own address, that load is not
+  stopped; a tab Chrome does not close lives until the next operation
+  replaces the browser, not only until its own ends, and may open a popup
+  within its own flow until then; two tabs of one request that both refuse
+  to close take about 12 s, more than the 10 s a flow has for its end;
+  Firefox's close of a tab has no bound of its own.
+- **F278 (low):** of what a result says of other pages (#119's reviews): a
+  flow over three pages carries the middle one's requests and console to
+  the last; what comes between an answer and its commit needs a signal the
+  driver does not give (`timing`'s late `load` on Camoufox too); a step's
+  outcome and error text on a page the result does not name; the same
+  address typed twice; on Camoufox a page half loaded at its timeout makes
+  a request for a PDF throw; the title of a page that moves during the last
+  wait for its body; a page that sends itself to a `204` gives the `204`
+  and nothing of the page; the driver never names a file's answer, so a
+  page that fails there still names the file's site; requests and console
+  between a file's answer and a second file or a fragment change; a flow's
+  click onto a page that goes to a file before its `load` waits 4 s beyond
+  its watch time.
+- **F279 (low):** Camoufox's window has an inner height of 963 at a
+  profile's first start and 913 or 914 after every later one (F262's
+  lane). A site that knows the persona could see it once.
+- **F280 (medium, fixed by [Serpe-nt/Kage#125](https://github.com/Serpe-nt/Kage/pull/125), [Serpe-nt/Kage#126](https://github.com/Serpe-nt/Kage/pull/126) and [Serpe-nt/Kage#127](https://github.com/Serpe-nt/Kage/pull/127)):** a tab a page opens is known to the driver only once
+  its site answers. One whose answer was held back was counted by nothing,
+  and it outlived its request in both engines: what F184's fix promises,
+  that no tab is left to a later request, was not true of it (the review of
+  F262's fix); a flow's clicks and typed text went into it while its steps
+  said `ok`. Each engine now hears of such a tab as it opens and closes it
+  with its request, and a flow looks at it for 0.7 to 2 s and goes back to
+  its page (the owner's decision of 2026-12-20). What a page can notice of
+  the look is in §10.5; a window of its own size is F281.
+- **F281 (medium):** a window of its own size (`window.open` with a `width`
+  or a `height`) is not covered by F280's look in Firefox: where its site
+  has not answered it keeps the flow's typed text while every step says
+  `ok` (0 of 4 and 2 of 6 reached the page), and where it answered it
+  sometimes does too (1 of 3 in review, 4 of 4 in the lane). So it is on
+  `main` before F280 as well. Chrome puts the page in front again and the
+  text arrives (11 of 11). A `refocus()` after `bringToFront()` did not help
+  (0 of 10). The parity suite holds it as a known gap on Firefox (#127's
+  review).
+- **F282 (low, what a site sees, the owner's to decide):** on Firefox the
+  flow's page hears one `focus` at the document, with no `blur` before it,
+  when the persona comes back from an empty tab; behind an answered tab the
+  pressed element hears a `blur`, then the window, the document and the
+  element a `focus`, as before F280. Neither comes with a
+  `visibilitychange`, and `document.hasFocus()` stays `true`. A page in a
+  person's Firefox hears that it was hidden while another tab was in front.
+  Chrome sends only the pointer's leave and come-back (§10.5) (#127's
+  review).
+- **F283 (low):** of F264's fix (#122's reviews): level 0 fetches queued
+  before a site's scout changed leave by the old scout's address; a
+  reader's row stays after a turn given back; a caller who leaves while a
+  fetch waits for a persona that `still_reads` keeps the page and the
+  breaker's trial; a `409` after a wait costs a page of the daily budget;
+  an IPv6 address is not put in brackets at `caches.rs:157`; a key that is
+  not the heaviest can still shift the odds of the last resort; a persona
+  that becomes the scout of a flow's later site keeps that seat; a
+  request's own `robots: enforce` at a `report` site can still be
+  `robots_no_scout` while sessions hold every persona; a persona whose first
+  fetch waits for its turn is no reader yet when a scout is chosen.
+- **F284 (low):** CI's leftovers (#120's review): `release.yaml` checks
+  the pushed image's layers after the push, which fails safe but needs the
+  disk; the mouse parity test passes with one move that has a spread; the
+  guard tests miss a job key followed by a comment, `continue-on-error` on
+  an end-to-end leg and a `docker save` of the Firefox image in a workflow;
+  a rerun after the one-day `images` artifact is gone fails; the Firefox
+  image is built five times per run; F152's script tries another pair only
+  where a proxy opened no tunnel, not on a timeout; `setup-chrome` depends
+  on the runner's apt lists (a `403` from `packages.microsoft.com` failed a
+  parity leg in 48 s). 2.1.0 is the first release that runs the new scan
+  and the `tags` job.
+- **F285 (low):** small things the round met: a flow's `Tab` into Chrome's
+  address bar fails a flow whose popup answered (F184's path); a Chrome
+  that dies about 190 ms after it started makes `launchPersistentContext`
+  wait out its 60 s; a single fetch whose personas have all read their day
+  waits its whole wall time and is never told `no_persona` with a
+  `retry_at`; the first level 0 fetch under the pool costs a small pool one
+  reader; `a_key_is_shown_without_its_secret` fails when the key's random
+  id contains `abab` (#123's and #125's lanes).
 
 ---
 
@@ -2429,7 +2668,7 @@ round is done (M13 above) and QA round one is reported (above). What
 remains, in the order the planner would take it, each a pull request of
 its own on the PR workflow, with the owner's word for every merge:
 
-1. **The gates:** F91 by 2026-12-31 (F82, F93 and F55 are fixed by
+1. **The gates:** none is open (F91 is fixed, 2026-12-17; F82, F93 and F55 by
    [Serpe-nt/Kage#31](https://github.com/Serpe-nt/Kage/pull/31) and
    [Serpe-nt/Kage#32](https://github.com/Serpe-nt/Kage/pull/32); F92,
    the CI badge, by
@@ -2464,9 +2703,11 @@ its own on the PR workflow, with the owner's word for every merge:
    2.0.4 shipped on 2026-11-07 ([Serpe-nt/Kage#67](https://github.com/Serpe-nt/Kage/pull/67), [Serpe-nt/Kage#68](https://github.com/Serpe-nt/Kage/pull/68), [Serpe-nt/Kage#71](https://github.com/Serpe-nt/Kage/pull/71); F216 by [Serpe-nt/Kage#70](https://github.com/Serpe-nt/Kage/pull/70)).
    Round E closed F57 ([Serpe-nt/Kage#74](https://github.com/Serpe-nt/Kage/pull/74), [Serpe-nt/Kage#77](https://github.com/Serpe-nt/Kage/pull/77)) and the small items and the
    document sweep ([Serpe-nt/Kage#73](https://github.com/Serpe-nt/Kage/pull/73), [Serpe-nt/Kage#80](https://github.com/Serpe-nt/Kage/pull/80), [Serpe-nt/Kage#81](https://github.com/Serpe-nt/Kage/pull/81)); rounds E and F fixed QA
-   round three's 47 findings (its section above). Left: F217 by
-   2026-11-21, F222, F223's open test, F224 to F231, F199 and F205; then
-   QA round four (started 2026-11-09) and 2.1.0.
+   round three's 47 findings (its section above). Left: F222, F225 to F231, F199 and F205; then
+   QA round four (2026-11-09), fixed by rounds F and G (their sections
+   above); what is open of them is F260, F265 to F279 and F281 to F285. The
+   owner's decision of 2026-12-20: 2.1.0 is tagged once F262, F264 and F280
+   are fixed and this plan is in.
 3. **What the field campaign found, the stealth items first:** F89 (the
    behaviour engine answers a consent dialog by hand before its first
    scroll, reject non-essential by default or accept where a site's policy
