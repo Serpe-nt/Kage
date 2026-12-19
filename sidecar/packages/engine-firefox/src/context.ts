@@ -24,6 +24,7 @@ import {
   EngineError,
   GatedInput,
   PageSession,
+  giveTopWindowFocus,
   X11Input,
   toBrowserCookieParam,
   type BrowserCookie,
@@ -275,6 +276,20 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     const previous = this.current;
     this.current = next;
     await previous.close().catch(() => undefined);
+    await this.refocus();
+  }
+
+  /**
+   * Gives the browser's window the display's keyboard focus again, as a
+   * window manager does when a window opens or the focused one closes:
+   * with none, the focus would follow the pointer, and Firefox would not
+   * be told its window has it (the review of #115). At its best: it never
+   * fails what it follows.
+   */
+  private async refocus(): Promise<void> {
+    if (!this.closed) {
+      await giveTopWindowFocus(this.parts.display, this.parts.log, 500);
+    }
   }
 
   /** The context's tabs besides the open one: tabs a page opened (F184). */
@@ -290,6 +305,9 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   onOpenedTab(listener: () => void): void {
     this.parts.context.on('page', (page) => {
       if (!this.opening && page !== this.current) {
+        // A tab or a window a page opened: once it closes (the session
+        // closes it outside a flow), the browser's window gets the focus back.
+        page.once('close', () => void this.refocus());
         listener();
       }
     });
@@ -330,7 +348,10 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     // `é`) once its focus is its own (`focusmanager.testmode` off; the
     // review of #115; QA round three, browser-07, typed such letters on
     // lent keys here).
-    this.input ??= X11Input.open(this.parts.display, { deadKeys: true });
+    this.input ??= X11Input.open(this.parts.display, {
+      deadKeys: true,
+      log: this.parts.log,
+    });
     return this.input;
   }
 

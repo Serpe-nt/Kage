@@ -13,7 +13,7 @@ import type {
 import {
   DisplayPool,
   EngineError,
-  focusTopWindow,
+  giveTopWindowFocus,
   KeptHeads,
   majorOfVersion,
   parseFingerprint,
@@ -206,7 +206,8 @@ export class FirefoxEngine implements Engine {
       // does, as one does to a window that opens. Firefox composes dead
       // keys once `focusmanager.testmode` is off (`basePreferences`); the
       // measured build did so without this too, one earlier trial did not.
-      await focusTopWindow(display.name);
+      // At its best: a window that went, or none shown, never fails the launch.
+      await giveTopWindowFocus(display.name, this.options.log);
       const applied: AppliedIdentity = {
         claimed_os: document.claimed_os,
         user_agent: document.user_agent,

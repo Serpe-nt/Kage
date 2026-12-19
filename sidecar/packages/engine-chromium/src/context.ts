@@ -419,7 +419,7 @@ export class ChromiumContext implements EngineContext, SessionDriver {
 
   openInput(): Promise<X11Input> {
     // Chrome composes a dead key with the letter after it, as on a desktop.
-    return X11Input.open(this.parts.display, { deadKeys: true });
+    return X11Input.open(this.parts.display, { deadKeys: true, log: this.parts.log });
   }
 
   navigate(request: NavigateRequest, env: OperationEnv): Promise<PageResult> {
