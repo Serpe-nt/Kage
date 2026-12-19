@@ -1389,9 +1389,10 @@ async fn a_context_a_killed_server_left_running_is_not_relayed_until_it_is_free(
     });
     let meanwhile = async {
         // The attempt took the context up and found it busy.
-        while lab.chromium.with(|sidecar| sidecar.refused_busy.is_empty()) {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
+        until(std::time::Duration::from_secs(10), || {
+            !lab.chromium.with(|sidecar| sidecar.refused_busy.is_empty())
+        })
+        .await;
         assert_eq!(
             tunnel_with(&lab, &browser).await.split("\r\n").next(),
             Some("HTTP/1.1 403 Forbidden")
@@ -1423,6 +1424,102 @@ async fn a_context_a_killed_server_left_running_is_not_relayed_until_it_is_free(
     let navigated = lab.chromium.with(|sidecar| sidecar.navigated.len());
     assert_eq!(navigated, 1);
     // The context is this process's now: its browser is relayed.
+    assert!(
+        tunnel_with(&lab, &browser)
+            .await
+            .starts_with("HTTP/1.1 200 ")
+    );
+    lab.shut_down().await;
+}
+
+/// Waits until `done`, at most `within`: a regression fails, and never
+/// hangs.
+async fn until(within: std::time::Duration, done: impl Fn() -> bool) {
+    tokio::time::timeout(within, async {
+        while !done() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("waited in vain");
+}
+
+/// F241, review of #114: a sidecar that cannot say what a taken-up context
+/// runs (it fails, or the busy browser starves it) does not make the
+/// context this process's, whose ownership is for the process's life. The
+/// attempt asks again until its bound and gives up `context_busy`, having
+/// asked the site for nothing, and the browser is relayed nothing all
+/// along. Once the sidecar says the context runs nothing, the next attempt
+/// owns it and the page is made.
+#[tokio::test]
+async fn a_context_whose_sidecar_cannot_say_what_it_runs_is_not_relayed() {
+    let mut lab = Lab::start(1, 149, BROWSER_FAST).await;
+    let persona = lab.personas[0].clone();
+    let (_, endpoint) = lab
+        .manager
+        .egress(&persona, kage_persona::Via::Browser)
+        .await
+        .unwrap();
+    let opened =
+        serde_json::to_value(kage_persona::sidecar::open_request(&persona, &endpoint).unwrap())
+            .unwrap();
+    let context = uuid::Uuid::now_v7().to_string();
+    lab.chromium.with(|sidecar| {
+        sidecar
+            .contexts
+            .insert(persona.id.to_string(), (context.clone(), opened));
+        sidecar.failing = true;
+    });
+    let browser = common::proxy::basic(endpoint.username.expose(), endpoint.password.expose());
+    let before = lab.chromium.with(|sidecar| sidecar.opened.len());
+
+    let fetching = lab.pipeline.fetch(FetchOrder {
+        level: Level::Human,
+        max_retries: Some(0),
+        timeout: Some(std::time::Duration::from_secs(1)),
+        ..FetchOrder::get(Lab::url("/unknown"), Priority::Sync)
+    });
+    let meanwhile = async {
+        // The probes of the context fail.
+        until(std::time::Duration::from_secs(10), || {
+            lab.chromium.with(|sidecar| sidecar.failed.len() >= 2)
+        })
+        .await;
+        assert!(
+            tunnel_with(&lab, &browser)
+                .await
+                .starts_with("HTTP/1.1 403 ")
+        );
+        // The first attempt gives up at its bound (its timeout and the
+        // browser's grace) and the next one takes the context up again.
+        until(std::time::Duration::from_secs(40), || {
+            lab.chromium
+                .with(|sidecar| sidecar.opened.len() >= before + 2)
+        })
+        .await;
+        assert!(
+            tunnel_with(&lab, &browser)
+                .await
+                .starts_with("HTTP/1.1 403 ")
+        );
+        let asked = lab.chromium.with(|sidecar| {
+            (
+                sidecar.navigated.len(),
+                sidecar
+                    .failed
+                    .iter()
+                    .all(|asked| asked == "POST state/export"),
+            )
+        });
+        assert_eq!(asked, (0, true));
+        lab.chromium.with(|sidecar| sidecar.failing = false);
+    };
+    let (page, ()) = tokio::join!(fetching, meanwhile);
+    let page = page.unwrap();
+    assert_eq!(page.outcome, Outcome::Ok, "{:?}", page.reason);
+    assert_eq!(page.attempts.len(), 2);
+    assert_eq!(page.attempts[0].outcome, Outcome::ProviderError);
+    assert_eq!(lab.chromium.with(|sidecar| sidecar.navigated.len()), 1);
     assert!(
         tunnel_with(&lab, &browser)
             .await

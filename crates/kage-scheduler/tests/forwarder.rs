@@ -927,12 +927,18 @@ async fn every_request_of_a_kept_connection_is_checked_and_relayed_whole() {
     assert_eq!(client.rest().await, "");
     assert_eq!(provider.seen.lock().unwrap().len(), 3);
 
-    // So does one under another credential, and a tunnel asked for inside
-    // a plain connection.
+    // So does one under another credential (another persona's, or the
+    // same persona's browser's, which is relayed on a connection of its
+    // own), and a tunnel asked for inside a plain connection.
+    rig.forwarder.egress().own_browser(id(0));
+    let browser = basic(&id(0).to_string(), &rig.tokens.token(id(0)));
     for second in [
         format!(
             "GET http://shop.kage.test/b HTTP/1.1\r\nHost: shop.kage.test\r\nProxy-Authorization: {}\r\n\r\n",
             rig.credential(id(1))
+        ),
+        format!(
+            "GET http://shop.kage.test/b HTTP/1.1\r\nHost: shop.kage.test\r\nProxy-Authorization: {browser}\r\n\r\n"
         ),
         format!(
             "CONNECT shop.kage.test:443 HTTP/1.1\r\nHost: shop.kage.test:443\r\nProxy-Authorization: {credential}\r\n\r\n"
@@ -1277,6 +1283,77 @@ impl Routes for HeldRoutes {
     async fn plain(&self, route: PlainRoute) -> Result<Upstream, RouteRefusal> {
         self.table.plain(route).await
     }
+}
+
+/// F251, review of #114: a request body under way when the forwarder
+/// stops is cut off there. What the client sends of it after the stop goes
+/// nowhere, and what went before is counted, write by write.
+#[tokio::test]
+async fn a_request_body_under_way_when_the_forwarder_stops_is_cut_off() {
+    let mut rig = Rig::start(settings()).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy = listener.local_addr().unwrap();
+    rig.table.set(
+        id(0),
+        Ok(ProxyEndpoint {
+            id: ProxyId::new(),
+            host: proxy.ip().to_string(),
+            port: proxy.port(),
+            username: kage_core::secret::Secret::new(PROXY_USER),
+            password: kage_core::secret::Secret::new(PROXY_PASS),
+            scheme: ProxyScheme::Http,
+        }),
+    );
+    // The provider reads until the forwarder closes, and says how much it
+    // has as it goes.
+    let (got, mut gets) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+    let provider = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut received = Vec::new();
+        let mut chunk = [0_u8; 4096];
+        loop {
+            match tokio::time::timeout(Duration::from_secs(5), stream.read(&mut chunk)).await {
+                Ok(Ok(read)) if read > 0 => {
+                    received.extend_from_slice(&chunk[..read]);
+                    let _ = got.send(received.clone());
+                }
+                _ => break,
+            }
+        }
+        received
+    });
+    let mut client = rig.client().await;
+    client
+        .send(&format!(
+            "POST http://shop.kage.test/form HTTP/1.1\r\nHost: shop.kage.test\r\nContent-Length: 20\r\nProxy-Authorization: {}\r\n\r\n0123456789",
+            rig.credential(id(0))
+        ))
+        .await;
+    // The head and the first ten bytes of the body reached the provider.
+    let head_and_half = loop {
+        let had = gets.recv().await.unwrap();
+        if had.ends_with(b"\r\n\r\n0123456789") {
+            break had.len();
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while rig.forwarder.meter().totals().0 != head_and_half as u64 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the head and the half body are counted");
+
+    rig.stop.take().unwrap().send(()).unwrap();
+    while TcpStream::connect(rig.forwarder.local_addr()).await.is_ok() {
+        tokio::task::yield_now().await;
+    }
+    client.send("abcdefghij").await;
+    rig.serving.take().unwrap().await.unwrap();
+    let received = provider.await.unwrap();
+    assert_eq!(received.len(), head_and_half);
+    assert!(received.ends_with(b"\r\n\r\n0123456789"));
+    assert_eq!(rig.forwarder.meter().totals(), (head_and_half as u64, 0));
 }
 
 /// F251, review of #114: a forwarder that stops opens nothing new. A

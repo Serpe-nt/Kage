@@ -350,9 +350,12 @@ It also refuses a persona's browser whose context its own process does
 not own: the browser of a server that was killed while it read a page,
 still open in its sidecar under a credential as good after the restart
 (F241). The new server takes that context up again at the persona's next
-page, and while the killed server's operation still runs on it the
-attempt waits (`context_busy` if it never ends) and nothing of that
-browser is relayed. Each refusal is logged, `the forwarder refused a
+page, and while the killed server's operation still runs on it, or the
+sidecar cannot say what it runs, the attempt waits (`context_busy` if
+that never ends) and nothing of that browser is relayed. A context that
+runs nothing is owned at once: the page the killed server left in it is
+relayed from then on, its polling, beacons, lazy loads and service
+worker included, until the new navigation replaces it. Each refusal is logged, `the forwarder refused a
 browser whose context this process does not own`, with the persona and
 the target: at `info` once a minute per persona, at `debug` otherwise.
 Such lines after a crash are that browser's last requests; they stop

@@ -226,6 +226,9 @@ pub struct SidecarState {
     /// Contexts that run an operation of another process: every operation
     /// on one is refused `context_busy`.
     pub busy: BTreeSet<String>,
+    /// While set, every operation on a context fails `internal`: a sidecar
+    /// that cannot say what its contexts run.
+    pub failing: bool,
     /// Requests, by operation, in order.
     pub generated: Vec<Value>,
     pub opened: Vec<Value>,
@@ -418,6 +421,12 @@ impl Respond for SidecarResponder {
             return ResponseTemplate::new(404);
         };
         let (context, operation) = rest.split_once('/').unwrap_or((rest, ""));
+        if method != "DELETE" && state.failing {
+            return ResponseTemplate::new(500).set_body_json(json!({
+                "code": "internal",
+                "message": "the sidecar failed",
+            }));
+        }
         if method != "DELETE" && state.busy.contains(context) {
             return ResponseTemplate::new(409).set_body_json(json!({
                 "code": "context_busy",
@@ -481,6 +490,7 @@ impl MockSidecar {
             selftest: selftest_answer(true),
             capacity: 64,
             busy: BTreeSet::new(),
+            failing: false,
             contexts: BTreeMap::new(),
             generated: Vec::new(),
             opened: Vec::new(),
@@ -564,7 +574,6 @@ pub fn config() -> Config {
     config
 }
 
-/// A pool, two sidecars and a manager, on a clock the test moves.
 /// The provider's proxy itself, as without a forwarder, keeping which
 /// personas' browser contexts this process owns as a forwarder does (F241).
 #[derive(Debug, Default)]
@@ -595,6 +604,7 @@ impl Egress for Owning {
     }
 }
 
+/// A pool, two sidecars and a manager, on a clock the test moves.
 pub struct Harness {
     pub db: TestDb,
     /// The manager's egress.
