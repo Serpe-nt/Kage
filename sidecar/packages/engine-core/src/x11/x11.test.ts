@@ -3,10 +3,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { KeyLevels } from '../behavior/device.js';
 import { motorProfile } from '../behavior/profile.js';
 import { planTyping } from '../behavior/typing.js';
-import { DisplayPool, startXvfb, type VirtualDisplay } from '../display.js';
+import { DisplayPool, keyboardLayoutOf, startXvfb, type VirtualDisplay } from '../display.js';
 import { SeededRandom } from '../seeded-random.js';
 
 import { OPCODE, X11Connection, X11Error, parseSetup, socketPathOf } from './connection.js';
+import { focusTopWindow } from './focus.js';
 import { Keymap, X11Input } from './input.js';
 import { KEYSYM_LEVEL3, KEYSYM_SHIFT, NAMED_KEYSYMS, keysymsOf, unicodeKeysym } from './keysyms.js';
 import { announceWorkArea } from './workarea.js';
@@ -636,16 +637,88 @@ describe('the input of a display', () => {
         ...(neighbours === undefined ? {} : { neighbours }),
       };
     };
-    const text = 'Zwölf Boxkämpfer jagen Viktor quer über den großen Sylter Deich, sagt QUENTIN!';
-    for (const seed of ['01', '02', '03', '04', '05'].map((byte) => byte.repeat(32))) {
+    const texts = [
+      'Zwölf Boxkämpfer jagen Viktor quer über den großen Sylter Deich, sagt QUENTIN!',
+      'Falsches Üben von Xylophonmusik quält jeden größeren Zwerg.',
+      'Mit freundlichen Grüßen\r\nMaria Schmidt, Bahnhofstraße 12, 80335 München',
+    ];
+    // 160 personas, three texts each.
+    for (let index = 0; index < 160; index += 1) {
+      const seed = index.toString(16).padStart(2, '0').repeat(32);
       const profile = motorProfile(seed);
       const clumsy = { ...profile, typing: { ...profile.typing, typoRate: 0.2 } };
-      const plan = (levelsOf: (key: string) => KeyLevels) =>
-        planTyping(text, levelsOf, clumsy, new SeededRandom(seed, 'typos'), { typos: true });
-      const now = plan((key) => input.levelsOf(key));
-      expect(now.typos).toBeGreaterThan(0);
-      expect(now).toEqual(plan(old));
+      for (const text of texts) {
+        const plan = (levelsOf: (key: string) => KeyLevels) =>
+          planTyping(text, levelsOf, clumsy, new SeededRandom(seed, 'typos'), { typos: true });
+        const now = plan((key) => input.levelsOf(key));
+        expect(now.typos).toBeGreaterThan(0);
+        expect(now).toEqual(plan(old));
+      }
     }
+    await input.close();
+  });
+
+  it('caches a display that refuses XKB to the announcer, and opens a broken connection again (the review of #115)', async () => {
+    // An X error at UseExtension (BadAccess) was taken for a broken
+    // connection: the announcer was opened again at every lending.
+    const connect = X11Connection.connect.bind(X11Connection);
+    const connects = vi.spyOn(X11Connection, 'connect');
+    try {
+      const refused = await X11Input.open(display.name);
+      connects.mockImplementationOnce(async (name) => {
+        const connection = await connect(name);
+        connection.request = () => Promise.reject(new X11Error('BadAccess', 10));
+        return connection;
+      });
+      for (const text of ['ж', 'ю', 'жю']) {
+        await refused.unprepare(await refused.prepare(text));
+      }
+      expect(connects).toHaveBeenCalledTimes(2);
+      await refused.close();
+      connects.mockClear();
+      // A connection that broke in the middle of the same request (no
+      // error code): the next lending opens it again.
+      const broken = await X11Input.open(display.name);
+      connects.mockImplementationOnce(async (name) => {
+        const connection = await connect(name);
+        connection.request = () =>
+          Promise.reject(new X11Error('the X server closed the connection'));
+        return connection;
+      });
+      for (const text of ['ж', 'ю']) {
+        await broken.unprepare(await broken.prepare(text));
+      }
+      // Open, the broken announcer, and the one opened again.
+      expect(connects).toHaveBeenCalledTimes(3);
+      await broken.close();
+    } finally {
+      connects.mockRestore();
+    }
+  });
+
+  it('lends the key lent at the press only once it has no symbol: a typing that starts meanwhile keeps its own (the review of #115)', async () => {
+    // A key let up on the spare is reset a moment later; a character lent
+    // the spare in that moment lost its symbol to the reset (as F252 for
+    // the keys `prepare` lends).
+    const input = await X11Input.open(display.name);
+    const connection = await X11Connection.connect(display.name);
+    const { minKeycode } = connection.setup;
+    const spare = input.levelsOf('ж').keycode ?? -1;
+    await input.keyDown('ж');
+    const up = input.keyUp('ж');
+    await input.keyDown('ю');
+    await up;
+    await input.flush();
+    expect((await connection.keyboardMapping())[spare - minKeycode]?.slice(0, 2)).toEqual([
+      unicodeKeysym('ю'),
+      unicodeKeysym('Ю'),
+    ]);
+    await input.keyUp('ю');
+    await input.flush();
+    expect(
+      (await connection.keyboardMapping())[spare - minKeycode]?.every((keysym) => keysym === 0),
+    ).toBe(true);
+    connection.close();
     await input.close();
   });
 });
@@ -672,6 +745,205 @@ describe('the input of a display of another layout', () => {
     } finally {
       await azerty.stop();
       pool.release(french);
+    }
+  });
+
+  /** Starts a display with a layout for the time of `run`. */
+  const onLayout = async (layout: string, run: (name: string) => Promise<void>) => {
+    const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout });
+    try {
+      await run(started.display.name);
+    } finally {
+      await started.display.stop();
+      pool.release(started.number);
+    }
+  };
+
+  it('lends a capital whose small letter has a key of its own that key’s twin, typed with Shift (the review of #115)', async () => {
+    // `Ç` on the French layout: `ç` is a key, `Ç` on no key and made by
+    // no dead key. It was lent a key of its own, typed without Shift.
+    await onLayout('fr', async (name) => {
+      const input = await X11Input.open(name);
+      const connection = await X11Connection.connect(name);
+      const small = input.levelsOf('ç');
+      expect(small).toMatchObject({ onLayout: true, shift: false });
+      const lending = await input.prepare('Ça va, ça');
+      expect(lending.characters).toEqual(['ç']);
+      const capital = input.levelsOf('Ç');
+      expect(capital).toMatchObject({ onLayout: false, shift: true });
+      expect(capital.keycode).not.toBe(small.keycode);
+      // `ç` keeps its own key.
+      expect(input.levelsOf('ç').keycode).toBe(small.keycode);
+      const row = (await connection.keyboardMapping())[
+        (capital.keycode ?? 0) - connection.setup.minKeycode
+      ];
+      expect(row?.slice(0, 2)).toEqual([unicodeKeysym('ç'), unicodeKeysym('Ç')]);
+      await input.unprepare(lending);
+      connection.close();
+      await input.close();
+    });
+  });
+
+  it('types Polish, Romanian and Czech letters on their keys: the legacy symbols of Latin-2 (the review of #115)', async () => {
+    // `aogonek`, `lstroke`, `abreve`: only `š` and `ž` of them were
+    // known, and `ą` on the Polish layout was typed with a dead key, `ł`
+    // on a lent key.
+    await onLayout('pl', async (name) => {
+      const input = await X11Input.open(name);
+      for (const letter of Array.from('ąćęłńóśźżĄĆĘŁŃÓŚŹŻ')) {
+        expect(input.levelsOf(letter), letter).toMatchObject({
+          onLayout: true,
+          altGr: true,
+          compose: null,
+        });
+      }
+      await input.close();
+    });
+    await onLayout('ro(std)', async (name) => {
+      const input = await X11Input.open(name);
+      for (const letter of Array.from('ăâîșțĂÂÎȘȚ')) {
+        expect(input.levelsOf(letter), letter).toMatchObject({
+          onLayout: true,
+          altGr: false,
+          compose: null,
+        });
+      }
+      await input.close();
+    });
+  });
+
+  /**
+   * The letters of a language a page of that language is written with,
+   * capitals with them.
+   */
+  const LETTERS: Readonly<Record<string, string>> = {
+    de: 'abcdefghijklmnopqrstuvwxyzäöüß',
+    fr: 'abcdefghijklmnopqrstuvwxyzàâæçéèêëîïôœùûüÿ',
+    it: 'abcdefghijklmnopqrstuvwxyzàèéìòù',
+    es: 'abcdefghijklmnopqrstuvwxyzáéíñóúü',
+    pt: 'abcdefghijklmnopqrstuvwxyzàáâãçéêíóôõú',
+    pl: 'abcdefghijklmnopqrstuvwxyząćęłńóśźż',
+    ro: 'abcdefghijklmnopqrstuvwxyzăâîșț',
+    sv: 'abcdefghijklmnopqrstuvwxyzåäöé',
+    nl: 'abcdefghijklmnopqrstuvwxyz',
+    en: 'abcdefghijklmnopqrstuvwxyz',
+  };
+
+  /**
+   * What no key and no dead key of the layout makes, for the letters of a
+   * language: lent a key, which a page hears with no `code`. Each is a
+   * letter the keyboard sold there has no key for either (`œ` and `Ç` on
+   * AZERTY, `Ç` on the Swiss keyboard, `æ` and `œ` on the Canadian ones).
+   */
+  const LENT: Readonly<Record<string, string>> = {
+    'fr fr': 'œÇŒ',
+    'ch(fr) fr': 'Ç',
+    'ca(fr) fr': 'æœÆŒ',
+    'ca(multix) fr': 'æœÆŒ',
+  };
+
+  it('types every letter of a persona’s language on a key or with a dead key, for every locale a persona gets (the review of #115)', async () => {
+    // A Quebec persona in Camoufox, which did not compose dead keys, typed
+    // `à`, `è`, `ù`, `ç`, `â`, `ê` on lent keys: in every sentence a key
+    // no keyboard has. Both engines compose dead keys now; what is left
+    // lent is a letter the country's keyboard has no key for either.
+    const locales = [
+      'de-AT',
+      'nl-BE',
+      'fr-BE',
+      'en-CA',
+      'fr-CA',
+      'de-CH',
+      'fr-CH',
+      'it-CH',
+      'de-DE',
+      'es-ES',
+      'fr-FR',
+      'en-GB',
+      'en-IE',
+      'it-IT',
+      'fr-LU',
+      'nl-NL',
+      'pl-PL',
+      'pt-PT',
+      'ro-RO',
+      'sv-SE',
+      'en-US',
+      'en-XX',
+      'es-MX',
+      'pt-BR',
+    ];
+    const cases = new Map<string, string>();
+    for (const locale of locales) {
+      for (const os of ['linux', 'windows'] as const) {
+        const language = locale.slice(0, 2);
+        cases.set(`${keyboardLayoutOf(locale, os)} ${language}`, language);
+      }
+    }
+    const found: Record<string, string> = {};
+    for (const [key, language] of cases) {
+      const layout = key.split(' ')[0] ?? 'us';
+      await onLayout(layout, async (name) => {
+        const input = await X11Input.open(name, { deadKeys: true });
+        const letters = LETTERS[language] ?? '';
+        const lent = Array.from(letters + letters.toUpperCase()).filter(
+          (letter) => !input.levelsOf(letter).onLayout,
+        );
+        if (lent.length > 0) {
+          found[key] = lent.join('');
+        }
+        await input.close();
+      });
+    }
+    expect(found).toEqual(LENT);
+  });
+});
+
+describe('the keyboard focus of a display', () => {
+  it('gives the largest window shown the focus, as a window manager does, and says when none is shown', async () => {
+    // Firefox composes dead keys only in a window with the focus, which no
+    // window manager gives it on a bare display (the review of #115).
+    const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout: 'de' });
+    try {
+      expect(await focusTopWindow(started.display.name, 0)).toBeNull();
+      const connection = await X11Connection.connect(started.display.name);
+      const { root } = connection.setup;
+      // Two windows shown, and one hidden that is larger still.
+      const make = (width: number, height: number, shown: boolean) => {
+        const id = connection.newResourceId();
+        const body = Buffer.alloc(28);
+        body.writeUInt32LE(id, 0);
+        body.writeUInt32LE(root, 4);
+        body.writeUInt16LE(width, 12);
+        body.writeUInt16LE(height, 14);
+        // Class InputOutput (1), visual and depth copied from the parent.
+        body.writeUInt16LE(1, 18);
+        connection.send(OPCODE.createWindow, 0, body);
+        if (shown) {
+          const map = Buffer.alloc(4);
+          map.writeUInt32LE(id, 0);
+          // MapWindow (8).
+          connection.send(8, 0, map);
+        }
+        return id;
+      };
+      make(200, 100, true);
+      const large = make(640, 480, true);
+      make(800, 600, false);
+      await connection.sync();
+      expect(await connection.queryTree(root)).toHaveLength(3);
+      expect(await connection.windowState(large)).toEqual({
+        viewable: true,
+        width: 640,
+        height: 480,
+      });
+      expect(await focusTopWindow(started.display.name)).toBe(large);
+      const focus = await connection.request(OPCODE.getInputFocus, 0);
+      expect(focus.readUInt32LE(8)).toBe(large);
+      connection.close();
+    } finally {
+      await started.display.stop();
+      pool.release(started.number);
     }
   });
 });
