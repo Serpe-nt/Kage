@@ -729,10 +729,16 @@ impl Work {
                 reading: record.reading,
             }));
         }
-        if store.requests().get(id).await?.is_none() {
+        let Some(written) = store.requests().get(id).await? else {
             // Its id was written down and the process went away before the
             // request was: it begins now.
             return Ok(Ok(None));
+        };
+        if written.job_id.is_none() {
+            // A carried fetch's request whose server went away before it
+            // was made the job's is the job's that takes it up (review of
+            // #113).
+            store.requests().adopt(id, self.job).await?;
         }
         Ok(Ok(Some(store.attempts().list_for_request(id).await?)))
     }
@@ -912,6 +918,9 @@ impl Work {
                 tracing::warn!(job = %self.job, %request, %error, "an item of a job could not be written; it waits");
                 store_failed()
             }
+            // Another claim holds the job: the item is its to end, and
+            // nothing more of it is written here (review of #113).
+            Err(error) if error.is_lease_lost() => ItemEnd::Stopped,
             // The request, an attempt or the result was written meanwhile
             // by another worker of the job: a claim that lost the job and
             // still had the request under way. What it wrote is the
@@ -2110,16 +2119,20 @@ impl Runner {
                     ..planned.planned.order
                 };
                 // A lost lease ends the runner's writes here (review of
-                // #113); any other failure leaves the request as it is.
-                if let Err(error) = self
+                // #113); any other failure leaves the request as it is,
+                // and says so.
+                match self
                     .work
                     .engine
                     .pipeline
                     .abandon(request, order, earlier, reason, self.lease())
                     .await
-                    && error.is_lease_lost()
                 {
-                    return Err(error.into());
+                    Ok(_) => {}
+                    Err(error) if error.is_lease_lost() => return Err(error.into()),
+                    Err(error) => {
+                        tracing::warn!(job = %self.job.id, %request, %error, "a request could not be ended");
+                    }
                 }
             }
         }

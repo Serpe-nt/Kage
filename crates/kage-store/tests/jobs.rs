@@ -1692,7 +1692,7 @@ async fn a_worker_whose_lease_was_taken_over_ends_none_of_the_jobs_requests() {
             &FetchRecord {
                 id: ResultId::new(),
                 request_id: orphan.id,
-                ..ended
+                ..ended.clone()
             },
             new,
         )
@@ -1701,24 +1701,57 @@ async fn a_worker_whose_lease_was_taken_over_ends_none_of_the_jobs_requests() {
     let adopted = db.store.requests().get(orphan.id).await.unwrap().unwrap();
     assert_eq!(adopted.job_id, Some(parent.id));
     assert_eq!(adopted.outcome, Some(Outcome::ProviderError));
+
+    // Nor is a request of no job but of another key (review of #113's
+    // fourth round).
+    let other = common::api_key("other", &[Scope::Fetch]);
+    db.store.api_keys().insert(&other).await.unwrap();
+    let stranger = common::request(Some(other.id));
+    db.store.requests().insert(&stranger).await.unwrap();
+    let refused = db
+        .store
+        .results()
+        .insert_under(
+            &FetchRecord {
+                id: ResultId::new(),
+                request_id: stranger.id,
+                ..ended
+            },
+            new,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(refused, StoreError::OtherJob { .. }),
+        "{refused:?}"
+    );
+    let kept = db.store.requests().get(stranger.id).await.unwrap().unwrap();
+    assert_eq!((kept.job_id, kept.outcome), (None, None));
 }
 
 /// Review of #113's third round: a job created under its lease (a fetch
 /// carried on as a job) makes the requests its items name its own in the
 /// same transaction; one not written yet (its begin outlasted the wall
-/// time) does not keep the job from being created.
+/// time) does not keep the job from being created. A request of another
+/// key is never made the job's, there or by `adopt` (review of #113's
+/// fourth round).
 #[tokio::test]
 async fn a_job_created_under_its_lease_makes_its_written_requests_its_own() {
     let db = TestDb::migrated().await;
     let key = common::seed_key(&db.store).await;
+    let other = common::api_key("other", &[Scope::Fetch]);
+    db.store.api_keys().insert(&other).await.unwrap();
     let start = now();
-    let carried = job(key.id, start, 2);
+    let carried = job(key.id, start, 3);
     let written = common::request(Some(key.id));
     db.store.requests().insert(&written).await.unwrap();
+    let theirs = common::request(Some(other.id));
+    db.store.requests().insert(&theirs).await.unwrap();
     let unwritten = kage_core::ids::RequestId::new();
-    let mut items = items_of(&carried);
+    let mut items = items(&carried, &["a.example", "b.example", "c.example"]);
     items[0].request_id = Some(written.id);
     items[1].request_id = Some(unwritten);
+    items[2].request_id = Some(theirs.id);
     let created = db
         .store
         .jobs()
@@ -1735,6 +1768,33 @@ async fn a_job_created_under_its_lease_makes_its_written_requests_its_own() {
     let adopted = db.store.requests().get(written.id).await.unwrap().unwrap();
     assert_eq!(adopted.job_id, Some(carried.id));
     assert!(db.store.requests().get(unwritten).await.unwrap().is_none());
+    let kept = db.store.requests().get(theirs.id).await.unwrap().unwrap();
+    assert_eq!(kept.job_id, None);
+    assert!(
+        !db.store
+            .requests()
+            .adopt(theirs.id, carried.id)
+            .await
+            .unwrap()
+    );
+    let kept = db.store.requests().get(theirs.id).await.unwrap().unwrap();
+    assert_eq!(kept.job_id, None);
+    // Nor is a request of another job, by `adopt`.
+    let elsewhere = job(key.id, start, 0);
+    db.store
+        .jobs()
+        .create(&elsewhere, &[], start)
+        .await
+        .unwrap();
+    assert!(
+        !db.store
+            .requests()
+            .adopt(written.id, elsewhere.id)
+            .await
+            .unwrap()
+    );
+    let kept = db.store.requests().get(written.id).await.unwrap().unwrap();
+    assert_eq!(kept.job_id, Some(carried.id));
 }
 
 /// The API writes what a crawl shows before its worker begins only while

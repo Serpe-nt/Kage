@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE requests SET job_id = $2\n             WHERE id = $1 AND (job_id IS NULL OR job_id = $2)\n               AND api_key_id IS NOT DISTINCT FROM (SELECT api_key_id FROM jobs WHERE id = $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7615a6217b6e0345d2af1da39994f08b1a09e3ac3f9aeecc7685d310bcdd316b"
+}

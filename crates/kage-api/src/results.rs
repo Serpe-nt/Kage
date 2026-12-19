@@ -221,15 +221,17 @@ pub(crate) async fn result(
         .get_by_request(id)
         .await
         .map_err(|error| ApiError::internal(&error))?;
-    // The job's item of a request that has no result yet.
-    let item = match (&record, request.job_id) {
-        (None, Some(_)) => state
+    // The job's item of a request that has no result yet, whatever the
+    // request says of its job: a carried fetch's may not say it yet
+    // (review of #113).
+    let item = match &record {
+        None => state
             .store()
             .job_items()
             .find_by_request(id)
             .await
             .map_err(|error| ApiError::internal(&error))?,
-        _ => None,
+        Some(_) => None,
     };
     // A request whose item ended without a result has ended with it
     // (F109): it is not running.
