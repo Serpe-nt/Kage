@@ -2215,19 +2215,26 @@ async fn a_job_given_back_gives_the_reason_of_the_time_it_gives() {
     let paused = api
         .job_until(&token, &job, |job| job["state"] == "paused")
         .await;
-    assert_eq!(paused["paused"]["reason"], "budget_exhausted", "{paused}");
     let until: DateTime<Utc> = paused["paused"]["until"].as_str().unwrap().parse().unwrap();
-    let days = [
-        midnight_after(began),
-        midnight_after(Utc::now().date_naive()),
-    ];
-    assert!(days.contains(&until), "{paused}");
-    let items = api.job_items(&token, &job).await;
-    let states: Vec<&str> = items
-        .iter()
-        .map(|item| item["state"].as_str().unwrap())
-        .collect();
-    assert_eq!(states, ["queued", "succeeded", "queued"], "{items:?}");
+    if Utc::now().date_naive() == began {
+        assert_eq!(paused["paused"]["reason"], "budget_exhausted", "{paused}");
+        assert_eq!(until, midnight_after(began), "{paused}");
+        let items = api.job_items(&token, &job).await;
+        let states: Vec<&str> = items
+            .iter()
+            .map(|item| item["state"].as_str().unwrap())
+            .collect();
+        assert_eq!(states, ["queued", "succeeded", "queued"], "{items:?}");
+    } else {
+        // The test ran over midnight: the key's day turned before the job
+        // was given back, its third page was read, and only the retry is
+        // left (as on a gate run at 23:59:54 UTC).
+        let reason = paused["paused"]["reason"].as_str().unwrap();
+        assert!(
+            ["budget_exhausted", "no_persona"].contains(&reason),
+            "{paused}"
+        );
+    }
 
     api.call(
         Method::POST,
