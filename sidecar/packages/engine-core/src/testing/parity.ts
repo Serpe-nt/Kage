@@ -3231,7 +3231,16 @@ export function defineParitySuite(subject: ParitySubject): void {
      * held. A key is its `code`; keys lent to characters have none, and
      * are told apart by the character (`key` is the same down and up).
      */
-    const keysAndHolds = (report: ReturnType<typeof inputReportOf>) => {
+    /**
+     * The keys of a report and how long each was held, by the time the
+     * browser stamped each event with (`event.timeStamp`, the platform's
+     * time of the key), or by when the page's handler ran (`t`): a page
+     * whose main thread stalls handles the keys of the stall together.
+     */
+    const keysAndHolds = (
+      report: ReturnType<typeof inputReportOf>,
+      clock: 'stamp' | 't' = 'stamp',
+    ) => {
       const keys = report.events.filter(
         (event) =>
           (event.type === 'keydown' || event.type === 'keyup') &&
@@ -3243,12 +3252,13 @@ export function defineParitySuite(subject: ParitySubject): void {
       for (const event of keys) {
         const code = event.code ?? '';
         const id = code === '' ? `|${event.key ?? ''}` : code;
+        const time = clock === 'stamp' ? (event.stamp ?? event.t) : event.t;
         if (event.type === 'keydown') {
-          down.set(id, event.t);
+          down.set(id, time);
         } else {
           const at = down.get(id);
           if (at !== undefined) {
-            holds.push([event.key ?? '', code, Math.round(event.t - at)]);
+            holds.push([event.key ?? '', code, Math.round(time - at)]);
             down.delete(id);
           }
         }
@@ -3357,6 +3367,40 @@ export function defineParitySuite(subject: ParitySubject): void {
       const spaces = holds.filter(([, code]) => code === 'Space').map(([, , held]) => held);
       expect(lent).toHaveLength(16);
       expect(median(lent)).toBeGreaterThan(0.75 * median(spaces));
+    });
+
+    it('measures how long a key is held by the browser’s time of it, which a page’s stall does not bunch (the review of #115)', async () => {
+      // A Chrome main thread that stalled 280 ms during `в`'s hold handed
+      // the page `г` and `д` with holds of 1 ms by the handler's clock
+      // (a flake of browser-07). The browser stamps each event with the
+      // platform's time of the key: those holds are the hand's.
+      const text = 'abcdefgh';
+      const run = await withContext('stall', (context) =>
+        flow(context, {
+          behavior: { seed: SEEDS.first, typos: false },
+          timeout_ms: 60_000,
+          actions: [
+            { action: 'goto', url: named('/input/?stall=c') },
+            { action: 'wait_for', selector: 'body[data-ready]' },
+            { action: 'click', selector: '#field' },
+            { action: 'type', selector: '#field', text },
+            { action: 'wait_for', ms: 300 },
+            { action: 'extract', capture: DOM },
+          ],
+        }),
+      );
+      expect(run.steps.every((step) => step.ok)).toBe(true);
+      const report = inputReportOf(run.steps.at(-1)?.capture?.dom_html ?? null);
+      expect(report.field).toBe(text);
+      const byStamp = keysAndHolds(report).holds;
+      const byHandler = keysAndHolds(report, 't').holds;
+      measured('holds over a stall', {
+        stamp: byStamp.map(([key, , held]) => `${key}:${held}`),
+        handler: byHandler.map(([key, , held]) => `${key}:${held}`),
+      });
+      // The stall bunched the handler's clock, not the browser's stamps.
+      expect(byHandler.filter(([, , held]) => held < 25).length).toBeGreaterThan(0);
+      expect(byStamp.filter(([, , held]) => held < 25)).toEqual([]);
     });
 
     it('names a key lent after the display’s first key, as a keyboard names it (QA round four typing-01)', async () => {
@@ -3514,8 +3558,8 @@ export function defineParitySuite(subject: ParitySubject): void {
       // On Canadian French `à`, `è`, `ù` come from the dead grave, `ç`
       // from the dead cedilla, `â`, `ê` from the dead circumflex: Camoufox
       // composed none of them, and lent each a key with no `code`, in
-      // every sentence. (A persona claiming Windows types on the Canadian
-      // Multilingual Standard, which has `à`, `è`, `ù`, `ç` on keys.)
+      // every sentence. Windows gives Quebec the same keyboard: a persona
+      // types on it whatever system it claims.
       const text = 'Ça va à Montréal, très où? Être, ÉTÉ, Noël.';
       const report = await typeIntoField('fr-ca-letters', text, {
         locale: 'fr-CA',
@@ -3620,9 +3664,9 @@ export function defineParitySuite(subject: ParitySubject): void {
     });
 
     it('types where the hand clicks after the page opened a window of its own (the review of #115)', async () => {
-      // A window manager gives a window that opens the focus, and gives it
-      // back to the window clicked on. The display has none: the keys must
-      // still reach the page the hand clicked, and compose there.
+      // A window that opens takes the focus; the flow puts its page in
+      // front again (`keepFront`), and the hand clicks the field. The keys
+      // must reach that page, and compose there.
       const text = 'été où';
       const run = await withContext('window', (context) =>
         flow(context, {
@@ -3653,11 +3697,63 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(report.field).toBe(text);
       expect(keys.filter((event) => event.code === '')).toEqual([]);
       expect(report.focused).toBe(true);
-      // The window opened took the focus, and the click gave it back.
       const focusOf = report.events
         .filter((event) => event.type === 'blur' || event.type === 'focus')
-        .map((event) => event.type);
+        .map((event) => `${event.type}:${event.target ?? 'window'}`);
       measured('focus after a window opened', { focusOf });
+      // The page lost the focus to the window it opened, and had it again:
+      // Firefox's focus is its own (with `focusmanager.testmode` on, or
+      // locked on by the build, a page never loses it).
+      const blurred = focusOf.indexOf('blur:window');
+      expect(blurred).toBeGreaterThanOrEqual(0);
+      expect(focusOf.slice(blurred + 1).some((entry) => entry.startsWith('focus:'))).toBe(true);
+    });
+
+    it('types composed letters after a window a page opened was closed outside a flow (the review of #115)', async () => {
+      // Outside a flow a tab or window a page opened is closed, and every
+      // request but the first gets a fresh tab: the browser's window must
+      // have the keyboard focus again, as a window manager gives it.
+      const text = 'été où';
+      const runs = await withContext('window-closed', async (context) => [
+        await flow(context, {
+          behavior: { seed: SEEDS.first, typos: false },
+          timeout_ms: 60_000,
+          actions: [
+            { action: 'goto', url: named('/input/') },
+            { action: 'wait_for', selector: 'body[data-ready]' },
+            { action: 'click', selector: '#window' },
+            { action: 'wait_for', ms: 1500 },
+            { action: 'extract', capture: DOM },
+          ],
+        }),
+        await flow(context, {
+          behavior: { seed: SEEDS.first, typos: false },
+          timeout_ms: 60_000,
+          actions: [
+            { action: 'goto', url: named('/input/') },
+            { action: 'wait_for', selector: 'body[data-ready]' },
+            { action: 'wait_for', ms: 600 },
+            { action: 'click', selector: '#field' },
+            { action: 'type', selector: '#field', text },
+            { action: 'wait_for', ms: 300 },
+            { action: 'extract', capture: DOM },
+          ],
+        }),
+      ]);
+      expect(runs.every((run) => run.steps.every((step) => step.ok))).toBe(true);
+      const [opener, typed] = runs.map((run) =>
+        inputReportOf(run.steps.at(-1)?.capture?.dom_html ?? null),
+      );
+      expect(opener?.opened).toBe(true);
+      const keys = (typed?.events ?? []).filter((event) => event.type === 'keydown');
+      measured('typing after a window was closed', {
+        field: typed?.field,
+        focused: typed?.focused,
+        keys: keys.map((event) => [event.key, event.code]),
+      });
+      expect(typed?.field).toBe(text);
+      expect(keys.filter((event) => event.code === '')).toEqual([]);
+      expect(typed?.focused).toBe(true);
     });
 
     it('gives the window the keyboard focus a desktop gives it: a page with no input has it (the review of #115)', async () => {
