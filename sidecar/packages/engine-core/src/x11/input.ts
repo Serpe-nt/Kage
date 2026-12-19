@@ -7,6 +7,8 @@ import {
   KEYSYM_LEVEL3,
   KEYSYM_SHIFT,
   NAMED_KEYSYMS,
+  SPACING_ACCENTS,
+  characterOf,
   keysymsOf,
   unicodeKeysym,
 } from './keysyms.js';
@@ -58,6 +60,75 @@ const CODELESS_KEYCODES: ReadonlySet<number> = new Set([
   8, 120, 149, 154, 168, 178, 183, 184, 217, 219, 222, 230,
 ]);
 
+/**
+ * The keys next to each letter key, by evdev key code, for the typos a
+ * finger makes (QA round four typing-04): the table the typo planner used
+ * for every layout up to F244, written by the letters of the German QWERTZ
+ * keyboard, here taken as the keys those letters are on. On the German
+ * layout a typo is what it was; on any other a slip lands on the key next
+ * to the one meant, whatever that key types there.
+ */
+const NEIGHBOUR_KEYS: ReadonlyMap<number, readonly number[]> = (() => {
+  const keycodes = new Map<string, number>();
+  for (const [row, first] of [
+    ['qwertzuiop', 24],
+    ['asdfghjkl', 38],
+    ['yxcvbnm', 52],
+  ] as const) {
+    Array.from(row).forEach((letter, index) => keycodes.set(letter, first + index));
+  }
+  const table: Readonly<Record<string, string>> = {
+    a: 'qsy',
+    b: 'vghn',
+    c: 'xdfv',
+    d: 'serfcx',
+    e: 'wrsd',
+    f: 'drtgvc',
+    g: 'ftzhbv',
+    h: 'gzujnb',
+    i: 'ujko',
+    j: 'huikmn',
+    k: 'jiolm',
+    l: 'kop',
+    m: 'njk',
+    n: 'bhjm',
+    o: 'iklp',
+    p: 'ol',
+    q: 'wa',
+    r: 'edft',
+    s: 'awedxy',
+    t: 'rfgz',
+    u: 'zhji',
+    v: 'cfgb',
+    w: 'qase',
+    x: 'ysdc',
+    y: 'asx',
+    z: 'tghu',
+  };
+  return new Map(
+    Object.entries(table).map(([letter, next]) => [
+      keycodes.get(letter) ?? 0,
+      Array.from(next).map((neighbour) => keycodes.get(neighbour) ?? 0),
+    ]),
+  );
+})();
+
+/** A letter of any script. */
+const LETTER = /^\p{L}$/u;
+
+/**
+ * The letter a character with a case is typed with Shift from (`ñ` for
+ * `Ñ`), so that a key lent to it carries both, as a keyboard's key does;
+ * the character itself for anything else (`ß`, whose capital is `SS`,
+ * `İ`, whose small letter is two).
+ */
+export function lendingBaseOf(character: string): string {
+  const small = character.toLowerCase();
+  return small !== character && Array.from(small).length === 1 && small.toUpperCase() === character
+    ? small
+    : character;
+}
+
 /** Where a key symbol sits on the keyboard. */
 export interface KeyPosition {
   readonly keycode: number;
@@ -84,7 +155,10 @@ export class Keymap {
    */
   readonly spares: readonly number[];
 
-  constructor(rows: readonly (readonly number[])[], minKeycode: number) {
+  constructor(
+    private readonly rows: readonly (readonly number[])[],
+    private readonly minKeycode: number,
+  ) {
     let spare: number | null = null;
     const empty: number[] = [];
     const levels = [
@@ -138,6 +212,23 @@ export class Keymap {
     }
     return null;
   }
+
+  /**
+   * The letters on the keys next to a letter's key, on its level (plain or
+   * with Shift), in the order of {@link NEIGHBOUR_KEYS}: the slips of a
+   * typo on this layout (typing-04). Empty for a key with no neighbours
+   * there, or a level with AltGr.
+   */
+  neighboursOf(position: KeyPosition): string {
+    if (position.altGr) {
+      return '';
+    }
+    const column = position.shift ? 1 : 0;
+    return (NEIGHBOUR_KEYS.get(position.keycode) ?? [])
+      .map((keycode) => characterOf(this.rows[keycode - this.minKeycode]?.[column] ?? 0))
+      .filter((character): character is string => character !== null && LETTER.test(character))
+      .join('');
+  }
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -160,6 +251,8 @@ export class X11Input implements InputDevice {
   private readonly prepared = new Map<string, number>();
   /** How many lendings hold each of those characters. */
   private readonly holders = new Map<string, number>();
+  /** Keys `unprepare` gave back and has not yet reset to no symbol (F252). */
+  private readonly returning = new Set<number>();
   /** Keys down, by the key code each went down on. */
   private readonly down = new Map<string, number>();
   /** The connection that announces a changed keyboard, once opened; `null` when it cannot be. */
@@ -265,12 +358,14 @@ export class X11Input implements InputDevice {
   levelsOf(key: string): KeyLevels {
     const position = this.position(key);
     if (position !== null) {
+      const neighbours = LETTER.test(key) ? this.keymap.neighboursOf(position) : '';
       return {
         shift: position.shift,
         altGr: position.altGr,
         onLayout: true,
         keycode: position.keycode,
         compose: null,
+        ...(neighbours === '' ? {} : { neighbours }),
       };
     }
     const compose = this.composed(key);
@@ -278,20 +373,48 @@ export class X11Input implements InputDevice {
       return { shift: false, altGr: false, onLayout: true, keycode: null, compose };
     }
     // A character the layout lacks is on the key `prepare` lent it, or
-    // else lent the one spare key when it is pressed.
-    const keycode = this.prepared.get(key) ?? this.keymap.spare;
-    return { shift: false, altGr: false, onLayout: false, keycode, compose: null };
+    // else lent the one spare key when it is pressed. A capital is on its
+    // small letter's key, with Shift, as on a keyboard (F244).
+    const base = this.lendingBase(key);
+    const keycode = this.prepared.get(base) ?? this.keymap.spare;
+    return { shift: base !== key, altGr: false, onLayout: false, keycode, compose: null };
+  }
+
+  /**
+   * The character whose key a character the layout lacks is typed on: its
+   * small letter, for a capital whose small letter the layout lacks too
+   * (`Ñ` on `ñ`'s key, with Shift); the character itself otherwise.
+   */
+  private lendingBase(key: string): string {
+    const base = lendingBaseOf(key);
+    return base === key || this.position(base) !== null || this.composed(base) !== null
+      ? key
+      : base;
+  }
+
+  /** The symbols a lent key gets for a character: plain and with Shift. */
+  private lentRow(base: string): number[] {
+    const plain = unicodeKeysym(base);
+    const capital = base.toUpperCase();
+    const shifted = lendingBaseOf(capital) === base ? unicodeKeysym(capital) : plain;
+    return Array.from({ length: this.rowWidth }, (_unused, column) =>
+      column === 0 ? plain : column === 1 ? shifted : 0,
+    );
   }
 
   /**
    * The dead key and the letter that make a character the layout has no
-   * key for (`é`: `´` and `e`), where the layout has both; `null` otherwise.
+   * key for (`é`: `´` and `e`), where the layout has both; the dead key and
+   * the space bar for an accent the layout has no key for (`^` on the
+   * German layout: its dead key, then a space; F244); `null` otherwise.
    */
   private composed(key: string): { dead: string; base: string } | null {
     if (!this.deadKeys || NAMED_KEYSYMS[key] !== undefined || DEAD_KEYSYMS[key] !== undefined) {
       return null;
     }
-    const [base, mark, ...rest] = key.normalize('NFD');
+    const accent = SPACING_ACCENTS[key];
+    const [base, mark, ...rest] =
+      accent === undefined ? Array.from(key.normalize('NFD')) : [' ', accent];
     const dead = mark === undefined ? undefined : DEAD_KEYS[mark];
     if (base === undefined || dead === undefined || rest.length > 0) {
       return null;
@@ -309,28 +432,38 @@ export class X11Input implements InputDevice {
    * key: a press of such a character is then as prompt as any other.
    * Characters beyond the spare keys there are borrow the one spare key
    * when they are pressed, as before. A character another call holds a key
-   * for already is held once more, on the same key.
+   * for already is held once more, on the same key. A capital is lent its
+   * small letter's key, which carries both, as a keyboard's key does, and
+   * is typed on it with Shift (F244).
    */
   async prepare(text: string): Promise<Lending> {
     const taken = new Set(this.prepared.values());
-    const free = this.keymap.spares.filter((keycode) => !taken.has(keycode));
-    const changes = new Map<number, number>();
+    // A key on its way back is not lent again until it has no symbol: the
+    // reset would take a new character's symbol away (F252).
+    const free = this.keymap.spares.filter(
+      (keycode) => !taken.has(keycode) && !this.returning.has(keycode),
+    );
+    const changes = new Map<number, number[]>();
     const characters: string[] = [];
-    for (const character of new Set(text)) {
+    // A capital and its small letter share a key: the capital is typed on
+    // it with Shift (F244).
+    const wanted = new Set(
+      Array.from(new Set(text))
+        .filter((character) => !this.levelsOf(character).onLayout)
+        .map((character) => this.lendingBase(character)),
+    );
+    for (const character of wanted) {
       const holders = this.holders.get(character);
       if (holders !== undefined) {
         this.holders.set(character, holders + 1);
         characters.push(character);
         continue;
       }
-      if (this.levelsOf(character).onLayout) {
-        continue;
-      }
       const keycode = free.shift();
       if (keycode === undefined) {
         break;
       }
-      changes.set(keycode, unicodeKeysym(character));
+      changes.set(keycode, this.lentRow(character));
       this.prepared.set(character, keycode);
       this.holders.set(character, 1);
       characters.push(character);
@@ -381,24 +514,33 @@ export class X11Input implements InputDevice {
     for (const character of freed.keys()) {
       this.prepared.delete(character);
     }
-    await this.connection.sync();
-    await sleep(REMAP_SETTLE_MS);
-    await this.remap(new Map([...keycodes].map((keycode) => [keycode, 0])));
+    // Held back from `prepare` until the reset is done: a typing that
+    // starts meanwhile lends another key (F252).
+    for (const keycode of keycodes) {
+      this.returning.add(keycode);
+    }
+    try {
+      await this.connection.sync();
+      await sleep(REMAP_SETTLE_MS);
+      const none = Array.from({ length: this.rowWidth }, () => 0);
+      await this.remap(new Map([...keycodes].map((keycode) => [keycode, none])));
+    } finally {
+      for (const keycode of keycodes) {
+        this.returning.delete(keycode);
+      }
+    }
     // Applications read the keyboard again now, not while the next step's input comes.
     await sleep(PREPARE_SETTLE_MS);
   }
 
   /**
-   * Gives key codes a new symbol (0: none), one request a key (rewriting
-   * the keys between them would let the server rebuild their levels), and
-   * waits until the server has them.
+   * Gives key codes new symbols (all 0: none), one request a key
+   * (rewriting the keys between them would let the server rebuild their
+   * levels), and waits until the server has them.
    */
-  private async remap(changes: ReadonlyMap<number, number>): Promise<void> {
-    for (const [keycode, keysym] of changes) {
-      this.connection.changeKeyboardMapping(
-        keycode,
-        Array.from({ length: this.rowWidth }, (_unused, column) => (column < 2 ? keysym : 0)),
-      );
+  private async remap(changes: ReadonlyMap<number, readonly number[]>): Promise<void> {
+    for (const [keycode, row] of changes) {
+      this.connection.changeKeyboardMapping(keycode, row);
     }
     await this.connection.sync();
     await this.announce();
@@ -412,38 +554,64 @@ export class X11Input implements InputDevice {
    * XKB without asking for its map events, as Chrome does: a key lent
    * after Chrome's first key on the display was named `"\u0000"`, and only
    * the keys lent before that first key were named right (QA round four
-   * typing-01). Asking XKB for a smaller key code range than the
-   * keyboard's announces a new keyboard; the range is asked for again as it
-   * was, so nothing of the keyboard changes. It goes on a connection of its
-   * own, so that this one keeps the core MappingNotify it hears now. A
-   * display without XKB, or one that refuses, announces nothing.
+   * typing-01). Asking XKB for a key code range one shorter than the
+   * keyboard's announces a new keyboard, and the server keeps the range it
+   * has (it only ever widens one): one request, and nothing of the
+   * keyboard changes. (#105 asked for the range again as the connection's
+   * setup gave it at open, a request that changed nothing where the two
+   * agree and could have widened the keyboard where they did not; F239.)
+   * It goes on a connection of its own, so that this one keeps
+   * the core MappingNotify it hears now. A display without XKB, or one that
+   * refuses the request, announces nothing from then on; a connection that
+   * could not be opened or broke is opened again at the next lending.
    */
   private async announce(): Promise<void> {
     this.announcer ??= this.openAnnouncer();
-    const announcer = await this.announcer;
+    const pending = this.announcer;
+    let announcer: Announcer | null;
+    try {
+      announcer = await pending;
+    } catch {
+      // Not opened this time (F239): the next lending tries again. A
+      // keyboard announced or not, the keys are lent: typing goes on.
+      if (this.announcer === pending) {
+        this.announcer = null;
+      }
+      return;
+    }
     if (announcer === null) {
       return;
     }
     const { minKeycode, maxKeycode } = this.connection.setup;
     try {
-      for (const max of [maxKeycode - 1, maxKeycode]) {
-        const body = Buffer.alloc(32);
-        body.writeUInt16LE(XKB.useCoreKeyboard, 0);
-        body[6] = minKeycode;
-        body[7] = max;
-        announcer.connection.send(announcer.xkb, XKB.setMap, body);
-      }
+      const body = Buffer.alloc(32);
+      body.writeUInt16LE(XKB.useCoreKeyboard, 0);
+      body[6] = minKeycode;
+      body[7] = maxKeycode - 1;
+      announcer.connection.send(announcer.xkb, XKB.setMap, body);
       await announcer.connection.sync();
-    } catch {
-      // A keyboard announced or not, the keys are lent: typing goes on.
+    } catch (error) {
+      announcer.connection.close();
+      if (this.announcer === pending) {
+        // The display refused the request: it will refuse it again, and
+        // nothing is announced from now on. A connection that broke is
+        // opened again at the next lending.
+        this.announcer =
+          error instanceof X11Error && error.code !== null ? Promise.resolve(null) : null;
+      }
     }
   }
 
-  /** Opens the connection that announces a changed keyboard; `null` without XKB. */
+  /**
+   * Opens the connection that announces a changed keyboard; `null` for a
+   * display without XKB, which stays so.
+   *
+   * @throws {X11Error} when the connection could not be opened or broke:
+   *   nothing lasting, the next lending tries again.
+   */
   private async openAnnouncer(): Promise<Announcer | null> {
-    let connection: X11Connection | null = null;
+    const connection = await X11Connection.connect(this.display);
     try {
-      connection = await X11Connection.connect(this.display);
       const extension = await connection.queryExtension('XKEYBOARD');
       if (extension === null) {
         connection.close();
@@ -458,9 +626,9 @@ export class X11Input implements InputDevice {
         return null;
       }
       return { connection, xkb: extension.majorOpcode };
-    } catch {
-      connection?.close();
-      return null;
+    } catch (error) {
+      connection.close();
+      throw error;
     }
   }
 
@@ -493,7 +661,7 @@ export class X11Input implements InputDevice {
       this.fake(FAKE.keyPress, this.modifier(KEYSYM_LEVEL3, 'AltGr'));
       return;
     }
-    const keycode = this.position(key)?.keycode ?? this.prepared.get(key);
+    const keycode = this.position(key)?.keycode ?? this.prepared.get(this.lendingBase(key));
     if (keycode !== undefined) {
       this.press(key, keycode);
       return;
@@ -507,11 +675,8 @@ export class X11Input implements InputDevice {
     if (this.lent !== null) {
       await this.keyUp(this.lent);
     }
-    const keysym = unicodeKeysym(key);
-    this.connection.changeKeyboardMapping(
-      spare,
-      Array.from({ length: this.rowWidth }, (_unused, column) => (column < 2 ? keysym : 0)),
-    );
+    // A capital on its small letter's key, typed with Shift (F244).
+    this.connection.changeKeyboardMapping(spare, this.lentRow(this.lendingBase(key)));
     await this.connection.sync();
     await this.announce();
     await sleep(REMAP_SETTLE_MS);
@@ -545,7 +710,8 @@ export class X11Input implements InputDevice {
       await this.connection.sync();
       return;
     }
-    const keycode = this.down.get(key) ?? this.position(key)?.keycode ?? this.prepared.get(key);
+    const keycode =
+      this.down.get(key) ?? this.position(key)?.keycode ?? this.prepared.get(this.lendingBase(key));
     if (keycode !== undefined) {
       this.release(key, keycode);
     }
@@ -569,7 +735,7 @@ export class X11Input implements InputDevice {
 
   async close(): Promise<void> {
     this.connection.close();
-    const announcer = await this.announcer;
+    const announcer = await this.announcer?.catch(() => null);
     announcer?.connection.close();
   }
 }

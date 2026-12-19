@@ -32,7 +32,7 @@ import {
 } from './pace.js';
 import { HUMAN_BOUNDS, MOTOR_PROFILE_LABEL, motorProfile, profileVector } from './profile.js';
 import { drawDwell, planFlick, readingPause, scrollsBack } from './scroll.js';
-import { keyIntervals, planTyping } from './typing.js';
+import { REPRESS_MS, keyIntervals, planTyping } from './typing.js';
 
 /** Twenty personas, as many as the pool has proxies. */
 const SEEDS = Array.from({ length: 20 }, (_unused, index) =>
@@ -53,6 +53,65 @@ const DEAD: Readonly<Record<string, string>> = Object.fromEntries(
   ).map(([mark, name]) => [String.fromCodePoint(mark), name]),
 );
 const MARK_OF = Object.fromEntries(Object.entries(DEAD).map(([mark, name]) => [name, mark]));
+/** Accents a dead key and the space bar make, by the mark (F244). */
+const SPACING: Readonly<Record<string, string>> = { '\u0302': '^', '\u0300': '`', '\u0303': '~' };
+const SPACING_MARK = Object.fromEntries(
+  Object.entries(SPACING).map(([mark, accent]) => [accent, mark]),
+);
+
+/**
+ * The letters next to each letter key, by the German QWERTZ letters the
+ * keys carry, as the X display's device has them (typing-04).
+ */
+const QWERTZ_NEIGHBOURS: Readonly<Record<string, string>> = {
+  a: 'qsy',
+  b: 'vghn',
+  c: 'xdfv',
+  d: 'serfcx',
+  e: 'wrsd',
+  f: 'drtgvc',
+  g: 'ftzhbv',
+  h: 'gzujnb',
+  i: 'ujko',
+  j: 'huikmn',
+  k: 'jiolm',
+  l: 'kop',
+  m: 'njk',
+  n: 'bhjm',
+  o: 'iklp',
+  p: 'ol',
+  q: 'wa',
+  r: 'edft',
+  s: 'awedxy',
+  t: 'rfgz',
+  u: 'zhji',
+  v: 'cfgb',
+  w: 'qase',
+  x: 'ysdc',
+  y: 'asx',
+  z: 'tghu',
+};
+
+/**
+ * The neighbours of each letter on a layout, small letters and capitals:
+ * `moved` names what a German letter's key types on that layout where it
+ * differs (on a US keyboard the German `z` key types `y`).
+ */
+function neighboursOn(moved: Readonly<Record<string, string>> = {}): Record<string, string> {
+  const on = (letter: string) => moved[letter] ?? letter;
+  const table: Record<string, string> = {};
+  for (const [letter, next] of Object.entries(QWERTZ_NEIGHBOURS)) {
+    const small = Array.from(next)
+      .map(on)
+      .filter((neighbour) => /^\p{L}$/u.test(neighbour))
+      .join('');
+    if (small !== '' && /^\p{L}$/u.test(on(letter))) {
+      table[on(letter)] = small;
+      table[on(letter).toUpperCase()] = small.toUpperCase();
+    }
+  }
+  return table;
+}
 
 /**
  * A keyboard as a device knows it: each key's characters, plain, with
@@ -60,7 +119,10 @@ const MARK_OF = Object.fromEntries(Object.entries(DEAD).map(([mark, name]) => [n
  * made with a dead key where the keyboard has one for it, and else lent
  * the spare key, as the X display's device does.
  */
-function keyboard(keys: readonly (readonly string[])[]): (key: string) => KeyLevels {
+function keyboard(
+  keys: readonly (readonly string[])[],
+  neighbours: Readonly<Record<string, string>> = {},
+): (key: string) => KeyLevels {
   const SPARE = 250;
   const levels = new Map<string, KeyLevels>();
   const named = ['Enter', 'Tab', 'Backspace', ' '];
@@ -73,6 +135,7 @@ function keyboard(keys: readonly (readonly string[])[]): (key: string) => KeyLev
           onLayout: true,
           keycode: 10 + index,
           compose: null,
+          ...(neighbours[character] === undefined ? {} : { neighbours: neighbours[character] }),
         });
       }
     });
@@ -82,7 +145,9 @@ function keyboard(keys: readonly (readonly string[])[]): (key: string) => KeyLev
     if (known !== undefined) {
       return known;
     }
-    const [base, mark, ...rest] = key.normalize('NFD');
+    const accent = SPACING_MARK[key];
+    const [base, mark, ...rest] =
+      accent === undefined ? Array.from(key.normalize('NFD')) : [' ', accent];
     const dead = mark === undefined ? undefined : DEAD[mark];
     if (base !== undefined && dead !== undefined && rest.length === 0) {
       if (levels.has(dead) && levels.has(base)) {
@@ -101,38 +166,49 @@ function keyboard(keys: readonly (readonly string[])[]): (key: string) => KeyLev
 /** Keys of plain ASCII characters, each written as its characters. */
 const keysOf = (keys: string) => keys.split(' ').map((key) => key.split(''));
 const letters = (row: string) => row.split('').map((letter) => [letter, letter.toUpperCase()]);
-const usLayout = keyboard([
-  ...keysOf('1! 2@ 3# 4$ 5% 6^ 7& 8* 9( 0) -_ =+'),
-  ...letters('qwertyuiopasdfghjklzxcvbnm'),
-  ...keysOf('[{ ]} \\| ;: \'" ,< .> /? `~'),
-]);
+const usLayout = keyboard(
+  [
+    ...keysOf('1! 2@ 3# 4$ 5% 6^ 7& 8* 9( 0) -_ =+'),
+    ...letters('qwertyuiopasdfghjklzxcvbnm'),
+    ...keysOf('[{ ]} \\| ;: \'" ,< .> /? `~'),
+  ],
+  neighboursOn({ y: 'z', z: 'y' }),
+);
+/** France's AZERTY, its letters only (typing-04). */
+const frenchLayout = keyboard(
+  [...letters('azertyuiopqsdfghjklmwxcvbn')],
+  neighboursOn({ q: 'a', w: 'z', a: 'q', z: 'y', y: 'w', m: ',' }),
+);
 /** The German layout, with its AltGr levels: `@` on Q, `€` on E, `{` on 7. */
-const germanLayout = keyboard([
-  ['1', '!', '¹', '¡'],
-  ['2', '"', '²'],
-  ['3', '§', '³', '£'],
-  ['4', '$', '¼', '¤'],
-  ['5', '%', '½'],
-  ['6', '&', '¬'],
-  ['7', '/', '{'],
-  ['8', '(', '['],
-  ['9', ')', ']', '±'],
-  ['0', '=', '}', '°'],
-  ['ß', '?', '\\', '¿'],
-  ['q', 'Q', '@', 'Ω'],
-  ['e', 'E', '€'],
-  ['m', 'M', 'µ', 'º'],
-  ['+', '*', '~'],
-  ['<', '>', '|'],
-  ['#', "'"],
-  [',', ';', '·', '×'],
-  ['.', ':', '…', '÷'],
-  ['-', '_', '–', '—'],
-  // The key right of ß: `´` and, with Shift, `` ` `` as dead keys, the cedilla with AltGr.
-  ['Dead:acute', 'Dead:grave', 'Dead:cedilla'],
-  ['Dead:circumflex', '°'],
-  ...letters('wrtzuiopasdfghjklyxcvbnüöä'),
-]);
+const germanLayout = keyboard(
+  [
+    ['1', '!', '¹', '¡'],
+    ['2', '"', '²'],
+    ['3', '§', '³', '£'],
+    ['4', '$', '¼', '¤'],
+    ['5', '%', '½'],
+    ['6', '&', '¬'],
+    ['7', '/', '{'],
+    ['8', '(', '['],
+    ['9', ')', ']', '±'],
+    ['0', '=', '}', '°'],
+    ['ß', '?', '\\', '¿'],
+    ['q', 'Q', '@', 'Ω'],
+    ['e', 'E', '€'],
+    ['m', 'M', 'µ', 'º'],
+    ['+', '*', '~'],
+    ['<', '>', '|'],
+    ['#', "'"],
+    [',', ';', '·', '×'],
+    ['.', ':', '…', '÷'],
+    ['-', '_', '–', '—'],
+    // The key right of ß: `´` and, with Shift, `` ` `` as dead keys, the cedilla with AltGr.
+    ['Dead:acute', 'Dead:grave', 'Dead:cedilla'],
+    ['Dead:circumflex', '°'],
+    ...letters('wrtzuiopasdfghjklyxcvbnüöä'),
+  ],
+  neighboursOn(),
+);
 /** The same keyboard, as a device that cannot say where a key lies. */
 const unplaced =
   (layout: (key: string) => KeyLevels) =>
@@ -166,6 +242,9 @@ function replay(
         mark = dead;
       } else if (action.key === 'Backspace') {
         typed.pop();
+      } else if (action.key === ' ' && mark !== '') {
+        typed.push(SPACING[mark] ?? ' ');
+        mark = '';
       } else {
         typed.push(`${action.key}${mark}`.normalize('NFC'));
         mark = '';
@@ -588,6 +667,83 @@ describe('typing', () => {
     const careful = planTyping(text, usLayout, clumsy, stream('typos'), { typos: false });
     expect(careful.typos).toBe(0);
   });
+
+  it("slips onto a key next to the one meant on the persona's own layout, on its level (typing-04)", () => {
+    // The table of neighbours was German QWERTZ's, by character, on every
+    // layout: on AZERTY a slip `s` or `y` for `a`, keys far from it.
+    const azerty = neighboursOn({ q: 'a', w: 'z', a: 'q', z: 'y', y: 'w', m: ',' });
+    const clumsy = { ...profile, typing: { ...profile.typing, typoRate: 0.3 } };
+    const sentence = 'Quand Marie a pris sa valise, Quentin attendait a la gare de Lyon';
+    let slips = 0;
+    for (const each of SEEDS.slice(0, 6)) {
+      const plan = planTyping(sentence, frenchLayout, clumsy, stream('azerty', each), {
+        typos: true,
+      });
+      const presses = plan.actions
+        .filter((action) => action.action === 'down' && action.key !== 'Shift')
+        .map((action) => action.key);
+      presses.forEach((press, index) => {
+        if (presses[index + 1] === 'Backspace') {
+          const meant = presses[index + 2] ?? '';
+          slips += 1;
+          expect(azerty[meant] ?? '', `${press} for ${meant}`).toContain(press);
+        }
+      });
+      expect(replay(plan, frenchLayout).typed).toBe(sentence);
+    }
+    expect(slips).toBeGreaterThan(10);
+    // A keyboard that cannot say where a key's neighbours are makes no typos.
+    const unknown = (key: string): KeyLevels => {
+      const { shift, altGr, onLayout, keycode, compose } = usLayout(key);
+      return { shift, altGr, onLayout, keycode, compose };
+    };
+    expect(planTyping(sentence, unknown, clumsy, stream('azerty'), { typos: true }).typos).toBe(0);
+  });
+
+  it('types a line break as one Enter, also where it is CR LF (typing-02)', () => {
+    // A carriage return and a line feed were two Enters: a text field got
+    // an empty line the text does not have.
+    const plan = planTyping('eins\r\nzwei\rdrei\nvier\r\n', usLayout, profile, stream('lines'), {
+      typos: false,
+    });
+    const presses = plan.actions
+      .filter((action) => action.action === 'down')
+      .map((action) => action.key);
+    expect(presses.filter((key) => key === 'Enter')).toHaveLength(4);
+    expect(presses.join('')).toBe('einsEnterzweiEnterdreiEntervierEnter');
+  });
+
+  it('types a capital the layout lacks with Shift, on its small letter’s key (F244)', () => {
+    const lent = (key: string): KeyLevels =>
+      key === 'Ñ' || key === 'ñ'
+        ? { shift: key === 'Ñ', altGr: false, onLayout: false, keycode: 250, compose: null }
+        : germanLayout(key);
+    const plan = planTyping('Ñu ñ', lent, profile, stream('lent-capital'), { typos: false });
+    const order = plan.actions.map((action) => `${action.action}:${action.key}`);
+    expect(order.indexOf('down:Shift')).toBeLessThan(order.indexOf('down:Ñ'));
+    expect(order.indexOf('up:Shift')).toBeGreaterThan(order.indexOf('down:Ñ'));
+    expect(order.indexOf('up:Shift')).toBeLessThan(order.indexOf('down:ñ'));
+  });
+
+  it('types `^` and the grave accent as their dead key and the space bar (F244)', () => {
+    // On the German layout both are dead keys: a typist types the dead key
+    // and then a space; they were typed on a lent key.
+    const accents = 'x^2 und `ls`';
+    for (const each of SEEDS.slice(0, 5)) {
+      const plan = planTyping(accents, germanLayout, motorProfile(each), stream('spacing', each), {
+        typos: false,
+      });
+      const presses = plan.actions
+        .filter((action) => action.action === 'down' && action.key !== 'Shift')
+        .map((action) => action.key);
+      expect(presses.filter((key) => key === '^' || key === '`')).toEqual([]);
+      expect(presses.filter((key) => key === 'Dead:circumflex')).toHaveLength(1);
+      expect(presses.filter((key) => key === 'Dead:grave')).toHaveLength(2);
+      const seen = replay(plan, germanLayout);
+      expect(seen.whileHeld).toEqual([]);
+      expect(seen.typed).toBe(accents);
+    }
+  });
 });
 
 describe('scrolling and dwelling', () => {
@@ -755,6 +911,8 @@ function rig(
     layout?: (key: string) => KeyLevels;
     /** Told of every key pressed, after the press. */
     onKey?: (key: string) => void;
+    /** Told of every key let up, after the release. */
+    onKeyUp?: (key: string) => void;
   } = {},
 ) {
   const log: string[] = [];
@@ -836,6 +994,7 @@ function rig(
     },
     keyUp: (key) => {
       log.push(`keyup ${key}`);
+      options.onKeyUp?.(key);
       return Promise.resolve();
     },
     flush: () => Promise.resolve(),
@@ -1163,6 +1322,50 @@ describe('a persona at its mouse and keyboard', () => {
     await expect(unlent.human.type('Hi', { typos: false })).rejects.toThrow(/refused the lending/);
     expect(unlent.log.filter((entry) => entry.startsWith('key '))).toEqual([]);
     expect(unlent.log.filter((entry) => entry.startsWith('unprepare'))).toEqual([]);
+  });
+
+  it("leaves a typist's gap between keys pressed one after another: a select's arrows (F244)", async () => {
+    // A select chosen by the keyboard pressed its arrows each as the last
+    // came up: no gap between a release and the next press.
+    const keys: [string, string, number][] = [];
+    let now = () => 0;
+    const parts = rig({
+      onKey: (key) => keys.push(['down', key, now()]),
+      onKeyUp: (key) => keys.push(['up', key, now()]),
+    });
+    now = parts.elapsed;
+    for (let step = 0; step < 20; step += 1) {
+      await parts.human.press('ArrowDown');
+    }
+    await parts.human.press('Enter');
+    const downs = keys.filter(([action]) => action === 'down');
+    const ups = keys.filter(([action]) => action === 'up');
+    expect(downs.map(([, key]) => key)).toEqual([
+      ...Array.from({ length: 20 }, () => 'ArrowDown'),
+      'Enter',
+    ]);
+    const gaps: number[] = [];
+    for (let index = 1; index < downs.length; index += 1) {
+      const [, key, at] = downs[index] ?? ['', '', 0];
+      const [, lastKey, lastAt] = downs[index - 1] ?? ['', '', 0];
+      const [, , upAt] = ups[index - 1] ?? ['', '', 0];
+      // A key interval from the last press, and the same key a moment after it came up.
+      expect(at - lastAt).toBeGreaterThanOrEqual(HUMAN_BOUNDS.keyIntervalMs[0] - 0.11);
+      expect(at - lastAt).toBeLessThanOrEqual(HUMAN_BOUNDS.keyIntervalMs[1] + 50);
+      expect(at - upAt).toBeGreaterThanOrEqual(key === lastKey ? REPRESS_MS[0] - 0.11 : 0);
+      gaps.push(at - lastAt);
+    }
+    // Not a metronome either.
+    expect(new Set(gaps.map((gap) => Math.round(gap))).size).toBeGreaterThan(10);
+    // A key after anything else of the hand waits for nothing: a click first.
+    const { human, log, elapsed } = rig({
+      boxes: { '#s': { x: 300, y: 200, width: 120, height: 30 } },
+    });
+    await human.click('#s');
+    const clicked = elapsed();
+    await human.press('ArrowDown');
+    expect(log.at(-2)).toBe('key ArrowDown');
+    expect(elapsed() - clicked).toBeLessThan(400);
   });
 
   it('lets a modifier up when a key of a chord is refused', async () => {

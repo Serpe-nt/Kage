@@ -2935,11 +2935,127 @@ export function defineParitySuite(subject: ParitySubject): void {
       for (const report of reports) {
         expect(keysAndHolds(report).keys.filter((event) => event.key === '\u0000')).toEqual([]);
       }
-      // Each lent letter is named as itself, down and up.
-      expect(lent).toEqual([
-        ['ñ', 'ж', 'з'].flatMap((letter) => [`keydown:${letter}`, `keyup:${letter}`]),
-        ['ю', 'я', 'ñ'].flatMap((letter) => [`keydown:${letter}`, `keyup:${letter}`]),
+      // Each lent letter is named as itself, down and up, once each, and
+      // nothing else is lent. Letter by letter: a fast hand's keys overlap,
+      // and the next letter may go down before the last comes up (F239).
+      const letters = [
+        ['ñ', 'ж', 'з'],
+        ['ю', 'я', 'ñ'],
+      ];
+      letters.forEach((expected, run) => {
+        const heard = lent[run] ?? [];
+        for (const letter of expected) {
+          expect(heard.filter((entry) => entry === `keydown:${letter}`)).toHaveLength(1);
+          expect(heard.filter((entry) => entry === `keyup:${letter}`)).toHaveLength(1);
+        }
+        expect(heard).toHaveLength(expected.length * 2);
+      });
+    });
+
+    /** A flow that types a text into the recorder's field and reads what the page heard. */
+    const typeIntoField = async (
+      profile: string,
+      text: string,
+      change: Partial<OpenContextRequest> = {},
+    ) => {
+      const run = await withContext(
+        profile,
+        (context) =>
+          flow(context, {
+            behavior: { seed: SEEDS.first, typos: false },
+            timeout_ms: 120_000,
+            actions: [
+              { action: 'goto', url: named('/input/') },
+              { action: 'wait_for', selector: 'body[data-ready]' },
+              { action: 'click', selector: '#field' },
+              { action: 'type', selector: '#field', text },
+              { action: 'wait_for', ms: 300 },
+              { action: 'extract', capture: DOM },
+            ],
+          }),
+        { change },
+      );
+      expect(run.steps.every((step) => step.ok)).toBe(true);
+      return inputReportOf(run.steps.at(-1)?.capture?.dom_html ?? null);
+    };
+
+    it('types on the keyboard of the persona’s language and country: Quebec’s Canadian French (QA round four typing-03)', async () => {
+      // A `fr-CA` persona typed on France's AZERTY: `a` on `KeyQ`, `é` on
+      // `Digit2`. Keyboards sold in Quebec are Canadian French, QWERTY.
+      const report = await typeIntoField('fr-ca', 'aqzwm é', {
+        locale: 'fr-CA',
+        languages: ['fr-CA', 'fr', 'en-CA', 'en'],
+        timezone: 'America/Toronto',
+      });
+      expect(report.field).toBe('aqzwm é');
+      const codes = report.events
+        .filter((event) => event.type === 'keydown' && event.key !== 'Shift')
+        .map((event) => `${event.key ?? ''}:${event.code ?? ''}`);
+      measured('fr-CA keys', { codes });
+      expect(codes).toEqual([
+        'a:KeyA',
+        'q:KeyQ',
+        'z:KeyZ',
+        'w:KeyW',
+        'm:KeyM',
+        ' :Space',
+        'é:Slash',
       ]);
+    });
+
+    it('types a line break as one Enter, also where the text has CR LF (typing-02)', async () => {
+      // `\r\n` was two Enters: a text area got an empty line the text does not have.
+      const report = await typeIntoField('crlf', 'eins\r\nzwei\ndrei');
+      const enters = report.events.filter(
+        (event) => event.type === 'keydown' && event.key === 'Enter',
+      );
+      expect(enters).toHaveLength(2);
+      expect(report.field).toBe('einszweidrei');
+    });
+
+    it('types a lent capital with Shift, as a hand does (F244)', async () => {
+      // The German layout has no key for `Ñ` (nor, in Camoufox, which does
+      // not compose dead keys, for `É`): it was typed on a lent key without
+      // Shift. Now its small letter's key is lent, and Shift held for it.
+      const text = 'Ñu Élan ñ';
+      const report = await typeIntoField('lent-capital', text);
+      expect(report.field).toBe(text);
+      const capitals = report.events.filter(
+        (event) => event.type === 'keydown' && (event.key === 'Ñ' || event.key === 'É'),
+      );
+      measured('lent capitals', {
+        capitals: capitals.map((event) => [event.key, event.code, event.shift]),
+      });
+      // Chrome composes `É` from the dead key and Shift with `E`.
+      expect(capitals.map((event) => event.key)).toEqual(
+        subject.name === 'firefox' ? ['Ñ', 'É'] : ['Ñ'],
+      );
+      expect(capitals.every((event) => event.shift === true && event.code === '')).toBe(true);
+      // A small letter on the same key is typed without Shift.
+      const small = report.events.filter((event) => event.type === 'keydown' && event.key === 'ñ');
+      expect(small.map((event) => event.shift)).toEqual([false]);
+    });
+
+    it('types `^` and the grave accent with their dead key and a space where the browser composes (F244)', async () => {
+      // A German typist types `^` as its dead key and then the space bar;
+      // Chrome composes it so. Camoufox does not compose dead keys on the
+      // display: there they are lent a key, as before.
+      const text = 'x^2 `ls` 3^4';
+      const report = await typeIntoField('spacing-accents', text);
+      expect(report.field).toBe(text);
+      const keys = report.events.filter((event) => event.type === 'keydown');
+      measured('spacing accents', {
+        keys: keys.map((event) => [event.key, event.code]),
+      });
+      const lent = keys.filter((event) => event.code === '');
+      if (subject.name === 'firefox') {
+        expect(lent.map((event) => event.key)).toEqual(['^', '`', '`', '^']);
+      } else {
+        expect(lent).toEqual([]);
+        expect(
+          keys.filter((event) => event.code === 'Backquote' || event.code === 'Equal'),
+        ).toHaveLength(4);
+      }
     });
 
     it('stops a type step whose budget ran out: the next flow on the context hears none of its keys', async () => {

@@ -14,7 +14,7 @@ import { planClickPoint, planMove, planWander, type PointerPath } from './mouse.
 import { DEFAULT_TEMPO, drawPacedDwell, drawThinking, type DwellPace, type Tempo } from './pace.js';
 import type { MotorProfile } from './profile.js';
 import { ASSUMED_NOTCH_PX, drawDwell, planFlick, readingPause, scrollsBack } from './scroll.js';
-import { planTyping } from './typing.js';
+import { REPRESS_MS, drawKeyInterval, physicalKey, planTyping } from './typing.js';
 
 /** The behavior engine could not do what was asked of it on this page. */
 export class BehaviorError extends Error {
@@ -120,6 +120,13 @@ export class Human {
   private notchPx = ASSUMED_NOTCH_PX;
   /** Whether the wheel turned since the page was last seen at rest. */
   private mayGlide = false;
+  /**
+   * The key this hand pressed last (its physical key) and when it went
+   * down and up, while nothing else of the hand came after it: the next
+   * key keeps a typist's gap to it (F244).
+   */
+  private lastKey: { readonly key: string; readonly downAt: number; readonly upAt: number } | null =
+    null;
   private readonly clock: Clock;
 
   constructor(private readonly parts: HumanParts) {
@@ -132,6 +139,7 @@ export class Human {
   }
 
   private async play(path: PointerPath): Promise<void> {
+    this.lastKey = null;
     const started = this.clock.now();
     for (const sample of path.samples) {
       const wait = started + sample.t - this.clock.now();
@@ -221,6 +229,7 @@ export class Human {
   }
 
   private async flick(direction: 'up' | 'down', remaining: number): Promise<number> {
+    this.lastKey = null;
     const flick = planFlick(
       direction,
       remaining,
@@ -359,6 +368,7 @@ export class Human {
    * rests on (after {@link Human.hover}) before it clicks.
    */
   async pressButton(): Promise<void> {
+    this.lastKey = null;
     const { buttonHold } = this.parts.profile;
     await this.parts.device.buttonDown('left');
     await this.clock.sleep(
@@ -449,6 +459,7 @@ export class Human {
   ): Promise<void> {
     const { device, profile, random } = this.parts;
     const { signal } = options;
+    this.lastKey = null;
     // A typing stopped before it began touches nothing: not the keys, not
     // the keymap that another typing may be using now. (Read through a
     // function: the signal is aborted from outside, at any await.)
@@ -546,9 +557,37 @@ export class Human {
     );
   }
 
+  /**
+   * Waits before a key that follows this hand's last key directly, as a
+   * typist's next press follows the last (F244): a `select`'s arrow keys
+   * followed one another with no gap, each press as the last key came up.
+   * The next press comes a key interval after the last (60 to 220 ms,
+   * around the persona's median), and on the same key not before a moment
+   * after it came up, as in typing (F202). Both are drawn for every such
+   * key, so the stream does not depend on the clock; a key after anything
+   * else of the hand (a click, the wheel, typing) draws nothing.
+   */
+  private async afterLastKey(physical: string): Promise<void> {
+    const last = this.lastKey;
+    if (last === null) {
+      return;
+    }
+    const { profile, random } = this.parts;
+    const interval = drawKeyInterval(profile, random);
+    const repress = random.uniform(REPRESS_MS[0], REPRESS_MS[1]);
+    const at = Math.max(last.downAt + interval, physical === last.key ? last.upAt + repress : 0);
+    const wait = at - this.clock.now();
+    if (wait > 0) {
+      await this.clock.sleep(wait);
+    }
+  }
+
   /** Presses a key while holding others, as for a keyboard shortcut. */
   async chord(modifiers: readonly string[], key: string): Promise<void> {
     const { device, profile, random } = this.parts;
+    const physical = physicalKey(key, device.levelsOf(key));
+    await this.afterLastKey(physical);
+    this.lastKey = null;
     // Keys down, in the order they went down: a display that refuses a
     // key half way leaves none of the others down.
     const down: string[] = [];
@@ -560,9 +599,11 @@ export class Human {
       }
       await device.keyDown(key);
       down.push(key);
+      const downAt = this.clock.now();
       await this.clock.sleep(Math.max(35, random.normal(profile.typing.hold, 14)));
       await device.keyUp(key);
       down.pop();
+      const upAt = this.clock.now();
       for (const modifier of [...modifiers].reverse()) {
         await this.clock.sleep(random.uniform(10, 60));
         await device.keyUp(modifier);
@@ -570,6 +611,7 @@ export class Human {
       }
       await device.flush();
       this.counts.keys += 1 + modifiers.length;
+      this.lastKey = { key: physical, downAt, upAt };
     } finally {
       for (const held of down.reverse()) {
         await device.keyUp(held).catch(() => undefined);

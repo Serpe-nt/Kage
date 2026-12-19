@@ -44,6 +44,14 @@ export interface KeyLevels {
    * a character so, and the page sees the keys a real keyboard sends.
    */
   readonly compose: { readonly dead: string; readonly base: string } | null;
+  /**
+   * For a letter, the letters on the keys next to its key, on the same
+   * level (a capital's are capitals): the keys a finger slips onto for a
+   * typo on this keyboard (QA round four typing-04). Absent or empty where
+   * the device cannot say, or for anything but a letter of the layout's
+   * letter keys: such a character is typed without typos.
+   */
+  readonly neighbours?: string;
 }
 
 /** What one `prepare` holds: the characters it holds a lent key for. */

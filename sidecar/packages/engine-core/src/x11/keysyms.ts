@@ -66,6 +66,20 @@ export const DEAD_KEYS: Readonly<
   ).map(([mark, name, keysym]) => [String.fromCodePoint(mark), { name: `Dead:${name}`, keysym }]),
 );
 
+/**
+ * Accents that stand alone, by the combining mark of the dead key that
+ * types them before the space bar: a person whose layout has the dead key
+ * and no key for the accent itself (`^` and `` ` `` on the German layout)
+ * types the dead key and then a space (F244). Only those whose dead key
+ * and space make the accent itself in the display's compose table: the
+ * acute's and the diaeresis's make `'` and `"` there.
+ */
+export const SPACING_ACCENTS: Readonly<Record<string, string>> = {
+  '^': '\u0302',
+  '`': '\u0300',
+  '~': '\u0303',
+};
+
 /** The key symbol of a dead key by its name (`Dead:acute`), as `DEAD_KEYS` names them. */
 export const DEAD_KEYSYMS: Readonly<Record<string, number>> = Object.fromEntries(
   Object.values(DEAD_KEYS).map((dead) => [dead.name, dead.keysym]),
@@ -119,6 +133,21 @@ export function keysymsOf(character: string): number[] {
     candidates.push(0x01000000 + codePoint);
   }
   return candidates;
+}
+
+/**
+ * The character a key symbol types: a Latin-1 symbol, a legacy one, or a
+ * Unicode one; `null` for anything else (a dead key, a modifier, a named
+ * key).
+ */
+export function characterOf(keysym: number): string | null {
+  if ((keysym >= 0x20 && keysym <= 0x7e) || (keysym >= 0xa0 && keysym <= 0xff)) {
+    return String.fromCodePoint(keysym);
+  }
+  if (keysym >= 0x01000100 && keysym <= 0x0110ffff) {
+    return String.fromCodePoint(keysym - 0x01000000);
+  }
+  return Object.entries(LEGACY).find(([, legacy]) => legacy === keysym)?.[0] ?? null;
 }
 
 /** The key symbol a spare key is given to produce a character no key of the layout has. */

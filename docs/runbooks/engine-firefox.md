@@ -316,8 +316,10 @@ shows: `pointerType` is `mouse`, a wheel notch is the browser's own (114 px
 in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
 
 - The keyboard layout of the display is the persona's: `setxkbmap` with
-  the layout of the request's locale (`de`, `at`, `fr`, `gb`, `it`, …), so
-  `KeyboardEvent.code` relates to `key` as on that country's keyboard. A
+  the layout of the request's locale, by its language and country (`de`,
+  `at`, `fr`, `gb`, `ca(fr)` for `fr-CA`, `ch(fr)` for `fr-CH`, …; spec
+  §10.4), so `KeyboardEvent.code` relates to `key` as on that country's
+  keyboard. A
   character the layout cannot produce is typed through a spare key lent
   to it before the text's first key, so its press is as prompt as any
   other and held as long. Camoufox does not compose a dead key with the
@@ -337,6 +339,13 @@ in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
   A request has its own stream from the persona's seed and the request's;
   the result returns that seed and the profile's id (`behavior.seed`,
   `behavior.profile_id`), with which a run can be replayed.
+- Since F244 a lent capital (`Ñ`, and `É` here, where nothing composes
+  it) is lent its small letter's key, which carries both, and typed with
+  `Shift`: the page sees `shiftKey` as for any capital, and still an empty
+  `code`. `^` and `` ` ``, which the German layout has only as dead keys,
+  are lent keys here too (Chrome types them as the dead key and the space
+  bar). A typo slips onto a key next to the one meant on the persona's
+  layout, and a `\r\n` is one `Enter`.
 - A navigation without `behavior` sends no input at all. Kage asks for
   human behavior on every level-3 visit (`dwell: "human"`, a scroll
   depth, wander): a page load with no scroll and no dwell is not a

@@ -24,36 +24,6 @@ export interface TypingPlan {
 /** What the planner asks of a keyboard: which modifiers a key needs. */
 export type LevelsOf = (key: string) => KeyLevels;
 
-/** Keys next to each letter on a keyboard, for typos a finger really makes. */
-const NEIGHBOURS: Readonly<Record<string, string>> = {
-  a: 'qsy',
-  b: 'vghn',
-  c: 'xdfv',
-  d: 'serfcx',
-  e: 'wrsd',
-  f: 'drtgvc',
-  g: 'ftzhbv',
-  h: 'gzujnb',
-  i: 'ujko',
-  j: 'huikmn',
-  k: 'jiolm',
-  l: 'kop',
-  m: 'njk',
-  n: 'bhjm',
-  o: 'iklp',
-  p: 'ol',
-  q: 'wa',
-  r: 'edft',
-  s: 'awedxy',
-  t: 'rfgz',
-  u: 'zhji',
-  v: 'cfgb',
-  w: 'qase',
-  x: 'ysdc',
-  y: 'asx',
-  z: 'tghu',
-};
-
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
 /**
@@ -62,7 +32,20 @@ const clamp = (value: number, min: number, max: number) => Math.max(min, Math.mi
  * lifts it and presses again. Even after the longest hold (160 ms) the
  * second press stays inside the spec's 220 ms between two presses.
  */
-const REPRESS_MS: readonly [number, number] = [15, 45];
+export const REPRESS_MS: readonly [number, number] = [15, 45];
+
+/**
+ * Milliseconds from one key press to the next, drawn around the persona's
+ * own median and kept inside the spec's 60 to 220 ms.
+ */
+export function drawKeyInterval(profile: MotorProfile, random: SeededRandom): number {
+  const [minInterval, maxInterval] = HUMAN_BOUNDS.keyIntervalMs;
+  return clamp(
+    random.logNormal(profile.typing.interval, profile.typing.sigma),
+    minInterval,
+    maxInterval,
+  );
+}
 
 /**
  * The physical key a character is typed on: the keyboard's own key, so
@@ -71,7 +54,7 @@ const REPRESS_MS: readonly [number, number] = [15, 45];
  * keyboard cannot say, a letter and its capital share one and other
  * characters are told apart by what they are.
  */
-const physicalKey = (key: string, levels: KeyLevels) =>
+export const physicalKey = (key: string, levels: KeyLevels): string =>
   levels.keycode !== null
     ? `keycode:${levels.keycode}`
     : `char:${key.length === 1 ? key.toLowerCase() : key}`;
@@ -84,8 +67,10 @@ const physicalKey = (key: string, levels: KeyLevels) =>
  * persona's hold time, so a fast typist's keys overlap as real ones do.
  * `Shift` and `AltGr` are keys with their own timing, held across
  * neighbouring characters that need them. With `typos`, a letter is now
- * and then replaced by a neighbouring key, noticed after a moment, deleted
- * with `Backspace` and typed again.
+ * and then replaced by a key next to it on the persona's keyboard, as the
+ * keyboard names them (`KeyLevels.neighbours`; a keyboard that names none
+ * makes no typos), noticed after a moment, deleted with `Backspace` and
+ * typed again. A line break is one `Enter`, `\r\n` too.
  *
  * A key is up before it goes down again (F202): where the next character
  * is on the key still held, on any of its levels (a doubled letter, `5`
@@ -106,7 +91,6 @@ export function planTyping(
   random: SeededRandom,
   options: { readonly typos: boolean },
 ): TypingPlan {
-  const [minInterval, maxInterval] = HUMAN_BOUNDS.keyIntervalMs;
   const actions: KeyAction[] = [];
   const held = { shift: false, altGr: false };
   // Not at zero: a modifier may have to go down before the first key.
@@ -117,12 +101,7 @@ export function planTyping(
   // When each key last goes up (F202).
   const upAt = new Map<string, number>();
 
-  const interval = () =>
-    clamp(
-      random.logNormal(profile.typing.interval, profile.typing.sigma),
-      minInterval,
-      maxInterval,
-    );
+  const interval = () => drawKeyInterval(profile, random);
   const hold = () => clamp(random.normal(profile.typing.hold, 14), 35, 160);
   const emit = (t: number, action: 'down' | 'up', key: string) => {
     actions.push({ t: Math.round(t * 10) / 10, action, key });
@@ -157,12 +136,21 @@ export function planTyping(
   };
 
   let end = 0;
+  let previous = '';
   for (const typed of text) {
+    // `\r\n` is one line break, one `Enter`, as a person types it
+    // (typing-02); a `\r` or a `\n` alone is one too.
+    const after = previous;
+    previous = typed;
+    if (typed === '\n' && after === '\r') {
+      continue;
+    }
     const code = typed.codePointAt(0);
     const character = code === 0x0a || code === 0x0d ? 'Enter' : code === 0x09 ? 'Tab' : typed;
     // A character the layout makes with a dead key is its two keys, each
     // a keystroke of its own (browser-07).
-    const { compose } = levelsOf(character);
+    const levels = levelsOf(character);
+    const { compose } = levels;
     if (compose !== null) {
       end = Math.max(end, stroke(compose.dead));
       now += interval();
@@ -170,14 +158,14 @@ export function planTyping(
       now += interval();
       continue;
     }
-    const wrong = options.typos ? NEIGHBOURS[character.toLowerCase()] : undefined;
-    if (wrong !== undefined && random.chance(profile.typing.typoRate)) {
+    // The wrong key is one next to the right one on the persona's
+    // keyboard, on the same level: a capital's slip is a capital
+    // (typing-04).
+    const wrong = options.typos ? Array.from(levels.neighbours ?? '') : [];
+    if (wrong.length > 0 && random.chance(profile.typing.typoRate)) {
       const slip = wrong[random.integer(0, wrong.length - 1)] ?? character;
       typos += 1;
-      end = Math.max(
-        end,
-        stroke(character === character.toLowerCase() ? slip : slip.toUpperCase()),
-      );
+      end = Math.max(end, stroke(slip));
       now += random.uniform(profile.typing.correctionPause[0], profile.typing.correctionPause[1]);
       end = Math.max(end, stroke('Backspace'));
       now += interval();
