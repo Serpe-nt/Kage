@@ -1,4 +1,4 @@
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -193,6 +193,12 @@ interface Tabs {
   readonly reads: { readonly tab: number; readonly what: string }[];
 }
 
+/** Waits `ms` milliseconds. */
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
 /**
  * A browser that answers every navigation with one small page, at once:
  * enough of a driver for the session to load, wait, dwell and capture. A
@@ -245,12 +251,6 @@ interface Tabs {
  * with stays an entry, every navigation adds one, and the browser's own way
  * back moves to the entry before without asking anyone for it.
  */
-/** Waits `ms` milliseconds. */
-const sleep = (ms: number) =>
-  new Promise<void>((resolve) => {
-    setTimeout(resolve, ms);
-  });
-
 function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs } {
   const driven: Driven = { loaded: [], input: [], opened: 0 };
   let reportTab: () => void = () => undefined;
@@ -2167,15 +2167,20 @@ describe('a page that stops answering (F103)', () => {
       { action: 'extract', capture: { ...capture, links: true }, timeout_ms: 100 },
     ]);
     expect(run.steps[1]?.error).toBe('extract did not finish within 100 ms');
-    // The next request is given a fresh tab and is served.
+    // The next request's fresh tab cuts that look short (F103), and the
+    // extract goes on at once, while the next request runs: what it reads
+    // from then on is counted from before that request.
+    const before = tabs.reads.length;
     const next = await navigate(on, site('/b'));
     expect(next.error).toBeNull();
     expect(tabs.fresh).toBe(1);
-    const served = tabs.reads.length;
-    // The given-up extract goes on once its look came back: it reads
-    // nothing more of any tab's page, least of all the fresh one.
-    await sleep(2800);
-    expect(tabs.reads.slice(served).filter((read) => read.tab === 1)).toEqual([]);
+    await sleep(200);
+    // The next request asks for no links: a look at them in the fresh tab
+    // is the given-up extract's, which reads nothing of it.
+    const links = tabs.reads
+      .slice(before)
+      .filter((read) => read.tab === 1 && read.what.includes('furniture'));
+    expect(links).toEqual([]);
     // And it changed nothing of the request after it: the tab is its own.
     const after = await navigate(on, site('/c'));
     expect(after.error).toBeNull();
@@ -2205,13 +2210,19 @@ describe('a page that stops answering (F103)', () => {
       log: silentLog,
       readLimitMs: 10_000,
     });
-    // Keeping the picture takes 3 s: the extract's step gives up long
-    // before, and its capture goes on once the picture was kept.
-    const writer = new ArtifactWriter(await mkdtemp(path.join(tmpdir(), 'kage-given-up-')));
+    // Keeping the picture takes until the next request was served: the
+    // extract's step gives up before, and its capture goes on once the
+    // picture was kept.
+    const dir = await mkdtemp(path.join(tmpdir(), 'kage-given-up-'));
+    const writer = new ArtifactWriter(dir);
+    let kept: () => void = () => undefined;
+    const keeping = new Promise<void>((resolve) => {
+      kept = resolve;
+    });
     const slow: OperationEnv = {
       artifacts: {
         write: async (...args: Parameters<ArtifactWriter['write']>) => {
-          await sleep(3000);
+          await keeping;
           return writer.write(...args);
         },
       } as unknown as ArtifactWriter,
@@ -2239,11 +2250,13 @@ describe('a page that stops answering (F103)', () => {
     const next = await navigate(on, site('/b'));
     expect(next.error).toBeNull();
     expect(tabs.fresh).toBe(1);
-    await sleep(3000);
+    kept();
+    await sleep(200);
     // The extract asked for its picture of its own tab, and for no print of
     // the tab the next request was given.
     expect(asked).toEqual([{ what: 'screenshot', own: true }]);
-  }, 15_000);
+    await rm(dir, { recursive: true, force: true });
+  });
 
   it('takes a read that waits for the next document past the limit for a timeout of where the tab was sent, not a stuck renderer (flow-01)', async () => {
     const { session: on, tabs } = session(1000);

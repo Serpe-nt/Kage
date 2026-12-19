@@ -450,16 +450,18 @@ backgrounds on): Firefox takes them from preferences, not per print, so
 the request's `format` and `landscape` are not honored on this engine.
 So is the file it prints into (`print_to_filename`, read when the browser
 starts): every PDF of a context is written to the same file. The engine
-prints one page at a time (F252): a print waits until the one before it
-ended, and a print whose step or request ended first (its time ran out)
-hands nothing over but still waits for the file it printed, within its
-20 s and at most 4 s after it ended (the next print's wait for it counts
-against that print's own time), and removes it, so that the next print
-neither takes that file for its own nor has its own file removed by the
-print before it. The file is still the profile's one: the prints are kept
-apart by their order. Before,
-the polling of a given-up print went on beside the next one, and could
-hand it the earlier page or delete its file.
+prints one page at a time (F252; the review of #116): a print waits for
+the one before it within its own 18 s (its wait included, under the
+session's 20 s limit for a PDF, so that it fails as "Firefox wrote no
+PDF" and never as a stuck renderer). A print that ended without its file
+(its step or request ended, or its time ran out) hands nothing over and
+keeps the file until Firefox wrote it and it was removed, or 20 s from
+its keys are over; a print asked for meanwhile fails at once ("the print
+before it is still running"). A heavy page's file that Firefox writes
+late is so never handed to the next print. The file is still the
+profile's one: the prints are kept apart by their order. Before, the
+polling of a given-up print went on beside the next one, and could hand
+it the earlier page or delete its file.
 
 An error answer with an empty body (an empty `403`, as a provider's proxy
 refuses a plain `http://` target) is replaced by Firefox's own page,

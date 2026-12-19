@@ -47,7 +47,9 @@ import {
   GatedInput,
   Human,
   childGrant,
+  currentGrant,
   motorProfile,
+  withoutInputGrant,
   withInputGrant,
   tempo,
   type BehaviorCounts,
@@ -417,6 +419,16 @@ interface TabUse {
  * however late that runs (the async context).
  */
 const working = new AsyncLocalStorage<{ use: TabUse | null }>();
+
+/**
+ * Runs `work` as no request's (F252): for what outlives the request that
+ * happens to start it, such as the input device of a context, which would
+ * otherwise hold that request's tab and document for as long as it lives
+ * (the review of #116).
+ */
+export function outsideRequest<T>(work: () => T): T {
+  return working.exit(work);
+}
 
 /**
  * A read the persona's hand made failed because the page moved itself
@@ -1459,7 +1471,16 @@ export class PageSession {
    */
   private stale(): TabUse | null {
     const use = working.getStore()?.use ?? null;
-    return use !== null && use !== this.use ? use : null;
+    if (use !== null && use !== this.use) {
+      return use;
+    }
+    // A step whose grant was revoked, its flow having given up on it, is
+    // over too, though its request goes on (the review of #116): it reads
+    // and acts on nothing more, and notes nothing in the request's state.
+    if (currentGrant()?.active === false) {
+      return use ?? this.use;
+    }
+    return null;
   }
 
   /**
@@ -1474,7 +1495,9 @@ export class PageSession {
   /**
    * The state of the document the request is on; for work of a request
    * that is over, the one that request left (F252): what such work still
-   * notes changes nothing of the request after it.
+   * notes changes nothing of the request after it. A request that goes on
+   * in the tab the one before it left shares that state object until its
+   * own first navigation replaces it.
    */
   private get document(): DocumentState {
     return (this.stale() ?? this.use).document;
@@ -1505,97 +1528,134 @@ export class PageSession {
    */
   private listen(page: DriverPage): void {
     const live = () => this.parts.driver.page === page;
-    page.on('request', (asked) => {
-      if (!live()) {
-        return;
-      }
-      if (asked.resourceType() === 'script') {
-        this.document.scriptUrls.add(asked.url());
-      }
-      try {
-        if (asked.isNavigationRequest() && asked.frame() === this.page.mainFrame()) {
-          this.documentsAsked += 1;
-          this.document.sentTo = asked.url();
-          // A redirect's next hop goes on with the wait of its chain: the
-          // hops of one navigation are one wait (review of #112).
-          const before = asked.redirectedFrom();
-          const sending = this.sending;
-          const carried = sending !== null && before !== null && before === sending.request;
-          this.sending = carried
-            ? { ...sending, request: asked, redirected: false }
-            : {
-                request: asked,
-                chain: asked,
-                since: Date.now(),
-                from: this.document.response,
-                redirected: false,
-              };
-          if (!carried) {
-            const load = this.document.loadAsked;
-            if (typeof load === 'string' && plainAddress(asked.url()) === plainAddress(load)) {
-              this.document.loadAsked = asked;
-            }
-            // The reads under way wait for this navigation's document now.
-            for (const rearm of [...this.rearming]) {
-              rearm();
+    // What the browser reports of the open tab is no request's or step's
+    // work, whatever work's timer or call it came by (a driver may emit an
+    // event from inside a step's call): it fills the state of the document
+    // the tab is on, never as work that is over (the review of #116).
+    const heard =
+      <A extends unknown[]>(listener: (...args: A) => void) =>
+      (...args: A): void => {
+        working.exit(() => {
+          withoutInputGrant(() => {
+            listener(...args);
+          });
+        });
+      };
+    page.on(
+      'request',
+      heard((asked: DriverRequest) => {
+        if (!live()) {
+          return;
+        }
+        if (asked.resourceType() === 'script') {
+          this.document.scriptUrls.add(asked.url());
+        }
+        try {
+          if (asked.isNavigationRequest() && asked.frame() === this.page.mainFrame()) {
+            this.documentsAsked += 1;
+            this.document.sentTo = asked.url();
+            // A redirect's next hop goes on with the wait of its chain: the
+            // hops of one navigation are one wait (review of #112).
+            const before = asked.redirectedFrom();
+            const sending = this.sending;
+            const carried = sending !== null && before !== null && before === sending.request;
+            this.sending = carried
+              ? { ...sending, request: asked, redirected: false }
+              : {
+                  request: asked,
+                  chain: asked,
+                  since: Date.now(),
+                  from: this.document.response,
+                  redirected: false,
+                };
+            if (!carried) {
+              const load = this.document.loadAsked;
+              if (typeof load === 'string' && plainAddress(asked.url()) === plainAddress(load)) {
+                this.document.loadAsked = asked;
+              }
+              // The reads under way wait for this navigation's document now.
+              for (const rearm of [...this.rearming]) {
+                rearm();
+              }
             }
           }
+        } catch {
+          // A request without a frame (a service worker's) is no navigation of the page.
         }
-      } catch {
-        // A request without a frame (a service worker's) is no navigation of the page.
-      }
-    });
-    page.on('response', (response) => {
-      if (live()) {
-        this.onResponse(response);
-      }
-    });
-    page.on('requestfailed', (failed) => {
-      // The document the tab waited for will not come (flow-01).
-      if (live() && this.sending?.request === failed) {
-        this.sending = null;
-      }
-    });
-    page.on('requestfinished', (finished) => {
-      // Its answer was read to the end, whether or not a response was
-      // reported for it: the tab waits for it no more (review of #112).
-      // A redirect's hop is reported finished too, before its next hop is
-      // asked: the chain goes on (the second review of #112).
-      if (live() && this.sending?.request === finished && !this.sending.redirected) {
-        this.sending = null;
-      }
-    });
-    page.on('download', (download) => {
-      if (live()) {
-        this.downloads += 1;
-        // The answer to the navigation is a file the browser saves: no
-        // document comes (flow-01). Another download (a link's, a frame's)
-        // says nothing of it (review of #112).
-        if (this.sending !== null && download.url() === this.sending.request.url()) {
+      }),
+    );
+    page.on(
+      'response',
+      heard((response: DriverResponse) => {
+        if (live()) {
+          this.onResponse(response);
+        }
+      }),
+    );
+    page.on(
+      'requestfailed',
+      heard((failed: DriverRequest) => {
+        // The document the tab waited for will not come (flow-01).
+        if (live() && this.sending?.request === failed) {
           this.sending = null;
         }
-      }
-    });
-    page.on('domcontentloaded', () => {
-      if (live()) {
-        this.document.domContentLoaded ??= Date.now() - this.document.started;
-      }
-    });
-    page.on('load', () => {
-      if (live()) {
-        this.document.load ??= Date.now() - this.document.started;
-      }
-    });
+      }),
+    );
+    page.on(
+      'requestfinished',
+      heard((finished: DriverRequest) => {
+        // Its answer was read to the end, whether or not a response was
+        // reported for it: the tab waits for it no more (review of #112).
+        // A redirect's hop is reported finished too, before its next hop is
+        // asked: the chain goes on (the second review of #112).
+        if (live() && this.sending?.request === finished && !this.sending.redirected) {
+          this.sending = null;
+        }
+      }),
+    );
+    page.on(
+      'download',
+      heard((download: DriverDownload) => {
+        if (live()) {
+          this.downloads += 1;
+          // The answer to the navigation is a file the browser saves: no
+          // document comes (flow-01). Another download (a link's, a frame's)
+          // says nothing of it (review of #112).
+          if (this.sending !== null && download.url() === this.sending.request.url()) {
+            this.sending = null;
+          }
+        }
+      }),
+    );
+    page.on(
+      'domcontentloaded',
+      heard(() => {
+        if (live()) {
+          this.document.domContentLoaded ??= Date.now() - this.document.started;
+        }
+      }),
+    );
+    page.on(
+      'load',
+      heard(() => {
+        if (live()) {
+          this.document.load ??= Date.now() - this.document.started;
+        }
+      }),
+    );
     // A renderer that crashed answers nothing again: what waits for it is
     // cut now (F103).
-    page.on('crash', () => {
-      if (live()) {
-        this.stopAnswering({
-          code: 'navigation_failed',
-          message: 'the renderer of the page crashed: the page could not be read',
-        });
-      }
-    });
+    page.on(
+      'crash',
+      heard(() => {
+        if (live()) {
+          this.stopAnswering({
+            code: 'navigation_failed',
+            message: 'the renderer of the page crashed: the page could not be read',
+          });
+        }
+      }),
+    );
   }
 
   /**
@@ -1814,6 +1874,10 @@ export class PageSession {
     const replace =
       this.tabUsed &&
       (name === null || name !== this.tab || this.unreadable() !== null || this.pending() !== null);
+    // Work of the request before is over from now on, while the tab is
+    // swapped too: the driver points at the fresh tab before the old one is
+    // closed, which may take long (the review of #116).
+    this.use = { page: this.use.page, document: replace ? newDocument() : this.use.document };
     if (replace) {
       this.replacing = true;
       try {
@@ -1836,10 +1900,7 @@ export class PageSession {
     // The request's own use of the tab: work of a request before it that
     // still runs (a step its flow gave up on) keeps its own, and reads and
     // acts on nothing of this one's (F252).
-    this.use = {
-      page: this.parts.driver.page,
-      document: replace ? newDocument() : this.use.document,
-    };
+    this.use = { page: this.parts.driver.page, document: this.use.document };
     const request = working.getStore();
     if (request !== undefined) {
       request.use = this.use;
@@ -2000,7 +2061,9 @@ export class PageSession {
           // for a load that turns into a download.
           throw new Error('page.goto: Download is starting');
         }
-        if (settled() || page !== this.page || !this.mayShowErrorPage()) {
+        // The driver's open tab, not `this.page`: for work of a request that
+        // is over, that is its own tab, replaced or not.
+        if (settled() || page !== this.parts.driver.page || !this.mayShowErrorPage()) {
           continue;
         }
         const looked = page.evaluate<string>(READ_DOCUMENT_URI);
@@ -2051,6 +2114,11 @@ export class PageSession {
 
   /** Keeps the state of a document a flow leaves, for the day the browser brings the page back. */
   private leave(state: DocumentState): void {
+    // Work that is over keeps nothing for the flow that runs now (the
+    // review of #116).
+    if (this.stale() !== null) {
+      return;
+    }
     const from = loadedFrom(state);
     if (from !== null) {
       this.remembered?.set(from, state);
@@ -2139,11 +2207,12 @@ export class PageSession {
   private async adoptShown(back?: { readonly asked: number }): Promise<void> {
     const state = this.document;
     const memory = this.remembered;
-    if (memory === null) {
+    if (memory === null || this.stale() !== null) {
       return;
     }
     const shown = await this.read<{ from: string | null }>(READ_SHOWN).catch(() => null);
-    if (this.document !== state) {
+    // Work that is over by now adopts nothing (the review of #116).
+    if (this.document !== state || this.stale() !== null) {
       // A response arrived meanwhile: the page is a new document after all.
       return;
     }
@@ -2491,7 +2560,8 @@ export class PageSession {
    */
   private async human(seed: string | undefined): Promise<{ human: Human; seed: string }> {
     const requestSeed = seed ?? randomBytes(32).toString('hex');
-    this.input ??= new GatedInput(await this.parts.driver.openInput());
+    // The device outlives the request that opens it (the review of #116).
+    this.input ??= new GatedInput(await outsideRequest(() => this.parts.driver.openInput()));
     this.profile ??= motorProfile(this.parts.personaSeed);
     this.tempo ??= tempo(this.parts.personaSeed);
     return {

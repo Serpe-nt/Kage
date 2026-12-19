@@ -162,14 +162,16 @@ version's date is the day, in UTC, its tag was made.
 - **Work of a request that is over keeps to its own tab (F252).** A step a
   flow gave up on, still running after the flow returned, read the next
   request's tab and noted what it saw in that request's state (F96's
-  class). Such work now keeps the tab and the document of its own request:
-  its reads of the page fail at once, and it asks the driver for no
-  picture, print or kept body of the next request's tab. On Firefox, which
-  prints every PDF of a context into one file, a given-up print's polling
-  went on beside the next print and could hand it the earlier page or
-  remove its file; one page is printed at a time now, and a print whose
-  step ended hands nothing over, waits at most 4 s more for its own file
-  and clears it before the next print begins.
+  class). Such work, and a step whose time ran out in a flow that goes
+  on, now keeps the tab and the document of its own request: it asks the
+  page nothing (its reads fail at once), asks the driver for no picture,
+  print or kept body of the tab, and notes nothing in the state of what
+  goes on. On Firefox, which prints every PDF of a context into one file,
+  a given-up print's polling went on beside the next print and could hand
+  it the earlier page or remove its file; one page is printed at a time
+  now, within the print's own time, and a print that ended without its
+  file keeps the file until Firefox wrote it and it was removed (or 20 s
+  are over), a print asked for meanwhile failing at once.
 - **A crawl's link answered with no content (QA round three, crawl-02).**
   At level 2 a clicked link the site answered `204` or `205` came back
   `ok`, reason `download`, with no status, in Chromium and Camoufox, or,

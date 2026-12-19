@@ -94,6 +94,15 @@ export function withInputGrant<T>(grant: InputGrant, work: () => Promise<T>): Pr
   return granted.run(grant, work);
 }
 
+/**
+ * Runs `work` outside any grant: for what is no step's or request's
+ * work, such as what the browser reports, though it came by a call or a
+ * timer of one.
+ */
+export function withoutInputGrant<T>(work: () => T): T {
+  return granted.exit(work);
+}
+
 /** A new grant inside the one of the work running now. */
 export function childGrant(): InputGrant {
   return new InputGrant(currentGrant());
