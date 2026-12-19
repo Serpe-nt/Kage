@@ -217,7 +217,7 @@ impl Lease {
 /// writes a held job: the job's row is always locked before its items' or
 /// its frontier's, so that two writes of one job never wait for each other
 /// in a circle.
-async fn hold(
+pub(super) async fn hold(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     lease: Lease,
 ) -> Result<(), StoreError> {

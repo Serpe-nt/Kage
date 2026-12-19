@@ -69,10 +69,31 @@ impl From<sqlx::Error> for StoreError {
     }
 }
 
+/// The unique constraints of a request's record (migration 0004): the
+/// request's id, an attempt's number, the request's one result.
+const RECORD_CONSTRAINTS: [&str; 3] = [
+    "requests_pkey",
+    "attempts_request_id_n_key",
+    "results_request_id_key",
+];
+
 impl StoreError {
     /// Whether the error is a unique-key conflict.
     pub const fn is_conflict(&self) -> bool {
         matches!(self, Self::Conflict { .. })
+    }
+
+    /// Whether the error is a request's record written twice: the request
+    /// itself, its attempt of one number or its result, which exist
+    /// already. A request of a job that two of its workers ran at once (a
+    /// claim that took the job over while the other's attempt was under
+    /// way) is refused so (QA round four F249, review of #113).
+    pub fn is_record_conflict(&self) -> bool {
+        matches!(
+            self,
+            Self::Conflict { constraint }
+                if RECORD_CONSTRAINTS.contains(&constraint.as_str())
+        )
     }
 
     /// Whether a write of a job was refused because its lease is not the

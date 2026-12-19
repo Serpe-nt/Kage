@@ -28,7 +28,7 @@ use kage_core::schedule::selection::Network;
 use kage_persona::identity::http_spec;
 use kage_proxy::{Pool, machine};
 use kage_store::Store;
-use kage_store::repo::{ResponseCacheEntry, RobotsCacheEntry};
+use kage_store::repo::{Lease, ResponseCacheEntry, RobotsCacheEntry};
 use tokio::time::Instant;
 
 use crate::SchedulerError;
@@ -126,6 +126,11 @@ pub trait Backend: Send + Sync + fmt::Debug {
 
     /// Stores the result of a request and marks the request finished.
     async fn finish(&self, record: &FetchRecord) -> Result<(), SchedulerError>;
+
+    /// As [`Backend::finish`], only while the request's job is held under
+    /// `lease`: fails with [`kage_store::StoreError::LeaseLost`], and
+    /// writes nothing, when it is not.
+    async fn finish_under(&self, record: &FetchRecord, lease: Lease) -> Result<(), SchedulerError>;
 
     /// What is kept of the `robots.txt` of an origin, however old.
     async fn robots(&self, origin: &str) -> Result<Option<RobotsCacheEntry>, SchedulerError>;
@@ -492,6 +497,10 @@ impl Backend for StoreBackend {
             .finish(record.request_id, record.outcome, record.created_at)
             .await?;
         Ok(())
+    }
+
+    async fn finish_under(&self, record: &FetchRecord, lease: Lease) -> Result<(), SchedulerError> {
+        Ok(self.store.results().insert_under(record, lease).await?)
     }
 
     async fn robots(&self, origin: &str) -> Result<Option<RobotsCacheEntry>, SchedulerError> {
