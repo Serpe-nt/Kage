@@ -202,9 +202,10 @@ impl Sessions {
     }
 
     /// Stores the new session [`Sessions::prepare`] prepared, pinned to
-    /// the first of its personas that `allowed` still lets through, for
-    /// `domain` ([`Session::domain`]). The same id opened at the same
-    /// moment by another request is that session.
+    /// the first of its personas that is still ready, read again, and that
+    /// `allowed` lets through, for `domain` ([`Session::domain`]). The
+    /// same id opened at the same moment by another request is that
+    /// session.
     ///
     /// # Errors
     ///
@@ -218,7 +219,19 @@ impl Sessions {
         allowed: impl Fn(&Persona) -> bool,
     ) -> Result<Pinned, SessionError> {
         let Prepared { id, ranked } = prepared;
-        let Some(persona) = ranked.into_iter().find(|persona| allowed(persona)) else {
+        let mut chosen = None;
+        for candidate in ranked.into_iter().filter(|persona| allowed(persona)) {
+            // It may have gone to sleep or been retired since it was
+            // ranked (review of #113).
+            if let Some(persona) = self.store.personas().get(candidate.id).await?
+                && persona.is_ready()
+                && allowed(&persona)
+            {
+                chosen = Some(persona);
+                break;
+            }
+        }
+        let Some(persona) = chosen else {
             return Err(SessionError::NoPersona);
         };
         let now = self.clock.now();

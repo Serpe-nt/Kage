@@ -188,6 +188,14 @@ impl Wanted {
 
     /// The first condition a persona fails.
     fn failed_by(&self, persona: &Persona) -> Option<&'static str> {
+        self.asked_by(persona)
+            .or_else(|| (self.scout == Some(persona.id)).then_some("robots.scout"))
+    }
+
+    /// The first condition of the hints and the domain's policy a persona
+    /// fails: what does not move while a session is opened. Whether it is
+    /// the site's scout is decided under the site's lock (review of #113).
+    fn asked_by(&self, persona: &Persona) -> Option<&'static str> {
         if !self.countries.is_empty()
             && !persona
                 .country
@@ -205,9 +213,6 @@ impl Wanted {
             if !policy.allows_country(persona.country) {
                 return Some("policy.countries");
             }
-        }
-        if self.scout == Some(persona.id) {
-            return Some("robots.scout");
         }
         None
     }
@@ -257,14 +262,16 @@ pub(crate) async fn open(
     let sessions = engine.personas.sessions();
     let opening = sessions
         .prepare(caller.key.id, id, |persona| {
-            wanted.failed_by(persona).is_none()
+            wanted.asked_by(persona).is_none()
         })
         .await
         .map_err(refused)?;
     let pinned = match (opening, &wanted.host) {
         (Opening::Open(pinned), _) => *pinned,
         (Opening::New(prepared), None) => sessions
-            .open_prepared(caller.key.id, prepared, None, |_| true)
+            .open_prepared(caller.key.id, prepared, None, |persona| {
+                wanted.failed_by(persona).is_none()
+            })
             .await
             .map_err(refused)?,
         // No scout is chosen for the site between the look at its scout
