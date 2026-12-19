@@ -48,16 +48,44 @@ export function drawKeyInterval(profile: MotorProfile, random: SeededRandom): nu
 }
 
 /**
+ * Milliseconds from one press of a key to the next press of the same key
+ * tapped again (a `select`'s arrows), around 1.5 times the persona's key
+ * interval and inside `HUMAN_BOUNDS.keyRepeatMs`: one finger tapping one
+ * key repeats at 3 to 7 a second, not at a typist's pace (the review of
+ * #115: 20 arrows at 9.5 a second).
+ */
+export function drawKeyRepeat(profile: MotorProfile, random: SeededRandom): number {
+  const [min, max] = HUMAN_BOUNDS.keyRepeatMs;
+  return clamp(random.logNormal(1.5 * profile.typing.interval, 0.2), min, max);
+}
+
+/**
+ * Milliseconds from the hand's last pointer input to its first key, as it
+ * goes from the mouse to the keyboard: around three times the persona's
+ * Fitts intercept (the time it takes to start a movement), inside
+ * `HUMAN_BOUNDS.handTravelMs`.
+ */
+export function drawHandTravel(profile: MotorProfile, random: SeededRandom): number {
+  const [min, max] = HUMAN_BOUNDS.handTravelMs;
+  return clamp(random.logNormal(3 * profile.fitts.a, 0.3), min, max);
+}
+
+/**
  * The physical key a character is typed on: the keyboard's own key, so
  * that every character on one key, on any of its levels, is one key (`5`
  * and `%`, `q` and `@` with AltGr; QA round three, browser-06). Where the
  * keyboard cannot say, a letter and its capital share one and other
- * characters are told apart by what they are.
+ * characters are told apart by what they are. A character the layout
+ * lacks is told apart by what it is too, whichever key it is lent: a key
+ * of its own before the text, or the one key lent at the press, which
+ * depends on how many spare keys are free at that moment (another typing's
+ * may be on their way back, F252). The plan, and the draws it makes, do not
+ * depend on that (the review of #115).
  */
 export const physicalKey = (key: string, levels: KeyLevels): string =>
-  levels.keycode !== null
+  levels.keycode !== null && levels.onLayout
     ? `keycode:${levels.keycode}`
-    : `char:${key.length === 1 ? key.toLowerCase() : key}`;
+    : `char:${Array.from(key).length === 1 ? key.toLowerCase() : key}`;
 
 /**
  * Plans the keys of a text: when each goes down and up.

@@ -91,6 +91,18 @@ export const HUMAN_BOUNDS = {
   dwellCapMs: 45_000,
   /** Per-key delay of the spec: every interval between two key presses lies in it. */
   keyIntervalMs: [60, 220],
+  /**
+   * From one press of a key to the next press of the same key, tapped
+   * again and again (a `select`'s arrows): slower than typing's keys, which
+   * alternate fingers. Around 1.5 times the persona's key interval.
+   */
+  keyRepeatMs: [140, 300],
+  /**
+   * From the hand's last pointer input (a click, the wheel) to its first
+   * key: the hand goes from the mouse to the keyboard. Around three times
+   * the persona's Fitts intercept.
+   */
+  handTravelMs: [250, 700],
   keyIntervalMedian: [105, 185],
   keyHold: [55, 115],
   typoRate: [0.008, 0.035],
