@@ -2187,6 +2187,23 @@ describe('a page that stops answering (F103)', () => {
     expect(after.final_url).toBe(site('/c'));
   }, 15_000);
 
+  it('lets a step whose time ran out read nothing more of the page, though no request took the tab since (the review of #116)', async () => {
+    const { session: on, tabs } = session(10_000);
+    // The extract's first look at the page takes 1.6 s: its step gives up
+    // after 100 ms, the grace and the wait for it to stop (1.35 s), and
+    // the flow ends with its capture of the page while that look runs.
+    const run = await flowOn(on, [
+      { action: 'goto', url: site('/a?holds=1600') },
+      { action: 'extract', capture: { ...capture, links: true }, timeout_ms: 100 },
+    ]);
+    expect(run.steps[1]?.error).toBe('extract did not finish within 100 ms');
+    // No request took the tab since: only the step's revoked grant says
+    // its work is over. Its look comes back meanwhile.
+    await sleep(800);
+    // The flow asks for no links: a look at them is the given-up step's.
+    expect(tabs.reads.filter((read) => read.what.includes('furniture'))).toEqual([]);
+  });
+
   it('asks the driver for no print of the tab the next request was given, for a capture its flow gave up on (F252)', async () => {
     const { driver, tabs } = scriptedDriver();
     const first = driver.page;
