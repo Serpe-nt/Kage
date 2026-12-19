@@ -3379,8 +3379,8 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
       const runs = await withContext('lent-after-first-key', async (context) => [
         await flow(context, typing('abc')),
-        await flow(context, typing('ñ жз abc')),
-        await flow(context, typing('ю я ñ')),
+        await flow(context, typing('ñ жз abc é')),
+        await flow(context, typing('ю я ñ è')),
       ]);
       const reports = runs.map((run) => inputReportOf(run.steps.at(-1)?.capture?.dom_html ?? null));
       const lent = reports.slice(1).map((report) =>
@@ -3389,7 +3389,10 @@ export function defineParitySuite(subject: ParitySubject): void {
           .map((event) => `${event.type}:${event.key ?? ''}`),
       );
       measured('the keys lent after the first key of the display', { lent });
-      expect(reports.map((report) => report.field)).toEqual(['abc', 'ñ жз abc', 'ю я ñ']);
+      // A later flow composes dead keys as the first does: the browser's
+      // window keeps the keyboard focus (Camoufox: the review of #115).
+      expect(reports.map((report) => report.field)).toEqual(['abc', 'ñ жз abc é', 'ю я ñ è']);
+      expect(reports.map((report) => report.focused)).toEqual([true, true, true]);
       for (const report of reports) {
         expect(keysAndHolds(report).keys.filter((event) => event.key === '\u0000')).toEqual([]);
       }
@@ -3543,6 +3546,15 @@ export function defineParitySuite(subject: ParitySubject): void {
       const keys = report.events.filter((event) => event.type === 'keydown');
       measured('ro letters', { keys: keys.map((event) => [event.key, event.code, event.shift]) });
       expect(keys.filter((event) => event.code === '' || event.key === 'Dead')).toEqual([]);
+      // Camoufox claims Windows or macOS, whose Romanian keyboard is the
+      // standard one: its letters are plain keys. Chrome claims Linux,
+      // whose Romanian keyboard has them with AltGr.
+      const altGr = keys.filter((event) => event.key === 'AltGraph');
+      if (subject.name === 'firefox') {
+        expect(altGr).toEqual([]);
+      } else {
+        expect(altGr.length).toBeGreaterThan(0);
+      }
     });
 
     it('types a capital its layout lacks, whose small letter has a key, with Shift (the review of #115)', async () => {
@@ -3605,6 +3617,47 @@ export function defineParitySuite(subject: ParitySubject): void {
       );
       measured('spare capital', { capital: capital.map((event) => [event.code, event.shift]) });
       expect(capital.map((event) => [event.code, event.shift])).toEqual([['', true]]);
+    });
+
+    it('types where the hand clicks after the page opened a window of its own (the review of #115)', async () => {
+      // A window manager gives a window that opens the focus, and gives it
+      // back to the window clicked on. The display has none: the keys must
+      // still reach the page the hand clicked, and compose there.
+      const text = 'été où';
+      const run = await withContext('window', (context) =>
+        flow(context, {
+          behavior: { seed: SEEDS.first, typos: false },
+          timeout_ms: 90_000,
+          actions: [
+            { action: 'goto', url: named('/input/') },
+            { action: 'wait_for', selector: 'body[data-ready]' },
+            { action: 'click', selector: '#window' },
+            { action: 'wait_for', ms: 1500 },
+            { action: 'click', selector: '#field' },
+            { action: 'type', selector: '#field', text },
+            { action: 'wait_for', ms: 300 },
+            { action: 'extract', capture: DOM },
+          ],
+        }),
+      );
+      expect(run.steps.every((step) => step.ok)).toBe(true);
+      const report = inputReportOf(run.steps.at(-1)?.capture?.dom_html ?? null);
+      const keys = report.events.filter((event) => event.type === 'keydown');
+      measured('typing after a window opened', {
+        field: report.field,
+        focused: report.focused,
+        opened: report.opened,
+        keys: keys.map((event) => [event.key, event.code]),
+      });
+      expect(report.opened).toBe(true);
+      expect(report.field).toBe(text);
+      expect(keys.filter((event) => event.code === '')).toEqual([]);
+      expect(report.focused).toBe(true);
+      // The window opened took the focus, and the click gave it back.
+      const focusOf = report.events
+        .filter((event) => event.type === 'blur' || event.type === 'focus')
+        .map((event) => event.type);
+      measured('focus after a window opened', { focusOf });
     });
 
     it('gives the window the keyboard focus a desktop gives it: a page with no input has it (the review of #115)', async () => {

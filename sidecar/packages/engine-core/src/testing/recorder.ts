@@ -42,6 +42,8 @@ export interface InputReport {
   readonly choice: string;
   /** `document.hasFocus()` when the report was published; absent from an older recorder. */
   readonly focused?: boolean;
+  /** Whether a window the page opened is open (`#window`). */
+  readonly opened?: boolean;
   /**
    * Milliseconds since the recorder started at which the page drew its
    * first two frames; absent from a recorder older than the field.

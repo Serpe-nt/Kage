@@ -7,6 +7,7 @@
       body { font: 16px/1.5 sans-serif; margin: 24px; }
       #target, #second { display: inline-block; padding: 10px 18px; margin: 12px 40px 12px 0; }
       #far { position: absolute; left: 900px; top: 520px; padding: 10px 18px; }
+      #window { position: absolute; left: 640px; top: 520px; padding: 10px 18px; }
       #field { display: block; width: 420px; padding: 6px; margin: 12px 0; }
       article p { max-width: 640px; }
       .spacer { height: 900px; }
@@ -22,6 +23,7 @@
     <button id="second" type="button">Second button</button>
     <a id="link" href="/listing?page=2">A link to the listing</a>
     <button id="far" type="button">Far button</button>
+    <button id="window" type="button">Open a window</button>
     <input id="field" type="text" autocomplete="off" aria-label="text field" />
     <select id="choice" aria-label="choice">
       <option value="one">One</option>
@@ -32,6 +34,15 @@
     <div class="spacer"></div>
     <p id="bottom">The bottom of the page.</p>
     <script type="application/json" id="kage-input-report">null</script>
+    <script>
+      // A small window of its own, as a page opens one on a click.
+      let opened = null;
+      document.getElementById('window').addEventListener('click', () => {
+        opened = window.open('/listing?page=2', 'aside', 'popup,width=360,height=240,left=1180,top=620');
+      });
+      // Whether a window this page opened is still open.
+      window.kageOpened = () => opened !== null && !opened.closed;
+    </script>
     <script>
       (() => {
         // Enough text to scroll through: the density differs by section, so
@@ -101,6 +112,7 @@
             },
             field: document.getElementById('field').value,
             focused: document.hasFocus(),
+            opened: window.kageOpened(),
             choice: document.getElementById('choice').value,
             drawn,
             events,
