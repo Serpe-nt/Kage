@@ -420,7 +420,11 @@ navigation was under way as it began and its time (the read limit from
 when it was asked, not the flow's end) was over when it failed; deciding
 that asks the page nothing and costs no time. The result
 names the address as `unanswered_url`, and Kage books the timeout to its
-site, even when that request failed after the step. The tab is kept
+site, even when that request failed after the step, unless the page sent
+the tab elsewhere since; an address the SSRF guard refuses makes the
+attempt `ssrf_denied` instead. A redirect's status Chrome does not follow
+(a `300`, or a `302` with an empty `Location`) ends the wait as any answer
+does: Chrome shows its page. The tab is kept
 within the request and replaced at the next one, as is any tab whose
 navigation is under way;
 the look at the focus between a flow's steps does not ask such a tab, nor

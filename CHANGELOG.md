@@ -136,9 +136,11 @@ version's date is the day, in UTC, its tag was made.
   otherwise while that navigation, under way when it began, was out of
   time by the read limit (a wait for an address or an element that never
   came) fails `timeout` with its own words after it, decided without
-  asking the page; the result names the address (`unanswered_url`), even
-  if its request failed after the step, and Kage books the timeout there. A step that failed
-  sooner keeps its own words. The look at the focus does not ask such a
+  asking the page. The result names the address (`unanswered_url`) either
+  way, even if its request failed after the step, unless the page sent
+  the tab elsewhere since, and Kage books the timeout there; an address
+  the SSRF guard refuses makes the attempt `ssrf_denied` and is booked
+  nothing. A step that failed sooner keeps its own words. The look at the focus does not ask such a
   tab, nor does the way back's first look; Firefox, whose reads the page
   before answers, is as it was (F235); a page whose reads go unanswered
   while no navigation is under way is still a stuck renderer (F103).

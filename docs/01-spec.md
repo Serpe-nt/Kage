@@ -2118,8 +2118,12 @@ navigation was under way as the step began and its document's time (the
 read limit from when it was asked; the flow's end bounds the reads, not
 that time) was over when the step failed; a step that failed sooner, or
 while a navigation begun during it was under way, keeps its own words.
-The final page names the address such a step was failed for even when
-its request failed after the step (the browser's error page). The
+The final page names the address a step was failed for with `timeout`,
+by a read it made or by the rule above, even when its request failed
+after the step (the browser's error page), unless the tab was sent
+elsewhere since: it then says where the tab went last. An address the
+SSRF guard refuses (§19) is booked no timeout: the attempt is
+`ssrf_denied`. The
 consequence for Kage: the first is booked as the address's timeout,
 which Kage retries as it retries a timeout, the second as the flow's
 own failure (`flow_step_failed`), not retried, and no site is booked a
@@ -2198,7 +2202,9 @@ takes a fresh tab whatever it names. In Chrome, which answers no read of
 a tab between two documents until the next one comes, a read while the
 tab waits for a new document of its main frame (asked for, and neither
 it nor a redirect's next hop of it answered, failed, finished or turned
-into a download; the hops of one redirect chain are one wait, a hop the
+into a download; a redirect's status that Chrome does not follow, one
+other than 301, 302, 303, 307 and 308 or with an empty `Location`, is an
+answer, its page the document; the hops of one redirect chain are one wait, a hop the
 driver reports finished before its next hop is asked included, and a
 change of address by the page's own script, before the navigation is
 asked or after, ends nothing) is no stuck
@@ -4106,7 +4112,10 @@ are gzip-compressed on disk.
   denied hop is `ssrf_denied` and nothing read from it is returned, stored
   or booked. Under the setting the forwarder has refused such a name
   before any request to it left; the check after the fact holds where its
-  lookup and the forwarder's disagree.
+  lookup and the forwarder's disagree. So is the address a page sent the
+  tab to that never answered (`unanswered_url`), by URL, where the
+  attempt's failure would be booked to it: an address the guard refuses
+  makes the attempt `ssrf_denied`, booked to no host.
   The request to such a hop has left through the proxy by then; that is the
   limit of a check that does not intercept requests. So is what the hop's
   page stored in the browser (F138): a hop the forwarder passed and the

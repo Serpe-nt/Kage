@@ -1186,6 +1186,13 @@ fn denied_hop(
     output
 }
 
+/// Whether an attempt ended on a navigation that found no answer: its time
+/// ran out, or no server answered (a refused or broken connection). An
+/// attempt that ended on the shown page's own answer (a 5xx) did not.
+pub(crate) fn found_no_answer(outcome: Outcome, reason: Option<&str>) -> bool {
+    outcome == Outcome::Timeout || matches!(reason, Some("navigation_failed" | "connection_failed"))
+}
+
 /// The hops of every page a flow captured and of the page it ended on.
 fn flow_hops(steps: &[FlowStep], page: &PageResult) -> Vec<(usize, Url)> {
     steps
@@ -2219,6 +2226,22 @@ impl PathExecutor {
             courtesy = stopped.courtesy;
         }
         let outcome = classification.outcome;
+        // A navigation that found no answer is booked to the address the
+        // tab was sent to: one the SSRF guard refuses is no site's, and the
+        // attempt is the guard's refusal, booked to no host, as it is where
+        // the tab arrived there (the third review of #112).
+        if courtesy == Courtesy::ServerError
+            && found_no_answer(outcome, reason.as_deref())
+            && let Err(denied) = ssrf::check_unanswered(&page, self.security)
+        {
+            tracing::warn!(
+                context = %context,
+                reason = %denied.reason,
+                "a page sent the tab to an address the SSRF guard refuses, which never answered"
+            );
+            lease.close().await;
+            return denied_hop(denied, page, behavior);
+        }
 
         let mut cookies_to_http = None;
         if outcome.is_success() {

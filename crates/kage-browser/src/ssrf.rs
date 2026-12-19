@@ -31,7 +31,7 @@
 //! (`kage_http::check_target_addresses`, F57), and the forwarder has
 //! refused such a name before any request to it left.
 
-use kage_core::ssrf::{RedirectChain, SsrfDenial, SsrfPolicy};
+use kage_core::ssrf::{RedirectChain, SsrfDenial, SsrfPolicy, check_url};
 use url::Url;
 
 use crate::contract::PageResult;
@@ -265,6 +265,33 @@ fn hops_from(start: &str, result: &PageResult) -> Vec<(usize, Url)> {
     hops
 }
 
+/// Checks the address a page's tab was sent to and that never answered
+/// (`unanswered_url`) against the SSRF guard: it is no part of the chain
+/// [`check_capture`] judges, and what came of it must not be booked to a
+/// host the guard refuses. Only a web address is judged: one of another
+/// scheme names no site. The hop is numbered after the page's chain.
+///
+/// # Errors
+///
+/// The refused address.
+pub fn check_unanswered(result: &PageResult, policy: SsrfPolicy) -> Result<(), DeniedHop> {
+    let Some(url) = result
+        .unanswered_url
+        .as_deref()
+        .and_then(|url| Url::parse(url).ok())
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+    else {
+        return Ok(());
+    };
+    check_url(&url, policy)
+        .map(|_| ())
+        .map_err(|reason| DeniedHop {
+            hop: capture_hops(result).len(),
+            url: url.to_string(),
+            reason,
+        })
+}
+
 /// Removes everything a navigation captured, and keeps what describes it:
 /// the URLs, the status, the redirect chain, the timing and the error. Used
 /// when a hop was refused: the result is kept for the record, its content is
@@ -286,7 +313,7 @@ pub fn drop_captures(result: &mut PageResult) {
 mod tests {
     use kage_core::ssrf::{DEFAULT_MAX_REDIRECTS, DeniedRange, SsrfDenial, SsrfPolicy};
 
-    use super::{check_capture, check_chain, drop_captures};
+    use super::{check_capture, check_chain, check_unanswered, drop_captures};
     use crate::contract::{PageResult, RedirectHop};
 
     fn result(url: &str, redirects: &[(&str, &str)], final_url: &str) -> PageResult {
@@ -317,6 +344,35 @@ mod tests {
             SsrfPolicy::default(),
             DEFAULT_MAX_REDIRECTS,
         )
+    }
+
+    #[test]
+    fn an_address_that_never_answered_is_judged_apart_from_the_chain() {
+        let judged = |unanswered: Option<&str>| {
+            let mut page = result(
+                "https://example.org/a",
+                &[("https://example.org/a", "/b")],
+                "https://example.org/b",
+            );
+            page.unanswered_url = unanswered.map(str::to_owned);
+            // The chain says nothing of it.
+            let chain = check_capture(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS);
+            assert_eq!(chain, Ok(()));
+            check_unanswered(&page, SsrfPolicy::default())
+        };
+        assert_eq!(judged(None), Ok(()));
+        assert_eq!(judged(Some("https://pay.example/checkout")), Ok(()));
+        // What names no site is nobody's to be booked to.
+        assert_eq!(judged(Some("file:///etc/hosts")), Ok(()));
+        for refused in [
+            "http://10.0.0.5/admin",
+            "http://169.254.169.254/latest",
+            "http://localhost/",
+            "http://example.org:22/",
+        ] {
+            let denied = judged(Some(refused)).unwrap_err();
+            assert_eq!((denied.hop, denied.url.as_str()), (2, refused));
+        }
     }
 
     #[test]

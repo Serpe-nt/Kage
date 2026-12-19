@@ -119,6 +119,12 @@ export interface FlowHost {
    * @param stepBegan when the step that failed began, in milliseconds since the epoch.
    */
   unansweredNavigation?(stepBegan: number): string | null;
+  /**
+   * Hears how a step failed, in the words its event reports, before that
+   * event is sent (the third review of #112): the host's last page names
+   * the address such a timeout is of.
+   */
+  stepFailed?(error: string): void;
 }
 
 /**
@@ -628,6 +634,9 @@ export async function runFlow(
           }
         }
       }
+    }
+    if (error !== null) {
+      host.stepFailed?.(error);
     }
     emit({
       type: 'step',

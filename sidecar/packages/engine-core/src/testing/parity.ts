@@ -4186,9 +4186,11 @@ export function defineParitySuite(subject: ParitySubject): void {
 
     it('counts a redirect that comes during a step from when the click sent the tab on (the second review of #112)', async () => {
       const slow = named('/slow?ms=30000');
-      // The link's address answers its redirect only 4 s after the click,
-      // while the next step waits.
-      const hop = `/redirect/slow?ms=4000&to=${encodeURIComponent('/slow?ms=30000')}`;
+      // The link's address answers its redirect only 6 s after the click,
+      // which takes less than 5 s, so while the next step waits: counted
+      // from the hop, or as a navigation of the step's own, the page would
+      // not be out of time when the step fails.
+      const hop = `/redirect/slow?ms=6000&to=${encodeURIComponent('/slow?ms=30000')}`;
       const run = await withContext('flow-onward-slow-hop', (context) =>
         flow(context, {
           timeout_ms: 40_000,
@@ -4200,6 +4202,10 @@ export function defineParitySuite(subject: ParitySubject): void {
         }),
       );
       const step = run.steps.at(-1);
+      // The hop comes during the next step only if the click ended before it.
+      expect(run.steps.find((done) => done.action === 'click')?.duration_ms ?? 0).toBeLessThan(
+        5000,
+      );
       expect(step).toMatchObject({ action: 'wait_for', ok: false });
       expect(run.final.result.unanswered_url).toBe(slow);
       if (subject.name === 'chromium') {
@@ -4209,6 +4215,39 @@ export function defineParitySuite(subject: ParitySubject): void {
       } else {
         expect(step?.error ?? '').toMatch(/^the URL did not match/);
       }
+    });
+
+    it('reports a redirect that names no address as the browser shows it (the third review of #112)', async () => {
+      const run = await withContext('flow-redirect-empty', (context) =>
+        flow(context, {
+          timeout_ms: 40_000,
+          actions: [
+            { action: 'goto', url: named(`/onward?to=${encodeURIComponent('/redirect/empty')}`) },
+            { action: 'click', selector: '#onward', timeout_ms: 8000 },
+            // Past the read limit from the click: the tab waits for nothing.
+            { action: 'wait_for', ms: 11_000 },
+            { action: 'assert', text_contains: 'Nowhere to go' },
+          ],
+        }),
+      );
+      if (subject.name !== 'chromium') {
+        // Firefox shows its own error page in place of such an answer.
+        expect(run.final.ok).toBe(false);
+        expect(run.final.result.final_url).toBe(named('/redirect/empty'));
+        expect(run.final.result.error).toMatchObject({ code: 'navigation_failed' });
+        return;
+      }
+      // Chrome follows nothing and shows the answer's page.
+      expect(
+        run.steps.map((step) => [step.action, step.error]),
+        JSON.stringify(run.final.result.error),
+      ).toEqual([
+        ['goto', null],
+        ['click', null],
+        ['wait_for', null],
+        ['assert', null],
+      ]);
+      expect(run.final.result.error).toBeNull();
     });
 
     it('keeps the words of a short wait for the page a click sent the tab to (review of #112)', async () => {
