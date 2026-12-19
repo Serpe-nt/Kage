@@ -404,9 +404,11 @@ async fn browser_in(
         }),
     )
     .await?;
-    let handed = own
-        .handout()
-        .endpoint_for(persona, endpoint.id, Via::Browser);
+    let handout = own.handout();
+    let handed = handout.endpoint_for(persona, endpoint.id, Via::Browser);
+    // The stand-in's context is this command's own, opened by it on a
+    // forwarder of its own: its browser is relayed from the start (F241).
+    handout.own_browser(persona);
     let conversed = converse(&client, config, options, &identity, &handed, &seed, pages).await;
     own.stop().await;
     let (summary, outcome) = conversed?;

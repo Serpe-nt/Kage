@@ -1262,6 +1262,117 @@ async fn the_wait_after_a_cut_ends_when_the_sidecar_cannot_say() {
     lab.shut_down().await;
 }
 
+/// Asks the lab's forwarder for a tunnel to the site under `credential`;
+/// the head of the answer.
+async fn tunnel_with(lab: &Lab, credential: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut stream = tokio::net::TcpStream::connect(lab.forwarder.local_addr())
+        .await
+        .unwrap();
+    stream
+        .write_all(
+            format!(
+                "CONNECT {SITE}:80 HTTP/1.1\r\nHost: {SITE}:80\r\nProxy-Authorization: {credential}\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let mut answer = Vec::new();
+    let mut chunk = [0_u8; 1024];
+    while !answer.windows(4).any(|window| window == b"\r\n\r\n") {
+        match tokio::time::timeout(std::time::Duration::from_secs(3), stream.read(&mut chunk)).await
+        {
+            Ok(Ok(read)) if read > 0 => answer.extend_from_slice(&chunk[..read]),
+            _ => break,
+        }
+    }
+    String::from_utf8_lossy(&answer).into_owned()
+}
+
+/// F241, review of #114: after a restart the server takes up the context a
+/// killed server left open in its sidecar (the same parameters), still
+/// running the killed server's operation. Until that operation ends the
+/// context is the killed server's: the forwarder relays nothing of the
+/// persona's browser, whatever this process hands the persona's http
+/// client meanwhile, and the attempt waits for the context as for any busy
+/// one. Once it is free the context is this process's, and so is the
+/// browser's traffic.
+#[tokio::test]
+async fn a_context_a_killed_server_left_running_is_not_relayed_until_it_is_free() {
+    let mut lab = Lab::start(1, 149, BROWSER_FAST).await;
+    let persona = lab.personas[0].clone();
+    // The context as the killed server opened it: what this one opens it
+    // with too, so the sidecar hands it over.
+    let (_, endpoint) = lab
+        .manager
+        .egress(&persona, kage_persona::Via::Browser)
+        .await
+        .unwrap();
+    let opened =
+        serde_json::to_value(kage_persona::sidecar::open_request(&persona, &endpoint).unwrap())
+            .unwrap();
+    let context = uuid::Uuid::now_v7().to_string();
+    let busy = std::time::Duration::from_secs(4);
+    let since = std::time::Instant::now();
+    lab.chromium.with(|sidecar| {
+        sidecar
+            .contexts
+            .insert(persona.id.to_string(), (context.clone(), opened));
+        sidecar.busy_until.insert(context.clone(), since + busy);
+    });
+    let browser = common::proxy::basic(endpoint.username.expose(), endpoint.password.expose());
+
+    let fetching = lab.pipeline.fetch(FetchOrder {
+        level: Level::Human,
+        max_retries: Some(0),
+        ..FetchOrder::get(Lab::url("/after-the-restart"), Priority::Sync)
+    });
+    let meanwhile = async {
+        // The attempt took the context up and found it busy.
+        while lab.chromium.with(|sidecar| sidecar.refused_busy.is_empty()) {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(
+            tunnel_with(&lab, &browser).await.split("\r\n").next(),
+            Some("HTTP/1.1 403 Forbidden")
+        );
+        // An http client of the persona is relayed; its browser still not.
+        let (_, http) = lab
+            .manager
+            .egress(&persona, kage_persona::Via::Http)
+            .await
+            .unwrap();
+        let http = common::proxy::basic(http.username.expose(), http.password.expose());
+        assert!(tunnel_with(&lab, &http).await.starts_with("HTTP/1.1 200 "));
+        assert!(
+            tunnel_with(&lab, &browser)
+                .await
+                .starts_with("HTTP/1.1 403 ")
+        );
+        assert!(
+            since.elapsed() < busy,
+            "the checks ran while the context was busy"
+        );
+    };
+    let (page, ()) = tokio::join!(fetching, meanwhile);
+    let page = page.unwrap();
+    assert_eq!(page.outcome, Outcome::Ok, "{:?}", page.reason);
+    assert_eq!(page.attempts.len(), 1);
+    assert!(since.elapsed() >= busy);
+    // The attempt's navigation ran on the context it took up.
+    let navigated = lab.chromium.with(|sidecar| sidecar.navigated.len());
+    assert_eq!(navigated, 1);
+    // The context is this process's now: its browser is relayed.
+    assert!(
+        tunnel_with(&lab, &browser)
+            .await
+            .starts_with("HTTP/1.1 200 ")
+    );
+    lab.shut_down().await;
+}
+
 /// QA round three, flows-01 and lock-01: a context that runs an operation
 /// Kage did not wait for (a server that was killed left it, or a cut whose
 /// wait ran out) is waited for by the attempt that meets it, and the page

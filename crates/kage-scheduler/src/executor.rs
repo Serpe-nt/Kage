@@ -2066,6 +2066,28 @@ impl PathExecutor {
         // moved and stored.
         let persona = moved.as_ref().unwrap_or(persona);
         let context = lease.context();
+        // A context another process left running an operation (a server
+        // killed while its browser read a page) is that operation's until
+        // it ends: waited for, as any busy context is (QA round three,
+        // flows-01, lock-01), and only then this process's, whose browser
+        // traffic the forwarder relays from then on (F241).
+        if !lease.owned() {
+            let sidecar = self.manager.sidecars().of(persona.engine);
+            if !context_free(sidecar, context, job.timeout + BROWSER_GRACE).await {
+                tracing::warn!(
+                    persona = %persona.id,
+                    %context,
+                    "the persona's context ran another process's operation until the attempt gave up"
+                );
+                lease.keep(false);
+                return AttemptOutput::failed(
+                    Outcome::ProviderError,
+                    CONTEXT_BUSY,
+                    Courtesy::NotTheSite,
+                );
+            }
+            self.manager.own_browser(persona.id);
+        }
         let origin = origin_of(&job.url);
 
         // What the http path earned for this origin goes into the browser

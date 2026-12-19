@@ -893,19 +893,27 @@ version's date is the day, in UTC, its tag was made.
   forwarder's connections at once, so a proxy's answer on its way was
   never read, and a chunk a client no longer took was not counted. The
   forwarder that stops now takes no new connection, stops reading its
-  clients and reads what its proxies still send for at most 2 s; and
-  what comes from a proxy counts once read.
+  clients, opens nothing new (no connection to a proxy or a target, no
+  request written) and reads what its proxies still send for at most 2 s;
+  what comes from a proxy counts once read, and a request body as it is
+  written, so one cut off counts as far as it went. A server whose store
+  is fenced does not wait: it writes no count, and its browsers keep the
+  whole bound they have to close in.
 - **A killed server's browser leaves through no forwarder (F241, QA round
   four lock-05).** A server killed while a page was read, and started
   again at once, relayed the navigation of the browser it left open in
   its sidecar: a persona's credential is made from the master key and is
   as good after a restart, and the site was asked for the page of a job
-  cancelled meanwhile. A forwarder now relays a persona only once its own
-  process has handed the persona out; another's traffic gets a refused
-  route's bare `403` (a plain request no answer) and is logged at `info`.
-  The fetch end-to-end test's latency measurement, which made a persona's
-  credential itself, measures through a plain client's exit of the same
-  proxy instead.
+  cancelled meanwhile. A forwarder now relays a persona's browser only
+  once its own process owns the persona's context: it opened it, or took
+  it up and found it running nothing, or waited until what the killed
+  server left running on it was over. Until then the browser's traffic
+  gets a refused route's bare `403` (a plain request no answer), logged
+  at `info` once a minute per persona. A persona's http client has a token
+  of its own now, relayed always; the browser's is unchanged, so contexts
+  open before the upgrade are taken up after it. The fetch end-to-end
+  test's latency measurement, which made a persona's credential itself,
+  measures through a plain client's exit of the same proxy instead.
 
 ### Changed
 

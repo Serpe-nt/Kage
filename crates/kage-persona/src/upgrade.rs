@@ -27,9 +27,10 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
-use kage_browser::contract::{PersonaSummary, UpgradePersonaRequest};
+use kage_browser::contract::{ExportStateRequest, PersonaSummary, UpgradePersonaRequest};
 use kage_core::alert::AlertSeverity;
 use kage_core::domain::{Engine, Persona, ProxyEndpoint};
+use kage_core::ids::PersonaId;
 use kage_store::repo::{BrowserUpgrade, Upgraded};
 use serde_json::json;
 
@@ -38,6 +39,10 @@ use crate::contexts::Lease;
 use crate::identity::profile_for;
 use crate::manager::PersonaManager;
 use crate::sidecar::{domain_engine, domain_os, domain_screen};
+
+/// The origin the probe of a context's operation asks the cookies of: one
+/// no page can be on, so that the probe reads nothing of any site.
+const PROBE_ORIGIN: &str = "https://context-probe.invalid";
 
 /// Where the sidecars keep a profile's copy, below the personas volume.
 pub const UPGRADE_DIR: &str = ".upgrade";
@@ -68,17 +73,58 @@ impl PersonaManager {
         persona: &Persona,
         endpoint: &ProxyEndpoint,
     ) -> Result<(Lease, Option<Persona>), PersonaError> {
-        match self.contexts().acquire(persona, endpoint).await {
-            Ok(lease) => Ok((lease, None)),
+        let (mut lease, moved) = match self.contexts().acquire(persona, endpoint).await {
+            Ok(lease) => (lease, None),
             Err(PersonaError::Browser(error)) if error.is_browser_major_mismatch() => {
                 let Some(moved) = self.upgrade_browser(persona).await? else {
                     return Err(PersonaError::Browser(error));
                 };
                 let lease = self.contexts().acquire(&moved, endpoint).await?;
-                Ok((lease, Some(moved)))
+                (lease, Some(moved))
             }
-            Err(error) => Err(error),
+            Err(error) => return Err(error),
+        };
+        self.take_up(persona.id, &mut lease).await;
+        Ok((lease, moved))
+    }
+
+    /// Whether this process owns the context of `lease`, and owns it when
+    /// it may (F241): one this process owned already or opened, or one it
+    /// took up (another process's, a server's before a restart) that runs
+    /// no operation now. One that runs an operation stays another's: its
+    /// browser's traffic is that operation's, and the forwarder relays
+    /// none of it until the caller found the context free and owns it
+    /// ([`Self::own_browser`]).
+    async fn take_up(&self, persona: PersonaId, lease: &mut Lease) {
+        let owned =
+            self.egress.owns_browser(persona) || !lease.reused() || self.runs_nothing(lease).await;
+        if owned {
+            self.egress.own_browser(persona);
         }
+        lease.set_owned(owned);
+    }
+
+    /// Whether the context of `lease` runs no operation in its sidecar: a
+    /// second one is refused `context_busy` before it does anything (spec
+    /// §10.1). Asked with `state/export` of an origin no page can be on,
+    /// without storage, which touches no page.
+    async fn runs_nothing(&self, lease: &Lease) -> bool {
+        let probe = ExportStateRequest {
+            include_storage: Some(false),
+            origin: PROBE_ORIGIN.to_owned(),
+        };
+        let asked = self
+            .sidecars()
+            .of(lease.engine())
+            .export_state(lease.context(), &probe)
+            .await;
+        !matches!(asked, Err(error) if error.is_context_busy())
+    }
+
+    /// This process owns `persona`'s browser context now: the caller found
+    /// it free after [`Self::open_browser`] left it unowned (F241).
+    pub fn own_browser(&self, persona: PersonaId) {
+        self.egress.own_browser(persona);
     }
 
     /// Moves a persona to the browser major its engine's sidecar runs, and

@@ -831,7 +831,7 @@ async fn a_browsers_redirect_to_a_scheme_is_ssrf_denied_at_once() {
 /// only by its error (`net::ERR_INVALID_REDIRECT`), which was a failed
 /// navigation, counted toward the site's server-error pause.
 #[tokio::test]
-#[allow(clippy::too_many_lines)] // Three levels and two engines' reports of one redirect.
+#[allow(clippy::too_many_lines)] // Two levels and two engines' reports of one redirect.
 async fn a_redirect_whose_location_does_not_parse_is_ssrf_denied_at_every_level() {
     let mut lab = Lab::start(2, 149, FAST).await;
     let targets = [
@@ -911,7 +911,9 @@ async fn a_redirect_whose_location_does_not_parse_is_ssrf_denied_at_every_level(
             );
         }
     }
-    // Nothing is booked against the site: no cooldown, no pause.
+    // Nothing is booked against the site: no pause after server errors
+    // (four failed navigations in a row would have paused it), no cooldown.
+    assert_eq!(lab.scheduler.server_error_pause(SITE, lab.now()), None);
     let facts = lab.backend.facts(SITE).await.unwrap();
     assert!(
         facts
