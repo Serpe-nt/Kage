@@ -667,8 +667,6 @@ impl Crawl {
                 if tried.is_empty() {
                     self.held.insert(site.clone(), (until, reason));
                 } else {
-                    let slot = self.slot_of(id);
-                    let tried = self.may_not_have(runner, &site, slot, tried);
                     self.alone.insert(item.id, AloneWait { reason, tried });
                 }
             }
@@ -758,25 +756,6 @@ impl Crawl {
             .flights
             .get(&position(entry))
             .map_or(0, |flight| flight.slot)
-    }
-
-    /// Who a page of a site in a place that personas `tried` may not have:
-    /// them, the scouts and the site's other visitors, as its order says
-    /// (review of #109).
-    fn may_not_have(
-        &self,
-        runner: &Runner,
-        site: &str,
-        slot: usize,
-        mut tried: Vec<PersonaId>,
-    ) -> Vec<PersonaId> {
-        let own_scout = runner.work.engine.pipeline.own_scout();
-        for persona in self.excluded(site, slot, own_scout) {
-            if !tried.contains(&persona) {
-                tried.push(persona);
-            }
-        }
-        tried
     }
 
     /// The personas that may not read a page of a site in a place: the
@@ -1003,21 +982,14 @@ impl Crawl {
             }
             // What was sent before goes first, into its own place; a page
             // that waits by itself is passed over until its time (F240).
-            // A place whose page to send again waits for the place to be
-            // free is kept for it; the other places go on (review of #109).
-            let mut kept: HashSet<usize> = HashSet::new();
-            let mut at = 0;
-            while let Some((item, entry)) = self.again.get(&site).and_then(|queue| queue.get(at)) {
-                if waits_alone(&self.alone, item, now) {
-                    at += 1;
-                    continue;
-                }
-                let slot = self.slot_of(*entry);
-                if kept.contains(&slot) || self.busy.contains(&(site.clone(), slot)) {
-                    kept.insert(slot);
-                    at += 1;
-                    continue;
-                }
+            // A page to send again whose place is busy waits for it; the
+            // other places' pages go, and the fresh pages of the places
+            // that are free below (review of #109).
+            while let Some(at) = self.again.get(&site).and_then(|queue| {
+                next_to_send(queue, &self.alone, now, |entry| {
+                    !self.busy.contains(&(site.clone(), self.slot_of(entry)))
+                })
+            }) {
                 let Ok(place) = Arc::clone(&runner.hub().in_flight).try_acquire_owned() else {
                     return Ok(Some(true));
                 };
@@ -1035,7 +1007,7 @@ impl Crawl {
             }
             let places = self.slots(&site).len();
             for slot in 0..places {
-                if kept.contains(&slot) || self.busy.contains(&(site.clone(), slot)) {
+                if self.busy.contains(&(site.clone(), slot)) {
                     continue;
                 }
                 match self.begin_page(runner, set, &site, slot).await? {
@@ -1805,14 +1777,7 @@ impl Crawl {
                 // visit a page there waits for: another place's visitor is
                 // one it may not have anyway (review of #109).
                 if let Some(queue) = self.again.get_mut(&site) {
-                    let flights = &self.kept.flights;
-                    let items = queue
-                        .iter_mut()
-                        .filter(|(_, entry)| {
-                            flights.get(&position(*entry)).map_or(0, |other| other.slot)
-                                == flight.slot
-                        })
-                        .map(|(item, _)| item);
+                    let items = in_place(queue, &self.kept.flights, flight.slot);
                     page_lifts_alone(&mut self.alone, items, &PageEnd::of(&report));
                 }
                 self.page_fetched(runner, item, landed, &report).await
@@ -1857,7 +1822,6 @@ impl Crawl {
                 if tried.is_empty() {
                     self.held.insert(site.clone(), (until, reason));
                 } else {
-                    let tried = self.may_not_have(runner, &site, flight.slot, tried);
                     self.alone.insert(item.id, AloneWait { reason, tried });
                 }
                 put_back(
@@ -2114,6 +2078,35 @@ impl Runner {
     }
 }
 
+/// The pages of a site's `again` that are read in place `slot`.
+fn in_place<'a>(
+    queue: &'a mut VecDeque<(JobItem, EntryId)>,
+    flights: &'a BTreeMap<u64, Flight>,
+    slot: usize,
+) -> impl Iterator<Item = &'a mut JobItem> {
+    queue
+        .iter_mut()
+        .filter(move |(_, entry)| {
+            flights.get(&position(*entry)).map_or(0, |other| other.slot) == slot
+        })
+        .map(|(item, _)| item)
+}
+
+/// Where in a site's `again` the first page is that may be sent now: one
+/// that does not wait by itself, whose place is `free`. A page whose place
+/// is busy is passed over with the others of its place, and the pages of
+/// the other places go (review of #109).
+fn next_to_send(
+    queue: &VecDeque<(JobItem, EntryId)>,
+    alone: &Alone,
+    now: DateTime<Utc>,
+    free: impl Fn(EntryId) -> bool,
+) -> Option<usize> {
+    queue
+        .iter()
+        .position(|(item, entry)| !waits_alone(alone, item, now) && free(*entry))
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::{TimeZone, Utc};
@@ -2124,7 +2117,68 @@ mod tests {
     use kage_crawl::scope::Skip;
     use serde_json::{Value, json};
 
-    use super::{TabLanding, entry_at, entry_of, position, scroll_of, tab_after};
+    use super::{TabLanding, entry_at, entry_of, next_to_send, position, scroll_of, tab_after};
+
+    /// Review of #109: the page to send again is the first that does not
+    /// wait by itself and whose place is free; one whose place is busy
+    /// holds back nothing of another place.
+    #[test]
+    fn a_page_to_send_again_waits_for_its_own_place_only() {
+        use kage_core::domain::{JobItem, JobItemState};
+        use std::collections::{HashMap, VecDeque};
+        let noon = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
+        let item = |seq: u64, not_before| JobItem {
+            id: JobItemId::new(),
+            job_id: JobId::new(),
+            seq,
+            state: JobItemState::Queued,
+            input: Value::Null,
+            site: Some("a.example".to_owned()),
+            request_id: None,
+            outcome: None,
+            output: None,
+            error: None,
+            not_before,
+            claims: 0,
+            created_at: noon,
+            started_at: None,
+            finished_at: None,
+        };
+        // Entries 0 and 1 are read in place 0, entries 2 and 3 in place 1.
+        let place = |entry: usize| entry / 2;
+        let later = Some(noon + chrono::Duration::minutes(10));
+        let waiting = item(1, later);
+        let mut alone = HashMap::new();
+        alone.insert(
+            waiting.id,
+            super::super::AloneWait {
+                reason: "no_persona".to_owned(),
+                tried: Vec::new(),
+            },
+        );
+        let queue: VecDeque<_> =
+            VecDeque::from([(waiting, 2), (item(2, None), 0), (item(3, None), 3)]);
+
+        let free = |busy: &[usize]| {
+            let busy = busy.to_vec();
+            move |entry: usize| !busy.contains(&place(entry))
+        };
+        // Both places free: the first that does not wait by itself.
+        assert_eq!(next_to_send(&queue, &alone, noon, free(&[])), Some(1));
+        // Place 0 busy: place 1's page goes; the one that waits stays.
+        assert_eq!(next_to_send(&queue, &alone, noon, free(&[0])), Some(2));
+        // Its time came: it goes first in place 1.
+        assert_eq!(
+            next_to_send(
+                &queue,
+                &alone,
+                noon + chrono::Duration::minutes(11),
+                free(&[0])
+            ),
+            Some(0)
+        );
+        assert_eq!(next_to_send(&queue, &alone, noon, free(&[0, 1])), None);
+    }
 
     /// A reader's tab after a page: a click from a page further back cuts
     /// what came after it; a page shown is pushed; a file or no content is
