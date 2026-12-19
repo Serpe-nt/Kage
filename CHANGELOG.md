@@ -37,7 +37,7 @@ version's date is the day, in UTC, its tag was made.
   site's scout or cached result does, where they answered `500 internal`;
   nothing was asked of the site, and no job and no result was stored. A
   server that stopped for its lock also exits from a watchdog thread once
-  the 20 s are over, whatever still runs. The lock's
+  the 20 s are over, whatever still runs, its last log line included. The lock's
   connection is opened with the store's own options, never the pool's
   that a fence points elsewhere, and a fenced store takes no lock.
 - **A worker whose lease was taken over writes nothing of the job (QA

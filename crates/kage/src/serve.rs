@@ -140,20 +140,50 @@ fn lock_exit_code(loss: LockLoss) -> i32 {
 fn arm_the_watchdog(within: Duration, code: i32) {
     let started = std::thread::Builder::new()
         .name("kage-lock-stop".to_owned())
-        .spawn(move || watch_the_stop(within, code, |code| std::process::exit(code)));
+        .spawn(move || {
+            watch_the_stop(
+                within,
+                code,
+                move || {
+                    tracing::error!(
+                        within_s = within.as_secs(),
+                        exit_code = code,
+                        "the server that stopped for its lock had not exited in time: it exits now"
+                    );
+                },
+                |code| std::process::exit(code),
+            );
+        });
     if let Err(error) = started {
         tracing::warn!(%error, "the watchdog of the stop for the lock could not be started");
     }
 }
 
-/// Waits `within`, then says the stop ran out of time and calls `exit`.
-fn watch_the_stop(within: Duration, code: i32, exit: impl FnOnce(i32)) {
-    std::thread::sleep(within);
-    tracing::error!(
-        within_s = within.as_secs(),
-        exit_code = code,
-        "the server that stopped for its lock had not exited in time: it exits now"
-    );
+/// How long the watchdog waits for its last log line before it exits
+/// anyway.
+const SAY_WITHIN: Duration = Duration::from_millis(500);
+
+/// Calls `exit` once `within` is over, and says first that the stop ran
+/// out of time (`say`) from a thread of its own: a log that does not
+/// return (a stdout nobody reads) never holds the exit up past
+/// [`SAY_WITHIN`], which is part of `within` (review of #113).
+fn watch_the_stop(
+    within: Duration,
+    code: i32,
+    say: impl FnOnce() + Send + 'static,
+    exit: impl FnOnce(i32),
+) {
+    std::thread::sleep(within.saturating_sub(SAY_WITHIN));
+    let (said, heard) = std::sync::mpsc::channel();
+    // A thread that could not be started drops the sender with it: the
+    // wait below ends at once.
+    let _ = std::thread::Builder::new()
+        .name("kage-lock-stop-log".to_owned())
+        .spawn(move || {
+            say();
+            let _ = said.send(());
+        });
+    let _ = heard.recv_timeout(SAY_WITHIN);
     exit(code);
 }
 
@@ -1691,14 +1721,43 @@ mod lock_tests {
         );
         assert_eq!(super::lock_exit_code(LockLoss::Taken), 1);
         let (told, exited) = std::sync::mpsc::channel();
+        let (spoke, heard) = std::sync::mpsc::channel();
         let began = std::time::Instant::now();
         let watching = std::thread::spawn(move || {
-            super::watch_the_stop(Duration::from_millis(200), 75, move |code| {
-                let _ = told.send(code);
-            });
+            super::watch_the_stop(
+                Duration::from_millis(800),
+                75,
+                move || {
+                    let _ = spoke.send(());
+                },
+                move |code| {
+                    let _ = told.send(code);
+                },
+            );
         });
         assert_eq!(exited.recv_timeout(Duration::from_secs(5)), Ok(75));
-        assert!(began.elapsed() >= Duration::from_millis(200));
+        assert!(began.elapsed() >= Duration::from_millis(300));
+        assert_eq!(heard.try_recv(), Ok(()));
+        watching.join().unwrap();
+
+        // Review of #113: a log that never returns holds nothing up.
+        let (told, exited) = std::sync::mpsc::channel();
+        let (_held, stuck) = std::sync::mpsc::channel::<()>();
+        let began = std::time::Instant::now();
+        let watching = std::thread::spawn(move || {
+            super::watch_the_stop(
+                Duration::from_millis(800),
+                1,
+                move || {
+                    let _ = stuck.recv();
+                },
+                move |code| {
+                    let _ = told.send(code);
+                },
+            );
+        });
+        assert_eq!(exited.recv_timeout(Duration::from_secs(5)), Ok(1));
+        assert!(began.elapsed() < Duration::from_secs(3));
         watching.join().unwrap();
     }
 
