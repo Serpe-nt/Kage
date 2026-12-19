@@ -93,11 +93,20 @@ export const NEVER_APPLIED: readonly string[] = [
  *   defaults), so that a page would time repeated loads from disk and a
  *   site that offers a dictionary would never be told one is available,
  *   where a stock Firefox 156 does both (the audit of the 156 milestone).
+ * - Focus is the window's own, as on a desktop (`focusmanager.testmode`
+ *   off; the build turns it on, as Playwright does, so that a window
+ *   without the keyboard focus behaves as if it had it). With it on,
+ *   Firefox never gives its input method the focus, and a dead key and
+ *   the letter after it arrived apart (`´`, `e` as `e`): Camoufox
+ *   personas typed such letters on lent keys, which no keyboard has (the
+ *   review of #115). The engine gives the window the display's keyboard
+ *   focus when it starts, as a window manager does.
  */
 export function basePreferences(pdfPath: string): Record<string, string | number | boolean> {
   const printer = 'print.printer_Mozilla_Save_to_PDF';
   return {
     'webgl.force-enabled': true,
+    'focusmanager.testmode': false,
     'network.proxy.allow_hijacking_localhost': true,
     'network.proxy.no_proxies_on': '',
     'media.peerconnection.ice.proxy_only_if_behind_proxy': true,
@@ -318,7 +327,7 @@ export function launchPlan(
       height: side('window.outerHeight', screen.height),
       depth: 24,
     },
-    layout: keyboardLayoutOf(request.locale),
+    layout: keyboardLayoutOf(request.locale, document.claimed_os),
     config,
     configEnv: { ...configEnvironment(config), ...preferenceEnvironment(preferences) },
     fontconfig: personaFontconfig(

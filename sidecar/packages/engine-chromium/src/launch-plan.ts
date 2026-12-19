@@ -267,7 +267,8 @@ export function launchPlan(
       width: physical.width,
       height: physical.height - Math.round(PANEL_HEIGHT * screen.dpr),
     },
-    layout: keyboardLayoutOf(locale),
+    // Chrome's key events are those of Linux, the system it runs on and claims (ADR 0009).
+    layout: keyboardLayoutOf(locale, 'linux'),
     window,
     env: {
       TZ: request.timezone,

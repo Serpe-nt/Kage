@@ -30,6 +30,7 @@ export * from './selftest/pages.js';
 export * from './selftest/probe.js';
 export * from './selftest/run.js';
 export * from './x11/connection.js';
+export * from './x11/focus.js';
 export * from './x11/input.js';
 export * from './x11/keysyms.js';
 export * from './x11/workarea.js';

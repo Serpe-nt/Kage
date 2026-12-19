@@ -4,6 +4,7 @@ import {
   DisplayPool,
   FIRST_DISPLAY,
   keyboardLayoutOf,
+  languageAndRegionOf,
   setxkbmapArguments,
   startXvfb,
 } from './display.js';
@@ -159,6 +160,22 @@ describe('keyboard layouts', () => {
     'ro-MD': 'ro',
     'en-AU': 'us',
     'fr-MC': 'fr',
+    'es-US': 'latam',
+    'lb-LU': 'ch(fr)',
+    'sr-Latn-RS': 'us',
+    'zh-Hant-TW': 'us',
+    de_AT: 'at',
+  };
+
+  /**
+   * The locales whose people type on another keyboard under Windows and
+   * macOS than under Linux, with that keyboard; any other gets the one
+   * above (the review of #115).
+   */
+  const LAYOUTS_OFF_LINUX: Readonly<Record<string, string>> = {
+    'fr-CA': 'ca(multix)',
+    'ro-RO': 'ro(std)',
+    'ro-MD': 'ro(std)',
   };
 
   it('gives a locale the layout its people type on, by its language and its country (QA round four typing-03)', () => {
@@ -169,6 +186,27 @@ describe('keyboard layouts', () => {
     ).toEqual(LAYOUTS);
   });
 
+  it('gives a persona that claims Windows or macOS the layout those systems give its locale (the review of #115)', () => {
+    for (const os of ['windows', 'macos'] as const) {
+      expect(
+        Object.fromEntries(
+          Object.keys(LAYOUTS).map((locale) => [locale, keyboardLayoutOf(locale, os)]),
+        ),
+      ).toEqual({ ...LAYOUTS, ...LAYOUTS_OFF_LINUX });
+      expect(keyboardLayoutOf('ro', os)).toBe('ro(std)');
+    }
+    expect(keyboardLayoutOf('fr-CA', 'linux')).toBe('ca(fr)');
+    expect(keyboardLayoutOf('ro-RO', 'linux')).toBe('ro');
+    // A script is not a country: Serbia's Latin is Serbia's, Taiwan's Han is Taiwan's.
+    expect(languageAndRegionOf('sr-Latn-RS')).toEqual({ language: 'sr', region: 'rs' });
+    expect(languageAndRegionOf('zh-Hant-TW')).toEqual({ language: 'zh', region: 'tw' });
+    expect(languageAndRegionOf('es-419')).toEqual({ language: 'es', region: '419' });
+    expect(languageAndRegionOf('de_AT')).toEqual({ language: 'de', region: 'at' });
+    expect(languageAndRegionOf('fr')).toEqual({ language: 'fr', region: undefined });
+    // Read as the country, `Latn` hid Austria: its people type on `at`, not `de`.
+    expect(keyboardLayoutOf('de-Latn-AT')).toBe('at');
+  });
+
   it('starts a display with every layout a locale can get, each with its own keys (QA round four typing-03)', async () => {
     // A key each layout has where the others do not, plain: by key code
     // (evdev), the symbol (Latin-1 symbols are the code point).
@@ -177,6 +215,7 @@ describe('keyboard layouts', () => {
       be: [24, 'a'],
       br: [47, 'ç'],
       'ca(fr)': [61, 'é'],
+      'ca(multix)': [49, '/'],
       ch: [47, 'ö'],
       'ch(fr)': [47, 'é'],
       de: [29, 'z'],
@@ -190,10 +229,13 @@ describe('keyboard layouts', () => {
       pl: [38, 'a'],
       pt: [47, 'ç'],
       ro: [38, 'a'],
+      'ro(std)': [35, 'î'],
       se: [47, 'ö'],
       us: [29, 'y'],
     };
-    expect(Object.keys(sign).sort()).toEqual([...new Set(Object.values(LAYOUTS))].sort());
+    expect(Object.keys(sign).sort()).toEqual(
+      [...new Set([...Object.values(LAYOUTS), ...Object.values(LAYOUTS_OFF_LINUX)])].sort(),
+    );
     const pool = new DisplayPool();
     for (const [layout, [keycode, symbol]] of Object.entries(sign)) {
       const { number, display } = await pool.start(
