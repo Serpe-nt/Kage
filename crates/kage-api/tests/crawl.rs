@@ -1384,6 +1384,7 @@ async fn a_crawl_given_back_gives_the_reason_of_the_time_it_gives() {
         "type": "crawl", "seeds": [Api::url("/")], "max_depth": 1,
         "defaults": { "level": 1, "max_retries": 1, "pacing": crawl_one_seat() },
     });
+    let began = chrono::Utc::now().date_naive();
     let reply = api.post(&token, "/v1/jobs", &body).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
     let id = reply.json()["id"].as_str().unwrap().to_owned();
@@ -1392,12 +1393,21 @@ async fn a_crawl_given_back_gives_the_reason_of_the_time_it_gives() {
     let paused = api
         .job_until(&token, &id, |job| job["state"] == "paused")
         .await;
-    assert_eq!(paused["paused"]["reason"], "budget_exhausted", "{paused}");
-    let until: chrono::DateTime<chrono::Utc> =
-        paused["paused"]["until"].as_str().unwrap().parse().unwrap();
-    assert_eq!(until.time(), chrono::NaiveTime::MIN, "{paused}");
-    let read = asked(&api).await;
-    assert_eq!(read, ["/", "/v1"], "{read:?}");
+    if chrono::Utc::now().date_naive() == began {
+        assert_eq!(paused["paused"]["reason"], "budget_exhausted", "{paused}");
+        let until: chrono::DateTime<chrono::Utc> =
+            paused["paused"]["until"].as_str().unwrap().parse().unwrap();
+        assert_eq!(until.time(), chrono::NaiveTime::MIN, "{paused}");
+        let read = asked(&api).await;
+        assert_eq!(read, ["/", "/v1"], "{read:?}");
+    } else {
+        // The test ran over midnight: the key's day turned meanwhile.
+        let reason = paused["paused"]["reason"].as_str().unwrap();
+        assert!(
+            ["budget_exhausted", "no_persona"].contains(&reason),
+            "{paused}"
+        );
+    }
 
     api.call(
         Method::POST,
