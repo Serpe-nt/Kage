@@ -1068,6 +1068,18 @@ async fn a_context_another_process_runs_is_neither_tested_nor_visited_until_it_i
     assert_eq!(harness.manager.warm_up_due().await.unwrap(), 0);
     assert!(!harness.egress.owns(persona.id));
     assert_eq!(sidecar.with(|state| state.navigated.len()), 0);
+    // Nor does one that does not answer, and the visit waits no longer
+    // than the probe's bound for it.
+    sidecar.with(|state| {
+        state.failing = false;
+        state.stalled = true;
+    });
+    let asked = std::time::Instant::now();
+    assert_eq!(harness.manager.warm_up_due().await.unwrap(), 0);
+    let waited = asked.elapsed();
+    assert!(waited < std::time::Duration::from_secs(15), "{waited:?}");
+    assert!(!harness.egress.owns(persona.id));
+    sidecar.with(|state| state.stalled = false);
 
     // The killed server's page is over: the context is this process's.
     sidecar.with(|state| state.failing = false);
