@@ -376,7 +376,9 @@ impl SessionRepo<'_> {
     /// The personas of the sessions of any key that were opened for a host
     /// of `site` (the site itself or a host below it) and have not expired
     /// by `now`. None of them may become the site's `robots.txt` scout
-    /// (spec §14; QA round four's F248).
+    /// (spec §14; QA round four's F248). A session's host that is an IPv6
+    /// address is stored in brackets (`[::1]`) and its site is the bare
+    /// address (`::1`): the brackets are not compared (review of #113).
     ///
     /// # Errors
     ///
@@ -389,7 +391,7 @@ impl SessionRepo<'_> {
         let personas = sqlx::query_scalar!(
             "SELECT DISTINCT persona_id FROM sessions
              WHERE expires_at > $2
-               AND (domain = $1 OR right(domain, length($1) + 1) = '.' || $1)
+               AND (btrim(domain, '[]') = $1 OR right(domain, length($1) + 1) = '.' || $1)
              ORDER BY persona_id",
             site,
             now,
