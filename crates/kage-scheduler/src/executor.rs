@@ -61,8 +61,8 @@ use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use kage_browser::contract::{
     BehaviorMode, BehaviorOptions, CaptureOptions, DwellMode, Entry, EntryFallback, EntryOutcome,
-    EntryStrategy, ExportStateRequest, FlowAction, FlowBehavior, FlowEvent, FlowPace, FlowRequest,
-    NavigateRequest, PageResult, Wait, WaitUntil,
+    EntryStrategy, FlowAction, FlowBehavior, FlowEvent, FlowPace, FlowRequest, NavigateRequest,
+    PageResult, Wait, WaitUntil,
 };
 use kage_browser::ssrf::DeniedHop;
 use kage_browser::{BrowserError, Navigation, SidecarClient, navigation_bound, ssrf};
@@ -82,7 +82,7 @@ use kage_http::{
     RequestKind,
 };
 use kage_persona::identity::http_spec;
-use kage_persona::{PersonaError, PersonaManager, Via};
+use kage_persona::{ContextRuns, PersonaError, PersonaManager, Via, probe_context};
 use url::Url;
 
 use crate::forwarder::{Caller, Denial, Denials, ForwarderEgress, Meter, PlainRoute};
@@ -656,26 +656,38 @@ pub trait AttemptExecutor: Send + Sync + fmt::Debug {
 /// How often a context the sidecar called busy is asked again.
 const BUSY_POLL: Duration = Duration::from_secs(1);
 
-/// The origin the probe of a busy context asks the cookies of: one no page
-/// can be on, so that the probe reads nothing of any site and no storage.
-const PROBE_ORIGIN: &str = "https://context-probe.invalid";
-
 /// Waits, at most `bound`, until the context runs no operation in its
 /// sidecar (spec §10.1: one operation at a time, a second one refused
-/// `context_busy`). It asks with `state/export` of [`PROBE_ORIGIN`]
-/// without storage, which reads the browser's cookie list and touches no
-/// page. `true` once the context is free, gone, or the sidecar cannot
-/// say; `false` when it is still busy at the bound.
+/// `context_busy`), asked with [`probe_context`]. `true` once the context
+/// is free, gone, or the sidecar cannot say; `false` when it is still busy
+/// at the bound.
 async fn context_free(sidecar: &SidecarClient, context: uuid::Uuid, bound: Duration) -> bool {
+    wait_for_context(sidecar, context, bound, true).await
+}
+
+/// [`context_free`] for a context this process is to own (F241): `true`
+/// only once the sidecar says the context runs nothing. A sidecar that
+/// cannot say is asked again until the bound: owning is for the process's
+/// life, and a busy browser that starves its sidecar is just what keeps
+/// the probe from an answer (review of #114).
+async fn context_released(sidecar: &SidecarClient, context: uuid::Uuid, bound: Duration) -> bool {
+    wait_for_context(sidecar, context, bound, false).await
+}
+
+/// Asks what the context runs once a [`BUSY_POLL`] until it runs nothing,
+/// or the sidecar cannot say and `unknown_is_free`; `false` at the bound.
+async fn wait_for_context(
+    sidecar: &SidecarClient,
+    context: uuid::Uuid,
+    bound: Duration,
+    unknown_is_free: bool,
+) -> bool {
     let deadline = tokio::time::Instant::now() + bound;
-    let probe = ExportStateRequest {
-        include_storage: Some(false),
-        origin: PROBE_ORIGIN.to_owned(),
-    };
     loop {
-        match sidecar.export_state(context, &probe).await {
-            Err(error) if error.is_context_busy() => {}
-            _ => return true,
+        match probe_context(sidecar, context).await {
+            ContextRuns::Nothing => return true,
+            ContextRuns::Unknown if unknown_is_free => return true,
+            ContextRuns::Operation | ContextRuns::Unknown => {}
         }
         if tokio::time::Instant::now() + BUSY_POLL > deadline {
             return false;
@@ -2073,11 +2085,11 @@ impl PathExecutor {
         // traffic the forwarder relays from then on (F241).
         if !lease.owned() {
             let sidecar = self.manager.sidecars().of(persona.engine);
-            if !context_free(sidecar, context, job.timeout + BROWSER_GRACE).await {
+            if !context_released(sidecar, context, job.timeout + BROWSER_GRACE).await {
                 tracing::warn!(
                     persona = %persona.id,
                     %context,
-                    "the persona's context ran another process's operation until the attempt gave up"
+                    "the persona's context ran another process's operation, or its sidecar could not say, until the attempt gave up"
                 );
                 lease.keep(false);
                 return AttemptOutput::failed(

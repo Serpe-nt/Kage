@@ -34,7 +34,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use kage_browser::{BrowserError, Navigation};
+use kage_browser::contract::ExportStateRequest;
+use kage_browser::{BrowserError, Navigation, SidecarClient};
 use kage_core::domain::{Engine, Persona, ProxyEndpoint};
 use kage_core::ids::PersonaId;
 use kage_core::outcome::Outcome;
@@ -68,14 +69,48 @@ pub trait Egress: Send + Sync + fmt::Debug {
     /// took it up and found it running no operation. Before that the
     /// browser's traffic may be another process's (a server killed while
     /// its browser read a page), and a forwarder relays none of it (QA
-    /// round four's lock-05, F241). Nothing by default.
-    fn own_browser(&self, _persona: PersonaId) {}
+    /// round four's lock-05, F241). An egress without a forwarder has
+    /// nothing to hold back and does nothing here.
+    fn own_browser(&self, persona: PersonaId);
 
     /// Whether this process owns `persona`'s browser context
-    /// ([`Self::own_browser`]). `true` by default: an egress without a
-    /// forwarder holds nothing back.
-    fn owns_browser(&self, _persona: PersonaId) -> bool {
-        true
+    /// ([`Self::own_browser`]). An egress without a forwarder holds nothing
+    /// back and answers `true`; one that answers `true` for a persona it
+    /// was never told to own relays another process's browser.
+    fn owns_browser(&self, persona: PersonaId) -> bool;
+}
+
+/// The origin a probe of a context asks the cookies of: one no page can be
+/// on, so that the probe reads nothing of any site.
+pub const PROBE_ORIGIN: &str = "https://context-probe.invalid";
+
+/// What a persona's context runs, as a probe of it found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextRuns {
+    /// No operation: the sidecar answered the probe, or no longer knows
+    /// the context (its browser is gone with it).
+    Nothing,
+    /// An operation: the sidecar refused the probe `context_busy`.
+    Operation,
+    /// The sidecar did not say: it failed, timed out or could not be
+    /// reached. Nothing is known of the context.
+    Unknown,
+}
+
+/// Asks the sidecar what `context` runs: `state/export` of
+/// [`PROBE_ORIGIN`] without storage, which reads the browser's cookie list
+/// and touches no page. A second operation on a context is refused
+/// `context_busy` before it does anything (spec §10.1).
+pub async fn probe_context(sidecar: &SidecarClient, context: Uuid) -> ContextRuns {
+    let probe = ExportStateRequest {
+        include_storage: Some(false),
+        origin: PROBE_ORIGIN.to_owned(),
+    };
+    match sidecar.export_state(context, &probe).await {
+        Ok(_) => ContextRuns::Nothing,
+        Err(error) if error.is_context_gone() => ContextRuns::Nothing,
+        Err(error) if error.is_context_busy() => ContextRuns::Operation,
+        Err(_) => ContextRuns::Unknown,
     }
 }
 
@@ -86,6 +121,14 @@ pub struct DirectEgress;
 impl Egress for DirectEgress {
     fn endpoint(&self, _persona: &Persona, upstream: &ProxyEndpoint, _via: Via) -> ProxyEndpoint {
         upstream.clone()
+    }
+
+    /// Nothing to hold back: the browser goes to the provider's proxy.
+    fn own_browser(&self, _persona: PersonaId) {}
+
+    /// Always: the browser goes to the provider's proxy.
+    fn owns_browser(&self, _persona: PersonaId) -> bool {
+        true
     }
 }
 

@@ -784,18 +784,31 @@ client have tokens of their own (two HMAC labels); the browser's is the
 one it always had, part of what its context was opened with, so a context
 opened before an upgrade is still taken up after it. A forwarder relays a
 persona's browser only once its own process owns the persona's context:
-it opened it, or it took it up and found it running nothing, or the
-attempt that took it up waited until what ran on it was over (§10.5); a
-warm-up visit or a self-test that finds it running waits, as for a persona
-making an attempt (`held`). A browser that a killed process left reading a page holds a credential as
-good, and its navigation would leave through the new process's forwarder
-(QA round four's lock-05, F241, and the review of #114: the new process
-takes that context up at once, busy, and waits for it). It is refused like
-a route (a bare `403`, no answer to a plain request), logged at `info`
-once a minute per persona and at `debug` otherwise, and noted nowhere an
-attempt reads. Handing the persona's http client its credential admits no
-browser; the http client is relayed always, its token living only in this
-process. The forwarder then
+it opened it, or it took it up and the sidecar said it runs nothing (it
+answered a probe, or no longer knows the context), or the attempt that
+took it up waited until the sidecar said so (§10.1). A sidecar that does
+not say (it fails, or does not answer in time) leaves the context unowned:
+the attempt asks again until its bound and gives up `context_busy`, for
+ownership lasts the process's life. A warm-up visit or a self-test that
+finds the context running, or cannot learn what it runs, waits, as for a
+persona making an attempt (`held`). A browser that a killed process left
+reading a page holds a credential as good, and its navigation would leave
+through the new process's forwarder (QA round four's lock-05, F241, and
+the review of #114: the new process takes that context up at once, busy,
+and waits for it). It is refused like a route (a bare `403`, no answer to
+a plain request), logged at `info` once a minute per persona and at
+`debug` otherwise, and noted nowhere an attempt reads. What remains: a
+taken-up context that runs no operation is owned at once, and the page a
+killed process left in it is relayed from then on, its own traffic too
+(polling, beacons, lazy loads, a service worker) until the new
+navigation replaces the document. A context the sidecar opens anew is
+owned only once the open returns, so a browser's own start-up requests
+(Camoufox may ask some as it launches) are refused before that; the
+stand-in of `kage selftest browser --proxy` is owned before its context
+opens, so what it measures of an idle browser's traffic includes them.
+Handing the persona's http client its credential admits no browser; the
+http client is relayed always, its token living only in this process. The
+forwarder then
 
 - looks up that persona's own proxy and connects to it and nowhere else,
   adding the provider's credentials, so those never enter a browser or a
