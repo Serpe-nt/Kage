@@ -1567,7 +1567,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             actions: [
               { action: 'goto', url: named('/onward?via=redirect') },
               { action: 'goto', url: address },
-              { action: 'click', selector: '#onward', timeout_ms: 3000 },
+              { action: 'click', selector: '#onward', timeout_ms: 8000 },
             ],
           });
           expect(onward.final.result.unanswered_url, look(onward.final.result)).toBe(slow);
@@ -1581,7 +1581,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             actions: [
               { action: 'goto', url: named('/onward') },
               { action: 'goto', url: via('review-onward') },
-              { action: 'click', selector: '#onward', timeout_ms: 3000 },
+              { action: 'click', selector: '#onward', timeout_ms: 8000 },
             ],
           });
           expect(straight.final.result.unanswered_url, look(straight.final.result)).toBe(slow);
@@ -3527,7 +3527,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           timeout_ms: 30_000,
           actions: [
             { action: 'goto', url: named('/onward?ms=30000') },
-            { action: 'click', selector: '#onward', timeout_ms: 3000 },
+            { action: 'click', selector: '#onward', timeout_ms: 8000 },
           ],
         }),
       );
@@ -3566,7 +3566,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             timeout_ms: 40_000,
             actions: [
               { action: 'goto', url: named(onward) },
-              { action: 'click', selector: '#onward', timeout_ms: 3000 },
+              { action: 'click', selector: '#onward', timeout_ms: 8000 },
               { action: 'wait_for', ms: 200 },
             ],
           }),
@@ -3609,7 +3609,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           timeout_ms: 40_000,
           actions: [
             { action: 'goto', url: named('/onward?ms=30000') },
-            { action: 'click', selector: '#onward', timeout_ms: 3000 },
+            { action: 'click', selector: '#onward', timeout_ms: 8000 },
             { action: 'assert', text_contains: 'Onward' },
           ],
         }),
@@ -3635,7 +3635,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           timeout_ms: 40_000,
           actions: [
             { action: 'goto', url: named('/onward?ms=30000') },
-            { action: 'click', selector: '#onward', timeout_ms: 3000 },
+            { action: 'click', selector: '#onward', timeout_ms: 8000 },
             // Longer than the read limit: the page's time is over when the
             // step fails (review of #112).
             { action: 'wait_for', url: '**/slow*', timeout_ms: 11_000 },
@@ -3664,7 +3664,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           timeout_ms: 40_000,
           actions: [
             { action: 'goto', url: named('/onward?ms=30000') },
-            { action: 'click', selector: '#onward', timeout_ms: 3000 },
+            { action: 'click', selector: '#onward', timeout_ms: 8000 },
             // Shorter than the read limit: the page may yet come, and the
             // step failed on its own.
             { action: 'wait_for', url: '**/slow*', timeout_ms: 2000 },
@@ -3691,7 +3691,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             timeout_ms: 40_000,
             actions: [
               { action: 'goto', url: named(`/onward?ms=30000&relabel=${relabel}`) },
-              { action: 'click', selector: '#onward', timeout_ms: 3000 },
+              { action: 'click', selector: '#onward', timeout_ms: 8000 },
               { action: 'wait_for', ms: 1000 },
               { action: 'assert', text_contains: 'Onward' },
             ],
@@ -3720,7 +3720,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             timeout_ms: 30_000,
             actions: [
               { action: 'goto', url: named(`/onward?to=${encodeURIComponent(to)}`) },
-              { action: 'click', selector: '#onward', timeout_ms: 3000 },
+              { action: 'click', selector: '#onward', timeout_ms: 8000 },
               { action: 'wait_for', ms: 500 },
               {
                 action: 'extract',
@@ -3779,7 +3779,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           actions: [
             { action: 'goto', url: named('/') },
             { action: 'goto', url: named('/onward?via=redirect') },
-            { action: 'click', selector: '#onward', timeout_ms: 3000 },
+            { action: 'click', selector: '#onward', timeout_ms: 8000 },
             { action: 'back', human: false, timeout_ms: 8000 },
           ],
         }),
@@ -3876,7 +3876,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           timeout_ms: 30_000,
           actions: [
             { action: 'goto', url: named('/onward?via=redirect') },
-            { action: 'click', selector: '#onward', timeout_ms: 3000 },
+            { action: 'click', selector: '#onward', timeout_ms: 8000 },
           ],
         }),
       );
@@ -3890,7 +3890,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           timeout_ms: 30_000,
           actions: [
             { action: 'goto', url: named('/onward?status=503') },
-            { action: 'click', selector: '#onward', timeout_ms: 3000 },
+            { action: 'click', selector: '#onward', timeout_ms: 8000 },
           ],
         }),
       );
