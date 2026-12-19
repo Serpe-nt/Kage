@@ -389,14 +389,16 @@ fn page_ended_on(held: &mut HashMap<String, (DateTime<Utc>, String)>, site: &str
     }
 }
 
-/// What an item that waits by itself waits for, and the personas its
-/// retry may not have: those that tried its request (§8.3), and in a
-/// crawl the scouts and the site's other visitors as well.
+/// What an item that waits by itself waits for, and the personas that
+/// tried its request: its retry may not have them (§8.3). What else its
+/// order keeps out (a crawl's scouts and other places' visitors) is not
+/// kept here: it changes, and a crawl's page is asked again only by a page
+/// of its own place, which had the same order (review of #109).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AloneWait {
     /// The refusal it was told, as the job says it when it waits.
     reason: String,
-    /// The personas it may not have when it was told so.
+    /// The personas its request was attempted by.
     tried: Vec<PersonaId>,
 }
 
@@ -428,14 +430,14 @@ fn alone_until<'a>(
 }
 
 /// A page of a site ended: an item of the site that waits by itself for
-/// the visit of a persona it may not have asks again when the page says
-/// that visit may be over before its time: a persona it may have read the
-/// page (the site's pages went to another visitor), or one it may not
-/// have was turned away on it (a block ends that persona's visit and cools
-/// it). A page that a persona it may not have read, or that failed for
-/// anything else, asks nothing (review of #109). The lift clears the
-/// item's `not_before` in memory only: a worker that takes the job up
-/// again finds the stored time.
+/// the visit of a persona that tried it asks again when the page says that
+/// visit may be over before its time: another persona read the page (the
+/// site's pages went to another visitor), or one that tried it was turned
+/// away on it (a block ends that persona's visit and cools it). A page
+/// that one that tried it read, or that failed for anything else, asks
+/// nothing (review of #109). A crawl passes the pages of the page's own
+/// place only. The lift clears the item's `not_before` in memory only: a
+/// worker that takes the job up again finds the stored time.
 fn page_lifts_alone<'a>(
     alone: &mut Alone,
     items: impl Iterator<Item = &'a mut JobItem>,
@@ -467,16 +469,28 @@ struct PageEnd {
     blocked: Vec<PersonaId>,
 }
 
+/// The personas that made `attempts`, each once, in their order.
+fn tried_of(attempts: &[kage_core::domain::Attempt]) -> Vec<PersonaId> {
+    let mut tried: Vec<PersonaId> = Vec::new();
+    for persona in attempts.iter().filter_map(|attempt| attempt.persona_id) {
+        if !tried.contains(&persona) {
+            tried.push(persona);
+        }
+    }
+    tried
+}
+
 impl PageEnd {
     /// What `report` says of its page.
     fn of(report: &FetchReport) -> Self {
+        Self::of_attempts(&report.attempts)
+    }
+
+    /// What a page's attempts say of it, in their order.
+    fn of_attempts(attempts: &[kage_core::domain::Attempt]) -> Self {
         Self {
-            reader: report
-                .attempts
-                .last()
-                .and_then(|attempt| attempt.persona_id),
-            blocked: report
-                .attempts
+            reader: attempts.last().and_then(|attempt| attempt.persona_id),
+            blocked: attempts
                 .iter()
                 .filter(|attempt| attempt.outcome.is_block())
                 .filter_map(|attempt| attempt.persona_id)
@@ -643,17 +657,18 @@ impl Work {
     /// The personas that made an attempt of an item's request before: its
     /// retry may not have them, and may wait for what is its own (F240).
     async fn tried_by(&self, request: Option<RequestId>) -> Result<Vec<PersonaId>, StoreError> {
+        Ok(tried_of(&self.attempts_of(request).await?))
+    }
+
+    /// The attempts of an item's request so far, none when it has none.
+    async fn attempts_of(
+        &self,
+        request: Option<RequestId>,
+    ) -> Result<Vec<kage_core::domain::Attempt>, StoreError> {
         let Some(id) = request else {
             return Ok(Vec::new());
         };
-        let attempts = self.state.store().attempts().list_for_request(id).await?;
-        let mut tried: Vec<PersonaId> = Vec::new();
-        for persona in attempts.iter().filter_map(|attempt| attempt.persona_id) {
-            if !tried.contains(&persona) {
-                tried.push(persona);
-            }
-        }
-        Ok(tried)
+        self.state.store().attempts().list_for_request(id).await
     }
 
     /// Counts a page against the key's daily budget; `Err` with the time
@@ -2316,7 +2331,7 @@ mod tests {
 
     use super::{
         Alone, AloneWait, ItemEnd, PageEnd, Signal, alone_until, default_wait, error_of, later,
-        page_ended_on, page_lifts_alone, put_back, raise, scout_unknown, waits_alone,
+        page_ended_on, page_lifts_alone, put_back, raise, scout_unknown, tried_of, waits_alone,
     };
     use kage_core::domain::{JobItem, JobItemState};
     use kage_core::ids::{JobId, JobItemId, PersonaId};
@@ -2460,19 +2475,19 @@ mod tests {
         assert_eq!(alone_until(&alone, [].iter(), noon), None);
     }
 
-    /// Review of #109: a page that a persona the retry may not have read,
-    /// or that failed for anything but a block of such a persona, asks
-    /// nothing of the retry; one that a persona it may have read, or on
-    /// which one it may not have was turned away, has it asked again.
+    /// Review of #109: a page that one that tried the retry read, or that
+    /// failed for anything but a block of one that tried it, asks nothing
+    /// of the retry; one that another persona read, or on which one that
+    /// tried it was turned away, has it asked again.
     #[test]
     fn a_page_that_may_end_the_visit_has_a_retry_that_waits_by_itself_asked_again() {
         let noon = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
         let until = Some(noon + chrono::Duration::minutes(10));
-        let (visitor, neighbour, other) = (PersonaId::new(), PersonaId::new(), PersonaId::new());
+        let (visitor, earlier, other) = (PersonaId::new(), PersonaId::new(), PersonaId::new());
         let fresh = || {
             let retry = item(1, until);
             let mut alone: Alone = HashMap::new();
-            alone.insert(retry.id, wait("no_persona", &[visitor, neighbour]));
+            alone.insert(retry.id, wait("no_persona", &[earlier, visitor]));
             (vec![retry, item(2, until)], alone)
         };
         let page = |reader: Option<PersonaId>, blocked: &[PersonaId]| PageEnd {
@@ -2484,11 +2499,11 @@ mod tests {
         for (reader, blocked) in [
             // The visitor read the page: its visit goes on.
             (Some(visitor), &[][..]),
-            // Another one it may not have read it (a crawl's other place).
-            (Some(neighbour), &[][..]),
+            // Another one that tried it read it.
+            (Some(earlier), &[][..]),
             // Nobody known read it (the cache): nothing is known of the visit.
             (None, &[][..]),
-            // One it may have anyway was turned away.
+            // One that never tried it was turned away.
             (Some(visitor), &[other][..]),
         ] {
             page_lifts_alone(&mut alone, items.iter_mut(), &page(reader, blocked));
@@ -2498,8 +2513,8 @@ mod tests {
 
         for (reader, blocked) in [
             (Some(other), &[][..]),
-            (Some(other), &[visitor][..]),
-            (None, &[neighbour][..]),
+            (Some(visitor), &[visitor][..]),
+            (Some(other), &[earlier][..]),
         ] {
             let (mut items, mut alone) = fresh();
             page_lifts_alone(&mut alone, items.iter_mut(), &page(reader, blocked));
@@ -2508,6 +2523,80 @@ mod tests {
             // An item that waits with its site keeps its time.
             assert_eq!(items[1].not_before, until);
         }
+    }
+
+    /// Review of #109: what a page's attempts say: its reader is the
+    /// persona of its last attempt, and a block counts whoever it was,
+    /// while a failure that is no block (a timeout, a server error) counts
+    /// nobody.
+    #[test]
+    fn a_page_says_who_read_it_last_and_who_was_turned_away() {
+        use kage_core::domain::{Attempt, Render, Timing};
+        use kage_core::ids::{AttemptId, RequestId};
+        let at = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
+        let request = RequestId::new();
+        let attempt = |n: u32, persona: Option<PersonaId>, outcome: Outcome| Attempt {
+            id: AttemptId::new(),
+            request_id: request,
+            n,
+            persona_id: persona,
+            engine: None,
+            exit: None,
+            render: Render::Http,
+            started_at: at,
+            finished_at: at,
+            status: None,
+            final_url: None,
+            truncated: false,
+            outcome,
+            block: None,
+            timing: Timing::default(),
+            seed: None,
+            reason: None,
+            patience_ms: None,
+        };
+        let (first, second, third) = (PersonaId::new(), PersonaId::new(), PersonaId::new());
+
+        let read = [
+            attempt(1, Some(first), Outcome::Forbidden),
+            attempt(2, Some(second), Outcome::Timeout),
+            attempt(3, Some(third), Outcome::Ok),
+        ];
+        let page = PageEnd::of_attempts(&read);
+        assert_eq!(page.reader, Some(third));
+        assert_eq!(page.blocked, [first]);
+        assert_eq!(tried_of(&read), [first, second, third]);
+
+        // Each persona once, in the order of its first attempt.
+        let again = [
+            attempt(1, Some(second), Outcome::Timeout),
+            attempt(2, Some(first), Outcome::Forbidden),
+            attempt(3, Some(second), Outcome::ProviderError),
+        ];
+        assert_eq!(tried_of(&again), [second, first]);
+
+        let page = PageEnd::of_attempts(&[
+            attempt(1, Some(first), Outcome::ProviderError),
+            attempt(2, Some(second), Outcome::Captcha),
+        ]);
+        assert_eq!(page.reader, Some(second));
+        assert_eq!(page.blocked, [second]);
+
+        let page = PageEnd::of_attempts(&[attempt(1, None, Outcome::Ok)]);
+        assert_eq!(
+            page,
+            PageEnd {
+                reader: None,
+                blocked: Vec::new()
+            }
+        );
+        assert_eq!(
+            PageEnd::of_attempts(&[]),
+            PageEnd {
+                reader: None,
+                blocked: Vec::new()
+            }
+        );
     }
 
     /// Review of #109: an item that comes back goes to its place in the
