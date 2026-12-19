@@ -376,6 +376,12 @@ interface Sending {
    * script had given it.
    */
   readonly from: DriverResponse | null;
+  /**
+   * Whether `request` was answered by a redirect: the driver reports it
+   * finished (`requestfinished`) before the next hop is asked, and the
+   * chain goes on with that hop (the second review of #112).
+   */
+  readonly redirected: boolean;
 }
 
 /** A read that was cut because the page does not answer (F103). */
@@ -1241,8 +1247,28 @@ export class PageSession {
    * reported within its time (review of #112). `null` outside a flow.
    */
   private waitEndsBy: number | null = null;
+  /**
+   * The address a failed step of the flow that runs was reported as a
+   * timeout of (`unansweredNavigation`): the flow's last page names it,
+   * should its request fail before that page is captured, so that the
+   * timeout is booked where it was named (the second review of #112).
+   */
+  private namedUnanswered: string | null = null;
+  /**
+   * The responses of the main frame's requests, as the driver reported
+   * them: a redirect's hops are described from these, not asked of the
+   * driver again, which a tab that waits for its next document may not
+   * answer (the second review of #112).
+   */
+  private hopAnswers = new WeakMap<DriverRequest, DriverResponse>();
   /** The reads under way, each with what cuts it short. */
   private readonly reading = new Set<(error: Error) => void>();
+  /**
+   * The reads under way, each with what looks again at when its time is
+   * over: a navigation begun meanwhile bounds it anew (the second review
+   * of #112).
+   */
+  private readonly rearming = new Set<() => void>();
   /**
    * The tabs the page of the flow that runs opened (F184): those the
    * persona was put back in front of, and those a step has reported. `null`
@@ -1388,10 +1414,22 @@ export class PageSession {
           // hops of one navigation are one wait (review of #112).
           const before = asked.redirectedFrom();
           const sending = this.sending;
-          this.sending =
-            sending !== null && before !== null && before === sending.request
-              ? { ...sending, request: asked }
-              : { request: asked, chain: asked, since: Date.now(), from: this.document.response };
+          const carried = sending !== null && before !== null && before === sending.request;
+          this.sending = carried
+            ? { ...sending, request: asked, redirected: false }
+            : {
+                request: asked,
+                chain: asked,
+                since: Date.now(),
+                from: this.document.response,
+                redirected: false,
+              };
+          if (!carried) {
+            // The reads under way wait for this navigation's document now.
+            for (const rearm of [...this.rearming]) {
+              rearm();
+            }
+          }
         }
       } catch {
         // A request without a frame (a service worker's) is no navigation of the page.
@@ -1411,7 +1449,9 @@ export class PageSession {
     page.on('requestfinished', (finished) => {
       // Its answer was read to the end, whether or not a response was
       // reported for it: the tab waits for it no more (review of #112).
-      if (live() && this.sending?.request === finished) {
+      // A redirect's hop is reported finished too, before its next hop is
+      // asked: the chain goes on (the second review of #112).
+      if (live() && this.sending?.request === finished && !this.sending.redirected) {
         this.sending = null;
       }
     });
@@ -1483,9 +1523,17 @@ export class PageSession {
    * counted from when its navigation was asked, the hops of its redirects
    * included, and never past the end of the flow that runs (review of #112).
    */
-  private waitEnds(pending: Sending, reads = 1): number {
-    const limit = (this.parts.readLimitMs ?? READ_LIMIT_MS) * reads;
-    return Math.min(pending.since + limit, this.waitEndsBy ?? Number.POSITIVE_INFINITY);
+  private waitEnds(pending: Sending): number {
+    return Math.min(this.timeOver(pending), this.waitEndsBy ?? Number.POSITIVE_INFINITY);
+  }
+
+  /**
+   * When the document of `pending` is out of time: the read limit counted
+   * from when its navigation was asked, whatever reads wait for it (the
+   * second review of #112). A flow's end bounds the reads, not this.
+   */
+  private timeOver(pending: Sending): number {
+    return pending.since + (this.parts.readLimitMs ?? READ_LIMIT_MS);
   }
 
   /**
@@ -1537,16 +1585,12 @@ export class PageSession {
    * read (F103), or the tab waits for a document whose time is over, which
    * the read would only wait for (flow-01). `null` when it may be asked.
    */
-  private refusal(reads = 1): PageUnanswering | null {
+  private refusal(): PageUnanswering | null {
     if (this.unanswering !== null) {
       return new PageUnanswering(this.unanswering.message);
     }
     const pending = this.pending();
-    if (
-      pending !== null &&
-      this.waitingOn() === null &&
-      Date.now() >= this.waitEnds(pending, reads)
-    ) {
+    if (pending !== null && this.waitingOn() === null && Date.now() >= this.waitEnds(pending)) {
       this.stopWaiting(pending);
     }
     const waiting = this.waitingOn();
@@ -1567,12 +1611,14 @@ export class PageSession {
    * that navigation ends, worded as a timeout so that a step that met it
    * reports it as one. The page is not given up for it.
    */
-  private answer<T>(work: Promise<T>, reads = 1): Promise<T> {
-    work.catch(() => undefined);
-    const refused = this.refusal(reads);
+  private answer<T>(ask: () => Promise<T>, reads = 1): Promise<T> {
+    // A refused read sends the browser nothing (the second review of #112).
+    const refused = this.refusal();
     if (refused !== null) {
       return Promise.reject(refused);
     }
+    const work = ask();
+    work.catch(() => undefined);
     const limit = (this.parts.readLimitMs ?? READ_LIMIT_MS) * reads;
     const began = Date.now();
     // A read waits the read limit; one while the tab waits for its next
@@ -1581,13 +1627,18 @@ export class PageSession {
     // or begun, meanwhile.
     const ends = () => {
       const pending = this.pending();
-      return { pending, at: pending === null ? began + limit : this.waitEnds(pending, reads) };
+      return { pending, at: pending === null ? began + limit : this.waitEnds(pending) };
     };
     return new Promise<T>((resolve, reject) => {
       let timer: NodeJS.Timeout | undefined;
+      const rearm = () => {
+        clearTimeout(timer);
+        timer = setTimeout(expire, Math.max(0, ends().at - Date.now()));
+      };
       const done = () => {
         clearTimeout(timer);
         this.reading.delete(cut);
+        this.rearming.delete(rearm);
       };
       const cut = (error: Error) => {
         done();
@@ -1610,6 +1661,7 @@ export class PageSession {
       };
       timer = setTimeout(expire, Math.max(0, ends().at - began));
       this.reading.add(cut);
+      this.rearming.add(rearm);
       work.then(
         (value) => {
           done();
@@ -1636,9 +1688,12 @@ export class PageSession {
    */
   private async tabFor(name: string | null): Promise<void> {
     // A page that answers no read is given up, whoever named its tab (F103).
-    // So is one whose tab waits for a document that did not come in time:
-    // the next request must not meet that navigation (review of #112).
-    if (this.tabUsed && (name === null || name !== this.tab || this.unreadable() !== null)) {
+    // So is one whose tab waits for a document, in time or not: the next
+    // request must not meet that navigation (review of #112).
+    if (
+      this.tabUsed &&
+      (name === null || name !== this.tab || this.unreadable() !== null || this.pending() !== null)
+    ) {
       this.replacing = true;
       try {
         await this.parts.driver.freshPage();
@@ -1665,6 +1720,7 @@ export class PageSession {
     this.tab = name;
     this.tabUsed = true;
     this.waitEndsBy = null;
+    this.namedUnanswered = null;
   }
 
   private onResponse(response: DriverResponse): void {
@@ -1684,6 +1740,7 @@ export class PageSession {
       return;
     }
     if (navigation) {
+      this.hopAnswers.set(asked, response);
       const address = plainAddress(response.url());
       if (address !== null) {
         // Said again, an address moves to the end: the latest stay.
@@ -1730,6 +1787,9 @@ export class PageSession {
       if (redirectTarget(response) === null) {
         // The document the tab waited for is answered: it comes now (flow-01).
         this.sending = null;
+      } else if (this.sending?.request === asked) {
+        // A hop: the driver reports it finished before the next is asked.
+        this.sending = { ...this.sending, redirected: true };
       }
       return;
     }
@@ -1772,7 +1832,7 @@ export class PageSession {
     if (refused !== null) {
       return Promise.reject(refused);
     }
-    return this.answer(this.page.evaluate<T>(expression));
+    return this.answer(() => this.page.evaluate<T>(expression));
   }
 
   /**
@@ -1898,17 +1958,27 @@ export class PageSession {
         this.remembered?.has(shown) !== true
       );
     };
-    while (!answered() && (this.page.url() === since.address || relabeled())) {
-      if (Date.now() > limit) {
-        return null;
+    for (;;) {
+      while (!answered() && (this.page.url() === since.address || relabeled())) {
+        if (Date.now() > limit) {
+          return null;
+        }
+        await sleep(40);
       }
-      await sleep(40);
+      // Chrome reports an address the page's script gave itself in its
+      // click handler before the navigation the click then asks for: one
+      // asked during the grace was that (the second review of #112).
+      const grace = Date.now() + RESPONSE_GRACE_MS;
+      while (!answered() && !relabeled() && Date.now() < grace) {
+        await sleep(20);
+      }
+      if (answered()) {
+        return 'answered';
+      }
+      if (!relabeled()) {
+        return 'unanswered';
+      }
     }
-    const grace = Date.now() + RESPONSE_GRACE_MS;
-    while (!answered() && Date.now() < grace) {
-      await sleep(20);
-    }
-    return answered() ? 'answered' : 'unanswered';
   }
 
   /**
@@ -2139,7 +2209,7 @@ export class PageSession {
   private async observe(): Promise<PageObservation> {
     const main = this.page.mainFrame();
     const [title, text] = await Promise.all([
-      this.answer(this.page.title()).catch(() => null),
+      this.answer(() => this.page.title()).catch(() => null),
       this.read<string>(READ_TEXT).catch(() => null),
     ]);
     return {
@@ -2214,7 +2284,9 @@ export class PageSession {
     }
     let request: DriverRequest | null = response?.request().redirectedFrom() ?? null;
     while (request !== null && hops.length < 50) {
-      const answered = await this.answer(request.response()).catch(() => null);
+      const asked = request;
+      const answered =
+        this.hopAnswers.get(asked) ?? (await this.answer(() => asked.response()).catch(() => null));
       hops.unshift({
         url: request.url(),
         status: answered?.status() ?? 0,
@@ -2869,6 +2941,13 @@ export class PageSession {
       (sentOn !== null && withoutFragment(sentOn) === unshownAt)
         ? null
         : sentOn;
+    // A step of the flow was reported as a timeout of an address, whose
+    // request may have failed since (the browser's error page) or been
+    // broken off: unless its document came, the page names it all the same,
+    // and the timeout is booked there (the second review of #112).
+    const named = this.namedUnanswered;
+    const namedStill =
+      named !== null && (failedThere || loadedAt !== withoutFragment(named)) ? named : null;
     // Where the browser showed its own page in place of an error answer to
     // the very document it names (Firefox, for an error status with an
     // empty body), the answer's status is what the browser saw, and the
@@ -2900,7 +2979,7 @@ export class PageSession {
     let domHtml: string | null = null;
     let domTruncated = false;
     if (options.dom && loaded) {
-      const cut = truncateText(await this.answer(page.content()).catch(() => ''), maxBody);
+      const cut = truncateText(await this.answer(() => page.content()).catch(() => ''), maxBody);
       domHtml = cut.text;
       domTruncated = cut.truncated;
     }
@@ -2918,21 +2997,23 @@ export class PageSession {
     };
     const rawBody =
       options.raw && response !== null
-        ? await this.answer(response.body()).then(
+        ? await this.answer(() => response.body()).then(
             (body) => captureBody(body, maxBody),
             () => keptBody(response),
           )
         : null;
     // The head the tab shows, where the driver's says otherwise (F178, F190).
+    const readHead = driver.shownHead?.bind(driver);
     const shownHead =
-      response === null || driver.shownHead === undefined
+      response === null || readHead === undefined
         ? null
-        : await this.answer(driver.shownHead(response)).catch(() => null);
+        : await this.answer(() => readHead(response)).catch(() => null);
     const headers =
       response === null
         ? toHeaders(unshown?.headers ?? [])
         : toHeaders(
-            shownHead?.headers ?? (await this.answer(response.headersArray()).catch(() => [])),
+            shownHead?.headers ??
+              (await this.answer(() => response.headersArray()).catch(() => [])),
           );
     const seen = await this.redirects(failedThere || unshown !== null ? seenResponse : response);
     const redirects = seen.length === 0 && unanswered.length > 0 ? unanswered : seen;
@@ -2958,8 +3039,9 @@ export class PageSession {
       }
       throw thrown;
     };
-    if (loaded && this.unreadable() === null && options.screenshot !== null) {
-      const shot = await this.answer(driver.screenshot(options.screenshot), ARTIFACT_READS).catch(
+    const shooting = options.screenshot;
+    if (loaded && this.unreadable() === null && shooting !== null) {
+      const shot = await this.answer(() => driver.screenshot(shooting), ARTIFACT_READS).catch(
         unlessUnanswering,
       );
       if (shot !== null) {
@@ -2972,8 +3054,9 @@ export class PageSession {
         );
       }
     }
-    if (loaded && this.unreadable() === null && options.pdf !== null) {
-      const printed = await this.answer(driver.pdf(options.pdf), ARTIFACT_READS).catch(
+    const printing = options.pdf;
+    if (loaded && this.unreadable() === null && printing !== null) {
+      const printed = await this.answer(() => driver.pdf(printing), ARTIFACT_READS).catch(
         unlessUnanswering,
       );
       if (printed !== null) {
@@ -3002,7 +3085,7 @@ export class PageSession {
       http_version:
         response === null || unanswering !== null
           ? null
-          : await this.answer(driver.protocolOf(response)).catch(() => null),
+          : await this.answer(() => driver.protocolOf(response)).catch(() => null),
       headers,
       redirects,
       // A page that stopped answering while it was read is reported as
@@ -3055,7 +3138,7 @@ export class PageSession {
       behavior: extra.behavior,
       links: unread === null ? (links?.links ?? null) : null,
       links_truncated: unread === null && (links?.truncated ?? false),
-      unanswered_url: unansweredUrl,
+      unanswered_url: unansweredUrl ?? namedStill,
     };
   }
 
@@ -3556,13 +3639,14 @@ export class PageSession {
         const pending = this.pending();
         // Only a navigation the step met, under way when it began, whose
         // document's time is over (review of #112): no read is asked.
-        if (pending === null || pending.since > stepBegan) {
+        // The flow's end bounds the reads only: a navigation asked just
+        // before it is not out of time for it (the second review of #112).
+        if (pending === null || pending.since > stepBegan || Date.now() < this.timeOver(pending)) {
           return null;
         }
-        const why =
-          this.waitingOn() ??
-          (Date.now() >= this.waitEnds(pending) ? this.stopWaiting(pending) : null);
-        return why === null ? null : `${why.code}: ${why.message}`;
+        const why = this.waitingOn() ?? this.stopWaiting(pending);
+        this.namedUnanswered = pending.request.url();
+        return `${why.code}: ${why.message}`;
       },
     };
     try {
