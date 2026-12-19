@@ -68,6 +68,23 @@ pub const ECHO_PATH: &str = "/health/ip";
 /// The address the host's own echo answers with.
 pub const HOST_ADDRESS: &str = "203.0.113.9";
 
+/// Waits out the last two minutes of a UTC day: a test of a key's daily
+/// page budget then runs within one day, and the budget does not come
+/// back halfway through it (gate runs at 23:59:54 and 23:59:57 UTC saw
+/// it). Two minutes are more than the 30 s waits such a test makes
+/// between its job's start and its last look at the budget.
+pub async fn clear_of_midnight() {
+    let now = Utc::now();
+    let midnight = (now.date_naive() + chrono::Days::new(1))
+        .and_hms_opt(0, 0, 1)
+        .unwrap()
+        .and_utc();
+    let left = midnight - now;
+    if left < chrono::Duration::minutes(2) {
+        tokio::time::sleep(left.to_std().unwrap()).await;
+    }
+}
+
 /// Limits no test runs into by accident.
 pub const ROOMY: KeyLimits = KeyLimits {
     requests_per_minute: 10_000,
