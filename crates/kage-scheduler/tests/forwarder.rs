@@ -1172,9 +1172,7 @@ async fn a_proxys_answer_on_its_way_when_the_forwarder_stops_is_counted() {
     // The forwarder stops while the proxy's answer is on its way: once it
     // takes no new connection, the proxy answers.
     rig.stop.take().unwrap().send(()).unwrap();
-    while TcpStream::connect(rig.forwarder.local_addr()).await.is_ok() {
-        tokio::task::yield_now().await;
-    }
+    no_longer_taken(rig.forwarder.local_addr()).await;
     answer.send(()).unwrap();
     rig.serving.take().unwrap().await.unwrap();
     provider.await.unwrap();
@@ -1182,6 +1180,18 @@ async fn a_proxys_answer_on_its_way_when_the_forwarder_stops_is_counted() {
     assert_eq!(client.head().await, EMPTY_REFUSAL);
     assert_eq!(EMPTY_REFUSAL.len(), 45);
     assert_eq!(rig.forwarder.meter().totals(), (sent as u64, 45));
+}
+
+/// Waits, at most 10 s, until the forwarder at `address` takes no new
+/// connection: it began to stop.
+async fn no_longer_taken(address: SocketAddr) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while TcpStream::connect(address).await.is_ok() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the forwarder still takes connections");
 }
 
 /// A provider proxy that says when a `CONNECT` came and answers it with an
@@ -1331,7 +1341,10 @@ async fn a_request_body_under_way_when_the_forwarder_stops_is_cut_off() {
         .await;
     // The head and the first ten bytes of the body reached the provider.
     let head_and_half = loop {
-        let had = gets.recv().await.unwrap();
+        let had = tokio::time::timeout(Duration::from_secs(10), gets.recv())
+            .await
+            .expect("the provider got the half body")
+            .unwrap();
         if had.ends_with(b"\r\n\r\n0123456789") {
             break had.len();
         }
@@ -1345,9 +1358,7 @@ async fn a_request_body_under_way_when_the_forwarder_stops_is_cut_off() {
     .expect("the head and the half body are counted");
 
     rig.stop.take().unwrap().send(()).unwrap();
-    while TcpStream::connect(rig.forwarder.local_addr()).await.is_ok() {
-        tokio::task::yield_now().await;
-    }
+    no_longer_taken(rig.forwarder.local_addr()).await;
     client.send("abcdefghij").await;
     rig.serving.take().unwrap().await.unwrap();
     let received = provider.await.unwrap();
@@ -1419,9 +1430,7 @@ async fn a_forwarder_that_stops_opens_no_new_connection() {
         // before the route answers.
         assert_eq!(was_asked.recv().await, Some(persona));
         stop.send(()).unwrap();
-        while TcpStream::connect(forwarder.local_addr()).await.is_ok() {
-            tokio::task::yield_now().await;
-        }
+        no_longer_taken(forwarder.local_addr()).await;
         release.add_permits(1);
         serving.await.unwrap();
 

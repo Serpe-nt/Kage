@@ -229,6 +229,9 @@ pub struct SidecarState {
     /// While set, every operation on a context fails `internal`: a sidecar
     /// that cannot say what its contexts run.
     pub failing: bool,
+    /// While set, a state export is answered only after two minutes: a
+    /// sidecar whose event loop a busy browser starves.
+    pub stalled: bool,
     /// Requests, by operation, in order.
     pub generated: Vec<Value>,
     pub opened: Vec<Value>,
@@ -454,7 +457,11 @@ impl Respond for SidecarResponder {
                 answer["origin"] = body["origin"].clone();
                 answer["cookies"] = state.export_cookies.clone();
                 state.exported.push(body);
-                ResponseTemplate::new(200).set_body_json(answer)
+                let answer = ResponseTemplate::new(200).set_body_json(answer);
+                if state.stalled {
+                    return answer.set_delay(std::time::Duration::from_secs(120));
+                }
+                answer
             }
             ("POST", "state/import") => {
                 let imported = body["cookies"].as_array().map_or(0, Vec::len);
@@ -491,6 +498,7 @@ impl MockSidecar {
             capacity: 64,
             busy: BTreeSet::new(),
             failing: false,
+            stalled: false,
             contexts: BTreeMap::new(),
             generated: Vec::new(),
             opened: Vec::new(),

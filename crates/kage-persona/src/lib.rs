@@ -48,7 +48,7 @@ mod test_support;
 
 pub use contexts::{
     BrowserGate, ContextRuns, Contexts, DirectEgress, Egress, Held, Judged, Lease, PROBE_ORIGIN,
-    Permit, Purpose, Via, probe_context,
+    PROBE_TIMEOUT, Permit, Purpose, Via, probe_context,
 };
 pub use domain_state::{DomainStates, Eligibility};
 pub use error::PersonaError;

@@ -35,7 +35,7 @@ use kage_store::repo::{BrowserUpgrade, Upgraded};
 use serde_json::json;
 
 use crate::PersonaError;
-use crate::contexts::{ContextRuns, Held, Lease, probe_context};
+use crate::contexts::{ContextRuns, Held, Lease, PROBE_TIMEOUT, probe_context};
 use crate::identity::profile_for;
 use crate::manager::PersonaManager;
 use crate::sidecar::{domain_engine, domain_os, domain_screen};
@@ -101,13 +101,26 @@ impl PersonaManager {
     }
 
     /// Whether the sidecar says the context of `lease` runs no operation
-    /// ([`probe_context`]). A sidecar that does not say (it failed, timed
-    /// out) leaves the context unowned: owning it is for the process's
-    /// life, and a busy browser that starves its sidecar is just what
-    /// keeps the probe from an answer (review of #114).
+    /// ([`probe_context`], within [`PROBE_TIMEOUT`]). A sidecar that does
+    /// not say (it failed, did not answer in time) leaves the context
+    /// unowned: owning it is for the process's life, and a busy browser
+    /// that starves its sidecar is just what keeps the probe from an answer
+    /// (review of #114).
     async fn runs_nothing(&self, lease: &Lease) -> bool {
         let sidecar = self.sidecars().of(lease.engine());
-        probe_context(sidecar, lease.context()).await == ContextRuns::Nothing
+        match probe_context(sidecar, lease.context(), PROBE_TIMEOUT).await {
+            ContextRuns::Nothing => true,
+            ContextRuns::Operation => false,
+            ContextRuns::Unknown(reason) => {
+                tracing::warn!(
+                    engine = %lease.engine(),
+                    context = %lease.context(),
+                    %reason,
+                    "the sidecar could not say what a taken-up context runs: it stays unowned"
+                );
+                false
+            }
+        }
     }
 
     /// [`Self::open_browser`] for the manager's own work, a warm-up visit or
@@ -120,7 +133,8 @@ impl PersonaManager {
     /// # Errors
     ///
     /// As [`Self::open_browser`]; [`PersonaError::Held`] with
-    /// [`Held::PersonaBusy`] while the context runs another's operation.
+    /// [`Held::PersonaBusy`] while the context runs another's operation or
+    /// its sidecar cannot say what it runs.
     pub(crate) async fn open_own_browser(
         &self,
         persona: &Persona,
@@ -128,7 +142,10 @@ impl PersonaManager {
     ) -> Result<(Lease, Option<Persona>), PersonaError> {
         let (lease, moved) = self.open_browser(persona, endpoint).await?;
         if !lease.owned() {
-            tracing::debug!(persona = %persona.id, "the persona's context runs another process's operation");
+            tracing::debug!(
+                persona = %persona.id,
+                "the persona's context runs another process's operation, or its sidecar could not say"
+            );
             lease.keep(false);
             return Err(PersonaError::Held {
                 persona: persona.id,

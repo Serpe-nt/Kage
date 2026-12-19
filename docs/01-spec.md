@@ -786,10 +786,14 @@ opened before an upgrade is still taken up after it. A forwarder relays a
 persona's browser only once its own process owns the persona's context:
 it opened it, or it took it up and the sidecar said it runs nothing (it
 answered a probe, or no longer knows the context), or the attempt that
-took it up waited until the sidecar said so (§10.1). A sidecar that does
-not say (it fails, or does not answer in time) leaves the context unowned:
-the attempt asks again until its bound and gives up `context_busy`, for
-ownership lasts the process's life. A warm-up visit or a self-test that
+took it up waited until the sidecar said so (§10.1). A probe (`state/export`
+of an origin no page is on, without storage) takes at most 5 s
+(`PROBE_TIMEOUT`), and within an attempt's wait no longer than what is
+left of it. A sidecar that does not say (it fails, or does not answer in
+time) leaves the context unowned, logged at `warn` once a wait with why:
+the attempt asks again until its bound (its timeout and the browser's
+grace of 20 s, after the first probe's 5 s) and gives up `context_busy`,
+for ownership lasts the process's life. A warm-up visit or a self-test that
 finds the context running, or cannot learn what it runs, waits, as for a
 persona making an attempt (`held`). A browser that a killed process left
 reading a page holds a credential as good, and its navigation would leave
@@ -801,7 +805,12 @@ a plain request), logged at `info` once a minute per persona and at
 taken-up context that runs no operation is owned at once, and the page a
 killed process left in it is relayed from then on, its own traffic too
 (polling, beacons, lazy loads, a service worker) until the new
-navigation replaces the document. A context the sidecar opens anew is
+navigation replaces the document. A context the sidecar no longer knows
+counts as running nothing, but the sidecar forgets a context before its
+close ends (an operation that outlived its bound, a failed one; a close
+may stall, F103): a browser that a killed process left closing so is
+relayed under the persona's credential until it is gone, as is one the
+sidecar is closing when the persona's context is opened anew. A context the sidecar opens anew is
 owned only once the open returns, so a browser's own start-up requests
 (Camoufox may ask some as it launches) are refused before that; the
 stand-in of `kage selftest browser --proxy` is owned before its context

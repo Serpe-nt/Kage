@@ -352,10 +352,16 @@ still open in its sidecar under a credential as good after the restart
 (F241). The new server takes that context up again at the persona's next
 page, and while the killed server's operation still runs on it, or the
 sidecar cannot say what it runs, the attempt waits (`context_busy` if
-that never ends) and nothing of that browser is relayed. A context that
-runs nothing is owned at once: the page the killed server left in it is
+that never ends) and nothing of that browser is relayed. A sidecar that
+cannot say is logged at `warn`, `the sidecar could not say what the
+persona's context runs`, with why (each probe takes at most 5 s): an
+attempt that gives up `context_busy` after such lines met a sidecar that
+did not answer, not necessarily a busy context. A context that runs
+nothing is owned at once: the page the killed server left in it is
 relayed from then on, its polling, beacons, lazy loads and service
-worker included, until the new navigation replaces it. Each refusal is logged, `the forwarder refused a
+worker included, until the new navigation replaces it. So is a browser
+the sidecar still closes after it forgot its context (a close may
+stall). Each refusal is logged, `the forwarder refused a
 browser whose context this process does not own`, with the persona and
 the target: at `info` once a minute per persona, at `debug` otherwise.
 Such lines after a crash are that browser's last requests; they stop

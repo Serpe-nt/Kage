@@ -31,6 +31,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -84,33 +85,58 @@ pub trait Egress: Send + Sync + fmt::Debug {
 /// on, so that the probe reads nothing of any site.
 pub const PROBE_ORIGIN: &str = "https://context-probe.invalid";
 
+/// How long one probe of a context ([`probe_context`]) may take at most:
+/// a sidecar whose event loop a busy browser starves answers no sooner
+/// than the sidecar client's own timeout (330 s by default), and an
+/// unreachable one only after its connection retries.
+pub const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// What a persona's context runs, as a probe of it found.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContextRuns {
     /// No operation: the sidecar answered the probe, or no longer knows
-    /// the context (its browser is gone with it).
+    /// the context. A context it forgot may still be closing, its browser
+    /// not yet gone: the sidecar forgets a context before its close ends
+    /// (a close that stalls included), so whatever that browser still
+    /// sends is relayed as the persona's until it is gone (review of
+    /// #114).
     Nothing,
     /// An operation: the sidecar refused the probe `context_busy`.
     Operation,
-    /// The sidecar did not say: it failed, timed out or could not be
-    /// reached. Nothing is known of the context.
-    Unknown,
+    /// The sidecar did not say: it failed, did not answer within the
+    /// probe's bound, or could not be reached. Nothing is known of the
+    /// context; the reason says why, and names no secret.
+    Unknown(String),
 }
 
 /// Asks the sidecar what `context` runs: `state/export` of
 /// [`PROBE_ORIGIN`] without storage, which reads the browser's cookie list
 /// and touches no page. A second operation on a context is refused
-/// `context_busy` before it does anything (spec §10.1).
-pub async fn probe_context(sidecar: &SidecarClient, context: Uuid) -> ContextRuns {
+/// `context_busy` before it does anything (spec §10.1). The probe counts
+/// as a use of the context (it defers the sidecar's idle sweep), and a
+/// cookie read that fails other than as an engine error makes the sidecar
+/// close the context.
+///
+/// The probe takes at most `within`, and never more than
+/// [`PROBE_TIMEOUT`]; one that takes longer is `Unknown`. Dropping it is
+/// harmless: it reads cookies, and an overlap with the caller's next
+/// operation is refused `context_busy`, which the caller waits for.
+pub async fn probe_context(
+    sidecar: &SidecarClient,
+    context: Uuid,
+    within: Duration,
+) -> ContextRuns {
     let probe = ExportStateRequest {
         include_storage: Some(false),
         origin: PROBE_ORIGIN.to_owned(),
     };
-    match sidecar.export_state(context, &probe).await {
-        Ok(_) => ContextRuns::Nothing,
-        Err(error) if error.is_context_gone() => ContextRuns::Nothing,
-        Err(error) if error.is_context_busy() => ContextRuns::Operation,
-        Err(_) => ContextRuns::Unknown,
+    let bound = within.min(PROBE_TIMEOUT);
+    match tokio::time::timeout(bound, sidecar.export_state(context, &probe)).await {
+        Ok(Ok(_)) => ContextRuns::Nothing,
+        Ok(Err(error)) if error.is_context_gone() => ContextRuns::Nothing,
+        Ok(Err(error)) if error.is_context_busy() => ContextRuns::Operation,
+        Ok(Err(error)) => ContextRuns::Unknown(error.to_string()),
+        Err(_) => ContextRuns::Unknown(format!("no answer within {} ms", bound.as_millis())),
     }
 }
 

@@ -1528,6 +1528,82 @@ async fn a_context_whose_sidecar_cannot_say_what_it_runs_is_not_relayed() {
     lab.shut_down().await;
 }
 
+/// Review of #114: a sidecar that does not answer the probe of a taken-up
+/// context (a busy browser starves its event loop) keeps the attempt no
+/// longer than its bound: each probe is cut at what is left of it, and
+/// the attempt gives up `context_busy` in its time (the attempt's timeout
+/// and the browser's grace, after the first probe's 5 s) where one probe
+/// alone waited up to the sidecar client's own timeout. Nothing of the
+/// browser is relayed meanwhile.
+#[tokio::test]
+async fn a_probe_the_sidecar_does_not_answer_keeps_the_attempt_no_longer_than_its_bound() {
+    let mut lab = Lab::start(1, 149, BROWSER_FAST).await;
+    let persona = lab.personas[0].clone();
+    let (_, endpoint) = lab
+        .manager
+        .egress(&persona, kage_persona::Via::Browser)
+        .await
+        .unwrap();
+    let opened =
+        serde_json::to_value(kage_persona::sidecar::open_request(&persona, &endpoint).unwrap())
+            .unwrap();
+    let context = uuid::Uuid::now_v7().to_string();
+    lab.chromium.with(|sidecar| {
+        sidecar
+            .contexts
+            .insert(persona.id.to_string(), (context.clone(), opened));
+        sidecar.stalled = true;
+    });
+    let browser = common::proxy::basic(endpoint.username.expose(), endpoint.password.expose());
+    let before = lab.chromium.with(|sidecar| sidecar.opened.len());
+
+    let fetching = lab.pipeline.fetch(FetchOrder {
+        level: Level::Human,
+        max_retries: Some(0),
+        timeout: Some(std::time::Duration::from_secs(1)),
+        ..FetchOrder::get(Lab::url("/stalled"), Priority::Sync)
+    });
+    let meanwhile = async {
+        until(std::time::Duration::from_secs(10), || {
+            lab.chromium.with(|sidecar| sidecar.opened.len() > before)
+        })
+        .await;
+        let took_up = std::time::Instant::now();
+        until(std::time::Duration::from_secs(10), || {
+            lab.chromium.with(|sidecar| sidecar.stalled_asks >= 2)
+        })
+        .await;
+        assert!(
+            tunnel_with(&lab, &browser)
+                .await
+                .starts_with("HTTP/1.1 403 ")
+        );
+        // The attempt gives up within 5 s + 1 s + 20 s, and the next one
+        // takes the context up again.
+        until(std::time::Duration::from_secs(40), || {
+            lab.chromium
+                .with(|sidecar| sidecar.opened.len() >= before + 2)
+        })
+        .await;
+        let gave_up = took_up.elapsed();
+        assert!(gave_up < std::time::Duration::from_secs(32), "{gave_up:?}");
+        assert!(
+            tunnel_with(&lab, &browser)
+                .await
+                .starts_with("HTTP/1.1 403 ")
+        );
+        assert_eq!(lab.chromium.with(|sidecar| sidecar.navigated.len()), 0);
+        lab.chromium.with(|sidecar| sidecar.stalled = false);
+    };
+    let (page, ()) = tokio::join!(fetching, meanwhile);
+    let page = page.unwrap();
+    assert_eq!(page.outcome, Outcome::Ok, "{:?}", page.reason);
+    assert_eq!(page.attempts.len(), 2);
+    assert_eq!(page.attempts[0].outcome, Outcome::ProviderError);
+    assert_eq!(lab.chromium.with(|sidecar| sidecar.navigated.len()), 1);
+    lab.shut_down().await;
+}
+
 /// QA round three, flows-01 and lock-01: a context that runs an operation
 /// Kage did not wait for (a server that was killed left it, or a cut whose
 /// wait ran out) is waited for by the attempt that meets it, and the page

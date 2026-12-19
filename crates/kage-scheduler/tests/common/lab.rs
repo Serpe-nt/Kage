@@ -273,6 +273,11 @@ pub struct SidecarState {
     /// `failed`.
     pub failing: bool,
     pub failed: Vec<String>,
+    /// While set, a state export is answered only after two minutes: a
+    /// sidecar whose event loop a busy browser starves. They are counted
+    /// in `stalled_asks`.
+    pub stalled: bool,
+    pub stalled_asks: usize,
 }
 
 struct SidecarResponder {
@@ -662,6 +667,12 @@ impl Respond for SidecarResponder {
                 answer["cookies"] = json!(state.cookies.get(&origin).cloned().unwrap_or_default());
                 answer["local_storage"] = json!([]);
                 state.exported.push(body);
+                if state.stalled {
+                    state.stalled_asks += 1;
+                    return ResponseTemplate::new(200)
+                        .set_body_json(answer)
+                        .set_delay(Duration::from_secs(120));
+                }
                 ResponseTemplate::new(200).set_body_json(answer)
             }
             ("POST", "state/import") => {
@@ -709,6 +720,8 @@ impl MockSidecar {
             refused_busy: Vec::new(),
             failing: false,
             failed: Vec::new(),
+            stalled: false,
+            stalled_asks: 0,
             on_flow: None,
             exported: Vec::new(),
             imported: Vec::new(),

@@ -675,7 +675,8 @@ async fn context_released(sidecar: &SidecarClient, context: uuid::Uuid, bound: D
 }
 
 /// Asks what the context runs once a [`BUSY_POLL`] until it runs nothing,
-/// or the sidecar cannot say and `unknown_is_free`; `false` at the bound.
+/// or the sidecar cannot say and `unknown_is_free`; `false` at the bound,
+/// which no probe outlasts ([`probe_context`]).
 async fn wait_for_context(
     sidecar: &SidecarClient,
     context: uuid::Uuid,
@@ -683,11 +684,27 @@ async fn wait_for_context(
     unknown_is_free: bool,
 ) -> bool {
     let deadline = tokio::time::Instant::now() + bound;
+    let mut said = false;
     loop {
-        match probe_context(sidecar, context).await {
+        // Each probe within what is left of the bound, so that a sidecar
+        // that does not answer keeps nobody past it (review of #114).
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match probe_context(sidecar, context, left).await {
             ContextRuns::Nothing => return true,
-            ContextRuns::Unknown if unknown_is_free => return true,
-            ContextRuns::Operation | ContextRuns::Unknown => {}
+            ContextRuns::Unknown(_) if unknown_is_free => return true,
+            ContextRuns::Unknown(reason) => {
+                // Once a wait: an attempt that gives up names the context
+                // busy, and this says why it may not have been.
+                if !said {
+                    tracing::warn!(
+                        %context,
+                        %reason,
+                        "the sidecar could not say what the persona's context runs: asking again"
+                    );
+                    said = true;
+                }
+            }
+            ContextRuns::Operation => {}
         }
         if tokio::time::Instant::now() + BUSY_POLL > deadline {
             return false;
