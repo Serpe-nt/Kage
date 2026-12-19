@@ -122,6 +122,14 @@ version's date is the day, in UTC, its tag was made.
   showed), its `final_url` the address that answered, and it carries
   nothing of the page the tab still shows: no XHR, console line or
   challenge signal.
+- **What the page before fetched while a navigation waited for its answer
+  (review of #106).** The XHR and fetch answers, and the scripts, that
+  came to the page a tab showed between the start of a navigation (a
+  flow's `goto`, a typed address in a reused tab, a redirect's hops) and
+  the answer to it were reported in the next page's capture, which named
+  only the next page's address. They are dropped when the answer comes.
+  What arrives between the answer and the moment the browser shows the
+  new document is still counted as the new page's.
 - **A revalidated page's header order on Chrome, documented (QA round
   four, b85-02).** A page Chrome revalidated (answered `304`) has its
   lines in the order Chrome's debugger announces them, not the site's:
