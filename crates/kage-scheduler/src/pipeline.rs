@@ -960,9 +960,18 @@ impl Course {
             .is_some_and(|last| last.reason.as_deref() == Some(INTERRUPTED))
     }
 
+    /// What the request came to by its last attempt. A request taken up
+    /// again whose last stored attempt read the page has no page to show
+    /// for it: the process went away between the attempt and its result,
+    /// and the body went with it. It is no success (`ok` with no body,
+    /// nothing extracted): `provider_error`, `interrupted` (review of
+    /// #113).
     fn standing(&self) -> (Outcome, Option<String>) {
         match (&self.last, self.attempts.last()) {
             (Some(last), _) => (last.outcome(), last.reason.clone()),
+            (None, Some(attempt)) if attempt.outcome.is_success() => {
+                (Outcome::ProviderError, Some(INTERRUPTED.to_owned()))
+            }
             (None, Some(attempt)) => (attempt.outcome, attempt.reason.clone()),
             (None, None) => (Outcome::ProviderError, None),
         }

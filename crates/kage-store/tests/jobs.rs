@@ -20,8 +20,8 @@ use kage_core::ids::{
     ApiKeyId, ArtifactId, FrontierId, JobId, JobItemId, ResultId, WebhookDeliveryId,
 };
 use kage_core::outcome::Outcome;
-use kage_store::Store;
 use kage_store::repo::{AttemptEnd, Created, Deleted, Lease, Tally};
+use kage_store::{Store, StoreError};
 use uuid::Uuid;
 
 fn job(api_key_id: ApiKeyId, created_at: DateTime<Utc>, items: u32) -> Job {
@@ -1321,7 +1321,7 @@ async fn a_worker_whose_lease_was_taken_over_writes_nothing_of_the_job() {
     let frontier_before = frontier.all(parent.id).await.unwrap();
 
     // Everything A writes of the job is refused.
-    let lost = |error: kage_store::StoreError| {
+    let lost = |error: StoreError| {
         assert!(error.is_lease_lost(), "{error}");
         assert!(!error.is_connection());
     };
@@ -1660,13 +1660,17 @@ async fn a_worker_whose_lease_was_taken_over_ends_none_of_the_jobs_requests() {
             &FetchRecord {
                 id: ResultId::new(),
                 request_id: theirs.id,
-                ..ended
+                ..ended.clone()
             },
             new,
         )
         .await
         .unwrap_err();
-    assert!(refused.is_lease_lost(), "{refused}");
+    // Not the lease's loss: the job is still the writer's (review of #113).
+    assert!(
+        matches!(refused, StoreError::OtherJob { request, job } if request == theirs.id && job == parent.id),
+        "{refused:?}"
+    );
     assert!(
         db.store
             .results()
@@ -1677,6 +1681,26 @@ async fn a_worker_whose_lease_was_taken_over_ends_none_of_the_jobs_requests() {
     );
     let open = db.store.requests().get(theirs.id).await.unwrap().unwrap();
     assert_eq!((open.outcome, open.finished_at), (None, None));
+
+    // A request of no job (a carried fetch's, written after its job) is
+    // ended under the lease and made the job's.
+    let orphan = common::request(Some(key.id));
+    db.store.requests().insert(&orphan).await.unwrap();
+    db.store
+        .results()
+        .insert_under(
+            &FetchRecord {
+                id: ResultId::new(),
+                request_id: orphan.id,
+                ..ended
+            },
+            new,
+        )
+        .await
+        .unwrap();
+    let adopted = db.store.requests().get(orphan.id).await.unwrap().unwrap();
+    assert_eq!(adopted.job_id, Some(parent.id));
+    assert_eq!(adopted.outcome, Some(Outcome::ProviderError));
 }
 
 /// The API writes what a crawl shows before its worker begins only while

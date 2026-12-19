@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use chrono::Duration as Span;
 use common::{DEFAULT_DOMAINS, World, blocked, ok, server_error, timed_out};
-use kage_core::domain::{BreakerState, Level};
+use kage_core::domain::{Attempt, BreakerState, Level};
 use kage_core::ids::{JobId, RequestId};
 use kage_core::outcome::Outcome;
 use kage_core::pacing::{Distribution, PacingProfile, Uniform};
@@ -484,6 +484,33 @@ async fn a_request_that_is_taken_up_again_keeps_its_attempts_and_its_budget() {
         .unwrap();
     assert_eq!(record.status, last.status);
     assert_eq!(record.block, last.block);
+
+    // Review of #113: one whose last attempt read the page, and whose
+    // result was never written (the process went away between them), has
+    // no page to show: it is no success, and is not asked again.
+    let unwritten = RequestId::new();
+    let read = Attempt {
+        request_id: unwritten,
+        outcome: Outcome::Ok,
+        status: Some(200),
+        block: None,
+        ..earlier[0].clone()
+    };
+    let order = FetchOrder {
+        max_retries: Some(0),
+        ..page("https://shop.example/c")
+    };
+    let ended = finished(
+        world
+            .pipeline
+            .fetch_for_job(unwritten, order, Some(vec![read.clone()]), never().1)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(ended.outcome, Outcome::ProviderError);
+    assert_eq!(ended.reason.as_deref(), Some("interrupted"));
+    assert_eq!(ended.attempts, [read]);
+    assert_eq!(world.script.seen().len(), seen);
     world.shut_down().await;
 }
 

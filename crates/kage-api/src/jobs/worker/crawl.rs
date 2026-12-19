@@ -2220,6 +2220,7 @@ mod tests {
             super::super::AloneWait {
                 reason: "no_persona".to_owned(),
                 tried: Vec::new(),
+                liftable: true,
             },
         );
         let queue: VecDeque<_> =

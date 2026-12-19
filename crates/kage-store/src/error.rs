@@ -51,6 +51,16 @@ pub enum StoreError {
         /// The job.
         job: kage_core::ids::JobId,
     },
+    /// A write under a job's lease named a request of another job, and
+    /// nothing was written. The job is still the writer's: this is no
+    /// [`StoreError::LeaseLost`] (review of #113).
+    #[error("request {request} is not one of job {job}'s")]
+    OtherJob {
+        /// The request.
+        request: kage_core::ids::RequestId,
+        /// The job the write was made for.
+        job: kage_core::ids::JobId,
+    },
 }
 
 impl From<sqlx::Error> for StoreError {
@@ -97,8 +107,7 @@ impl StoreError {
     }
 
     /// Whether the error is an attempt whose number the request has
-    /// already: another worker of the job wrote it first
-    /// ([`crate::repo::AttemptRepo::insert_next`] writes it after).
+    /// already: another worker of the job wrote it first.
     pub fn is_attempt_number_taken(&self) -> bool {
         matches!(
             self,
