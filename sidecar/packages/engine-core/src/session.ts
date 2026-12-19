@@ -83,7 +83,7 @@ import {
   toContractCookie,
   type BrowserCookie,
 } from './cookies.js';
-import type { ConsoleLog } from './console-log.js';
+import type { ConsoleLog, LogSpan } from './console-log.js';
 import { EngineError, PrintUnavailable, type EngineLog, type OperationEnv } from './engine.js';
 import {
   CAPTURE_RESERVE_MS,
@@ -912,6 +912,19 @@ interface DocumentState {
   readonly scriptUrls: Set<string>;
   readonly xhr: RecordedXhr[];
   readonly bodies: Promise<void>[];
+  /** The stretches of the context's log written while this was the document the tab was on. */
+  readonly console: LogSpan[];
+  /**
+   * Whether a document came with this state: an answer that holds one, or
+   * a page the browser brought back. Until then, and for good where none
+   * comes, the tab shows the page before: what is read of it is another
+   * page's than the one a capture of this state names. A redirect that
+   * leaves a document (a challenge that resolved itself) takes nothing
+   * back: the tab shows that document until the next one is there.
+   */
+  held: boolean;
+  /** How often what came with this state was dropped, as another page than the one it came to took it over. */
+  turn: number;
   /** Whether the proxy asked for credentials on the way to this document. */
   proxyChallenged: boolean;
   /**
@@ -999,6 +1012,9 @@ const newDocument = (restored: string | null = null): DocumentState => ({
   scriptUrls: new Set(),
   xhr: [],
   bodies: [],
+  console: [],
+  held: restored !== null,
+  turn: 0,
   proxyChallenged: false,
   sentTo: null,
   sentFrom: null,
@@ -1117,6 +1133,9 @@ const emptyObservation: PageObservation = {
   scriptUrls: [],
   frameUrls: [],
 };
+
+/** What is said of a challenge where none was waited for. */
+const NO_WAIT: ChallengeWait = { marker: null, resolved: null, waitedMs: 0 };
 
 /** How a capture's files are named. */
 interface CaptureNames {
@@ -1349,6 +1368,11 @@ export class PageSession {
    * answer (the second review of #112).
    */
   private readonly hopAnswers = new WeakMap<DriverRequest, DriverResponse>();
+  /** The state each XHR and fetch was asked in, and how often that one had begun anew by then. */
+  private readonly askedIn = new WeakMap<
+    DriverRequest,
+    { readonly state: DocumentState; readonly turn: number }
+  >();
   /** The reads under way, each with what cuts it short. */
   private readonly reading = new Set<(error: Error) => void>();
   /**
@@ -1533,7 +1557,20 @@ export class PageSession {
       // is dropped (the review of #116).
       return;
     }
+    if (stale === null) {
+      this.logTo(state);
+    }
     (stale ?? this.use).document = state;
+  }
+
+  /** Counts what the context logs from now on with the given document, not with the one the tab was on. */
+  private logTo(state: DocumentState): void {
+    const now = this.parts.driver.console.mark();
+    const open = this.use.document.console.at(-1);
+    if (open !== undefined) {
+      open.to = Math.min(open.to, now);
+    }
+    state.console.push({ from: now, to: Number.POSITIVE_INFINITY });
   }
 
   /**
@@ -1564,8 +1601,15 @@ export class PageSession {
         if (!live()) {
           return;
         }
-        if (asked.resourceType() === 'script') {
+        const kind = asked.resourceType();
+        if (kind === 'script') {
           this.document.scriptUrls.add(asked.url());
+        } else if (kind === 'xhr' || kind === 'fetch') {
+          // A redirect's next hop is the same page's request.
+          const before = asked.redirectedFrom();
+          const asker = before === null ? undefined : this.askedIn.get(before);
+          const { document } = this;
+          this.askedIn.set(asked, asker ?? { state: document, turn: document.turn });
         }
         try {
           if (asked.isNavigationRequest() && asked.frame() === this.page.mainFrame()) {
@@ -1922,10 +1966,9 @@ export class PageSession {
     // The request's own use of the tab: work of a request before it that
     // still runs (a step its flow gave up on) keeps its own, and reads and
     // acts on nothing of this one's (F252).
-    this.use = {
-      page: this.parts.driver.page,
-      document: replace ? newDocument() : this.use.document,
-    };
+    const document = replace ? newDocument() : this.use.document;
+    this.logTo(document);
+    this.use = { page: this.parts.driver.page, document };
     const request = working.getStore();
     if (request !== undefined) {
       request.use = this.use;
@@ -1989,14 +2032,20 @@ export class PageSession {
         // does what a `goto` answered with no page left behind, where a
         // navigation of the page before takes its state over (review of
         // #106).
+        this.document.turn += 1;
         this.document.xhr.length = 0;
         this.document.bodies.length = 0;
         this.document.scriptUrls.clear();
+        this.document.console.length = 0;
+        this.logTo(this.document);
       }
       // The latest one counts: after a challenge resolved itself, the
       // document behind it is the result.
       this.document.response = response;
       this.document.brokenOff = null;
+      if (!isFollowed(response) && noContentStatus(response) === null) {
+        this.document.held = true;
+      }
       this.document.ttfb ??= Date.now() - this.document.started;
       // A redirect sends the tab on, though no request may follow it: one
       // to an address the browser refuses to ask for (a `file:` URL).
@@ -2016,6 +2065,14 @@ export class PageSession {
     const kind = asked.resourceType();
     const contentType = response.headers()['content-type'];
     if ((kind === 'xhr' || kind === 'fetch') && wantedByAny(this.filters, contentType)) {
+      // The data belongs to the page that asked for it, whichever the tab is
+      // on when it comes, and to none where another page took that one's
+      // state over meanwhile.
+      const asker = this.askedIn.get(asked);
+      const state = asker?.state ?? this.document;
+      if (asker !== undefined && asker.turn !== state.turn) {
+        return;
+      }
       const record: RecordedXhr = {
         url: response.url(),
         method: asked.method(),
@@ -2024,7 +2081,6 @@ export class PageSession {
         contentType: contentType ?? null,
         body: null,
       };
-      const state = this.document;
       state.xhr.push(record);
       // The body is read now: after the next navigation the browser no longer holds it.
       state.bodies.push(
@@ -3077,7 +3133,6 @@ export class PageSession {
       readonly error: NavigationError | null;
       readonly observation: PageObservation;
       readonly wait: ChallengeWait;
-      readonly consoleStart: number;
       readonly behavior: BehaviorReport | null;
       readonly started: number;
       /** Whether the capture goes on without a PDF the browser could not print. */
@@ -3104,6 +3159,7 @@ export class PageSession {
     const pageless = state.brokenOff;
     const seenResponse = pageless === null ? state.response : pageless.response;
     const seenSentTo = state.sentTo;
+    const held = state.held;
     // A page that answers no read is read no further: what it showed is
     // unknown, and the result says why (F103). So is one whose tab waits
     // for a document that did not come within the read limit (flow-01).
@@ -3205,11 +3261,15 @@ export class PageSession {
     // address is the answer's, and nothing of the page shown is read
     // (F116, crawl-02).
     const empty = noContentStatus(response) !== null;
-    const loaded =
-      !failedThere &&
-      unanswering === null &&
-      !empty &&
-      (response !== null || state.restored !== null);
+    // So does a file the browser saves: the load was broken off at its
+    // answer (F120). Its address, head and bytes are the result's.
+    const saved = extra.error?.code === 'aborted' && response !== null && !empty;
+    // Whether the page the tab shows is this result's at all. Where it is
+    // not (an answer with no page, one that had not come by now), nothing
+    // of it is reported: its address is none the result names, so that no
+    // check of the result sees it either (the reviews of #106).
+    const own = held && pageless === null && unshown === null && !empty && !saved;
+    const loaded = own && !failedThere && unanswering === null;
     let domHtml: string | null = null;
     let domTruncated = false;
     if (options.dom && loaded) {
@@ -3253,10 +3313,7 @@ export class PageSession {
     const seen = await this.redirects(failedThere || unshown !== null ? seenResponse : response);
     const redirects = seen.length === 0 && unanswered.length > 0 ? unanswered : seen;
     const xhr = new XhrCollector(options.xhr);
-    // What came to the page before after a `goto` answered with no page is
-    // that page's, an address no check of this capture sees (review of
-    // #106): none of it is reported.
-    for (const record of failedThere || pageless !== null ? [] : state.xhr) {
+    for (const record of own && !failedThere ? state.xhr : []) {
       if (xhr.wants(record.contentType)) {
         xhr.add(record);
       }
@@ -3328,7 +3385,8 @@ export class PageSession {
       final_url:
         failedThere || refusedTo !== null
           ? (sentTo ?? url)
-          : (unshownAt ?? (empty ? withoutFragment(response?.url() ?? url) : loaded ? shown : url)),
+          : (unshownAt ??
+            (empty || saved ? withoutFragment(response?.url() ?? url) : loaded ? shown : url)),
       status: shownHead?.status ?? response?.status() ?? replacedStatus ?? unshown?.status ?? null,
       http_version:
         response === null || unanswering !== null
@@ -3344,7 +3402,10 @@ export class PageSession {
       raw_body: unread === null ? rawBody : null,
       xhr: xhr.responses(),
       xhr_dropped: xhr.dropped,
-      console: options.console && pageless === null ? driver.console.since(extra.consoleStart) : [],
+      console:
+        options.console && own && !failedThere
+          ? state.console.flatMap((span) => driver.console.since(span.from, span.to))
+          : [],
       console_capture: options.console ? 'browser_log' : 'not_requested',
       timing: {
         ttfb_ms: state.ttfb,
@@ -3352,7 +3413,9 @@ export class PageSession {
         load_ms: state.load,
         total_ms: Date.now() - extra.started,
       },
-      challenge: challengeSignals(extra.observation, extra.wait),
+      challenge: own
+        ? challengeSignals(extra.observation, extra.wait)
+        : challengeSignals(emptyObservation, NO_WAIT),
       screenshot,
       pdf,
       side_effects: sideEffects,
@@ -3420,7 +3483,6 @@ export class PageSession {
     const timeout = request.timeout_ms ?? DEFAULT_NAVIGATE_TIMEOUT_MS;
     const deadline = started + timeout;
     const remaining = () => Math.max(1, deadline - Date.now());
-    const consoleStart = driver.console.mark();
     const behavior = request.behavior ?? null;
     // A still visit (contract 1.5.0) is the persona's browser loading the
     // page and nothing else: the input device is never opened, so nothing
@@ -3433,7 +3495,7 @@ export class PageSession {
     let error: NavigationError | null = null;
     let entryReport: EntryReport | null = null;
     let observation = emptyObservation;
-    let wait: ChallengeWait = { marker: null, resolved: null, waitedMs: 0 };
+    let wait = NO_WAIT;
     let dwelled = 0;
     const patience = behavior?.patience_ms ?? null;
     let scroll: ScrollReport | null = null;
@@ -3621,7 +3683,6 @@ export class PageSession {
         error,
         observation,
         wait,
-        consoleStart,
         behavior:
           acting !== null
             ? this.report(acting.seed, acting.human.counts, dwelled, entryReport, patience, scroll)
@@ -3656,7 +3717,6 @@ export class PageSession {
     // A tab the flow's page opens is the flow's until the flow ends (F184).
     this.flowTabs = { fronted: new Set(), reported: new Set() };
     const started = Date.now();
-    const consoleStart = driver.console.mark();
     const prefix = env.defaultArtifactPrefix;
     const acting: { current: { human: Human; seed: string } | null } = { current: null };
     let captures = 0;
@@ -3697,7 +3757,12 @@ export class PageSession {
         // it had kept without a step of the flow asking for it.
         await this.adoptShown();
       }
-      await Promise.race([Promise.allSettled(this.document.bodies), sleep(BODY_WAIT_MS)]);
+      // An answer with no page is reported as it stood, with no wait for
+      // what the page before fetched: a navigation of that page answered
+      // meanwhile would make a mix of both.
+      if (this.document.brokenOff === null) {
+        await Promise.race([Promise.allSettled(this.document.bodies), sleep(BODY_WAIT_MS)]);
+      }
       captures += 1;
       const pageless = this.document.brokenOff !== null;
       // Every page the flow captures is kept up to the flow's bound, as a
@@ -3720,8 +3785,7 @@ export class PageSession {
           observation: pageless
             ? emptyObservation
             : await this.observe().catch(() => emptyObservation),
-          wait: { marker: null, resolved: null, waitedMs: 0 },
-          consoleStart,
+          wait: NO_WAIT,
           behavior: null,
           started,
           spareThePdf,

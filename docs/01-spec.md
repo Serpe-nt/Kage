@@ -1404,7 +1404,9 @@ cannot make Kage read a file of its own host into a result, since it does
 not know the content of Kage's environment or secrets (security review
 S1). A navigation that fails is a page result too, with a typed `error`
 (`timeout`, `navigation_failed`, `proxy_failed`, `aborted`) and whatever
-was captured until then. A navigation the browser broke off because the
+was captured of its own page until then: where none came (an answer with
+no page, a file, none in time), nothing is reported of the page a tab used
+again still shows. A navigation the browser broke off because the
 site's answer holds no page is no failure (F116, F120): a `204` or `205`
 (the tab stays on what it showed, and nothing of that is returned) is
 `ok` with its status, as at level 0, typed (a flow's `goto` included) or
@@ -1422,10 +1424,11 @@ address, and Camoufox shows it, so both are `ok` with the site's `304`,
 and no address of it went unanswered (QA round three, class-02: Chrome's
 was `provider_error`, `aborted`, with no status; QA round four, b85-01:
 behind a redirect Chrome's was `provider_error`, `aborted`, status `302`
-at `about:blank`, and a flow's `goto` failed). A file the browser saved and showed
-nothing of (a typed address answered with `Content-Disposition:
-attachment`, or a click with no entry report and no status) is `ok` with
-the reason `download` and no page, and no body either, in both engines:
+at `about:blank`, and a flow's `goto` failed). A file the browser saved
+and showed nothing of (a typed address answered with
+`Content-Disposition: attachment`, or a click with no entry report and no
+status) is `ok` with the reason `download`, at the address that answered
+with it, and no page, and no body either, in both engines:
 `raw_body` is null and no `raw_body` artifact is kept, whatever `include`
 asked, since Chrome hands over none of a file it saves (over plain `http`
 it holds the download for the person to allow). What Camoufox's driver
@@ -1960,19 +1963,26 @@ such a `304`, while Camoufox shows the 304's empty page under a history
 entry of its own. Such a capture carries nothing of the page the tab
 shows, whose address no check of it sees: no XHR, no console line, no
 challenge signal, no document (reviews of #106). A navigation that page
-starts is a document of its own, carrying no XHR, body or script that
-came to the page before while it waited for its answer; what comes
-between the answer and the browser's commit of the new document is still
-counted as the new document's, a window the browser bounds, not Kage
-(Chrome waits for body bytes to sniff a page sent without a
-`Content-Type`, so the next site decides how long it lasts). Console
-lines are the flow's, from its start, whatever page logged them: a known
-gap. One where nothing answered is named as from that page (sched-01). That the tab shows something else
-is noticed only when a step's watch or the next capture looks: by a
-response, or by an address other than the one the tab showed when the
-`goto` ended. Another document the browser brings back at that very
-address with no response (out of its back/forward cache, by a script's
-way back) is not noticed, and the capture is still that answer.
+starts is a document of its own. One where nothing answered is named as
+from that page (sched-01). That the tab shows something else is noticed
+only when a step's watch or the next capture looks: by a response, or by
+an address other than the one the tab showed when the `goto` ended.
+Another document the browser brings back at that very address with no
+response (out of its back/forward cache, by a script's way back) is not
+noticed, and the capture is still that answer.
+
+**Whose a capture's content is.** XHR and fetch answers belong to the page
+the tab was on when they were asked for, whenever they come, and log lines
+to the page it was on when they were written; what the page before asks
+for or logs while the tab waits for its next document is nobody's. A page
+a flow comes back to has its own again. Two known gaps: what comes between
+a page's answer and the browser's commit of it is counted as that page's,
+and a capture taken there may name the one's answer and the other's
+document, a window the browser bounds, not Kage (Chrome waits for body
+bytes to sniff a page sent without a `Content-Type`, so the next site
+decides how long it lasts); and a plain navigation whose page moves itself on (a challenge that resolves itself, a
+meta refresh, a script) is the last page's and still carries what the ones
+before it fetched and logged.
 
 **Pacing (contract 1.2.0).** With `behavior.pace` a flow paces itself the
 way a person does. After every step that arrived on a page (a `goto`, or a
@@ -4172,9 +4182,10 @@ are gzip-compressed on disk.
   `security.resolve_on_host` by the addresses of its names with the http
   path's own address check (`kage_http::check_target_addresses`, F57); a
   denied hop is `ssrf_denied` and nothing read from it is returned, stored
-  or booked. Under the setting the forwarder has refused such a name
-  before any request to it left; the check after the fact holds where its
-  lookup and the forwarder's disagree. So is the address a page sent the
+  or booked: not its links, nor the bot-protection signals, which name the
+  hosts of its scripts and frames. Under the setting the forwarder has
+  refused such a name before any request to it left; the check after the
+  fact holds where its lookup and the forwarder's disagree. So is the address a page sent the
   tab to that never answered (`unanswered_url`): under the setting by the
   addresses of its name, as any hop, and by URL where the attempt's
   failure would or may yet be booked to it (it found no answer, or its
