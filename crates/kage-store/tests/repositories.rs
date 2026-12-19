@@ -1120,6 +1120,8 @@ async fn the_personas_of_a_sites_open_sessions_are_known() {
             Some("www.example.org"),
             start - Duration::hours(1),
         ),
+        // An address is its own site, written in brackets when it is v6.
+        open("v6", 3, Some("[::1]"), start),
     ] {
         sessions.insert(&session).await.unwrap();
     }
@@ -1152,6 +1154,10 @@ async fn the_personas_of_a_sites_open_sessions_are_known() {
             .await
             .unwrap(),
         Vec::new()
+    );
+    assert_eq!(
+        sessions.personas_for_site("::1", start).await.unwrap(),
+        vec![personas[3]]
     );
     // Ten idle minutes later every session has ended.
     assert_eq!(

@@ -54,7 +54,7 @@ pub use error::PersonaError;
 pub use events::PersonaEvent;
 pub use identity::{Directory, HttpPathOff, PersonaProbeClients};
 pub use manager::{PersonaManager, PersonaParts, ReconcileReport, SweepReport};
-pub use sessions::{Pinned, SessionError, Sessions};
+pub use sessions::{Opening, Pinned, Prepared, SessionError, Sessions};
 pub use sidecar::Sidecars;
 
 /// The crate's name, for the binary's module listing.
