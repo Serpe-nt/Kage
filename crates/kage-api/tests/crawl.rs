@@ -1347,6 +1347,92 @@ async fn a_crawls_retry_that_waits_by_itself_asks_again_when_its_visitor_leaves(
     api.shut_down().await;
 }
 
+/// Review of #109 (F240) for a crawl with two visitors: a page whose retry
+/// waits by itself (it may have neither the persona that tried it nor the
+/// other place's visitor, both visits go on, and the third persona has no
+/// seat on the site) is asked again only by a page of its own place. The
+/// other place's visitor reads on without asking it again: the item is
+/// sent once (`claims`), and the crawl is given back with it alone left.
+#[tokio::test]
+async fn a_crawls_retry_is_not_asked_again_by_the_other_places_pages() {
+    let mut api = Api::start_with(3, 149, FAST, |config| {
+        quick(config);
+        config.scheduler.visit_idle = HumanDuration::new(Duration::from_mins(10));
+    })
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/c0"))
+        .respond_with(ResponseTemplate::new(503))
+        .up_to_n_times(1)
+        .mount(&api.lab.site)
+        .await;
+    // The page that fails is the first the crawl finds: the other place
+    // has pages to read after it.
+    let links = [
+        "/c0", "/c1", "/c2", "/c3", "/c4", "/c5", "/c6", "/c7", "/c8", "/c9",
+    ];
+    let mut site = vec![leaf("/", &links)];
+    site.extend(links.iter().map(|link| leaf(link, &[])));
+    serve(&api, &site, Duration::ZERO).await;
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let two_seats = json!({ "custom": {
+        "gap_ms": { "dist": "uniform", "min": 200, "max": 200 },
+        "burst_pages": { "min": 50, "max": 50 },
+        "burst_break_ms": { "dist": "uniform", "min": 0, "max": 0 },
+        "daily_cap_per_persona_per_domain": 100_000,
+        "domain_concurrency": 2,
+        "domain_rpm": 1000,
+    } });
+    let body = json!({
+        "type": "crawl", "seeds": [Api::url("/")], "max_depth": 1, "visitors": 2,
+        "defaults": { "level": 1, "max_retries": 1, "pacing": two_seats },
+    });
+    let reply = api.post(&token, "/v1/jobs", &body).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+
+    let paused = api
+        .job_until(&token, &id, |job| job["state"] == "paused")
+        .await;
+    assert_eq!(paused["paused"]["reason"], "no_persona", "{paused}");
+    assert_eq!(paused["items"]["succeeded"], 10, "{paused}");
+    let items = api.job_items(&token, &id).await;
+    let retry = items.iter().find(|item| path_of(item) == "/c0").unwrap();
+    assert_eq!(retry["state"], "queued", "{items:?}");
+    // Both visitors read the site.
+    let mut visitors = BTreeSet::new();
+    for request in items.iter().filter_map(|item| item["request_id"].as_str()) {
+        visitors.extend(personas_of(&api, request).await);
+    }
+    assert_eq!(visitors.len(), 2, "{visitors:?}");
+    // Sent once: none of the other place's pages asked it again.
+    let claims: i32 =
+        sqlx::query_scalar("SELECT claims FROM job_items WHERE request_id = $1::uuid")
+            .bind(retry["request_id"].as_str().unwrap())
+            .fetch_one(api.lab.store().pool())
+            .await
+            .unwrap();
+    assert_eq!(claims, 1);
+    let read = asked(&api).await;
+    assert_eq!(
+        read.iter().filter(|page| *page == "/c0").count(),
+        1,
+        "{read:?}"
+    );
+
+    api.call(
+        Method::POST,
+        &format!("/v1/jobs/{id}/cancel"),
+        Some(&token),
+        None,
+    )
+    .await;
+    api.job_until(&token, &id, ended).await;
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// Review of #109 (F240) for a crawl: a crawl given back says the reason
 /// of the wait whose time it gives. A retry waits by itself for the
 /// visit's end, ten minutes ahead; then the key's pages for the day are
@@ -1384,7 +1470,7 @@ async fn a_crawl_given_back_gives_the_reason_of_the_time_it_gives() {
         "type": "crawl", "seeds": [Api::url("/")], "max_depth": 1,
         "defaults": { "level": 1, "max_retries": 1, "pacing": crawl_one_seat() },
     });
-    let began = chrono::Utc::now().date_naive();
+    common::clear_of_midnight().await;
     let reply = api.post(&token, "/v1/jobs", &body).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
     let id = reply.json()["id"].as_str().unwrap().to_owned();
@@ -1393,21 +1479,12 @@ async fn a_crawl_given_back_gives_the_reason_of_the_time_it_gives() {
     let paused = api
         .job_until(&token, &id, |job| job["state"] == "paused")
         .await;
-    if chrono::Utc::now().date_naive() == began {
-        assert_eq!(paused["paused"]["reason"], "budget_exhausted", "{paused}");
-        let until: chrono::DateTime<chrono::Utc> =
-            paused["paused"]["until"].as_str().unwrap().parse().unwrap();
-        assert_eq!(until.time(), chrono::NaiveTime::MIN, "{paused}");
-        let read = asked(&api).await;
-        assert_eq!(read, ["/", "/v1"], "{read:?}");
-    } else {
-        // The test ran over midnight: the key's day turned meanwhile.
-        let reason = paused["paused"]["reason"].as_str().unwrap();
-        assert!(
-            ["budget_exhausted", "no_persona"].contains(&reason),
-            "{paused}"
-        );
-    }
+    assert_eq!(paused["paused"]["reason"], "budget_exhausted", "{paused}");
+    let until: chrono::DateTime<chrono::Utc> =
+        paused["paused"]["until"].as_str().unwrap().parse().unwrap();
+    assert_eq!(until.time(), chrono::NaiveTime::MIN, "{paused}");
+    let read = asked(&api).await;
+    assert_eq!(read, ["/", "/v1"], "{read:?}");
 
     api.call(
         Method::POST,

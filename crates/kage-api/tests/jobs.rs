@@ -1702,6 +1702,7 @@ async fn a_job_waits_where_it_must_and_ends_when_it_may_wait_no_longer() {
         )
         .await;
     let batch = json!({ "type": "batch", "urls": urls("/d", 3), "defaults": { "level": 1 } });
+    common::clear_of_midnight().await;
     let reply = api.post(&token, "/v1/jobs", &batch).await;
     let id = reply.json()["id"].as_str().unwrap().to_owned();
 
@@ -2163,6 +2164,65 @@ async fn a_retry_that_waits_by_itself_asks_again_when_its_visitor_leaves() {
     api.shut_down().await;
 }
 
+/// Review of #109 (F240): a block alone asks the waiting retry again. The
+/// retry waits by itself for its visitor's visit to end; the visitor is
+/// turned away from the next page, which has no retry: the page ends with
+/// the visitor as its last reader, so only the block says that the visit
+/// is over. The retry goes to the other persona at once.
+#[tokio::test]
+async fn a_block_of_its_visitor_asks_a_retry_that_waits_by_itself_again() {
+    let mut api = Api::start_with(2, 149, FAST, |config| {
+        quick(config);
+        config.scheduler.visit_idle = HumanDuration::new(Duration::from_mins(10));
+    })
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/visit/1"))
+        .respond_with(ResponseTemplate::new(503))
+        .up_to_n_times(1)
+        .mount(&api.lab.site)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/visit/2"))
+        .respond_with(ResponseTemplate::new(403).set_body_raw(
+            "<html><head><title>Attention Required! | Cloudflare</title></head>\
+             <body><h1>Sorry, you have been blocked</h1>\
+             <p>You are unable to access this site. Cloudflare Ray ID: 8f1</p></body></html>",
+            "text/html; charset=utf-8",
+        ))
+        .mount(&api.lab.site)
+        .await;
+    pages(&api, "/visit", page("A page")).await;
+    let token = api.key(&[Scope::Jobs]).await;
+    let work = api.work();
+    let batch = json!({
+        "type": "batch",
+        "items": [
+            { "url": Api::url("/visit/1") },
+            { "url": Api::url("/visit/2"), "max_retries": 0 },
+        ],
+        "defaults": { "level": 1, "max_retries": 1, "pacing": one_seat(200) },
+    });
+    let created = api.post(&token, "/v1/jobs", &batch).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    let job = created.json()["id"].as_str().unwrap().to_owned();
+
+    let done = api.job_until(&token, &job, ended).await;
+    let items = api.job_items(&token, &job).await;
+    assert_eq!(items[0]["state"], "succeeded", "{done} {items:?}");
+    assert_eq!(items[1]["state"], "failed", "{items:?}");
+    let first = personas_of(&api, &items[0]).await;
+    let second = personas_of(&api, &items[1]).await;
+    // The blocked page's one attempt was the visitor's, as the first
+    // page's first attempt; the retry was the other persona's.
+    assert_eq!(second.len(), 1, "{second:?}");
+    assert_eq!(first.len(), 2, "{first:?}");
+    assert_eq!(first[0], second[0]);
+    assert_ne!(first[1], second[0]);
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// Review of #109 (F240): a job given back says the reason of the wait
 /// whose time it gives. A retry waits by itself for the visit's end, ten
 /// minutes ahead; then the key's pages for the day are spent and the site
@@ -2199,14 +2259,14 @@ async fn a_job_given_back_gives_the_reason_of_the_time_it_gives() {
         "urls": urls("/visit", 3),
         "defaults": { "level": 1, "max_retries": 1, "pacing": one_seat(200) },
     });
-    // The day the key's budget is spent on: the one the job begins on,
-    // or the next when the test runs over midnight.
+    // The key's day is the one the job begins on.
     let midnight_after = |day: chrono::NaiveDate| {
         (day + chrono::Days::new(1))
             .and_hms_opt(0, 0, 0)
             .unwrap()
             .and_utc()
     };
+    common::clear_of_midnight().await;
     let began = Utc::now().date_naive();
     let created = api.post(&token, "/v1/jobs", &batch).await;
     assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
@@ -2216,25 +2276,14 @@ async fn a_job_given_back_gives_the_reason_of_the_time_it_gives() {
         .job_until(&token, &job, |job| job["state"] == "paused")
         .await;
     let until: DateTime<Utc> = paused["paused"]["until"].as_str().unwrap().parse().unwrap();
-    if Utc::now().date_naive() == began {
-        assert_eq!(paused["paused"]["reason"], "budget_exhausted", "{paused}");
-        assert_eq!(until, midnight_after(began), "{paused}");
-        let items = api.job_items(&token, &job).await;
-        let states: Vec<&str> = items
-            .iter()
-            .map(|item| item["state"].as_str().unwrap())
-            .collect();
-        assert_eq!(states, ["queued", "succeeded", "queued"], "{items:?}");
-    } else {
-        // The test ran over midnight: the key's day turned before the job
-        // was given back, its third page was read, and only the retry is
-        // left (as on a gate run at 23:59:54 UTC).
-        let reason = paused["paused"]["reason"].as_str().unwrap();
-        assert!(
-            ["budget_exhausted", "no_persona"].contains(&reason),
-            "{paused}"
-        );
-    }
+    assert_eq!(paused["paused"]["reason"], "budget_exhausted", "{paused}");
+    assert_eq!(until, midnight_after(began), "{paused}");
+    let items = api.job_items(&token, &job).await;
+    let states: Vec<&str> = items
+        .iter()
+        .map(|item| item["state"].as_str().unwrap())
+        .collect();
+    assert_eq!(states, ["queued", "succeeded", "queued"], "{items:?}");
 
     api.call(
         Method::POST,
