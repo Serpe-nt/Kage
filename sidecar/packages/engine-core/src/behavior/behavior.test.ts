@@ -1393,6 +1393,36 @@ describe('a persona at its mouse and keyboard', () => {
     expect(20_000 / gaps.slice(0, 19).reduce((sum, gap) => sum + gap, 0)).toBeLessThan(7);
   });
 
+  it('presses a chord again as the same keys again, and another chord as other keys (the review of #115)', async () => {
+    // The chord's first modifier was compared with the last chord's key:
+    // Shift+Tab again had no wait after Tab came up.
+    const keys: [string, string, number][] = [];
+    let now = () => 0;
+    const parts = rig({
+      onKey: (key) => keys.push(['down', key, now()]),
+      onKeyUp: (key) => keys.push(['up', key, now()]),
+    });
+    now = parts.elapsed;
+    await parts.human.chord(['Shift'], 'Tab');
+    await parts.human.chord(['Shift'], 'Tab');
+    await parts.human.chord(['Alt'], 'Tab');
+    const shiftDowns = keys.filter(([action, key]) => action === 'down' && key === 'Shift');
+    const shiftUps = keys.filter(([action, key]) => action === 'up' && key === 'Shift');
+    const altDown = keys.find(([action, key]) => action === 'down' && key === 'Alt');
+    const firstTabDown = keys.find(([action, key]) => action === 'down' && key === 'Tab');
+    // The same chord: a finger's repeat from the last chord's key, and a
+    // moment after its last key (Shift) came up.
+    const again = (shiftDowns[1]?.[2] ?? 0) - (firstTabDown?.[2] ?? 0);
+    expect(again).toBeGreaterThanOrEqual(HUMAN_BOUNDS.keyRepeatMs[0] - 0.11);
+    expect((shiftDowns[1]?.[2] ?? 0) - (shiftUps[0]?.[2] ?? 0)).toBeGreaterThanOrEqual(
+      REPRESS_MS[0] - 0.11,
+    );
+    // Another chord: a key interval.
+    const tabDowns = keys.filter(([action, key]) => action === 'down' && key === 'Tab');
+    const other = (altDown?.[2] ?? 0) - (tabDowns[1]?.[2] ?? 0);
+    expect(other).toBeGreaterThanOrEqual(HUMAN_BOUNDS.keyIntervalMs[0] - 0.11);
+  });
+
   it('draws a key tapped again and the hand’s way to the keyboard inside their bounds, none piled on a bound (the review of #115)', () => {
     // Clamped, a fast hand's draws sat on 140 ms (a third of them) and on
     // 250 ms (two in five): a select's arrows at one fixed pace.
