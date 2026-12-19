@@ -75,7 +75,12 @@ version's date is the day, in UTC, its tag was made.
   record (or waits, `request_under_way`, while it has no result) instead
   of failing `internal`, a runner that stops leaves the holder's cancel
   nudge in place, and an item is counted in `kage_job_items_total` once
-  its end is written (review of #113).
+  its end is written (review of #113). Only an item whose request was
+  stored before its run waits so, by itself (its site's other pages go
+  on), and at most ten times; an attempt whose number the other runner
+  wrote first is recorded under the next one; a runner that lost the job
+  stops at the first request it would have ended (review of #113's
+  second round).
 - **A retry that waits for a visit to end holds no other page (QA round
   four, sched-03, F240).** Under `domain_concurrency: 1` a job's page
   whose first attempt failed may not have the persona that tried it, which

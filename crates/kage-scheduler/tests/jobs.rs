@@ -336,7 +336,7 @@ async fn a_stop_takes_waiting_work_out_of_the_queue_and_never_cuts_an_attempt() 
             page("https://shop.example/2"),
             Vec::new(),
             "cancelled",
-            None,
+            Lease::new(JobId::new(), Uuid::now_v7()),
         )
         .await
         .unwrap();
@@ -360,7 +360,7 @@ async fn a_stop_takes_waiting_work_out_of_the_queue_and_never_cuts_an_attempt() 
             page("https://shop.example/4"),
             Vec::new(),
             "cancelled",
-            Some(taken),
+            taken,
         )
         .await
         .unwrap_err();
@@ -374,7 +374,7 @@ async fn a_stop_takes_waiting_work_out_of_the_queue_and_never_cuts_an_attempt() 
             page("https://shop.example/4"),
             Vec::new(),
             "cancelled",
-            Some(held),
+            held,
         )
         .await
         .unwrap();

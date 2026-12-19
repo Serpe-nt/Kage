@@ -1563,9 +1563,14 @@ async fn a_runner_whose_lease_was_taken_over_writes_nothing_of_the_job() {
 /// again, and the two write its record at the same time. Here the lost
 /// runner's attempt (and, when `with_result`, its result) is written
 /// while the holder's page is being read, so that the holder's attempt
-/// meets it. Returns the item once it ended or waits, and the results of
-/// its request.
-async fn written_meanwhile(with_result: bool) -> (JobItem, Vec<(String, Option<String>)>) {
+/// meets it. Returns the item once it ended or waits, the results of its
+/// request and its attempts (number, reason).
+///
+/// `taken_up`: the item's request id is stored before the worker runs it,
+/// as for an item a claim takes over (review of #113's second round: only
+/// such an item's record may be written by another worker; a request the
+/// run minted itself that meets a record is no other worker's).
+async fn written_meanwhile(with_result: bool, taken_up: bool) -> Meanwhile {
     let mut api = Api::start_with(2, 149, FAST, quick).await;
     pages(
         &api,
@@ -1574,7 +1579,6 @@ async fn written_meanwhile(with_result: bool) -> (JobItem, Vec<(String, Option<S
     )
     .await;
     let token = api.key(&[Scope::Jobs]).await;
-    let work = api.work();
     let reply = api
         .post(
             &token,
@@ -1584,10 +1588,19 @@ async fn written_meanwhile(with_result: bool) -> (JobItem, Vec<(String, Option<S
         .await;
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
     let id: JobId = reply.json()["id"].as_str().unwrap().parse().unwrap();
+    let store = api.lab.store();
+    if taken_up {
+        sqlx::query("UPDATE job_items SET request_id = $1 WHERE job_id = $2")
+            .bind(uuid::Uuid::now_v7())
+            .bind(id.as_uuid())
+            .execute(store.pool())
+            .await
+            .unwrap();
+    }
+    let work = api.work();
     while asked(&api, "/twice").await.is_empty() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let store = api.lab.store();
     let request = store.job_items().list(id, None, 10).await.unwrap()[0]
         .request_id
         .unwrap();
@@ -1672,9 +1685,26 @@ async fn written_meanwhile(with_result: bool) -> (JobItem, Vec<(String, Option<S
             .fetch_all(store.pool())
             .await
             .unwrap();
+    let attempts: Vec<(i32, Option<String>)> =
+        sqlx::query_as("SELECT n, reason FROM attempts WHERE request_id = $1 ORDER BY n")
+            .bind(request.as_uuid())
+            .fetch_all(store.pool())
+            .await
+            .unwrap();
     work.stop().await;
     api.shut_down().await;
-    (item.unwrap(), results)
+    Meanwhile {
+        item: item.unwrap(),
+        results,
+        attempts,
+    }
+}
+
+/// What [`written_meanwhile`] found.
+struct Meanwhile {
+    item: JobItem,
+    results: Vec<(String, Option<String>)>,
+    attempts: Vec<(i32, Option<String>)>,
 }
 
 /// Review of #113 (F249): the other runner's result is the request's
@@ -1683,7 +1713,11 @@ async fn written_meanwhile(with_result: bool) -> (JobItem, Vec<(String, Option<S
 /// result that said `ok`.
 #[tokio::test]
 async fn an_item_whose_request_was_ended_elsewhere_meanwhile_ends_from_its_result() {
-    let (item, results) = written_meanwhile(true).await;
+    let Meanwhile {
+        item,
+        results,
+        attempts,
+    } = written_meanwhile(true, true).await;
     assert_eq!(item.state, JobItemState::Succeeded, "{item:?}");
     assert_eq!(item.outcome, Some(Outcome::Ok), "{item:?}");
     assert_eq!(item.error, None, "{item:?}");
@@ -1692,6 +1726,9 @@ async fn an_item_whose_request_was_ended_elsewhere_meanwhile_ends_from_its_resul
         results,
         [("ok".to_owned(), Some("the other runner".to_owned()))]
     );
+    // Review of #113's second round: the holder's attempt reached the site
+    // too, and is recorded after the other runner's.
+    assert_eq!(attempts.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [1, 2]);
 }
 
 /// Review of #113 (F249): with no result yet, the request is still under
@@ -1699,11 +1736,26 @@ async fn an_item_whose_request_was_ended_elsewhere_meanwhile_ends_from_its_resul
 /// again from the attempts written, never failed.
 #[tokio::test]
 async fn an_item_whose_request_is_under_way_elsewhere_waits() {
-    let (item, results) = written_meanwhile(false).await;
+    let Meanwhile {
+        item,
+        results,
+        attempts,
+    } = written_meanwhile(false, true).await;
     assert_eq!(item.state, JobItemState::Queued, "{item:?}");
     assert!(item.not_before.is_some(), "{item:?}");
     assert_eq!(item.error, None, "{item:?}");
     assert!(results.is_empty(), "{results:?}");
+    assert_eq!(attempts.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [1, 2]);
+}
+
+/// Review of #113's second round: a request the run minted itself is no
+/// other worker's, and a record of it met meanwhile is no reason to wait:
+/// the item fails `internal`, as any write the database refuses.
+#[tokio::test]
+async fn an_item_whose_own_new_request_meets_a_record_fails() {
+    let Meanwhile { item, .. } = written_meanwhile(false, false).await;
+    assert_eq!(item.state, JobItemState::Failed, "{item:?}");
+    assert_eq!(item.error.as_deref(), Some("internal"), "{item:?}");
 }
 
 /// The rows a job and its items have in the database, asked over a pool of

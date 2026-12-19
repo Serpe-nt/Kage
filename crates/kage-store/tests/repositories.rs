@@ -1348,6 +1348,7 @@ async fn requests_attempts_and_results_round_trip() {
     assert_eq!(store.requests().get(RequestId::new()).await.unwrap(), None);
     // Kage's own traffic has no key.
     let internal = common::request(None);
+    let internal_id = internal.id;
     store.requests().insert(&internal).await.unwrap();
     assert_eq!(
         store.requests().get(internal.id).await.unwrap(),
@@ -1435,13 +1436,33 @@ async fn requests_attempts_and_results_round_trip() {
         id: AttemptId::new(),
         ..blocked.clone()
     };
+    let taken = store.attempts().insert(&duplicate).await.unwrap_err();
+    assert!(taken.is_conflict());
+    // Review of #113: a conflict of a request's record is told by the
+    // constraint's name, for the attempt's number and for the request.
+    assert!(taken.is_record_conflict(), "{taken}");
+    let twice = store.requests().insert(&request).await.unwrap_err();
     assert!(
-        store
-            .attempts()
-            .insert(&duplicate)
-            .await
-            .unwrap_err()
-            .is_conflict()
+        matches!(&twice, StoreError::Conflict { constraint } if constraint == "requests_pkey"),
+        "{twice:?}"
+    );
+    assert!(twice.is_record_conflict());
+    // The attempt of a worker whose number was taken is written under the
+    // next free one, and says what it said.
+    assert_eq!(store.attempts().insert_next(&duplicate).await.unwrap(), 4);
+    let first = Attempt {
+        id: AttemptId::new(),
+        request_id: internal_id,
+        ..blocked.clone()
+    };
+    assert_eq!(store.attempts().insert_next(&first).await.unwrap(), 1);
+    let listed = store.attempts().list_for_request(request.id).await.unwrap();
+    assert_eq!(
+        listed.last(),
+        Some(&Attempt {
+            n: 4,
+            ..duplicate.clone()
+        })
     );
 
     let finished_at = now();
