@@ -101,6 +101,7 @@ use kage_core::ssrf::{SsrfPolicy, check_url};
 use kage_crawl::html::Page;
 use kage_extract::Options as ExtractOptions;
 use kage_http::RequestKind;
+use kage_store::repo::Lease;
 use tracing::Instrument;
 use url::Url;
 
@@ -919,6 +920,10 @@ struct Course {
     /// A flow's cancel (F175): once it says stop, the flow under way is
     /// cut, and the sidecar stops it before its next step.
     cancel: Option<Stop>,
+    /// The lease of the job the result is written under, when only its
+    /// holder may write it: a request ended without an answer of the
+    /// site's ([`Pipeline::abandon`]; QA round four F249, review of #113).
+    fence: Option<Lease>,
 }
 
 impl Course {
@@ -1277,6 +1282,7 @@ impl Pipeline {
             gap_floor: None,
             flight: None,
             cancel: None,
+            fence: None,
         })
     }
 
@@ -1370,19 +1376,25 @@ impl Pipeline {
     /// Ends a request that will not be attempted any more (its job was
     /// cancelled, or waited as long as it may) with `provider_error` and
     /// the reason, so that whoever asks for its result is told why there is
-    /// none. `earlier` are the attempts it had.
+    /// none. `earlier` are the attempts it had. The result says nothing the
+    /// site said, so it is written only while the job is held under
+    /// `lease`, when one is given: a worker that lost its job ends none of
+    /// the job's requests (QA round four F249, review of #113).
     ///
     /// # Errors
     ///
-    /// Fails when the backend fails.
+    /// Fails when the backend fails; [`SchedulerError::is_lease_lost`], and
+    /// nothing is written, when the job is not held under `lease`.
     pub async fn abandon(
         &self,
         id: RequestId,
         order: FetchOrder,
         earlier: Vec<Attempt>,
         reason: &str,
+        lease: Option<Lease>,
     ) -> Result<FetchReport, SchedulerError> {
-        let course = self.begin(id, order, None, Some(earlier)).await?;
+        let mut course = self.begin(id, order, None, Some(earlier)).await?;
+        course.fence = lease;
         self.conclude(
             course,
             Outcome::ProviderError,
@@ -2516,7 +2528,10 @@ impl Pipeline {
             visit: kept.clone(),
             created_at: self.now(),
         };
-        self.backend().finish(&record).await?;
+        match course.fence {
+            Some(lease) => self.backend().finish_under(&record, lease).await?,
+            None => self.backend().finish(&record).await?,
+        }
         // A page read in part is no page to serve again (F122, F147).
         self.fill_cache(&course.order, &record, reading.thin || reading.cut)
             .await;

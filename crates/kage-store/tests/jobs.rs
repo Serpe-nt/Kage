@@ -1413,7 +1413,10 @@ async fn a_worker_whose_lease_was_taken_over_writes_nothing_of_the_job() {
 /// A's write waits for the row a claim of B's has locked and not yet
 /// committed; once B commits, A's write finds the job is not held under
 /// its lease any more, and writes nothing. The fencing is in the
-/// statement, not in a look before it.
+/// statement, not in a look before it: the writes that lock the job's row
+/// first (an item's end, the job's end, the crawl) and those that check
+/// the lease in the statement that writes (an item begun, given back or
+/// added, a page of the frontier claimed; review of #113).
 #[tokio::test]
 async fn a_write_under_way_when_the_lease_changes_hands_writes_nothing() {
     let db = TestDb::migrated().await;
@@ -1430,9 +1433,29 @@ async fn a_write_under_way_when_the_lease_changes_hands_writes_nothing() {
             .await
             .unwrap()
     );
+    db.store
+        .crawl_frontier()
+        .save(old, &[waiting_page(parent.id, 0, start)])
+        .await
+        .unwrap();
+    let items_before = db
+        .store
+        .job_items()
+        .list(parent.id, None, 10)
+        .await
+        .unwrap();
+    let frontier_before = db.store.crawl_frontier().all(parent.id).await.unwrap();
     let bob = Uuid::now_v7();
 
-    for write in ["finish an item", "end the job", "write the crawl"] {
+    for write in [
+        "finish an item",
+        "end the job",
+        "write the crawl",
+        "begin an item",
+        "give an item back",
+        "add an item",
+        "claim a page",
+    ] {
         // B's claim, under way: the row is locked until it commits.
         let mut claim = db.store.pool().begin().await.unwrap();
         sqlx::query("UPDATE jobs SET worker = $2 WHERE id = $1")
@@ -1442,32 +1465,49 @@ async fn a_write_under_way_when_the_lease_changes_hands_writes_nothing() {
             .await
             .unwrap();
         let store = db.store.clone();
-        let item = all[0].clone();
+        let (running, queued) = (all[0].clone(), all[1].clone());
         let writing = tokio::spawn(async move {
+            let items = store.job_items();
             match write {
                 "finish an item" => {
-                    let mut done = item;
+                    let mut done = running;
                     done.state = JobItemState::Succeeded;
                     done.finished_at = Some(start);
-                    store.job_items().finish(old, &done).await.map(|_| ())
+                    items.finish(old, &done).await.map(|_| ())
                 }
                 "end the job" => store
                     .jobs()
                     .finish(old, JobState::Succeeded, None, start)
                     .await
                     .map(|_| ()),
-                _ => {
+                "write the crawl" => {
                     store
                         .jobs()
                         .set_crawl(old, &serde_json::json!({ "late": true }))
                         .await
                 }
+                "begin an item" => items.start(old, queued.id, None, start).await.map(|_| ()),
+                "give an item back" => items.defer(old, running.id, None).await.map(|_| ()),
+                "add an item" => {
+                    let mut grown = queued;
+                    grown.id = JobItemId::new();
+                    items.append(old, &grown).await.map(|_| ())
+                }
+                _ => store
+                    .crawl_frontier()
+                    .claim(old, 0, running.id)
+                    .await
+                    .map(|_| ()),
             }
         });
-        // A's write waits for B's lock: it began before B committed.
+        // A's write waits for B's lock: it began before B committed. Only
+        // this database's waits on the jobs table count: another test's
+        // are not A's.
         loop {
             let blocked: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'",
+                "SELECT count(*) FROM pg_stat_activity
+                 WHERE datname = current_database() AND pid <> pg_backend_pid()
+                   AND wait_event_type = 'Lock' AND query ILIKE '%jobs%'",
             )
             .fetch_one(db.store.pool())
             .await
@@ -1488,6 +1528,20 @@ async fn a_write_under_way_when_the_lease_changes_hands_writes_nothing() {
             db.store.jobs().crawl(parent.id).await.unwrap(),
             serde_json::Value::Null
         );
+        assert_eq!(
+            db.store
+                .job_items()
+                .list(parent.id, None, 10)
+                .await
+                .unwrap(),
+            items_before,
+            "{write}"
+        );
+        assert_eq!(
+            db.store.crawl_frontier().all(parent.id).await.unwrap(),
+            frontier_before,
+            "{write}"
+        );
         // A holds it again for the next round.
         sqlx::query("UPDATE jobs SET worker = $2 WHERE id = $1")
             .bind(parent.id.as_uuid())
@@ -1498,6 +1552,96 @@ async fn a_write_under_way_when_the_lease_changes_hands_writes_nothing() {
     }
     let open = db.store.job_items().open(parent.id).await.unwrap();
     assert_eq!(open.len(), 2);
+}
+
+/// Review of #113 (F249): the result that says what ended a request the
+/// site never answered (an item that ended before its attempt, F109) is
+/// written only under the job's lease. A worker that lost the job ends
+/// none of its requests, and the holder's own end of the request is not
+/// taken from it.
+#[tokio::test]
+async fn a_worker_whose_lease_was_taken_over_ends_none_of_the_jobs_requests() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let start = now();
+    let parent = job(key.id, start, 2);
+    db.store
+        .jobs()
+        .create(&parent, &items_of(&parent), start)
+        .await
+        .unwrap();
+    let old = common::hold(&db.store, parent.id, start).await;
+    let mut request = common::request(Some(key.id));
+    request.job_id = Some(parent.id);
+    db.store.requests().insert(&request).await.unwrap();
+    let new = common::hold(&db.store, parent.id, start).await;
+    let ended = FetchRecord {
+        id: ResultId::new(),
+        request_id: request.id,
+        outcome: Outcome::ProviderError,
+        status: None,
+        headers: Vec::new(),
+        final_url: None,
+        redirects: Vec::new(),
+        truncated: false,
+        extract: None,
+        xhr: None,
+        artifacts: Vec::new(),
+        persona: None,
+        block: None,
+        robots: None,
+        cached: false,
+        cached_at: None,
+        reason: Some("cancelled".to_owned()),
+        visit: Visit::default(),
+        reading: None,
+        created_at: start,
+    };
+
+    let refused = db
+        .store
+        .results()
+        .insert_under(&ended, old)
+        .await
+        .unwrap_err();
+    assert!(refused.is_lease_lost(), "{refused}");
+    assert!(
+        db.store
+            .results()
+            .get_by_request(request.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let open = db.store.requests().get(request.id).await.unwrap().unwrap();
+    assert_eq!((open.outcome, open.finished_at), (None, None));
+
+    db.store.results().insert_under(&ended, new).await.unwrap();
+    assert_eq!(
+        db.store
+            .results()
+            .get_by_request(request.id)
+            .await
+            .unwrap()
+            .map(|record| record.id),
+        Some(ended.id)
+    );
+    let closed = db.store.requests().get(request.id).await.unwrap().unwrap();
+    assert_eq!(closed.outcome, Some(Outcome::ProviderError));
+    // Twice is a conflict, as for any result.
+    let again = db
+        .store
+        .results()
+        .insert_under(
+            &FetchRecord {
+                id: ResultId::new(),
+                ..ended
+            },
+            new,
+        )
+        .await
+        .unwrap_err();
+    assert!(again.is_record_conflict(), "{again}");
 }
 
 /// The API writes what a crawl shows before its worker begins only while

@@ -51,6 +51,22 @@ impl SchedulerError {
         }
     }
 
+    /// Whether a write under a job's lease found the job held by another
+    /// claim, and wrote nothing ([`StoreError::LeaseLost`]; QA round four
+    /// F249).
+    pub const fn is_lease_lost(&self) -> bool {
+        matches!(self, Self::Store(store) if store.is_lease_lost())
+    }
+
+    /// Whether the store refused a request's record that exists already
+    /// ([`StoreError::is_record_conflict`]): for a request of a job, its
+    /// request, an attempt or its result written meanwhile
+    /// by another worker of the job (a claim that took the job over while
+    /// the request was under way; QA round four F249, review of #113).
+    pub fn is_record_conflict(&self) -> bool {
+        matches!(self, Self::Store(store) if store.is_record_conflict())
+    }
+
     /// What a fetch's task that did not return is: a panic is
     /// [`SchedulerError::Panicked`], a task cancelled by the runtime as it
     /// stops is [`SchedulerError::ShuttingDown`].

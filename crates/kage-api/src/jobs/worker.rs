@@ -224,21 +224,25 @@ impl JobsHub {
         self.wake();
     }
 
+    /// The nudge of the runner of `job` that begins now: its own, in
+    /// place of one an earlier claim of the job on this server left.
     fn watch(&self, job: JobId) -> Arc<Notify> {
-        Arc::clone(
-            self.nudges
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .entry(job)
-                .or_default(),
-        )
-    }
-
-    fn unwatch(&self, job: JobId) {
+        let nudge = Arc::new(Notify::new());
         self.nudges
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(&job);
+            .insert(job, Arc::clone(&nudge));
+        nudge
+    }
+
+    /// Forgets a runner's nudge, unless another claim of the job has one
+    /// in its place by now: a runner that lost its job takes nothing from
+    /// the one that holds it (review of #113).
+    fn unwatch(&self, job: JobId, nudge: &Arc<Notify>) {
+        let mut nudges = self.nudges.lock().unwrap_or_else(PoisonError::into_inner);
+        if nudges.get(&job).is_some_and(|own| Arc::ptr_eq(own, nudge)) {
+            nudges.remove(&job);
+        }
     }
 
     /// The sender whose events the worker queues, once the server runs
@@ -335,6 +339,10 @@ fn default_wait(reason: &str) -> Duration {
         _ => Duration::from_mins(1),
     }
 }
+
+/// Why an item waits whose request another worker of its job had under
+/// way at the same time ([`Work::taken_up_elsewhere`]).
+const UNDER_WAY: &str = "request_under_way";
 
 /// An item that waits because the database could not be read or written.
 fn store_failed() -> ItemEnd {
@@ -704,6 +712,27 @@ impl Work {
         Ok(Ok(Some(store.attempts().list_for_request(id).await?)))
     }
 
+    /// What an item comes to whose request was found under way elsewhere:
+    /// another worker of the job wrote the request, an attempt or the
+    /// result while this one ran it (a claim that took the job over while
+    /// the other's attempt was under way). The item ends from the stored
+    /// result once there is one; until then it waits
+    /// (`request_under_way`) and is taken up again, from the attempts the
+    /// other worker wrote. That worker ends the request within its own
+    /// attempts, so the wait ends (QA round four F249, review of #113).
+    async fn taken_up_elsewhere(&self, request: RequestId) -> ItemEnd {
+        tracing::info!(job = %self.job, %request, "an item's request was under way elsewhere as well; the item ends from what was stored");
+        match self.earlier(Some(request)).await {
+            Ok(Err(stored)) => stored,
+            Ok(Ok(_)) => ItemEnd::Deferred {
+                reason: UNDER_WAY.to_owned(),
+                until: None,
+                alone: false,
+            },
+            Err(error) => store_end(&error),
+        }
+    }
+
     /// The attempts of an item's request so far, none when it has none:
     /// the personas that made them its retry may not have, and it may wait
     /// for what is its own (F240).
@@ -817,6 +846,12 @@ impl Work {
                 tracing::warn!(job = %self.job, %request, %error, "an item of a job could not be written; it waits");
                 store_failed()
             }
+            // The request, an attempt or the result was written meanwhile
+            // by another worker of the job: a claim that lost the job and
+            // still had the request under way. What it wrote is the
+            // request's true record; the item ends from it (F249, review of
+            // #113).
+            Err(error) if error.is_record_conflict() => self.taken_up_elsewhere(request).await,
             Err(error) => {
                 tracing::error!(job = %self.job, %request, %error, "an item of a job failed inside");
                 ItemEnd::Failed {
@@ -978,13 +1013,22 @@ impl Work {
             spec: item.input.clone(),
             ..order
         };
-        if let Err(error) = self
+        match self
             .engine
             .pipeline
-            .abandon(request, order, earlier, reason)
+            .abandon(request, order, earlier, reason, Some(self.lease()))
             .await
         {
-            tracing::warn!(job = %self.job, %request, %error, "a request could not be ended");
+            Ok(_) => {}
+            // Another claim holds the job: the request is its to end, and
+            // the write of the item that follows is lost as well (QA round
+            // four F249, review of #113).
+            Err(error) if error.is_lease_lost() => {
+                tracing::info!(job = %self.job, %request, "a request of a job that another claim holds is left to it");
+            }
+            Err(error) => {
+                tracing::warn!(job = %self.job, %request, %error, "a request could not be ended");
+            }
         }
     }
 }
@@ -1182,6 +1226,9 @@ impl Runner {
         item.error = error;
         item.not_before = None;
         item.finished_at = Some(crate::stored(self.now()));
+        let job = self.store().job_items().finish(self.lease(), &item).await?;
+        // Counted once it is written: an end the lease refused is the new
+        // holder's to count (review of #113).
         metrics::counter!(
             "kage_job_items_total",
             "job_type" => self.job.kind.as_str(),
@@ -1189,7 +1236,6 @@ impl Runner {
             "level" => super::item_level(&self.job, &item.input),
         )
         .increment(1);
-        let job = self.store().job_items().finish(self.lease(), &item).await?;
         self.progressed(&job).await?;
         Ok(())
     }
@@ -1971,7 +2017,7 @@ impl Runner {
                     .work
                     .engine
                     .pipeline
-                    .abandon(request, order, earlier, reason)
+                    .abandon(request, order, earlier, reason, Some(self.lease()))
                     .await;
             }
         }
@@ -2125,7 +2171,12 @@ async fn run_job(
         Signal::Run
     });
     let nudge = state.jobs().watch(id);
-    let lease = tokio::spawn(keep_lease(work.clone(), signal_tx, nudge, stopping));
+    let lease = tokio::spawn(keep_lease(
+        work.clone(),
+        signal_tx,
+        Arc::clone(&nudge),
+        stopping,
+    ));
     let mut runner = Runner::new(work, job, signal);
     if key.is_active() {
         Box::pin(runner.run()).await;
@@ -2136,7 +2187,7 @@ async fn run_job(
         }
     }
     lease.abort();
-    state.jobs().unwatch(id);
+    state.jobs().unwatch(id, &nudge);
 }
 
 /// Runs the job worker until `shutdown` resolves: claims jobs nobody
@@ -2402,10 +2453,11 @@ async fn carried(
     };
     let (signal_tx, signal) = watch::channel(Signal::Run);
     let (_never, stopping) = watch::channel(false);
+    let nudge = state.jobs().watch(id);
     let lease = tokio::spawn(keep_lease(
         work.clone(),
         signal_tx,
-        state.jobs().watch(id),
+        Arc::clone(&nudge),
         stopping,
     ));
     let told = signal.clone();
@@ -2488,7 +2540,7 @@ async fn carried(
         }
     }
     lease.abort();
-    state.jobs().unwatch(id);
+    state.jobs().unwatch(id, &nudge);
     state.jobs().wake();
 }
 
@@ -2503,12 +2555,36 @@ mod tests {
     use std::collections::HashMap;
 
     use super::{
-        Alone, AloneWait, ItemEnd, PageEnd, Signal, alone_until, default_wait, error_of, later,
-        page_ended_on, page_lifts_alone, put_back, raise, scout_unknown, waits_alone,
+        Alone, AloneWait, ItemEnd, JobsHub, PageEnd, Signal, alone_until, default_wait, error_of,
+        later, page_ended_on, page_lifts_alone, put_back, raise, scout_unknown, waits_alone,
     };
     use kage_core::domain::{JobItem, JobItemState};
     use kage_core::ids::{JobId, JobItemId, PersonaId};
     use std::collections::VecDeque;
+
+    /// Review of #113: a runner that lost its job on this server, and
+    /// stops after another claim of the job began here, leaves the new
+    /// runner's nudge in place: a cancel still reaches the job's holder.
+    #[tokio::test]
+    async fn a_runner_that_lost_its_job_leaves_the_holders_nudge() {
+        let hub = JobsHub::new(kage_proxy::CredentialCipher::new(&[7; 32]), &[9; 32], 1);
+        let job = JobId::new();
+        let lost = hub.watch(job);
+        let holder = hub.watch(job);
+        hub.unwatch(job, &lost);
+        hub.nudge(job);
+        tokio::time::timeout(Duration::from_secs(1), holder.notified())
+            .await
+            .unwrap();
+        // Its own goes when it stops.
+        hub.unwatch(job, &holder);
+        hub.nudge(job);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), holder.notified())
+                .await
+                .is_err()
+        );
+    }
 
     /// Review of #98: a session's persona that could not be checked
     /// against the scouts waits for a database out of reach, stops with a
