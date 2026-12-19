@@ -400,6 +400,26 @@ renderer of the page crashed"), a read that takes longer than 10 s ends it
 the page is kept, and the persona's next request gets a fresh tab. Kage
 retries such an attempt as it retries a timeout.
 
+A read is not answered either while the tab waits for its next document:
+Chrome answers none of the engine's reads of such a tab until that
+document comes (measured 2026-12-18 with a click to a page that answers
+after 30 s: the first read after the click waited out the limit). A click
+to a page that never answers is no stuck renderer (QA round four,
+flow-01; the review of #112). The engine says so of itself
+(`readsWaitForCommit`), and the session counts the read limit from when
+the navigation was asked, its redirect hops included, never past the end
+of a flow: once that is over, every read fails at once without asking
+Chrome ("the page the tab was sent to (…) did not answer within … ms of
+being asked") until the navigation ends. A step that read meanwhile fails
+`timeout: …`; one that failed otherwise (a wait for an address or an
+element that never came) fails so, with its own words after it, when the
+navigation was under way as it began and its time was over when it
+failed; deciding that asks the page nothing and costs no time. The result
+names the address as `unanswered_url`, and Kage books the timeout to its
+site. The tab is kept within the request and replaced at the next one;
+the look at the focus between a flow's steps does not ask such a tab, nor
+does the way back's first look.
+
 One page does more on Chromium: a script that nests a few thousand
 elements (about 1750 and more, measured 2026-11-02 on Chrome 155) overflows
 the renderer's native stack, 8 MB as the container's `ulimit -s` leaves it,
@@ -467,7 +487,12 @@ driver reports the kept status (`200`) and the wire's header lines, the
 the 304's fields. Where the wire's status of the main frame's latest
 document request was `304` and the announced one is not, the result has
 the announced status and head (F178), as the Firefox engine reports such a
-page from the heads it keeps. Every other page has the wire's lines in
+page from the heads it keeps. That head comes in the order of the
+debugger's header object (Chrome 155: the 304's fields first, then the
+kept ones by name), over any protocol, not the site's: its `headersText`
+is the 304's own, so the order the site once sent the page in is not
+known here (Firefox's kept heads keep it; QA round four, b85-02). Every
+other page has the wire's lines in
 the order the site sent them: the driver gives Chrome's lines sorted by
 name (the debugger's header object holds them so), and
 `Network.responseReceivedExtraInfo` carries the head as it came over the

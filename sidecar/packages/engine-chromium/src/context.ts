@@ -166,6 +166,12 @@ export interface ChromiumContextParts {
  * a page whose reads never go through the driver (spec §10.2).
  */
 export class ChromiumContext implements EngineContext, SessionDriver {
+  /**
+   * Chrome answers no read of a tab between two documents until the next
+   * one comes: its reads go to the document the tab will show (QA round
+   * four, flow-01).
+   */
+  readonly readsWaitForCommit = true;
   readonly browserVersion: string;
   readonly applied: AppliedIdentity;
   readonly console = new ConsoleLog();

@@ -568,6 +568,13 @@ const routes = {
     return send(res, 302, 'text/plain', '', { location: `/guard/chain?n=${n - 1}` });
   },
   '/landing': (_req, res) => html(res, page('Landing', '<h1 id="landing">Landed</h1>'), { 'x-fixture': 'landing' }),
+  // A page that keeps asking for data and writing to its console, by a
+  // script of its own, with a link on: what the tab still shows after a
+  // flow's `goto` answered with no page (the review of #106).
+  '/polling': (_req, res) =>
+    html(res, page('Polling', '<h1>Polling</h1><p><a id="next" href="/landing?from=polling">next</a></p><script src="/polling.js"></script>')),
+  '/polling.js': (_req, res) =>
+    send(res, 200, 'text/javascript', "setInterval(() => { fetch('/api/time?poll=1'); console.log('polling'); }, 50);"),
   '/slow': (_req, res, url) => {
     setTimeout(() => html(res, page('Slow', '<h1>Slow</h1>')), Number(url.searchParams.get('ms') ?? '1000'));
   },
@@ -575,14 +582,24 @@ const routes = {
   // tab where nothing answers in time (QA round three, flows-04). With
   // `via=redirect` the link goes there by two redirects, and with
   // `status` the page itself answers with that status (QA round four,
-  // sched-01).
+  // sched-01). With `ms` the page it leads to answers after that many
+  // milliseconds in place of 15 s (QA round four, flow-01).
   '/onward': (_req, res, url) => {
-    const slow = '/slow?ms=15000';
+    const slow = `/slow?ms=${Number(url.searchParams.get('ms') ?? '15000')}`;
     const href =
-      url.searchParams.get('via') === 'redirect'
+      url.searchParams.get('to') ??
+      (url.searchParams.get('via') === 'redirect'
         ? `/guard/redirect?to=${encodeURIComponent(`/guard/redirect?to=${encodeURIComponent(slow)}`)}`
-        : slow;
-    html(res, page('Onward', `<p><a id="onward" href="${attribute(href)}">Onward</a></p>`), {}, Number(url.searchParams.get('status') ?? '200'));
+        : slow);
+    // With `relabel=1` the page's own script changes its address while the
+    // tab waits for where the link sent it, with `relabel=first` before the
+    // link sends it on (the review of #112).
+    const relabels = {
+      1: ` onclick="setTimeout(() => { history.replaceState(null, '', '#moved'); history.replaceState(null, '', '?moved=1'); }, 300)"`,
+      first: ` onclick="history.replaceState(null, '', '?moved=1')"`,
+    };
+    const relabel = relabels[url.searchParams.get('relabel') ?? ''] ?? '';
+    html(res, page('Onward', `<p><a id="onward" href="${attribute(href)}"${relabel}>Onward</a></p>`), {}, Number(url.searchParams.get('status') ?? '200'));
   },
   '/late': (_req, res) =>
     html(res, page('Late', '<h1>Late</h1><script>setTimeout(() => { const p = document.createElement("p"); p.id = "late"; p.textContent = "here"; document.body.appendChild(p); }, 700);</script>')),

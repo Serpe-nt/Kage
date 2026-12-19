@@ -1347,16 +1347,22 @@ S1). A navigation that fails is a page result too, with a typed `error`
 was captured until then. A navigation the browser broke off because the
 site's answer holds no page is no failure (F116, F120): a `204` or `205`
 (the tab stays on what it showed, and nothing of that is returned) is
-`ok` with its status, as at level 0, typed or clicked, and its `final_url`
-is the answer's address, not the page the tab still shows: a click so
-answered, a redirect before it included, ends its wait at once and was
-come to by the link (crawl-02). A `304` to a typed address the browser
-kept no page for (a server that answers `304` to a request that asked for
-no revalidation) is `ok` with its status too: Chrome breaks the load off
-as at a `204` and its engine reports the wire's `304` and its fields,
-which its debugger heard, and Camoufox shows it, so both are `ok` with the
-site's `304`, and no address of it went unanswered (QA round three,
-class-02: Chrome's was `provider_error`, `aborted`, with no status). A file the browser saved and showed
+`ok` with its status, as at level 0, typed (a flow's `goto` included) or
+clicked, and its `final_url` is the answer's address, not the page the tab
+still shows: a click so answered, a redirect before it included, ends its
+wait at once and was come to by the link (crawl-02); a flow's `goto` so
+answered is a step that went where it was sent, and the flow goes on (QA
+round four, b85-01: the step failed `aborted` in both engines). A `304`
+to a typed address the browser kept no page for (a server that answers
+`304` to a request that asked for no revalidation), a redirect before it
+included and a flow's `goto` too, is `ok` with its status as well:
+Chrome breaks the load off as at a `204` and its engine reports the
+wire's `304` and its fields, which its debugger heard, at the 304's
+address, and Camoufox shows it, so both are `ok` with the site's `304`,
+and no address of it went unanswered (QA round three, class-02: Chrome's
+was `provider_error`, `aborted`, with no status; QA round four, b85-01:
+behind a redirect Chrome's was `provider_error`, `aborted`, status `302`
+at `about:blank`, and a flow's `goto` failed). A file the browser saved and showed
 nothing of (a typed address answered with `Content-Disposition:
 attachment`, or a click with no entry report and no status) is `ok` with
 the reason `download` and no page, and no body either, in both engines:
@@ -1802,7 +1808,20 @@ opened with a click and chosen with the arrow keys and `Enter`, `back` is
 `Alt` and the left arrow. A step with `human: false` is done by the
 driver and is visible to a page as such. The first step that fails ends
 the flow; a flow's `behavior` gives the seed and whether typing makes
-typos.
+typos. A `goto` the site answers with no page (a `204`, a `205`, a `304`
+the browser kept no page for, a redirect before it included) succeeds,
+and a capture after it, until the tab shows another document or address
+(by a step, watched or not, or by a script), is that answer as it stood
+when the step ended: its `url` the `goto`'s address without its
+fragment, its `final_url` the address that answered (§10.2; QA round
+four, b85-01). The steps after it act on what the tab shows: the page
+before (or `about:blank`) after a `204` or `205`, and on Chrome after
+such a `304`, while Camoufox shows the 304's empty page under a history
+entry of its own. Such a capture carries nothing of the page the tab
+shows, whose address no check of it sees: no XHR, no console line, no
+challenge signal, no document (reviews of #106). A navigation that page
+starts is a document of its own, and one where nothing answered is named
+as from that page (sched-01).
 
 **Pacing (contract 1.2.0).** With `behavior.pace` a flow paces itself the
 way a person does. After every step that arrived on a page (a `goto`, or a
@@ -1941,7 +1960,26 @@ a `back` or a script that sent the tab to another site that never
 answered while the tab still showed the page before it: the sidecar
 names that address (`unanswered_url` of the page result, contract
 1.9.0), and the timeout is booked to its site, not to the shown page's
-(QA round three, flows-04). Behind a redirect, after a `goto` or a
+(QA round three, flows-04). Whatever steps come after it: in Chrome,
+which reads nothing of a tab that waits for its next document, a read
+fails as a timeout of that address once the document has not come
+within the read limit of being asked (§10.6), and a step fails so when it
+read the page then. A step that failed otherwise (a wait for an address
+or an element of the page that never came, a step out of its budget)
+fails so too, `timeout: …` with its own words after it, when the
+navigation was under way as the step began and its document's time was
+over when the step failed; a step that failed sooner, or while a
+navigation begun during it was under way, keeps its own words. The
+consequence for Kage: the first is booked as the address's timeout,
+which Kage retries as it retries a timeout, the second as the flow's
+own failure (`flow_step_failed`), not retried, and no site is booked a
+timeout for it, though its final page names the address once that
+page's time is over. A flow whose
+remaining steps succeed ends with that timeout as the final page's error.
+Firefox reads the page before it at once, and its steps fail or succeed
+on that page as they did (F235) (QA round four, flow-01; the review of
+#112). Behind a
+redirect, after a `goto` or a
 click, that address is the redirect's last hop, the one that never
 answered: neither the shown page's site nor a site that only redirected
 is booked the timeout (QA round four, sched-01). The hop names it only
@@ -1951,7 +1989,9 @@ page the tab shows, not that hop's own address): a way back taken before
 the redirect came drops it (and goes back: the load it broke off is no
 failure of the step's), a page the way back brought back names nothing
 it was once sent on to (that departure was answered) unless its own
-script sent the tab on since, and a redirect that arrived names nothing.
+script sent the tab on since, and a redirect that arrived names nothing,
+nor one whose target answered with no page (a `304` Chrome kept no page
+for, which leaves the tab on the page before; review of #106).
 Only a web address is named (a redirect to `file:`, `data:` or
 `javascript:` names no site, and the page's own address decides), and
 never the page the hop left, where its redirect led back to it (reviews
@@ -2004,7 +2044,27 @@ a screenshot or a PDF, which paint the whole page) marks the
 page as one that does not answer. Every later read of it fails at once, the
 request ends with a typed error (`navigation_failed` for a crash,
 `timeout` otherwise), nothing of the page is kept, and the next request
-takes a fresh tab whatever it names. Kage judges no soft block on a page of
+takes a fresh tab whatever it names. In Chrome, which answers no read of
+a tab between two documents until the next one comes, a read while the
+tab waits for a new document of its main frame (asked for, and neither
+it nor a redirect's next hop of it answered, failed, finished or turned
+into a download; the hops of one redirect chain are one wait, and a
+change of address by the page's own script ends nothing) is no stuck
+renderer's either: it waits until the read limit counted from when that
+navigation was asked, and no longer than the flow that runs has time.
+That document did not come in time: every read then fails at once, as a
+`timeout` of the address the tab was sent to, without asking the
+browser, until that navigation ends; the page is not given up for it
+within the request, a read after that navigation is bounded anew, and
+the next request takes a fresh tab. A step of a flow that met it fails
+`timeout: …` (§10.5), and a capture reports it as its error with the
+address as `unanswered_url`; a capture that began so reports it so even
+when the document comes while it runs. The look at the focus around a
+flow's steps does not ask such a tab, and the way back skips its first
+look at the page before (it looks again once it went back). Firefox's
+reads are answered by the page before meanwhile, and a read of it that
+outlasts the limit is a stuck renderer's as ever (QA round four,
+flow-01; the review of #112). Kage judges no soft block on a page of
 which nothing was read, though its response said 200: the failure is what
 the attempt came to, and another persona is not kept from the site for it. The server bounds a navigation by its
 own times (reaching the page, its patience, its dwell, as Kage's bound
@@ -3039,7 +3099,12 @@ As built (the OpenAPI document is the contract):
   engine reads the order from the head as its debugger quotes it from the
   wire, where it has one (HTTP/1), and over HTTP/2 and HTTP/3, where it
   has none, Chrome's lines stay sorted by name (QA round three,
-  browser-04: every Chrome page's lines came sorted).
+  browser-04: every Chrome page's lines came sorted). A page Chrome
+  revalidated (below) has its lines in the order its debugger announces
+  the kept head brought up to date, over any protocol, not the site's: the
+  debugger quotes only the 304's own lines from the wire, so the order the
+  site once sent the page in is nowhere to be read. Firefox's come in the
+  order it kept them (QA round four, b85-02).
 - `status` and `headers` of a browser's page are those of the response the
   tab shows. For a page the browser revalidated (it asked with its
   validators and was answered `304 Not Modified`) that is the page it
