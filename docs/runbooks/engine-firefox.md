@@ -280,17 +280,21 @@ probe's check").
   own, not a mark of this build.
 
 **Preferences a page or a server can see.** The build's `camoufox.cfg`
-and Kage's launch plan differ from a stock Firefox 156.0.1 in 24 values a
-page or a server can see (of 402 that differ in all; the rest are
+and Kage's launch plan differ from a stock Firefox 156.0.1 in 23 values a
+page or a server can see (of 401 that differ in all; the rest are
 the browser's own interface, its background services and what the driver
 needs). Each is kept for the reason given, and the whole table, with the
-source of every row, is `docs/evidence/camoufox-156-prefs-audit.tsv`:
+source of every row, is `docs/evidence/camoufox-156-prefs-audit.tsv`.
+`focusmanager.testmode` is back at the stock `false` since the review of
+#115 (with it on, Firefox composed no dead key): the driver loses Juggler's
+focus emulation, so its `fill` and `bringToFront` now act on the real
+X focus, which the engine gives the browser's window as a window manager
+would.
 
 | Preference | stock | persona | who can see it | why it stays |
 |---|---|---|---|---|
 | `browser.sessionhistory.max_total_viewers`, `fission.bfcacheInParent` | -1, true | 0, false | a page (`pageshow.persisted`) | the driver turns the cache off anyway |
 | `fission.webContentIsolationStrategy` | 1 | 0 | a page, by timing (no out-of-process iframes) | Playwright needs it, per upstream |
-| `focusmanager.testmode` | false | true | a page (focus is emulated: a blur into a frame does not happen) | the driver needs it |
 | `dom.input_events.security.minNumTicks`, `.minTimeElapsedInMS` | 3, 100 | 0, 0 | a page, only with input within 100 ms of an element appearing | the driver needs it; the hand rests longer than that |
 | `webgl.forbid-software`, `webgl.force-enabled` | true, false | false, true | a page | the claimed graphics card must have WebGL on the image's software renderer |
 | `media.peerconnection.ice.default_address_only`, `.proxy_only_if_behind_proxy`, `.proxy_only_if_pbmode` | false | true | a page (CreepJS says WebRTC "blocked") | no packet leaves outside the proxy (spec §10.3) |
@@ -317,10 +321,9 @@ in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
 
 - The keyboard layout of the display is the persona's: `setxkbmap` with
   the layout of the request's locale and the system the persona claims,
-  by language and country (`de`, `at`, `fr`, `gb`, `ch(fr)` for `fr-CH`;
-  for a persona that claims Windows or macOS `ca(multix)` for `fr-CA`
-  and `ro(std)` for Romanian, those systems' defaults; spec §10.4, ADR
-  0015), so `KeyboardEvent.code` relates to `key` as on that country's
+  by language and country (`de`, `at`, `fr`, `gb`, `ca(fr)` for `fr-CA`,
+  `ch(fr)` for `fr-CH`; `ro(std)` for Romanian, Windows' default, on
+  every Camoufox persona; spec §10.4, ADR 0015), so `KeyboardEvent.code` relates to `key` as on that country's
   keyboard.
 - Firefox composes a dead key with the next letter (`´`, `e` as `é`), as
   Chrome does, since the review of #115. Up to then it did not: the
@@ -331,8 +334,14 @@ in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
   (`basePreferences`), and also gives the window the display's focus at
   launch (`focusTopWindow`, as a window manager does to a window that
   opens; with the preference off alone the measured build composed too,
-  one earlier trial did not). `document.hasFocus()` is `true` on a page
-  nobody touched, and after a window the page opened (parity). The
+  one earlier trial did not), and again after every fresh tab (Juggler's
+  `newPage` opens a top-level window of its own: measured, one shown
+  window before, two while both are open) and when a tab or window a page
+  opened closes. It is best-effort: a window that goes before it has the
+  focus is looked for again, none shown within 2 s (0.5 s after a tab) is
+  a warning in the log, and neither fails a launch.
+  `document.hasFocus()` is `true` on a page nobody touched, after a
+  window the page opened, and after one closed outside a flow (parity). The
   events are those of Firefox on Linux with GTK's input method: `Dead`
   for the dead key, then the letter's key named as the plain letter (`e`
   on `KeyE`, no `keypress`), and the composed letter in the field. Firefox
@@ -356,7 +365,10 @@ in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
   it rests before a click, its typing cadence, reading speed and dwell.
   A request has its own stream from the persona's seed and the request's;
   the result returns that seed and the profile's id (`behavior.seed`,
-  `behavior.profile_id`), with which a run can be replayed.
+  `behavior.profile_id`), with which a run can be replayed on the same
+  sidecar version: a fix may move the draws of a stream while the profile
+  and its id stay (the review of #115 did), and nothing in a result names
+  the sidecar's version.
 - Since F244 a lent capital (`Ñ`; `Ç` on AZERTY, where `ç` keeps its own
   key) is lent its small letter's key, which carries both, and typed with
   `Shift`: the page sees `shiftKey` as for any capital, and still an empty

@@ -1682,11 +1682,12 @@ on the Swiss French layout (`ch(fr)`, `lb-LU` too), `de-CH` on Swiss
 German, Spanish in Latin America and the US on `latam`, `pt-BR` on ABNT2,
 Romanian on `ro`, the rest as the country's keyboards are sold (`de-AT`
 on `at`, `en-CA` on `us`); `us` for anything unknown. A script in the
-tag is skipped (`sr-Latn-RS` is Serbia's). Where Windows and macOS give a
-locale another keyboard than a Linux desktop does, a persona that claims
-one of them types on theirs: `fr-CA` on the Canadian Multilingual
-Standard (`ca(multix)`, `à`, `è`, `ù`, `ç` on keys), Romanian on the
-standard layout (`ro(std)`, its letters on keys, no AltGr). Up to F243
+tag is skipped (`sr-Latn-RS` is Serbia's). The mapping follows Windows'
+default keyboards (Microsoft's "Default Input Profiles (Input Locales)
+in Windows", ADR 0015). Where Windows gives a locale another keyboard
+than a Linux desktop does, a persona that claims Windows or macOS types
+on Windows': Romanian on the standard layout (`ro(std)`, its letters on
+keys, no AltGr); macOS follows Windows, unsourced. Up to F243
 only the country or else the language decided (QA round four typing-03:
 a Quebec persona typed on France's AZERTY). The layout is not stored with
 the persona (ADR 0015): it follows the persona's locale and claimed
@@ -1700,12 +1701,22 @@ input method the focus and composed no dead key (the review of #115).
 The engine also gives its window the display's keyboard focus when it
 starts, as a window manager gives a window that opens; on the measured
 build Firefox composed with the preference off alone, and one earlier
-trial did not, so both stay.
+trial did not, so both stay. It does so again after every fresh tab
+(Juggler opens each as a window of its own, and the last one closes) and
+whenever a tab or window a page opened closes, as a window manager gives
+the focus back; none shown, or a window that goes before it has the
+focus, is logged and never fails a launch or a request. With the focus
+real, the driver's `fill` and `bringToFront` act on the X focus, no
+longer on Juggler's emulated one.
 
 A persona has a motor profile, drawn once from its seed
 (`motor-profile-v1`, sixteen traits inside human bounds), so twenty
 personas have twenty hands; a request has its own stream, from the
-persona's seed and the request's seed, which the result records.
+persona's seed and the request's seed, which the result records (the
+sidecar's reply carries the profile's id too, `behavior.profile_id`). A replay from them holds on
+the same sidecar version only: a change of the hand may move the draws
+of a stream and keep the profile and its id (the review of #115 did, with
+`motor-profile-v1`).
 
 - Mouse: Bezier curves with overshoot and correction, variable velocity,
   micro-jitter, occasional idle wander; click after a short hover.

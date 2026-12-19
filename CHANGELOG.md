@@ -1044,7 +1044,7 @@ version's date is the day, in UTC, its tag was made.
   without XKB, or one that refuses the extension or the request (an X
   error, such as `BadAccess`), is left alone for good (a refusal of the
   extension was taken for a broken connection and tried again at every
-  lending, up to the review of #115).
+  lending, up to the review of #115), with a warning in the log, once.
   The parity case of typing-01 compares the lent keys letter by letter,
   so that a fast hand's overlapping keys do not fail it.
 - **A key given back is not lent again before it is reset (F252, its
@@ -1080,7 +1080,8 @@ version's date is the day, in UTC, its tag was made.
   hand's keys (also the first after a typed text) now keeps a key interval
   from it (60 to 220 ms around the persona's median); the same key tapped
   again comes 140 to 300 ms after its last press (around the persona's
-  median key interval plus 70 ms) and 15 to 45 ms after its release; a
+  median key interval plus 70 ms) and 15 to 45 ms after its release (a
+  chord again, `Shift+Tab`, after its last key comes up); a
   key after the mouse (a click, the wheel) comes 250 to 700 ms after it
   (around 330 to 560 ms by the persona's Fitts intercept), as the hand
   goes to the keyboard, a typed text's first key too. Both are drawn again
@@ -1096,7 +1097,10 @@ version's date is the day, in UTC, its tag was made.
   typed on a lent key with no `code`, which no keyboard has: on a Quebec
   persona `à`, `è`, `ù`, `ç`, `ê` in every sentence, on a French one `ê`,
   `â`, `î`. The preference is now off, the engine also gives the window
-  the display's focus at launch as a window manager does, and Firefox types
+  the display's focus at launch, after every fresh tab and when a window a
+  page opened closes, as a window manager does (at its best: a window that
+  goes first, or none shown, is a warning in the log, never a failed
+  launch), and Firefox types
   such letters as the dead key and the letter, with the events of Firefox
   on Linux (`Dead`, then the letter's key named as the plain letter).
   `document.hasFocus()` is `true` on a page nobody touched.
@@ -1116,10 +1120,9 @@ version's date is the day, in UTC, its tag was made.
   `Slash`), `fr-CH`, `it-CH` and `fr-LU` on Swiss French (`ch(fr)`),
   Spanish of Latin America on `latam`, `pt-BR` on ABNT2, Romanian on
   `ro` (it was `us`), `de-LI` on Swiss German, `es-US` on `latam`,
-  `lb-LU` on Swiss French. A persona that claims Windows or macOS types
-  on those systems' default where it differs from Linux's: `fr-CA` on the
-  Canadian Multilingual Standard (`ca(multix)`, `à`, `è`, `ù`, `ç` on
-  keys), Romanian on the standard layout (`ro(std)`). A script in the
+  `lb-LU` on Swiss French, each Windows' default for the locale. A persona
+  that claims Windows or macOS types on Windows' default where it differs
+  from Linux's: Romanian on the standard layout (`ro(std)`). A script in the
   locale (`sr-Latn-RS`) was read as its country; it is skipped. A
   layout's variant reaches `setxkbmap` as `-variant`. The layout is not
   stored (ADR 0015, owner decision 2026-12-19): the personas of these
