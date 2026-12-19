@@ -117,7 +117,8 @@ function neighboursOn(moved: Readonly<Record<string, string>> = {}): Record<stri
  * A keyboard as a device knows it: each key's characters, plain, with
  * Shift, with AltGr and with both, by key code. A character no key has is
  * made with a dead key where the keyboard has one for it, and else lent
- * the spare key, as the X display's device does.
+ * a key of its own, its small letter's (a capital with Shift), as the X
+ * display's device lends one before the text.
  */
 function keyboard(
   keys: readonly (readonly string[])[],
@@ -125,6 +126,8 @@ function keyboard(
 ): (key: string) => KeyLevels {
   const SPARE = 250;
   const levels = new Map<string, KeyLevels>();
+  // The key `prepare` lends each character, by its small letter.
+  const lent = new Map<string, number>();
   const named = ['Enter', 'Tab', 'Backspace', ' '];
   for (const [index, row] of [...named.map((name) => [name]), ...keys].entries()) {
     row.forEach((character, column) => {
@@ -160,7 +163,10 @@ function keyboard(
         };
       }
     }
-    return { shift: false, altGr: false, onLayout: false, keycode: SPARE, compose: null };
+    const small = Array.from(key).length === 1 ? key.toLowerCase() : key;
+    const keycode = lent.get(small) ?? SPARE - lent.size;
+    lent.set(small, keycode);
+    return { shift: small !== key, altGr: false, onLayout: false, keycode, compose: null };
   };
 }
 /** Keys of plain ASCII characters, each written as its characters. */
@@ -603,6 +609,30 @@ describe('typing', () => {
       return JSON.stringify(plan(germanLayout)) !== JSON.stringify(plan(unplaced(germanLayout)));
     });
     expect(moved.length).toBeGreaterThan(0);
+  });
+
+  it('plans a text whose characters are lent keys the same, whichever keys are free (the review of #115)', () => {
+    // Characters past the free spare keys share the one key lent at the
+    // press, and how many are free depends on another typing's keys on
+    // their way back (F252): the plan drew a repress for two such
+    // characters in a row, so the draws depended on that moment.
+    const text = 'жюя Жюя ыэ';
+    const lent =
+      (keycodeOf: (key: string) => number) =>
+      (key: string): KeyLevels => {
+        const levels = usLayout(key);
+        return /\p{Script=Cyrillic}/u.test(key)
+          ? { ...levels, onLayout: false, keycode: keycodeOf(key.toLowerCase()) }
+          : levels;
+      };
+    const own = lent((key) => 200 + ((key.codePointAt(0) ?? 0) % 50));
+    const shared = lent(() => 255);
+    for (const each of SEEDS) {
+      const hand = motorProfile(each);
+      const plan = (layout: (key: string) => KeyLevels) =>
+        planTyping(text, layout, hand, stream('spares', each), { typos: false });
+      expect(plan(shared)).toEqual(plan(own));
+    }
   });
 
   it('types a letter the layout lacks with its dead key, as a German typist does (browser-07)', () => {
@@ -1349,23 +1379,57 @@ describe('a persona at its mouse and keyboard', () => {
       const [, key, at] = downs[index] ?? ['', '', 0];
       const [, lastKey, lastAt] = downs[index - 1] ?? ['', '', 0];
       const [, , upAt] = ups[index - 1] ?? ['', '', 0];
-      // A key interval from the last press, and the same key a moment after it came up.
-      expect(at - lastAt).toBeGreaterThanOrEqual(HUMAN_BOUNDS.keyIntervalMs[0] - 0.11);
-      expect(at - lastAt).toBeLessThanOrEqual(HUMAN_BOUNDS.keyIntervalMs[1] + 50);
+      // The same key tapped again at a finger's pace (the review of #115:
+      // 20 arrows at 9.5 a second), another key a key interval after the
+      // last press, and the same key a moment after it came up.
+      const [min, max] = key === lastKey ? HUMAN_BOUNDS.keyRepeatMs : HUMAN_BOUNDS.keyIntervalMs;
+      expect(at - lastAt).toBeGreaterThanOrEqual(min - 0.11);
+      expect(at - lastAt).toBeLessThanOrEqual(max + 50);
       expect(at - upAt).toBeGreaterThanOrEqual(key === lastKey ? REPRESS_MS[0] - 0.11 : 0);
       gaps.push(at - lastAt);
     }
-    // Not a metronome either.
+    // Not a metronome either, and at most seven a second.
     expect(new Set(gaps.map((gap) => Math.round(gap))).size).toBeGreaterThan(10);
-    // A key after anything else of the hand waits for nothing: a click first.
-    const { human, log, elapsed } = rig({
+    expect(20_000 / gaps.slice(0, 19).reduce((sum, gap) => sum + gap, 0)).toBeLessThan(7);
+  });
+
+  it('takes the time a hand takes from the mouse to the keyboard, and keeps a typist’s gap after typing (the review of #115)', async () => {
+    // The first arrow of a select followed its click within milliseconds:
+    // no hand goes from the mouse to the keys that fast. A press right
+    // after a typed text followed its last key with no gap.
+    const keys: [string, number][] = [];
+    let now = () => 0;
+    const { human, elapsed } = rig({
       boxes: { '#s': { x: 300, y: 200, width: 120, height: 30 } },
+      onKey: (key) => keys.push([key, now()]),
     });
+    now = elapsed;
     await human.click('#s');
     const clicked = elapsed();
     await human.press('ArrowDown');
-    expect(log.at(-2)).toBe('key ArrowDown');
-    expect(elapsed() - clicked).toBeLessThan(400);
+    const [, arrow] = keys.at(-1) ?? ['', 0];
+    expect(arrow - clicked).toBeGreaterThanOrEqual(HUMAN_BOUNDS.handTravelMs[0] - 0.11);
+    expect(arrow - clicked).toBeLessThanOrEqual(HUMAN_BOUNDS.handTravelMs[1] + 50);
+    // Typing after a click, too.
+    await human.click('#s');
+    const again = elapsed();
+    await human.type('ok', { typos: false });
+    const first = keys.find(([key, at]) => key === 'o' && at > again);
+    expect((first?.[1] ?? 0) - again).toBeGreaterThanOrEqual(HUMAN_BOUNDS.handTravelMs[0] - 0.11);
+    // A key right after the text keeps a key interval from its last key.
+    const [, typed] = keys.at(-1) ?? ['', 0];
+    await human.press('Enter');
+    const [enter, pressed] = keys.at(-1) ?? ['', 0];
+    expect(enter).toBe('Enter');
+    expect(pressed - typed).toBeGreaterThanOrEqual(HUMAN_BOUNDS.keyIntervalMs[0] - 0.11);
+    // And the same persona and seed draw the same, whatever the clock said.
+    const replay = rig({ boxes: { '#s': { x: 300, y: 200, width: 120, height: 30 } } });
+    await replay.human.click('#s');
+    await replay.human.press('ArrowDown');
+    await replay.human.click('#s');
+    await replay.human.type('ok', { typos: false });
+    await replay.human.press('Enter');
+    expect(replay.elapsed()).toBeCloseTo(elapsed(), 6);
   });
 
   it('lets a modifier up when a key of a chord is refused', async () => {
