@@ -557,6 +557,10 @@ const routes = {
   // A redirect's status with an empty `Location` and a page: Chrome shows
   // the page, Firefox its own error page (the third review of #112).
   '/redirect/empty': (_req, res) => send(res, 302, 'text/html; charset=utf-8', page('Nowhere', '<h1>Nowhere to go</h1>'), { location: '' }),
+  // An answer with a status of the redirects' range, a `Location` and a
+  // page: which of them a browser follows is its own choice (the fourth
+  // review of #112).
+  '/redirect/status': (_req, res, url) => send(res, Number(url.searchParams.get('code') ?? '302'), 'text/html; charset=utf-8', page('Choices', '<h1>Several choices</h1>'), { location: url.searchParams.get('to') ?? '/landing' }),
   // The guard's pages (tests/e2e/guard.sh; F57, F166, F167): each sends the
   // client on to `to` by a redirect, a meta refresh, a script, a form that
   // submits itself, or a link a flow clicks. `/guard/secret` is the page a

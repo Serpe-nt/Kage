@@ -873,11 +873,12 @@ interface DocumentState {
    */
   sentFrom: string | null;
   /**
-   * The first request for a new document of the main frame since a load of
-   * a typed address began in this state, the load's own; `null` while none
-   * was asked, `undefined` where no load began (the third review of #112).
+   * The request a load of a typed address began with in this state, known
+   * by that address: the page before may send the tab on meanwhile. The
+   * address itself while it was not asked yet, `undefined` where no load
+   * began (the third and fourth reviews of #112).
    */
-  loadAsked: DriverRequest | null | undefined;
+  loadAsked: DriverRequest | string | undefined;
   /**
    * A flow's `goto` the browser broke off at an answer that holds no page
    * (a `204` or `205`, or a `304` it kept no page for; QA round four,
@@ -916,9 +917,9 @@ interface BrokenOff {
   readonly shownAt: string;
 }
 
-/** Whether a state is a redirect's hop: answered with a redirect, never a document the tab showed. */
+/** Whether a state is a redirect's hop: answered with a redirect the browser follows, never a document the tab showed. */
 const isRedirectHop = (state: DocumentState): boolean =>
-  state.response !== null && redirectTarget(state.response) !== null;
+  state.response !== null && isFollowed(state.response);
 
 /**
  * Whether a state holds no document of its own yet: a navigation under
@@ -999,7 +1000,10 @@ export function errorPageTarget(documentUri: string): string | null {
   return null;
 }
 
-/** The status of a response that sends the browser on: a redirect with an address. */
+/**
+ * Where a response of a redirect's status points, whether or not a browser
+ * follows it ({@link isFollowed}): what a hop of the chain is described by.
+ */
 const redirectTarget = (response: DriverResponse): string | null => {
   const status = response.status();
   const location = response.headers()['location'];
@@ -1013,13 +1017,14 @@ const redirectTarget = (response: DriverResponse): string | null => {
   }
 };
 
-/** The statuses Chrome follows a `Location` of. */
+/** The statuses Chrome and Firefox follow a `Location` of (both measured on the pinned builds). */
 const FOLLOWED = new Set([301, 302, 303, 307, 308]);
 
 /**
- * Whether Chrome follows a response to another address. Any other, a
+ * Whether the browser follows a response to another address. Any other, a
  * redirect's status with an empty `Location` or a `300` with one among
- * them, it shows as the document (the third review of #112).
+ * them, it shows as the document, or an error page in its place: nothing
+ * of where it points was asked (the third and fourth reviews of #112).
  */
 const isFollowed = (response: DriverResponse): boolean =>
   FOLLOWED.has(response.status()) && (response.headers()['location'] ?? '').trim() !== '';
@@ -1275,13 +1280,10 @@ export class PageSession {
    * timeout of, whether a read of it was refused or its own words follow
    * the timeout: the flow's last page names it, should its request fail
    * before that page is captured, so that the timeout is booked where it
-   * was named (the second and third reviews of #112). Not once the tab was
-   * sent elsewhere since: the last page then says where it went.
+   * was named, wherever the page sent the tab after it (the second to
+   * fourth reviews of #112).
    */
-  private namedUnanswered: { readonly chain: DriverRequest; readonly address: string } | null =
-    null;
-  /** The first request of the latest navigation of the main frame, over or not. */
-  private lastChain: DriverRequest | null = null;
+  private namedUnanswered: string | null = null;
   /**
    * The responses of the main frame's requests, as the driver reported
    * them: a redirect's hops are described from these, not asked of the
@@ -1453,8 +1455,8 @@ export class PageSession {
                 redirected: false,
               };
           if (!carried) {
-            this.lastChain = asked;
-            if (this.document.loadAsked === null) {
+            const load = this.document.loadAsked;
+            if (typeof load === 'string' && plainAddress(asked.url()) === plainAddress(load)) {
               this.document.loadAsked = asked;
             }
             // The reads under way wait for this navigation's document now.
@@ -1820,14 +1822,16 @@ export class PageSession {
       this.document.ttfb ??= Date.now() - this.document.started;
       // A redirect sends the tab on, though no request may follow it: one
       // to an address the browser refuses to ask for (a `file:` URL).
-      this.document.sentTo = redirectTarget(response) ?? this.document.sentTo;
-      if (!isFollowed(response)) {
+      const followed = isFollowed(response);
+      if (followed) {
+        this.document.sentTo = redirectTarget(response) ?? this.document.sentTo;
+      }
+      if (this.sending?.request === asked) {
         // The document the tab waited for is answered: it comes now
-        // (flow-01). Only Chrome waits so, so its rule decides.
-        this.sending = null;
-      } else if (this.sending?.request === asked) {
-        // A hop: the driver reports it finished before the next is asked.
-        this.sending = { ...this.sending, redirected: true };
+        // (flow-01). Or it is a hop, which the driver reports finished
+        // before the next is asked. The answer of another navigation ends
+        // no wait for this one (the fourth review of #112).
+        this.sending = followed ? { ...this.sending, redirected: true } : null;
       }
       return;
     }
@@ -1885,7 +1889,7 @@ export class PageSession {
   ): Promise<DriverResponse | null | typeof SHOWS_ERROR_PAGE> {
     const page = this.page;
     const downloads = this.downloads;
-    this.document.loadAsked = null;
+    this.document.loadAsked = url;
     const going = page.goto(url, options);
     let ended = false;
     const done = () => {
@@ -1937,7 +1941,7 @@ export class PageSession {
     }
     const sentTo = this.document.sentTo;
     return (
-      redirectTarget(response) === null &&
+      !isFollowed(response) &&
       sentTo !== null &&
       withoutFragment(sentTo) !== withoutFragment(response.url())
     );
@@ -2265,7 +2269,7 @@ export class PageSession {
    * b85-01): a document that came is no such answer.
    */
   private unshownAnswer(response: DriverResponse | null, target: string): ShownHead | null {
-    if (response !== null && redirectTarget(response) === null) {
+    if (response !== null && !isFollowed(response)) {
       return null;
     }
     return this.parts.driver.unshownAnswer?.(target) ?? null;
@@ -2977,16 +2981,12 @@ export class PageSession {
     // A step of the flow was reported as a timeout of an address, whose
     // request may have failed since (the browser's error page) or been
     // broken off: unless its document came, the page names it all the same,
-    // and the timeout is booked there (the second review of #112).
-    // A navigation asked since says for itself what came of it, and its
-    // address is the one the chain check judges (the third review of #112).
+    // and the timeout is booked there (the second review of #112): also
+    // where the tab went elsewhere since, and whatever came of that, whose
+    // address is the page's own (the fourth review of #112).
     const named = this.namedUnanswered;
     const namedStill =
-      named !== null &&
-      named.chain === this.lastChain &&
-      (failedThere || loadedAt !== withoutFragment(named.address))
-        ? named.address
-        : null;
+      named !== null && (failedThere || loadedAt !== withoutFragment(named)) ? named : null;
     // Where the browser showed its own page in place of an error answer to
     // the very document it names (Firefox, for an error status with an
     // empty body), the answer's status is what the browser saw, and the
@@ -3691,7 +3691,7 @@ export class PageSession {
         // read of the session's own met, and passed on from, names nothing.
         const waited = this.waitedFor;
         if (waited !== null && error.startsWith(`${waited.why.code}: ${waited.why.message}`)) {
-          this.namedUnanswered = { chain: waited.chain, address: waited.address };
+          this.namedUnanswered = waited.address;
         }
       },
     };

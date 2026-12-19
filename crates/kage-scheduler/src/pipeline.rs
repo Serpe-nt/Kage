@@ -792,7 +792,8 @@ fn shown_by(course: &Course, output: &AttemptOutput) -> Option<String> {
 /// answered when its page was captured: a web address only. One with no
 /// host (a redirect to `file:`, `data:`, `javascript:`) names no site, and
 /// the page's own address decides (review of #95). One the SSRF guard
-/// refuses never gets here: the executor made the attempt `ssrf_denied`.
+/// refuses never gets here: the executor made an attempt that found no
+/// answer, or whose proxy failed, `ssrf_denied`.
 fn unanswered_at(output: &AttemptOutput) -> Option<Url> {
     let page = output.page.as_ref()?;
     Url::parse(page.unanswered_url.as_deref()?)

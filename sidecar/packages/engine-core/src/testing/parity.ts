@@ -4250,6 +4250,30 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(run.final.result.error).toBeNull();
     });
 
+    it('shows the answer of a status no browser follows, and names nothing its `Location` points to (the fourth review of #112)', async () => {
+      for (const code of [300, 305]) {
+        const there = named(`/redirect/status?code=${code}`);
+        const run = await withContext(`flow-redirect-${code}`, (context) =>
+          flow(context, {
+            timeout_ms: 40_000,
+            actions: [
+              { action: 'goto', url: named(`/onward?to=${encodeURIComponent(there)}`) },
+              { action: 'click', selector: '#onward', timeout_ms: 8000 },
+              { action: 'wait_for', selector: 'h1', timeout_ms: 8000 },
+              { action: 'assert', text_contains: 'Several choices' },
+            ],
+          }),
+        );
+        expect(run.final.ok, JSON.stringify(run)).toBe(true);
+        expect(run.final.result).toMatchObject({
+          final_url: there,
+          status: code,
+          error: null,
+          unanswered_url: null,
+        });
+      }
+    });
+
     it('keeps the words of a short wait for the page a click sent the tab to (review of #112)', async () => {
       const slow = named('/slow?ms=30000');
       const run = await withContext('flow-onward-short-wait', (context) =>

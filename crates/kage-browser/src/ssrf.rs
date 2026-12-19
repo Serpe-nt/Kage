@@ -265,28 +265,31 @@ fn hops_from(start: &str, result: &PageResult) -> Vec<(usize, Url)> {
     hops
 }
 
+/// The address a page's tab was sent to and that never answered
+/// (`unanswered_url`), numbered after the hops of the page's chain, which
+/// it is no part of. Only a web address: one of another scheme names no
+/// site. Under `security.resolve_on_host` the attempt executor resolves it
+/// as it does the chain's.
+pub fn unanswered_hop(result: &PageResult) -> Option<(usize, Url)> {
+    let url = Url::parse(result.unanswered_url.as_deref()?).ok()?;
+    matches!(url.scheme(), "http" | "https").then(|| (capture_hops(result).len(), url))
+}
+
 /// Checks the address a page's tab was sent to and that never answered
-/// (`unanswered_url`) against the SSRF guard: it is no part of the chain
-/// [`check_capture`] judges, and what came of it must not be booked to a
-/// host the guard refuses. Only a web address is judged: one of another
-/// scheme names no site. The hop is numbered after the page's chain.
+/// ([`unanswered_hop`]) against the SSRF guard by its URL: what came of it
+/// must not be booked to a host the guard refuses.
 ///
 /// # Errors
 ///
 /// The refused address.
 pub fn check_unanswered(result: &PageResult, policy: SsrfPolicy) -> Result<(), DeniedHop> {
-    let Some(url) = result
-        .unanswered_url
-        .as_deref()
-        .and_then(|url| Url::parse(url).ok())
-        .filter(|url| matches!(url.scheme(), "http" | "https"))
-    else {
+    let Some((hop, url)) = unanswered_hop(result) else {
         return Ok(());
     };
     check_url(&url, policy)
         .map(|_| ())
         .map_err(|reason| DeniedHop {
-            hop: capture_hops(result).len(),
+            hop,
             url: url.to_string(),
             reason,
         })

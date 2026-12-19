@@ -2120,8 +2120,12 @@ that time) was over when the step failed; a step that failed sooner, or
 while a navigation begun during it was under way, keeps its own words.
 The final page names the address a step was failed for with `timeout`,
 by a read it made or by the rule above, even when its request failed
-after the step (the browser's error page), unless the tab was sent
-elsewhere since: it then says where the tab went last. An address the
+after the step (the browser's error page), and even when the page sent
+the tab elsewhere since, whatever came of that: the timeout is the named
+address's, and the page the tab went to last is the result's own address.
+Nothing is named of where an answer points that the browser does not
+follow (a `300` or `305` with a `Location`, in Chrome and Firefox): the
+browser shows that answer. An address the
 SSRF guard refuses (§19) is booked no timeout: the attempt is
 `ssrf_denied`. The
 consequence for Kage: the first is booked as the address's timeout,
@@ -4113,9 +4117,12 @@ are gzip-compressed on disk.
   or booked. Under the setting the forwarder has refused such a name
   before any request to it left; the check after the fact holds where its
   lookup and the forwarder's disagree. So is the address a page sent the
-  tab to that never answered (`unanswered_url`), by URL, where the
-  attempt's failure would be booked to it: an address the guard refuses
-  makes the attempt `ssrf_denied`, booked to no host.
+  tab to that never answered (`unanswered_url`): under the setting by the
+  addresses of its name, as any hop, and by URL where the attempt's
+  failure would or may yet be booked to it (it found no answer, or its
+  proxy failed, which the forwarder's notes can make the site's failure).
+  An address the guard refuses makes the attempt `ssrf_denied`, booked to
+  no host.
   The request to such a hop has left through the proxy by then; that is the
   limit of a check that does not intercept requests. So is what the hop's
   page stored in the browser (F138): a hop the forwarder passed and the
