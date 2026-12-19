@@ -41,6 +41,8 @@ const reports = [];
 let twice = 0;
 /** The `flip` names /spa has answered with its page once: every later answer is a `204`. */
 const flipped = new Set();
+/** How often /hangup closed the connection of each `as` since the last reset. */
+const hungUp = new Map();
 
 const page = (title, body, head = '') =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title>${head}</head><body>${body}</body></html>`;
@@ -636,6 +638,19 @@ setInterval(() => {
   '/polling/missing': (_req, res) => send(res, 404, 'text/plain', 'not here'),
   // A challenge vendor's frame by its address alone (the review of #106).
   '/cdn-cgi/challenge-platform/polling': (_req, res) => html(res, page('Check', '<p>check</p>')),
+  // The connection closes without an answer, after `ms` milliseconds:
+  // every time, or with `times` only the first so many times the page is
+  // asked for under one `as`, and then the page comes (F261).
+  '/hangup': (req, res, url) => {
+    const as = url.searchParams.get('as') ?? '';
+    const asked = (hungUp.get(as) ?? 0) + 1;
+    hungUp.set(as, asked);
+    if (asked > Number(url.searchParams.get('times') ?? 'Infinity')) {
+      html(res, page('Back', '<h1 id="back">Back again</h1>'), { 'cache-control': 'no-store' });
+      return;
+    }
+    setTimeout(() => req.socket.destroy(), Number(url.searchParams.get('ms') ?? '0'));
+  },
   '/slow': (_req, res, url) => {
     setTimeout(() => html(res, page('Slow', '<h1>Slow</h1>')), Number(url.searchParams.get('ms') ?? '1000'));
   },
@@ -1005,6 +1020,7 @@ addEventListener('load', () => {
     reports.length = 0;
     twice = 0;
     flipped.clear();
+    hungUp.clear();
     json(res, { ok: true });
   },
 };

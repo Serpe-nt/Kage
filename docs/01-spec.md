@@ -2341,6 +2341,34 @@ every context of it included, per attempt: the cure of the crash itself (a
 larger renderer stack, or a driver that does not spin on a crash) is an
 open question of F146.
 
+**What a request leaves loading (F261).** A request can be over while its
+tab is not. Chrome shows its own page for a load that failed and asks for
+the address again by itself, 1, 5, 30 and 60 s apart and then every few
+minutes, for as long as that page is open; and a tab whose document did
+not come in time goes on waiting, in either engine, and asks again when
+the site closes the connection. Such requests belong to no attempt: they
+pass the site's pacing and its pauses and go on after a job was cancelled.
+So where a navigation, a flow or a self-test ends and its tab still waits
+for a document of its main frame, or shows the browser's own page for one
+that failed, the engine stops the tab's load as the browser's Stop button
+does (`Page.stopLoading` in Chrome, `window.stop()` from the driver's
+world in Firefox, which asks for nothing again once it shows its own
+page). It does so after everything of the result was read and before the
+context is free again, so that the result is what it was and no stop meets
+the next request; within a request nothing changes, and a flow's later
+steps still find a page Chrome's own reload brought. The page the tab was
+sent on from sees what a person's Stop shows it: in Chrome its own
+requests that were still under way fail (an `XMLHttpRequest`'s `abort`, a
+`fetch` that rejects, an image's `error`), while Firefox ended those as
+the navigation began and shows it nothing; its timers and later requests
+go on, and its history is as it was. A page that came is never stopped,
+though it was still loading when the time ran out: the browser does not
+ask for it again, and what it goes on loading, or loads again (an image
+whose connection the site closed), is the page's own. The stop has 1 s;
+one that fails or takes longer is a warning in the sidecar's log, never a
+failure of the request, and the next request takes a fresh tab whatever
+it names.
+
 **A page that moves under the hand (F192).** A page may send the tab on by
 itself (a meta refresh, a script) while the persona's hand reads where it
 is to scroll or wander, and the read fails because its document went away

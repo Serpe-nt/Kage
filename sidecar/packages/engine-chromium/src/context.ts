@@ -353,6 +353,24 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     }
   }
 
+  /**
+   * `WebContents::Stop`, which is what Chrome's own Stop button calls. On
+   * Chrome's error page it also ends the reloads Chrome makes of it by
+   * itself, until the next error page comes: so the one on its way is
+   * waited for first (F261).
+   */
+  async stopLoading(failed: boolean): Promise<void> {
+    // The tab of now: a stop that comes late stops no other.
+    const { page, session } = this.tab;
+    for (let waited = 0; failed && waited < 500; waited += 50) {
+      if (page.url().startsWith(ERROR_PAGE)) {
+        break;
+      }
+      await sleep(50);
+    }
+    await session.send('Page.stopLoading');
+  }
+
   async screenshot(
     options: ScreenshotOptions,
   ): Promise<{ data: Buffer; sideEffects: SideEffect[]; format: ScreenshotFormat }> {

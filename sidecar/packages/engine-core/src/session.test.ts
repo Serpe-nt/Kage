@@ -204,6 +204,12 @@ interface Tabs {
   brings: (url: string) => void;
   /** Reports an event of the open tab as the driver does. */
   reports: (event: string, value: unknown) => void;
+  /** Every stop of what the open tab loads, and whether it was of a load that failed (F261). */
+  readonly stops: boolean[];
+  /** What the browser does when it is told to stop; answers at once unless a test says. */
+  stop: () => Promise<void>;
+  /** What the browser names a document's request that failed by; `null` for no name. */
+  failure: string | null;
   /** Every read of a page: the tab it was asked of (`0` the first, `1` the first fresh one), and what (F252). */
   readonly reads: { readonly tab: number; readonly what: string }[];
 }
@@ -303,6 +309,9 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     fetches: () => undefined,
     brings: () => undefined,
     reports: () => undefined,
+    stops: [],
+    stop: () => Promise.resolve(),
+    failure: null,
     reads: [],
     open: (url) => {
       const entry = {
@@ -428,6 +437,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
         headers: () => ({}),
         redirectedFrom: () => from,
         response: () => Promise.resolve(response),
+        failure: () => (tabs.failure === null ? null : { errorText: tabs.failure }),
       };
       const response: DriverResponse = {
         url: () => url,
@@ -459,6 +469,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
         headers: () => ({}),
         redirectedFrom: () => null,
         response: () => Promise.resolve(response),
+        failure: () => null,
       };
       const body = Buffer.from('{"polled":true}');
       const response: DriverResponse = {
@@ -1153,6 +1164,10 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
       onSettle = null;
       settle?.();
       return Promise.resolve();
+    },
+    stopLoading: (failed) => {
+      tabs.stops.push(failed);
+      return tabs.stop();
     },
     screenshot: () => Promise.reject(new Error('no screenshot in this test')),
     pdf: () => Promise.reject(new Error('no PDF in this test')),
@@ -3793,5 +3808,150 @@ describe('a page that stops answering (F103)', () => {
       { action: 'assert', text_contains: 'A page' },
     ]);
     expect(run.final?.result.error?.message).toContain('renderer is stuck');
+  });
+});
+
+describe('the load a request leaves behind in its tab (F261)', () => {
+  const env: OperationEnv = {
+    artifacts: new ArtifactWriter(path.join(tmpdir(), 'kage-stop-unused')),
+    defaultArtifactPrefix: 'sidecar/test',
+  };
+  const capture = { dom: true, raw: false, xhr: null, console: false, screenshot: null, pdf: null };
+  const session = () => {
+    const { driver, tabs } = scriptedDriver();
+    const warned: string[] = [];
+    const on = new PageSession({
+      driver,
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: { ...silentLog, warn: (_fields: unknown, message: string) => warned.push(message) },
+      readLimitMs: 300,
+    });
+    return { on, tabs, warned };
+  };
+  const navigate = (on: PageSession, url: string) =>
+    on.navigate({ url, wait: { until: 'load' }, capture, tab: 'job' }, env);
+  const waiting = site(`/a?waits=${encodeURIComponent(site('/dead'))}`);
+
+  it('is stopped once the request was read, where its document never came', async () => {
+    const { on, tabs } = session();
+    let readBefore = -1;
+    tabs.stop = () => {
+      readBefore = tabs.reads.length;
+      return Promise.resolve();
+    };
+    const result = await navigate(on, waiting);
+    expect(result).toMatchObject({ error: { code: 'timeout' }, unanswered_url: site('/dead') });
+    expect(tabs.stops).toEqual([false]);
+    expect(readBefore).toBe(tabs.reads.length);
+    // What it was asked for by name is gone with it: the next request of
+    // the tab's name gets a fresh one, as before there was a stop.
+    expect((await navigate(on, site('/b'))).error).toBeNull();
+    expect(tabs.fresh).toBe(1);
+    expect(tabs.stops).toEqual([false]);
+  });
+
+  it('is stopped in Firefox too, whose tab answers reads meanwhile and is kept', async () => {
+    const { on, tabs } = session();
+    tabs.readsWait = false;
+    await navigate(on, `${waiting}&reads`);
+    expect(tabs.stops).toEqual([false]);
+    expect((await navigate(on, site('/b'))).error).toBeNull();
+    expect(tabs.fresh).toBe(0);
+  });
+
+  it('is stopped where it failed and the browser shows its own page', async () => {
+    const { on, tabs } = session();
+    const failed = await navigate(on, site('/chrome403'));
+    expect(failed.error).toMatchObject({ code: 'navigation_failed' });
+    expect(tabs.stops).toEqual([true]);
+    expect((await navigate(on, site('/b'))).error).toBeNull();
+    expect(tabs.fresh).toBe(0);
+    expect(tabs.stops).toEqual([true]);
+  });
+
+  it('is stopped where it failed a moment ago, the browser’s own page still to come', async () => {
+    const { on, tabs } = session();
+    tabs.failure = 'net::ERR_CONNECTION_RESET';
+    await navigate(on, `${waiting}&breaks=20`);
+    expect(tabs.stops).toEqual([true]);
+    // Broken off by the browser, it leads to no page: the one shown stays.
+    for (const text of ['net::ERR_ABORTED', 'NS_BINDING_ABORTED']) {
+      const { on: other, tabs: others } = session();
+      others.failure = text;
+      await navigate(other, `${waiting}&breaks=20`);
+      expect(others.stops).toEqual([]);
+    }
+  });
+
+  it('is none where a page came, or an answer that shows none', async () => {
+    for (const address of ['/a', '/nocontent', '/unkept', '/saves-file', '/ffrefused']) {
+      const { on, tabs } = session();
+      await navigate(on, site(address));
+      expect([address, tabs.stops]).toEqual([address, []]);
+    }
+  });
+
+  it('is stopped as a flow ends, after the last read of its final page, and where its caller left', async () => {
+    const { on, tabs } = session();
+    let readBefore = -1;
+    tabs.stop = () => {
+      readBefore = tabs.reads.length;
+      return Promise.resolve();
+    };
+    const events: FlowEvent[] = [];
+    const run = (signal?: AbortSignal) =>
+      on.flow(
+        {
+          actions: [
+            { action: 'goto', url: waiting },
+            { action: 'wait_for', ms: 20 },
+          ],
+          capture,
+        },
+        { ...env, ...(signal === undefined ? {} : { signal }) },
+        (event) => events.push(event),
+      );
+    await run();
+    expect(events.at(-1)).toMatchObject({
+      type: 'final',
+      result: { unanswered_url: site('/dead') },
+    });
+    expect(tabs.stops).toEqual([false]);
+    expect(readBefore).toBe(tabs.reads.length);
+    const left = new AbortController();
+    const flowing = run(left.signal);
+    await sleep(5);
+    left.abort();
+    await flowing;
+    expect(tabs.stops).toEqual([false, false]);
+  });
+
+  it('is stopped as a self-test ends', async () => {
+    const { on, tabs } = session();
+    await on.selftest(
+      { pages: [{ id: 'sent-on', url: waiting, kind: 'probe' }], settle_ms: 0 } as never,
+      env,
+    );
+    expect(tabs.stops).toEqual([false]);
+  });
+
+  it('costs the tab and never the request where the browser does not stop it', async () => {
+    for (const stop of [
+      () => Promise.reject(new Error('no such target')),
+      () => new Promise<void>(() => undefined),
+    ]) {
+      const { on, tabs, warned } = session();
+      tabs.stop = stop;
+      const began = Date.now();
+      const failed = await navigate(on, site('/chrome403'));
+      expect(failed).toMatchObject({ error: { code: 'navigation_failed' } });
+      expect(Date.now() - began).toBeLessThan(3000);
+      expect(warned).toEqual(['the load a request left behind could not be stopped']);
+      // A stop that comes late finds its own tab, never the next request's.
+      tabs.stop = () => Promise.resolve();
+      expect((await navigate(on, site('/b'))).error).toBeNull();
+      expect(tabs.fresh).toBe(1);
+    }
   });
 });

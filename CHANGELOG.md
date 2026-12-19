@@ -60,6 +60,19 @@ version's date is the day, in UTC, its tag was made.
   Its `challenge` named the hosts of that page's scripts and frames and
   the vendor it saw; the page's links were kept on the result inside Kage
   too, where nothing read them.
+- **A page that failed or never came is not asked for again once the
+  attempt is over (F261).** Chrome's own error page loads its address
+  again about 1, 6, 36 and 96 s after a load failed, and on from there,
+  for as long as its tab is open; and a page that did not answer in time
+  was still waited for, by both browsers, and asked for again whenever
+  the site closed the connection.
+  A persona's tab stays open after an attempt, so such a site was asked
+  again and again with no attempt behind it: past its pacing and its
+  pauses, and for a job that was cancelled (part of what QA round four's
+  lock-05 saw of Chromium). The engines now stop what the tab still loads
+  as a navigation, a flow or a self-test ends, as the browser's Stop
+  button does, once everything of the result was read. Results are what
+  they were, and a page that came is left alone.
 - **A crawl's retry that waits by itself keeps only who tried it
   (review of #109, F240).** It kept who it might not have when it began
   to wait, the crawl's scouts and other places' visitors with those that

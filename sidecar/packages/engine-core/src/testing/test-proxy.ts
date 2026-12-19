@@ -108,7 +108,13 @@ export async function startTestProxy(routes: TestProxyRoutes): Promise<TestProxy
         answer.pipe(response);
       },
     );
-    upstream.on('error', () => {
+    upstream.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ECONNRESET') {
+        // The site closed the connection without an answer: the browser
+        // hears the same (F261).
+        request.socket.destroy();
+        return;
+      }
       response.writeHead(502).end();
     });
     request.pipe(upstream);

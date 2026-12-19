@@ -445,6 +445,14 @@ baseline M5 recorded on 2026-10-09, which it replaces):
 | screenshot as WebP | Firefox encodes PNG and JPEG only: a PNG is written and the artifact says `image/png` | nothing |
 | PDF | `Ctrl+P` on the display's keyboard; the profile prints silently into a file | `beforeprint`, `afterprint`, and the two keys of the shortcut, as when a person prints |
 
+A document that did not come in time is stopped once its request is over
+(F261, spec §10.6): Juggler has no command for it, so the engine evaluates
+`window.stop()` in its own world, where a page's own `stop` is not the one
+called. Without it Firefox went on waiting, and where the site closed the
+connection after 4 s it asked again every 4 s (measured on 156). A load
+that failed is not stopped: Firefox asks up to ten times within
+milliseconds, shows its own page and asks for nothing more.
+
 Paper size and orientation of a PDF are the profile's (A4, portrait,
 backgrounds on): Firefox takes them from preferences, not per print, so
 the request's `format` and `landscape` are not honored on this engine.

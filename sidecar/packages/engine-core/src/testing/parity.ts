@@ -1105,6 +1105,61 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('asks a site for nothing more once a load has failed, however long the tab stays (F261)', async () => {
+      await withContext('hangup', async (context) => {
+        await site.reset();
+        // The site closes the connection without an answer. Each browser
+        // tries such a load a few times within milliseconds and then shows
+        // its own page, which Chrome would load again by itself 1 s, 5 s,
+        // 30 s and 60 s later and so on.
+        const failed = await go(context, named('/hangup'));
+        // Firefox names a reset, which over plain http may be its proxy's.
+        expect(failed.error?.code).toBe(
+          subject.name === 'chromium' ? 'navigation_failed' : 'proxy_failed',
+        );
+        const asked = (await askedFor('/hangup')).length;
+        expect(asked).toBeGreaterThan(0);
+        // Past the first two of those: 1 s, and 5 s after that.
+        await sleep(7_500);
+        expect(await askedFor('/hangup')).toHaveLength(asked);
+        // The context is as good as before for the next page.
+        expect(await go(context, named('/landing'))).toMatchObject({ status: 200, error: null });
+      });
+    });
+
+    it('asks a site for nothing more once its time ran out, though the site then closes the connection (F261)', async () => {
+      await withContext('hangup-late', async (context) => {
+        await site.reset();
+        // The site closes the connection 3 s after it was asked, when the
+        // request is over: a tab that went on waiting would ask again then.
+        const typed = await go(context, named('/hangup?ms=3000&as=typed'), { timeout_ms: 1500 });
+        expect(typed.error?.code).toBe('timeout');
+        expect(typed.unanswered_url).toBe(named('/hangup?ms=3000&as=typed'));
+        await sleep(3000);
+        expect(await askedFor('/hangup')).toEqual(['/hangup?ms=3000&as=typed']);
+
+        // So where a flow ends while the tab waits for where a click sent it:
+        // this one is closed 8 s after it was asked, some seconds later.
+        const clicked = await flow(context, {
+          timeout_ms: 6000,
+          actions: [
+            {
+              action: 'goto',
+              url: named(`/onward?to=${encodeURIComponent('/hangup?ms=8000&as=clicked')}`),
+            },
+            { action: 'click', selector: '#onward', timeout_ms: 1500 },
+          ],
+        });
+        expect(clicked.final.result.unanswered_url).toBe(named('/hangup?ms=8000&as=clicked'));
+        await sleep(8000);
+        expect(await askedFor('/hangup')).toEqual([
+          '/hangup?ms=3000&as=typed',
+          '/hangup?ms=8000&as=clicked',
+        ]);
+        expect(await go(context, named('/landing'))).toMatchObject({ status: 200, error: null });
+      });
+    });
+
     it('names the page the tab shows at the capture, though the page moved itself on while it was read (F201)', async () => {
       const visits: Partial<NavigateRequest>[] = [
         { dwell_ms: 3000 },
