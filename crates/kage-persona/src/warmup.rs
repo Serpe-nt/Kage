@@ -281,7 +281,13 @@ impl PersonaManager {
             },
         };
         let sidecar = self.sidecars.of(persona.engine);
-        let (lease, moved) = self.open_browser(persona, &endpoint).await?;
+        // A context another process runs is not visited on: the visit
+        // waits (F241).
+        let (lease, moved) = match self.open_own_browser(persona, &endpoint).await {
+            Ok(opened) => opened,
+            Err(PersonaError::Held { .. }) => return Ok(false),
+            Err(error) => return Err(error),
+        };
         // A persona whose engine runs a newer browser visits as it was
         // moved and stored.
         let persona = moved.as_ref().unwrap_or(persona);

@@ -785,8 +785,9 @@ one it always had, part of what its context was opened with, so a context
 opened before an upgrade is still taken up after it. A forwarder relays a
 persona's browser only once its own process owns the persona's context:
 it opened it, or it took it up and found it running nothing, or the
-attempt that took it up waited until what ran on it was over (§10.5). A
-browser that a killed process left reading a page holds a credential as
+attempt that took it up waited until what ran on it was over (§10.5); a
+warm-up visit or a self-test that finds it running waits, as for a persona
+making an attempt (`held`). A browser that a killed process left reading a page holds a credential as
 good, and its navigation would leave through the new process's forwarder
 (QA round four's lock-05, F241, and the review of #114: the new process
 takes that context up at once, busy, and waits for it). It is refused like

@@ -35,7 +35,7 @@ use kage_store::repo::{BrowserUpgrade, Upgraded};
 use serde_json::json;
 
 use crate::PersonaError;
-use crate::contexts::Lease;
+use crate::contexts::{Held, Lease};
 use crate::identity::profile_for;
 use crate::manager::PersonaManager;
 use crate::sidecar::{domain_engine, domain_os, domain_screen};
@@ -119,6 +119,34 @@ impl PersonaManager {
             .export_state(lease.context(), &probe)
             .await;
         !matches!(asked, Err(error) if error.is_context_busy())
+    }
+
+    /// [`Self::open_browser`] for the manager's own work, a warm-up visit or
+    /// a self-test. A context another process left running an operation (a
+    /// server killed while its browser read a page) is that operation's
+    /// until it ends: the forwarder would refuse the work's traffic, and
+    /// the work would be judged on a page it never loaded (F241, review of
+    /// #114).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open_browser`]; [`PersonaError::Held`] with
+    /// [`Held::PersonaBusy`] while the context runs another's operation.
+    pub(crate) async fn open_own_browser(
+        &self,
+        persona: &Persona,
+        endpoint: &ProxyEndpoint,
+    ) -> Result<(Lease, Option<Persona>), PersonaError> {
+        let (lease, moved) = self.open_browser(persona, endpoint).await?;
+        if !lease.owned() {
+            tracing::debug!(persona = %persona.id, "the persona's context runs another process's operation");
+            lease.keep(false);
+            return Err(PersonaError::Held {
+                persona: persona.id,
+                held: Held::PersonaBusy,
+            });
+        }
+        Ok((lease, moved))
     }
 
     /// This process owns `persona`'s browser context now: the caller found

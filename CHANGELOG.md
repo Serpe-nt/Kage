@@ -960,7 +960,8 @@ version's date is the day, in UTC, its tag was made.
   cancelled meanwhile. A forwarder now relays a persona's browser only
   once its own process owns the persona's context: it opened it, or took
   it up and found it running nothing, or waited until what the killed
-  server left running on it was over. Until then the browser's traffic
+  server left running on it was over (a warm-up visit or a self-test
+  waits meanwhile). Until then the browser's traffic
   gets a refused route's bare `403` (a plain request no answer), logged
   at `info` once a minute per persona. A persona's http client has a token
   of its own now, relayed always; the browser's is unchanged, so contexts
