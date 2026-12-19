@@ -128,8 +128,8 @@ export class Human {
   /** Whether the wheel turned since the page was last seen at rest. */
   private mayGlide = false;
   /**
-   * What the hand did last: a key (its physical key, when it went down
-   * and up), or the mouse (when it was last used). The next key keeps a
+   * What the hand did last: a key (its physical key, or a chord's keys
+   * joined with `+`; when it went down and up), or the mouse (when it was last used). The next key keeps a
    * typist's gap to the last key (F244), or the time the hand takes from
    * the mouse to the keyboard (the review of #115). `null` before any.
    */
@@ -614,9 +614,11 @@ export class Human {
    * the mouse (a click, the wheel): the time the hand takes from the mouse
    * to the keyboard (250 to 700 ms; the review of #115: the first arrow of
    * a `select` followed its click within milliseconds). Drawn for every
-   * key that follows either, two numbers after a key and one after the
-   * mouse, so the stream does not depend on the clock; a key the hand did
-   * nothing before draws nothing.
+   * key that follows either, so the stream does not depend on the clock:
+   * after a key its gap and its release's wait, after the mouse the way to
+   * the keyboard, each drawn again while outside its bounds; a key the hand
+   * did nothing before draws nothing. A chord is the same key as the last
+   * when its modifiers and its key are (`Shift+Tab` again).
    */
   private async beforeKey(physical: string, signal?: AbortSignal): Promise<void> {
     const last = this.lastInput;
@@ -642,8 +644,8 @@ export class Human {
   /** Presses a key while holding others, as for a keyboard shortcut. */
   async chord(modifiers: readonly string[], key: string): Promise<void> {
     const { device, profile, random } = this.parts;
-    const physical = physicalKey(key, device.levelsOf(key));
-    await this.beforeKey(modifiers[0] ?? physical);
+    const physical = [...modifiers, physicalKey(key, device.levelsOf(key))].join('+');
+    await this.beforeKey(physical);
     this.lastInput = null;
     // Keys down, in the order they went down: a display that refuses a
     // key half way leaves none of the others down.
@@ -660,12 +662,14 @@ export class Human {
       await this.clock.sleep(Math.max(35, random.normal(profile.typing.hold, 14)));
       await device.keyUp(key);
       down.pop();
-      const upAt = this.clock.now();
       for (const modifier of [...modifiers].reverse()) {
         await this.clock.sleep(random.uniform(10, 60));
         await device.keyUp(modifier);
         down.pop();
       }
+      // The chord is up once its last key is: the same chord again waits
+      // for that one (its first modifier goes down first).
+      const upAt = this.clock.now();
       await device.flush();
       this.counts.keys += 1 + modifiers.length;
       this.lastInput = { kind: 'key', key: physical, downAt, upAt };
