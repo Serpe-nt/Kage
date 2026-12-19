@@ -509,7 +509,10 @@ pub(crate) struct FetchResult {
     /// 1000 entries, each text cut at 4096 bytes.
     pub(crate) console: Option<Vec<ConsoleView>>,
     /// What was stored of the page, by kind (`dom_html`, `raw_body`,
-    /// `screenshot`, `pdf`): ids for `GET /v1/artifacts/{id}`.
+    /// `screenshot`, `pdf`): ids for `GET /v1/artifacts/{id}`. The page a
+    /// flow ended on may have no `pdf` though one was asked for and the flow
+    /// succeeded: the browser could not print it, and the sidecar's log says
+    /// why.
     pub(crate) artifacts: BTreeMap<String, String>,
     /// Events a capture fired in the page (`resize` for a full-page
     /// screenshot on chromium, `beforeprint` and `afterprint` for a PDF).

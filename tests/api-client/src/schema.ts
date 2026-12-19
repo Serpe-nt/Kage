@@ -1693,7 +1693,10 @@ export interface components {
         FetchResult: {
             /**
              * @description What was stored of the page, by kind (`dom_html`, `raw_body`,
-             *     `screenshot`, `pdf`): ids for `GET /v1/artifacts/{id}`.
+             *     `screenshot`, `pdf`): ids for `GET /v1/artifacts/{id}`. The page a
+             *     flow ended on may have no `pdf` though one was asked for and the flow
+             *     succeeded: the browser could not print it, and the sidecar's log says
+             *     why.
              */
             artifacts: {
                 [key: string]: string;

@@ -4250,6 +4250,33 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(run.final.result.error).toBeNull();
     });
 
+    it('ends a flow without its PDF where the page keeps the print shortcut, and asks for another browser (the third review of #116)', async () => {
+      await withContext('flow-print-swallowed', async (context) => {
+        const run = await flow(context, {
+          timeout_ms: 60_000,
+          actions: [
+            { action: 'goto', url: named('/print/swallowed') },
+            // The page hears the keys once it has the keyboard.
+            { action: 'click', selector: 'h1', timeout_ms: 10_000 },
+          ],
+          capture: { ...NO_CAPTURE, dom: true, pdf: {} },
+        });
+        expect(run.final.ok, JSON.stringify(run)).toBe(true);
+        expect(run.final.result).toMatchObject({ status: 200, error: null });
+        expect(run.final.result.dom_html).toContain('Not to be printed');
+        if (subject.name === 'chromium') {
+          // Chrome's prints are the driver's: no key is pressed.
+          expect(run.final.result.pdf).not.toBeNull();
+          expect(context.worn ?? null).toBeNull();
+          return;
+        }
+        expect(run.final.result.pdf).toBeNull();
+        expect(run.final.result.side_effects).toEqual(['beforeprint', 'afterprint']);
+        // No file will come: the next operation runs in a fresh browser.
+        expect(context.worn).toContain('a print ended without its file');
+      });
+    });
+
     it('shows the answer of a status no browser follows, and names nothing its `Location` points to (the fourth review of #112)', async () => {
       for (const code of [300, 305]) {
         const there = named(`/redirect/status?code=${code}`);

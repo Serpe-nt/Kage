@@ -50,7 +50,13 @@ export class EngineError extends Error {
  * of #116).
  */
 export class PrintUnavailable extends EngineError {
-  constructor(message: string) {
+  /**
+   * @param sent whether the print was asked of the browser all the same: the page may have seen its events (the third review of #116).
+   */
+  constructor(
+    message: string,
+    readonly sent = false,
+  ) {
     super('internal', message);
   }
 }
@@ -76,8 +82,9 @@ export interface EngineContext {
   /** What the engine really applied. */
   readonly applied: AppliedIdentity;
   /**
-   * Why the context's browser must be replaced before it loads anything
-   * more, with the same profile; `null` while it need not be. An engine
+   * Why the context's browser must be replaced before the next operation
+   * that loads pages, with the same profile; `null` while it need not be,
+   * which may change while an operation runs. An engine
    * whose browser never wears out leaves it out.
    */
   readonly worn?: string | null;

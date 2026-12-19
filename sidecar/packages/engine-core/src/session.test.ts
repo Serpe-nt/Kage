@@ -2379,8 +2379,18 @@ describe('a page that stops answering (F103)', () => {
 
   it('loses no other part of a flow’s final page to a PDF the browser could not print, and fails a step that asks for one (the second review of #116)', async () => {
     const { driver } = scriptedDriver();
+    // The flow's step was refused before its keys; its final page's print
+    // reached the browser, which wrote no file.
+    let asked = 0;
     Object.assign(driver, {
-      pdf: () => Promise.reject(new PrintUnavailable('the print before it is still running')),
+      pdf: () => {
+        asked += 1;
+        return Promise.reject(
+          asked === 1
+            ? new PrintUnavailable('the print before it is still running')
+            : new PrintUnavailable('no file came', asked === 2),
+        );
+      },
     });
     const on = new PageSession({
       driver,
@@ -2404,7 +2414,13 @@ describe('a page that stops answering (F103)', () => {
     const steps = events.flatMap((event) => (event.type === 'step' ? [event] : []));
     const final = events.flatMap((event) => (event.type === 'final' ? [event] : []))[0];
     expect(steps.map((step) => step.error)).toEqual([null, 'the print before it is still running']);
-    expect(final?.result).toMatchObject({ status: 200, final_url: site('/a'), pdf: null });
+    expect(final?.result).toMatchObject({
+      status: 200,
+      final_url: site('/a'),
+      pdf: null,
+      // The page may have seen the print all the same (the third review).
+      side_effects: ['beforeprint', 'afterprint'],
+    });
     expect(final?.result.dom_html).toContain('A page');
     // A navigation of its own is asked for again by its caller, whole.
     await expect(navigate(on, site('/b'), { capture: wanted })).rejects.toBeInstanceOf(

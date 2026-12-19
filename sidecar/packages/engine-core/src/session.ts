@@ -393,9 +393,10 @@ export class PageUnanswering extends Error {
 }
 
 /**
- * Work of a request that is over asked for its tab, which a request after
- * it has now (F252): step work a flow gave up on, still running after the
- * flow returned. It reads nothing of the tab and acts on nothing there.
+ * Work that is over asked for the tab (F252): a step's whose flow gave it
+ * up, while that flow's final page is captured or after the flow returned,
+ * when the tab is another request's. It reads nothing of the tab and acts
+ * on nothing there.
  */
 export class TabGivenUp extends Error {
   override readonly name = 'TabGivenUp';
@@ -1536,15 +1537,16 @@ export class PageSession {
   }
 
   /**
-   * Refuses work of a request that is over before it asks the driver for
-   * anything of the open tab, which is another request's (F252).
+   * Refuses work of a step or request that is over before it asks the
+   * driver for anything of the open tab (F252): it is the work's that goes
+   * on, the same request's or another's.
    *
    * @throws TabGivenUp for such work.
    */
   private mine(): void {
     if (this.stale() !== null) {
       throw new TabGivenUp(
-        'the request this work belonged to is over, and the tab is another request’s now',
+        'the step or request this work belonged to is over: nothing is asked of the tab',
       );
     }
   }
@@ -1780,7 +1782,9 @@ export class PageSession {
     // Work of a request that is over asks nothing of the tab, waits for no
     // answer, and marks nothing of the request after it (F252).
     if (this.stale() !== null) {
-      return new TabGivenUp('the request this read belonged to is over: the read is not asked');
+      return new TabGivenUp(
+        'the step or request this read belonged to is over: the read is not asked',
+      );
     }
     if (this.unanswering !== null) {
       return new PageUnanswering(this.unanswering.message);
@@ -3294,6 +3298,10 @@ export class PageSession {
         (thrown: unknown) => {
           if (extra.spareThePdf === true && thrown instanceof PrintUnavailable) {
             this.parts.log.warn({ url, err: thrown }, 'a flow ends without the PDF it asked for');
+            if (thrown.sent) {
+              // Asked for all the same: the page may have seen the print.
+              sideEffects.push('beforeprint', 'afterprint');
+            }
             return null;
           }
           return unlessUnanswering(thrown);

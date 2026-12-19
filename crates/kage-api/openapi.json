@@ -4548,7 +4548,7 @@
         "properties": {
           "artifacts": {
             "type": "object",
-            "description": "What was stored of the page, by kind (`dom_html`, `raw_body`,\n`screenshot`, `pdf`): ids for `GET /v1/artifacts/{id}`.",
+            "description": "What was stored of the page, by kind (`dom_html`, `raw_body`,\n`screenshot`, `pdf`): ids for `GET /v1/artifacts/{id}`. The page a\nflow ended on may have no `pdf` though one was asked for and the flow\nsucceeded: the browser could not print it, and the sidecar's log says\nwhy.",
             "additionalProperties": {
               "type": "string"
             },

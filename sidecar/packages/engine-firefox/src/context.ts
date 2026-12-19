@@ -201,7 +201,7 @@ const printFiles: PrintFiles = {
  * How long Firefox may take to write a print's file once its keys went out
  * (the review of #116). A heavy page's file may come long after the print
  * asking for it gave up. After this long without one nobody knows whether
- * it still comes: the browser is replaced before it loads anything more.
+ * it still comes: this browser prints nothing more.
  */
 const PRINT_LOST_MS = 120_000;
 
@@ -234,14 +234,23 @@ interface Press {
  * never by the time alone (the review of #116): a print that ended without
  * its file goes on holding it, and a print asked for meanwhile waits for it
  * within its own time. A file that has not come within
- * {@link PRINT_LOST_MS} of the keys is lost: the context prints nothing
- * more, and its browser must be replaced ({@link PdfPrinter.lost}).
+ * {@link PRINT_LOST_MS} of the keys is lost: the browser prints nothing
+ * more. From the moment a print ended without its file until that file
+ * came, the browser must not be given another operation that loads pages
+ * ({@link PdfPrinter.worn}): a page may keep the keys from the browser, and
+ * no file comes then at all (the third review of #116).
+ *
+ * Nothing ties a file to the keys that asked for it: a page that prints
+ * itself (`window.print()`) has the browser write the same file, and the
+ * first file that stops growing is taken for the one asked for.
  */
 export class PdfPrinter {
   /** Whether a print holds the file. */
   private busy = false;
   /** Whether the browser was asked for a file that never came. */
   private gone = false;
+  /** Whether a print ended without its file, which may still come. */
+  private awaited = false;
   /** Whether the context closed: the file is the next browser's now. */
   private closed = false;
 
@@ -260,7 +269,22 @@ export class PdfPrinter {
     private readonly lostMs: number = PRINT_LOST_MS,
   ) {}
 
-  /** Why the browser must be replaced before anything more is printed; `null` while it need not be. */
+  /**
+   * Why the browser must be replaced before its next operation that loads
+   * pages: a print whose keys went out ended without its file, which has
+   * not come since (the third review of #116). `null` while it need not be,
+   * and again once the file came.
+   */
+  get worn(): string | null {
+    return (
+      this.lost ??
+      (this.awaited
+        ? 'a print ended without its file, which Firefox may still write where the next one would be read'
+        : null)
+    );
+  }
+
+  /** Why nothing more is printed until the browser was replaced; `null` while prints go on. */
   get lost(): string | null {
     return this.gone
       ? `Firefox wrote no file for a print within ${String(this.lostMs)} ms of its keys, and may still write it where the next one would be read`
@@ -346,7 +370,10 @@ export class PdfPrinter {
         }
         size = current;
       }
-      throw new PrintUnavailable(`Firefox wrote no PDF within ${String(this.budgetMs)} ms`);
+      throw new PrintUnavailable(
+        `Firefox wrote no PDF within ${String(this.budgetMs)} ms`,
+        press.sent,
+      );
     } finally {
       // Marked at once; what it lets up is let up on the side.
       void keys.revoke();
@@ -364,6 +391,7 @@ export class PdfPrinter {
    * is never free again.
    */
   private async hold(press: Press): Promise<void> {
+    this.awaited = true;
     const ended = this.files.now();
     let size = -1;
     while (this.files.now() < (press.over ?? ended) + this.lostMs) {
@@ -375,6 +403,7 @@ export class PdfPrinter {
       if (current > 0 && current === size) {
         try {
           await this.files.remove(this.path);
+          this.awaited = false;
           this.busy = false;
           return;
         } catch {
@@ -602,7 +631,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
 
   /** A print whose file may still come where the next one would be read (the review of #116). */
   get worn(): string | null {
-    return this.printer.lost;
+    return this.printer.worn;
   }
 
   /**
@@ -731,6 +760,11 @@ export class FirefoxContext implements EngineContext, SessionDriver {
       this.parts.log.warn({ err: error }, 'closing the browser failed');
     } finally {
       await this.keepHeads();
+      // A page printed and not handed over is kept by nobody: the browser is
+      // gone, and no print reads the file any more (the third review of #116).
+      await rm(this.parts.pdfPath, { force: true }).catch((error: unknown) => {
+        this.parts.log.warn({ err: error }, 'a left print could not be removed');
+      });
       await this.parts.release();
     }
   }

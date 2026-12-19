@@ -662,7 +662,12 @@ A flow is a script of steps in one browser, by one persona:
 - The items of the job are the steps, each with `step.ok`,
   `step.duration_ms`, `step.paced_ms` and `step.opened_tabs`; an `extract`,
   `screenshot` or `pdf` step names a result of its own; the last item is the
-  page the flow ended on, always the flow's own page.
+  page the flow ended on, always the flow's own page. Its PDF may be
+  missing though the flow succeeded (a page that keeps the print shortcut
+  from the browser, a print that took too long; firefox personas): the
+  `artifacts` of that result have no `pdf`, and the sidecar's log says why
+  ("a flow ends without the PDF it asked for"). A `pdf` step that could
+  not print fails.
 - A tab the flow's page opens (a link with `target=_blank`) is the flow's
   (F184): the step during which it opened names its address in
   `opened_tabs`, no later step acts on it (the persona's hand and keys stay

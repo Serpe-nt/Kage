@@ -561,6 +561,10 @@ const routes = {
   // page: which of them a browser follows is its own choice (the fourth
   // review of #112).
   '/redirect/status': (_req, res, url) => send(res, Number(url.searchParams.get('code') ?? '302'), 'text/html; charset=utf-8', page('Choices', '<h1>Several choices</h1>'), { location: url.searchParams.get('to') ?? '/landing' }),
+  // A page that keeps the print shortcut from the browser (the third review
+  // of #116).
+  '/print/swallowed': (_req, res) =>
+    html(res, page('No printing', `<h1>Not to be printed</h1><script>addEventListener('keydown', (event) => { if (event.ctrlKey && event.key === 'p') event.preventDefault(); }, true);</script>`)),
   // The guard's pages (tests/e2e/guard.sh; F57, F166, F167): each sends the
   // client on to `to` by a redirect, a meta refresh, a script, a form that
   // submits itself, or a link a flow clicks. `/guard/secret` is the page a
