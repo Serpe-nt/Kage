@@ -551,8 +551,12 @@ const routes = {
   // A redirect to `to` that answers only after `ms` milliseconds (the
   // second review of #112).
   '/redirect/slow': (_req, res, url) => {
-    setTimeout(() => send(res, 302, 'text/plain', '', { location: url.searchParams.get('to') ?? '/landing' }), Number(url.searchParams.get('ms') ?? '1000'));
+    const timer = setTimeout(() => send(res, 302, 'text/plain', '', { location: url.searchParams.get('to') ?? '/landing' }), Number(url.searchParams.get('ms') ?? '1000'));
+    res.on('close', () => clearTimeout(timer));
   },
+  // A redirect's status with an empty `Location` and a page: Chrome shows
+  // the page, Firefox its own error page (the third review of #112).
+  '/redirect/empty': (_req, res) => send(res, 302, 'text/html; charset=utf-8', page('Nowhere', '<h1>Nowhere to go</h1>'), { location: '' }),
   // The guard's pages (tests/e2e/guard.sh; F57, F166, F167): each sends the
   // client on to `to` by a redirect, a meta refresh, a script, a form that
   // submits itself, or a link a flow clicks. `/guard/secret` is the page a

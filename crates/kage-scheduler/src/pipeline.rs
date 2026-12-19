@@ -119,7 +119,7 @@ use crate::backend::Backend;
 use crate::executor::{
     Arrival, AttemptExecutor, AttemptJob, AttemptOutput, BehaviorWish, CONTEXT_BUSY,
     CONTEXT_CONFLICT, FlowPlan, PlainJob, STORE_UNAVAILABLE, SiteExits, default_capture,
-    default_wait,
+    default_wait, found_no_answer,
 };
 use crate::forwarder::PlainRoute;
 use crate::metrics;
@@ -768,9 +768,10 @@ fn shown_by(course: &Course, output: &AttemptOutput) -> Option<String> {
     if output.outcome() == Outcome::SsrfDenied {
         return None;
     }
-    let unanswered = (output.courtesy == Courtesy::ServerError && found_no_answer(output))
-        .then(|| unanswered_at(output))
-        .flatten();
+    let unanswered = (output.courtesy == Courtesy::ServerError
+        && found_no_answer(output.outcome(), output.reason.as_deref()))
+    .then(|| unanswered_at(output))
+    .flatten();
     let ended = if let Some(unanswered) = unanswered {
         unanswered
     } else if output.status.is_some() {
@@ -787,21 +788,11 @@ fn shown_by(course: &Course, output: &AttemptOutput) -> Option<String> {
     (host != course.domain).then_some(host)
 }
 
-/// Whether an attempt ended on a navigation that found no answer: its time
-/// ran out, or no server answered (a refused or broken connection). An
-/// attempt that ended on the shown page's own answer (a 5xx) did not.
-fn found_no_answer(output: &AttemptOutput) -> bool {
-    output.outcome() == Outcome::Timeout
-        || matches!(
-            output.reason.as_deref(),
-            Some("navigation_failed" | "connection_failed")
-        )
-}
-
 /// The address the tab of a browser attempt was sent to and that had not
 /// answered when its page was captured: a web address only. One with no
 /// host (a redirect to `file:`, `data:`, `javascript:`) names no site, and
-/// the page's own address decides (review of #95).
+/// the page's own address decides (review of #95). One the SSRF guard
+/// refuses never gets here: the executor made the attempt `ssrf_denied`.
 fn unanswered_at(output: &AttemptOutput) -> Option<Url> {
     let page = output.page.as_ref()?;
     Url::parse(page.unanswered_url.as_deref()?)

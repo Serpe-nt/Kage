@@ -1010,6 +1010,64 @@ async fn a_flow_that_a_click_sent_to_a_refused_address_is_ssrf_denied_at_once() 
     lab.shut_down().await;
 }
 
+#[tokio::test]
+async fn a_click_to_a_denied_address_that_never_answered_is_the_guards_refusal() {
+    // The third review of #112: the tab still shows the page before, whose
+    // chain is fine, and the address the timeout would be booked to is one
+    // the guard refuses. It is booked to no host.
+    let mut lab = Lab::start(2, 149, BROWSER_FAST).await;
+    let clicked = || {
+        flow(&json!([
+            { "action": "goto", "url": site("/start") },
+            { "action": "click", "selector": "a.next" },
+        ]))
+    };
+    let silent = |address: &str| {
+        let message = format!("timeout: the page the tab was sent to ({address}) did not answer");
+        json!({
+            "fail": { "index": 1, "error": message },
+            "final": {
+                "url": site("/start"),
+                "final_url": site("/start"),
+                "unanswered_url": address,
+            },
+        })
+    };
+    let refused = "http://10.0.0.5/admin";
+    lab.chromium
+        .with(|sidecar| sidecar.next_flows.push_back(silent(refused)));
+
+    let report = lab.pipeline.fetch(clicked()).await.unwrap();
+
+    assert_eq!(report.outcome, Outcome::SsrfDenied, "{:?}", report.reason);
+    assert_eq!(report.attempts.len(), 1);
+    let last = report.last.as_ref().unwrap();
+    assert_eq!(
+        last.courtesy,
+        kage_core::schedule::politeness::Courtesy::NotTheSite
+    );
+    assert_eq!(last.final_url.as_deref(), Some(refused));
+    assert_eq!(last.flow, None);
+    assert_eq!(last.page.as_ref().unwrap().dom_html, None);
+
+    // An address the guard allows is a timeout, as ever.
+    lab.chromium.with(|sidecar| {
+        for _ in 0..4 {
+            sidecar
+                .next_flows
+                .push_back(silent("https://pay.example/checkout"));
+        }
+    });
+    let timed_out = lab.pipeline.fetch(clicked()).await.unwrap();
+    assert_eq!(
+        timed_out.outcome,
+        Outcome::Timeout,
+        "{:?}",
+        timed_out.reason
+    );
+    lab.shut_down().await;
+}
+
 /// F57 (QA round two, ssrf-01): under `security.resolve_on_host` every page
 /// a flow reached is judged by its addresses after the fact, as a
 /// navigation's chain is: a click that took the tab to a name of the
