@@ -1,4 +1,5 @@
 import type { InputDevice, KeyLevels, Lending, PointerButton } from '../behavior/device.js';
+import type { EngineLog } from '../engine.js';
 
 import { X11Connection, X11Error } from './connection.js';
 import {
@@ -270,6 +271,7 @@ export class X11Input implements InputDevice {
     private readonly xtest: number,
     rows: number[][],
     private readonly deadKeys: boolean,
+    private readonly log: EngineLog | null = null,
   ) {
     this.keymap = new Keymap(rows, connection.setup.minKeycode);
     this.rowWidth = rows[0]?.length ?? 2;
@@ -282,11 +284,13 @@ export class X11Input implements InputDevice {
    *   its dead key (`´`, then `e`), as a person does: only for a browser
    *   that composes the two on this display (default true). Otherwise such
    *   a letter is lent a key like any character the layout lacks.
+   * @param options.log where a display that refuses the keyboard's
+   *   announcement is said, once (the review of #115).
    * @throws {X11Error} when the display cannot be reached or has no XTEST extension.
    */
   static async open(
     display: string,
-    options: { readonly deadKeys?: boolean } = {},
+    options: { readonly deadKeys?: boolean; readonly log?: EngineLog } = {},
   ): Promise<X11Input> {
     const connection = await X11Connection.connect(display);
     try {
@@ -300,6 +304,7 @@ export class X11Input implements InputDevice {
         extension.majorOpcode,
         await connection.keyboardMapping(),
         options.deadKeys ?? true,
+        options.log ?? null,
       );
     } catch (error) {
       connection.close();
@@ -604,8 +609,12 @@ export class X11Input implements InputDevice {
         // The display refused the request: it will refuse it again, and
         // nothing is announced from now on. A connection that broke is
         // opened again at the next lending.
-        this.announcer =
-          error instanceof X11Error && error.code !== null ? Promise.resolve(null) : null;
+        if (error instanceof X11Error && error.code !== null) {
+          this.announcer = Promise.resolve(null);
+          this.announcerRefused(error);
+        } else {
+          this.announcer = null;
+        }
       }
     }
   }
@@ -641,10 +650,23 @@ export class X11Input implements InputDevice {
     } catch (error) {
       connection.close();
       if (error instanceof X11Error && error.code !== null) {
+        this.announcerRefused(error);
         return null;
       }
       throw error;
     }
+  }
+
+  /**
+   * Says once that the display refused the keyboard's announcement: from
+   * then on a key lent after a browser's first key may be named
+   * `"\u0000"` in Chrome (QA round four typing-01), silently otherwise.
+   */
+  private announcerRefused(error: X11Error): void {
+    this.log?.warn(
+      { display: this.display, error: error.message, x11_error_code: error.code },
+      'the display refused the keyboard announcement: none is sent from now on',
+    );
   }
 
   private position(key: string): KeyPosition | null {

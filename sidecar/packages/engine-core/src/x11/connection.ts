@@ -359,9 +359,12 @@ export class X11Connection {
    * Whether a window is shown and can take input (mapped, viewable and
    * not input-only), and its size.
    */
-  async windowState(
-    window: number,
-  ): Promise<{ readonly viewable: boolean; readonly width: number; readonly height: number }> {
+  async windowState(window: number): Promise<{
+    readonly viewable: boolean;
+    readonly overrideRedirect: boolean;
+    readonly width: number;
+    readonly height: number;
+  }> {
     const body = Buffer.alloc(4);
     body.writeUInt32LE(window, 0);
     const attributes = await this.request(OPCODE.getWindowAttributes, 0, body);
@@ -369,6 +372,8 @@ export class X11Connection {
     // Class 1 is InputOutput; map state 2 is Viewable.
     return {
       viewable: attributes.readUInt16LE(12) === 1 && attributes[26] === 2,
+      // A menu, a tooltip or a drop-down list: a window manager never focuses one.
+      overrideRedirect: attributes[27] === 1,
       width: geometry.readUInt16LE(16),
       height: geometry.readUInt16LE(18),
     };

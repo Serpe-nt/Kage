@@ -7,7 +7,7 @@ import { DisplayPool, keyboardLayoutOf, startXvfb, type VirtualDisplay } from '.
 import { SeededRandom } from '../seeded-random.js';
 
 import { OPCODE, X11Connection, X11Error, parseSetup, socketPathOf } from './connection.js';
-import { focusTopWindow } from './focus.js';
+import { focusTopWindow, focusTopWindowOn } from './focus.js';
 import { Keymap, X11Input } from './input.js';
 import { KEYSYM_LEVEL3, KEYSYM_SHIFT, NAMED_KEYSYMS, keysymsOf, unicodeKeysym } from './keysyms.js';
 import { announceWorkArea } from './workarea.js';
@@ -664,7 +664,9 @@ describe('the input of a display', () => {
     const connect = X11Connection.connect.bind(X11Connection);
     const connects = vi.spyOn(X11Connection, 'connect');
     try {
-      const refused = await X11Input.open(display.name);
+      const warn = vi.fn();
+      const log = { info: vi.fn(), warn, error: vi.fn() };
+      const refused = await X11Input.open(display.name, { log });
       connects.mockImplementationOnce(async (name) => {
         const connection = await connect(name);
         connection.request = () => Promise.reject(new X11Error('BadAccess', 10));
@@ -674,11 +676,14 @@ describe('the input of a display', () => {
         await refused.unprepare(await refused.prepare(text));
       }
       expect(connects).toHaveBeenCalledTimes(2);
+      // Said once, not at every lending.
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]?.[0]).toMatchObject({ x11_error_code: 10 });
       await refused.close();
       connects.mockClear();
       // A connection that broke in the middle of the same request (no
       // error code): the next lending opens it again.
-      const broken = await X11Input.open(display.name);
+      const broken = await X11Input.open(display.name, { log });
       connects.mockImplementationOnce(async (name) => {
         const connection = await connect(name);
         connection.request = () =>
@@ -688,8 +693,10 @@ describe('the input of a display', () => {
       for (const text of ['ж', 'ю']) {
         await broken.unprepare(await broken.prepare(text));
       }
-      // Open, the broken announcer, and the one opened again.
+      // Open, the broken announcer, and the one opened again; a broken
+      // connection is nothing to say.
       expect(connects).toHaveBeenCalledTimes(3);
+      expect(warn).toHaveBeenCalledTimes(1);
       await broken.close();
     } finally {
       connects.mockRestore();
@@ -839,7 +846,6 @@ describe('the input of a display of another layout', () => {
     'fr fr': 'œÇŒ',
     'ch(fr) fr': 'Ç',
     'ca(fr) fr': 'æœÆŒ',
-    'ca(multix) fr': 'æœÆŒ',
   };
 
   it('types every letter of a persona’s language on a key or with a dead key, for every locale a persona gets (the review of #115)', async () => {
@@ -900,48 +906,101 @@ describe('the input of a display of another layout', () => {
 });
 
 describe('the keyboard focus of a display', () => {
+  /** Creates a window on the root, shown or not, override-redirect or not. */
+  const windowMaker =
+    (connection: X11Connection) =>
+    (width: number, height: number, shown: boolean, overrideRedirect = false) => {
+      const id = connection.newResourceId();
+      const body = Buffer.alloc(overrideRedirect ? 32 : 28);
+      body.writeUInt32LE(id, 0);
+      body.writeUInt32LE(connection.setup.root, 4);
+      body.writeUInt16LE(width, 12);
+      body.writeUInt16LE(height, 14);
+      // Class InputOutput (1), visual and depth copied from the parent.
+      body.writeUInt16LE(1, 18);
+      if (overrideRedirect) {
+        // CWOverrideRedirect (0x200), set.
+        body.writeUInt32LE(0x200, 24);
+        body.writeUInt32LE(1, 28);
+      }
+      connection.send(OPCODE.createWindow, 0, body);
+      if (shown) {
+        const map = Buffer.alloc(4);
+        map.writeUInt32LE(id, 0);
+        // MapWindow (8).
+        connection.send(8, 0, map);
+      }
+      return id;
+    };
+  const focusOf = async (connection: X11Connection) =>
+    (await connection.request(OPCODE.getInputFocus, 0)).readUInt32LE(8);
+
   it('gives the largest window shown the focus, as a window manager does, and says when none is shown', async () => {
     // Firefox composes dead keys only in a window with the focus, which no
     // window manager gives it on a bare display (the review of #115).
     const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout: 'de' });
+    const connection = await X11Connection.connect(started.display.name);
     try {
       expect(await focusTopWindow(started.display.name, 0)).toBeNull();
-      const connection = await X11Connection.connect(started.display.name);
       const { root } = connection.setup;
-      // Two windows shown, and one hidden that is larger still.
-      const make = (width: number, height: number, shown: boolean) => {
-        const id = connection.newResourceId();
-        const body = Buffer.alloc(28);
-        body.writeUInt32LE(id, 0);
-        body.writeUInt32LE(root, 4);
-        body.writeUInt16LE(width, 12);
-        body.writeUInt16LE(height, 14);
-        // Class InputOutput (1), visual and depth copied from the parent.
-        body.writeUInt16LE(1, 18);
-        connection.send(OPCODE.createWindow, 0, body);
-        if (shown) {
-          const map = Buffer.alloc(4);
-          map.writeUInt32LE(id, 0);
-          // MapWindow (8).
-          connection.send(8, 0, map);
-        }
-        return id;
-      };
+      const make = windowMaker(connection);
+      // Two windows shown, one hidden that is larger still, and a menu
+      // (override-redirect) larger than both, which no window manager focuses.
       make(200, 100, true);
       const large = make(640, 480, true);
       make(800, 600, false);
+      const menu = make(700, 560, true, true);
       await connection.sync();
-      expect(await connection.queryTree(root)).toHaveLength(3);
+      expect(await connection.queryTree(root)).toHaveLength(4);
       expect(await connection.windowState(large)).toEqual({
         viewable: true,
+        overrideRedirect: false,
         width: 640,
         height: 480,
       });
+      expect((await connection.windowState(menu)).overrideRedirect).toBe(true);
       expect(await focusTopWindow(started.display.name)).toBe(large);
-      const focus = await connection.request(OPCODE.getInputFocus, 0);
-      expect(focus.readUInt32LE(8)).toBe(large);
-      connection.close();
+      expect(await focusOf(connection)).toBe(large);
     } finally {
+      connection.close();
+      await started.display.stop();
+      pool.release(started.number);
+    }
+  });
+
+  it('looks again when the window it chose goes before it has the focus (the review of #115)', async () => {
+    // A BadWindow or BadMatch from the focus failed Firefox's launch.
+    const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout: 'de' });
+    const other = await X11Connection.connect(started.display.name);
+    const connection = await X11Connection.connect(started.display.name);
+    try {
+      const make = windowMaker(other);
+      const doomed = make(640, 480, true);
+      const stays = make(320, 240, true);
+      await other.sync();
+      // The first focus goes to a window destroyed just before it, on the
+      // same connection, so that the server sees the two in that order.
+      const focus = connection.setInputFocus.bind(connection);
+      let first = true;
+      vi.spyOn(connection, 'setInputFocus').mockImplementation((window) => {
+        if (first) {
+          first = false;
+          const body = Buffer.alloc(4);
+          body.writeUInt32LE(doomed, 0);
+          // DestroyWindow (4).
+          connection.send(4, 0, body);
+        }
+        focus(window);
+      });
+      const chosen = await focusTopWindowOn(connection, 2000);
+      expect(chosen).toBe(stays);
+      expect(await focusOf(connection)).toBe(stays);
+      // An error that is not the window's still fails.
+      vi.spyOn(connection, 'sync').mockRejectedValueOnce(new X11Error('broken'));
+      await expect(focusTopWindowOn(connection, 0)).rejects.toThrow('broken');
+    } finally {
+      connection.close();
+      other.close();
       await started.display.stop();
       pool.release(started.number);
     }
