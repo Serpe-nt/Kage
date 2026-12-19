@@ -2029,7 +2029,8 @@ whose time ran out within a flow that goes on: from the moment the
 request is over (the next request is given the tab) or the step's grant
 is revoked, it keeps the tab and the document state of its own request,
 a tab that is closed by then, asks the page nothing (its reads fail at
-once), asks the driver for no picture, print or kept body of the tab,
+once), asks the driver for no picture, print or kept body of the tab
+(what it reads of the whole context, such as its cookies, is no tab's),
 and notes nothing in the state of the request or flow that goes on
 (F252; the review of #116). On Firefox, which prints every PDF of a
 context into one file (the profile names it), the prints are kept apart
