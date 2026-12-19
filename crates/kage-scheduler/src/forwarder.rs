@@ -13,11 +13,13 @@
 //!   exactly one persona. A persona that is unknown, retired or cooling,
 //!   or whose proxy cannot carry traffic, is refused. A context that
 //!   outlived its persona can never leave through another one's address.
-//!   Nor does a persona this forwarder was never asked to hand out
-//!   ([`ForwarderEgress::endpoint_for`]): a browser that a process killed
-//!   while it read a page left open in a sidecar holds a credential still
-//!   good after the restart, and its navigation would leave through the
-//!   new process's forwarder (QA round four's lock-05, F241).
+//!   Nor does the browser of a persona whose context this process does
+//!   not own ([`ForwarderEgress::own_browser`]): a browser that a process
+//!   killed while it read a page left open in a sidecar holds a
+//!   credential still good after the restart, and its navigation would
+//!   leave through the new process's forwarder (QA round four's lock-05,
+//!   F241). A browser's token differs from its http client's, which is
+//!   relayed always: an http client lives in this process only.
 //! - **Where to.** `CONNECT host:port` and absolute-form `http://`
 //!   requests only, and never to a target the SSRF guard refuses:
 //!   loopback, private, link-local and metadata addresses, local names,
@@ -97,8 +99,16 @@ const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
 /// Bytes read at once while relaying.
 const CHUNK: usize = 16 * 1024;
 
-/// What the token of a persona is made from, besides the key.
+/// What the token of a persona's browser is made from, besides the key.
+/// The same since 1.x: it is part of what opened a context in a sidecar,
+/// and a context is taken up after a restart or an upgrade only when it
+/// was opened with the same.
 const TOKEN_LABEL: &[u8] = b"kage-forwarder-token-v1";
+
+/// What the token of a persona's http client is made from, besides the
+/// key: another than its browser's, so that the forwarder tells the two
+/// apart (F241). It never leaves the process.
+const HTTP_TOKEN_LABEL: &[u8] = b"kage-forwarder-http-token-v1";
 
 /// What the token of a plain client's exit is made from, besides the key.
 const PLAIN_TOKEN_LABEL: &[u8] = b"kage-forwarder-plain-token-v1";
@@ -150,6 +160,10 @@ pub const UNREACHABLE_KEPT: Duration = Duration::from_secs(15);
 /// that was on its way was lost when the connection was dropped at once.
 /// What is still open at the end of this is dropped.
 pub const DRAIN_WITHIN: Duration = Duration::from_secs(2);
+
+/// How often the refusal of one persona's browser whose context this
+/// process does not own is logged at `info` (F241); between, at `debug`.
+pub const NOT_OWNED_LOGGED_EVERY: Duration = Duration::from_mins(1);
 
 /// Where a plain client's traffic leaves (spec §25): the host's own
 /// connection, or the one proxy of the pool that is a site's plain exit.
@@ -263,12 +277,21 @@ impl Tokens {
         Self { key }
     }
 
-    /// The token of a persona.
+    /// The token of a persona's browser.
     pub fn token(&self, persona: PersonaId) -> String {
+        self.persona_token(TOKEN_LABEL, persona)
+    }
+
+    /// The token of a persona's http client (F241).
+    pub fn http_token(&self, persona: PersonaId) -> String {
+        self.persona_token(HTTP_TOKEN_LABEL, persona)
+    }
+
+    fn persona_token(&self, label: &[u8], persona: PersonaId) -> String {
         let mut text = Hmac::<Sha256>::new_from_slice(&self.key).map_or_else(
             |_| String::new(),
             |mut mac| {
-                mac.update(TOKEN_LABEL);
+                mac.update(label);
                 mac.update(persona.as_uuid().as_bytes());
                 hex(&mac.finalize().into_bytes())
             },
@@ -316,20 +339,52 @@ impl Tokens {
     /// Who a credential names: a persona or a plain client's exit, when the
     /// token is theirs.
     pub fn verify_caller(&self, username: &str, password: &str) -> Option<Caller> {
-        let caller = Self::claimed(username)?;
-        let expected = match caller {
-            Caller::Plain(route) => self.plain_token(route),
-            Caller::Persona(persona) => self.token(persona),
-        };
-        // Compared without stopping at the first difference.
-        let equal = expected.len() == password.len()
-            && expected
-                .bytes()
-                .zip(password.bytes())
-                .fold(0_u8, |difference, (a, b)| difference | (a ^ b))
-                == 0;
-        (equal && !expected.is_empty()).then_some(caller)
+        self.verify_client(username, password)
+            .map(|(caller, _)| caller)
     }
+
+    /// Who a credential names and which of its clients presents it.
+    fn verify_client(&self, username: &str, password: &str) -> Option<(Caller, Client)> {
+        let caller = Self::claimed(username)?;
+        match caller {
+            Caller::Plain(route) => {
+                same(&self.plain_token(route), password).then_some((caller, Client::Plain))
+            }
+            Caller::Persona(persona) => {
+                if same(&self.token(persona), password) {
+                    Some((caller, Client::Browser))
+                } else if same(&self.http_token(persona), password) {
+                    Some((caller, Client::Http))
+                } else {
+                    None
+                }
+            }
+        }
+    }
+}
+
+/// Whether a token is the one expected, compared without stopping at the
+/// first difference.
+fn same(expected: &str, password: &str) -> bool {
+    !expected.is_empty()
+        && expected.len() == password.len()
+        && expected
+            .bytes()
+            .zip(password.bytes())
+            .fold(0_u8, |difference, (a, b)| difference | (a ^ b))
+            == 0
+}
+
+/// Which client of a caller presents its credential.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Client {
+    /// A persona's browser, in a sidecar: what this process opened, or a
+    /// context another process left open (F241).
+    Browser,
+    /// A persona's http client: in this process only.
+    Http,
+    /// A plain client of level 0: in this process only.
+    Plain,
 }
 
 /// Hands every persona the forwarder as its proxy, under the persona's own
@@ -337,8 +392,9 @@ impl Tokens {
 #[derive(Debug, Clone)]
 pub struct ForwarderEgress {
     tokens: Arc<Tokens>,
-    /// The personas handed the forwarder, shared with it.
-    handed: Arc<Handed>,
+    /// The personas whose browser context this process owns, shared with
+    /// the forwarder.
+    owned: Arc<Owned>,
     /// The forwarder as the sidecars reach it.
     advertised: (String, u16),
     /// The forwarder as this process reaches it.
@@ -369,24 +425,43 @@ impl ForwarderEgress {
     /// The forwarder as a client that leaves `via` reaches it, under the
     /// credential of `persona`, for the proxy `upstream`: what a persona's
     /// browser or http client is handed, and what the stand-in of a proxy's
-    /// self-test is handed (F105), which has an id and no persona row.
+    /// self-test is handed (F105), which has an id and no persona row. A
+    /// browser's and an http client's credential differ in their token.
     ///
-    /// The forwarder relays a persona's traffic only once it has been
-    /// handed out so (F241).
+    /// A browser's traffic is relayed only once this process owns its
+    /// context ([`Self::own_browser`], F241); an http client's always.
     pub fn endpoint_for(&self, persona: PersonaId, upstream: ProxyId, via: Via) -> ProxyEndpoint {
-        self.handed.hand(persona);
-        let (host, port) = match via {
-            Via::Browser => self.advertised.clone(),
-            Via::Http => (self.local.ip().to_string(), self.local.port()),
+        let (host, port, password) = match via {
+            Via::Browser => (
+                self.advertised.0.clone(),
+                self.advertised.1,
+                self.tokens.token(persona),
+            ),
+            Via::Http => (
+                self.local.ip().to_string(),
+                self.local.port(),
+                self.tokens.http_token(persona),
+            ),
         };
         ProxyEndpoint {
             id: upstream,
             host,
             port,
             username: Secret::new(persona.to_string()),
-            password: Secret::new(self.tokens.token(persona)),
+            password: Secret::new(password),
             scheme: ProxyScheme::Http,
         }
+    }
+
+    /// This process owns `persona`'s browser context: the forwarder relays
+    /// its browser from now on (F241).
+    pub fn own_browser(&self, persona: PersonaId) {
+        self.owned.own(persona);
+    }
+
+    /// Whether this process owns `persona`'s browser context.
+    pub fn owns_browser(&self, persona: PersonaId) -> bool {
+        self.owned.contains(persona)
     }
 }
 
@@ -394,15 +469,45 @@ impl Egress for ForwarderEgress {
     fn endpoint(&self, persona: &Persona, upstream: &ProxyEndpoint, via: Via) -> ProxyEndpoint {
         self.endpoint_for(persona.id, upstream.id, via)
     }
+
+    fn own_browser(&self, persona: PersonaId) {
+        Self::own_browser(self, persona);
+    }
+
+    fn owns_browser(&self, persona: PersonaId) -> bool {
+        Self::owns_browser(self, persona)
+    }
 }
 
-/// The personas a forwarder was asked to hand out in this process: the
-/// only ones whose traffic it relays (F241).
+/// When something was last logged loud of each persona.
 #[derive(Debug, Default)]
-struct Handed(Mutex<HashSet<PersonaId>>);
+struct Loud(Mutex<HashMap<PersonaId, Instant>>);
 
-impl Handed {
-    fn hand(&self, persona: PersonaId) {
+impl Loud {
+    /// Whether this is the first time within `every` for `persona`; then
+    /// it is the time of the persona's last.
+    fn first_within(&self, persona: PersonaId, now: Instant, every: Duration) -> bool {
+        let mut logged = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        logged.retain(|_, at| now.saturating_duration_since(*at) < every);
+        match logged.entry(persona) {
+            std::collections::hash_map::Entry::Occupied(_) => false,
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(now);
+                true
+            }
+        }
+    }
+}
+
+/// The personas whose browser context this process owns: the only
+/// browsers the forwarder relays (F241). Never pruned: one entry per
+/// persona the process ever opened a context of, as many as the pool's
+/// personas over its life, and a retired persona is refused by its route.
+#[derive(Debug, Default)]
+struct Owned(Mutex<HashSet<PersonaId>>);
+
+impl Owned {
+    fn own(&self, persona: PersonaId) {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -1266,9 +1371,11 @@ enum Refused {
     BadRequest,
     /// No credential, or not a persona's.
     Credential,
-    /// A persona this forwarder was never asked to hand out: a context
-    /// another process opened (F241).
-    NotHanded,
+    /// A persona's browser whose context this process does not own: one
+    /// another process left open (F241).
+    NotOwned,
+    /// The forwarder stops: nothing new goes out (F251).
+    Closing,
     /// Nothing may be fetched.
     Stopped(&'static str),
     /// The target is one the guard refuses.
@@ -1284,11 +1391,13 @@ enum Refused {
     Unreached(String),
     /// The proxy answered the tunnel with this `5xx` (a `502`, `503` or
     /// `504`): its exit could not reach the target, or it is overloaded
-    /// now; or, with `None`, a route with no upstream reached no address
-    /// of the target, or found none where that is no refusal of the
-    /// guard's (F246). The target's failed connection, never the proxy's
-    /// (spec §8.3, F108; QA round four's guard-03).
-    TargetUnreached(Option<u16>),
+    /// now. The target's failed connection, never the proxy's (spec §8.3,
+    /// F108; QA round four's guard-03).
+    TargetUnreached(u16),
+    /// A route with no upstream reached no address of the target, or
+    /// found none where that is no refusal of the guard's: the target's
+    /// failed connection, as a proxy's `5xx` for it is (F246).
+    NoAddressAnswered,
     /// The proxy answered the tunnel with this `4xx`, not a `407`: the
     /// provider will not carry the target (its blocklist, its policy).
     /// Not the proxy's own failure, and not the site's answer (F189).
@@ -1419,8 +1528,14 @@ pub struct Forwarder {
     /// Set when the forwarder stops: the connections under way wind down
     /// ([`DRAIN_WITHIN`]).
     closing: watch::Sender<bool>,
-    /// The personas this forwarder was asked to hand out (F241).
-    handed: Arc<Handed>,
+    /// The personas whose browser context this process owns (F241).
+    owned: Arc<Owned>,
+    /// How long a stop waits for the connections under way
+    /// ([`DRAIN_WITHIN`], or none: [`Self::set_drain`]).
+    drain: Mutex<Duration>,
+    /// When the refusal of each persona's browser was last logged at
+    /// `info` ([`NOT_OWNED_LOGGED_EVERY`]).
+    not_owned_logged: Loud,
 }
 
 impl Forwarder {
@@ -1463,7 +1578,9 @@ impl Forwarder {
             denials: Arc::new(Denials::default()),
             unreachable: Mutex::new(HashMap::new()),
             closing: watch::Sender::new(false),
-            handed: Arc::new(Handed::default()),
+            owned: Arc::new(Owned::default()),
+            drain: Mutex::new(DRAIN_WITHIN),
+            not_owned_logged: Loud::default(),
         });
         Ok((forwarder, listener))
     }
@@ -1488,7 +1605,7 @@ impl Forwarder {
     pub fn egress(&self) -> ForwarderEgress {
         ForwarderEgress {
             tokens: Arc::clone(&self.tokens),
-            handed: Arc::clone(&self.handed),
+            owned: Arc::clone(&self.owned),
             advertised: self.settings.advertised.clone(),
             local: self.local,
         }
@@ -1513,6 +1630,19 @@ impl Forwarder {
 
     fn stopped(&self) -> Option<&'static str> {
         *self.stop.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the forwarder stops: nothing new goes out then (F251).
+    fn is_closing(&self) -> bool {
+        *self.closing.borrow()
+    }
+
+    /// How long the next stop waits for the connections under way:
+    /// [`DRAIN_WITHIN`] by default, none for a server whose store is
+    /// fenced, which writes no count and must close its browsers within
+    /// its bound (review of #114).
+    pub fn set_drain(&self, within: Duration) {
+        *self.drain.lock().unwrap_or_else(PoisonError::into_inner) = within;
     }
 
     /// Resolves once the forwarder stops.
@@ -1559,11 +1689,15 @@ impl Forwarder {
         }
         drop(listener);
         self.closing.send_replace(true);
-        let drained = tokio::time::timeout(DRAIN_WITHIN, async {
-            while tasks.join_next().await.is_some() {}
-        })
-        .await;
-        if drained.is_err() {
+        let within = *self.drain.lock().unwrap_or_else(PoisonError::into_inner);
+        let drained = if within.is_zero() {
+            Err(())
+        } else {
+            tokio::time::timeout(within, async { while tasks.join_next().await.is_some() {} })
+                .await
+                .map_err(|_| ())
+        };
+        if drained.is_err() && !tasks.is_empty() {
             tracing::debug!(
                 open = tasks.len(),
                 "the forwarder stops: connections still open are dropped"
@@ -1578,8 +1712,9 @@ impl Forwarder {
         // Nothing sent, too much sent, or too slowly: no answer. Nothing
         // has gone to a proxy yet when the forwarder stops.
         let read = tokio::select! {
-            read = tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut client, &mut buffer)) => read,
+            biased;
             () = self.closed() => return,
+            read = tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut client, &mut buffer)) => read,
         };
         let Ok(Ok(Some(head))) = read else {
             return;
@@ -1589,6 +1724,23 @@ impl Forwarder {
             tracing::debug!(reason = ?refused, "the forwarder refused a connection");
         }
         let _ = client.shutdown().await;
+    }
+
+    /// Logs the refusal of a browser whose context this process does not
+    /// own: at `info` once per [`NOT_OWNED_LOGGED_EVERY`] per persona, at
+    /// `debug` between, so that a leftover page that polls does not fill
+    /// the log while its context idles.
+    fn log_not_owned(&self, persona: PersonaId, host: &str, port: u16) {
+        const MESSAGE: &str =
+            "the forwarder refused a browser whose context this process does not own";
+        if self
+            .not_owned_logged
+            .first_within(persona, Instant::now(), NOT_OWNED_LOGGED_EVERY)
+        {
+            tracing::info!(persona = %persona, host, port, "{MESSAGE}");
+        } else {
+            tracing::debug!(persona = %persona, host, port, "{MESSAGE}");
+        }
     }
 
     /// Checks one request and relays its connection.
@@ -1695,26 +1847,22 @@ impl Forwarder {
             // Not a request to a proxy: no answer.
             return Err(Refused::BadRequest);
         };
-        let Some(caller) = head
+        let Some((caller, from)) = head
             .credentials()
-            .and_then(|(username, password)| self.tokens.verify_caller(&username, &password))
+            .and_then(|(username, password)| self.tokens.verify_client(&username, &password))
         else {
             return self.ask_for_credential(client, &head, (&host, port)).await;
         };
         let tunnel = head.is_connect();
-        if let Caller::Persona(persona) = caller
-            && !self.handed.contains(persona)
+        if let (Caller::Persona(persona), Client::Browser) = (caller, from)
+            && !self.owned.contains(persona)
         {
-            // Its token is good, and no context of this process has it: a
-            // browser a killed process left open. Refused like a route,
+            // Its token is good, and this process does not own its
+            // context: a browser another process left open, or one still
+            // running another process's operation. Refused like a route,
             // noted nowhere: no attempt of this process is its.
-            tracing::info!(
-                persona = %persona,
-                host = %host,
-                port,
-                "the forwarder refused a persona it was not asked to hand out"
-            );
-            return refuse(client, tunnel, Refused::NotHanded).await;
+            self.log_not_owned(persona, &host, port);
+            return refuse(client, tunnel, Refused::NotOwned).await;
         }
         if let Err(reason) = self.check_target(&url, &host, port) {
             self.denials.record(caller, &host, &reason);
@@ -1752,6 +1900,11 @@ impl Forwarder {
         }
         if let Err(refused) = self.screen(caller, &host, port).await {
             return refuse(client, tunnel, refused).await;
+        }
+        // A connection whose head was read just before the forwarder
+        // stopped opens nothing new (F251).
+        if self.is_closing() {
+            return refuse(client, tunnel, Refused::Closing).await;
         }
         let mut server = match self.connect_upstream(&upstream).await {
             Ok(server) => server,
@@ -1820,7 +1973,7 @@ impl Forwarder {
                     proxy = %proxy,
                     host = %host,
                     port,
-                    status = status.unwrap_or_default(),
+                    status,
                     "the proxy could not reach the target of a tunnel"
                 );
             }
@@ -1856,6 +2009,9 @@ impl Forwarder {
                 return refuse(client, tunnel, Refused::Address(reason)).await;
             }
         };
+        if self.is_closing() {
+            return refuse(client, tunnel, Refused::Closing).await;
+        }
         let mut server = None;
         for address in addresses {
             let connecting = TcpStream::connect(SocketAddr::new(address, port));
@@ -1885,7 +2041,7 @@ impl Forwarder {
         client.write_all(answer).await.map_err(failed)?;
         self.relayed.fetch_add(1, Ordering::Relaxed);
         let _open = self.meter.open_tunnel(caller, host, port);
-        if !buffer.is_empty() {
+        if !buffer.is_empty() && !self.is_closing() {
             server.write_all(&buffer).await.map_err(failed)?;
             self.meter.add_for(payer, buffer.len() as u64, 0);
         }
@@ -1908,14 +2064,22 @@ impl Forwarder {
         (host, port): (&str, u16),
         reason: &str,
     ) -> Result<(), Refused> {
+        const MESSAGE: &str =
+            "the forwarder could not reach the target of a route with no upstream";
         self.meter.note_unreached(caller, host, port);
-        tracing::info!(
-            host = %host,
-            port,
-            %reason,
-            "the forwarder could not reach the target of a route with no upstream"
-        );
-        refuse(client, tunnel, Refused::TargetUnreached(None)).await
+        // The caller's fields as every other line names it (guard-01).
+        match caller {
+            Caller::Persona(persona) => {
+                tracing::info!(persona = %persona, host, port, %reason, "{MESSAGE}");
+            }
+            Caller::Plain(PlainRoute::Pool(proxy)) => {
+                tracing::info!(proxy = %proxy, host, port, %reason, "{MESSAGE}");
+            }
+            Caller::Plain(PlainRoute::Host) => {
+                tracing::info!(plain = "host", host, port, %reason, "{MESSAGE}");
+            }
+        }
+        refuse(client, tunnel, Refused::NoAddressAnswered).await
     }
 
     /// Records a refusal of `host` for its addresses as the guard's, and
@@ -2080,6 +2244,11 @@ impl Forwarder {
     ) -> Result<(), Refused> {
         let failed = |error: std::io::Error| Refused::Upstream(error.to_string());
         let gone = |error: std::io::Error| Refused::Unreached(error.to_string());
+        // The forwarder stopped while the proxy was being connected to:
+        // nothing goes out (F251).
+        if self.is_closing() {
+            return refuse(client, true, Refused::Closing).await;
+        }
         server.write_all(request).await.map_err(failed)?;
         self.meter.add_for(payer, request.len() as u64, 0);
 
@@ -2105,7 +2274,7 @@ impl Forwarder {
         }
         self.relayed.fetch_add(1, Ordering::Relaxed);
         let _open = self.meter.open_tunnel(caller, host, port);
-        if !early.is_empty() {
+        if !early.is_empty() && !self.is_closing() {
             server.write_all(&early).await.map_err(gone)?;
             self.meter.add_for(payer, early.len() as u64, 0);
         }
@@ -2154,31 +2323,37 @@ impl Forwarder {
                     (None, Some(asked)) => head.origin_form(&asked.url),
                     (_, None) => break,
                 };
-                if server_write.write_all(&request).await.is_err() {
+                // Nothing new goes out once the forwarder stops (F251).
+                if self.is_closing() || server_write.write_all(&request).await.is_err() {
                     break;
                 }
                 self.meter.add_for(payer, request.len() as u64, 0);
                 active.touch();
-                let sent = send_body(
-                    head.body(),
-                    &mut client_read,
-                    &mut server_write,
-                    &mut buffer,
-                    idle,
-                    &active,
-                )
-                .await;
-                match sent {
-                    Ok(bytes) => self.meter.add_for(payer, bytes, 0),
-                    Err(_) => break,
+                // The body is counted as far as it went, and cut off when
+                // the forwarder stops.
+                let count = |bytes| self.meter.add_for(payer, bytes, 0);
+                let sent = tokio::select! {
+                    biased;
+                    () = self.closed() => Err(std::io::ErrorKind::Interrupted.into()),
+                    sent = send_body(
+                        head.body(),
+                        (&mut client_read, &mut server_write),
+                        &mut buffer,
+                        (idle, &active),
+                        &count,
+                    ) => sent,
+                };
+                if sent.is_err() {
+                    break;
                 }
                 // The next request of the connection, when there is one.
                 // None once the forwarder stops: the answers under way
                 // still come.
                 let next = loop {
                     let read = tokio::select! {
-                        read = tokio::time::timeout(idle, read_head(&mut client_read, &mut buffer)) => read,
+                        biased;
                         () = self.closed() => break None,
+                        read = tokio::time::timeout(idle, read_head(&mut client_read, &mut buffer)) => read,
                     };
                     match read {
                         Ok(Ok(next)) => break next,
@@ -2252,7 +2427,7 @@ fn tunnel_refusal(status: u16) -> Option<Refused> {
     match status {
         200..=299 => None,
         400..=499 => Some(Refused::Tunnel(status)),
-        500..=599 => Some(Refused::TargetUnreached(Some(status))),
+        500..=599 => Some(Refused::TargetUnreached(status)),
         _ => Some(Refused::Upstream(format!(
             "the proxy answered the tunnel with {status}"
         ))),
@@ -2325,8 +2500,9 @@ async fn pump<R, W>(
     tokio::pin!(stop);
     loop {
         let read = tokio::select! {
-            read = tokio::time::timeout(idle, from.read(&mut chunk)) => read,
+            biased;
             () = &mut stop => break,
+            read = tokio::time::timeout(idle, from.read(&mut chunk)) => read,
         };
         let read = match read {
             Ok(Ok(0) | Err(_)) => break,
@@ -2412,29 +2588,26 @@ async fn read_status<R: AsyncRead + Unpin>(
 /// there.
 async fn send_body<R, W>(
     body: Body,
-    from: &mut R,
-    to: &mut W,
+    (from, to): (&mut R, &mut W),
     buffer: &mut Vec<u8>,
-    idle: Duration,
-    active: &Activity,
-) -> std::io::Result<u64>
+    (idle, active): (Duration, &Activity),
+    count: &impl Fn(u64),
+) -> std::io::Result<()>
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    let mut sent = 0_u64;
     match body {
         Body::None => {}
         Body::Length(length) => {
-            send_exact(length, from, to, buffer, idle, active).await?;
-            sent = length;
+            send_exact(length, (from, to), buffer, (idle, active), count).await?;
         }
         Body::Chunked => loop {
             // A chunk: its size line, its data, a line end. The last has
             // size zero and is followed by trailers and an empty line.
             let line = take_line(from, buffer, idle).await?;
             to.write_all(&line).await?;
-            sent += line.len() as u64;
+            count(line.len() as u64);
             let size = std::str::from_utf8(&line)
                 .ok()
                 .and_then(|text| text.trim().split(';').next())
@@ -2444,29 +2617,29 @@ where
                 loop {
                     let trailer = take_line(from, buffer, idle).await?;
                     to.write_all(&trailer).await?;
-                    sent += trailer.len() as u64;
+                    count(trailer.len() as u64);
                     if trailer == b"\r\n" {
                         break;
                     }
                 }
                 break;
             }
-            send_exact(size + 2, from, to, buffer, idle, active).await?;
-            sent += size + 2;
+            send_exact(size + 2, (from, to), buffer, (idle, active), count).await?;
         },
     }
     active.touch();
-    Ok(sent)
+    Ok(())
 }
 
-/// Relays exactly `length` bytes, first from `buffer`, then from `from`.
+/// Relays exactly `length` bytes, first from `buffer`, then from `from`,
+/// counting each write as it is made: a body cut off is counted as far as
+/// it went.
 async fn send_exact<R, W>(
     length: u64,
-    from: &mut R,
-    to: &mut W,
+    (from, to): (&mut R, &mut W),
     buffer: &mut Vec<u8>,
-    idle: Duration,
-    active: &Activity,
+    (idle, active): (Duration, &Activity),
+    count: &impl Fn(u64),
 ) -> std::io::Result<()>
 where
     R: AsyncRead + Unpin,
@@ -2476,6 +2649,7 @@ where
     let buffered = usize::try_from(left).map_or(buffer.len(), |left| left.min(buffer.len()));
     if buffered > 0 {
         to.write_all(&buffer[..buffered]).await?;
+        count(buffered as u64);
         buffer.drain(..buffered);
         left -= buffered as u64;
     }
@@ -2489,6 +2663,7 @@ where
             return Err(std::io::ErrorKind::UnexpectedEof.into());
         }
         to.write_all(&chunk[..read]).await?;
+        count(read as u64);
         active.touch();
         left -= read as u64;
     }
@@ -2529,8 +2704,8 @@ mod tests {
     use kage_core::secret::Secret;
 
     use super::{
-        Body, Caller, Counted, DENIALS_FORGOTTEN, Denials, Head, Meter, Payer, PlainRoute, Refused,
-        RouteRefusal, Tokens, base64_decode, base64_encode, target_of,
+        Body, Caller, Client, Counted, DENIALS_FORGOTTEN, Denials, Head, Meter, Payer, PlainRoute,
+        Refused, RouteRefusal, Tokens, base64_decode, base64_encode, target_of,
     };
 
     fn head(text: &str) -> Head {
@@ -2587,6 +2762,82 @@ mod tests {
             None
         );
         assert_eq!(format!("{tokens:?}"), "Tokens(..)");
+    }
+
+    /// F241: a persona's browser and its http client present tokens of
+    /// their own. The browser's is the one it always had (it is part of
+    /// what opened its context, which is taken up after an upgrade only
+    /// with the same); the values are pinned, and so is a plain client's,
+    /// which the fetch e2e's latency measurement makes itself.
+    #[test]
+    fn a_personas_browser_and_http_client_have_tokens_of_their_own() {
+        let tokens = Tokens::new(&[7; 32]);
+        let id = uuid::Uuid::parse_str("01900000-0000-7000-8000-000000000001").unwrap();
+        let persona = PersonaId::from_uuid(id);
+        assert_eq!(tokens.token(persona), "969c72de38c96fd3648fe517e494f108");
+        assert_eq!(
+            tokens.http_token(persona),
+            "3901f4a0ea1dcae3763a4d86419f9daf"
+        );
+        assert_eq!(
+            tokens.plain_token(PlainRoute::Pool(ProxyId::from_uuid(id))),
+            "7eb97ca7293096f49291d6aafa36d6cb"
+        );
+        let name = persona.to_string();
+        assert_eq!(
+            tokens.verify_client(&name, &tokens.token(persona)),
+            Some((Caller::Persona(persona), Client::Browser))
+        );
+        assert_eq!(
+            tokens.verify_client(&name, &tokens.http_token(persona)),
+            Some((Caller::Persona(persona), Client::Http))
+        );
+        assert_eq!(
+            tokens.verify(&name, &tokens.http_token(persona)),
+            Some(persona)
+        );
+        // Another persona's http token is no token of this one.
+        let other = PersonaId::new();
+        assert_eq!(tokens.verify_client(&name, &tokens.http_token(other)), None);
+    }
+
+    /// Review of #114: a leftover page that polls is logged at `info` once
+    /// a minute per persona, not at every connection.
+    #[test]
+    fn a_refused_browser_is_logged_loud_once_a_minute() {
+        let loud = super::Loud::default();
+        let (one, other) = (PersonaId::new(), PersonaId::new());
+        let every = std::time::Duration::from_mins(1);
+        let at = tokio::time::Instant::now();
+        assert!(loud.first_within(one, at, every));
+        assert!(!loud.first_within(one, at + every / 2, every));
+        assert!(loud.first_within(other, at + every / 2, every));
+        assert!(loud.first_within(one, at + every, every));
+        assert!(!loud.first_within(one, at + every * 3 / 2, every));
+    }
+
+    /// Review of #114: a body cut off is counted as far as it went.
+    #[tokio::test]
+    async fn a_request_body_is_counted_as_far_as_it_went() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        let counted = AtomicU64::new(0);
+        let mut from: &[u8] = b"abcd";
+        let mut to = Vec::new();
+        let mut buffer = b"xy".to_vec();
+        let sent = super::send_body(
+            Body::Length(10),
+            (&mut from, &mut to),
+            &mut buffer,
+            (std::time::Duration::from_secs(1), &super::Activity::new()),
+            &|bytes| {
+                counted.fetch_add(bytes, Ordering::Relaxed);
+            },
+        )
+        .await;
+        assert!(sent.is_err());
+        assert_eq!(to, b"xyabcd");
+        assert_eq!(counted.load(Ordering::Relaxed), 6);
     }
 
     #[test]
@@ -3030,7 +3281,7 @@ mod tests {
         for status in [500, 502, 503, 504, 599] {
             assert_eq!(
                 super::tunnel_refusal(status),
-                Some(Refused::TargetUnreached(Some(status))),
+                Some(Refused::TargetUnreached(status)),
                 "{status}"
             );
         }

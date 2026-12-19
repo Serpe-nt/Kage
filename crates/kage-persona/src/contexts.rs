@@ -63,6 +63,20 @@ pub trait Egress: Send + Sync + fmt::Debug {
     /// The endpoint to hand out for `persona`, whose own proxy is
     /// `upstream`.
     fn endpoint(&self, persona: &Persona, upstream: &ProxyEndpoint, via: Via) -> ProxyEndpoint;
+
+    /// This process owns `persona`'s browser context now: it opened it, or
+    /// took it up and found it running no operation. Before that the
+    /// browser's traffic may be another process's (a server killed while
+    /// its browser read a page), and a forwarder relays none of it (QA
+    /// round four's lock-05, F241). Nothing by default.
+    fn own_browser(&self, _persona: PersonaId) {}
+
+    /// Whether this process owns `persona`'s browser context
+    /// ([`Self::own_browser`]). `true` by default: an egress without a
+    /// forwarder holds nothing back.
+    fn owns_browser(&self, _persona: PersonaId) -> bool {
+        true
+    }
 }
 
 /// Straight to the provider's proxy: for a process without a forwarder.
@@ -204,6 +218,7 @@ pub struct Lease {
     engine: Engine,
     context: Uuid,
     reused: bool,
+    owned: bool,
     returned: bool,
     _alone: OwnedMutexGuard<()>,
 }
@@ -223,6 +238,18 @@ impl Lease {
     /// one it had.
     pub const fn reused(&self) -> bool {
         self.reused
+    }
+
+    /// Whether this process owns the context: it opened it, or took it up
+    /// running no operation ([`Egress::own_browser`], F241). A context
+    /// another process left running an operation is not owned until that
+    /// operation ends; its browser's traffic is not relayed meanwhile.
+    pub const fn owned(&self) -> bool {
+        self.owned
+    }
+
+    pub(crate) const fn set_owned(&mut self, owned: bool) {
+        self.owned = owned;
     }
 
     /// Gives the context back and leaves it open. `visiting` says whether
@@ -410,6 +437,7 @@ impl Contexts {
             engine: persona.engine,
             context: opened.context_id,
             reused: opened.reused,
+            owned: false,
             returned: false,
             _alone: alone,
         })
@@ -437,6 +465,9 @@ impl Contexts {
             engine,
             context,
             reused: true,
+            // Not asked here: the egress knows whether this process owns
+            // it ([`Egress::owns_browser`]).
+            owned: false,
             returned: false,
             _alone: alone,
         })
