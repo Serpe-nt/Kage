@@ -1820,9 +1820,14 @@ such a `304`, while Camoufox shows the 304's empty page under a history
 entry of its own. Such a capture carries nothing of the page the tab
 shows, whose address no check of it sees: no XHR, no console line, no
 challenge signal, no document (reviews of #106). A navigation that page
-starts is a document of its own, carrying nothing that came to the page
-before while it waited for its answer, and one where nothing answered
-is named as from that page (sched-01). That the tab shows something else
+starts is a document of its own, carrying no XHR, body or script that
+came to the page before while it waited for its answer; what comes
+between the answer and the browser's commit of the new document is still
+counted as the new document's, a window the browser bounds, not Kage
+(Chrome waits for body bytes to sniff a page sent without a
+`Content-Type`, so the next site decides how long it lasts). Console
+lines are the flow's, from its start, whatever page logged them: a known
+gap. One where nothing answered is named as from that page (sched-01). That the tab shows something else
 is noticed only when a step's watch or the next capture looks: by a
 response, or by an address other than the one the tab showed when the
 `goto` ended. Another document the browser brings back at that very

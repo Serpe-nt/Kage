@@ -236,6 +236,9 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
   // What only the browser's debugger saw of the latest navigation (F167).
   let unanswered: RedirectHop[] = [];
   const consoleLog = new ConsoleLog();
+  // What happens while the session lets the browser settle after a failed
+  // load, once (the review of #106).
+  let onSettle: (() => void) | null = null;
   const refuse = (what: string) => () => {
     driven.input.push(what);
     return Promise.reject(new Error(`no ${what} in this test`));
@@ -334,6 +337,8 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
       frames: () => [mainFrame],
       goto: (url, options) => {
         driven.loaded.push(url);
+        // The document the tab showed: a load the browser breaks off leaves it.
+        const shownUri = documentUri;
         documentUri = null;
         unanswered = [];
         title = 'A page';
@@ -403,6 +408,17 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
           );
           consoleLog.add({ level: 'info', source: 'console-api', text: 'polled', url: address });
           movesOnLook = sent('thenmoves');
+          documentUri = shownUri;
+          // With `settleanswers=<address>` a navigation of the page before
+          // is answered while the browser settles.
+          const settles = sent('settleanswers');
+          if (settles !== null) {
+            onSettle = () => {
+              const moved = answer(settles);
+              emit('request', moved.request());
+              emit('response', moved);
+            };
+          }
           return Promise.reject(new Error('page.goto: net::ERR_ABORTED'));
         }
         const toUnkept = sent('tounkept');
@@ -543,6 +559,10 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
             emit('response', there);
           }, 150);
         }
+        if (url.includes('polls')) {
+          // The page fetches, and its answer's body takes a while.
+          emit('response', fetched(site('/api/polls'), { ms: 300, first: () => undefined }));
+        }
         stuck = url.includes('stuck') || url.includes('crash');
         if (url.includes('crash')) {
           setTimeout(() => {
@@ -681,7 +701,12 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
             message: String(thrown),
             net_error: 'ERR_NAME_NOT_RESOLVED',
           },
-    settleAfterFailure: () => Promise.resolve(),
+    settleAfterFailure: () => {
+      const settle = onSettle;
+      onSettle = null;
+      settle?.();
+      return Promise.resolve();
+    },
     screenshot: () => Promise.reject(new Error('no screenshot in this test')),
     pdf: () => Promise.reject(new Error('no PDF in this test')),
     protocolOf: () => Promise.resolve('http/1.1'),
@@ -912,6 +937,59 @@ describe('the tab a request runs in (F96)', () => {
       site(`/nocontent?latemoves=${encodeURIComponent(site('/elsewhere'))}`),
     );
     expect(taken).toMatchObject({ status: 200, error: null, xhr: [] });
+  });
+
+  it('reads the final page as every step’s: a navigation the page starts meanwhile is a document of its own (review of #106)', async () => {
+    const xhr = { content_types: ['application/json'], max_bytes: 10_000 };
+    const { session: on } = session();
+    const events: FlowEvent[] = [];
+    const there = site('/there');
+    await on.flow(
+      {
+        actions: [{ action: 'goto', url: site(`/y?polls&later=${encodeURIComponent(there)}`) }],
+        capture: { ...capture, xhr },
+      },
+      env,
+      (event) => events.push(event),
+    );
+    // The page moved itself on while the final capture waited for the
+    // body of what it fetched: what it fetched is not the next page's.
+    expect(events.find((event) => event.type === 'final')).toMatchObject({
+      ok: true,
+      result: { final_url: there, status: 200, xhr: [] },
+    });
+  });
+
+  it('reports a flow’s goto answered with no page as the answer, whatever page the tab shows, and only while it is the tab’s state (review of #106)', async () => {
+    const finalOf = async (actions: FlowRequest['actions']) => {
+      const { session: on } = session();
+      const events: FlowEvent[] = [];
+      await on.flow({ actions, capture }, env, (event) => events.push(event));
+      return events.find((event) => event.type === 'final');
+    };
+    // The page before is Firefox's error page under the address it could
+    // not load: none of that is the answer's.
+    const empty = site('/nocontent');
+    expect(
+      await finalOf([
+        { action: 'goto', url: site(`/a?ffmoves=${encodeURIComponent(site('/gone'))}`) },
+        { action: 'goto', url: empty },
+      ]),
+    ).toMatchObject({
+      ok: true,
+      result: { url: empty, final_url: empty, status: 204, error: { code: 'aborted' } },
+    });
+    // A navigation of the page before was answered while the browser
+    // settled: that is a document of its own, and the tab's page now.
+    expect(
+      await finalOf([
+        { action: 'goto', url: site('/a') },
+        {
+          action: 'goto',
+          url: site(`/nocontent?settleanswers=${encodeURIComponent(site('/next'))}`),
+        },
+      ]),
+    ).toMatchObject({ ok: true, result: { status: 200, error: null } });
   });
 
   it('fails a way back from a redirect that led to an unkept 304 where the browser breaks it off (review of #106)', async () => {
