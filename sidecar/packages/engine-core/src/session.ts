@@ -1504,7 +1504,13 @@ export class PageSession {
   }
 
   private set document(state: DocumentState) {
-    (this.stale() ?? this.use).document = state;
+    const stale = this.stale();
+    if (stale !== null && stale === this.use) {
+      // A step whose grant was revoked, in a flow that goes on: what it
+      // still notes is dropped (the review of #116).
+      return;
+    }
+    (stale ?? this.use).document = state;
   }
 
   /**
