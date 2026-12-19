@@ -3209,13 +3209,18 @@ pages makes the visit longer, so under one seat, while
 the retry is served after the job's last page of the site and
 `scheduler.visit_idle`, asked again and told a later time at every turn
 meanwhile; a job whose deadline comes first fails it `expired: …`. It is
-asked again before its time when a page of the site says the visit may
-be over: a persona it may have read the page (in a crawl, a page of the
-same visitor's place), or one it may not have was blocked on it, which
-ends that persona's visit. It keeps its place in the job's order: a
-batch's item order, and among the crawl's pages that are asked again,
-ahead of the ones after it; a crawl's other places go on while a page
-waits for its own. A session's page excludes nobody, its persona is
+asked again before its time when a page of the site (in a crawl, of the
+retry's own place) says the visit may be over: a persona that did not
+try the retry read the page successfully, or one that tried it was
+blocked on it, which ends that persona's visit. Only the attempts that
+page made since it was last sent count: those of its earlier sends (a
+block long before, a job taken up again) say nothing of the visit now.
+Who else the retry may not have (a crawl's scouts and other places'
+visitors) is worked out again each time it is sent, from the crawl's
+order and the scheduler's scouts: the worker keeps only who tried it.
+It keeps its place in the job's order: a batch's item order, and in a
+crawl, ahead of the pages of its place that are asked again after it;
+a crawl's other places go on while a page waits for its own. A session's page excludes nobody, its persona is
 every page's, so its retry never waits by itself: it waits with the
 site. What an item waited for is not stored: a worker that takes the job
 up again lets an item whose request a persona tried wait by itself, and

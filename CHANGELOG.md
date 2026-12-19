@@ -9,6 +9,24 @@ version's date is the day, in UTC, its tag was made.
 
 ### Fixed
 
+- **A crawl's retry that waits by itself keeps only who tried it
+  (review of #109, F240).** It kept who it might not have when it began
+  to wait, the crawl's scouts and other places' visitors with those that
+  tried it; once a place changed visitor, that stale list kept it from
+  being asked again when it should. It now keeps the personas that tried
+  it; the rest is worked out again each time it is sent.
+- **A page asks a retry that waits by itself again only for what it did
+  since it was sent (review of #117, F240).** A page's report carries
+  its request's earlier attempts: a block of the retry's visitor long
+  before, or the reader of an earlier send when this one made no
+  attempt, asked the retry again while its visitor's visit went on, and
+  it was parked in the scheduler and told to wait once more. Only the
+  attempts of the page's last send count now, and only a persona whose
+  attempt read the page counts as its reader: one whose attempt failed
+  without a block says nothing of the visit.
+- **The tests of a key's daily page budget hold over midnight UTC.**
+  They wait out the last two minutes of a UTC day before their job
+  starts: one failed on a gate run at 23:59:57 UTC.
 - **A retry that waits for a visit to end holds no other page (QA round
   four, sched-03, F240).** Under `domain_concurrency: 1` a job's page
   whose first attempt failed may not have the persona that tried it, which
@@ -22,10 +40,10 @@ version's date is the day, in UTC, its tag was made.
   `visit_idle` past a job's five minutes of patience) the retry is
   served after the site's last page of the job and `visit_idle`, or
   fails `expired: …` at the job's deadline. It is asked again early when
-  a page of the site says the visit may be over (a persona the retry may
-  have read it, in a crawl in the same visitor's place, or one it may not
-  have was blocked on it); a crawl's other places go on while a page
-  waits for its own. A session's retry excludes
+  a page of the site (in a crawl, of the retry's own place) says the
+  visit may be over (a persona that did not try the retry read it, or
+  one that tried it was blocked on it); a crawl's other places go on
+  while a page waits for its own. A session's retry excludes
   nobody and still waits with its site. A worker that takes the job up
   again (a restart, a visitor's break) lets a retry a persona tried
   before wait by itself too. A job given back says the reason of the wait

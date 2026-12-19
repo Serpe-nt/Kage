@@ -582,9 +582,11 @@ It is taken up again by itself at that time. A page whose retry may not
 have the site's visitor (it failed on that persona, and the site allows
 one visitor at a time) waits by itself for that visit to end, which the
 site's other pages of the job make longer: they go on to the visitor
-meanwhile, and the retry is asked again early when a page says the visit
-may be over: a persona the retry may have read it, or one it may not
-have was blocked on it (F240). A job waits at most
+meanwhile, and the retry is asked again early when a page of the site
+(in a crawl, of the retry's own place) says the visit may be over: a
+persona that did not try the retry read it successfully, or one that
+tried it was blocked on it, in the attempts that page made since it was
+last sent (F240). A job waits at most
 `jobs.max_age` (7 days) from its acceptance (`deadline`); past it the
 items left fail with `expired: <reason>` and the job ends `partial`.
 `POST /v1/jobs/{id}/cancel` ends it earlier: what waits is cancelled at
