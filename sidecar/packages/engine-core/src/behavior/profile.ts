@@ -94,13 +94,13 @@ export const HUMAN_BOUNDS = {
   /**
    * From one press of a key to the next press of the same key, tapped
    * again and again (a `select`'s arrows): slower than typing's keys, which
-   * alternate fingers. Around 1.5 times the persona's key interval.
+   * alternate fingers. Around the persona's median key interval plus 70 ms.
    */
   keyRepeatMs: [140, 300],
   /**
    * From the hand's last pointer input (a click, the wheel) to its first
-   * key: the hand goes from the mouse to the keyboard. Around three times
-   * the persona's Fitts intercept.
+   * key: the hand goes from the mouse to the keyboard. Around 330 to 560
+   * ms, by the persona's Fitts intercept.
    */
   handTravelMs: [250, 700],
   keyIntervalMedian: [105, 185],

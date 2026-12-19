@@ -32,7 +32,7 @@ import {
 } from './pace.js';
 import { HUMAN_BOUNDS, MOTOR_PROFILE_LABEL, motorProfile, profileVector } from './profile.js';
 import { drawDwell, planFlick, readingPause, scrollsBack } from './scroll.js';
-import { REPRESS_MS, keyIntervals, planTyping } from './typing.js';
+import { REPRESS_MS, drawHandTravel, drawKeyRepeat, keyIntervals, planTyping } from './typing.js';
 
 /** Twenty personas, as many as the pool has proxies. */
 const SEEDS = Array.from({ length: 20 }, (_unused, index) =>
@@ -1391,6 +1391,30 @@ describe('a persona at its mouse and keyboard', () => {
     // Not a metronome either, and at most seven a second.
     expect(new Set(gaps.map((gap) => Math.round(gap))).size).toBeGreaterThan(10);
     expect(20_000 / gaps.slice(0, 19).reduce((sum, gap) => sum + gap, 0)).toBeLessThan(7);
+  });
+
+  it('draws a key tapped again and the hand’s way to the keyboard inside their bounds, none piled on a bound (the review of #115)', () => {
+    // Clamped, a fast hand's draws sat on 140 ms (a third of them) and on
+    // 250 ms (two in five): a select's arrows at one fixed pace.
+    for (const [draw, [min, max], label] of [
+      [drawKeyRepeat, HUMAN_BOUNDS.keyRepeatMs, 'repeat'],
+      [drawHandTravel, HUMAN_BOUNDS.handTravelMs, 'travel'],
+    ] as const) {
+      for (let index = 0; index < 160; index += 1) {
+        const hand = motorProfile(index.toString(16).padStart(64, '0'));
+        const random = stream(label, index.toString(16).padStart(64, '0'));
+        const values = Array.from({ length: 200 }, () => draw(hand, random));
+        expect(Math.min(...values)).toBeGreaterThanOrEqual(min);
+        expect(Math.max(...values)).toBeLessThanOrEqual(max);
+        const onBound = values.filter((value) => value === min || value === max);
+        expect(onBound).toEqual([]);
+        expect(new Set(values.map((value) => Math.round(value / 10))).size).toBeGreaterThan(5);
+      }
+    }
+    // The same profile and stream draw the same.
+    const hand = motorProfile(seed);
+    expect(drawKeyRepeat(hand, stream('again'))).toBe(drawKeyRepeat(hand, stream('again')));
+    expect(drawHandTravel(hand, stream('again'))).toBe(drawHandTravel(hand, stream('again')));
   });
 
   it('takes the time a hand takes from the mouse to the keyboard, and keeps a typist’s gap after typing (the review of #115)', async () => {
