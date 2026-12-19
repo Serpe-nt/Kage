@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE requests SET job_id = $1\n                 WHERE id = ANY($2) AND job_id IS NULL AND api_key_id = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e724a7aefd7a9017d715cb0ea8fecb135fcb57130b804e3df86e9143c8e76b50"
+}

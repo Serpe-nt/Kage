@@ -83,8 +83,10 @@ version's date is the day, in UTC, its tag was made.
   one claim, a safety net; the attempt whose number the other runner wrote
   first is logged, not stored; a runner that lost the job stops at the
   first request it would have ended, and a request a carried fetch wrote
-  after its job is made the job's instead of being taken for a lease
-  lost. A request taken up again whose last attempt read the page but
+  after its job is made the job's (only a request of the job's key)
+  instead of being taken for a lease lost, and `GET /v1/results` finds
+  its item while it is no job's yet, where it answered after a while
+  that the server stopped. A request taken up again whose last attempt read the page but
   whose result was never written, with no attempt left, ends
   `provider_error`, `interrupted`, where it ended `ok` with no page
   (review of #113's second and third rounds).

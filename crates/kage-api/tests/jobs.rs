@@ -2965,16 +2965,21 @@ async fn carried_and_lost(adopted: bool) {
         .await
         .unwrap();
     // The job's creation made the request the job's; one written after it
-    // is no job's.
+    // is no job's. Here it is older than a request that is taken for lost
+    // when nothing holds it (review of #113's fourth round).
     if !adopted {
-        sqlx::query("UPDATE requests SET job_id = NULL WHERE id = $1")
-            .bind(request.as_uuid())
-            .execute(store.pool())
-            .await
-            .unwrap();
+        sqlx::query(
+            "UPDATE requests SET job_id = NULL, created_at = created_at - interval '2 hours'
+             WHERE id = $1",
+        )
+        .bind(request.as_uuid())
+        .execute(store.pool())
+        .await
+        .unwrap();
     }
     let waiting = api.get(&token, &format!("/v1/results/{request}")).await;
-    assert_eq!(waiting.status, StatusCode::ACCEPTED);
+    assert_eq!(waiting.status, StatusCode::ACCEPTED, "{:?}", waiting.json());
+    assert_eq!(waiting.json()["job_id"], job.to_string());
 
     let work = api.work();
     let done = api.job_until(&token, &job.to_string(), ended).await;

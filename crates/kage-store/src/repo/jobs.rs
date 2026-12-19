@@ -319,8 +319,8 @@ impl JobRepo<'_> {
     /// lease until `lease_until`: a fetch that is under way in that worker
     /// and is carried on as a job. No other worker claims it while the
     /// lease is renewed. `token` is the lease's, new for this job
-    /// ([`Lease`]). The requests its items name, accepted by themselves,
-    /// are made the job's in the same transaction; one that is not written
+    /// ([`Lease`]). The requests its items name, accepted by themselves
+    /// under the job's key, are made the job's in the same transaction; one that is not written
     /// yet is made the job's when its end is written under the lease
     /// ([`super::ResultRepo::insert_under`]; review of #113).
     ///
@@ -417,9 +417,11 @@ impl JobRepo<'_> {
                 .filter_map(|item| item.request_id.map(|id| id.as_uuid()))
                 .collect();
             sqlx::query!(
-                "UPDATE requests SET job_id = $1 WHERE id = ANY($2) AND job_id IS NULL",
+                "UPDATE requests SET job_id = $1
+                 WHERE id = ANY($2) AND job_id IS NULL AND api_key_id = $3",
                 job.id.as_uuid(),
                 &requests,
+                job.api_key_id.as_uuid(),
             )
             .execute(&mut *transaction)
             .await?;

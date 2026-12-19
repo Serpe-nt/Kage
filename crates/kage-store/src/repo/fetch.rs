@@ -168,14 +168,18 @@ impl RequestRepo<'_> {
 
     /// Makes a request that was accepted by itself part of a job: a
     /// synchronous fetch that outlasted its wall time and is carried on as
-    /// one (spec §8.4). Returns whether the request exists.
+    /// one (spec §8.4). Only a request of no job, or of this one, and of
+    /// the job's key is made the job's (review of #113). Returns whether it
+    /// is the job's now.
     ///
     /// # Errors
     ///
     /// Fails when the query fails.
     pub async fn adopt(&self, id: RequestId, job_id: JobId) -> Result<bool, StoreError> {
         let done = sqlx::query!(
-            "UPDATE requests SET job_id = $2 WHERE id = $1",
+            "UPDATE requests SET job_id = $2
+             WHERE id = $1 AND (job_id IS NULL OR job_id = $2)
+               AND api_key_id IS NOT DISTINCT FROM (SELECT api_key_id FROM jobs WHERE id = $2)",
             id.as_uuid(),
             job_id.as_uuid(),
         )
@@ -450,9 +454,10 @@ impl ResultRepo<'_> {
     /// [`StoreError::LeaseLost`] when the job is not held under `lease`;
     /// [`StoreError::OtherJob`] when the request is another job's; in both
     /// nothing is written. [`StoreError::Conflict`] when the request
-    /// already has a result. A request of no job is made the lease's job's:
-    /// a fetch carried on as a job whose request was written after the job
-    /// (review of #113).
+    /// already has a result. A request of no job and of the job's key is
+    /// made the lease's job's: a fetch carried on as a job whose request
+    /// was written after the job; one of another key is
+    /// [`StoreError::OtherJob`] too (review of #113).
     pub async fn insert_under(
         &self,
         record: &FetchRecord,
@@ -463,7 +468,8 @@ impl ResultRepo<'_> {
         insert_result(&mut *transaction, record).await?;
         let ended = sqlx::query!(
             "UPDATE requests SET outcome = $2, finished_at = $3, job_id = $4
-             WHERE id = $1 AND (job_id = $4 OR job_id IS NULL)",
+             WHERE id = $1 AND (job_id = $4 OR job_id IS NULL)
+               AND api_key_id IS NOT DISTINCT FROM (SELECT api_key_id FROM jobs WHERE id = $4)",
             record.request_id.as_uuid(),
             record.outcome.as_str(),
             record.created_at,
