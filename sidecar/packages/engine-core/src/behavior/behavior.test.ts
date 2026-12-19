@@ -1395,7 +1395,7 @@ describe('a persona at its mouse and keyboard', () => {
 
   it('presses a chord again as the same keys again, and another chord as other keys (the review of #115)', async () => {
     // The chord's first modifier was compared with the last chord's key:
-    // Shift+Tab again had no wait after Tab came up.
+    // Shift+Tab again got a key interval, and no wait for Shift to come up.
     const keys: [string, string, number][] = [];
     let now = () => 0;
     const parts = rig({
@@ -1403,23 +1403,27 @@ describe('a persona at its mouse and keyboard', () => {
       onKeyUp: (key) => keys.push(['up', key, now()]),
     });
     now = parts.elapsed;
-    await parts.human.chord(['Shift'], 'Tab');
-    await parts.human.chord(['Shift'], 'Tab');
+    for (let step = 0; step < 20; step += 1) {
+      await parts.human.chord(['Shift'], 'Tab');
+    }
     await parts.human.chord(['Alt'], 'Tab');
-    const shiftDowns = keys.filter(([action, key]) => action === 'down' && key === 'Shift');
-    const shiftUps = keys.filter(([action, key]) => action === 'up' && key === 'Shift');
-    const altDown = keys.find(([action, key]) => action === 'down' && key === 'Alt');
-    const firstTabDown = keys.find(([action, key]) => action === 'down' && key === 'Tab');
-    // The same chord: a finger's repeat from the last chord's key, and a
-    // moment after its last key (Shift) came up.
-    const again = (shiftDowns[1]?.[2] ?? 0) - (firstTabDown?.[2] ?? 0);
-    expect(again).toBeGreaterThanOrEqual(HUMAN_BOUNDS.keyRepeatMs[0] - 0.11);
-    expect((shiftDowns[1]?.[2] ?? 0) - (shiftUps[0]?.[2] ?? 0)).toBeGreaterThanOrEqual(
-      REPRESS_MS[0] - 0.11,
-    );
-    // Another chord: a key interval.
-    const tabDowns = keys.filter(([action, key]) => action === 'down' && key === 'Tab');
-    const other = (altDown?.[2] ?? 0) - (tabDowns[1]?.[2] ?? 0);
+    const at = (action: string, key: string) =>
+      keys.filter(([what, which]) => what === action && which === key).map(([, , when]) => when);
+    const shiftDowns = at('down', 'Shift');
+    const shiftUps = at('up', 'Shift');
+    const tabDowns = at('down', 'Tab');
+    for (let index = 1; index < 20; index += 1) {
+      // A finger's repeat from the last chord's key, and a moment after
+      // its last key (Shift) came up.
+      expect((shiftDowns[index] ?? 0) - (tabDowns[index - 1] ?? 0)).toBeGreaterThanOrEqual(
+        HUMAN_BOUNDS.keyRepeatMs[0] - 0.11,
+      );
+      expect((shiftDowns[index] ?? 0) - (shiftUps[index - 1] ?? 0)).toBeGreaterThanOrEqual(
+        REPRESS_MS[0] - 0.11,
+      );
+    }
+    // Another chord: a key interval from the last chord's key.
+    const other = (at('down', 'Alt')[0] ?? 0) - (tabDowns[19] ?? 0);
     expect(other).toBeGreaterThanOrEqual(HUMAN_BOUNDS.keyIntervalMs[0] - 0.11);
   });
 
