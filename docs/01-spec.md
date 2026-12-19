@@ -2971,7 +2971,11 @@ fetched; a job is refused so when it is accepted, and its item when it
 is run. A session opened with a `domain` keeps its persona from becoming
 the scout of the domain's site while it is open (F248), so that it can
 meet `robots.scout` only when it was opened for no host, or for one
-whose scout its persona was already.
+whose scout its persona was already. The sessions of every key count: a
+key that holds sessions for a site on every ready persona leaves the
+site with nobody to ask for its `robots.txt` for every key
+(`robots_no_scout`) until they end; a cap on a key's sessions is not
+made yet (review of #113).
 
 ### 16.4 FetchRequest
 

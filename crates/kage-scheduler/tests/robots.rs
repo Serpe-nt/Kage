@@ -1060,6 +1060,35 @@ async fn a_persona_whose_session_is_open_for_a_site_never_scouts_it() {
     assert_eq!(drawn[0], drawn[1]);
 }
 
+/// Review of #113: the choice of a scout is held per site. A session
+/// being opened for one site (which holds its site's choice while it is
+/// stored) never holds up the choice of another site's scout, and holds up
+/// its own site's until it is stored.
+#[tokio::test(start_paused = true)]
+async fn the_choice_of_one_sites_scout_never_waits_for_another_site() {
+    let mut world = World::new(3, SITES);
+    let held = world.pipeline.choosing_scouts("other.example").await;
+    let chosen = tokio::time::timeout(
+        Duration::from_secs(5),
+        world.pipeline.replace_scout("enforced.example"),
+    )
+    .await
+    .expect("another site's choice held this one up")
+    .unwrap();
+    assert!(chosen.is_some());
+    drop(held);
+
+    // Its own site's choice waits, and goes on once the guard is gone.
+    let held = world.pipeline.choosing_scouts("enforced.example").await;
+    let pipeline = world.pipeline.clone();
+    let waiting = tokio::spawn(async move { pipeline.replace_scout("enforced.example").await });
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(!waiting.is_finished());
+    drop(held);
+    assert!(waiting.await.unwrap().unwrap().is_some());
+    world.shut_down().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_persona_that_has_not_read_a_site_for_a_month_may_scout_it() {
     // Both personas read the site; one of them 29 days ago. Nobody asks.

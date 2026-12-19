@@ -464,7 +464,11 @@ impl Backend for MemoryBackend {
             .state()
             .sessions
             .iter()
-            .filter(|(host, _, ends)| (host == site || host.ends_with(&below)) && *ends > now)
+            .filter(|(host, _, ends)| {
+                (host.trim_start_matches('[').trim_end_matches(']') == site
+                    || host.ends_with(&below))
+                    && *ends > now
+            })
             .map(|(_, persona, _)| *persona)
             .collect();
         personas.sort_unstable();

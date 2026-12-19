@@ -304,13 +304,14 @@ impl Pipeline {
         self.site_scout(&kage_crawl::site::of_host(&host)).await
     }
 
-    /// Holds the choice of scouts: while the guard lives, no site is
-    /// given a scout. A session for a host is opened under it, so that the
-    /// scout looked up for the session's site is still the scout once the
-    /// session is stored, and a scout chosen after it sees the session
-    /// (QA round four's F248).
-    pub async fn choosing_scouts(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.desk.choosing.lock().await
+    /// Holds the choice of `site`'s scout: while the guard lives, the site
+    /// is given no scout, and every other site may be. A new session for a
+    /// host of the site is stored under it, so that the scout looked up
+    /// under it is still the scout once the session is stored, and a scout
+    /// chosen after it sees the session (QA round four's F248; one lock per
+    /// site since the review of #113).
+    pub async fn choosing_scouts(&self, site: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        self.desk.choosing(site).lock_owned().await
     }
 
     async fn choose_scout(
@@ -320,7 +321,7 @@ impl Pipeline {
         readers: &[PersonaId],
         readers_needed: usize,
     ) -> Result<Option<PersonaId>, SchedulerError> {
-        let _one = self.desk.choosing.lock().await;
+        let _one = self.desk.choosing(site).lock_owned().await;
         let remembered = self.backend().scout(site).await?;
         let personas = self.backend().personas().await?;
         let mut all_readers = self.backend().readers(site, self.lately()).await?;
@@ -366,7 +367,7 @@ impl Pipeline {
     ///
     /// Fails when the backend fails.
     pub async fn replace_scout(&self, site: &str) -> Result<Option<NewScout>, SchedulerError> {
-        let _one = self.desk.choosing.lock().await;
+        let _one = self.desk.choosing(site).lock_owned().await;
         let previous = self.backend().scout(site).await?;
         let personas = self.backend().personas().await?;
         let mut readers = self.backend().readers(site, self.lately()).await?;

@@ -44,6 +44,23 @@ pub struct Pinned {
     pub created: bool,
 }
 
+/// What [`Sessions::prepare`] found under a session's id.
+#[derive(Debug)]
+pub enum Opening {
+    /// The session is open: it stays as it is, with a use recorded.
+    Open(Box<Pinned>),
+    /// A new session, for [`Sessions::open_prepared`] to store.
+    New(Prepared),
+}
+
+/// A new session's id and the personas it may be pinned to, the best
+/// first. Only [`Sessions::prepare`] makes one.
+#[derive(Debug)]
+pub struct Prepared {
+    id: SessionId,
+    ranked: Vec<Persona>,
+}
+
 /// The sessions service.
 #[derive(Debug, Clone)]
 pub struct Sessions {
@@ -136,14 +153,36 @@ impl Sessions {
         domain: Option<String>,
         allowed: impl Fn(&Persona) -> bool,
     ) -> Result<Pinned, SessionError> {
+        match self.prepare(key, id, allowed).await? {
+            Opening::Open(pinned) => Ok(*pinned),
+            Opening::New(prepared) => self.open_prepared(key, prepared, domain, |_| true).await,
+        }
+    }
+
+    /// The first half of [`Sessions::open_for`], which reads and writes
+    /// nothing a scout's choice reads: the key's open session with this
+    /// id, or else the personas a new one may be pinned to, the ready ones
+    /// `allowed` lets through, fewest open sessions first. A caller that
+    /// must hold something while the session is stored holds it for
+    /// [`Sessions::open_prepared`] alone (review of #113).
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store fails.
+    pub async fn prepare(
+        &self,
+        key: ApiKeyId,
+        id: Option<SessionId>,
+        allowed: impl Fn(&Persona) -> bool,
+    ) -> Result<Opening, SessionError> {
         if let Some(id) = &id
             && let Some(pinned) = self.resolve(key, id).await?
         {
-            return Ok(pinned);
+            return Ok(Opening::Open(Box::new(pinned)));
         }
         let id = id.unwrap_or_else(SessionId::mint);
         let now = self.clock.now();
-        let mut chosen: Option<(u64, u64, Persona)> = None;
+        let mut ranked: Vec<((u64, u64), Persona)> = Vec::new();
         for persona in self.store.personas().list_live().await? {
             if !persona.is_ready() || !allowed(&persona) {
                 continue;
@@ -153,17 +192,36 @@ impl Sessions {
                 .sessions()
                 .count_for_persona(persona.id, now)
                 .await?;
-            let rank = (load, tie_break(key, &id, persona.id));
-            if chosen
-                .as_ref()
-                .is_none_or(|(load, tie, _)| rank < (*load, *tie))
-            {
-                chosen = Some((rank.0, rank.1, persona));
-            }
+            ranked.push(((load, tie_break(key, &id, persona.id)), persona));
         }
-        let Some((_, _, persona)) = chosen else {
+        ranked.sort_by_key(|(rank, _)| *rank);
+        Ok(Opening::New(Prepared {
+            id,
+            ranked: ranked.into_iter().map(|(_, persona)| persona).collect(),
+        }))
+    }
+
+    /// Stores the new session [`Sessions::prepare`] prepared, pinned to
+    /// the first of its personas that `allowed` still lets through, for
+    /// `domain` ([`Session::domain`]). The same id opened at the same
+    /// moment by another request is that session.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::NoPersona`] when no persona is left; fails when the
+    /// store fails.
+    pub async fn open_prepared(
+        &self,
+        key: ApiKeyId,
+        prepared: Prepared,
+        domain: Option<String>,
+        allowed: impl Fn(&Persona) -> bool,
+    ) -> Result<Pinned, SessionError> {
+        let Prepared { id, ranked } = prepared;
+        let Some(persona) = ranked.into_iter().find(|persona| allowed(persona)) else {
             return Err(SessionError::NoPersona);
         };
+        let now = self.clock.now();
         let session =
             Session::open(id.clone(), key, persona.id, now, self.limits).for_domain(domain);
         match self.store.sessions().insert(&session).await {

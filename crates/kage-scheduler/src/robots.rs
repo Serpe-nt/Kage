@@ -479,9 +479,11 @@ pub struct Desk {
     asking: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// The origins a scout is under way for though no fetch waits for it.
     following: Mutex<HashSet<String>>,
-    /// One choice of a scout at a time, so that two origins of a site that
-    /// are first read at the same moment get the same one.
-    pub(crate) choosing: tokio::sync::Mutex<()>,
+    /// One choice of a site's scout at a time, so that two origins of a
+    /// site that are first read at the same moment get the same one; a
+    /// lock per site, so that one site's choice (or a session opened for
+    /// it) never holds up another's (review of #113).
+    choosing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -572,6 +574,14 @@ impl Desk {
         let mut unanswered = locked(&self.unanswered);
         unanswered.retain(|_, until| now < *until);
         unanswered.insert((origin.to_owned(), plain), retry_at);
+    }
+
+    /// The lock of the choice of one site's scout.
+    pub(crate) fn choosing(&self, site: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut choosing = locked(&self.choosing);
+        // A lock nobody holds or waits for is only its entry's.
+        choosing.retain(|_, lock| Arc::strong_count(lock) > 1);
+        Arc::clone(choosing.entry(site.to_owned()).or_default())
     }
 
     /// The lock of one origin's request.

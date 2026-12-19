@@ -36,7 +36,11 @@ version's date is the day, in UTC, its tag was made.
   `0022_sessions_domain`, `sessions.domain`), and the scout of a site is
   chosen among the personas that hold no open session for it; a session
   is opened for a host with no scout chosen meanwhile. The `409` stays for
-  sessions opened for no host.
+  sessions opened for no host. The choice of a scout is held per site, and
+  a session holds its site's only while it re-reads the scout and stores
+  the session, so a session for one site never holds up another site's
+  `robots.txt`; a session for an IPv6 address counts for its site
+  (review of #113).
 - **The stop for the lock keeps its bound, and the API says `503` for
   every lookup before a site is asked (QA round four, F258).** The 20 s
   within which a server that stopped for its database's lock exits had no

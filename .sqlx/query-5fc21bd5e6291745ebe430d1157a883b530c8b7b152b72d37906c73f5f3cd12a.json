@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT DISTINCT persona_id FROM sessions\n             WHERE expires_at > $2\n               AND (domain = $1 OR right(domain, length($1) + 1) = '.' || $1)\n             ORDER BY persona_id",
+  "query": "SELECT DISTINCT persona_id FROM sessions\n             WHERE expires_at > $2\n               AND (btrim(domain, '[]') = $1 OR right(domain, length($1) + 1) = '.' || $1)\n             ORDER BY persona_id",
   "describe": {
     "columns": [
       {
@@ -25,5 +25,5 @@
       false
     ]
   },
-  "hash": "14f1d3c5b1719ed8ee80ca27b79401cd063148ebe6bc147a3bcefc074a9b31d7"
+  "hash": "5fc21bd5e6291745ebe430d1157a883b530c8b7b152b72d37906c73f5f3cd12a"
 }
