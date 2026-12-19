@@ -21,7 +21,7 @@
     clippy::too_many_lines
 )]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -35,11 +35,11 @@ use kage_core::domain::{
     ApiKey, Engine, GeoRecord, HealthEvent, HealthFailure, KeyLimits, Persona, Proxy,
     ProxyProviderKind, ProxyState, Scope,
 };
-use kage_core::ids::{ApiKeyId, ProxyId};
+use kage_core::ids::{ApiKeyId, PersonaId, ProxyId};
 use kage_core::secret::Secret;
 use kage_core::seed::Seed;
 use kage_http::{ClientFactory, HttpSettings, StoreCookies};
-use kage_persona::{PersonaManager, PersonaParts, Sidecars};
+use kage_persona::{Egress, PersonaManager, PersonaParts, Sidecars, Via};
 use kage_proxy::machine::{ExitObservation, ProbeReport};
 use kage_proxy::provider::{Capabilities, ProviderError, ProviderProxy, ProxyProvider};
 use kage_proxy::{CredentialCipher, ManualClock, Pool, PoolEvent, PoolParts, PoolRules};
@@ -223,6 +223,12 @@ pub struct SidecarState {
     /// The open contexts: by persona, the context and the request that
     /// opened it.
     pub contexts: BTreeMap<String, (String, Value)>,
+    /// Contexts that run an operation of another process: every operation
+    /// on one is refused `context_busy`.
+    pub busy: BTreeSet<String>,
+    /// While set, every operation on a context fails `internal`: a sidecar
+    /// that cannot say what its contexts run.
+    pub failing: bool,
     /// Requests, by operation, in order.
     pub generated: Vec<Value>,
     pub opened: Vec<Value>,
@@ -415,6 +421,18 @@ impl Respond for SidecarResponder {
             return ResponseTemplate::new(404);
         };
         let (context, operation) = rest.split_once('/').unwrap_or((rest, ""));
+        if method != "DELETE" && state.failing {
+            return ResponseTemplate::new(500).set_body_json(json!({
+                "code": "internal",
+                "message": "the sidecar failed",
+            }));
+        }
+        if method != "DELETE" && state.busy.contains(context) {
+            return ResponseTemplate::new(409).set_body_json(json!({
+                "code": "context_busy",
+                "message": "an operation runs on the context",
+            }));
+        }
         match (method, operation) {
             ("DELETE", "") => {
                 state.contexts.retain(|_, (open, _)| open != context);
@@ -471,6 +489,8 @@ impl MockSidecar {
             export_cookies: json!([]),
             selftest: selftest_answer(true),
             capacity: 64,
+            busy: BTreeSet::new(),
+            failing: false,
             contexts: BTreeMap::new(),
             generated: Vec::new(),
             opened: Vec::new(),
@@ -554,9 +574,41 @@ pub fn config() -> Config {
     config
 }
 
+/// The provider's proxy itself, as without a forwarder, keeping which
+/// personas' browser contexts this process owns as a forwarder does (F241).
+#[derive(Debug, Default)]
+pub struct Owning(Mutex<HashSet<PersonaId>>);
+
+impl Owning {
+    pub fn owns(&self, persona: PersonaId) -> bool {
+        self.0.lock().unwrap().contains(&persona)
+    }
+}
+
+impl Egress for Owning {
+    fn endpoint(
+        &self,
+        _persona: &Persona,
+        upstream: &kage_core::domain::ProxyEndpoint,
+        _via: Via,
+    ) -> kage_core::domain::ProxyEndpoint {
+        upstream.clone()
+    }
+
+    fn own_browser(&self, persona: PersonaId) {
+        self.0.lock().unwrap().insert(persona);
+    }
+
+    fn owns_browser(&self, persona: PersonaId) -> bool {
+        self.owns(persona)
+    }
+}
+
 /// A pool, two sidecars and a manager, on a clock the test moves.
 pub struct Harness {
     pub db: TestDb,
+    /// The manager's egress.
+    pub egress: Arc<Owning>,
     pub provider: Arc<ListProvider>,
     pub pool: Arc<Pool>,
     pub clock: Arc<ManualClock>,
@@ -630,6 +682,7 @@ impl Harness {
             HttpSettings::from_config(&config.http),
             Arc::new(StoreCookies::new(db.store.clone())),
         ));
+        let egress = Arc::new(Owning::default());
         let manager = Arc::new(
             PersonaManager::new(PersonaParts {
                 store: db.store.clone(),
@@ -640,10 +693,12 @@ impl Harness {
                 config: config.clone(),
                 echo_trust_anchor: None,
             })
-            .unwrap(),
+            .unwrap()
+            .with_egress(egress.clone()),
         );
         Self {
             db,
+            egress,
             provider,
             pool,
             clock,

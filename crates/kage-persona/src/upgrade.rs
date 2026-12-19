@@ -30,11 +30,12 @@ use chrono::{DateTime, Utc};
 use kage_browser::contract::{PersonaSummary, UpgradePersonaRequest};
 use kage_core::alert::AlertSeverity;
 use kage_core::domain::{Engine, Persona, ProxyEndpoint};
+use kage_core::ids::PersonaId;
 use kage_store::repo::{BrowserUpgrade, Upgraded};
 use serde_json::json;
 
 use crate::PersonaError;
-use crate::contexts::Lease;
+use crate::contexts::{ContextRuns, Held, Lease, probe_context};
 use crate::identity::profile_for;
 use crate::manager::PersonaManager;
 use crate::sidecar::{domain_engine, domain_os, domain_screen};
@@ -68,17 +69,79 @@ impl PersonaManager {
         persona: &Persona,
         endpoint: &ProxyEndpoint,
     ) -> Result<(Lease, Option<Persona>), PersonaError> {
-        match self.contexts().acquire(persona, endpoint).await {
-            Ok(lease) => Ok((lease, None)),
+        let (mut lease, moved) = match self.contexts().acquire(persona, endpoint).await {
+            Ok(lease) => (lease, None),
             Err(PersonaError::Browser(error)) if error.is_browser_major_mismatch() => {
                 let Some(moved) = self.upgrade_browser(persona).await? else {
                     return Err(PersonaError::Browser(error));
                 };
                 let lease = self.contexts().acquire(&moved, endpoint).await?;
-                Ok((lease, Some(moved)))
+                (lease, Some(moved))
             }
-            Err(error) => Err(error),
+            Err(error) => return Err(error),
+        };
+        self.take_up(persona.id, &mut lease).await;
+        Ok((lease, moved))
+    }
+
+    /// Whether this process owns the context of `lease`, and owns it when
+    /// it may (F241): one this process owned already or opened, or one it
+    /// took up (another process's, a server's before a restart) that runs
+    /// no operation now. One that runs an operation stays another's: its
+    /// browser's traffic is that operation's, and the forwarder relays
+    /// none of it until the caller found the context free and owns it
+    /// ([`Self::own_browser`]).
+    async fn take_up(&self, persona: PersonaId, lease: &mut Lease) {
+        let owned =
+            self.egress.owns_browser(persona) || !lease.reused() || self.runs_nothing(lease).await;
+        if owned {
+            self.egress.own_browser(persona);
         }
+        lease.set_owned(owned);
+    }
+
+    /// Whether the sidecar says the context of `lease` runs no operation
+    /// ([`probe_context`]). A sidecar that does not say (it failed, timed
+    /// out) leaves the context unowned: owning it is for the process's
+    /// life, and a busy browser that starves its sidecar is just what
+    /// keeps the probe from an answer (review of #114).
+    async fn runs_nothing(&self, lease: &Lease) -> bool {
+        let sidecar = self.sidecars().of(lease.engine());
+        probe_context(sidecar, lease.context()).await == ContextRuns::Nothing
+    }
+
+    /// [`Self::open_browser`] for the manager's own work, a warm-up visit or
+    /// a self-test. A context another process left running an operation (a
+    /// server killed while its browser read a page) is that operation's
+    /// until it ends: the forwarder would refuse the work's traffic, and
+    /// the work would be judged on a page it never loaded (F241, review of
+    /// #114).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open_browser`]; [`PersonaError::Held`] with
+    /// [`Held::PersonaBusy`] while the context runs another's operation.
+    pub(crate) async fn open_own_browser(
+        &self,
+        persona: &Persona,
+        endpoint: &ProxyEndpoint,
+    ) -> Result<(Lease, Option<Persona>), PersonaError> {
+        let (lease, moved) = self.open_browser(persona, endpoint).await?;
+        if !lease.owned() {
+            tracing::debug!(persona = %persona.id, "the persona's context runs another process's operation");
+            lease.keep(false);
+            return Err(PersonaError::Held {
+                persona: persona.id,
+                held: Held::PersonaBusy,
+            });
+        }
+        Ok((lease, moved))
+    }
+
+    /// This process owns `persona`'s browser context now: the caller found
+    /// it free after [`Self::open_browser`] left it unowned (F241).
+    pub fn own_browser(&self, persona: PersonaId) {
+        self.egress.own_browser(persona);
     }
 
     /// Moves a persona to the browser major its engine's sidecar runs, and

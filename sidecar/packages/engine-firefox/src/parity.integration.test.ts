@@ -89,6 +89,8 @@ defineParitySuite({
   netErrors: {
     tunnel: 'NS_ERROR_PROXY_FORBIDDEN',
     deadProxy: 'NS_ERROR_PROXY_CONNECTION_REFUSED',
+    // The capture names such a redirect and its Location (F242).
+    invalidRedirect: null,
   },
   documentReads,
   olderDocument,

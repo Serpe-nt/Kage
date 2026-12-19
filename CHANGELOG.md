@@ -866,6 +866,57 @@ version's date is the day, in UTC, its tag was made.
   before #105 and is not measured since, and that giving a text's spare
   keys back announces a new keyboard as well (giving back the key lent at
   the press does not). The Firefox runbook's 4 to 44 ms says the same.
+- **A target the host's own connection could not reach is the target's
+  failed connection (F246, guard-03's road without a proxy).** Under
+  `egress.mode: direct`, and for level 0 from the host, a target none of
+  whose addresses answered, or whose name had none, was answered with the
+  forwarder's bare `403` and noted nowhere, so the client's failed tunnel
+  stood as `proxy_failed`: the host's connection was blamed as a proxy
+  and reported to the pool. The forwarder now notes it as it notes a
+  proxy's `5xx` for a target and logs it at `info`; the attempt is
+  `connection_failed` (`navigation_failed` for a browser's page) with a
+  server error's courtesy. Under `security.resolve_on_host` a name with no
+  address stays the guard's refusal, `ssrf_denied`.
+- **A redirect whose `Location` does not parse is one outcome (F242, QA
+  round four guard-02).** A `Location` such as `http://host:99999/x`,
+  `http://[zz]/x`, `http://:8091/x` or a `%zz` host was `ssrf_denied` at
+  level 0 and in Firefox, but `navigation_failed` in Chromium, where it
+  counted toward the site's server-error pause: Chrome refuses such a
+  redirect before its debugger hears the answer, so the capture named no
+  hop. Chrome's `net::ERR_INVALID_REDIRECT` now stands for that hop, and
+  the chain check refuses it: `ssrf_denied` at every level and in both
+  engines, nothing kept, nothing against the site. The parity suite pins
+  what each engine reports of such a redirect.
+- **What a proxy sent while Kage stopped is counted (F251).** The fetch
+  end-to-end test once found Kage's count 45 bytes short of the proxies':
+  an empty `403` to a `CONNECT`. A process that stopped dropped the
+  forwarder's connections at once, so a proxy's answer on its way was
+  never read, and a chunk a client no longer took was not counted. The
+  forwarder that stops now takes no new connection, stops reading its
+  clients, opens nothing new (no connection to a proxy or a target, no
+  request written) and reads what its proxies still send for at most 2 s;
+  what comes from a proxy counts once read, and a request body as it is
+  written, so one cut off counts as far as it went. A server whose store
+  is fenced does not wait: it writes no count, and its browsers keep the
+  whole bound they have to close in.
+- **A killed server's browser leaves through no forwarder (F241, QA round
+  four lock-05).** A server killed while a page was read, and started
+  again at once, relayed the navigation of the browser it left open in
+  its sidecar: a persona's credential is made from the master key and is
+  as good after a restart, and the site was asked for the page of a job
+  cancelled meanwhile. A forwarder now relays a persona's browser only
+  once its own process owns the persona's context: it opened it, or took
+  it up and found it running nothing, or waited until what the killed
+  server left running on it was over (a warm-up visit or a self-test
+  waits meanwhile); a sidecar that cannot say what the context runs
+  leaves it unowned, and the attempt gives up `context_busy` at its
+  bound. Until then the browser's traffic
+  gets a refused route's bare `403` (a plain request no answer), logged
+  at `info` once a minute per persona. A persona's http client has a token
+  of its own now, relayed always; the browser's is unchanged, so contexts
+  open before the upgrade are taken up after it. The fetch end-to-end
+  test's latency measurement, which made a persona's credential itself,
+  measures through a plain client's exit of the same proxy instead.
 
 ### Changed
 

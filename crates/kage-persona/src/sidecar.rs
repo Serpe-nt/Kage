@@ -107,7 +107,8 @@ pub(crate) fn exact_bounds(class: ScreenClass) -> ScreenConstraints {
 /// # Errors
 ///
 /// Fails when the stored fingerprint is not a JSON object.
-pub(crate) fn open_request(
+#[doc(hidden)] // For tests: what a killed server opened a context with.
+pub fn open_request(
     persona: &Persona,
     endpoint: &ProxyEndpoint,
 ) -> Result<OpenContextRequest, PersonaError> {

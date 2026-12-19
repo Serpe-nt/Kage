@@ -61,8 +61,8 @@ use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use kage_browser::contract::{
     BehaviorMode, BehaviorOptions, CaptureOptions, DwellMode, Entry, EntryFallback, EntryOutcome,
-    EntryStrategy, ExportStateRequest, FlowAction, FlowBehavior, FlowEvent, FlowPace, FlowRequest,
-    NavigateRequest, PageResult, Wait, WaitUntil,
+    EntryStrategy, FlowAction, FlowBehavior, FlowEvent, FlowPace, FlowRequest, NavigateRequest,
+    PageResult, Wait, WaitUntil,
 };
 use kage_browser::ssrf::DeniedHop;
 use kage_browser::{BrowserError, Navigation, SidecarClient, navigation_bound, ssrf};
@@ -82,7 +82,7 @@ use kage_http::{
     RequestKind,
 };
 use kage_persona::identity::http_spec;
-use kage_persona::{PersonaError, PersonaManager, Via};
+use kage_persona::{ContextRuns, PersonaError, PersonaManager, Via, probe_context};
 use url::Url;
 
 use crate::forwarder::{Caller, Denial, Denials, ForwarderEgress, Meter, PlainRoute};
@@ -656,26 +656,38 @@ pub trait AttemptExecutor: Send + Sync + fmt::Debug {
 /// How often a context the sidecar called busy is asked again.
 const BUSY_POLL: Duration = Duration::from_secs(1);
 
-/// The origin the probe of a busy context asks the cookies of: one no page
-/// can be on, so that the probe reads nothing of any site and no storage.
-const PROBE_ORIGIN: &str = "https://context-probe.invalid";
-
 /// Waits, at most `bound`, until the context runs no operation in its
 /// sidecar (spec §10.1: one operation at a time, a second one refused
-/// `context_busy`). It asks with `state/export` of [`PROBE_ORIGIN`]
-/// without storage, which reads the browser's cookie list and touches no
-/// page. `true` once the context is free, gone, or the sidecar cannot
-/// say; `false` when it is still busy at the bound.
+/// `context_busy`), asked with [`probe_context`]. `true` once the context
+/// is free, gone, or the sidecar cannot say; `false` when it is still busy
+/// at the bound.
 async fn context_free(sidecar: &SidecarClient, context: uuid::Uuid, bound: Duration) -> bool {
+    wait_for_context(sidecar, context, bound, true).await
+}
+
+/// [`context_free`] for a context this process is to own (F241): `true`
+/// only once the sidecar says the context runs nothing. A sidecar that
+/// cannot say is asked again until the bound: owning is for the process's
+/// life, and a busy browser that starves its sidecar is just what keeps
+/// the probe from an answer (review of #114).
+async fn context_released(sidecar: &SidecarClient, context: uuid::Uuid, bound: Duration) -> bool {
+    wait_for_context(sidecar, context, bound, false).await
+}
+
+/// Asks what the context runs once a [`BUSY_POLL`] until it runs nothing,
+/// or the sidecar cannot say and `unknown_is_free`; `false` at the bound.
+async fn wait_for_context(
+    sidecar: &SidecarClient,
+    context: uuid::Uuid,
+    bound: Duration,
+    unknown_is_free: bool,
+) -> bool {
     let deadline = tokio::time::Instant::now() + bound;
-    let probe = ExportStateRequest {
-        include_storage: Some(false),
-        origin: PROBE_ORIGIN.to_owned(),
-    };
     loop {
-        match sidecar.export_state(context, &probe).await {
-            Err(error) if error.is_context_busy() => {}
-            _ => return true,
+        match probe_context(sidecar, context).await {
+            ContextRuns::Nothing => return true,
+            ContextRuns::Unknown if unknown_is_free => return true,
+            ContextRuns::Operation | ContextRuns::Unknown => {}
         }
         if tokio::time::Instant::now() + BUSY_POLL > deadline {
             return false;
@@ -2066,6 +2078,28 @@ impl PathExecutor {
         // moved and stored.
         let persona = moved.as_ref().unwrap_or(persona);
         let context = lease.context();
+        // A context another process left running an operation (a server
+        // killed while its browser read a page) is that operation's until
+        // it ends: waited for, as any busy context is (QA round three,
+        // flows-01, lock-01), and only then this process's, whose browser
+        // traffic the forwarder relays from then on (F241).
+        if !lease.owned() {
+            let sidecar = self.manager.sidecars().of(persona.engine);
+            if !context_released(sidecar, context, job.timeout + BROWSER_GRACE).await {
+                tracing::warn!(
+                    persona = %persona.id,
+                    %context,
+                    "the persona's context ran another process's operation, or its sidecar could not say, until the attempt gave up"
+                );
+                lease.keep(false);
+                return AttemptOutput::failed(
+                    Outcome::ProviderError,
+                    CONTEXT_BUSY,
+                    Courtesy::NotTheSite,
+                );
+            }
+            self.manager.own_browser(persona.id);
+        }
         let origin = origin_of(&job.url);
 
         // What the http path earned for this origin goes into the browser
@@ -2591,12 +2625,19 @@ mod tests {
             (socket.local_addr().unwrap(), socket)
         }
 
-        /// Sends `head` through the forwarder as `persona` and reads
-        /// whatever comes back until the forwarder closes.
+        /// Sends `head` through the forwarder as `persona`, under the
+        /// credential it hands out (F241), and reads whatever comes back
+        /// until the forwarder closes.
         async fn ask(forwarder: &Forwarder, persona: PersonaId, head: &str) -> String {
-            let tokens = Tokens::new(&KEY);
-            let credential = base64::engine::general_purpose::STANDARD
-                .encode(format!("{persona}:{}", tokens.token(persona)));
+            let handed =
+                forwarder
+                    .egress()
+                    .endpoint_for(persona, ProxyId::new(), kage_persona::Via::Http);
+            let credential = base64::engine::general_purpose::STANDARD.encode(format!(
+                "{}:{}",
+                handed.username.expose(),
+                handed.password.expose()
+            ));
             let mut client = TcpStream::connect(forwarder.local_addr()).await.unwrap();
             let request = head.replace(
                 "\r\n\r\n",
@@ -2930,6 +2971,116 @@ mod tests {
             );
             assert_eq!(output.reason.as_deref(), Some("proxy_failed"));
             assert_eq!(output.courtesy, Courtesy::NotTheSite);
+            serving.abort();
+        }
+
+        /// A host persona's route, from the host's own connection.
+        #[derive(Debug)]
+        struct HostRoute(PersonaId);
+
+        #[async_trait]
+        impl Routes for HostRoute {
+            async fn upstream(&self, persona: PersonaId) -> Result<Upstream, RouteRefusal> {
+                if persona == self.0 {
+                    Ok(Upstream::Direct)
+                } else {
+                    Err(RouteRefusal::UnknownPersona)
+                }
+            }
+
+            async fn plain(&self, route: PlainRoute) -> Result<Upstream, RouteRefusal> {
+                match route {
+                    PlainRoute::Host => Ok(Upstream::Direct),
+                    PlainRoute::Pool(_) => Err(RouteRefusal::NotConfigured),
+                }
+            }
+        }
+
+        /// `shop.kage.test` is this machine; every other name has no address.
+        #[derive(Debug)]
+        struct ShopHere;
+
+        #[async_trait]
+        impl kage_http::HopResolver for ShopHere {
+            async fn resolve(&self, host: &str) -> Result<Vec<std::net::IpAddr>, String> {
+                if host == "shop.kage.test" {
+                    Ok(vec![std::net::Ipv4Addr::LOCALHOST.into()])
+                } else {
+                    Err(format!("{host} is unknown"))
+                }
+            }
+        }
+
+        /// F246 (#92's review, guard-03's road without a proxy): under
+        /// `egress.mode: direct` (a host persona, or level 0 from the
+        /// host), a target none of whose addresses answers, or that has
+        /// none, is the target's failed connection: the client's failed
+        /// proxy is the site's failure, with a server error's courtesy,
+        /// and never `proxy_failed`, which would report the host's own
+        /// connection to the pool as a failed proxy.
+        #[tokio::test]
+        async fn a_target_the_hosts_connection_could_not_reach_is_the_sites_failure() {
+            let persona = PersonaId::new();
+            let settings = ForwarderSettings {
+                advertised: ("kage".to_owned(), 0),
+                connect_timeout: Duration::from_millis(500),
+                idle_timeout: Duration::from_secs(5),
+                max_connections: 16,
+                operator_hosts: HashSet::new(),
+                private_names: HashSet::from(["shop.kage.test".to_owned()]),
+                resolver: Arc::new(ShopHere),
+                resolve_names: false,
+            };
+            let (forwarder, listener) = Forwarder::bind(
+                "127.0.0.1:0".parse().unwrap(),
+                settings,
+                Tokens::new(&KEY),
+                Arc::new(HostRoute(persona)),
+            )
+            .await
+            .unwrap();
+            let meter = Arc::clone(forwarder.meter());
+            let serving =
+                tokio::spawn(Arc::clone(&forwarder).serve(listener, std::future::pending::<()>()));
+            let (gone, _held) = dead_proxy();
+            let port = gone.port();
+            let failed_proxy = || {
+                AttemptOutput::failed(Outcome::ProviderError, "proxy_failed", Courtesy::NotTheSite)
+            };
+
+            for host in ["shop.kage.test", "nowhere.kage.test"] {
+                let page = Url::parse(&format!("https://{host}:{port}/a")).unwrap();
+                let started = tokio::time::Instant::now();
+                let authority = format!("{host}:{port}");
+                let answer = ask(
+                    &forwarder,
+                    persona,
+                    &format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n"),
+                )
+                .await;
+                assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+                let output = whose_failure(
+                    Some(&meter),
+                    failed_proxy(),
+                    Caller::Persona(persona),
+                    &page,
+                    started,
+                );
+                assert_eq!(
+                    output.reason.as_deref(),
+                    Some("connection_failed"),
+                    "{host}"
+                );
+                assert_eq!(output.courtesy, Courtesy::ServerError, "{host}");
+                assert!(
+                    output
+                        .classification
+                        .evidence
+                        .contains(&"target_unreached:proxy_failed".to_owned()),
+                    "{:?}",
+                    output.classification.evidence
+                );
+            }
             serving.abort();
         }
 

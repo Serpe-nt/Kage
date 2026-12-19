@@ -21,7 +21,7 @@ use kage_core::outcome::Outcome;
 use kage_core::persona::mix::MixEntry;
 use kage_persona::identity::{HttpPathOff, http_spec};
 use kage_persona::selftest::{Verdict, pages};
-use kage_persona::{Eligibility, PersonaError, PersonaEvent, SessionError};
+use kage_persona::{Eligibility, Held, PersonaError, PersonaEvent, SessionError, Via};
 use kage_proxy::Clock;
 use serde_json::json;
 use uuid::Uuid;
@@ -981,6 +981,99 @@ async fn scheduled_self_tests_load_only_the_operators_pages_and_cool_a_failing_p
     let before = harness.firefox.with(|state| state.selftested.len());
     assert_eq!(harness.manager.selftests_due().await.unwrap(), 0);
     assert_eq!(harness.firefox.with(|state| state.selftested.len()), before);
+}
+
+/// F241, review of #114: a context a killed server left running an
+/// operation is taken up (the same parameters) but is not this process's
+/// until the operation ends: the forwarder would refuse its traffic, so a
+/// self-test waits as for a persona making an attempt, and a warm-up visit
+/// waits, neither asking the sidecar for anything on it nor failing the
+/// persona, and so it does while the sidecar cannot say what the context
+/// runs. Once the context is free it is this process's, and the visit is
+/// made.
+#[tokio::test]
+async fn a_context_another_process_runs_is_neither_tested_nor_visited_until_it_is_free() {
+    let harness = Harness::start_with(|config| {
+        let warmup = &mut config.personas.warmup;
+        warmup.enabled = true;
+        warmup.min_visits = 1;
+        warmup.visits = VisitRange { min: 1, max: 1 };
+        warmup.sites = vec![WarmupSite {
+            url: "https://news.example/".to_owned(),
+            countries: Vec::new(),
+        }];
+        config.selftest.browser.pages = probe_page();
+    })
+    .await;
+    let (_, persona) = harness.persona("DE").await;
+    let sidecar = harness.sidecar(persona.engine);
+    // The context as the killed server opened it, still running its page.
+    let (_, endpoint) = harness
+        .manager
+        .egress(&persona, Via::Browser)
+        .await
+        .unwrap();
+    let opened =
+        serde_json::to_value(kage_persona::sidecar::open_request(&persona, &endpoint).unwrap())
+            .unwrap();
+    let context = Uuid::now_v7().to_string();
+    sidecar.with(|state| {
+        state
+            .contexts
+            .insert(persona.id.to_string(), (context.clone(), opened));
+        state.busy.insert(context.clone());
+    });
+
+    let tested = harness
+        .manager
+        .selftest_browser(persona.id, pages(&harness.config.selftest.browser, false))
+        .await;
+    assert!(
+        matches!(
+            tested,
+            Err(PersonaError::Held {
+                held: Held::PersonaBusy,
+                ..
+            })
+        ),
+        "{tested:?}"
+    );
+    let plan = harness.manager.warmup_plan(&persona);
+    harness.clock.set(plan[0].due_at);
+    assert_eq!(harness.manager.warm_up_due().await.unwrap(), 0);
+    let asked = sidecar.with(|state| {
+        (
+            state.navigated.len(),
+            state.selftested.len(),
+            state.closed.len(),
+        )
+    });
+    assert_eq!(asked, (0, 0, 0));
+    assert!(!harness.egress.owns(persona.id));
+    let runs = harness
+        .store()
+        .selftest_runs()
+        .recent(persona.id, 5)
+        .await
+        .unwrap();
+    assert_eq!(runs.len(), 0, "{runs:?}");
+
+    // A sidecar that cannot say what the context runs (it failed, or the
+    // busy browser starves it) does not make it this process's: owning it
+    // is for the process's life (review of #114).
+    sidecar.with(|state| {
+        state.busy.clear();
+        state.failing = true;
+    });
+    assert_eq!(harness.manager.warm_up_due().await.unwrap(), 0);
+    assert!(!harness.egress.owns(persona.id));
+    assert_eq!(sidecar.with(|state| state.navigated.len()), 0);
+
+    // The killed server's page is over: the context is this process's.
+    sidecar.with(|state| state.failing = false);
+    assert_eq!(harness.manager.warm_up_due().await.unwrap(), 1);
+    assert!(harness.egress.owns(persona.id));
+    assert_eq!(sidecar.with(|state| state.navigated.len()), 1);
 }
 
 fn probe_page() -> Vec<SelftestPageConfig> {

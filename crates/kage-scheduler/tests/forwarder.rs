@@ -20,7 +20,7 @@ use kage_core::domain::{Exit, IDLE_DOMAIN, ProxyEndpoint, ProxyScheme};
 use kage_core::ids::{PersonaId, ProxyId};
 use kage_http::HopResolver;
 use kage_persona::{Egress, Via};
-use kage_scheduler::forwarder::RouteRefusal;
+use kage_scheduler::forwarder::{DRAIN_WITHIN, RouteRefusal};
 use kage_scheduler::{Caller, Forwarder, ForwarderSettings, PlainRoute, Routes, Tokens, Upstream};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -172,9 +172,14 @@ impl Rig {
         }
     }
 
-    /// The `Proxy-Authorization` of a persona's clients.
+    /// The `Proxy-Authorization` of a persona's clients, as this
+    /// forwarder hands it out (F241: it relays no persona it did not).
     fn credential(&self, persona: PersonaId) -> String {
-        basic(&persona.to_string(), &self.tokens.token(persona))
+        let handed = self
+            .forwarder
+            .egress()
+            .endpoint_for(persona, ProxyId::new(), Via::Http);
+        basic(handed.username.expose(), handed.password.expose())
     }
 
     /// The `Proxy-Authorization` of a plain client of `route`.
@@ -432,6 +437,83 @@ async fn a_client_without_a_personas_credential_is_asked_for_one() {
     assert_eq!(rig.provider.refused(), 0);
     assert_eq!(rig.forwarder.meter().totals(), (0, 0));
     assert_eq!(rig.forwarder.counts(), (0, attempts.len() as u64));
+    rig.stop().await;
+}
+
+/// F241 (QA round four, lock-05; review of #114): a server killed while a
+/// page was read left the page's browser open in its sidecar, under a
+/// credential as good after the restart (it is made from the master key);
+/// the new server's forwarder relayed its navigation, and the site was
+/// asked for a page of a cancelled job. A forwarder relays a persona's
+/// browser only once this process owns its context: what another process
+/// left open is refused like a route, and noted nowhere an attempt of this
+/// one reads. A persona's http client has a token of its own, relayed
+/// always (it lives in this process only), and handing it out admits no
+/// browser.
+#[tokio::test]
+async fn a_browser_whose_context_this_process_does_not_own_is_not_relayed() {
+    let mut rig = Rig::start(settings()).await;
+    let shop = shop().await;
+    rig.provider.route("shop.kage.test:443", *shop.address());
+    let meter = Arc::clone(rig.forwarder.meter());
+    let began = tokio::time::Instant::now();
+    // What a killed process handed its persona's browser: the same as this
+    // process hands it, since the token is made from the key.
+    let egress = rig.forwarder.egress();
+    let handed = egress.endpoint_for(id(0), ProxyId::new(), Via::Browser);
+    let left_open = basic(handed.username.expose(), handed.password.expose());
+    assert_eq!(
+        left_open,
+        basic(&id(0).to_string(), &rig.tokens.token(id(0)))
+    );
+    assert!(!egress.owns_browser(id(0)));
+
+    // A tunnel gets the bare `403` of a refused route, and a plain request
+    // no answer at all.
+    let (mut client, head) = rig.tunnel_with(&left_open, "shop.kage.test:443").await;
+    assert_eq!(head, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+    assert_eq!(client.rest().await, "");
+    let mut client = rig.client().await;
+    client
+        .send(&format!(
+            "GET http://shop.kage.test/page HTTP/1.1\r\nHost: shop.kage.test\r\n\
+             Proxy-Authorization: {left_open}\r\n\r\n"
+        ))
+        .await;
+    assert_eq!(client.rest().await, "");
+
+    // The persona's http client is handed a credential of its own, and is
+    // relayed; the browser is not, for all that.
+    let http = rig.credential(id(0));
+    assert_ne!(http, left_open);
+    let (_client, head) = rig.tunnel_with(&http, "shop.kage.test:443").await;
+    assert_eq!(head, "HTTP/1.1 200 Connection Established\r\n\r\n");
+    let (_client, head) = rig.tunnel_with(&left_open, "shop.kage.test:443").await;
+    assert!(head.starts_with("HTTP/1.1 403 "), "{head}");
+    // Nothing of the browser reached the provider, and nothing was noted
+    // for an attempt: no attempt of this process is the browser's.
+    assert_eq!(rig.provider.tunnels().len(), 1);
+    assert_eq!(rig.forwarder.counts(), (1, 3));
+    let caller = Caller::Persona(id(0));
+    for target in [("shop.kage.test", 443), ("shop.kage.test", 80)] {
+        assert!(!meter.unrelayed_since(caller, [target], began));
+        assert!(!meter.unreached_since(caller, [target], began));
+        assert!(!meter.credential_refused_since(caller, [target], began));
+        assert_eq!(meter.refused_since(caller, [target], began), None);
+    }
+
+    // Once this process owns the context (it opened it, or found it
+    // running nothing), the browser is relayed under the same credential.
+    egress.own_browser(id(0));
+    assert!(egress.owns_browser(id(0)));
+    let (_client, head) = rig.tunnel_with(&left_open, "shop.kage.test:443").await;
+    assert_eq!(head, "HTTP/1.1 200 Connection Established\r\n\r\n");
+    // Owning one persona's context owns no other's.
+    rig.table.set(id(1), Ok(rig.provider.endpoint()));
+    let other = basic(&id(1).to_string(), &rig.tokens.token(id(1)));
+    let (_client, head) = rig.tunnel_with(&other, "shop.kage.test:443").await;
+    assert!(head.starts_with("HTTP/1.1 403 "), "{head}");
+    assert_eq!(rig.provider.tunnels().len(), 2);
     rig.stop().await;
 }
 
@@ -845,12 +927,18 @@ async fn every_request_of_a_kept_connection_is_checked_and_relayed_whole() {
     assert_eq!(client.rest().await, "");
     assert_eq!(provider.seen.lock().unwrap().len(), 3);
 
-    // So does one under another credential, and a tunnel asked for inside
-    // a plain connection.
+    // So does one under another credential (another persona's, or the
+    // same persona's browser's, which is relayed on a connection of its
+    // own), and a tunnel asked for inside a plain connection.
+    rig.forwarder.egress().own_browser(id(0));
+    let browser = basic(&id(0).to_string(), &rig.tokens.token(id(0)));
     for second in [
         format!(
             "GET http://shop.kage.test/b HTTP/1.1\r\nHost: shop.kage.test\r\nProxy-Authorization: {}\r\n\r\n",
             rig.credential(id(1))
+        ),
+        format!(
+            "GET http://shop.kage.test/b HTTP/1.1\r\nHost: shop.kage.test\r\nProxy-Authorization: {browser}\r\n\r\n"
         ),
         format!(
             "CONNECT shop.kage.test:443 HTTP/1.1\r\nHost: shop.kage.test:443\r\nProxy-Authorization: {credential}\r\n\r\n"
@@ -1036,17 +1124,319 @@ async fn a_tunnel_on_which_nothing_moves_is_closed() {
 }
 
 #[tokio::test]
-async fn stopping_the_forwarder_drops_what_is_under_way() {
+async fn stopping_the_forwarder_ends_what_is_under_way_and_takes_nothing_new() {
     let mut rig = Rig::start(settings()).await;
     let shop = shop().await;
     rig.provider.route("shop.kage.test:443", *shop.address());
     let (mut client, _) = rig.tunnel(id(0), "shop.kage.test:443").await;
 
+    let started = std::time::Instant::now();
     rig.stop().await;
 
+    assert!(
+        started.elapsed() < DRAIN_WITHIN + Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
     assert_eq!(client.rest().await, "");
     assert!(
         TcpStream::connect(rig.forwarder.local_addr())
+            .await
+            .is_err()
+    );
+}
+
+/// A proxy's empty refusal of a tunnel, as the e2e's proxies send it.
+const EMPTY_REFUSAL: &str = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n";
+
+/// F251: a proxy's answer to a `CONNECT` that was on its way when the
+/// forwarder stopped is read, counted and relayed; the connection was
+/// dropped at once, and the 45 bytes of an empty `403` that the proxy sent
+/// were in the provider's count and not in Kage's. The proxy holds its
+/// answer until the forwarder has stopped taking connections, so the test
+/// waits for nothing but the events themselves.
+#[tokio::test]
+async fn a_proxys_answer_on_its_way_when_the_forwarder_stops_is_counted() {
+    let mut rig = Rig::start(settings()).await;
+    let held = HeldProxy::start().await;
+    rig.table.set(id(0), Ok(held.endpoint.clone()));
+    let mut client = rig.client().await;
+    client
+        .send(&format!(
+            "CONNECT shop.kage.test:443 HTTP/1.1\r\nHost: shop.kage.test:443\r\nProxy-Authorization: {}\r\n\r\n",
+            rig.credential(id(0))
+        ))
+        .await;
+    let (sent, answer, provider) = held.heard().await;
+
+    // The forwarder stops while the proxy's answer is on its way: once it
+    // takes no new connection, the proxy answers.
+    rig.stop.take().unwrap().send(()).unwrap();
+    while TcpStream::connect(rig.forwarder.local_addr()).await.is_ok() {
+        tokio::task::yield_now().await;
+    }
+    answer.send(()).unwrap();
+    rig.serving.take().unwrap().await.unwrap();
+    provider.await.unwrap();
+
+    assert_eq!(client.head().await, EMPTY_REFUSAL);
+    assert_eq!(EMPTY_REFUSAL.len(), 45);
+    assert_eq!(rig.forwarder.meter().totals(), (sent as u64, 45));
+}
+
+/// A provider proxy that says when a `CONNECT` came and answers it with an
+/// empty `403` only when told.
+struct HeldProxy {
+    endpoint: ProxyEndpoint,
+    listener: TcpListener,
+}
+
+impl HeldProxy {
+    async fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = listener.local_addr().unwrap();
+        let endpoint = ProxyEndpoint {
+            id: ProxyId::new(),
+            host: proxy.ip().to_string(),
+            port: proxy.port(),
+            username: kage_core::secret::Secret::new(PROXY_USER),
+            password: kage_core::secret::Secret::new(PROXY_PASS),
+            scheme: ProxyScheme::Http,
+        };
+        Self { endpoint, listener }
+    }
+
+    /// Once the forwarder's `CONNECT` came: its length, what tells the
+    /// proxy to answer, and the proxy's task.
+    async fn heard(self) -> (usize, oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
+        let (heard, connect_heard) = oneshot::channel::<usize>();
+        let (answer, answer_now) = oneshot::channel::<()>();
+        let listener = self.listener;
+        let provider = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let mut chunk = [0_u8; 4096];
+                let read = stream.read(&mut chunk).await.unwrap();
+                assert!(read > 0, "the forwarder closed before its CONNECT");
+                request.extend_from_slice(&chunk[..read]);
+            }
+            heard.send(request.len()).unwrap();
+            let _ = answer_now.await;
+            // Before F251 the forwarder had dropped the connection by now.
+            let _ = stream.write_all(EMPTY_REFUSAL.as_bytes()).await;
+            let _ = stream.shutdown().await;
+        });
+        (connect_heard.await.unwrap(), answer, provider)
+    }
+}
+
+/// A forwarder whose store is fenced stops at once (review of #114): it
+/// writes no count, so waiting for what the proxies still send gains
+/// nothing and would eat the bound its browsers have to close in.
+#[tokio::test]
+async fn a_forwarder_told_not_to_drain_stops_at_once() {
+    let mut rig = Rig::start(settings()).await;
+    let held = HeldProxy::start().await;
+    rig.table.set(id(0), Ok(held.endpoint.clone()));
+    let mut client = rig.client().await;
+    client
+        .send(&format!(
+            "CONNECT shop.kage.test:443 HTTP/1.1\r\nHost: shop.kage.test:443\r\nProxy-Authorization: {}\r\n\r\n",
+            rig.credential(id(0))
+        ))
+        .await;
+    let (sent, answer, provider) = held.heard().await;
+
+    rig.forwarder.set_drain(Duration::ZERO);
+    rig.stop.take().unwrap().send(()).unwrap();
+    // The proxy has not answered and never will before the stop is over:
+    // a drain would wait for it, up to DRAIN_WITHIN.
+    tokio::time::timeout(DRAIN_WITHIN / 2, rig.serving.take().unwrap())
+        .await
+        .expect("the forwarder waited for its connections")
+        .unwrap();
+    answer.send(()).unwrap();
+    provider.await.unwrap();
+    assert_eq!(client.rest().await, "");
+    assert_eq!(rig.forwarder.meter().totals(), (sent as u64, 0));
+}
+
+/// Routes that say when a persona's route was asked for and answer only
+/// when told: a connection whose head was read before the forwarder
+/// stopped, and whose route is looked up after.
+#[derive(Debug)]
+struct HeldRoutes {
+    table: Arc<Table>,
+    asked: tokio::sync::mpsc::UnboundedSender<PersonaId>,
+    release: Arc<tokio::sync::Semaphore>,
+}
+
+#[async_trait]
+impl Routes for HeldRoutes {
+    async fn upstream(&self, persona: PersonaId) -> Result<Upstream, RouteRefusal> {
+        let _ = self.asked.send(persona);
+        self.release.acquire().await.unwrap().forget();
+        self.table.upstream(persona).await
+    }
+
+    async fn plain(&self, route: PlainRoute) -> Result<Upstream, RouteRefusal> {
+        self.table.plain(route).await
+    }
+}
+
+/// F251, review of #114: a request body under way when the forwarder
+/// stops is cut off there. What the client sends of it after the stop goes
+/// nowhere, and what went before is counted, write by write.
+#[tokio::test]
+async fn a_request_body_under_way_when_the_forwarder_stops_is_cut_off() {
+    let mut rig = Rig::start(settings()).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy = listener.local_addr().unwrap();
+    rig.table.set(
+        id(0),
+        Ok(ProxyEndpoint {
+            id: ProxyId::new(),
+            host: proxy.ip().to_string(),
+            port: proxy.port(),
+            username: kage_core::secret::Secret::new(PROXY_USER),
+            password: kage_core::secret::Secret::new(PROXY_PASS),
+            scheme: ProxyScheme::Http,
+        }),
+    );
+    // The provider reads until the forwarder closes, and says how much it
+    // has as it goes.
+    let (got, mut gets) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+    let provider = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut received = Vec::new();
+        let mut chunk = [0_u8; 4096];
+        loop {
+            match tokio::time::timeout(Duration::from_secs(5), stream.read(&mut chunk)).await {
+                Ok(Ok(read)) if read > 0 => {
+                    received.extend_from_slice(&chunk[..read]);
+                    let _ = got.send(received.clone());
+                }
+                _ => break,
+            }
+        }
+        received
+    });
+    let mut client = rig.client().await;
+    client
+        .send(&format!(
+            "POST http://shop.kage.test/form HTTP/1.1\r\nHost: shop.kage.test\r\nContent-Length: 20\r\nProxy-Authorization: {}\r\n\r\n0123456789",
+            rig.credential(id(0))
+        ))
+        .await;
+    // The head and the first ten bytes of the body reached the provider.
+    let head_and_half = loop {
+        let had = gets.recv().await.unwrap();
+        if had.ends_with(b"\r\n\r\n0123456789") {
+            break had.len();
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while rig.forwarder.meter().totals().0 != head_and_half as u64 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the head and the half body are counted");
+
+    rig.stop.take().unwrap().send(()).unwrap();
+    while TcpStream::connect(rig.forwarder.local_addr()).await.is_ok() {
+        tokio::task::yield_now().await;
+    }
+    client.send("abcdefghij").await;
+    rig.serving.take().unwrap().await.unwrap();
+    let received = provider.await.unwrap();
+    assert_eq!(received.len(), head_and_half);
+    assert!(received.ends_with(b"\r\n\r\n0123456789"));
+    assert_eq!(rig.forwarder.meter().totals(), (head_and_half as u64, 0));
+}
+
+/// F251, review of #114: a forwarder that stops opens nothing new. A
+/// connection whose head was read just before the stop and whose route
+/// came after connects to no proxy, through the pool, and to no target,
+/// with no upstream: the client gets the bare `403` of a refusal.
+#[tokio::test]
+async fn a_forwarder_that_stops_opens_no_new_connection() {
+    // A proxy, and a target with no upstream: neither may be connected to.
+    let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = ProxyEndpoint {
+        id: ProxyId::new(),
+        host: "127.0.0.1".to_owned(),
+        port: proxy.local_addr().unwrap().port(),
+        username: kage_core::secret::Secret::new(PROXY_USER),
+        password: kage_core::secret::Secret::new(PROXY_PASS),
+        scheme: ProxyScheme::Http,
+    };
+    let target_port = target.local_addr().unwrap().port();
+    let table = Arc::new(Table::default());
+    table.set(id(0), Ok(endpoint));
+    table.set_direct(id(1));
+    for (persona, authority) in [
+        (id(0), "shop.kage.test:443".to_owned()),
+        (id(1), format!("shop.kage.test:{target_port}")),
+    ] {
+        let (asked, mut was_asked) = tokio::sync::mpsc::unbounded_channel();
+        let release = Arc::new(tokio::sync::Semaphore::new(0));
+        let routes: Arc<dyn Routes> = Arc::new(HeldRoutes {
+            table: Arc::clone(&table),
+            asked,
+            release: Arc::clone(&release),
+        });
+        let (forwarder, listener) = Forwarder::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            ForwarderSettings {
+                private_names: HashSet::from(["shop.kage.test".to_owned()]),
+                ..settings()
+            },
+            Tokens::new(&KEY),
+            routes,
+        )
+        .await
+        .unwrap();
+        let (stop, stopped) = oneshot::channel::<()>();
+        let serving = tokio::spawn(Arc::clone(&forwarder).serve(listener, async move {
+            let _ = stopped.await;
+        }));
+        let credential = {
+            let handed = forwarder
+                .egress()
+                .endpoint_for(persona, ProxyId::new(), Via::Http);
+            basic(handed.username.expose(), handed.password.expose())
+        };
+        let mut client = Client::connect(forwarder.local_addr()).await;
+        client
+            .send(&format!(
+                "CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\nProxy-Authorization: {credential}\r\n\r\n"
+            ))
+            .await;
+        // The head is read and the route asked for; the forwarder stops
+        // before the route answers.
+        assert_eq!(was_asked.recv().await, Some(persona));
+        stop.send(()).unwrap();
+        while TcpStream::connect(forwarder.local_addr()).await.is_ok() {
+            tokio::task::yield_now().await;
+        }
+        release.add_permits(1);
+        serving.await.unwrap();
+
+        assert_eq!(client.head().await, EMPTY_REFUSAL, "{authority}");
+        assert_eq!(forwarder.meter().totals(), (0, 0), "{authority}");
+        assert_eq!(forwarder.counts().0, 0, "{authority}");
+    }
+    // Neither the proxy nor the target was connected to.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), proxy.accept())
+            .await
+            .is_err()
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), target.accept())
             .await
             .is_err()
     );
@@ -1191,6 +1581,109 @@ async fn a_route_with_no_upstream_connects_only_to_addresses_it_checked() {
     assert_eq!(head, "HTTP/1.1 200 Connection established\r\n\r\n");
     let (_client, head) = rig.tunnel(id(0), "shop.kage.test:443").await;
     assert!(head.starts_with("HTTP/1.1 403 "), "{head}");
+    rig.stop().await;
+}
+
+/// F246 (#92's review, guard-03's road without a proxy): a route with no
+/// upstream that reaches no address of its target, or finds none where
+/// that is no refusal of the guard's, notes the target's failed
+/// connection, as a proxy's `5xx` for it is noted, and never a failure of
+/// its exit: the client's failed proxy is the site's failure, and the
+/// host's own connection is nothing to report to the pool.
+#[tokio::test]
+async fn a_route_with_no_upstream_that_reaches_no_address_notes_the_targets_failure() {
+    let mut rig = Rig::start(ForwarderSettings {
+        private_names: HashSet::from(["shop.kage.test".to_owned()]),
+        connect_timeout: Duration::from_millis(500),
+        ..settings()
+    })
+    .await;
+    rig.table.set_plain(PlainRoute::Host, Ok(Upstream::Direct));
+    rig.table.set_direct(id(1));
+    let host = rig.plain_credential(PlainRoute::Host);
+    let meter = Arc::clone(rig.forwarder.meter());
+    // Bound and never listening: a connection to it is refused, and no
+    // other test's listener takes the port meanwhile.
+    let closed = tokio::net::TcpSocket::new_v4().unwrap();
+    closed.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let dead = closed.local_addr().unwrap().port();
+    let began = tokio::time::Instant::now();
+
+    for (caller, credential) in [
+        (Caller::Plain(PlainRoute::Host), host.clone()),
+        (Caller::Persona(id(1)), rig.credential(id(1))),
+    ] {
+        // No address of the name answers: a tunnel gets the bare `403` it
+        // got before, and a plain request no answer.
+        let authority = format!("shop.kage.test:{dead}");
+        let (mut client, head) = rig.tunnel_with(&credential, &authority).await;
+        assert!(head.starts_with("HTTP/1.1 403 "), "{head}");
+        assert_eq!(client.rest().await, "");
+        let mut client = rig.client().await;
+        client
+            .send(&format!(
+                "GET http://shop.kage.test:{dead}/page HTTP/1.1\r\nHost: shop.kage.test:{dead}\r\n\
+                 Proxy-Authorization: {credential}\r\n\r\n"
+            ))
+            .await;
+        assert_eq!(client.rest().await, "");
+        // And a name with no address at all, which is no refusal of the
+        // guard's without `security.resolve_on_host`.
+        let (mut client, head) = rig.tunnel_with(&credential, "unknown.kage.test:443").await;
+        assert!(head.starts_with("HTTP/1.1 403 "), "{head}");
+        assert_eq!(client.rest().await, "");
+
+        for target in [("shop.kage.test", dead), ("unknown.kage.test", 443)] {
+            assert!(
+                meter.unreached_since(caller, [target], began),
+                "{caller:?} {target:?}"
+            );
+            assert!(
+                !meter.unrelayed_since(caller, [target], began),
+                "{target:?}"
+            );
+            assert_eq!(meter.refused_since(caller, [target], began), None);
+        }
+    }
+    // Another caller's, or another port's, is not noted.
+    assert!(!meter.unreached_since(Caller::Persona(id(2)), [("shop.kage.test", dead)], began));
+    assert!(!meter.unreached_since(
+        Caller::Plain(PlainRoute::Host),
+        [("shop.kage.test", 443)],
+        began
+    ));
+    // Nothing went through the pool.
+    assert_eq!(rig.provider.seen().len(), 0);
+    drop(closed);
+    rig.stop().await;
+
+    // Under `security.resolve_on_host` a name with no address is the
+    // guard's refusal (F98, F57): kept for the caller, and no failure of
+    // the target's.
+    let mut rig = Rig::start(ForwarderSettings {
+        resolve_names: true,
+        ..settings()
+    })
+    .await;
+    rig.table.set_plain(PlainRoute::Host, Ok(Upstream::Direct));
+    let host = rig.plain_credential(PlainRoute::Host);
+    let mark = rig.forwarder.denials().mark();
+    let began = tokio::time::Instant::now();
+    let (mut client, head) = rig.tunnel_with(&host, "unknown.kage.test:443").await;
+    assert!(head.starts_with("HTTP/1.1 403 "), "{head}");
+    assert_eq!(client.rest().await, "");
+    let caller = Caller::Plain(PlainRoute::Host);
+    assert!(
+        rig.forwarder
+            .denials()
+            .since(caller, mark, &["unknown.kage.test".to_owned()])
+            .is_some()
+    );
+    assert!(
+        !rig.forwarder
+            .meter()
+            .unreached_since(caller, [("unknown.kage.test", 443)], began)
+    );
     rig.stop().await;
 }
 

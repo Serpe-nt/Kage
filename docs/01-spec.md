@@ -778,7 +778,37 @@ aside (F189).
 context and http client is given the forwarder as its proxy, under a
 credential that only names the persona: its id as the user name and a
 token derived from the master key (HMAC-SHA-256, 128 bits) as the password,
-the same after a restart. The forwarder then
+the same after a restart, so that a sidecar's context outlives a restart
+and the new process takes it up again. A persona's browser and its http
+client have tokens of their own (two HMAC labels); the browser's is the
+one it always had, part of what its context was opened with, so a context
+opened before an upgrade is still taken up after it. A forwarder relays a
+persona's browser only once its own process owns the persona's context:
+it opened it, or it took it up and the sidecar said it runs nothing (it
+answered a probe, or no longer knows the context), or the attempt that
+took it up waited until the sidecar said so (§10.1). A sidecar that does
+not say (it fails, or does not answer in time) leaves the context unowned:
+the attempt asks again until its bound and gives up `context_busy`, for
+ownership lasts the process's life. A warm-up visit or a self-test that
+finds the context running, or cannot learn what it runs, waits, as for a
+persona making an attempt (`held`). A browser that a killed process left
+reading a page holds a credential as good, and its navigation would leave
+through the new process's forwarder (QA round four's lock-05, F241, and
+the review of #114: the new process takes that context up at once, busy,
+and waits for it). It is refused like a route (a bare `403`, no answer to
+a plain request), logged at `info` once a minute per persona and at
+`debug` otherwise, and noted nowhere an attempt reads. What remains: a
+taken-up context that runs no operation is owned at once, and the page a
+killed process left in it is relayed from then on, its own traffic too
+(polling, beacons, lazy loads, a service worker) until the new
+navigation replaces the document. A context the sidecar opens anew is
+owned only once the open returns, so a browser's own start-up requests
+(Camoufox may ask some as it launches) are refused before that; the
+stand-in of `kage selftest browser --proxy` is owned before its context
+opens, so what it measures of an idle browser's traffic includes them.
+Handing the persona's http client its credential admits no browser; the
+http client is relayed always, its token living only in this process. The
+forwarder then
 
 - looks up that persona's own proxy and connects to it and nowhere else,
   adding the provider's credentials, so those never enter a browser or a
@@ -798,7 +828,18 @@ the same after a restart. The forwarder then
   (`selftest.browser.pages`, `selftest.http.echo_url`) pass by name and
   port;
 - counts every byte in both directions per persona and per domain being
-  fetched (the attempt in flight for that persona; `(idle)` outside one);
+  fetched (the attempt in flight for that persona; `(idle)` outside one):
+  what went to the proxy once written, what came from it once read,
+  whether or not the client still took it; a request body is counted as
+  it is written, so one cut off counts as far as it went. A forwarder that
+  stops takes no new connection, stops reading its clients, opens nothing
+  new (no connection to a proxy or a target, no request or early tunnel
+  data written; a connection whose route came after the stop is refused)
+  and reads what its proxies still send (the answer to a `CONNECT` on its
+  way) for at most 2 s (`DRAIN_WITHIN`), so that its count is the
+  provider's (F251). A server whose store is fenced (§16) does not wait:
+  it writes no count, and the bound its browsers have to close in is not
+  spent on one;
 - relays no new connection while a leak is on record (`egress_unsafe`) or
   the bandwidth budget is used up, and the open browsers are closed when
   such a stop begins.
@@ -963,6 +1004,14 @@ at `info`, and an attempt its client reports as a failed tunnel or proxy
 (Chrome's `ERR_TUNNEL_CONNECTION_FAILED`, the http client's failed
 `CONNECT`) is `connection_failed` (`navigation_failed` for a browser's
 page), the site's, with a server error's courtesy; the pool is not told.
+So is a target the forwarder itself could not reach where there is no
+proxy (under `egress.mode: direct`, or a plain client from the host's
+own connection): no address of its name answered, or the name has none
+where that is no refusal of the guard's (without
+`security.resolve_on_host`). The client still gets the bare `403` (a
+plain request no answer), and the forwarder notes and logs it as a
+proxy's `5xx` (F246); the host's connection is no proxy and is never
+reported to the pool.
 Any other answer to a tunnel than a success, a `4xx` or a `5xx` (a
 `3xx`, a `1xx`) is the proxy's own failure.
 A proxy that answers a tunnel with a `4xx` other than `407` refuses the
@@ -3821,7 +3870,19 @@ are gzip-compressed on disk.
   by itself (Chrome then tells only its debugger, which the Chromium
   engine reads for the main frame's document requests) or showed its own
   error page there (Firefox keeps the address in the tab and only the
-  document's URI, `about:neterror?...`, says what the page is) (F167). In a flow, a
+  document's URI, `about:neterror?...`, says what the page is) (F167). A
+  `Location` that is no URL at all (a port past 65535, `http://[zz]/`, an
+  empty host, a `%zz` host) is a refused hop too, `ssrf_denied` at every
+  level and in both engines: the http path refuses it as no valid URL,
+  Firefox names the redirect and where it pointed, which the chain check
+  refuses the same way, and Chrome refuses it by itself before its
+  debugger hears the answer, so its error (`net::ERR_INVALID_REDIRECT`)
+  stands for the hop, named by the address that answered with it (QA
+  round four's guard-02, F242). Chrome's tab never left that address, so
+  the result's `final_url` there is the page that answered with the
+  redirect (the start page, for a first hop); the `redirect:1:` evidence
+  and the reason, which names the hop, tell it from a start page that was
+  itself refused. In a flow, a
   click or the way back that leaves for an address the browser could not
   load ends the step `navigation_failed` with that address, and a `goto`
   after a driver's click that no pace watched does the same: the flow ends
