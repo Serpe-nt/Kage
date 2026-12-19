@@ -219,15 +219,15 @@ impl Sessions {
         allowed: impl Fn(&Persona) -> bool,
     ) -> Result<Pinned, SessionError> {
         let Prepared { id, ranked } = prepared;
+        // A persona may have gone to sleep or been retired since it was
+        // ranked: they are read again, at once (review of #113).
+        let mut now_live: Vec<Persona> = self.store.personas().list_live().await?;
         let mut chosen = None;
-        for candidate in ranked.into_iter().filter(|persona| allowed(persona)) {
-            // It may have gone to sleep or been retired since it was
-            // ranked (review of #113).
-            if let Some(persona) = self.store.personas().get(candidate.id).await?
-                && persona.is_ready()
-                && allowed(&persona)
-            {
-                chosen = Some(persona);
+        for candidate in ranked {
+            if let Some(at) = now_live.iter().position(|persona| {
+                persona.id == candidate.id && persona.is_ready() && allowed(persona)
+            }) {
+                chosen = Some(now_live.swap_remove(at));
                 break;
             }
         }
