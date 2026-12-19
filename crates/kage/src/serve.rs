@@ -1772,7 +1772,7 @@ mod lock_tests {
         let began = std::time::Instant::now();
         let watching = std::thread::spawn(move || {
             super::watch_the_stop(
-                Duration::from_millis(200),
+                Duration::from_millis(20),
                 1,
                 move || {
                     let _ = stuck.recv();
@@ -1784,7 +1784,7 @@ mod lock_tests {
         });
         assert_eq!(exited.recv_timeout(Duration::from_secs(5)), Ok(1));
         assert!(
-            began.elapsed() < Duration::from_millis(450),
+            began.elapsed() < Duration::from_millis(400),
             "{:?}",
             began.elapsed()
         );
