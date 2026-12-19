@@ -225,10 +225,13 @@ async function flow(client: KageClient, site: string, engine: (typeof ENGINES)[n
     assert.ok(typeof item.step.duration_ms === 'number');
     assert.ok(typeof item.step.paced_ms === 'number', `step ${item.seq} was not paced`);
   }
-  // It stayed on every page it arrived on, never below the policy's floor.
+  // It stayed on every page it arrived on, never below the policy's floor of
+  // 500 ms. `paced_ms` is the difference of two clock readings in whole
+  // milliseconds, and Node may end a timer a fraction of one early: a dwell
+  // drawn at the floor itself was once reported as 499.
   for (const arrival of [0, 1, 4, 7]) {
     assert.ok(
-      (items[arrival]?.step?.paced_ms ?? 0) >= 500,
+      (items[arrival]?.step?.paced_ms ?? 0) >= 495,
       `step ${arrival}: ${JSON.stringify(items[arrival]?.step)}`,
     );
   }
