@@ -179,7 +179,15 @@ export interface DisplayOptions {
  * French (QWERTY), French- and Italian-speaking Switzerland types on the
  * Swiss French layout (the Swiss keyboard, `é` where Swiss German has
  * `ö`), and so does Luxembourg's French; Brazil types on ABNT2. Each is
- * the default the operating systems give the locale.
+ * the default the operating systems give the locale: Microsoft's "Default
+ * Input Profiles (Input Locales) in Windows"
+ * (https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/default-input-locales-for-windows-language-packs,
+ * updated 2024-09-02) gives fr-CA the Canadian French keyboard
+ * (0C0C:00001009, xkb's `ca(fr)`), fr-CH Swiss French (100C:0000100C),
+ * pt-BR Portuguese (Brazil ABNT), es-US Latin American (540A:0000080A).
+ * lb-LU gets the Luxembourgish keyboard (046E:0000046E), which as far as
+ * Kage knows is Windows' Swiss French layout under another name; xkb has
+ * no Luxembourgish layout, so `ch(fr)` (not checked key by key).
  */
 const LAYOUT_BY_LOCALE: Readonly<Record<string, string>> = {
   'fr-ca': 'ca(fr)',
@@ -192,15 +200,15 @@ const LAYOUT_BY_LOCALE: Readonly<Record<string, string>> = {
 };
 
 /**
- * Where Windows and macOS give a locale another keyboard than a Linux
- * desktop does (QA round four typing-03, the review of #115): Canadian
- * French is the Canadian Multilingual Standard (CSA) there, which has
- * `à`, `è`, `ù`, `ç` on keys of their own, and Romanian is the
- * standard layout (`ă`, `â`, `î` on keys, no AltGr), which xkb has as
- * a variant (Linux defaults to the secondary layout of the standard).
+ * Where Windows gives a locale another keyboard than a Linux desktop does
+ * (the review of #115): Romanian is the standard layout there ("Romanian
+ * (Standard) keyboard (0418:00010418)" in Microsoft's table above; `ă`,
+ * `â`, `î` on keys, no AltGr), which xkb has as a variant (Linux
+ * defaults to the secondary layout of the standard). macOS has no such
+ * table that Kage knows of: a persona that claims it types as one that
+ * claims Windows (unsourced).
  */
 const LAYOUT_BY_LOCALE_OFF_LINUX: Readonly<Record<string, string>> = {
-  'fr-ca': 'ca(multix)',
   ro: 'ro(std)',
 };
 
@@ -275,11 +283,11 @@ const LAYOUT_BY_LANGUAGE: Readonly<Record<string, string>> = {
  * language decided: `fr-CA` typed on France's AZERTY, `fr-CH` and `it-CH`
  * on Swiss German, `fr-LU` on AZERTY.
  *
- * @param os the operating system the persona claims: where Windows and
- *   macOS give a locale another keyboard than Linux does, the persona
- *   types on theirs (`fr-CA`, Romanian).
+ * @param os the operating system the persona claims: where Windows gives
+ *   a locale another keyboard than Linux does, a persona that claims
+ *   Windows or macOS types on Windows' (Romanian).
  */
-export function keyboardLayoutOf(locale: string, os: ClaimedOs = 'linux'): string {
+export function keyboardLayoutOf(locale: string, os: ClaimedOs): string {
   const { language, region } = languageAndRegionOf(locale);
   const offLinux =
     os === 'linux'
