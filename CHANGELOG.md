@@ -174,10 +174,18 @@ version's date is the day, in UTC, its tag was made.
   file. One page is printed at a time now, within the print's own time; a
   print that ended without its file holds the file until Firefox wrote it
   and it was removed, and one asked for meanwhile waits within its own
-  time. A file that has not come after 120 s is never waited for again:
-  the context prints nothing more and its browser is replaced before its
-  next page. A PDF that could not be printed no longer takes the rest of a
-  flow's final page with it.
+  time. A file that has not come after 120 s is never waited for again.
+  While a print's file has not come the browser is replaced before its
+  next operation, so that a page that keeps `Ctrl+P` from the browser
+  costs no later flow of the persona its PDF. A PDF that could not be
+  printed no longer takes the rest of a flow's final page with it: the
+  result has no `pdf` then, and the sidecar's log says why.
+- **No second browser on a profile whose first has not ended.** A
+  persona's context that was opened again while its browser still closed
+  (after a failed or idle close, or as it was recycled) got a second
+  browser on the same profile. The open now waits for the close, 15 s at
+  most, and fails `internal` until that browser ended; a close that never
+  ends makes the sidecar unhealthy, as an operation that does.
 - **A crawl's link answered with no content (QA round three, crawl-02).**
   At level 2 a clicked link the site answered `204` or `205` came back
   `ok`, reason `download`, with no status, in Chromium and Camoufox, or,

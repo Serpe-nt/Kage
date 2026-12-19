@@ -461,17 +461,26 @@ a print asked for meanwhile waits within its own 18 s and then fails
 ("the print before it is still running"), and one with less than 2 s left
 presses nothing. A heavy page's file that Firefox writes late is so never
 handed to the next print. A file that has not come 120 s after its keys
-is lost: the context prints nothing more ("Firefox wrote no file for a
-print within 120000 ms of its keys"), and its browser is replaced before
-its next page, which the sidecar logs as a warning ("the browser is
-replaced before its next page", with the reason) and counts in
-`sidecar_browser_recycles_total`. A flow whose final page was to have a
-PDF that could not be printed keeps the rest of that page, with `pdf`
-null and a warning in the log. What a page prints itself
-(`window.print()`, silent by the profile) goes into the same file, and
-the engine does not see it; a print only removes what lies there before
-its own keys. The file is still the
-profile's one: the prints are kept apart by their order. Before, the
+is lost: the browser prints nothing more ("Firefox wrote no file for a
+print within 120000 ms of its keys"). From when a print ended without its
+file until that file came, the browser is replaced before its next
+operation (a navigation, a flow or a self-test; reading or setting the
+context's state replaces nothing), which the sidecar logs as a warning
+("the browser is replaced before its next operation", with the reason)
+and counts in `sidecar_browser_recycles_total`. A page that has the
+keyboard (a flow clicked into it) and keeps `Ctrl+P` from the browser
+(`preventDefault`) is one reason: no file comes at all, and every
+operation that asked for a PDF there costs one replacement. A browser that does not close within 15 s as it is replaced
+fails the operation, and the persona's context is not opened again until
+it ended. A flow whose final page was to have a PDF that could not be
+printed keeps the rest of that page, with `pdf` null and a warning in the
+log ("a flow ends without the PDF it asked for", with the reason). What a
+page prints itself (`window.print()`, silent by the profile) goes into
+the same file, and the engine does not see it: a print removes what lies
+there before its own keys, but nothing ties a file to the keys that asked
+for it, so one a page's own print writes while a print waits is taken for
+that print's. The file is still the profile's one, removed when the
+browser closes: the prints Kage asks for are kept apart by their order. Before, the
 polling of a given-up print went on beside the next one, and could hand
 it the earlier page or delete its file.
 

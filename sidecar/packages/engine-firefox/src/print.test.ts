@@ -1,14 +1,26 @@
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
 import {
   GatedInput,
   InputGrant,
   InputRevoked,
+  KeptHeads,
   PrintUnavailable,
+  silentLog,
   withInputGrant,
   type InputDevice,
 } from '@kage/engine-core';
 import { describe, expect, it } from 'vitest';
 
-import { PdfPrinter, pressPrint, type PrintFiles } from './context.js';
+import {
+  FirefoxContext,
+  PdfPrinter,
+  pressPrint,
+  type FirefoxContextParts,
+  type PrintFiles,
+} from './context.js';
 
 function recording(): { acts: string[]; device: InputDevice } {
   const acts: string[] = [];
@@ -275,10 +287,17 @@ describe('printing a Firefox page to its file (F252, the review of #116)', () =>
       },
       files,
     );
+    expect(printer.worn).toBeNull();
     await expect(printed(printer)).rejects.toThrow('Firefox wrote no PDF within 18000 ms');
+    // Until that file came the browser is to be replaced before its next
+    // operation, not only once it is lost (the third review of #116).
+    expect(printer.worn).toContain('ended without its file');
+    expect(printer.lost).toBeNull();
     // Asked 3 s before that file comes, the next print waits for it and
     // prints its own page.
     expect((await printed(printer)).toString()).toBe('the next page');
+    // The file came within the same operation: nothing to replace.
+    expect(printer.worn).toBeNull();
     expect(files.now()).toBeGreaterThan(21_000);
     expect(log).toEqual([
       'press 1',
@@ -304,18 +323,27 @@ describe('printing a Firefox page to its file (F252, the review of #116)', () =>
       },
       files,
     );
-    await expect(printed(printer)).rejects.toBeInstanceOf(PrintUnavailable);
+    await expect(printed(printer)).rejects.toMatchObject({
+      name: 'EngineError',
+      message: 'Firefox wrote no PDF within 18000 ms',
+      sent: true,
+    });
     // The file may still come: a print asked for now waits its own time out.
     const asked = files.now();
-    await expect(printed(printer)).rejects.toThrow(/still running/);
+    await expect(printed(printer)).rejects.toMatchObject({
+      message: expect.stringContaining('still running') as string,
+      sent: false,
+    });
     expect(files.now() - asked).toBeGreaterThanOrEqual(15_000);
     expect(files.now() - asked).toBeLessThanOrEqual(18_000);
     expect(printer.lost).toBeNull();
+    expect(printer.worn).toContain('ended without its file');
     while (printer.lost === null) {
       await new Promise((resolve) => setTimeout(resolve, 2));
     }
     expect(files.now()).toBeGreaterThanOrEqual(120_000);
     expect(printer.lost).toContain('wrote no file for a print within 120000 ms');
+    expect(printer.worn).toBe(printer.lost);
     // Written after all, it is nobody's: no print is asked for any more.
     write('the first page', 1);
     await files.wait(200);
@@ -410,6 +438,58 @@ describe('printing a Firefox page to its file (F252, the review of #116)', () =>
     expect(presses).toBe(1);
   });
 
+  // Nothing ties a file to the keys that asked for it. Both cases say what
+  // the printer does today with a file of the page's own `window.print()`,
+  // not what it should do.
+  it('TODAY takes a file the page printed itself during a print for the one asked for (the third review of #116)', async () => {
+    const { files, log, write } = printedFiles();
+    const printer = new PdfPrinter(
+      '/profile/print/page.pdf',
+      (sent) => {
+        sent();
+        write('the page’s own print', 1);
+        write('the page asked for', 10);
+        return Promise.resolve();
+      },
+      files,
+    );
+    expect((await printed(printer)).toString()).toBe('the page’s own print');
+    // The one asked for comes later, where the next print would read it.
+    for (let look = 0; look < 10; look += 1) {
+      await files.wait(200);
+    }
+    expect(log.at(-1)).toBe('written the page asked for');
+    expect(printer.worn).toBeNull();
+  });
+
+  it('TODAY frees the file at one the page printed itself while a print’s own is still to come (the third review of #116)', async () => {
+    const { files, log, write } = printedFiles();
+    let presses = 0;
+    const printer = new PdfPrinter(
+      '/profile/print/page.pdf',
+      (sent) => {
+        sent();
+        presses += 1;
+        if (presses === 1) {
+          // After the print gave up (18 s): the page's own at 19 s, the one
+          // asked for at 21 s, as the next print waits for its file.
+          write('the page’s own print', 95);
+          write('the first page', 105);
+        } else {
+          write('the next page', 30);
+        }
+        return Promise.resolve();
+      },
+      files,
+    );
+    await expect(printed(printer)).rejects.toThrow('Firefox wrote no PDF within 18000 ms');
+    expect((await printed(printer)).toString()).toBe('the first page');
+    expect(log.slice(0, 2)).toEqual([
+      'written the page’s own print',
+      'remove the page’s own print',
+    ]);
+  });
+
   it('lets go of the profile’s file when the context closes: it is the next browser’s', async () => {
     const { files, log, write } = printedFiles();
     const printer = new PdfPrinter(
@@ -436,5 +516,44 @@ describe('printing a Firefox page to its file (F252, the review of #116)', () =>
     }
     expect(log).toEqual(['press', 'written the next browser’s page']);
     await expect(printed(printer)).rejects.toThrow(/has ended/);
+  });
+});
+
+describe('a Firefox context that closes (the third review of #116)', () => {
+  it('leaves no printed page in the profile, removed once the browser is gone', async () => {
+    const profile = await mkdtemp(path.join(tmpdir(), 'kage-left-print-'));
+    try {
+      const pdfPath = path.join(profile, 'page.pdf');
+      const seen: string[][] = [];
+      const page = { on: () => undefined };
+      const context = new FirefoxContext({
+        context: {
+          on: () => undefined,
+          pages: () => [page],
+          close: async () => {
+            // The browser writes a print it still had as it goes.
+            await writeFile(pdfPath, '%PDF');
+          },
+        },
+        page,
+        keptHeads: KeptHeads.parse(null),
+        keptHeadsPath: path.join(profile, 'heads.json'),
+        cacheEntries: path.join(profile, 'entries'),
+        browserVersion: '156.0.1',
+        applied: {},
+        personaSeed: '00'.repeat(32),
+        display: ':0',
+        pdfPath,
+        selftestPages: [],
+        log: silentLog,
+        release: async () => {
+          seen.push(await readdir(profile));
+        },
+      } as unknown as FirefoxContextParts);
+      await context.close();
+      expect(seen).toEqual([['heads.json']]);
+    } finally {
+      await rm(profile, { recursive: true, force: true });
+    }
   });
 });

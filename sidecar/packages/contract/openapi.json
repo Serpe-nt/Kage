@@ -3875,7 +3875,7 @@
                 "type": "null"
               }
             ],
-            "description": "The PDF file; null without one."
+            "description": "The PDF file; null without one. Of the final page of a flow it may be null though one was asked for and the flow succeeded: the browser could not print the page, and the sidecar logs why (a warning, \"a flow ends without the PDF it asked for\")."
           },
           "side_effects": {
             "type": "array",

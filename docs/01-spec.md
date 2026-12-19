@@ -2036,21 +2036,28 @@ it, and puts no new document state in place of its own request's while
 that still runs; what the browser reports of the tab fills that state
 as always (F252; the review of #116). The tab a request leaves goes on
 until the fresh one is there, and what it reports until then stays in
-its own request's document state (the second review of #116). On Firefox, which
-prints every PDF of a context into one file (the profile names it), the
-prints are kept apart by their order: one runs at a time, and one that
-ended without its file (its step ended, its time ran out, or its keys
+its own request's document state (the second review of #116). On
+Firefox, which prints every PDF of a context into one file (the profile
+names it), the prints are kept apart by their order: one runs at a time,
+and one that ended without its file (its step ended, its time ran out, or its keys
 failed after they went out) hands nothing over, presses nothing more,
 and holds the file until the browser wrote it and it was removed, never
 by the time alone. A print asked for meanwhile waits for it, no longer
 than its own time, which ends before the session's limit for a PDF, and
 then fails (the print before it is still running). A file that has not
-come 120 s after its keys is lost: the context prints nothing more, and
-its browser is replaced before it loads its next page (§10.6). So the
-file of one print Kage asked for is never another's (F252; the reviews
-of #116). A PDF the browser could not print in time fails the step or
+come 120 s after its keys is lost: the browser prints nothing more. From
+when a print ended without its file until that file came, the browser is
+replaced before its next operation (§10.6): a page that has the
+keyboard and keeps the keys from the browser (`preventDefault` on
+`Ctrl+P`, after a click into it) has no file come at all, and costs the
+persona one replacement for each operation that asked for a PDF in vain. So of the prints Kage asks for none is handed another's
+file, as long as no page prints itself: nothing ties a file to the keys
+that asked for it, and a file a page's own `window.print()` wrote while a
+print waits for its own is taken for that one (F252; the reviews of
+#116). A PDF the browser could not print in time fails the step or
 navigation that asked for it; of a flow's final page it is left out, and
-the rest of the page is kept. One exception, Kage's own: a crawl's
+the rest of the page is kept, its `side_effects` with the print's events
+where the keys went out. One exception, Kage's own: a crawl's
 pages name their job as their tab (contract 1.7.0, `tab`) and share it, so that the next page
 is reached by a click on the page before (§13); a navigation of another
 name, or of none, replaces the tab first. A fresh tab is a new tab of the
@@ -2222,9 +2229,16 @@ An operator's self-test counts as a synchronous request. All of them close
 a context only when they opened it. A browser process is recycled after
 `SIDECAR_MAX_PAGES_PER_BROWSER` (default 500) navigations: the context is
 reopened from the same request before the next operation, which the
-metrics count. So is a browser its engine can no longer trust with the
-next page: Firefox, once a print's file never came (§10.5). A context whose browser died is closed and reported, never
-left in the table.
+metrics count. So is a browser its engine can no longer trust: Firefox,
+while a print's file has not come (§10.5). The next operation is one that
+loads pages (a navigation, a flow, a self-test); reading or setting a
+context's state replaces nothing. No browser is started on a persona's
+profile while the one before it has not ended: a close is waited for
+15 s, after which the operation, or the next open of that persona's
+context, fails `internal`, until the browser ended; one that does not end
+within a minute more makes the engine count as one that does not answer
+(below; the third review of #116). A context whose browser died is closed
+and reported, never left in the table.
 
 **A page cannot stop a sidecar (F103).** Every read of a page (its title,
 text, document, links, a measurement of the behavior engine, a

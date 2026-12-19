@@ -6,7 +6,12 @@ import { ContextManager, type CloseReason } from './context-manager.js';
 import { createFakeEngine, exampleOf } from './testing/fake-engine.js';
 
 function setup(
-  limits: { maxContexts?: number; idleMs?: number; maxPagesPerBrowser?: number } = {},
+  limits: {
+    maxContexts?: number;
+    idleMs?: number;
+    maxPagesPerBrowser?: number;
+    closeBoundMs?: number;
+  } = {},
 ) {
   const engine = createFakeEngine();
   const clock = { now: 0 };
@@ -17,6 +22,7 @@ function setup(
       maxContexts: limits.maxContexts ?? 2,
       idleMs: limits.idleMs ?? 1000,
       maxPagesPerBrowser: limits.maxPagesPerBrowser ?? 100,
+      ...(limits.closeBoundMs === undefined ? {} : { closeBoundMs: limits.closeBoundMs }),
     },
     {
       opened: (result) => events.push(`opened:${result}`),
@@ -107,7 +113,7 @@ describe('ContextManager', () => {
     expect(events.at(-1)).toBe('closed:failed');
   });
 
-  it('replaces a browser its engine says is worn before the next page, with the same profile and id (the second review of #116)', async () => {
+  it('replaces a browser its engine says is worn before the next operation, with the same profile and id (the second review of #116)', async () => {
     const { engine, manager, events } = setup();
     const { managed } = await manager.open(request());
     const [worn] = engine.contexts;
@@ -128,6 +134,93 @@ describe('ContextManager', () => {
     expect(engine.contexts).toHaveLength(2);
     expect(engine.contexts[1]?.request).toEqual(worn?.request);
     expect(events).toEqual(['opened:opened', 'recycled']);
+  });
+
+  it('gives up on a worn browser that does not close, and opens no other on its profile until it ended (the third review of #116)', async () => {
+    const { engine, manager, events, clock } = setup({ closeBoundMs: 20 });
+    const { managed } = await manager.open(request());
+    const [worn] = engine.contexts;
+    let end: () => void = () => undefined;
+    if (worn !== undefined) {
+      worn.worn = 'a print’s file has not come';
+      worn.close = () => {
+        worn.closes += 1;
+        return new Promise((resolve) => (end = resolve));
+      };
+    }
+    let ran = false;
+    await expect(
+      manager.run(managed.id, true, () => {
+        ran = true;
+        return Promise.resolve();
+      }),
+    ).rejects.toMatchObject({ code: 'internal' });
+    expect(ran).toBe(false);
+    expect(worn?.closes).toBe(1);
+    expect(events.at(-1)).toBe('closed:failed');
+    // Its profile is still its own: no browser is started on it.
+    await expect(manager.open(request())).rejects.toMatchObject({ code: 'internal' });
+    expect(engine.contexts).toHaveLength(1);
+    // Another persona's is.
+    await expect(manager.open(request(2))).resolves.toMatchObject({ reused: false });
+    clock.now += 60_000;
+    expect(manager.stalled()).toContain(`the browser of context ${managed.id} has not ended`);
+    end();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(manager.stalled()).toBeNull();
+    await expect(manager.open(request())).resolves.toMatchObject({ reused: false });
+    expect(engine.contexts).toHaveLength(3);
+  });
+
+  it('opens a persona’s context only once the browser it had before closed (the third review of #116)', async () => {
+    const { engine, manager } = setup({ closeBoundMs: 30 });
+    const { managed } = await manager.open(request());
+    const [first] = engine.contexts;
+    let end: () => void = () => undefined;
+    if (first !== undefined) {
+      first.close = () => new Promise((resolve) => (end = resolve));
+    }
+    const closing = manager.close(managed.id);
+    const reopened = manager.open(request());
+    const beside = manager.open(request());
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(engine.contexts).toHaveLength(1);
+    end();
+    await closing;
+    await expect(reopened).resolves.toMatchObject({ reused: false });
+    await expect(beside).resolves.toMatchObject({ reused: true });
+    expect(engine.contexts).toHaveLength(2);
+    // A close that is asked for is answered once the browser ended, however
+    // long that takes.
+    const [, second] = engine.contexts;
+    if (second !== undefined) {
+      second.close = () => new Promise((resolve) => (end = resolve));
+    }
+    let closed = false;
+    const slow = manager.close((await reopened).managed.id).then(() => {
+      closed = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(closed).toBe(false);
+    end();
+    await slow;
+  });
+
+  it('replaces the browser of a page that always swallows the print once per operation (the third review of #116)', async () => {
+    const { engine, manager, events } = setup();
+    const { managed } = await manager.open(request());
+    for (let operation = 0; operation < 3; operation += 1) {
+      await manager.run(managed.id, true, () => {
+        const open = engine.contexts.at(-1);
+        if (open !== undefined) {
+          // Its print ended without a file.
+          open.worn = 'a print’s file has not come';
+        }
+        return Promise.resolve();
+      });
+    }
+    expect(engine.contexts).toHaveLength(3);
+    expect(events.filter((event) => event === 'recycled')).toHaveLength(2);
   });
 
   it('survives a context that fails to close', async () => {

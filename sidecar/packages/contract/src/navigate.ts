@@ -712,7 +712,9 @@ export const PageResultSchema = z
     timing: TimingSchema.describe('Milestones of the navigation.'),
     challenge: ChallengeSignalsSchema.describe('Bot-protection signals.'),
     screenshot: ArtifactRefSchema.nullable().describe('The screenshot file; null without one.'),
-    pdf: ArtifactRefSchema.nullable().describe('The PDF file; null without one.'),
+    pdf: ArtifactRefSchema.nullable().describe(
+      'The PDF file; null without one. Of the final page of a flow it may be null though one was asked for and the flow succeeded: the browser could not print the page, and the sidecar logs why (a warning, "a flow ends without the PDF it asked for").',
+    ),
     side_effects: z
       .array(SideEffectSchema)
       .describe(

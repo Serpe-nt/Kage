@@ -27,12 +27,24 @@ export interface ContextLimits {
    * answer (F103); 60 s unless said.
    */
   readonly abandonedGraceMs?: number;
+  /** How long a browser may take to close before nothing waits for it any more; 15 s unless said. */
+  readonly closeBoundMs?: number;
 }
 
-/** An operation that outlasted its bound and has not ended since. */
+/** An operation, or a browser's close, that outlasted its bound and has not ended since. */
 interface Abandoned {
+  readonly what: 'an operation on' | 'the browser of';
   readonly since: number;
   readonly contextId: string;
+}
+
+/** A browser that is closing: its persona's profile is its own until it ended. */
+interface Closing {
+  readonly context: EngineContext;
+  /** Settles once it closed. */
+  readonly ended: Promise<void>;
+  /** Whether it closed within the bound; settles at the bound at the latest. */
+  readonly inTime: Promise<boolean>;
 }
 
 /** One open context as the manager keeps it. */
@@ -86,12 +98,17 @@ const hashRequest = (request: OpenContextRequest): string =>
  * - After `maxPagesPerBrowser` navigations a context's browser is restarted
  *   before the next one, with the same profile and under the same id. So is
  *   one its engine says must be replaced ({@link EngineContext.worn}).
+ * - No browser is started on a profile while the one before it has not
+ *   ended. A close that outlasts `closeBoundMs` is left behind: the
+ *   persona's context is not opened again until it ended.
  */
 export class ContextManager {
   private readonly entries = new Map<string, Entry>();
   private readonly byPersona = new Map<string, string>();
   private readonly opening = new Map<string, Promise<Entry>>();
   private readonly abandoned = new Set<Abandoned>();
+  /** The browsers that are closing, by persona. */
+  private readonly closing = new Map<string, Closing>();
   private timer: NodeJS.Timeout | null = null;
 
   constructor(
@@ -152,7 +169,21 @@ export class ContextManager {
         `this container already runs ${this.limits.maxContexts} contexts`,
       );
     }
-    const started = this.engine.openContext(request).then((context): Entry => {
+    // The browser the persona had before may still write the profile.
+    const before = this.closing.get(request.persona_id);
+    const opened =
+      before === undefined
+        ? this.engine.openContext(request)
+        : before.inTime.then((ended) => {
+            if (!ended) {
+              throw new EngineError(
+                'internal',
+                `the browser persona ${request.persona_id} had before has not closed yet`,
+              );
+            }
+            return this.engine.openContext(request);
+          });
+    const started = opened.then((context): Entry => {
       const entry: Entry = {
         id: randomUUID(),
         personaId: request.persona_id,
@@ -224,11 +255,17 @@ export class ContextManager {
       if (worn !== null) {
         this.log.warn(
           { context_id: id, persona: entry.personaId, reason: worn },
-          'the browser is replaced before its next page',
+          'the browser is replaced before its next operation',
         );
       }
       if (worn !== null || (navigation && entry.navigations >= this.limits.maxPagesPerBrowser)) {
-        await entry.context.close();
+        if (!(await this.shut(entry).inTime)) {
+          void this.remove(entry, 'failed');
+          throw new EngineError(
+            'internal',
+            'the browser to be replaced did not close in time; its context was closed',
+          );
+        }
         entry.context = await this.engine.openContext(entry.request);
         entry.navigations = 0;
         this.events.recycled();
@@ -262,7 +299,11 @@ export class ContextManager {
   private within<T>(entry: Entry, work: Promise<T>, boundMs: number): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
-        const left: Abandoned = { since: this.now(), contextId: entry.id };
+        const left: Abandoned = {
+          what: 'an operation on',
+          since: this.now(),
+          contextId: entry.id,
+        };
         this.abandoned.add(left);
         const settled = () => {
           this.abandoned.delete(left);
@@ -295,15 +336,15 @@ export class ContextManager {
 
   /**
    * Why the engine counts as one that does not answer: an operation that
-   * outlasted its bound has not ended for the grace after its context was
-   * closed (F103). `null` while every operation ends.
+   * outlasted its bound, or a browser's close that did, has not ended for
+   * the grace after it (F103). `null` while every operation ends.
    */
   stalled(): string | null {
     const grace = this.limits.abandonedGraceMs ?? 60_000;
     const now = this.now();
     for (const left of this.abandoned) {
       if (now - left.since >= grace) {
-        return `an operation on context ${left.contextId} has not ended ${Math.round((now - left.since) / 1000)} s after its bound, though its context was closed`;
+        return `${left.what} context ${left.contextId} has not ended ${Math.round((now - left.since) / 1000)} s after its bound, though its context was closed`;
       }
     }
     return null;
@@ -313,10 +354,50 @@ export class ContextManager {
     if (this.entries.delete(entry.id)) {
       this.byPersona.delete(entry.personaId);
       this.events.closed(reason);
-      await entry.context.close().catch((error: unknown) => {
-        this.log.warn({ err: error, context_id: entry.id }, 'closing a context failed');
-      });
+      await this.shut(entry).ended;
     }
+  }
+
+  /**
+   * Closes the browser of a context. One that has not ended within
+   * `closeBoundMs` counts toward {@link ContextManager.stalled}, and its
+   * persona's context is not opened again, until it ended.
+   */
+  private shut(entry: Entry): Closing {
+    const { context, id, personaId } = entry;
+    const before = this.closing.get(personaId);
+    if (before?.context === context) {
+      return before;
+    }
+    const boundMs = this.limits.closeBoundMs ?? 15_000;
+    const ended = context.close().catch((error: unknown) => {
+      this.log.warn({ err: error, context_id: id }, 'closing a context failed');
+    });
+    const inTime = new Promise<boolean>((resolve) => {
+      let left: Abandoned | null = null;
+      const timer = setTimeout(() => {
+        left = { what: 'the browser of', since: this.now(), contextId: id };
+        this.abandoned.add(left);
+        this.log.error(
+          { context_id: id, persona: personaId, bound_ms: boundMs },
+          'a browser did not close within its bound',
+        );
+        resolve(false);
+      }, boundMs);
+      void ended.then(() => {
+        clearTimeout(timer);
+        if (left !== null) {
+          this.abandoned.delete(left);
+        }
+        if (this.closing.get(personaId)?.context === context) {
+          this.closing.delete(personaId);
+        }
+        resolve(true);
+      });
+    });
+    const closing: Closing = { context, ended, inTime };
+    this.closing.set(personaId, closing);
+    return closing;
   }
 
   /**
