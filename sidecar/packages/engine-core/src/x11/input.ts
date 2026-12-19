@@ -247,6 +247,12 @@ export class X11Input implements InputDevice {
   private rowWidth: number;
   /** Characters that currently sit on the spare key, by the key held down. */
   private lent: string | null = null;
+  /**
+   * The spare key's way back to no symbol, while it is on it: a key lent
+   * the spare meanwhile would lose its symbol to it (the review of #115,
+   * as F252 for the keys `prepare` lends).
+   */
+  private spareReset: Promise<void> | null = null;
   /** Characters `prepare` lent a key of their own, by character. */
   private readonly prepared = new Map<string, number>();
   /** How many lendings hold each of those characters. */
@@ -382,14 +388,16 @@ export class X11Input implements InputDevice {
 
   /**
    * The character whose key a character the layout lacks is typed on: its
-   * small letter, for a capital whose small letter the layout lacks too
-   * (`Ñ` on `ñ`'s key, with Shift); the character itself otherwise.
+   * small letter, for a capital (`Ñ` on `ñ`'s key, with Shift), also
+   * where the small letter has a key of its own (`É` on the French
+   * layout, `Ç` on the Swiss French: the small letter keeps its key, the
+   * capital is typed with Shift on a key lent both; it was lent a key of
+   * its own, typed without Shift, up to the review of #115); the character
+   * itself otherwise.
    */
   private lendingBase(key: string): string {
     const base = lendingBaseOf(key);
-    return base === key || this.position(base) !== null || this.composed(base) !== null
-      ? key
-      : base;
+    return base === key || this.composed(base) !== null ? key : base;
   }
 
   /** The symbols a lent key gets for a character: plain and with Shift. */
@@ -604,7 +612,11 @@ export class X11Input implements InputDevice {
 
   /**
    * Opens the connection that announces a changed keyboard; `null` for a
-   * display without XKB, which stays so.
+   * display without XKB, or one that refuses the extension (an X error such
+   * as `BadAccess`), which stays so: the display would refuse it again
+   * at every lending (the review of #115: such an error was taken for a
+   * broken connection, and the announcer opened again at every lending,
+   * two round trips each, a hanging connect up to 5 s).
    *
    * @throws {X11Error} when the connection could not be opened or broke:
    *   nothing lasting, the next lending tries again.
@@ -628,6 +640,9 @@ export class X11Input implements InputDevice {
       return { connection, xkb: extension.majorOpcode };
     } catch (error) {
       connection.close();
+      if (error instanceof X11Error && error.code !== null) {
+        return null;
+      }
       throw error;
     }
   }
@@ -675,6 +690,10 @@ export class X11Input implements InputDevice {
     if (this.lent !== null) {
       await this.keyUp(this.lent);
     }
+    // Another typing's key may be on its way back from the spare.
+    while (this.spareReset !== null) {
+      await this.spareReset;
+    }
     // A capital on its small letter's key, typed with Shift (F244).
     this.connection.changeKeyboardMapping(spare, this.lentRow(this.lendingBase(key)));
     await this.connection.sync();
@@ -702,12 +721,22 @@ export class X11Input implements InputDevice {
     if (this.lent === key && spare !== null) {
       this.release(key, spare);
       this.lent = null;
-      await sleep(REMAP_SETTLE_MS);
-      this.connection.changeKeyboardMapping(
-        spare,
-        Array.from({ length: this.rowWidth }, () => 0),
-      );
-      await this.connection.sync();
+      const reset = (async () => {
+        await sleep(REMAP_SETTLE_MS);
+        this.connection.changeKeyboardMapping(
+          spare,
+          Array.from({ length: this.rowWidth }, () => 0),
+        );
+        await this.connection.sync();
+      })();
+      this.spareReset = reset;
+      try {
+        await reset;
+      } finally {
+        if (this.spareReset === reset) {
+          this.spareReset = null;
+        }
+      }
       return;
     }
     const keycode =
