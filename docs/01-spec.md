@@ -3420,7 +3420,8 @@ persona or another. Each worker numbers its attempts on from what it read
 when it began, so the record keeps the attempt of a number that was
 written first; the other's visit reached the site all the same, and is
 logged (`info`: the request, the number, the persona and the outcome),
-not stored, and its worker stops there. Whichever writes the request's
+not stored; its worker goes no further with that request in this run, and
+its item ends from the other's record or waits for it. Whichever writes the request's
 result second writes none, and the bodies it kept are artifacts no result
 names, removed when they expire (`artifacts.retention_days`). The item of
 the claim that met the other's record ends from the stored result or,

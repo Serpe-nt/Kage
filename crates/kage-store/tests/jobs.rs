@@ -1703,6 +1703,40 @@ async fn a_worker_whose_lease_was_taken_over_ends_none_of_the_jobs_requests() {
     assert_eq!(adopted.outcome, Some(Outcome::ProviderError));
 }
 
+/// Review of #113's third round: a job created under its lease (a fetch
+/// carried on as a job) makes the requests its items name its own in the
+/// same transaction; one not written yet (its begin outlasted the wall
+/// time) does not keep the job from being created.
+#[tokio::test]
+async fn a_job_created_under_its_lease_makes_its_written_requests_its_own() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let start = now();
+    let carried = job(key.id, start, 2);
+    let written = common::request(Some(key.id));
+    db.store.requests().insert(&written).await.unwrap();
+    let unwritten = kage_core::ids::RequestId::new();
+    let mut items = items_of(&carried);
+    items[0].request_id = Some(written.id);
+    items[1].request_id = Some(unwritten);
+    let created = db
+        .store
+        .jobs()
+        .create_leased(
+            &carried,
+            &items,
+            start,
+            Uuid::now_v7(),
+            start + Duration::minutes(1),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(created, Created::New), "{created:?}");
+    let adopted = db.store.requests().get(written.id).await.unwrap().unwrap();
+    assert_eq!(adopted.job_id, Some(carried.id));
+    assert!(db.store.requests().get(unwritten).await.unwrap().is_none());
+}
+
 /// The API writes what a crawl shows before its worker begins only while
 /// nobody holds it (F249).
 #[tokio::test]
