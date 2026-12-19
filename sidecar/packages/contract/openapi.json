@@ -3655,7 +3655,7 @@
           },
           "reused": {
             "type": "boolean",
-            "description": "True when the persona already had an open context with the same parameters and that one is returned."
+            "description": "True when the persona already had an open context with the same parameters and that one is returned as it is. False for a context opened now, and for an open one whose browser was replaced by this call (its navigation limit, or a print whose file never came): it keeps its id and what its profile holds, and its session cookies are gone."
           },
           "browser_version": {
             "type": "string",
@@ -3882,7 +3882,7 @@
             "items": {
               "$ref": "#/components/schemas/SideEffect"
             },
-            "description": "Events the captures fired in the page, in order. Empty when the page could notice nothing."
+            "description": "Events the captures fired in the page, in order, or may have fired, where a print was asked for and gave no file (`pdf` is null). Empty when the page could notice nothing."
           },
           "error": {
             "anyOf": [

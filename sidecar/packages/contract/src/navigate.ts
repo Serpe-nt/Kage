@@ -718,7 +718,7 @@ export const PageResultSchema = z
     side_effects: z
       .array(SideEffectSchema)
       .describe(
-        'Events the captures fired in the page, in order. Empty when the page could notice nothing.',
+        'Events the captures fired in the page, in order, or may have fired, where a print was asked for and gave no file (`pdf` is null). Empty when the page could notice nothing.',
       ),
     error: NavigationErrorSchema.nullable().describe(
       'Why the navigation did not arrive; null when it did. Whatever was captured is still present.',

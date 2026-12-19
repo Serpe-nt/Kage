@@ -462,17 +462,18 @@ a print asked for meanwhile waits within its own 18 s and then fails
 presses nothing. A heavy page's file that Firefox writes late is so never
 handed to the next print. A file that has not come 120 s after its keys
 is lost: the browser prints nothing more ("Firefox wrote no file for a
-print within 120000 ms of its keys"). From when a print ended without its
-file until that file came, the browser is replaced before its next
-operation (a navigation, a flow or a self-test; reading or setting the
-context's state replaces nothing), which the sidecar logs as a warning
-("the browser is replaced before its next operation", with the reason)
-and counts in `sidecar_browser_recycles_total`. A page that has the
-keyboard (a flow clicked into it) and keeps `Ctrl+P` from the browser
-(`preventDefault`) is one reason: no file comes at all, and every
-operation that asked for a PDF there costs one replacement. A browser that does not close within 15 s as it is replaced
-fails the operation, and the persona's context is not opened again until
-it ended. A flow whose final page was to have a PDF that could not be
+print within 120000 ms of its keys"). A browser that still owes a print's
+file once its operation ended is replaced as its context is opened next,
+before the cookies of the persona's http path go into it; a context that
+was busy then gets its new browser as soon as that operation ended, and
+answers `context_busy` until then, which Kage waits out. The sidecar logs
+it as a warning ("the browser is replaced before its next operation", with
+the reason) and counts it in `sidecar_browser_recycles_total`. A page that
+has the keyboard (a flow clicked into it) and keeps `Ctrl+P` from the
+browser (`preventDefault`) is one reason: no file comes at all, and every
+operation that asked for a PDF there costs one replacement. A browser that
+does not close within 15 s as it is replaced fails the open, and the
+persona's context is not opened again until it ended. A flow whose final page was to have a PDF that could not be
 printed keeps the rest of that page, with `pdf` null and a warning in the
 log ("a flow ends without the PDF it asked for", with the reason). What a
 page prints itself (`window.print()`, silent by the profile) goes into

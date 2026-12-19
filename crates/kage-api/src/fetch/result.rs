@@ -515,7 +515,8 @@ pub(crate) struct FetchResult {
     /// why.
     pub(crate) artifacts: BTreeMap<String, String>,
     /// Events a capture fired in the page (`resize` for a full-page
-    /// screenshot on chromium, `beforeprint` and `afterprint` for a PDF).
+    /// screenshot on chromium, `beforeprint` and `afterprint` for a PDF), or
+    /// may have fired, where a print was asked for and gave no file.
     pub(crate) side_effects: Vec<String>,
     /// Time per phase of the last attempt.
     pub(crate) timing: TimingView,

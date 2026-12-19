@@ -253,8 +253,12 @@ describe('the sidecar through its HTTP contract', () => {
     expect(selftest.score).toBeGreaterThanOrEqual(98);
     expect(selftest.pages[0]?.text?.path).toBe(`sidecar/${id}/selftest/probe.txt`);
 
-    // Two navigations were the limit of this browser: the next one runs on
-    // a new browser with the same profile, so the visit counter goes on.
+    // Two navigations were the limit of this browser: opening the context
+    // again replaces it, under the same id and with the same profile, so the
+    // visit counter goes on.
+    expect(
+      OpenContextResponseSchema.parse((await call('POST', '/v1/contexts', openRequest)).json),
+    ).toMatchObject({ context_id: id, reused: false });
     const third = PageResultSchema.parse(
       (await call('POST', `/v1/contexts/${id}/navigate`, navigate)).json,
     );

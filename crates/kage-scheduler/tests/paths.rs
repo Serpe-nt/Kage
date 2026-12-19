@@ -292,6 +292,59 @@ async fn the_http_paths_cookies_wait_for_a_busy_context() {
     lab.shut_down().await;
 }
 
+/// The fourth review of #116: a sidecar replaces a worn browser as its
+/// context is opened, under the same id and answered as not reused, or,
+/// where it ran an operation then, once that ended. Either way the cookies
+/// end up in the browser that loads the page; they went into the one that
+/// was thrown away, and the page was asked for without them while Kage
+/// reported them handed over.
+#[tokio::test]
+async fn the_http_paths_cookies_go_into_the_browser_that_replaces_a_worn_one() {
+    let mut lab = Lab::start(1, 149, FAST).await;
+    serve(
+        &lab,
+        "/start",
+        page("The shop").insert_header("set-cookie", "pre=1; Path=/"),
+    )
+    .await;
+    let start = lab.pipeline.fetch(http("/start")).await.unwrap();
+    assert_eq!(start.outcome, Outcome::Ok, "{:?}", start.reason);
+    let first = lab.pipeline.fetch(get("/wall")).await.unwrap();
+    assert_eq!(first.outcome, Outcome::Ok, "{:?}", first.reason);
+    let context = lab.chromium.with(|sidecar| {
+        let (context, _) = sidecar.contexts.values().next().unwrap();
+        context.clone()
+    });
+
+    // Worn while nothing ran on it, then worn by an operation the attempt's
+    // open found running.
+    for busy in [None, Some(Duration::from_secs(2))] {
+        lab.chromium.with(|sidecar| {
+            sidecar.worn.insert(context.clone());
+            if let Some(busy) = busy {
+                sidecar
+                    .busy_until
+                    .insert(context.clone(), std::time::Instant::now() + busy);
+            }
+        });
+        let report = lab.pipeline.fetch(get("/wall")).await.unwrap();
+        assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+        // It cost the request nothing: one attempt, and the cookies with it.
+        assert_eq!(report.attempts.len(), 1, "{:?}", report.attempts);
+        assert_eq!(report.last.as_ref().unwrap().cookies_to_browser, Some(1));
+        lab.chromium.with(|sidecar| {
+            assert!(sidecar.worn.is_empty());
+            let navigated = sidecar.navigated.last().unwrap();
+            assert_eq!(navigated["context_id"], context);
+            assert_eq!(navigated["in_browser"], json!(["pre"]));
+            // Kage goes on with the one context it knew, and closes none.
+            assert_eq!(sidecar.contexts.len(), 1);
+            assert_eq!(sidecar.closed.len(), 0);
+        });
+    }
+    lab.shut_down().await;
+}
+
 #[tokio::test]
 async fn a_personas_cookies_flow_between_its_http_path_and_its_browser() {
     let mut lab = Lab::start(1, 149, FAST).await;

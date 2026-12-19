@@ -17,7 +17,7 @@
 //! The tests therefore run with the `fast` pacing profile and short
 //! pauses.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -278,6 +278,34 @@ pub struct SidecarState {
     /// in `stalled_asks`.
     pub stalled: bool,
     pub stalled_asks: usize,
+    /// Contexts whose browser is to be replaced (spec §10.6): an open does
+    /// it, under the same id and answered as not reused. One that met the
+    /// context busy has it replaced once the operation ended: the context
+    /// is busy for a second more.
+    pub worn: HashSet<String>,
+    /// The cookies put into the browser each context has now, by name.
+    pub in_browser: HashMap<String, Vec<String>>,
+}
+
+impl SidecarState {
+    /// Whether the context runs an operation now.
+    fn runs(&self, context: &str) -> bool {
+        self.busy_until
+            .get(context)
+            .is_some_and(|until| *until > std::time::Instant::now())
+    }
+
+    /// Puts a fresh browser in place of a worn one: its tab and what was
+    /// put into it are gone. `false` when the context's is not worn.
+    fn replace(&mut self, context: &str) -> bool {
+        let worn = self.worn.remove(context);
+        if worn {
+            self.in_browser.remove(context);
+            self.tabs.remove(context);
+            self.tab_names.remove(context);
+        }
+        worn
+    }
 }
 
 struct SidecarResponder {
@@ -337,8 +365,8 @@ impl SidecarResponder {
         state.opened.push(body.clone());
         let mut answer = example("OpenContextResponse");
         answer["persona_id"] = json!(persona);
-        if let Some((context, opened_with)) = state.contexts.get(&persona) {
-            if *opened_with != body {
+        if let Some((context, opened_with)) = state.contexts.get(&persona).cloned() {
+            if opened_with != body {
                 return refusal(
                     409,
                     "context_conflict",
@@ -346,7 +374,15 @@ impl SidecarResponder {
                 );
             }
             answer["context_id"] = json!(context);
-            answer["reused"] = json!(true);
+            let runs = state.runs(&context);
+            let replaced = state.replace(&context);
+            if runs
+                && replaced
+                && let Some(until) = state.busy_until.get_mut(&context)
+            {
+                *until += Duration::from_secs(1);
+            }
+            answer["reused"] = json!(runs || !replaced);
             return ResponseTemplate::new(200).set_body_json(answer);
         }
         if state.contexts.len() >= state.capacity {
@@ -474,6 +510,7 @@ impl SidecarResponder {
         Self::lay(&mut page, over);
         let mut asked = body;
         asked["context_id"] = json!(context);
+        asked["in_browser"] = json!(state.in_browser.get(context).cloned().unwrap_or_default());
         state.navigated.push(asked);
         ResponseTemplate::new(200).set_body_json(page)
     }
@@ -622,11 +659,7 @@ impl Respond for SidecarResponder {
             state.failed.push(format!("{method} {operation}"));
             return refusal(500, "internal", "the sidecar failed");
         }
-        if state
-            .busy_until
-            .get(context)
-            .is_some_and(|until| *until > std::time::Instant::now())
-        {
+        if state.runs(context) {
             state.refused_busy.push(format!("{method} {operation}"));
             return refusal(
                 409,
@@ -679,6 +712,15 @@ impl Respond for SidecarResponder {
                 let origin = body["origin"].as_str().unwrap_or_default().to_owned();
                 let cookies = body["cookies"].as_array().cloned().unwrap_or_default();
                 let imported = cookies.len();
+                state
+                    .in_browser
+                    .entry(context.to_owned())
+                    .or_default()
+                    .extend(
+                        cookies
+                            .iter()
+                            .map(|cookie| cookie["name"].as_str().unwrap_or_default().to_owned()),
+                    );
                 state.cookies.entry(origin).or_default().extend(cookies);
                 state.imported.push(body);
                 ResponseTemplate::new(200).set_body_json(json!({
@@ -722,6 +764,8 @@ impl MockSidecar {
             failed: Vec::new(),
             stalled: false,
             stalled_asks: 0,
+            worn: HashSet::new(),
+            in_browser: HashMap::new(),
             on_flow: None,
             exported: Vec::new(),
             imported: Vec::new(),

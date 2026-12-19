@@ -249,7 +249,11 @@ export class PdfPrinter {
   private busy = false;
   /** Whether the browser was asked for a file that never came. */
   private gone = false;
-  /** Whether a print ended without its file, which may still come. */
+  /**
+   * Whether the keys of a print went out and its file was neither taken nor
+   * removed since: it may still come. Set as the keys go out, so that a
+   * print cut off is seen at once and not at its next look.
+   */
   private awaited = false;
   /** Whether the context closed: the file is the next browser's now. */
   private closed = false;
@@ -271,9 +275,10 @@ export class PdfPrinter {
 
   /**
    * Why the browser must be replaced before its next operation that loads
-   * pages: a print whose keys went out ended without its file, which has
-   * not come since (the third review of #116). `null` while it need not be,
-   * and again once the file came.
+   * pages: the keys of a print went out, and its file was not taken or
+   * removed since (the third and fourth reviews of #116). So a print under
+   * way says it too; one that was handed its file does not. `null` while
+   * the browser need not be replaced, and again once the file came.
    */
   get worn(): string | null {
     return (
@@ -338,6 +343,7 @@ export class PdfPrinter {
       withInputGrant(keys, () =>
         this.press(() => {
           press.sent = true;
+          this.awaited = true;
         }),
       ).then(
         () => {
@@ -364,6 +370,7 @@ export class PdfPrinter {
           asked();
           const data = await this.files.read(this.path);
           await this.files.remove(this.path);
+          this.awaited = false;
           taken = true;
           asked();
           return data;
@@ -391,7 +398,6 @@ export class PdfPrinter {
    * is never free again.
    */
   private async hold(press: Press): Promise<void> {
-    this.awaited = true;
     const ended = this.files.now();
     let size = -1;
     while (this.files.now() < (press.over ?? ended) + this.lostMs) {
@@ -760,8 +766,10 @@ export class FirefoxContext implements EngineContext, SessionDriver {
       this.parts.log.warn({ err: error }, 'closing the browser failed');
     } finally {
       await this.keepHeads();
-      // A page printed and not handed over is kept by nobody: the browser is
-      // gone, and no print reads the file any more (the third review of #116).
+      // A page printed and not handed over is kept by nobody: the context is
+      // closed, and no print of it reads the file any more (the third review
+      // of #116). A browser whose close failed may live on and write it once
+      // more: the next one's print removes what lies there first.
       await rm(this.parts.pdfPath, { force: true }).catch((error: unknown) => {
         this.parts.log.warn({ err: error }, 'a left print could not be removed');
       });
