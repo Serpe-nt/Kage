@@ -1695,10 +1695,12 @@ persona whose layout a fix changed types on the new one from its next
 context on (owner decision, 2026-12-19).
 
 Camoufox runs with the focus its own (`focusmanager.testmode` off, which
-the build and Playwright turn on), and the engine gives its window the
-display's keyboard focus when it starts, as a window manager gives a
-window that opens: with neither, Firefox never gave its input method the
-focus and composed no dead key (the review of #115).
+the build and Playwright turn on): with it on, Firefox never gave its
+input method the focus and composed no dead key (the review of #115).
+The engine also gives its window the display's keyboard focus when it
+starts, as a window manager gives a window that opens; on the measured
+build Firefox composed with the preference off alone, and one earlier
+trial did not, so both stay.
 
 A persona has a motor profile, drawn once from its seed
 (`motor-profile-v1`, sixteen traits inside human bounds), so twenty
@@ -1761,14 +1763,17 @@ persona's seed and the request's seed, which the result records.
   after another of the hand's keys, with nothing between (a `select`'s
   arrows and its `Enter`, a key after a typed text), keeps a key interval
   from it, drawn as above; the same key tapped again comes 140 to 300 ms
-  after the last press (around 1.5 times the persona's key interval: one
-  finger taps 3 to 7 times a second) and 15 to 45 ms after the release;
-  they followed one another with no gap up to F244. A key after the mouse
-  (a click, the wheel) comes 250 to 700 ms after it (around three times
-  the persona's Fitts intercept): the hand goes from the mouse to the
-  keyboard; the first arrow of a `select` followed its click within
-  milliseconds up to the review of #115. These are drawn for every such
-  key, two numbers after a key and one after the mouse (a text's one
+  after the last press (log-normal around the persona's median key
+  interval plus 70 ms, σ 0.15: one finger taps 3 to 7 times a second) and
+  15 to 45 ms after the release; they followed one another with no gap up
+  to F244. A key after the mouse (a click, the wheel) comes 250 to 700 ms
+  after it (log-normal around 330 to 560 ms by the persona's Fitts
+  intercept, σ 0.25): the hand goes from the mouse to the keyboard; the
+  first arrow of a `select` followed its click within milliseconds up to
+  the review of #115. Both are drawn again while they fall outside their
+  bounds (at most eight times, then the median), so that none piles up on
+  a bound. These are drawn for every such key, after a key the gap and
+  the release's wait, after the mouse the way to the keyboard (a text's
   after its plan, so the plan of a text is the one it was), so a flow's
   later draws moved with them; the profile (`motor-profile-v1`) is
   unchanged.

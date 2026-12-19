@@ -1079,23 +1079,24 @@ version's date is the day, in UTC, its tag was made.
   within milliseconds of its click. A key right after another of the
   hand's keys (also the first after a typed text) now keeps a key interval
   from it (60 to 220 ms around the persona's median); the same key tapped
-  again comes 140 to 300 ms after its last press (around 1.5 times the
-  persona's key interval) and 15 to 45 ms after its release; a key after
-  the mouse (a click, the wheel) comes 250 to 700 ms after it (around
-  three times the persona's Fitts intercept), as the hand goes to the
-  keyboard, a typed text's first key too. A key after a key draws two
-  numbers and one after the mouse draws one (a text's after its plan, so
-  a text is planned as it was), so the later draws of a flow with such
-  keys moved; the motor profile and its id are unchanged.
+  again comes 140 to 300 ms after its last press (around the persona's
+  median key interval plus 70 ms) and 15 to 45 ms after its release; a
+  key after the mouse (a click, the wheel) comes 250 to 700 ms after it
+  (around 330 to 560 ms by the persona's Fitts intercept), as the hand
+  goes to the keyboard, a typed text's first key too. Both are drawn again
+  outside their bounds rather than clamped, so that none piles up on a
+  bound. A key after a key draws its gap and its release's wait, one after
+  the mouse the way to the keyboard (a text's after its plan, so a text is
+  planned as it was), so the later draws of a flow with such keys moved;
+  the motor profile and its id are unchanged.
 - **Camoufox composes dead keys (the review of #115).** The build turns
-  `focusmanager.testmode` on, as Playwright does, and no window manager
-  gave Firefox's window the display's keyboard focus: Firefox never gave
-  its input method the focus, and a dead key and the letter after it
-  arrived apart (`´`, `e` as `e`). Every letter a dead key makes was
+  `focusmanager.testmode` on, as Playwright does: Firefox never gave its
+  input method the focus, and a dead key and the letter after it arrived
+  apart (`´`, `e` as `e`). Every letter a dead key makes was
   typed on a lent key with no `code`, which no keyboard has: on a Quebec
   persona `à`, `è`, `ù`, `ç`, `ê` in every sentence, on a French one `ê`,
-  `â`, `î`. The preference is now off, the engine gives the window the
-  display's focus at launch as a window manager does, and Firefox types
+  `â`, `î`. The preference is now off, the engine also gives the window
+  the display's focus at launch as a window manager does, and Firefox types
   such letters as the dead key and the letter, with the events of Firefox
   on Linux (`Dead`, then the letter's key named as the plain letter).
   `document.hasFocus()` is `true` on a page nobody touched.
