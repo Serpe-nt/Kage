@@ -303,6 +303,9 @@ struct Ended {
     item: JobItem,
     site: String,
     end: ItemEnd,
+    /// The number of its request's last attempt when it was sent, 0 for
+    /// none: the attempts after it are this send's.
+    since: u32,
 }
 
 /// Why a job stops being worked before its items are done.
@@ -392,14 +395,26 @@ fn page_ended_on(held: &mut HashMap<String, (DateTime<Utc>, String)>, site: &str
 /// What an item that waits by itself waits for, and the personas that
 /// tried its request: its retry may not have them (§8.3). What else its
 /// order keeps out (a crawl's scouts and other places' visitors) is not
-/// kept here: it changes, and a crawl's page is asked again only by a page
-/// of its own place, which had the same order (review of #109).
+/// kept here: it is worked out again each time the page is sent, and a
+/// crawl's page is asked again only by a page of its own place (review of
+/// #109).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AloneWait {
     /// The refusal it was told, as the job says it when it waits.
     reason: String,
     /// The personas its request was attempted by.
     tried: Vec<PersonaId>,
+}
+
+impl AloneWait {
+    /// The wait of an item told `reason` whose request had `attempts`:
+    /// who made them, and nobody else (review of #117). `None` when no
+    /// persona made one: nobody is known to be its own, and it waits with
+    /// its site.
+    fn of(reason: String, attempts: &[kage_core::domain::Attempt]) -> Option<Self> {
+        let tried = tried_of(attempts);
+        (!tried.is_empty()).then_some(Self { reason, tried })
+    }
 }
 
 /// The items of a job that wait by themselves: a retry that may not have
@@ -431,12 +446,13 @@ fn alone_until<'a>(
 
 /// A page of a site ended: an item of the site that waits by itself for
 /// the visit of a persona that tried it asks again when the page says that
-/// visit may be over before its time: another persona read the page (the
-/// site's pages went to another visitor), or one that tried it was turned
-/// away on it (a block ends that persona's visit and cools it). A page
-/// that one that tried it read, or that failed for anything else, asks
-/// nothing (review of #109). A crawl passes the pages of the page's own
-/// place only. The lift clears the item's `not_before` in memory only: a
+/// visit may be over before its time: a persona that did not try it read
+/// the page successfully (the site's pages went to another visitor), or
+/// one that tried it was turned away on it (a block ends that persona's
+/// visit and cools it). Only the attempts made since the page was sent
+/// count ([`PageEnd::of`]). A page that one that tried it read, or that
+/// failed for anything else, asks nothing (review of #109). A crawl passes
+/// the pages of the page's own place only. The lift clears the item's `not_before` in memory only: a
 /// worker that takes the job up again finds the stored time.
 fn page_lifts_alone<'a>(
     alone: &mut Alone,
@@ -459,13 +475,13 @@ fn page_lifts_alone<'a>(
     }
 }
 
-/// Who read a page that ended, and who was turned away on it.
+/// Who read a page that ended, and who was turned away on it, in the
+/// attempts made since it was sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PageEnd {
-    /// The persona of its last attempt, when it had one.
+    /// The persona whose attempt read it, when the last one did.
     reader: Option<PersonaId>,
-    /// The personas whose attempt of it was blocked, as
-    /// [`Runner::learn`] counts them.
+    /// The personas whose attempt of it was blocked.
     blocked: Vec<PersonaId>,
 }
 
@@ -481,16 +497,27 @@ fn tried_of(attempts: &[kage_core::domain::Attempt]) -> Vec<PersonaId> {
 }
 
 impl PageEnd {
-    /// What `report` says of its page.
-    fn of(report: &FetchReport) -> Self {
-        Self::of_attempts(&report.attempts)
+    /// What `report` says of its page, sent when its request's last
+    /// attempt was number `since` (0 for none).
+    fn of(report: &FetchReport, since: u32) -> Self {
+        Self::of_attempts(&report.attempts, since)
     }
 
-    /// What a page's attempts say of it, in their order.
-    fn of_attempts(attempts: &[kage_core::domain::Attempt]) -> Self {
+    /// What a page's attempts after number `since` say of it, in their
+    /// order. A report carries the request's earlier attempts too: a block
+    /// of one, long before, says nothing of a visit now (review of #117).
+    /// A last attempt that failed read nothing, whoever made it.
+    fn of_attempts(attempts: &[kage_core::domain::Attempt], since: u32) -> Self {
+        let sent: Vec<&kage_core::domain::Attempt> = attempts
+            .iter()
+            .filter(|attempt| attempt.n > since)
+            .collect();
         Self {
-            reader: attempts.last().and_then(|attempt| attempt.persona_id),
-            blocked: attempts
+            reader: sent
+                .last()
+                .filter(|attempt| attempt.outcome.is_success())
+                .and_then(|attempt| attempt.persona_id),
+            blocked: sent
                 .iter()
                 .filter(|attempt| attempt.outcome.is_block())
                 .filter_map(|attempt| attempt.persona_id)
@@ -654,13 +681,9 @@ impl Work {
         Ok(Ok(Some(store.attempts().list_for_request(id).await?)))
     }
 
-    /// The personas that made an attempt of an item's request before: its
-    /// retry may not have them, and may wait for what is its own (F240).
-    async fn tried_by(&self, request: Option<RequestId>) -> Result<Vec<PersonaId>, StoreError> {
-        Ok(tried_of(&self.attempts_of(request).await?))
-    }
-
-    /// The attempts of an item's request so far, none when it has none.
+    /// The attempts of an item's request so far, none when it has none:
+    /// the personas that made them its retry may not have, and it may wait
+    /// for what is its own (F240).
     async fn attempts_of(
         &self,
         request: Option<RequestId>,
@@ -791,8 +814,14 @@ impl Work {
         _place: OwnedSemaphorePermit,
         tune: Tune,
     ) -> Ended {
-        let end = Box::pin(self.run_item(&mut item, visitors, stop, tune)).await;
-        Ended { item, site, end }
+        let mut since = 0;
+        let end = Box::pin(self.run_item(&mut item, visitors, stop, tune, &mut since)).await;
+        Ended {
+            item,
+            site,
+            end,
+            since,
+        }
     }
 
     async fn run_item(
@@ -801,6 +830,7 @@ impl Work {
         visitors: Option<Visitors>,
         stop: Stop,
         tune: Tune,
+        since: &mut u32,
     ) -> ItemEnd {
         let failed = |error: String| ItemEnd::Failed {
             error,
@@ -823,6 +853,12 @@ impl Work {
                 return store_end(&error);
             }
         };
+        *since = earlier
+            .iter()
+            .flatten()
+            .map(|attempt| attempt.n)
+            .max()
+            .unwrap_or(0);
         if let Err(end) = self.pin(&mut planned).await {
             return end;
         }
@@ -1287,18 +1323,12 @@ impl Runner {
                 let Some(until) = item.not_before.filter(|until| *until > now) else {
                     continue;
                 };
-                let tried = self.work.tried_by(item.request_id).await?;
-                if tried.is_empty() {
+                let attempts = self.work.attempts_of(item.request_id).await?;
+                let Some(wait) = AloneWait::of(waited_for.clone(), &attempts) else {
                     held.insert(site.clone(), (until, waited_for.clone()));
                     break;
-                }
-                alone.insert(
-                    item.id,
-                    AloneWait {
-                        reason: waited_for.clone(),
-                        tried,
-                    },
-                );
+                };
+                alone.insert(item.id, wait);
             }
         }
         let mut running: HashMap<String, u32> = HashMap::new();
@@ -1428,12 +1458,13 @@ impl Runner {
             mut item,
             site,
             end,
+            since,
         } = ended;
         match end {
             ItemEnd::Finished(report) => {
                 page_ended_on(held, &site);
                 if let Some(queue) = queues.get_mut(&site) {
-                    page_lifts_alone(alone, queue.iter_mut(), &PageEnd::of(&report));
+                    page_lifts_alone(alone, queue.iter_mut(), &PageEnd::of(&report, since));
                 }
                 let known = visitors.entry(site).or_default();
                 if Self::learn(known, &report, most) {
@@ -1482,15 +1513,18 @@ impl Runner {
                 // it): they go on, it keeps its place and goes once its
                 // time comes (F240). With nobody known to have tried it,
                 // it waits with its site, as when the job is taken up.
-                let tried = if own {
-                    self.work.tried_by(item.request_id).await?
+                let attempts = if own {
+                    self.work.attempts_of(item.request_id).await?
                 } else {
                     Vec::new()
                 };
-                if tried.is_empty() {
-                    held.insert(site.clone(), (until, reason));
-                } else {
-                    alone.insert(item.id, AloneWait { reason, tried });
+                match AloneWait::of(reason.clone(), &attempts) {
+                    Some(wait) => {
+                        alone.insert(item.id, wait);
+                    }
+                    None => {
+                        held.insert(site.clone(), (until, reason));
+                    }
                 }
                 put_back(queues.entry(site).or_default(), item, |item| item.seq);
             }
@@ -1527,7 +1561,9 @@ impl Runner {
             self.end_queued(state, reason).await?;
         }
         while let Some(joined) = set.join_next().await {
-            let Ended { item, site, end } = joined?;
+            let Ended {
+                item, site, end, ..
+            } = joined?;
             match (ending, end) {
                 // Not this runner's job any more: whoever has it finds the
                 // item as it stands and takes it up.
@@ -2331,7 +2367,7 @@ mod tests {
 
     use super::{
         Alone, AloneWait, ItemEnd, PageEnd, Signal, alone_until, default_wait, error_of, later,
-        page_ended_on, page_lifts_alone, put_back, raise, scout_unknown, tried_of, waits_alone,
+        page_ended_on, page_lifts_alone, put_back, raise, scout_unknown, waits_alone,
     };
     use kage_core::domain::{JobItem, JobItemState};
     use kage_core::ids::{JobId, JobItemId, PersonaId};
@@ -2525,19 +2561,14 @@ mod tests {
         }
     }
 
-    /// Review of #109: what a page's attempts say: its reader is the
-    /// persona of its last attempt, and a block counts whoever it was,
-    /// while a failure that is no block (a timeout, a server error) counts
-    /// nobody.
-    #[test]
-    fn a_page_says_who_read_it_last_and_who_was_turned_away() {
+    /// An attempt of a test request: its number, persona and outcome.
+    fn attempt(n: u32, persona: Option<PersonaId>, outcome: Outcome) -> kage_core::domain::Attempt {
         use kage_core::domain::{Attempt, Render, Timing};
         use kage_core::ids::{AttemptId, RequestId};
         let at = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
-        let request = RequestId::new();
-        let attempt = |n: u32, persona: Option<PersonaId>, outcome: Outcome| Attempt {
+        Attempt {
             id: AttemptId::new(),
-            request_id: request,
+            request_id: RequestId::new(),
             n,
             persona_id: persona,
             engine: None,
@@ -2554,49 +2585,89 @@ mod tests {
             seed: None,
             reason: None,
             patience_ms: None,
-        };
+        }
+    }
+
+    /// Reviews of #109 and #117: what a page's attempts since it was sent
+    /// say: its reader is the persona of its last attempt when that one
+    /// read it, and a block counts whoever it was, while a failure that is
+    /// no block (a timeout, a server error) counts nobody. The attempts of
+    /// earlier sends say nothing: a block long before, or a reader of
+    /// before when this send made no attempt.
+    #[test]
+    fn a_page_says_who_read_it_last_and_who_was_turned_away() {
         let (first, second, third) = (PersonaId::new(), PersonaId::new(), PersonaId::new());
+        let nobody = PageEnd {
+            reader: None,
+            blocked: Vec::new(),
+        };
 
         let read = [
             attempt(1, Some(first), Outcome::Forbidden),
             attempt(2, Some(second), Outcome::Timeout),
             attempt(3, Some(third), Outcome::Ok),
         ];
-        let page = PageEnd::of_attempts(&read);
+        let page = PageEnd::of_attempts(&read, 0);
         assert_eq!(page.reader, Some(third));
         assert_eq!(page.blocked, [first]);
-        assert_eq!(tried_of(&read), [first, second, third]);
 
-        // Each persona once, in the order of its first attempt.
-        let again = [
-            attempt(1, Some(second), Outcome::Timeout),
-            attempt(2, Some(first), Outcome::Forbidden),
-            attempt(3, Some(second), Outcome::ProviderError),
-        ];
-        assert_eq!(tried_of(&again), [second, first]);
-
-        let page = PageEnd::of_attempts(&[
-            attempt(1, Some(first), Outcome::ProviderError),
-            attempt(2, Some(second), Outcome::Captcha),
-        ]);
-        assert_eq!(page.reader, Some(second));
+        // A last attempt that failed read nothing, a block or not.
+        let page = PageEnd::of_attempts(
+            &[
+                attempt(1, Some(first), Outcome::ProviderError),
+                attempt(2, Some(second), Outcome::Captcha),
+            ],
+            0,
+        );
+        assert_eq!(page.reader, None);
         assert_eq!(page.blocked, [second]);
+        let page = PageEnd::of_attempts(&[attempt(1, Some(first), Outcome::Timeout)], 0);
+        assert_eq!(page, nobody);
 
-        let page = PageEnd::of_attempts(&[attempt(1, None, Outcome::Ok)]);
+        // Sent again after two attempts: the block of the first send is
+        // of before (review of #117).
+        let page = PageEnd::of_attempts(&read, 2);
+        assert_eq!(page.reader, Some(third));
+        assert_eq!(page.blocked, Vec::<PersonaId>::new());
+        // Sent again after all three, and refused before any attempt.
+        assert_eq!(PageEnd::of_attempts(&read, 3), nobody);
+
         assert_eq!(
-            page,
-            PageEnd {
-                reader: None,
-                blocked: Vec::new()
-            }
+            PageEnd::of_attempts(&[attempt(1, None, Outcome::Ok)], 0),
+            nobody
+        );
+        assert_eq!(PageEnd::of_attempts(&[], 0), nobody);
+    }
+
+    /// Review of #117: an item that waits by itself keeps who made its
+    /// request's attempts, each once in the order of its first, and
+    /// nobody else; with nobody, it waits with its site.
+    #[test]
+    fn a_retry_that_waits_by_itself_keeps_who_tried_it_and_nobody_else() {
+        let (first, second) = (PersonaId::new(), PersonaId::new());
+        let wait = AloneWait::of(
+            "no_persona".to_owned(),
+            &[
+                attempt(1, Some(second), Outcome::Timeout),
+                attempt(2, Some(first), Outcome::Forbidden),
+                attempt(3, Some(second), Outcome::ProviderError),
+            ],
         );
         assert_eq!(
-            PageEnd::of_attempts(&[]),
-            PageEnd {
-                reader: None,
-                blocked: Vec::new()
-            }
+            wait,
+            Some(AloneWait {
+                reason: "no_persona".to_owned(),
+                tried: vec![second, first],
+            })
         );
+        assert_eq!(
+            AloneWait::of(
+                "no_persona".to_owned(),
+                &[attempt(1, None, Outcome::ProviderError)]
+            ),
+            None
+        );
+        assert_eq!(AloneWait::of("no_persona".to_owned(), &[]), None);
     }
 
     /// Review of #109: an item that comes back goes to its place in the

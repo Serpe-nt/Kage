@@ -659,15 +659,18 @@ impl Crawl {
                 // is its own: it waits by itself again, and the site's
                 // next page is asked, and told so when the site waits
                 // too (F240).
-                let tried = if until > runner.now() {
-                    runner.work.tried_by(item.request_id).await?
+                let attempts = if until > runner.now() {
+                    runner.work.attempts_of(item.request_id).await?
                 } else {
                     Vec::new()
                 };
-                if tried.is_empty() {
-                    self.held.insert(site.clone(), (until, reason));
-                } else {
-                    self.alone.insert(item.id, AloneWait { reason, tried });
+                match AloneWait::of(reason.clone(), &attempts) {
+                    Some(wait) => {
+                        self.alone.insert(item.id, wait);
+                    }
+                    None => {
+                        self.held.insert(site.clone(), (until, reason));
+                    }
                 }
             }
             self.again.entry(site).or_default().push_back((item, id));
@@ -985,9 +988,15 @@ impl Crawl {
             // A page to send again whose place is busy waits for it; the
             // other places' pages go, and the fresh pages of the places
             // that are free below (review of #109).
+            let mut busy: HashSet<usize> = self
+                .busy
+                .iter()
+                .filter(|(other, _)| *other == site)
+                .map(|(_, slot)| *slot)
+                .collect();
             while let Some(at) = self.again.get(&site).and_then(|queue| {
                 next_to_send(queue, &self.alone, now, |entry| {
-                    !self.busy.contains(&(site.clone(), self.slot_of(entry)))
+                    !busy.contains(&self.slot_of(entry))
                 })
             }) {
                 let Ok(place) = Arc::clone(&runner.hub().in_flight).try_acquire_owned() else {
@@ -1000,6 +1009,7 @@ impl Crawl {
                 };
                 self.alone.remove(&item.id);
                 self.held.remove(&site);
+                busy.insert(self.slot_of(entry));
                 self.send(runner, set, item, entry, place);
             }
             if self.sitemaps_open(&site) {
@@ -1763,6 +1773,7 @@ impl Crawl {
             mut item,
             site,
             end,
+            since,
         } = ended;
         self.busy.remove(&(site.clone(), flight.slot));
         let landed = Landed {
@@ -1778,7 +1789,7 @@ impl Crawl {
                 // one it may not have anyway (review of #109).
                 if let Some(queue) = self.again.get_mut(&site) {
                     let items = in_place(queue, &self.kept.flights, flight.slot);
-                    page_lifts_alone(&mut self.alone, items, &PageEnd::of(&report));
+                    page_lifts_alone(&mut self.alone, items, &PageEnd::of(&report, since));
                 }
                 self.page_fetched(runner, item, landed, &report).await
             }
@@ -1814,15 +1825,18 @@ impl Crawl {
                 // Its retry waits for the end of a visit the site's other
                 // pages need not wait for (F240); with nobody known to have
                 // tried it, it waits with its site.
-                let tried = if alone {
-                    runner.work.tried_by(item.request_id).await?
+                let attempts = if alone {
+                    runner.work.attempts_of(item.request_id).await?
                 } else {
                     Vec::new()
                 };
-                if tried.is_empty() {
-                    self.held.insert(site.clone(), (until, reason));
-                } else {
-                    self.alone.insert(item.id, AloneWait { reason, tried });
+                match AloneWait::of(reason.clone(), &attempts) {
+                    Some(wait) => {
+                        self.alone.insert(item.id, wait);
+                    }
+                    None => {
+                        self.held.insert(site.clone(), (until, reason));
+                    }
                 }
                 put_back(
                     self.again.entry(site).or_default(),
