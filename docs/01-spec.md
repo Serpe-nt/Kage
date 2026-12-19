@@ -2744,9 +2744,11 @@ minute like any call.
   up, and a job whose `Idempotency-Key`, the key's open jobs or session's
   persona could not be looked up or checked against the sites' scouts,
   because the database could not be reached, is `503 unavailable`:
-  nothing was asked of the site, nothing was stored, and the same
-  request may be sent again later (QA round four F258; the key itself
-  looked up when the request comes is still `500 internal`). A database lost once the site may have been asked
+  nothing was asked of the site, no job and no result was stored, and
+  the same request may be sent again later (QA round four F258; the key
+  itself looked up when the request comes is still `500 internal`, and
+  so is a database lost while a job itself is written: it may have been
+  stored, and its `Idempotency-Key` sent again says so). A database lost once the site may have been asked
   (an attempt, the result written) is `500 internal`: sending the
   request again would ask the site again (QA round four lock-01, review
   of #98).
@@ -3344,7 +3346,10 @@ sessions, 2 s for its last traces and 1 s for the runtime's blocking
 threads, which are not waited for past it, leave 2 s for what runs
 between them (QA round four F258: the parts were the whole 20 s, and a
 server that found its lock taken waited for its blocking threads with no
-bound). Postgres gives a silent session's
+bound). The browsers' 4 s include the stop of the proxy forwarder, which
+drains nothing when the store is fenced. Past the 20 s a watchdog thread
+of its own, which no task can hold up, exits the process with the code
+it would have had (review of #113). Postgres gives a silent session's
 lock up about a minute after its last answer, so the server has stopped
 sending new writes before another could take the lock. Every session of
 the server keeps the lock's short keepalives (an idle session) and a
