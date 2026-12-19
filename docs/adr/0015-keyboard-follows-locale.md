@@ -21,10 +21,24 @@ locales the generator gives. Only the region decided, else the language:
 a Quebec persona (`fr-CA`) typed on France's AZERTY, Swiss French and
 Italian personas on Swiss German, Luxembourg's French on AZERTY,
 Romanian on the US layout. The fix (#115) maps by language and region
-together, and, where Windows and macOS give a locale another keyboard
-than a Linux desktop does, by the operating system the persona claims
-(`fr-CA` on the Canadian Multilingual Standard, Romanian on the
-standard layout).
+together, and, where Windows gives a locale another keyboard than a
+Linux desktop does, by the operating system the persona claims
+(Romanian on the standard layout).
+
+The source of the mapping is Microsoft's "Default Input Profiles (Input Locales) in Windows"
+(https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/default-input-locales-for-windows-language-packs,
+updated 2024-09-02): fr-CA "Canadian French keyboard
+(0C0C:00001009)" (xkb `ca(fr)`, for every claimed system; round 3 of
+the review of #115 reverted a mapping to the Canadian Multilingual
+Standard for Windows claims that the page does not support), ro-RO
+"Romanian (Standard) keyboard (0418:00010418)" (`ro(std)` for Windows
+claims; Linux's default is `ro`), es-US "Latin American keyboard
+(540A:0000080A)", fr-CH "Swiss French (100C:0000100C)", pt-BR
+"Portuguese (Brazil ABNT) (0416:00000416)", lb-LU "Luxembourgish
+keyboard (046E:0000046E)" (xkb has no Luxembourgish layout; Kage uses
+`ch(fr)`, taken to be the same keys, not checked key by key). macOS has
+no such table that Kage knows of: a persona that claims macOS types as
+one that claims Windows, unsourced.
 
 A persona generated before the fix types on the old layout until its
 next context, and on the corrected one after it: once, a page that has

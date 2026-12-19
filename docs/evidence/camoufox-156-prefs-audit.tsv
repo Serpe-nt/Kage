@@ -342,7 +342,7 @@ extensions.webcompat-reporter.enabled	false	true	build default (not in camoufox.
 extensions.webcompat-reporter.newIssueEndpoint	"https://webcompat.com/issues/new"	""	camoufox.cfg	none	browser UI only	keep
 fission.bfcacheInParent	true	false	camoufox.cfg	page	same as max_total_viewers	document
 fission.webContentIsolationStrategy	1	0	camoufox.cfg	page (timing)	cross-site iframes share the page process (no OOPIF): timing and memory side channels differ from stock 1	document (Playwright requirement per upstream)
-focusmanager.testmode	false	true	camoufox.cfg	page (focus events)	focus emulation: hasFocus() stays true, blur into an iframe is suppressed (upstream PR 852 notes)	document (Juggler requirement)
+focusmanager.testmode	false	false	camoufox.cfg (true), Kage's user pref (false)	page (focus events)	focus emulation: hasFocus() stays true, blur into an iframe is suppressed (upstream PR 852 notes); with it on Firefox's input method never has the focus and composes no dead key	set back to stock (the review of #115; the driver loses Juggler's focus emulation)
 general.config.filename	"kage-dump.cfg"	"camoufox.cfg"	build default (not in camoufox.cfg)	none	what the driver or the build needs	keep
 geo.provider.testing	(absent)	true	only in Camoufox	none (the position is the persona's, from the configuration)	geolocation through the test provider	keep
 gfx.blacklist.webgpu	(absent)	4	only in Camoufox	page (navigator.gpu)	as dom.webgpu.enabled	keep (identity of the claimed system)
