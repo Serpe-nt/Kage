@@ -546,6 +546,64 @@ async fn a_flow_whose_answer_broke_off_is_not_taken_for_a_page() {
     lab.shut_down().await;
 }
 
+/// The page a flow ends on after a `goto` the site answered with no page,
+/// as the sidecar reports it: asked for at `url`, the tab still on `tab`.
+fn pageless(url: &str, tab: &str, status: u16, redirects: &Value) -> Value {
+    json!({
+        "url": url,
+        "final_url": tab,
+        "status": status,
+        "headers": [],
+        "redirects": redirects,
+        "title": null,
+        "dom_html": "<html><body>the page before</body></html>",
+        "error": { "code": "aborted", "message": "page.goto: net::ERR_ABORTED", "net_error": "ERR_ABORTED" },
+    })
+}
+
+#[tokio::test]
+async fn a_flows_goto_answered_with_no_page_ends_where_the_answer_came_from() {
+    // The rule the sidecar's parity suite checks a flow's captures against
+    // (`answeredAt` in parity.ts; QA round four b85-01, the reviews of
+    // #106): an answer with no page came from where the last redirect
+    // pointed, else from the page's `url`, never from the tab's address.
+    let mut lab = Lab::start(2, 149, BROWSER_FAST).await;
+    let steps = json!([
+        { "action": "goto", "url": site("/start") },
+        { "action": "goto", "url": site("/no-content") },
+    ]);
+    for (page, answered) in [
+        (
+            pageless(&site("/no-content"), &site("/start"), 204, &json!([])),
+            site("/no-content"),
+        ),
+        (
+            pageless(&site("/not-modified"), "about:blank", 304, &json!([])),
+            site("/not-modified"),
+        ),
+        (
+            pageless(
+                &site("/no-content"),
+                &site("/start"),
+                204,
+                &json!([{ "url": site("/no-content"), "status": 302, "location": "/answer?via=redirect" }]),
+            ),
+            site("/answer?via=redirect"),
+        ),
+    ] {
+        lab.chromium.with(|sidecar| {
+            sidecar.next_flows.push_back(json!({ "final": page }));
+        });
+        let report = lab.pipeline.fetch(flow(&steps)).await.unwrap();
+        assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+        let last = report.last.as_ref().unwrap();
+        assert_eq!(last.final_url.as_deref(), Some(answered.as_str()));
+        // Nothing of the page the tab still shows is the answer's.
+        assert_eq!(last.page.as_ref().unwrap().dom_html, None);
+    }
+    lab.shut_down().await;
+}
+
 /// Another site the lab's world serves, which a flow goes on to.
 const PAY: &str = "pay.kage.test";
 

@@ -39,6 +39,8 @@ const requests = [];
 const reports = [];
 /** How often /twice was served since the last reset. */
 let twice = 0;
+/** The `flip` names /spa has answered with its page once: every later answer is a `204`. */
+const flipped = new Set();
 
 const page = (title, body, head = '') =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title>${head}</head><body>${body}</body></html>`;
@@ -568,6 +570,40 @@ const routes = {
     return send(res, 302, 'text/plain', '', { location: `/guard/chain?n=${n - 1}` });
   },
   '/landing': (_req, res) => html(res, page('Landing', '<h1 id="landing">Landed</h1>'), { 'x-fixture': 'landing' }),
+  // A page that keeps asking for data, for an address that is not there
+  // (which Chrome's own log reports), and for scripts, and writes to its
+  // console, by a script of its own, with a challenge vendor's frame and a
+  // link on: what the tab still shows after a flow's `goto` answered with
+  // no page (the reviews of #106).
+  '/polling': (_req, res) =>
+    html(
+      res,
+      page(
+        'Polling',
+        '<h1>Polling</h1><p><a id="next" href="/landing?from=polling">next</a></p><iframe src="/cdn-cgi/challenge-platform/polling" title="check"></iframe><script src="/polling.js"></script>',
+      ),
+    ),
+  '/polling.js': (_req, res) =>
+    send(
+      res,
+      200,
+      'text/javascript',
+      `let tick = 0;
+setInterval(() => {
+  tick += 1;
+  fetch('/api/time?poll=' + tick);
+  fetch('/polling/missing?poll=' + tick).catch(() => undefined);
+  const script = document.createElement('script');
+  script.src = '/polling/tick.js?poll=' + tick;
+  script.onload = () => script.remove();
+  document.head.append(script);
+  console.log('polling');
+}, 50);`,
+    ),
+  '/polling/tick.js': (_req, res) => send(res, 200, 'text/javascript', ''),
+  '/polling/missing': (_req, res) => send(res, 404, 'text/plain', 'not here'),
+  // A challenge vendor's frame by its address alone (the review of #106).
+  '/cdn-cgi/challenge-platform/polling': (_req, res) => html(res, page('Check', '<p>check</p>')),
   '/slow': (_req, res, url) => {
     setTimeout(() => html(res, page('Slow', '<h1>Slow</h1>')), Number(url.searchParams.get('ms') ?? '1000'));
   },
@@ -582,7 +618,10 @@ const routes = {
       url.searchParams.get('via') === 'redirect'
         ? `/guard/redirect?to=${encodeURIComponent(`/guard/redirect?to=${encodeURIComponent(slow)}`)}`
         : slow;
-    html(res, page('Onward', `<p><a id="onward" href="${attribute(href)}">Onward</a></p>`), {}, Number(url.searchParams.get('status') ?? '200'));
+    // `#leave` gives the page another address and then sends the tab
+    // where nothing answers, by a script (the review of #106).
+    const leave = `<p><button id="leave" type="button">Leave</button></p><script>document.getElementById("leave").addEventListener("click", () => { history.pushState(null, "", "/onward/pushed"); location.href = ${JSON.stringify(slow)}; });</script>`;
+    html(res, page('Onward', `<p><a id="onward" href="${attribute(href)}">Onward</a></p>${leave}`), {}, Number(url.searchParams.get('status') ?? '200'));
   },
   '/late': (_req, res) =>
     html(res, page('Late', '<h1>Late</h1><script>setTimeout(() => { const p = document.createElement("p"); p.id = "late"; p.textContent = "here"; document.body.appendChild(p); }, 700);</script>')),
@@ -607,7 +646,21 @@ const routes = {
       ),
     ),
   '/wall/after': (_req, res) => html(res, page('Around the wall', '<h1>Around the wall</h1><p>Nobody comes here.</p>')),
-  '/spa': (_req, res) => html(res, SPA_PAGE, { 'x-fixture': 'spa' }),
+  // With `flip=<name>` the page is answered once, and every later request
+  // for it with a `204`: one address, a page and then no page (the review
+  // of #106).
+  '/spa': (_req, res, url) => {
+    const flip = url.searchParams.get('flip');
+    if (flip !== null && flipped.has(flip)) {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    if (flip !== null) {
+      flipped.add(flip);
+    }
+    html(res, SPA_PAGE, flip === null ? { 'x-fixture': 'spa' } : { 'x-fixture': 'spa', 'cache-control': 'no-store' });
+  },
   // One address, two documents: the page links to itself with a campaign
   // tag, and the document that arrives takes the tag out of its address,
   // as many sites' scripts do. The history of the tab then holds two
@@ -848,6 +901,7 @@ addEventListener('load', () => {
     requests.length = 0;
     reports.length = 0;
     twice = 0;
+    flipped.clear();
     json(res, { ok: true });
   },
 };

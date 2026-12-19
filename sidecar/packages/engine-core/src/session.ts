@@ -832,11 +832,58 @@ interface DocumentState {
    * where it sent the tab only for that page (review of #95).
    */
   sentFrom: string | null;
+  /**
+   * A flow's `goto` the browser broke off at an answer that holds no page
+   * (a `204` or `205`, or a `304` it kept no page for; QA round four,
+   * b85-01): the step went where it was sent, and a capture reports that
+   * answer as a typed address's, as it was when the `goto` ended. `null`
+   * once a response came after it, once the tab shows another address
+   * than it did then, and for every other document.
+   */
+  brokenOff: BrokenOff | null;
+}
+
+/**
+ * A flow's `goto` the browser broke off at an answer that holds no page,
+ * as it stood when the step ended (the reviews of #106). Kept, not looked
+ * up again: the tab still shows the page before, whose own navigations
+ * change what the session would find later.
+ */
+interface BrokenOff {
+  /** The driver's words. */
+  readonly error: NavigationError;
+  /** The address the `goto` asked for, without its fragment: the page's `url`. */
+  readonly url: string;
+  /** The address that answered, without its fragment: the page's `final_url`. */
+  readonly at: string;
+  /** The head of a `304` the browser kept no page for (Chrome's); `null` where the driver named the answer. */
+  readonly head: ShownHead | null;
+  /**
+   * The last response the driver named for the `goto`: the `204` or `205`,
+   * the redirect before Chrome's unkept `304`, `null` for none. Kept: one
+   * of the page before's own navigations may take the state over later.
+   */
+  readonly response: DriverResponse | null;
+  /** The redirects only the driver's debugger saw on the way, as they were when the step ended. */
+  readonly unanswered: readonly RedirectHop[];
+  /** The address the tab showed when the step ended, without its fragment. */
+  readonly shownAt: string;
 }
 
 /** Whether a state is a redirect's hop: answered with a redirect, never a document the tab showed. */
 const isRedirectHop = (state: DocumentState): boolean =>
   state.response !== null && redirectTarget(state.response) !== null;
+
+/**
+ * Whether a state holds no document of its own yet: a navigation under
+ * way that no response answered, a redirect's hop, or a `goto` answered
+ * with no page. Whatever comes to the page meanwhile is the page the tab
+ * still shows, never the document that is on its way (review of #106).
+ */
+const holdsNoDocument = (state: DocumentState): boolean =>
+  state.brokenOff !== null ||
+  isRedirectHop(state) ||
+  (state.response === null && state.restored === null);
 
 const newDocument = (restored: string | null = null): DocumentState => ({
   response: null,
@@ -851,6 +898,7 @@ const newDocument = (restored: string | null = null): DocumentState => ({
   proxyChallenged: false,
   sentTo: null,
   sentFrom: null,
+  brokenOff: null,
 });
 
 const withoutFragment = (url: string) => url.split('#')[0] ?? '';
@@ -930,9 +978,18 @@ const targetOf = (hop: RedirectHop | null): string | null => {
   }
 };
 
-/** The address a state's document was loaded from, without its fragment; `null` for a state without a document. */
+/**
+ * The address a state's document was loaded from, without its fragment;
+ * `null` for a state without a document, a `goto` answered with no page
+ * among them: the tab never showed that answer, and the page it shows at
+ * that address, if any, is another document (review of #106).
+ */
 const loadedFrom = (state: DocumentState): string | null =>
-  state.response !== null ? withoutFragment(state.response.url()) : state.restored;
+  state.brokenOff !== null
+    ? null
+    : state.response !== null
+      ? withoutFragment(state.response.url())
+      : state.restored;
 
 const emptyObservation: PageObservation = {
   title: null,
@@ -1421,7 +1478,9 @@ export class PageSession {
       if (
         this.freshOnNavigation !== 'never' &&
         asked.redirectedFrom() === null &&
-        loadedFrom(this.document) !== null
+        // A `goto` answered with no page is a document left too, though
+        // Chrome names no response for its `304` (review of #106).
+        (loadedFrom(this.document) !== null || this.document.brokenOff !== null)
       ) {
         // A new document after a click: what was collected belongs to the page that was left.
         const left = this.sentOnFrom(this.document);
@@ -1431,10 +1490,21 @@ export class PageSession {
         if (this.freshOnNavigation === 'once') {
           this.freshOnNavigation = 'never';
         }
+      } else if (holdsNoDocument(this.document)) {
+        // What came to the page since the navigation began, or since a
+        // `goto` was answered with no page, is the page the tab still shows,
+        // which no check of this document's capture sees: it goes, and so
+        // does what a `goto` answered with no page left behind, where a
+        // navigation of the page before takes its state over (review of
+        // #106).
+        this.document.xhr.length = 0;
+        this.document.bodies.length = 0;
+        this.document.scriptUrls.clear();
       }
       // The latest one counts: after a challenge resolved itself, the
       // document behind it is the result.
       this.document.response = response;
+      this.document.brokenOff = null;
       this.document.ttfb ??= Date.now() - this.document.started;
       // A redirect sends the tab on, though no request may follow it: one
       // to an address the browser refuses to ask for (a `file:` URL).
@@ -1605,7 +1675,9 @@ export class PageSession {
    * it was named where it went unanswered).
    */
   private sentOnFrom(state: DocumentState): string | null {
-    return isRedirectHop(state)
+    // A `goto` answered with no page is no document the tab showed either:
+    // the tab still shows the page it was sent on from (review of #106).
+    return isRedirectHop(state) || state.brokenOff !== null
       ? (state.sentFrom ?? withoutFragment(this.page.url()))
       : loadedFrom(state);
   }
@@ -1658,11 +1730,16 @@ export class PageSession {
     }
     const target = state.sentTo;
     if (
-      isRedirectHop(state) &&
+      // A `goto` answered with no page left no document the tab showed
+      // either, and the address that answered it is no address where
+      // nothing came; one the page before was sent to since is (reviews of
+      // #106).
+      (isRedirectHop(state) || state.brokenOff !== null) &&
       state.sentFrom === from &&
       target !== null &&
       /^https?:\/\//i.test(target) &&
-      withoutFragment(target) !== from
+      withoutFragment(target) !== from &&
+      withoutFragment(target) !== state.brokenOff?.at
     ) {
       // The state left was a redirect's hop, never a document the tab
       // showed: the tab still shows the page it was sent on from, to
@@ -1754,7 +1831,8 @@ export class PageSession {
       return 'nowhere';
     }
     const deadline = Date.now() + timeout;
-    const abandoning = isRedirectHop(this.document);
+    // A redirect that led to an answer with no page is over (review of #106).
+    const abandoning = isRedirectHop(this.document) && this.document.brokenOff === null;
     if (abandoning) {
       // Going back while a redirect is still under way: the page that comes
       // back names nothing of it (review of #95): the way back broke it
@@ -1822,6 +1900,53 @@ export class PageSession {
         .map((frame) => frame.url())
         .filter((url) => url !== '' && url !== 'about:blank' && !url.startsWith('about:srcdoc')),
     };
+  }
+
+  /**
+   * The answer the browser broke a load off at and its driver names no
+   * response for (Chrome's `304` it kept no page for, class-02), at
+   * `target`, the load's last address. Only where the document has no
+   * response, or only the redirect that led there (QA round four,
+   * b85-01): a document that came is no such answer.
+   */
+  private unshownAnswer(response: DriverResponse | null, target: string): ShownHead | null {
+    if (response !== null && redirectTarget(response) === null) {
+      return null;
+    }
+    return this.parts.driver.unshownAnswer?.(target) ?? null;
+  }
+
+  /**
+   * The answer that holds no page a load to `url` the driver broke off was
+   * answered with: a `204` or `205` the driver names, or a `304` the
+   * browser kept no page for (Chrome's), a redirect before either
+   * included; `null` for none (a file, a load that failed). Waits a moment
+   * for it: Chrome's driver may reject the load before its debugger heard
+   * the 304's status (review of #106).
+   */
+  private async pagelessAnswer(
+    url: string,
+    state: DocumentState,
+  ): Promise<{
+    readonly at: string;
+    readonly head: ShownHead | null;
+    readonly response: DriverResponse | null;
+  } | null> {
+    const until = Date.now() + RESPONSE_GRACE_MS;
+    for (;;) {
+      const { response, sentTo } = state;
+      if (noContentStatus(response) !== null && response !== null) {
+        return { at: withoutFragment(response.url()), head: null, response };
+      }
+      const head = this.unshownAnswer(response, sentTo ?? url);
+      if (head !== null) {
+        return { at: withoutFragment(sentTo ?? url), head, response };
+      }
+      if (Date.now() >= until) {
+        return null;
+      }
+      await sleep(20);
+    }
   }
 
   private async redirects(response: DriverResponse | null): Promise<RedirectHop[]> {
@@ -2415,8 +2540,13 @@ export class PageSession {
     const shown = page.url();
     // What the capture describes is the state as it is now: a response that
     // arrives while the page is read below belongs to no capture of this
-    // navigation (a page that ran out of time stays one).
-    const seenResponse = state.response;
+    // navigation (a page that ran out of time stays one). A flow's `goto`
+    // the site answered with no page is reported as it stood when the step
+    // ended (QA round four, b85-01; the reviews of #106): the tab still
+    // shows the page before, nothing of which is reported, and a
+    // navigation of that page may take the state over while it is read.
+    const pageless = state.brokenOff;
+    const seenResponse = pageless === null ? state.response : pageless.response;
     const seenSentTo = state.sentTo;
     // A page that answers no read is read no further: what it showed is
     // unknown, and the result says why (F103).
@@ -2424,19 +2554,31 @@ export class PageSession {
     // Firefox shows its error page under the address it could not load:
     // the document says what it is (F167). Only a tab that had a document
     // can show one in its place.
+    // A `goto` answered with no page looks at nothing of the tab: the
+    // page before may be the browser's error page, and that is no answer of
+    // the `goto`'s (review of #106).
     const errorDocument =
-      isBrowserErrorPage(shown) || seenResponse === null || unanswering !== null
+      pageless !== null ||
+      isBrowserErrorPage(shown) ||
+      seenResponse === null ||
+      unanswering !== null
         ? null
         : await this.read<string>(READ_DOCUMENT_URI).then(
             (uri) => (isBrowserErrorPage(uri) ? uri : null),
             () => null,
           );
-    const failedThere = isBrowserErrorPage(shown) || errorDocument !== null;
-    const response = failedThere ? null : seenResponse;
+    const failedThere = pageless === null && (isBrowserErrorPage(shown) || errorDocument !== null);
     // A redirect the browser refused to follow, which its driver never saw
     // (Chrome's to a scheme it does not load): the hops and where the last
-    // one pointed, so that the chain check sees the refused hop (F167).
-    const unanswered = seenResponse === null ? (driver.unansweredRedirects?.() ?? []) : [];
+    // one pointed, so that the chain check sees the refused hop (F167). A
+    // flow `goto`'s were kept: what the driver names now may be a
+    // navigation of the page before's (review of #106).
+    const unanswered =
+      seenResponse !== null
+        ? []
+        : pageless !== null
+          ? [...pageless.unanswered]
+          : (driver.unansweredRedirects?.() ?? []);
     const refusedTo = targetOf(unanswered[unanswered.length - 1] ?? null);
     // Where the tab went after its document: the request for a new one,
     // or a redirect's target. Firefox's error page names the address it
@@ -2448,19 +2590,32 @@ export class PageSession {
     const errorTarget = errorDocument === null ? null : errorPageTarget(errorDocument);
     const sentTo = refusedTo ?? sentOn ?? errorTarget ?? seenSentTo;
     // An answer the browser broke the load off at and its driver names no
-    // response for (Chrome's `304` it kept no page for): its status and
-    // head are the site's, nothing of the tab is (class-02).
-    const unshown =
-      seenResponse === null && !failedThere && extra.error?.code === 'aborted'
-        ? (driver.unshownAnswer?.(sentTo ?? url) ?? null)
-        : null;
+    // response for (Chrome's `304` it kept no page for), a redirect before
+    // it included: its status and head are the site's, its address the
+    // result's, nothing of the tab is (class-02, b85-01). A typed
+    // address's is looked up now, a flow `goto`'s was kept.
+    const unshown = failedThere
+      ? null
+      : pageless !== null
+        ? pageless.head
+        : extra.error?.code === 'aborted'
+          ? this.unshownAnswer(seenResponse, sentTo ?? url)
+          : null;
+    const response = failedThere || unshown !== null ? null : seenResponse;
+    const unshownAt = unshown === null ? null : withoutFragment(pageless?.at ?? sentTo ?? url);
     // Where the tab was sent after the document it shows and nothing came
     // back by now: a click to a later site that never answered is that
     // site's timeout, not the shown page's (QA round three, flows-04). The
     // browser's own error page and a refused redirect name it already, and
     // an answer the browser broke off at (a `304` it kept no page for) did
-    // answer (review of #85's rebase).
-    const unansweredUrl = failedThere || refusedTo !== null || unshown !== null ? null : sentOn;
+    // answer (review of #85's rebase); where the page before was sent since,
+    // that address did not (review of #106).
+    const unansweredUrl =
+      failedThere ||
+      refusedTo !== null ||
+      (sentOn !== null && withoutFragment(sentOn) === unshownAt)
+        ? null
+        : sentOn;
     // Where the browser showed its own page in place of an error answer to
     // the very document it names (Firefox, for an error status with an
     // empty body), the answer's status is what the browser saw, and the
@@ -2526,10 +2681,13 @@ export class PageSession {
         : toHeaders(
             shownHead?.headers ?? (await this.answer(response.headersArray()).catch(() => [])),
           );
-    const seen = await this.redirects(failedThere ? seenResponse : response);
+    const seen = await this.redirects(failedThere || unshown !== null ? seenResponse : response);
     const redirects = seen.length === 0 && unanswered.length > 0 ? unanswered : seen;
     const xhr = new XhrCollector(options.xhr);
-    for (const record of failedThere ? [] : state.xhr) {
+    // What came to the page before after a `goto` answered with no page is
+    // that page's, an address no check of this capture sees (review of
+    // #106): none of it is reported.
+    for (const record of failedThere || pageless !== null ? [] : state.xhr) {
       if (xhr.wants(record.contentType)) {
         xhr.add(record);
       }
@@ -2579,11 +2737,7 @@ export class PageSession {
       final_url:
         failedThere || refusedTo !== null
           ? (sentTo ?? url)
-          : empty
-            ? withoutFragment(response?.url() ?? url)
-            : loaded
-              ? shown
-              : url,
+          : (unshownAt ?? (empty ? withoutFragment(response?.url() ?? url) : loaded ? shown : url)),
       status: shownHead?.status ?? response?.status() ?? replacedStatus ?? unshown?.status ?? null,
       http_version:
         response === null || unanswering !== null
@@ -2599,7 +2753,7 @@ export class PageSession {
       raw_body: this.unanswering === null ? rawBody : null,
       xhr: xhr.responses(),
       xhr_dropped: xhr.dropped,
-      console: options.console ? driver.console.since(extra.consoleStart) : [],
+      console: options.console && pageless === null ? driver.console.since(extra.consoleStart) : [],
       console_capture: options.console ? 'browser_log' : 'not_requested',
       timing: {
         ttfb_ms: state.ttfb,
@@ -2625,6 +2779,9 @@ export class PageSession {
             }
           : null) ??
         extra.error ??
+        // A flow `goto` the site answered with no page reads as the typed
+        // address so answered does (QA round four, b85-01).
+        pageless?.error ??
         (this.unanswering === null
           ? null
           : { code: this.unanswering.code, message: this.unanswering.message, net_error: null }) ??
@@ -2916,10 +3073,18 @@ export class PageSession {
     this.freshOnNavigation = 'always';
     this.remembered = new Map();
     const snapshot = async (options: CaptureOptions, error: NavigationError | null) => {
+      const brokenOff = this.document.brokenOff;
       if (
-        loadedFrom(this.document) !== null &&
-        !isBrowserErrorPage(page.url()) &&
-        withoutFragment(page.url()) !== loadedFrom(this.document)
+        brokenOff === null
+          ? loadedFrom(this.document) !== null &&
+            !isBrowserErrorPage(page.url()) &&
+            withoutFragment(page.url()) !== loadedFrom(this.document)
+          : // A `goto` the site answered with no page leaves the tab on the
+            // page before by design, and that answer is the flow's page
+            // (b85-01) while the tab shows what it did then: a step no
+            // watch saw, or a script, may have changed that since (review
+            // of #106).
+            withoutFragment(page.url()) !== brokenOff.shownAt
       ) {
         // The address is not the one this document was loaded from: a
         // script gave the page another, or the browser brought back a page
@@ -2928,17 +3093,27 @@ export class PageSession {
       }
       await Promise.race([Promise.allSettled(this.document.bodies), sleep(BODY_WAIT_MS)]);
       captures += 1;
+      const pageless = this.document.brokenOff !== null;
       // Every page the flow captures is kept up to the flow's bound, as a
       // navigation's is (QA round three extract-07, which extract-04 asked for).
       return this.capture(
-        page.url(),
+        // A `goto` the site answered with no page was asked for at its own
+        // address: the tab's is the page before or `about:blank`, and Kage
+        // takes the page's `url` for where the answer came from (review of
+        // #106).
+        this.document.brokenOff?.url ?? page.url(),
         options,
         request.max_body_bytes ?? DEFAULT_MAX_BODY_BYTES,
         env,
         { prefix, stamp: `${started.toString(36)}-${captures}` },
         {
           error,
-          observation: await this.observe().catch(() => emptyObservation),
+          // Nothing of the page the tab still shows after a `goto` answered
+          // with no page, its challenge signals included: no check of the
+          // capture sees its address (review of #106).
+          observation: pageless
+            ? emptyObservation
+            : await this.observe().catch(() => emptyObservation),
           wait: { marker: null, resolved: null, waitedMs: 0 },
           consoleStart,
           behavior: null,
@@ -2970,14 +3145,41 @@ export class PageSession {
         // this `goto` names where it went for that page only (review of #95).
         const left = this.sentOnFrom(this.document) ?? withoutFragment(page.url());
         this.leave(this.document);
-        this.document = newDocument();
-        this.document.sentFrom = left;
+        const state = newDocument();
+        state.sentFrom = left;
+        this.document = state;
         let arrived: DriverResponse | null | typeof SHOWS_ERROR_PAGE;
         try {
           arrived = await this.load(url, { waitUntil: 'load', timeout });
         } catch (thrown) {
           const error = driver.classifyError(thrown);
           await driver.settleAfterFailure(error);
+          // Sampled before the wait for the answer: a navigation of the page
+          // before may be under way by its end (review of #106).
+          const unanswered = driver.unansweredRedirects?.() ?? [];
+          const answer = error.code === 'aborted' ? await this.pagelessAnswer(url, state) : null;
+          if (answer !== null) {
+            // The site answered with no page (a `204` or `205`, a `304` the
+            // browser kept no page for), a redirect before it included: the
+            // step went where it was sent, as a typed address does, and the
+            // capture reports the answer (QA round four, b85-01), as it
+            // stands now (review of #106). Only while the state is still
+            // the `goto`'s: a navigation of the page before that was
+            // answered meanwhile made a document of its own, which the tab
+            // is on now.
+            if (this.document === state) {
+              state.brokenOff = {
+                error,
+                url: withoutFragment(url),
+                at: answer.at,
+                head: answer.head,
+                response: answer.response,
+                unanswered,
+                shownAt: withoutFragment(page.url()),
+              };
+            }
+            return;
+          }
           throw new Error(`${error.code}: ${error.message}`, { cause: thrown });
         }
         if (arrived === SHOWS_ERROR_PAGE) {
@@ -3081,9 +3283,9 @@ export class PageSession {
       openedTabs: () => this.openedTabs(),
     };
     try {
-      const outcome = await runFlow(request, host, emit, Date.now, env.signal).finally(() => {
-        this.freshOnNavigation = 'never';
-      });
+      // The final page is read as every step's is: a navigation the page
+      // starts meanwhile is a document of its own (review of #106).
+      const outcome = await runFlow(request, host, emit, Date.now, env.signal);
       if (outcome.stopped === true) {
         // Its caller went away (F175): nobody reads a final page, and the
         // tabs the flow's page opened end with it.
@@ -3105,6 +3307,7 @@ export class PageSession {
           done === null ? null : this.report(done.seed, done.human.counts, outcome.dwellMs, null),
       });
     } finally {
+      this.freshOnNavigation = 'never';
       this.remembered = null;
       if (this.flowTabs !== null) {
         this.flowTabs = null;

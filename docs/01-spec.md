@@ -1347,16 +1347,22 @@ S1). A navigation that fails is a page result too, with a typed `error`
 was captured until then. A navigation the browser broke off because the
 site's answer holds no page is no failure (F116, F120): a `204` or `205`
 (the tab stays on what it showed, and nothing of that is returned) is
-`ok` with its status, as at level 0, typed or clicked, and its `final_url`
-is the answer's address, not the page the tab still shows: a click so
-answered, a redirect before it included, ends its wait at once and was
-come to by the link (crawl-02). A `304` to a typed address the browser
-kept no page for (a server that answers `304` to a request that asked for
-no revalidation) is `ok` with its status too: Chrome breaks the load off
-as at a `204` and its engine reports the wire's `304` and its fields,
-which its debugger heard, and Camoufox shows it, so both are `ok` with the
-site's `304`, and no address of it went unanswered (QA round three,
-class-02: Chrome's was `provider_error`, `aborted`, with no status). A file the browser saved and showed
+`ok` with its status, as at level 0, typed (a flow's `goto` included) or
+clicked, and its `final_url` is the answer's address, not the page the tab
+still shows: a click so answered, a redirect before it included, ends its
+wait at once and was come to by the link (crawl-02); a flow's `goto` so
+answered is a step that went where it was sent, and the flow goes on (QA
+round four, b85-01: the step failed `aborted` in both engines). A `304`
+to a typed address the browser kept no page for (a server that answers
+`304` to a request that asked for no revalidation), a redirect before it
+included and a flow's `goto` too, is `ok` with its status as well:
+Chrome breaks the load off as at a `204` and its engine reports the
+wire's `304` and its fields, which its debugger heard, at the 304's
+address, and Camoufox shows it, so both are `ok` with the site's `304`,
+and no address of it went unanswered (QA round three, class-02: Chrome's
+was `provider_error`, `aborted`, with no status; QA round four, b85-01:
+behind a redirect Chrome's was `provider_error`, `aborted`, status `302`
+at `about:blank`, and a flow's `goto` failed). A file the browser saved and showed
 nothing of (a typed address answered with `Content-Disposition:
 attachment`, or a click with no entry report and no status) is `ok` with
 the reason `download` and no page, and no body either, in both engines:
@@ -1802,7 +1808,31 @@ opened with a click and chosen with the arrow keys and `Enter`, `back` is
 `Alt` and the left arrow. A step with `human: false` is done by the
 driver and is visible to a page as such. The first step that fails ends
 the flow; a flow's `behavior` gives the seed and whether typing makes
-typos.
+typos. A `goto` the site answers with no page (a `204`, a `205`, a `304`
+the browser kept no page for, a redirect before it included) succeeds,
+and a capture after it, until the tab shows another document or address
+(by a step, watched or not, or by a script), is that answer as it stood
+when the step ended: its `url` the `goto`'s address without its
+fragment, its `final_url` the address that answered (§10.2; QA round
+four, b85-01). The steps after it act on what the tab shows: the page
+before (or `about:blank`) after a `204` or `205`, and on Chrome after
+such a `304`, while Camoufox shows the 304's empty page under a history
+entry of its own. Such a capture carries nothing of the page the tab
+shows, whose address no check of it sees: no XHR, no console line, no
+challenge signal, no document (reviews of #106). A navigation that page
+starts is a document of its own, carrying no XHR, body or script that
+came to the page before while it waited for its answer; what comes
+between the answer and the browser's commit of the new document is still
+counted as the new document's, a window the browser bounds, not Kage
+(Chrome waits for body bytes to sniff a page sent without a
+`Content-Type`, so the next site decides how long it lasts). Console
+lines are the flow's, from its start, whatever page logged them: a known
+gap. One where nothing answered is named as from that page (sched-01). That the tab shows something else
+is noticed only when a step's watch or the next capture looks: by a
+response, or by an address other than the one the tab showed when the
+`goto` ended. Another document the browser brings back at that very
+address with no response (out of its back/forward cache, by a script's
+way back) is not noticed, and the capture is still that answer.
 
 **Pacing (contract 1.2.0).** With `behavior.pace` a flow paces itself the
 way a person does. After every step that arrived on a page (a `goto`, or a
@@ -1951,7 +1981,9 @@ page the tab shows, not that hop's own address): a way back taken before
 the redirect came drops it (and goes back: the load it broke off is no
 failure of the step's), a page the way back brought back names nothing
 it was once sent on to (that departure was answered) unless its own
-script sent the tab on since, and a redirect that arrived names nothing.
+script sent the tab on since, and a redirect that arrived names nothing,
+nor one whose target answered with no page (a `304` Chrome kept no page
+for, which leaves the tab on the page before; review of #106).
 Only a web address is named (a redirect to `file:`, `data:` or
 `javascript:` names no site, and the page's own address decides), and
 never the page the hop left, where its redirect led back to it (reviews
@@ -3039,7 +3071,12 @@ As built (the OpenAPI document is the contract):
   engine reads the order from the head as its debugger quotes it from the
   wire, where it has one (HTTP/1), and over HTTP/2 and HTTP/3, where it
   has none, Chrome's lines stay sorted by name (QA round three,
-  browser-04: every Chrome page's lines came sorted).
+  browser-04: every Chrome page's lines came sorted). A page Chrome
+  revalidated (below) has its lines in the order its debugger announces
+  the kept head brought up to date, over any protocol, not the site's: the
+  debugger quotes only the 304's own lines from the wire, so the order the
+  site once sent the page in is nowhere to be read. Firefox's come in the
+  order it kept them (QA round four, b85-02).
 - `status` and `headers` of a browser's page are those of the response the
   tab shows. For a page the browser revalidated (it asked with its
   validators and was answered `304 Not Modified`) that is the page it

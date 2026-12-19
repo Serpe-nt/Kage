@@ -107,6 +107,41 @@ version's date is the day, in UTC, its tag was made.
   reports the wire's `304` and its fields, which Chrome's debugger heard,
   where Chrome broke the load off. It was `provider_error`, `aborted`,
   with no status, on Chrome.
+- **A `304` the browser kept no page for, behind a redirect and from a
+  flow (QA round four, b85-01).** The same `304` reached through a
+  redirect is `ok` with its `304`, its fields and its own address on
+  Chrome too, the redirect among the hops (it was `provider_error`,
+  `aborted`, status `302`, `final_url` `about:blank`). A flow's `goto`
+  the site answers with no page (that `304`, a `204` or a `205`, a
+  redirect before it included) is a step that went where it was sent, and
+  the flow goes on, its page that answer, as a typed address's is, until
+  the tab shows another page. Before, the step failed `aborted`
+  (`flow_step_failed`, the job `failed`), on Chrome for the `304` and in
+  both engines for a `204` or `205`. Such a capture's `url` is now the
+  `goto`'s address without its fragment (it was the address the tab
+  showed), its `final_url` the address that answered, and it carries
+  nothing of the page the tab still shows: no XHR, console line or
+  challenge signal.
+- **What the page before fetched while a navigation waited for its answer
+  (review of #106).** The XHR and fetch answers, and the scripts, that
+  came to the page a tab showed between the start of a navigation (a
+  flow's `goto`, a typed address in a reused tab, a redirect's hops) and
+  the answer to it were reported in the next page's capture, which named
+  only the next page's address. They are dropped when an answer that
+  brings a page comes. Still open: what arrives between that answer and
+  the browser's commit of the new document is counted as the new page's
+  (a window the browser bounds: Chrome waits for body bytes to sniff a
+  page sent without a `Content-Type`); a typed address in a reused tab,
+  or a crawl's click, answered with no page (`204`, `205`, a `304` the
+  browser kept no page for) still carries the XHRs, console lines and
+  challenge signals of the page the tab shows; and a flow's console lines
+  are the flow's, from its start.
+- **A revalidated page's header order on Chrome, documented (QA round
+  four, b85-02).** A page Chrome revalidated (answered `304`) has its
+  lines in the order Chrome's debugger announces them, not the site's:
+  the debugger quotes only the 304's own lines from the wire. The spec and
+  the Chromium runbook now say so; Firefox keeps the order it kept the
+  page's head in.
 - **A file the browser saved carries no body (QA round three,
   crawl-04).** A typed address answered with a file (`ok`, reason
   `download`) has no `raw_body` and keeps no `raw_body` artifact in either
