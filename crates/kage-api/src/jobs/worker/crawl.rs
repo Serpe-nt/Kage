@@ -1257,7 +1257,12 @@ impl Crawl {
             set.spawn(async move {
                 let _place = place;
                 let end = match work.spend_page().await {
-                    Ok(()) => work.fetch(RequestId::new(), order, None, signals).await,
+                    // A sitemap's request is minted here: nobody else
+                    // writes it.
+                    Ok(()) => {
+                        work.fetch((RequestId::new(), false), order, None, signals)
+                            .await
+                    }
                     Err(end) => end,
                 };
                 Back::Sitemap {
@@ -1929,7 +1934,7 @@ impl Crawl {
                             self.page_back(runner, entry, &flight, *ended).await?;
                         } else if over {
                             // It was never asked for.
-                            runner.work.abandon(&ended.item, reason).await;
+                            runner.work.abandon(&ended.item, reason).await?;
                             self.kept.flights.remove(&position(entry));
                             self.frontier.put_back(entry);
                             runner
@@ -1980,7 +1985,7 @@ impl Crawl {
                 // What waited to go into the scheduler again was never
                 // asked for either.
                 for (item, entry) in std::mem::take(&mut self.again).into_values().flatten() {
-                    runner.work.abandon(&item, reason).await;
+                    runner.work.abandon(&item, reason).await?;
                     self.kept.flights.remove(&position(entry));
                     self.frontier.put_back(entry);
                     runner

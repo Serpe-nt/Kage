@@ -2333,8 +2333,12 @@ export interface components {
              *     `egress_unsafe`, `budget_exhausted`, `no_persona` (its visitor
              *     is on a break or asleep, or no persona is ready), `server_errors`
              *     (the site paused itself with its own 5xx and timeouts in a row, at
-             *     any level; nothing of Kage's is wrong) or `crawl_delay` (level 0
-             *     keeps to the `Crawl-delay` of the site's enforced robots.txt).
+             *     any level; nothing of Kage's is wrong), `crawl_delay` (level 0
+             *     keeps to the `Crawl-delay` of the site's enforced robots.txt),
+             *     `request_under_way` (a page's request was being run by a worker
+             *     that lost the job, which ends it within its attempt), `store` (the
+             *     database could not be read or written) or `error` (the job's worker
+             *     failed inside and the job is tried again in 30 s).
              * @example domain_paused
              */
             reason: string;

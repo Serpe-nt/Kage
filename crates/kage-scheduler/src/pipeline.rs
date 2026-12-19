@@ -1378,8 +1378,8 @@ impl Pipeline {
     /// the reason, so that whoever asks for its result is told why there is
     /// none. `earlier` are the attempts it had. The result says nothing the
     /// site said, so it is written only while the job is held under
-    /// `lease`, when one is given: a worker that lost its job ends none of
-    /// the job's requests (QA round four F249, review of #113).
+    /// `lease`: a worker that lost its job ends none of the job's requests
+    /// (QA round four F249, review of #113).
     ///
     /// # Errors
     ///
@@ -1391,10 +1391,10 @@ impl Pipeline {
         order: FetchOrder,
         earlier: Vec<Attempt>,
         reason: &str,
-        lease: Option<Lease>,
+        lease: Lease,
     ) -> Result<FetchReport, SchedulerError> {
         let mut course = self.begin(id, order, None, Some(earlier)).await?;
-        course.fence = lease;
+        course.fence = Some(lease);
         self.conclude(
             course,
             Outcome::ProviderError,

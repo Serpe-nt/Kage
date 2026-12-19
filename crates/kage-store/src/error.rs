@@ -96,6 +96,16 @@ impl StoreError {
         )
     }
 
+    /// Whether the error is an attempt whose number the request has
+    /// already: another worker of the job wrote it first
+    /// ([`crate::repo::AttemptRepo::insert_next`] writes it after).
+    pub fn is_attempt_number_taken(&self) -> bool {
+        matches!(
+            self,
+            Self::Conflict { constraint } if constraint == RECORD_CONSTRAINTS[1]
+        )
+    }
+
     /// Whether a write of a job was refused because its lease is not the
     /// writer's any more ([`StoreError::LeaseLost`]).
     pub const fn is_lease_lost(&self) -> bool {

@@ -344,6 +344,11 @@ fn default_wait(reason: &str) -> Duration {
 /// way at the same time ([`Work::taken_up_elsewhere`]).
 const UNDER_WAY: &str = "request_under_way";
 
+/// How many times one claim lets an item wait for its request under way
+/// elsewhere (a minute each): a worker that lost the job ends its attempt
+/// well within it (review of #113).
+const UNDER_WAY_WAITS: u32 = 10;
+
 /// An item that waits because the database could not be read or written.
 fn store_failed() -> ItemEnd {
     ItemEnd::Deferred {
@@ -595,6 +600,9 @@ struct Work {
     token: Uuid,
     key: Arc<ApiKey>,
     session: Option<SessionId>,
+    /// How many times each request was found under way elsewhere by this
+    /// claim ([`Work::taken_up_elsewhere`]).
+    under_way: Arc<Mutex<HashMap<RequestId, u32>>>,
 }
 
 impl Work {
@@ -720,16 +728,53 @@ impl Work {
     /// (`request_under_way`) and is taken up again, from the attempts the
     /// other worker wrote. That worker ends the request within its own
     /// attempts, so the wait ends (QA round four F249, review of #113).
+    ///
+    /// Only the item waits: the site's other pages go on, unless nobody is
+    /// known to have tried it (review of #113). A request found under way
+    /// elsewhere more than [`UNDER_WAY_WAITS`] times is no other worker's
+    /// any more: the item fails (`internal`) and says so at `warn`.
     async fn taken_up_elsewhere(&self, request: RequestId) -> ItemEnd {
-        tracing::info!(job = %self.job, %request, "an item's request was under way elsewhere as well; the item ends from what was stored");
         match self.earlier(Some(request)).await {
-            Ok(Err(stored)) => stored,
-            Ok(Ok(_)) => ItemEnd::Deferred {
-                reason: UNDER_WAY.to_owned(),
-                until: None,
-                alone: false,
-            },
+            Ok(Err(stored)) => {
+                self.under_way(request, false);
+                tracing::info!(job = %self.job, %request, "an item's request was ended elsewhere meanwhile; the item ends from what was stored");
+                stored
+            }
+            Ok(Ok(_)) => {
+                let waits = self.under_way(request, true);
+                if waits > UNDER_WAY_WAITS {
+                    self.under_way(request, false);
+                    tracing::warn!(job = %self.job, %request, waits, "an item's request was found written by another worker too many times; the item fails");
+                    return ItemEnd::Failed {
+                        error: "internal".to_owned(),
+                        outcome: None,
+                    };
+                }
+                tracing::info!(job = %self.job, %request, waits, "an item's request is under way elsewhere as well; the item waits");
+                ItemEnd::Deferred {
+                    reason: UNDER_WAY.to_owned(),
+                    until: None,
+                    alone: true,
+                }
+            }
             Err(error) => store_end(&error),
+        }
+    }
+
+    /// Counts one more time `request` was found under way elsewhere, or
+    /// forgets it; returns the count.
+    fn under_way(&self, request: RequestId, once_more: bool) -> u32 {
+        let mut counts = self
+            .under_way
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if once_more {
+            let count = counts.entry(request).or_default();
+            *count += 1;
+            *count
+        } else {
+            counts.remove(&request);
+            0
         }
     }
 
@@ -790,10 +835,14 @@ impl Work {
     }
 
     /// Runs an order for the job under a request id, new or taken up
-    /// again.
+    /// again. `taken_up` says the request id was stored before this run
+    /// began (an item or a flow taken up again): only then may another
+    /// worker of the job have written the request's record meanwhile, and
+    /// only then is a conflict on it ended from that record (review of
+    /// #113). A conflict on a request this run minted fails `internal`.
     async fn fetch(
         &self,
-        request: RequestId,
+        (request, taken_up): (RequestId, bool),
         order: FetchOrder,
         earlier: Option<Vec<kage_core::domain::Attempt>>,
         (stop, cancel): (Stop, Option<Stop>),
@@ -851,7 +900,9 @@ impl Work {
             // still had the request under way. What it wrote is the
             // request's true record; the item ends from it (F249, review of
             // #113).
-            Err(error) if error.is_record_conflict() => self.taken_up_elsewhere(request).await,
+            Err(error) if taken_up && error.is_record_conflict() => {
+                self.taken_up_elsewhere(request).await
+            }
             Err(error) => {
                 tracing::error!(job = %self.job, %request, %error, "an item of a job failed inside");
                 ItemEnd::Failed {
@@ -894,6 +945,7 @@ impl Work {
             error,
             outcome: None,
         };
+        let taken_up = item.request_id.is_some();
         let cache = if tune.page {
             CacheUse::Fill
         } else {
@@ -966,7 +1018,8 @@ impl Work {
         if tune.links {
             order.capture.links = Some(true);
         }
-        self.fetch(request, order, earlier, (stop, None)).await
+        self.fetch((request, taken_up), order, earlier, (stop, None))
+            .await
     }
 
     /// Ends the request of an item nobody will attempt any more, so that
@@ -975,16 +1028,22 @@ impl Work {
     /// its caller (F109). A request that cannot be planned any more (a
     /// credential that was never kept, a policy that refuses it now) is
     /// ended under its address and level, which is all an ending needs.
-    async fn abandon(&self, item: &JobItem, reason: &str) {
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::LeaseLost`] when another claim holds the job: the
+    /// request is its to end, and its caller writes nothing more of the job
+    /// (review of #113). Any other failure is logged and is no error.
+    async fn abandon(&self, item: &JobItem, reason: &str) -> Result<(), StoreError> {
         let Some(request) = item.request_id else {
-            return;
+            return Ok(());
         };
         let store = self.state.store();
         let Ok(Some(record)) = store.requests().get(request).await else {
-            return;
+            return Ok(());
         };
         if !matches!(store.results().get_by_request(request).await, Ok(None)) {
-            return;
+            return Ok(());
         }
         let planned = serde_json::from_value::<FetchRequest>(item.input.clone())
             .ok()
@@ -994,7 +1053,7 @@ impl Work {
             order
         } else {
             let Ok(url) = url::Url::parse(&record.url) else {
-                return;
+                return Ok(());
             };
             FetchOrder {
                 level: record.level.unwrap_or(Level::Human),
@@ -1016,18 +1075,20 @@ impl Work {
         match self
             .engine
             .pipeline
-            .abandon(request, order, earlier, reason, Some(self.lease()))
+            .abandon(request, order, earlier, reason, self.lease())
             .await
         {
-            Ok(_) => {}
+            Ok(_) => Ok(()),
             // Another claim holds the job: the request is its to end, and
-            // the write of the item that follows is lost as well (QA round
+            // nothing more of the job is this runner's to write (QA round
             // four F249, review of #113).
             Err(error) if error.is_lease_lost() => {
                 tracing::info!(job = %self.job, %request, "a request of a job that another claim holds is left to it");
+                Err(StoreError::LeaseLost { job: self.job })
             }
             Err(error) => {
                 tracing::warn!(job = %self.job, %request, %error, "a request could not be ended");
+                Ok(())
             }
         }
     }
@@ -1340,7 +1401,7 @@ impl Runner {
     async fn end_queued(&self, state: JobItemState, reason: &str) -> Result<(), StoreError> {
         for item in self.store().job_items().open(self.job.id).await? {
             if item.state == JobItemState::Queued && item.request_id.is_some() {
-                self.work.abandon(&item, reason).await;
+                self.work.abandon(&item, reason).await?;
             }
         }
         self.store()
@@ -1355,7 +1416,7 @@ impl Runner {
         self.end_queued(JobItemState::Failed, reason).await?;
         for item in self.store().job_items().open(self.job.id).await? {
             // Begun by a worker that is gone: its request ends with it.
-            self.work.abandon(&item, reason).await;
+            self.work.abandon(&item, reason).await?;
             self.finish_item(item, JobItemState::Failed, None, Some(reason.to_owned()))
                 .await?;
         }
@@ -1616,7 +1677,7 @@ impl Runner {
             }
             ItemEnd::Failed { error, outcome } => {
                 // Its request, when it has one, ends with it (F109).
-                self.work.abandon(&item, &error).await;
+                self.work.abandon(&item, &error).await?;
                 self.finish_item(item, JobItemState::Failed, outcome, Some(error))
                     .await?;
             }
@@ -1737,7 +1798,7 @@ impl Runner {
                         self.finish_item(item, done, Some(outcome), error).await?;
                     }
                     (_, ItemEnd::Failed { error, outcome }) => {
-                        self.work.abandon(&item, &error).await;
+                        self.work.abandon(&item, &error).await?;
                         self.finish_item(item, JobItemState::Failed, outcome, Some(error))
                             .await?;
                     }
@@ -1754,7 +1815,7 @@ impl Runner {
                         Ending::Cancelled | Ending::Expired,
                         ItemEnd::Deferred { .. } | ItemEnd::Stopped,
                     ) => {
-                        self.work.abandon(&item, reason).await;
+                        self.work.abandon(&item, reason).await?;
                         self.finish_item(item, state, None, Some(reason.to_owned()))
                             .await?;
                     }
@@ -1839,7 +1900,14 @@ impl Runner {
             patience: Some(PATIENCE),
             ..planned.planned.order
         };
-        let end = work.fetch(id, order, earlier, (stop, Some(cancel))).await;
+        let end = work
+            .fetch(
+                (id, request.is_some()),
+                order,
+                earlier,
+                (stop, Some(cancel)),
+            )
+            .await;
         (id, keeps, end)
     }
 
@@ -2013,12 +2081,18 @@ impl Runner {
                     spec: self.job.spec.clone(),
                     ..planned.planned.order
                 };
-                let _ = self
+                // A lost lease ends the runner's writes here (review of
+                // #113); any other failure leaves the request as it is.
+                if let Err(error) = self
                     .work
                     .engine
                     .pipeline
-                    .abandon(request, order, earlier, reason, Some(self.lease()))
-                    .await;
+                    .abandon(request, order, earlier, reason, self.lease())
+                    .await
+                    && error.is_lease_lost()
+                {
+                    return Err(error.into());
+                }
             }
         }
         for item in open {
@@ -2161,6 +2235,7 @@ async fn run_job(
         token,
         key: Arc::clone(&key),
         session,
+        under_way: Arc::default(),
     };
     // What the row said when it was claimed holds from the first moment:
     // a paused job is claimed for its cancel, and must not be given back
@@ -2450,6 +2525,7 @@ async fn carried(
         token,
         key,
         session: None,
+        under_way: Arc::default(),
     };
     let (signal_tx, signal) = watch::channel(Signal::Run);
     let (_never, stopping) = watch::channel(false);
@@ -2482,19 +2558,15 @@ async fn carried(
         }
         // It waited when the job was cancelled: it ends so.
         Ok(JobFetch::Deferred(_) | JobFetch::Stopped) if cancel => {
-            runner.work.abandon(&item, "cancelled").await;
-            match runner
-                .finish_item(
-                    item,
-                    JobItemState::Cancelled,
-                    None,
-                    Some("cancelled".to_owned()),
-                )
-                .await
-            {
-                Ok(()) => runner.finalize(None).await,
-                Err(error) => Err(error),
+            async {
+                runner.work.abandon(&item, "cancelled").await?;
+                let reason = Some("cancelled".to_owned());
+                runner
+                    .finish_item(item, JobItemState::Cancelled, None, reason)
+                    .await?;
+                runner.finalize(None).await
             }
+            .await
         }
         // It waits, or the server stops: the job worker takes it up again
         // under its request.
