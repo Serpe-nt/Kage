@@ -27,6 +27,7 @@ import {
   giveTopWindowFocus,
   X11Input,
   currentGrant,
+  outsideRequest,
   toBrowserCookieParam,
   type BrowserCookie,
   type DriverPage,
@@ -155,19 +156,25 @@ export async function pressPrint(
 const PRINT_LOOK_MS = 200;
 
 /**
- * How long a print whose step or request ended still waits for its file
- * (F252): the print after it waits for it, and that wait counts against
- * the next print's own time, so a given-up print keeps it short.
+ * How long a print may take, its wait for the print before it included
+ * (the review of #116): less than the session's limit for a PDF (two read
+ * limits, 20 s, counted from when the print is asked), so that a print the
+ * browser never wrote fails as such, never as a page whose renderer is
+ * stuck.
  */
-const PRINT_GIVEN_UP_MS = 4000;
+const PRINT_BUDGET_MS = 18_000;
 
-/** What printing reads of the file system, and how it waits between looks. */
+/** What printing reads of the file system, the clock, and how it waits between looks. */
 export interface PrintFiles {
   /** The size of the file; `-1` when there is none. */
   size(path: string): Promise<number>;
+  /** The file's bytes. */
   read(path: string): Promise<Buffer>;
   /** Removes the file; one that is not there is no error. */
   remove(path: string): Promise<void>;
+  /** The time now, in milliseconds. */
+  now(): number;
+  /** Waits `ms` milliseconds. */
   wait(ms: number): Promise<void>;
 }
 
@@ -179,98 +186,147 @@ const printFiles: PrintFiles = {
     ),
   read: (path) => readFile(path),
   remove: (path) => rm(path, { force: true }),
+  now: () => Date.now(),
   wait: sleep,
 };
 
 /**
  * Prints pages into the one file the profile prints to (F252). Firefox
  * takes the file's name from a preference it reads when it starts, so
- * every print of a context is written to the same file: one print at a
- * time, then, each waiting until the one before it ended.
+ * every print of a context is written to the same file: the prints are
+ * kept apart by their order, one at a time, not by their files.
  *
  * A print belongs to the step or request that asked for it (its input
- * grant): once that ended, the print hands nothing over. It still waits
- * for the file it printed, within its own time and at most
- * `PRINT_GIVEN_UP_MS` after it ended, and removes it, so that the print
- * after it never takes that file for its own, nor has its own removed by
- * the one before it. The file is still the profile's one: the prints are
- * kept apart by their order, not by their files.
+ * grant): once that ended, the print hands nothing over. A print that
+ * ended without its file, given up or out of its time, keeps the file
+ * until the browser wrote it and it was removed, or the browser's time for
+ * it ({@link PRINT_TIMEOUT_MS} from its keys) is over (the review of
+ * #116): a file that comes late is never another print's. A print asked
+ * for meanwhile fails at once, and one waiting for a print under way waits
+ * no longer than its own time.
  */
 export class PdfPrinter {
-  /** The print under way, or the last one: settled once it ended. */
-  private last: Promise<void> = Promise.resolve();
+  /** Whether a print holds the file. */
+  private busy = false;
+  /** Whether the print holding the file ended without it, and only waits to remove it. */
+  private lingering = false;
 
   /**
    * @param path the file the browser prints into.
    * @param press asks the browser to print, as a person does.
-   * @param files the file system and the waits; the real ones by default.
-   * @param timeoutMs how long a print waits for its file.
-   * @param givenUpMs how long a print whose step or request ended still waits for it.
+   * @param files the file system, the clock and the waits; the real ones by default.
+   * @param budgetMs how long a print may take, its wait for the one before included.
+   * @param writeMs how long the browser may take to write a print's file, from its keys.
    */
   constructor(
     private readonly path: string,
     private readonly press: () => Promise<void>,
     private readonly files: PrintFiles = printFiles,
-    private readonly timeoutMs: number = PRINT_TIMEOUT_MS,
-    private readonly givenUpMs: number = PRINT_GIVEN_UP_MS,
+    private readonly budgetMs: number = PRINT_BUDGET_MS,
+    private readonly writeMs: number = PRINT_TIMEOUT_MS,
   ) {}
 
   /**
    * Prints the page and reads the file.
    *
-   * @throws EngineError `internal` when the browser wrote no file in time, or the step or request that asked ended first.
+   * @throws EngineError `internal` when the print before it is still running, the browser wrote no file in time, or the step or request that asked ended first.
    */
   async print(): Promise<Buffer> {
-    const before = this.last;
-    let ended: () => void = () => undefined;
-    this.last = new Promise<void>((resolve) => {
-      ended = resolve;
-    });
+    const deadline = this.files.now() + this.budgetMs;
+    while (this.busy) {
+      if (this.lingering || this.files.now() >= deadline) {
+        throw new EngineError(
+          'internal',
+          'the print before it is still running: the profile prints every page into one file',
+        );
+      }
+      await this.files.wait(PRINT_LOOK_MS);
+    }
+    this.busy = true;
+    let lingers = false;
     try {
-      await before;
-      return await this.printNow();
+      const grant = currentGrant();
+      const asked = () => grant === null || grant.active;
+      const nobodys = () =>
+        new EngineError('internal', 'the step or request that asked for the PDF has ended');
+      await this.files.remove(this.path);
+      if (!asked()) {
+        throw nobodys();
+      }
+      const pressed = this.files.now();
+      const pressing = this.press().then(() => true as const);
+      // The keys reach the browser within the print's time, or the print
+      // ends; what they did is waited for below all the same.
+      let done = await Promise.race([
+        pressing,
+        new Promise<false>((resolve) => {
+          setImmediate(() => {
+            resolve(false);
+          });
+        }),
+      ]);
+      while (!done) {
+        if (this.files.now() >= deadline) {
+          pressing.catch(() => undefined);
+          break;
+        }
+        done = await Promise.race([
+          pressing,
+          this.files.wait(PRINT_LOOK_MS).then(() => false as const),
+        ]);
+      }
+      let size = -1;
+      while (asked() && this.files.now() < deadline) {
+        await this.files.wait(PRINT_LOOK_MS);
+        const current = await this.files.size(this.path);
+        // The file is complete when it stopped growing.
+        if (current > 0 && current === size) {
+          const data = await this.files.read(this.path);
+          await this.files.remove(this.path);
+          if (!asked()) {
+            throw nobodys();
+          }
+          return data;
+        }
+        size = current;
+      }
+      // Ended without its file: the browser may still write it.
+      lingers = true;
+      void this.linger(pressed + this.writeMs, size);
+      if (!asked()) {
+        throw nobodys();
+      }
+      throw new EngineError('internal', `Firefox wrote no PDF within ${String(this.budgetMs)} ms`);
     } finally {
-      ended();
+      if (!lingers) {
+        this.busy = false;
+      }
     }
   }
 
-  private async printNow(): Promise<Buffer> {
-    const grant = currentGrant();
-    const asked = () => grant === null || grant.active;
-    const nobodys = () =>
-      new EngineError('internal', 'the step or request that asked for the PDF has ended');
-    await this.files.remove(this.path);
-    if (!asked()) {
-      throw nobodys();
-    }
-    await this.press();
-    let size = -1;
-    let givenUp: number | null = null;
-    for (let waited = 0; waited < this.timeoutMs; waited += PRINT_LOOK_MS) {
-      if (!asked()) {
-        givenUp ??= waited;
-        if (waited - givenUp >= this.givenUpMs) {
+  /**
+   * Keeps the file for a print that ended without it, until the browser
+   * wrote it and it was removed, or `until`.
+   */
+  private async linger(until: number, seen: number): Promise<void> {
+    this.lingering = true;
+    try {
+      let size = seen;
+      while (this.files.now() < until) {
+        await this.files.wait(PRINT_LOOK_MS);
+        const current = await this.files.size(this.path);
+        if (current > 0 && current === size) {
           break;
         }
+        size = current;
       }
-      await this.files.wait(PRINT_LOOK_MS);
-      const current = await this.files.size(this.path);
-      // The file is complete when it stopped growing.
-      if (current > 0 && current === size) {
-        const data = await this.files.read(this.path);
-        await this.files.remove(this.path);
-        if (!asked()) {
-          throw nobodys();
-        }
-        return data;
-      }
-      size = current;
+      await this.files.remove(this.path);
+    } catch {
+      // The file system failed: the next print removes the file first.
+    } finally {
+      this.lingering = false;
+      this.busy = false;
     }
-    await this.files.remove(this.path);
-    if (!asked()) {
-      throw nobodys();
-    }
-    throw new EngineError('internal', `Firefox wrote no PDF within ${String(this.timeoutMs)} ms`);
   }
 }
 
@@ -478,11 +534,11 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     // Firefox composes a dead key and the letter after it (`´`, `e` as
     // `é`) once its focus is its own (`focusmanager.testmode` off; the
     // review of #115; QA round three, browser-07, typed such letters on
-    // lent keys here).
-    this.input ??= X11Input.open(this.parts.display, {
-      deadKeys: true,
-      log: this.parts.log,
-    });
+    // lent keys here). The device outlives the request that opens it (the
+    // review of #116).
+    this.input ??= outsideRequest(() =>
+      X11Input.open(this.parts.display, { deadKeys: true, log: this.parts.log }),
+    );
     return this.input;
   }
 

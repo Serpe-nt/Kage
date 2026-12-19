@@ -240,11 +240,9 @@ async function inStepTime(what: string, timeout: number, act: () => Promise<void
   try {
     await act();
   } catch (thrown) {
-    if (
-      thrown instanceof Error &&
-      (thrown.name === 'TimeoutError' || /\bTimeout \d+ms exceeded\b/.test(thrown.message))
-    ) {
-      throw new FlowStepError(`${what} did not finish within ${timeout} ms`);
+    // Both engines' drivers name their timeout `TimeoutError`.
+    if (thrown instanceof Error && thrown.name === 'TimeoutError') {
+      throw new FlowStepError(`${what} did not finish within ${timeout} ms`, { cause: thrown });
     }
     throw thrown;
   }

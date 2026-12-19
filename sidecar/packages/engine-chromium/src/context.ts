@@ -360,17 +360,19 @@ export class ChromiumContext implements EngineContext, SessionDriver {
       options.format === 'png'
         ? { format: options.format }
         : { format: options.format, quality: options.quality ?? 80 };
+    // The tab open as the picture is asked for, however long it takes: a
+    // tab that replaced it meanwhile is another request's (the review of
+    // #116).
+    const { session } = this.tab;
     if (!options.full_page) {
       // The viewport as it is: nothing in the page changes or fires.
-      const shot = await captureWhenDrawn(() =>
-        this.tab.session.send('Page.captureScreenshot', image),
-      );
+      const shot = await captureWhenDrawn(() => session.send('Page.captureScreenshot', image));
       return { data: Buffer.from(shot.data, 'base64'), sideEffects: [], format: options.format };
     }
-    const metrics = await this.tab.session.send('Page.getLayoutMetrics');
+    const metrics = await session.send('Page.getLayoutMetrics');
     const size = metrics.cssContentSize;
     const shot = await captureWhenDrawn(() =>
-      this.tab.session.send('Page.captureScreenshot', {
+      session.send('Page.captureScreenshot', {
         ...image,
         captureBeyondViewport: true,
         clip: {
@@ -392,7 +394,9 @@ export class ChromiumContext implements EngineContext, SessionDriver {
 
   async pdf(options: PdfOptions): Promise<{ data: Buffer; sideEffects: SideEffect[] }> {
     const paper = PAPER[options.format ?? 'a4'];
-    const printed = await this.tab.session.send('Page.printToPDF', {
+    // The tab open as the print is asked for (the review of #116).
+    const { session } = this.tab;
+    const printed = await session.send('Page.printToPDF', {
       landscape: options.landscape ?? false,
       printBackground: options.print_background ?? true,
       paperWidth: paper.width,

@@ -2024,17 +2024,23 @@ least of all (§16.5), and nor does the persona's input: no move, button,
 wheel notch or key of a request reaches the display once it returned (its
 input grant is revoked, see the steps above; QA round four, input-01).
 Nor does other work of a request that is over, such as a step its flow
-gave up on that is still running after the flow returned: it keeps the
-tab and the document state of its own request, a tab that is closed by
-then, reads nothing of the next request's tab (its reads fail at once),
-asks the driver for no picture, print or kept body of it, and changes
-nothing of the next request's state (F252). On Firefox, which prints
-every PDF of a context into one file (the profile names it), one print
-runs at a time: a print whose step or request ended hands nothing over,
-waits for its own file within its time and at most 4 s after it ended,
-and removes it, and the next print
-begins after that, so that no print takes another's file for its own or
-has its own removed (F252). One exception, Kage's own: a crawl's pages name their
+gave up on that is still running after the flow returned, or a step
+whose time ran out within a flow that goes on: from the moment the
+request is over (the next request is given the tab) or the step's grant
+is revoked, it keeps the tab and the document state of its own request,
+a tab that is closed by then, asks the page nothing (its reads fail at
+once), asks the driver for no picture, print or kept body of the tab,
+and notes nothing in the state of the request or flow that goes on
+(F252; the review of #116). On Firefox, which prints every PDF of a
+context into one file (the profile names it), the prints are kept apart
+by their order: one runs at a time, and one that ended without its file
+(its step ended, or its time ran out) hands nothing over and keeps the
+file until the browser wrote it and it was removed, or the browser's
+20 s for it are over. A print asked for meanwhile fails at once (the
+print before it is still running), and one that waits for a print under
+way waits no longer than its own time, which ends before the session's
+limit for a PDF; no print takes another's file for its own (F252; the
+review of #116). One exception, Kage's own: a crawl's pages name their
 job as their tab (contract 1.7.0, `tab`) and share it, so that the next page
 is reached by a click on the page before (§13); a navigation of another
 name, or of none, replaces the tab first. A fresh tab is a new tab of the
