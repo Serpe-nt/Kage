@@ -169,7 +169,7 @@ pub struct PersonaManager {
     /// The one owner of every persona's context.
     contexts: Arc<Contexts>,
     /// Where a persona's traffic leaves the process.
-    egress: Arc<dyn Egress>,
+    pub(crate) egress: Arc<dyn Egress>,
     /// The scheduler, when one runs in this process.
     gate: OnceLock<Arc<dyn BrowserGate>>,
     memory: Mutex<Memory>,

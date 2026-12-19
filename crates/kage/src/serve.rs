@@ -190,6 +190,10 @@ pub(crate) async fn run(config: Config, bind: Option<SocketAddr>) -> anyhow::Res
     // store writes none of them, and the browsers get a bound.
     if let Some((engine, _)) = started.engine {
         if store.fenced() {
+            // A fenced store writes no count: waiting for what the proxies
+            // still send gains nothing and would eat the bound the browsers
+            // have to close in (review of #114).
+            engine.forwarder.set_drain(Duration::ZERO);
             if tokio::time::timeout(FENCED_ENGINE_STOP_WITHIN, engine.stop())
                 .await
                 .is_err()
