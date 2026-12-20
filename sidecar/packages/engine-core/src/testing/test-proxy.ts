@@ -118,6 +118,13 @@ export async function startTestProxy(routes: TestProxyRoutes): Promise<TestProxy
       response.writeHead(502).end();
     });
     request.pipe(upstream);
+    // A browser that lets a request go takes it from the site too, as at
+    // any proxy that relays one connection by another (F261).
+    response.on('close', () => {
+      if (!response.writableFinished) {
+        upstream.destroy();
+      }
+    });
   });
 
   server.on('connect', (request, socket: net.Socket, head: Buffer) => {

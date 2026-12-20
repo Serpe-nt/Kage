@@ -255,10 +255,12 @@ export interface SessionDriver {
   settleAfterFailure(error: NavigationError): Promise<void>;
   /**
    * Stops what the open tab still loads, as a person's Stop button does,
-   * once the request it was for is over (F261).
+   * once the request it was for is over (F261). It stops the tab open as it
+   * is called, and no later one.
    *
-   * @param failed whether the load failed, the browser showing its own
-   * page in its place or about to, rather than being under way still.
+   * @param failed whether the load failed, rather than being under way
+   * still: the browser shows its own page in its place or is about to, and
+   * where that page would ask again the stop waits for it.
    */
   stopLoading(failed: boolean): Promise<void>;
   /**
@@ -430,12 +432,20 @@ interface TabUse {
   document: DocumentState;
 }
 
+/** One request's work, as all that it starts carries it (F252). */
+interface RequestWork {
+  /** The use of the tab it was given; `null` until then. */
+  use: TabUse | null;
+  /** Whether its caller went away: nobody waits for what its tab still loads (F261). */
+  callerLeft: boolean;
+}
+
 /**
  * The use of the tab the work running now belongs to: set for a request
  * when it is given its tab, and carried by everything its work starts,
  * however late that runs (the async context).
  */
-const working = new AsyncLocalStorage<{ use: TabUse | null }>();
+const working = new AsyncLocalStorage<RequestWork>();
 
 /**
  * Runs `work` as no request's and under no input grant (F252): for what
@@ -1141,9 +1151,6 @@ const ERROR_PAGE_LOOK_MS = 100;
  */
 const STOP_LIMIT_MS = 1000;
 
-/** How long after a load failed its tab may still be without the browser's own page (F261). */
-const ERROR_PAGE_COMES_MS = 500;
-
 /** A load that ended on the browser's own error page in place of an error answer. */
 const SHOWS_ERROR_PAGE = Symbol('shows its own error page');
 
@@ -1423,14 +1430,26 @@ export class PageSession {
    */
   private sending: Sending | null = null;
   /**
-   * When a navigation of the main frame last failed, the browser about to
-   * show its own page for it (F261); `0` for never.
+   * Whether the latest navigation of the main frame failed, the browser
+   * showing its own page for it or about to (F261).
    */
-  private failedAt = 0;
+  private loadFailed = false;
+  /** The first request of a typed load that ran out of the time its request gave it (F261). */
+  private overdue: DriverRequest | null = null;
+  /** Whether no request has the open tab: the one it was given is over (F261). */
+  private idle = false;
+  /** The stop of a load that was younger than its time when its request was over (F261). */
+  private lateStop: NodeJS.Timeout | undefined;
+  /** The stops under way (F261). */
+  private readonly stopping = new Set<Promise<void>>();
+  /** Whether the context was closed. */
+  private closed = false;
   /**
-   * Whether the next request is given a fresh tab, whatever it names: a
-   * load of the tab was stopped before its document came, or could not be
-   * stopped and may still be (F261).
+   * Whether the next request is given a fresh tab, whatever it names (F261):
+   * a load of the tab was stopped while Chrome waited for its document, as
+   * a tab that waits for one is replaced anyway (Firefox's answers reads
+   * meanwhile and is kept), or a stop was not confirmed, in either engine,
+   * and may still come.
    */
   private tabSpent = false;
   /**
@@ -1796,11 +1815,15 @@ export class PageSession {
                   from: this.document.response,
                   redirected: false,
                 };
-            this.failedAt = 0;
+            this.loadFailed = false;
             if (!carried) {
               const load = this.document.loadAsked;
               if (typeof load === 'string' && plainAddress(asked.url()) === plainAddress(load)) {
                 this.document.loadAsked = asked;
+              }
+              if (this.idle) {
+                // The page left there sends the tab on: no request waits.
+                this.stopLater(this.sending);
               }
               // The reads under way wait for this navigation's document now.
               for (const rearm of [...this.rearming]) {
@@ -1828,7 +1851,12 @@ export class PageSession {
         if (live() && this.sending?.request === failed) {
           this.sending = null;
           if (!BROKEN_OFF.test(failed.failure()?.errorText ?? '')) {
-            this.failedAt = Date.now();
+            this.loadFailed = true;
+            if (this.idle) {
+              // Its request is over, and so is any stop it was given: the
+              // page Chrome shows for it now would ask for it again (F261).
+              void this.stopLoad(true);
+            }
           }
         }
       }),
@@ -2001,8 +2029,32 @@ export class PageSession {
   private loadEnded(error: NavigationError, state: DocumentState): void {
     const own = state.loadAsked === undefined || this.sending?.chain === state.loadAsked;
     // A load of a request that is over says nothing of the open tab (F252).
-    if (error.code !== 'timeout' && own && this.stale() === null) {
+    if (this.stale() !== null) {
+      return;
+    }
+    if (error.code === 'timeout') {
+      const { loadAsked } = state;
+      const waits = this.sending;
+      // Firefox reports a typed load's request twice, the second as one of
+      // its own (measured on Camoufox 156): it is known by its address, no
+      // page having come.
+      if (
+        waits !== null &&
+        typeof loadAsked === 'object' &&
+        (waits.chain === loadAsked ||
+          (waits.from === null &&
+            plainAddress(waits.chain.url()) === plainAddress(loadAsked.url())))
+      ) {
+        this.overdue = waits.chain;
+      }
+      return;
+    }
+    if (own) {
       this.sending = null;
+    }
+    if (this.sending === null && error.net_error !== null && !BROKEN_OFF.test(error.message)) {
+      // The driver may say so before it reports the request as failed.
+      this.loadFailed = true;
     }
   }
 
@@ -2200,6 +2252,7 @@ export class PageSession {
    * @param name the tab the request names; `null` for one that names none, as every flow and self-test.
    */
   private async tabFor(name: string | null): Promise<void> {
+    await this.takeBack();
     // A page that answers no read is given up, whoever named its tab (F103).
     // So is one whose tab waits for a document, in time or not: the next
     // request must not meet that navigation (review of #112), nor a stop of
@@ -2233,7 +2286,7 @@ export class PageSession {
       this.unanswering = null;
       this.sending = null;
       this.waitedFor = null;
-      this.failedAt = 0;
+      this.loadFailed = false;
       this.tabSpent = false;
       this.listen(this.page);
       this.shown.clear();
@@ -2809,6 +2862,8 @@ export class PageSession {
         : await this.read<{ born: number }>(READ_SHOWN).catch(() => null);
     const asked = this.documentsAsked;
     this.mine();
+    // Whatever failed before is left by it, with no request to say so.
+    this.loadFailed = false;
     if (by === undefined) {
       // The driver is asked for the commit only, and the page itself for
       // the rest: a page that comes back out of the back/forward cache
@@ -3864,72 +3919,125 @@ export class PageSession {
    * moves the persona's mouse or presses its keys after it ended, in the
    * next request's tab least of all (§16.5, F96). Every step of a flow has
    * a grant inside it, revoked when the step ends. What the tab still loads
-   * for the request is stopped then (F261).
+   * is seen to then (F261).
    */
   private async granted<T>(work: () => Promise<T>): Promise<T> {
     const grant = childGrant();
     // The request's work carries the use of the tab it is given (F252).
-    const request: { use: TabUse | null } = { use: null };
+    const request: RequestWork = { use: null, callerLeft: false };
     try {
       return await working.run(request, () => withInputGrant(grant, work));
     } finally {
       await grant.revoke();
-      await outsideRequest(() => this.stopLoad(request.use));
+      await outsideRequest(() => this.leaveTab(request));
     }
   }
 
   /**
-   * Ends the load a request leaves behind in its tab (F261): one that
-   * failed, which Chrome asks for again by itself 1 s, 5 s, 30 s, 60 s
-   * later and so on for as long as it shows its own page, and one that was
-   * not answered in time, which either browser goes on waiting for and asks
-   * again when the site closes the connection. Nobody would read what came
-   * of it, and the site would see a visitor who cannot let go. It is the
-   * browser's own Stop: what the page before was still loading ends with
-   * it, as under a person's hand.
+   * Sees to the load a request leaves behind in its tab (F261). Chrome asks
+   * for a page that failed again by itself 1 s, 5 s, 30 s, 60 s later and
+   * so on for as long as it shows its own page, and either browser goes on
+   * waiting for a page that does not answer, and asks again when the site
+   * closes the connection: requests of no attempt. What is stopped, as by
+   * the browser's own Stop button:
+   *
+   * - at once, a load that failed, the request's own typed load that ran
+   *   out of its time, a load whose time is over
+   *   ({@link PageSession.timeOver}), and whatever is under way when the
+   *   caller went away;
+   * - once its time is over, anything younger that the tab still waits for
+   *   then, and what the page left there begins by itself afterwards: the
+   *   form a last step submitted is let arrive, with the cookies of its
+   *   answer;
+   * - as it fails, any load of the tab until the next request is given it.
    *
    * A page that arrived is left alone, though it was still loading when
    * the request's time ran out: what it goes on asking for is its own.
    *
-   * Done when all of the request was read, and before it returns, so that
-   * no stop reaches the request after it. A stop that fails or does not
-   * answer in time is logged, and the next request gets a fresh tab: the
-   * stop may still come, to the one it was meant for.
-   *
-   * @param use the tab as the request was given it; `null` when it was given none.
+   * A stop at once comes when all of the request was read, and before it
+   * returns; one that comes later is taken back by the next request
+   * ({@link PageSession.takeBack}) and by the context's close, so that none
+   * reaches what comes after.
    */
-  private async stopLoad(use: TabUse | null): Promise<void> {
-    const { driver, log } = this.parts;
-    if (use === null || use !== this.use || use.page !== driver.page) {
+  private async leaveTab(request: RequestWork): Promise<void> {
+    const { use } = request;
+    if (this.closed || use === null || use !== this.use || use.page !== this.parts.driver.page) {
       return;
     }
+    this.idle = true;
     const waits = this.sending;
-    const failed =
-      waits === null &&
-      (isBrowserErrorPage(use.page.url()) || Date.now() - this.failedAt < ERROR_PAGE_COMES_MS);
-    if (waits === null && !failed) {
+    if (waits === null) {
+      if (this.loadFailed || isBrowserErrorPage(use.page.url())) {
+        await this.stopLoad(true);
+      }
       return;
     }
-    const url = waits?.request.url() ?? this.document.sentTo;
-    // The next request's tab, as ever after a load that was not answered.
-    const spent = this.pending() !== null;
-    let timer: NodeJS.Timeout | undefined;
-    try {
-      await Promise.race([
-        driver.stopLoading(failed),
-        new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(() => {
-            reject(new Error(`the browser did not answer within ${String(STOP_LIMIT_MS)} ms`));
-          }, STOP_LIMIT_MS);
-        }),
-      ]);
-      this.tabSpent = spent;
-    } catch (error) {
-      this.tabSpent = true;
-      log.warn({ err: error, url }, 'the load a request left behind could not be stopped');
-    } finally {
-      clearTimeout(timer);
+    if (request.callerLeft || waits.chain === this.overdue || Date.now() >= this.timeOver(waits)) {
+      await this.stopLoad(false);
+      return;
     }
+    this.stopLater(waits);
+  }
+
+  /** Stops a load of a tab no request has once its time is over, if the tab still waits for it then (F261). */
+  private stopLater(waits: Sending): void {
+    clearTimeout(this.lateStop);
+    this.lateStop = setTimeout(
+      () => {
+        if (this.sending?.chain === waits.chain) {
+          void this.stopLoad(false);
+        }
+      },
+      Math.max(0, this.timeOver(waits) - Date.now()),
+    );
+    // It keeps no process alive that has nothing else to do.
+    this.lateStop.unref();
+  }
+
+  /** Takes back the stops still to come, and waits for those under way: the tab is another's now (F261). */
+  private async takeBack(): Promise<void> {
+    this.idle = false;
+    clearTimeout(this.lateStop);
+    await Promise.all(this.stopping);
+  }
+
+  /**
+   * Stops what the open tab loads, within {@link STOP_LIMIT_MS}. It never
+   * throws: a stop that fails or does not answer in time is logged, and the
+   * next request gets a fresh tab, since the stop may still come, to the
+   * tab it was meant for.
+   *
+   * @param failed whether the load failed, rather than being under way.
+   */
+  private stopLoad(failed: boolean): Promise<void> {
+    const { driver, log } = this.parts;
+    const url = this.sending?.request.url() ?? this.document.sentTo;
+    if (this.pending() !== null) {
+      // Chrome's tab that waited for a document is replaced, as ever.
+      this.tabSpent = true;
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const work: Promise<void> = Promise.race([
+      driver.stopLoading(failed),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`the browser did not stop it within ${String(STOP_LIMIT_MS)} ms`));
+        }, STOP_LIMIT_MS);
+        timer.unref();
+      }),
+    ])
+      .catch((error: unknown) => {
+        if (!this.closed) {
+          this.tabSpent = true;
+          log.warn({ err: error, url }, 'the load a request left behind could not be stopped');
+        }
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        this.stopping.delete(work);
+      });
+    this.stopping.add(work);
+    return work;
   }
 
   /** Loads a page, lets the persona behave on it when asked, and captures it. */
@@ -4509,6 +4617,10 @@ export class PageSession {
           done === null ? null : this.report(done.seed, done.human.counts, outcome.dwellMs, null),
       });
     } finally {
+      const request = working.getStore();
+      if (request !== undefined) {
+        request.callerLeft = env.signal?.aborted === true;
+      }
       this.freshOnNavigation = 'never';
       this.remembered = null;
       if (this.flowTabs !== null) {
@@ -4576,10 +4688,13 @@ export class PageSession {
     // A failure of the navigation itself is typed, so that the run knows
     // to load the page once more (F95); a failure in reading a page that
     // arrived stays what it is.
+    const state = this.document;
+    state.loadAsked = target.url;
     const response = await page
       .goto(target.url, { waitUntil: 'load', timeout: options.timeoutMs })
       .catch(async (thrown: unknown) => {
         const error = driver.classifyError(thrown);
+        this.loadEnded(error, state);
         await driver.settleAfterFailure(error);
         throw new NavigationFailed(error, thrown);
       });
@@ -4630,6 +4745,9 @@ export class PageSession {
 
   /** Releases the display's input device. */
   async close(): Promise<void> {
+    this.closed = true;
+    this.idle = false;
+    clearTimeout(this.lateStop);
     await this.input?.close().catch(() => undefined);
     this.input = null;
   }

@@ -12,7 +12,7 @@ import {
   type PageResult,
   type RedirectHop,
 } from '@kage/contract';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { ArtifactWriter } from './artifacts.js';
 import { motorProfile, type InputDevice } from './behavior/index.js';
@@ -265,7 +265,8 @@ const sleep = (ms: number) =>
  * status and a page Chrome shows, as it has nowhere to go: a `302`'s
  * `Location` is empty, another's names an address (the third review of
  * #112). One with
- * `brokenoff` in it is asked for and broken off with no answer, the tab
+ * `unanswered` in it is asked for and runs out of its time, the tab going
+ * on waiting for it (F261); one with `brokenoff` in it is asked for and broken off with no answer, the tab
  * still on the page before, as Chrome breaks off a `304` it kept no page
  * for; with `stuck` in it too, the page before answers no read from then on.
  * One with `stays=<what>` leaves the tab on the page before, which fetches,
@@ -530,6 +531,14 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
           emit('request', answer(url).request());
           stuck = url.includes('stuck');
           return Promise.reject(new Error('net::ERR_ABORTED'));
+        }
+        if (url.includes('unanswered')) {
+          // The site never answers: the load runs out of its time, and the
+          // tab goes on waiting (F261).
+          emit('request', answer(url).request());
+          return sleep(options.timeout).then(() => {
+            throw new Error(`Timeout ${String(options.timeout)}ms exceeded.`);
+          });
         }
         if (url.includes('saves-file')) {
           // Chrome over plain http: the answer is a file it holds for the
@@ -1149,16 +1158,16 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     get readsWaitForCommit() {
       return tabs.readsWait;
     },
-    classifyError: (thrown) =>
-      /ERR_ABORTED|Download is starting/.test(String(thrown))
-        ? { code: 'aborted', message: String(thrown), net_error: 'ERR_ABORTED' }
-        : / \d+ms exceeded/.test(String(thrown))
-          ? { code: 'timeout', message: String(thrown), net_error: null }
-          : {
-              code: 'navigation_failed',
-              message: String(thrown),
-              net_error: 'ERR_NAME_NOT_RESOLVED',
-            },
+    classifyError: (thrown) => {
+      const message = String(thrown);
+      if (/ms exceeded|download is starting/i.test(message)) {
+        const code = message.includes('exceeded') ? 'timeout' : 'aborted';
+        return { code, message, net_error: null };
+      }
+      return message.includes('ERR_ABORTED')
+        ? { code: 'aborted', message, net_error: 'ERR_ABORTED' }
+        : { code: 'navigation_failed', message, net_error: 'ERR_NAME_NOT_RESOLVED' };
+    },
     settleAfterFailure: () => {
       const settle = onSettle;
       onSettle = null;
@@ -3851,12 +3860,93 @@ describe('the load a request leaves behind in its tab (F261)', () => {
     expect(tabs.stops).toEqual([false]);
   });
 
-  it('is stopped in Firefox too, whose tab answers reads meanwhile and is kept', async () => {
+  it('is stopped with the request where its own load ran out of time, though younger than a read’s limit', async () => {
     const { on, tabs } = session();
-    tabs.readsWait = false;
+    const request = { wait: { until: 'load' as const }, capture, tab: 'job', timeout_ms: 20 };
+    const result = await on.navigate({ ...request, url: site('/unanswered') }, env);
+    expect(result.error?.code).toBe('timeout');
+    expect(tabs.stops).toEqual([false]);
+  });
+
+  // Firefox's tab answers its reads meanwhile, so its request is over while
+  // what the page began is still young.
+  const young = () => {
+    const given = session();
+    given.tabs.readsWait = false;
+    return given;
+  };
+
+  it('goes on while it is young, and is stopped once its time is over', async () => {
+    const { on, tabs } = young();
+    const timers = vi.spyOn(globalThis, 'setTimeout');
     await navigate(on, `${waiting}&reads`);
+    expect(tabs.stops).toEqual([]);
+    // The stop to come keeps no process alive.
+    const kept = timers.mock.results.map((made) => (made.value as NodeJS.Timeout).hasRef());
+    timers.mockRestore();
+    expect(kept).toContain(false);
+    await sleep(500);
     expect(tabs.stops).toEqual([false]);
     expect((await navigate(on, site('/b'))).error).toBeNull();
+    expect(tabs.fresh).toBe(0);
+  });
+
+  it('is let arrive while it is young, and stopped where it fails', async () => {
+    const { on, tabs } = young();
+    await navigate(on, `${waiting}&reads&answers=60`);
+    await sleep(500);
+    expect(tabs.stops).toEqual([]);
+    const { on: other, tabs: others } = young();
+    others.failure = 'net::ERR_CONNECTION_RESET';
+    await navigate(other, `${waiting}&reads&breaks=60`);
+    expect(others.stops).toEqual([]);
+    await sleep(200);
+    // The page Chrome shows for it would ask again, whoever waits.
+    expect(others.stops).toEqual([true]);
+  });
+
+  it('is stopped where the page begins it once the request is over', async () => {
+    const { on, tabs } = young();
+    await navigate(on, site('/a'));
+    tabs.sendOn(site('/dead'));
+    expect(tabs.stops).toEqual([]);
+    await sleep(500);
+    expect(tabs.stops).toEqual([false]);
+    tabs.failure = 'net::ERR_CONNECTION_RESET';
+    tabs.sendOn(site('/dead'), true);
+    expect(tabs.stops).toEqual([false, true]);
+  });
+
+  it('is stopped in no tab of a later request, nor in a closed context', async () => {
+    const { on, tabs } = young();
+    await navigate(on, `${waiting}&reads`);
+    // The next request waits in the same tab when that load's time is over.
+    const next = { url: site('/b'), wait: { until: 'load' as const }, capture, tab: 'job' };
+    expect((await on.navigate({ ...next, dwell_ms: 500 }, env)).error).toBeNull();
+    expect(tabs.fresh).toBe(0);
+    expect(tabs.stops).toEqual([]);
+    await navigate(on, `${waiting}&reads`);
+    await on.close();
+    await sleep(500);
+    expect(tabs.stops).toEqual([]);
+  });
+
+  it('holds the next request until a stop under way has ended', async () => {
+    const { on, tabs } = young();
+    let end: () => void = () => undefined;
+    tabs.stop = () =>
+      new Promise((resolve) => {
+        end = resolve;
+      });
+    await navigate(on, `${waiting}&reads`);
+    await sleep(400);
+    expect(tabs.stops).toEqual([false]);
+    const read = tabs.reads.length;
+    const next = navigate(on, site('/b'));
+    await sleep(50);
+    expect(tabs.reads.length).toBe(read);
+    end();
+    expect((await next).error).toBeNull();
     expect(tabs.fresh).toBe(0);
   });
 
@@ -3870,7 +3960,7 @@ describe('the load a request leaves behind in its tab (F261)', () => {
     expect(tabs.stops).toEqual([true]);
   });
 
-  it('is stopped where it failed a moment ago, the browser’s own page still to come', async () => {
+  it('is stopped where it failed, the browser’s own page still to come', async () => {
     const { on, tabs } = session();
     tabs.failure = 'net::ERR_CONNECTION_RESET';
     await navigate(on, `${waiting}&breaks=20`);
@@ -3892,7 +3982,7 @@ describe('the load a request leaves behind in its tab (F261)', () => {
     }
   });
 
-  it('is stopped as a flow ends, after the last read of its final page, and where its caller left', async () => {
+  it('is stopped as a flow ends, after the last read of its final page', async () => {
     const { on, tabs } = session();
     let readBefore = -1;
     tabs.stop = () => {
@@ -3900,31 +3990,41 @@ describe('the load a request leaves behind in its tab (F261)', () => {
       return Promise.resolve();
     };
     const events: FlowEvent[] = [];
-    const run = (signal?: AbortSignal) =>
-      on.flow(
-        {
-          actions: [
-            { action: 'goto', url: waiting },
-            { action: 'wait_for', ms: 20 },
-          ],
-          capture,
-        },
-        { ...env, ...(signal === undefined ? {} : { signal }) },
-        (event) => events.push(event),
-      );
-    await run();
+    const actions: FlowRequest['actions'] = [
+      { action: 'goto', url: waiting },
+      { action: 'wait_for', ms: 20 },
+    ];
+    await on.flow({ actions, capture }, env, (event) => events.push(event));
     expect(events.at(-1)).toMatchObject({
       type: 'final',
       result: { unanswered_url: site('/dead') },
     });
     expect(tabs.stops).toEqual([false]);
     expect(readBefore).toBe(tabs.reads.length);
+  });
+
+  it('is stopped at once where the flow’s caller left, however young it is', async () => {
+    const { on, tabs } = young();
     const left = new AbortController();
-    const flowing = run(left.signal);
-    await sleep(5);
-    left.abort();
-    await flowing;
-    expect(tabs.stops).toEqual([false, false]);
+    const events: FlowEvent[] = [];
+    await on.flow(
+      {
+        actions: [
+          { action: 'goto', url: `${waiting}&reads` },
+          { action: 'wait_for', ms: 20 },
+          { action: 'wait_for', ms: 20 },
+        ],
+        capture,
+      },
+      { ...env, signal: left.signal },
+      (event) => {
+        events.push(event);
+        left.abort();
+      },
+    );
+    // The flow saw it before its next step, and reads no final page.
+    expect(events.map((event) => event.type)).toEqual(['step']);
+    expect(tabs.stops).toEqual([false]);
   });
 
   it('is stopped as a self-test ends', async () => {

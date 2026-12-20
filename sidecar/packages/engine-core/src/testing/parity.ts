@@ -1130,33 +1130,90 @@ export function defineParitySuite(subject: ParitySubject): void {
     it('asks a site for nothing more once its time ran out, though the site then closes the connection (F261)', async () => {
       await withContext('hangup-late', async (context) => {
         await site.reset();
-        // The site closes the connection 3 s after it was asked, when the
-        // request is over: a tab that went on waiting would ask again then.
-        const typed = await go(context, named('/hangup?ms=3000&as=typed'), { timeout_ms: 1500 });
+        // The site closes the connection long after the request was over: a
+        // tab that went on waiting would ask again then. A typed load that
+        // ran out of its request's time is stopped with the request.
+        const typed = await go(context, named('/hangup?ms=8000&as=typed'), { timeout_ms: 1500 });
         expect(typed.error?.code).toBe('timeout');
-        expect(typed.unanswered_url).toBe(named('/hangup?ms=3000&as=typed'));
-        await sleep(3000);
-        expect(await askedFor('/hangup')).toEqual(['/hangup?ms=3000&as=typed']);
+        expect(typed.unanswered_url).toBe(named('/hangup?ms=8000&as=typed'));
+        await sleep(8000);
+        expect(await askedFor('/hangup')).toEqual(['/hangup?ms=8000&as=typed']);
 
-        // So where a flow ends while the tab waits for where a click sent it:
-        // this one is closed 8 s after it was asked, some seconds later.
+        // Where a click sent the tab has 10 s from when it was asked, over
+        // the flow's end in Firefox, whose flow does not wait for it.
         const clicked = await flow(context, {
-          timeout_ms: 6000,
+          timeout_ms: 30_000,
           actions: [
             {
               action: 'goto',
-              url: named(`/onward?to=${encodeURIComponent('/hangup?ms=8000&as=clicked')}`),
+              url: named(`/onward?to=${encodeURIComponent('/hangup?ms=14000&as=clicked')}`),
             },
-            { action: 'click', selector: '#onward', timeout_ms: 1500 },
+            { action: 'click', selector: '#onward', timeout_ms: 8000 },
           ],
         });
-        expect(clicked.final.result.unanswered_url).toBe(named('/hangup?ms=8000&as=clicked'));
-        await sleep(8000);
+        expect(clicked.final.result.unanswered_url).toBe(named('/hangup?ms=14000&as=clicked'));
+        await sleep(15_000);
         expect(await askedFor('/hangup')).toEqual([
-          '/hangup?ms=3000&as=typed',
-          '/hangup?ms=8000&as=clicked',
+          '/hangup?ms=8000&as=typed',
+          '/hangup?ms=14000&as=clicked',
         ]);
         expect(await go(context, named('/landing'))).toMatchObject({ status: 200, error: null });
+      });
+    });
+
+    it('lets a form the last step of a flow submitted be answered after the flow, and keeps its cookie (F261)', async () => {
+      const cases = [
+        // Firefox's flow ends at once, Chrome's waits for the answer.
+        { ms: 2000, timeout_ms: 30_000 },
+        // Either flow's own end comes first.
+        { ms: 8000, timeout_ms: 8000 },
+      ];
+      for (const { ms, timeout_ms } of cases) {
+        await withContext(`submit-${String(ms)}`, async (context) => {
+          await site.reset();
+          const run = await flow(context, {
+            timeout_ms,
+            actions: [
+              { action: 'goto', url: named(`/submit?ms=${String(ms)}`) },
+              { action: 'click', selector: '#submit', timeout_ms: 8000 },
+            ],
+          });
+          expect(run.final.ok).toBe(true);
+          const ends = async () =>
+            (await site.reports())
+              .filter((report) => report['page'] === 'submit')
+              .map((report) => report['what']);
+          for (let waited = 0; waited < 12_000 && (await ends()).length === 0; waited += 200) {
+            await sleep(200);
+          }
+          expect(await ends()).toEqual(['answered']);
+          // The browser has read the answer by now.
+          await sleep(500);
+          expect((await go(context, named('/landing'))).status).toBe(200);
+          const cookies = (await lastRequest('/landing'))?.headers.find(
+            ([name]) => name.toLowerCase() === 'cookie',
+          );
+          expect(cookies?.[1]).toContain('submitted=yes');
+        });
+      }
+    });
+
+    it('stops nothing of the request after it for a load the one before left in the same tab (F261)', async () => {
+      await withContext('left-young', async (context) => {
+        await site.reset();
+        const left = await go(
+          context,
+          named(`/leaves?to=${encodeURIComponent('/slow?ms=60000&left')}`),
+          { tab: 'job', dwell_ms: 3000 },
+        );
+        expect(left.unanswered_url).toBe(named('/slow?ms=60000&left'));
+        // Under way from before that load's time is over until after it.
+        const next = await go(context, named('/slow?ms=12000&next'), {
+          tab: 'job',
+          timeout_ms: 30_000,
+        });
+        expect(next).toMatchObject({ status: 200, error: null, title: 'Slow' });
+        expect(await askedFor('/slow')).toEqual(['/slow?ms=60000&left', '/slow?ms=12000&next']);
       });
     });
 

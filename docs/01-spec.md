@@ -2061,8 +2061,9 @@ context, such as its cookies, is no tab's), notes nothing in the state of the re
 it, and puts no new document state in place of its own request's while
 that still runs; what the browser reports of the tab fills that state
 as always (F252; the review of #116). The tab a request leaves goes on
-until the fresh one is there, and what it reports until then stays in
-its own request's document state (the second review of #116). On
+until the fresh one is there, but for a load that failed or whose time is
+over, which is stopped (F261, §10.6), and what it reports until then stays
+in its own request's document state (the second review of #116). On
 Firefox, which prints every PDF of a context into one file (the profile
 names it), the prints are kept apart by their order: one runs at a time,
 and one that ended without its file (its step ended, its time ran out, or its keys
@@ -2232,6 +2233,18 @@ is the script's failure (`flow_step_failed`) and is not tried again,
 unless the page did not arrive at all (a timeout, a failed connection). A
 flow in a session is never moved to another persona.
 
+A navigation the last step began (a form it submitted, a link it clicked,
+a `select` whose page goes on by itself) is not waited for beyond what the
+step and the reads of the final page wait, and the flow does not end later
+for it. What is still under way then is not in the result, beyond its address
+in `unanswered_url`: the final page may be the page before it. It goes on
+in the persona's tab, and its answer's cookies are kept, for as long as
+the read limit (10 s from when it was asked; §10.6), or until the
+persona's next request or the context's close, whichever comes first;
+then it is broken off, and at once where the caller went away. A caller that
+needs what it leads to, or must know that it arrived, ends the script with
+a `wait_for` of something on the next page (F261).
+
 ### 10.6 Resource rules
 
 `shm_size` ≥ 1 GB for Chromium, memory and process limits per container
@@ -2348,15 +2361,28 @@ minutes, for as long as that page is open; and a tab whose document did
 not come in time goes on waiting, in either engine, and asks again when
 the site closes the connection. Such requests belong to no attempt: they
 pass the site's pacing and its pauses and go on after a job was cancelled.
-So where a navigation, a flow or a self-test ends and its tab still waits
-for a document of its main frame, or shows the browser's own page for one
-that failed, the engine stops the tab's load as the browser's Stop button
-does (`Page.stopLoading` in Chrome, `window.stop()` from the driver's
-world in Firefox, which asks for nothing again once it shows its own
-page). It does so after everything of the result was read and before the
-context is free again, so that the result is what it was and no stop meets
-the next request; within a request nothing changes, and a flow's later
-steps still find a page Chrome's own reload brought. The page the tab was
+So the engine stops such a load as the browser's Stop button does
+(`Page.stopLoading` in Chrome, `window.stop()` from the driver's world in
+Firefox, which asks for nothing again once it shows its own page):
+
+- with the navigation, flow or self-test that leaves it, where the load
+  failed, where it is the request's own typed load and ran out of the
+  request's time, where its document's time is over (the read limit, 10 s,
+  from when it was asked), and where the flow's caller went away;
+- when its time is over, where it was younger than that and the tab still
+  waits for it: a form the last step submitted or a page's own redirect is
+  let arrive, and its cookies are kept, since a person who clicked would
+  see it arrive too;
+- as it fails, where no request has the tab then. A navigation the page
+  left there begins by itself later is held to the same two rules.
+
+A stop with the request comes after everything of the result was read and
+before the context is free again, so that the result is what it was; one
+that comes later is taken back by the next request and by the context's
+close, and the next request waits for one under way, so that no stop meets
+another request's load. No request waits for what it leaves loading.
+Within a request nothing changes, and a flow's later steps still find a
+page Chrome's own reload brought. The page the tab was
 sent on from sees what a person's Stop shows it: in Chrome its own
 requests that were still under way fail (an `XMLHttpRequest`'s `abort`, a
 `fetch` that rejects, an image's `error`), while Firefox ended those as
@@ -2364,10 +2390,11 @@ the navigation began and shows it nothing; its timers and later requests
 go on, and its history is as it was. A page that came is never stopped,
 though it was still loading when the time ran out: the browser does not
 ask for it again, and what it goes on loading, or loads again (an image
-whose connection the site closed), is the page's own. The stop has 1 s;
-one that fails or takes longer is a warning in the sidecar's log, never a
-failure of the request, and the next request takes a fresh tab whatever
-it names.
+whose connection the site closed), is the page's own. The stop has
+1 s, in which Chrome must also show its page for a load that failed, since
+a stop before it ends none of its reloads; one that fails or takes longer
+is a warning in the sidecar's log, never a failure of the request, and the
+next request takes a fresh tab whatever it names.
 
 **A page that moves under the hand (F192).** A page may send the tab on by
 itself (a meta refresh, a script) while the persona's hand reads where it

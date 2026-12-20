@@ -1,3 +1,5 @@
+import { setTimeout as pause } from 'node:timers/promises';
+
 import type {
   AppliedIdentity,
   ConsoleLevel,
@@ -59,6 +61,37 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 /** The page Chrome shows in place of a document it could not load. */
 const ERROR_PAGE = 'chrome-error://';
+
+/**
+ * How long the stop of a load that failed waits for that page, and how often
+ * it looks (F261): far longer than the session waits for the stop, for a
+ * machine so loaded that Chrome shows the page late.
+ */
+const ERROR_PAGE_WAIT_MS = 30_000;
+const ERROR_PAGE_LOOK_MS = 50;
+
+/**
+ * Stops the tab of a load that failed once Chrome shows its own page for it:
+ * it is that page which loads the address again by itself, and a stop before
+ * it ends nothing (F261). No stop is sent to a tab that was closed meanwhile,
+ * nor where the page never came.
+ */
+export async function stopErrorPage(
+  page: { url(): string; isClosed(): boolean },
+  stop: () => Promise<unknown>,
+  wait: (ms: number) => Promise<unknown> = (ms) => pause(ms, undefined, { ref: false }),
+): Promise<void> {
+  for (let waited = 0; waited <= ERROR_PAGE_WAIT_MS; waited += ERROR_PAGE_LOOK_MS) {
+    if (page.isClosed()) {
+      return;
+    }
+    if (page.url().startsWith(ERROR_PAGE)) {
+      await stop();
+      return;
+    }
+    await wait(ERROR_PAGE_LOOK_MS);
+  }
+}
 
 /** What Chrome answers for a screenshot of a page that has no frame to give. */
 const NO_FRAME = 'Unable to capture screenshot';
@@ -357,18 +390,13 @@ export class ChromiumContext implements EngineContext, SessionDriver {
    * `WebContents::Stop`, which is what Chrome's own Stop button calls. On
    * Chrome's error page it also ends the reloads Chrome makes of it by
    * itself, until the next error page comes: so the one on its way is
-   * waited for first (F261).
+   * waited for first (F261, {@link stopErrorPage}).
    */
   async stopLoading(failed: boolean): Promise<void> {
     // The tab of now: a stop that comes late stops no other.
     const { page, session } = this.tab;
-    for (let waited = 0; failed && waited < 500; waited += 50) {
-      if (page.url().startsWith(ERROR_PAGE)) {
-        break;
-      }
-      await sleep(50);
-    }
-    await session.send('Page.stopLoading');
+    const stop = () => session.send('Page.stopLoading');
+    await (failed ? stopErrorPage(page, stop) : stop());
   }
 
   async screenshot(
