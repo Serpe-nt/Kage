@@ -93,11 +93,12 @@ Every target on its own (`just` without arguments lists them all):
 | `just hardening` | The container checklist on the Dockerfiles and every compose file (`hardening-images` on the built images) |
 | `just sbom` | CycloneDX SBOMs |
 | `just build-images` | Images for kage and both sidecar variants |
-| `just test-e2e` | Compose-based end-to-end suite, with the load test's design A (200 queued fetches under `fast`) |
+| `just test-e2e [scripts]` | Compose-based end-to-end suite, with the load test's design A (200 queued fetches under `fast`); with names, those of `tests/e2e/` alone |
 | `just test-load` | The load test's design B: 200 queued fetches under the test-only `load` profile at the shipped caps, about 12 minutes |
 | `just test-live` | Gated live suite through the real proxies; needs `KAGE_LIVE=1` and secrets, and runs only on the maintainer's word |
 | `just field <index>` | One site's batch of a field campaign through the running campaign stack (`docs/runbooks/field-campaign.md`); reads a real site, so it needs `KAGE_FIELD=1` and the round's private files, and runs only on the owner's approval of the list, never in CI |
 | `just mutants` | Mutation testing of `kage-core`, 70 % required; before a milestone is merged |
+| `just mutants-diff` | The mutants of the `kage-core` lines changed since the base branch, reported |
 | `just dev` | Postgres and sidecars in compose, `kage serve` natively |
 | `just migrate` | Apply the migrations to the development database |
 | `just config-check` | Validate the development configuration and print it, secrets redacted |

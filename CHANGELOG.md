@@ -1322,6 +1322,20 @@ version's date is the day, in UTC, its tag was made.
   A square icon, the logo without its wordmark, is drawn the same way. The
   details the README no longer repeats are in the runbooks it links.
 
+- **A pull request's CI run is half as long and runs every test (F224,
+  F58).** The sidecar's suite runs once, under coverage, in five parts side
+  by side; it ran twice, one browser after the other. The images are built
+  once and the end-to-end scripts run on them in four legs; Rust's coverage
+  runs beside its tests. `ci-ok` is still the one required check, waits for
+  every part, and no longer passes when one was skipped. The mutants of a
+  pull request are those of the lines it changes (`just mutants-diff`), and
+  a release scans each image before it pushes it, not after
+  (`docs/runbooks/repo.md`, "Why the suites are split").
+- **The live http self-test passes over a proxy that opens no tunnel
+  (F152).** It tries another, up to two times a profile, and says which did
+  not answer, by place and country. One dead proxy failed the night though
+  nothing was wrong with the fingerprint.
+
 ### Added
 
 - **Two reasons: `server_errors` and `crawl_delay`.** A synchronous

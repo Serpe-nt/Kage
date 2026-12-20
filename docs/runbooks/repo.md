@@ -22,10 +22,11 @@ conventional commits enforced by a check.
 | Allowed merge methods | squash and rebase; merge commits off (a milestone's pull request is merged with rebase, so that its commits stay as they were made) |
 | Require signed commits | off for 1.0 (recommended below) |
 
-`ci-ok` is the last job of `ci.yaml`. It fails unless the `commits`, `rust`,
-`node`, `node-coverage`, `security` and `images` jobs all passed, so it is
-the only check that has to be marked as required, and adding a job to CI does
-not need a settings change.
+`ci-ok` is the last job of `ci.yaml`. It fails unless every job passed but
+the two that are no checks (`mutants`, `coverage-badge`), so it is the only
+check that has to be marked as required, and adding a job to CI does not need
+a settings change. A job that failed, was cancelled or was skipped turns it
+red; only `commits` may be skipped, which runs on pull requests alone.
 
 Apply the protection with an admin token:
 
@@ -154,14 +155,43 @@ queue. Each job calls the same `just` targets a developer runs locally, and
 | Job | `just` targets | Gates |
 |---|---|---|
 | `commits` | `scripts/check-conventional-commits.sh` | PR title and commit subjects |
-| `rust` | `fmt-check-rust`, `lint-rust`, `setup-sqlx`, `sqlx-check`, `test-rust`, `cov-rust` | rustfmt, clippy `-D warnings`, migrations and committed query data, tests, 80 % line coverage on the gated crates |
-| `node` | `fmt-check-node`, `lint-node`, `lint-observability`, `lint-docs`, `lint-scripts`, `test-scripts`, `contract-check`, `test-node` | prettier, tsc, eslint, the dashboards and alert rules (promtool), the README's badges and figures, every `*.sh` executable in git, the gate scripts' own tests, the sidecar contract, vitest with both engines' parity suites |
-| `node-coverage` | `cov-node` | the same vitest suite under coverage, 80 % line coverage on each of the sidecar's five packages; a job of its own because the two runs no longer fit one job's hour |
+| `rust` | `fmt-check-rust`, `lint-rust`, `setup-sqlx`, `sqlx-check`, `test-rust` | rustfmt, clippy `-D warnings`, migrations and committed query data, tests |
+| `rust-coverage` | `cov-rust` | the same tests instrumented, a build of its own: 80 % line coverage on the gated crates |
+| `node` | `fmt-check-node`, `lint-node`, `lint-observability`, `lint-docs`, `lint-scripts`, `test-scripts`, `contract-check`, `test-api-client`, `test-node-part rest` | prettier, tsc, eslint, the dashboards and alert rules (promtool), the README's badges and figures, every `*.sh` executable in git, the gate scripts' own tests, the sidecar contract, the API test client, vitest but for the parity suites |
+| `node-parity`, four legs | `test-node-part parity-<engine>-<n>` | each engine's parity suite, in two parts |
+| `node-coverage` | `cov-node-merge` | 80 % line coverage on each of the sidecar's five packages, from the five parts above together; fails when a part is missing |
 | `security` | `deny`, `hardening`, `secrets`, `sbom` | cargo-deny, cargo-audit, pnpm audit, sidecar license policy, `openssl-sys` check, the container checklist on the Dockerfiles and compose files, gitleaks, CycloneDX SBOMs |
-| `images` | `build-images`, `hardening-images`, `scan-images`, `sbom-images`, `test-e2e` | image builds, the container checklist on the images, Trivy (fixable HIGH and CRITICAL), SBOM per image, the stack end to end and the load test's design A |
-| `mutants` | `mutants` | reported on every pull request, as far as a 26-minute budget reaches (the job ends green when the budget is spent, so the run is not cancelled and the CI badge does not read it as failing); the gate (70 % on `kage-core`) is run before a milestone is merged |
+| `images` | `build-images`, `save-images` | image builds; the jobs below load them from the run's `images` artifact |
+| `image-checks` | `hardening-images`, `scan-images`, `sbom-images` | the container checklist on the images, Trivy (fixable HIGH and CRITICAL), SBOM per image |
+| `e2e`, four legs | `test-e2e <scripts>` | the stack end to end and the load test's design A |
+| `mutants` | `mutants-diff` | reported on every pull request: the mutants of the lines it changes in `kage-core`, as far as a 26-minute budget reaches (the job ends green when the budget is spent, so the run is not cancelled and the CI badge does not read it as failing); the gate (70 % on `kage-core`, `just mutants`) is run before a milestone is merged |
 | `coverage-badge` | none | on a push to `main` only: writes the figure `cov-rust` measured to the `gh-pages` branch ("Badges" below); not a check, and `ci-ok` does not wait for it |
-| `ci-ok` | none | fails unless all required jobs passed |
+| `ci-ok` | none | fails unless every job above but `mutants` and `coverage-badge` passed |
+
+### Why the suites are split
+
+A pull request is merged only on an up-to-date `main`, so every merge waits
+for a run of its own, and the run is as long as its longest chain of jobs.
+Three rules keep the chain short without testing less (F224; the figures are
+in the pull request that split it, [Serpe-nt/Kage#120](https://github.com/Serpe-nt/Kage/pull/120)):
+
+- **The sidecar's suite runs once, instrumented.** It ran twice, plain and
+  under coverage. V8 counts coverage in the engine and changes no code a test
+  runs, and both runs took the same time. It is split into the projects of
+  `sidecar/vitest.config.ts`: each parity suite, real browsers one at a time,
+  over `PARITY_PARTS` of them, whose tests take turns by their place in the
+  file, and `rest`, every other file. `just test` and `just cov` still run
+  all of it on one machine.
+- **The images are built once** and handed to the jobs that need them.
+- **The end-to-end scripts need nothing of each other**: each starts a stack
+  of its own. `just test-e2e crawl load` runs the ones named.
+
+When a chain grows, raise `PARITY_PARTS` and the matrix of `node-parity`, or
+move a script to another leg of `e2e`. `scripts/ci-workflow.test.mjs` (in the
+`node` job) fails when a part or a script has no leg, when a script is in two,
+or when `ci-ok` does not wait for a job. GitHub runs 20 jobs of one account at
+a time, over all its repositories, and a run starts with 11: more legs shorten
+one run and make two at once wait.
 
 Every step that uses `.github/actions/setup-rust` is bounded to 15
 minutes, and the action bounds and retries each `apt-get` call and gives up
@@ -203,7 +233,7 @@ things tied the suite to the wall clock, and neither was what it tests:
 Each script is also bounded by `e2e_bound` in the `justfile`: one that waits
 for something that never comes fails with `did not end within`, and its own
 trap takes its stack down (`timeout` signals the script and everything it
-started), instead of holding the `images` job until GitHub cancels it.
+started), instead of holding its job until GitHub cancels it.
 
 Both were shown with the clock moved by libfaketime, not by waiting for
 the night: in kage, its migrations, the world's node helpers and the
@@ -237,7 +267,7 @@ code. After changing a query or a migration, run `just sqlx-prepare` and
 commit `.sqlx/`. Builds never need a database: the `justfile` and the image
 build set `SQLX_OFFLINE=true`.
 
-The `rust` job needs Docker: the store and CLI tests start Postgres
+The `rust` and `rust-coverage` jobs need Docker: the store and CLI tests start Postgres
 containers through testcontainers.
 
 ## Badges
@@ -348,7 +378,7 @@ The suite is `tests/live/run.sh`, one script per check:
 | Check | Since | What it does |
 |---|---|---|
 | `tests/live/proxy-health.sh` | M2 | Reads the real proxy list into a throwaway Postgres and probes every proxy once with `kage proxy health`. Passes when the list has the expected number of proxies and each answers with a latency and a country. Contacts the Webshare API and the endpoints of `proxies.health` only ([proxies.md](proxies.md)). Its output names no proxy address. |
-| `tests/live/http-selftest.sh` | M3 | Reads the real proxy list into a throwaway Postgres, picks two proxies by the date, and runs `kage selftest http` through each, one as the newest Chrome profile and one as the newest Firefox profile. Passes when both fingerprints equal the recorded ones. Contacts the Webshare API and one fingerprint echo: the operator's own when `KAGE__SELFTEST__HTTP__ECHO_URL` is set, else the third-party echo of `selftest.http.third_party_url`, which sees the two exit addresses ([fingerprint-echo.md](fingerprint-echo.md)). Requests no replacement. |
+| `tests/live/http-selftest.sh` | M3 | Reads the real proxy list into a throwaway Postgres, picks two proxies by the date, and runs `kage selftest http` through each, one as the newest Chrome profile and one as the newest Firefox profile. A proxy that does not open its tunnel is passed over for another, up to two times a profile, and the output names it by its place in the list and its country (F152). Passes when both fingerprints equal the recorded ones. Contacts the Webshare API and one fingerprint echo: the operator's own when `KAGE__SELFTEST__HTTP__ECHO_URL` is set, else the third-party echo of `selftest.http.third_party_url`, which sees the two exit addresses ([fingerprint-echo.md](fingerprint-echo.md)). Requests no replacement. |
 | `tests/live/browser-selftest.sh` | M4, M5 | For each engine of `KAGE_LIVE_ENGINES` (default `chromium firefox`), one after the other: starts that engine's sidecar image, hardened as in production, and a throwaway Postgres; picks two proxies by the date, never the two of the http check and the same two for every engine; runs `kage selftest browser --engine <engine> --third-party` through each. Passes when no check carries an automation flag or an identity mismatch, both pages could be read, the score is above the threshold, and no check is worse than in the baseline of that engine and major (`tests/fixtures/selftest/<engine>-<major>-live.json`); an engine without a baseline fails until one is recorded. Contacts the Webshare API and the pages of `selftest.browser.third_party_pages` (bot.sannysoft.com and CreepJS), which see the two exit addresses ([engine-chromium.md](engine-chromium.md), [engine-firefox.md](engine-firefox.md)); a page whose first load fails is loaded a second time after a pause of five seconds before it counts as unreachable, so a page may see one address twice in a run, and the check prints the attempt it was loaded on (F95). Requests no replacement. `KAGE_LIVE_RECORD=1` records a passing run as the baseline; the first recording of a new major is judged against the newest baseline of an older major of the same engine, and the old file is removed with the old image. `KAGE_LIVE_FIREFOX_CLAIMS` names the systems the two Firefox stand-ins claim (default `windows windows`; `windows macos` checks both). `KAGE_LIVE_IDLE_SECONDS` adds a measurement of the browser's own background traffic. The repository variable `KAGE_LIVE_ENGINES` narrows the nightly run to one engine. |
 | `tests/live/personas.sh` | M6 | Only with `KAGE_LIVE_PERSONAS=1`, never in the nightly run. Starts both sidecar images, a throwaway Postgres and `kage serve` with warm-up off; waits until every usable proxy of the real pool has its persona and checks them (`tests/live/check-personas.mjs`: one persona per proxy, each where its proxy was observed to be, the mix within two personas of its shares, no shared seed, at least three screens); then runs `kage persona selftest --third-party` for one Chrome and one Firefox persona through their own proxies and judges the reports with the same baselines as the browser check. Contacts the Webshare API, the provider's echo and the geo lookup through every proxy (as the server does), and the pages of `selftest.browser.third_party_pages` through two proxies, which see those two exit addresses ([personas.md](personas.md)). Requests no replacement; no persona visits a site by itself. |
 | `tests/live/jobs.sh` | M9 | Only with `KAGE_LIVE_JOBS=1`, never in the nightly run. Starts both sidecar images, a throwaway Postgres, a receiver of webhooks on the loopback and `kage serve` with warm-up off and the replacement budget at 0, at the shipped `human` pace, and asks the API for the two third-party detection pages only: a synchronous fetch in each engine, a batch of four items, a flow in each engine, their webhooks, and a fetch carried across a restart of the server (about a dozen page loads through the proxies of a few personas). `KAGE_LIVE_JOBS_ONLY=flows` runs the two flows alone (four page loads). A job never wakes a persona: at night in the pool's countries set `KAGE_LIVE_JOBS_ACTIVE_HOURS=ignore`. `tests/live/check-jobs.mjs` judges it and writes evidence without addresses. |
@@ -367,7 +397,7 @@ KAGE_LIVE=1 KAGE__WEBSHARE__API_KEY=... KAGE__SECRETS__MASTER_KEY=... just test-
 `image-scan.yaml` builds the three images from `main` every morning at
 04:41 UTC and runs `just scan-images` on them: the pinned Trivy, today's
 advisory database, `--severity HIGH,CRITICAL --ignore-unfixed` and
-`.trivyignore`, the same scan as the `images` job and the release (F220).
+`.trivyignore`, the same scan as the `image-checks` job and the release (F220).
 A pull request's scan reads the database of its own day, so an advisory
 published after `main` passed shows here the next morning instead of on
 release day, when the release refuses the image (2.0.3's kage image was
@@ -385,7 +415,7 @@ When it fails:
    (`exp:`), as the file's head says. An entry whose date has passed fails
    the scan again on that day: that is the reminder.
 3. Do not tag a release while the scan is red: the release runs the same
-   scan on the pushed image and refuses it.
+   scan on the image it built and pushes nothing of one it refuses.
 
 GitHub notifies the user who last changed the workflow's schedule of a
 failed scheduled run. Run it by hand after a fix:
@@ -429,9 +459,9 @@ gh workflow run image-scan.yaml --ref main
 4. `release.yaml` refuses a tag that is lightweight, unsigned, signed by a
    key the list on `main` does not hold, not on `main`, or not the
    workspace version. Then, for `ghcr.io/serpe-nt/kage` and
-   `ghcr.io/serpe-nt/kage-browser-chromium`, it builds the image and pushes
-   it by digest only, scans it with Trivy, signs it by digest with cosign
-   (keyless: the signature is made under the workflow's own identity, from
+   `ghcr.io/serpe-nt/kage-browser-chromium`, it builds the image, scans it
+   with Trivy, pushes it by digest only, checks that the pushed image has the
+   scanned one's layers, signs it by digest with cosign (keyless: the signature is made under the workflow's own identity, from
    GitHub's OIDC token, and is recorded in Sigstore's transparency log), and
    attests its SLSA build provenance and its CycloneDX SBOM to the digest.
    Only when both images passed every step does the `tags` job give each
