@@ -173,6 +173,17 @@ version's date is the day, in UTC, its tag was made.
   level 0 traffic leaves by (spec §25). A level 1 persona is then not led to
   its site, and a persona that went there by a redirect has read it, which
   counts as a page of its day there. Nothing else changes for such sites.
+- **A page whose renderer crashes ends its own request only (F146).** In
+  Chrome such a page could stop the whole sidecar: every persona of it
+  failed until the watchdog restarted it, once per attempt. Now its request
+  fails alone and no other persona notices. Most such requests end
+  `navigation_failed`. One whose crash comes as the load starts can end
+  `aborted`. One whose crash comes as its tab opens ends `internal`, and
+  the context is opened again. A flow's wait for an element still runs to
+  its step's limit. The persona's next request gets a fresh tab. Where
+  Chrome ended with the page, the request ends then and the next one gets
+  a fresh browser. The driver's package is unchanged: the engine wraps two
+  of its private methods while it runs (ADR 0016).
 
 ## [2.1.0] - 2026-12-21
 

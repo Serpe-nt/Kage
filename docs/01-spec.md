@@ -2488,8 +2488,9 @@ a context only when they opened it. A browser process is recycled after
 `SIDECAR_MAX_PAGES_PER_BROWSER` (default 500) navigations, and so is one
 its engine can no longer trust: Firefox, while a print's file is not
 certain, or once its pages printed more than 256 MB that nobody asked
-for (§10.5), and Chrome, once a tab did not close (F261, below). It is
-replaced as its context is opened next, from the
+for (§10.5), and Chrome, once a tab did not close (F261, below) or the
+browser ended of itself (F146, below). It is replaced as its context is
+opened next, from the
 same request, on the same profile and under the same id, before
 anything is handed to it: the cookies of the persona's http path (§6.4)
 go into the browser that loads the page. The open answers `reused:
@@ -2588,17 +2589,36 @@ fail, and after `SIDECAR_STALL_MS` (default 30 s; 0 never) more the
 server ends itself. A watchdog thread ends the process too when its event
 loop stops answering for `SIDECAR_STALL_MS`, counted in looks of its own
 (a pause of the whole process or machine counts as two looks at most, so
-a host that froze under load is not taken for a stuck loop): a page can make the driver
-spin on the main thread without end (a renderer that crashed sends
-patchright 1.63.0 into an endless chain of microtasks, measured with a
-script that nests 3000 elements, which overflows the renderer's 8 MB
-native stack). Docker restarts a container whose process ended (`restart:
-unless-stopped`), not one that is only unhealthy; Kage opens the contexts
-it needs again from their profiles, and the page that stopped the engine
-fails alone. Such a page still costs one restart of the engine's sidecar,
-every context of it included, per attempt: the cure of the crash itself (a
-larger renderer stack, or a driver that does not spin on a crash) is an
-open question of F146.
+a host that froze under load is not taken for a stuck loop). Docker
+restarts a container whose process ended (`restart: unless-stopped`), not
+one that is only unhealthy; Kage opens the contexts it needs again from
+their profiles, and the page that stopped the engine fails alone.
+
+**A page whose renderer crashes ends its own request only (F146).** Its
+request fails, and no other persona notices. Most such requests end
+`navigation_failed`. A crash as the load starts can end `aborted`. A crash
+as the request's tab opens ends `internal`, and the context is opened
+again. A flow's wait for an element still runs to its step's limit. The
+persona's next request takes a fresh tab of the same browser, and cookies
+imported before it still go in. Where Chrome ended with the page, the
+request ends then, and the context is worn (`the browser ended`): the next
+request takes a fresh browser.
+
+patchright 1.63.0 alone does not hold that, and the engine wraps two of its
+private methods while it runs (ADR 0016). `Frame._context` asks for the
+world a frame's scripts run in again and again while the renderer names
+none, and a crashed renderer refuses each time on the spot, so the driver
+kept the sidecar's main thread for good. For a crashed frame it now fails
+as the frame's session does. An answer that Chrome sends late, for a
+command that the crash already failed, is let go (`CRSession._onMessage`).
+The engine's own debugger session of a tab fails what it waits for as the
+tab's renderer crashes, because Chrome answers none of it then; the
+commands Chrome's browser process answers itself (setting a cookie) still
+go through. It and the engine's session of the browser fail what they wait
+for as the tab closes or the browser ends: nothing answers them then. The
+package is as it was published, and nothing the browser is sent changes. A driver
+that has not what this needs fails the context's open
+(`browser_launch_failed`).
 
 **What a request leaves loading (F261).** A request can be over while its
 tab is not. Chrome shows its own page for a load that failed and asks for

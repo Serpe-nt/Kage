@@ -521,25 +521,35 @@ before the next operation that loads pages. A stop that fails or takes
 longer than 1 s is a warning in the sidecar's log (`the load a request left
 behind could not be stopped`), and the tab is replaced at the next request.
 
-One page does more on Chromium: a script that nests a few thousand
+Some pages crash the renderer itself: a script that nests a few thousand
 elements (about 1750 and more, measured 2026-11-02 on Chrome 155) overflows
-the renderer's native stack, 8 MB as the container's `ulimit -s` leaves it,
-and the renderer crashes. A stock desktop Chrome shows "Aw, Snap!" for
-the same page. patchright 1.63.0 then retries its isolated world on the
-crashed frame without end, on the sidecar's main thread, and nothing of the
-server runs again: 100 % CPU, no answer, not even to the health check (QA
-round one, extract-02). The sidecar's watchdog ends the process after
-`SIDECAR_STALL_MS` (30 s) without a heartbeat, the log says `the event loop
-stopped answering`, and compose's `restart: unless-stopped` starts the
-container again. It counts only time in which it ran itself: a host that
-froze for minutes (seen once under the load of several test stacks) adds
-two of its looks at most, and ends nothing; Kage reopens the contexts it needs from their profiles.
-The page fails alone, but costs one restart of the Chromium sidecar per
-attempt, every context of it included. Firefox reads the same page whole in
-a second or two. Curing the crash itself (a larger renderer stack, which a
-page could tell from a stock Chrome's crash, or a driver that does not spin
-on a crash, which is a change of a pinned package) is F146's, and the
-owner's to decide.
+its native stack, 8 MB as the container's `ulimit -s` leaves it. A stock
+desktop Chrome shows "Aw, Snap!" for the same page. Such a page ends its own
+request only (F146), mostly `navigation_failed`; `docs/01-spec.md` §10.6
+lists the other answers. The same browser serves the persona's next
+request in a fresh tab. Where Chrome itself ended with the page, the log
+says `the browser ended` and the next request gets a fresh browser. Firefox
+reads the same deep page whole in a second or two.
+
+patchright 1.63.0 by itself retries its isolated world on a crashed frame
+without end, on the sidecar's main thread, and nothing of the server runs
+again: 100 % CPU, no answer, not even to the health check (QA round one,
+extract-02). The engine ends those retries, and lets go of an answer that
+Chrome sends late, for a command that a crash already failed. It wraps two
+of the driver's methods while it runs (`engine-chromium/src/driver-crash.ts`,
+ADR 0016); the package is unchanged. The wraps read private parts of the driver,
+and where one is missing no context opens: `browser_launch_failed`, "the
+driver is not the one Kage knows". `crash.integration.test.ts` covers the
+rest of a bump of the driver.
+
+Should the sidecar's main thread stop for another reason, its watchdog ends
+the process after `SIDECAR_STALL_MS` (30 s) without a heartbeat, the log says
+`the event loop stopped answering`, and compose's `restart: unless-stopped`
+starts the container again. It counts only time in which it ran itself: a
+host that froze for minutes (seen once under the load of several test stacks)
+adds two of its looks at most, and ends nothing; Kage reopens the contexts it
+needs from their profiles. That costs one restart of the sidecar, every
+context of it included, and is a bug to report with the page.
 
 An operation that outlasted the server's bound is answered `internal` and
 its context closed. If it still has not ended a minute later (the driver

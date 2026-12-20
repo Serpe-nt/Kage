@@ -235,6 +235,14 @@ export class ChromiumContext implements EngineContext, SessionDriver {
       selftestPages: parts.selftestPages,
       log: parts.log,
     });
+    // A browser that ends of itself takes the context along: the next
+    // request gets another (F146).
+    parts.context.on('close', () => {
+      if (!this.closed && this.wornBy === null) {
+        this.wornBy = 'the browser ended';
+        parts.log.warn({}, this.wornBy);
+      }
+    });
   }
 
   /** The open tab as the session drives it. */
@@ -393,7 +401,11 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     );
   }
 
-  /** A tab that did not close stays open, with its page, until the browser is replaced (F261). */
+  /**
+   * Why the browser is to be replaced: a tab that did not close stays open,
+   * with its page, until it is (F261), and a browser that ended of itself
+   * serves no other request (F146).
+   */
   get worn(): string | null {
     return this.wornBy;
   }

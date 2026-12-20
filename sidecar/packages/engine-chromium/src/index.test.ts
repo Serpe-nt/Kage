@@ -890,6 +890,52 @@ describe('the tabs of a browser besides the open one (F280)', () => {
   });
 });
 
+describe('a browser that ended of itself (F146)', () => {
+  const contextOf = async () => {
+    const heard = new Map<string, () => void>();
+    const session = {
+      on: () => undefined,
+      send: () => Promise.resolve({}),
+      detach: () => Promise.resolve(),
+    };
+    const first = { url: () => '/first', on: () => undefined, isClosed: () => false };
+    const warned: string[] = [];
+    const browser = {
+      pages: () => [first],
+      on: (event: string, listener: () => void) => heard.set(event, listener),
+      close: () => {
+        heard.get('close')?.();
+        return Promise.resolve();
+      },
+    };
+    const context = new ChromiumContext({
+      context: browser,
+      tab: { page: first, targetId: 'first', session, reader: {} },
+      browserSession: session,
+      targets: await TabTargets.of(session as never),
+      personaSeed: SEED,
+      selftestPages: [],
+      log: { warn: (_fields: unknown, message: string) => warned.push(message) },
+      release: () => Promise.resolve(),
+    } as never);
+    return { context, warned, ends: () => heard.get('close')?.() };
+  };
+
+  it('has the next request get another', async () => {
+    const { context, warned, ends } = await contextOf();
+    expect(context.worn).toBeNull();
+    ends();
+    ends();
+    expect([context.worn, warned]).toEqual(['the browser ended', ['the browser ended']]);
+  });
+
+  it('is not one that Kage closed', async () => {
+    const { context, warned } = await contextOf();
+    await context.close();
+    expect([context.worn, warned]).toEqual([null, []]);
+  });
+});
+
 describe('the driver’s promise (F280)', () => {
   const pageOf = (manager: object) =>
     ({ _connection: { toImpl: () => ({ delegate: { _networkManager: manager } }) } }) as never;
