@@ -2221,9 +2221,17 @@ otherwise before the next one, which fails when its time is over first. A
 step fails as well where the browser does not put the page in front (`a tab
 the page opened, whose site has not answered, stays in front of the flow's
 page`), and where the page has opened the next such tab each of the three
-times the persona came back to it. What a site can see of it is that its
-page has the focus back after that time; Chrome's page is not told even
-that, since the driver has it believe that it never lost the focus.
+times the persona came back to it. What a site can see of it is what a
+person shows who looks at an empty tab and goes back by the keyboard: its
+page has the focus back after that time, and the pointer, which did not
+move, is over the page again. Chrome's page is not told of the focus, since
+the driver has it believe that it never lost it; it is told of the pointer
+(measured on 155). Behind a tab opened without its opener (`noopener`) it
+hears the pointer leave about 10 ms after the press (`relatedTarget`
+null, at a point 87 px too low), and come back at the same point as the
+page is put in front; behind
+one opened otherwise it hears one `mousemove` at that point as it is put
+in front. A tab answered at once gives the same pair (F184).
 
 Before 2.0.3 the tab stayed in front and open: the
 persona's later clicks and typed text went into it while every step said
