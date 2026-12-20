@@ -443,7 +443,7 @@ baseline M5 recorded on 2026-10-09, which it replaces):
 | console | the page's `console.*` calls and uncaught errors, reported by the browser to its driver | nothing (the probe's console check stays at zero) |
 | screenshot, viewport or full page | drawn from the browser side | nothing, also for a full page |
 | screenshot as WebP | Firefox encodes PNG and JPEG only: a PNG is written and the artifact says `image/png` | nothing |
-| PDF | `Ctrl+P` on the display's keyboard; the profile prints silently into a file | `beforeprint`, `afterprint`, and the two keys of the shortcut, as when a person prints |
+| PDF | `Ctrl+P` on the display's keyboard; the profile prints silently into a file in the browser's own temporary directory | `beforeprint`, `afterprint`, and the two keys of the shortcut, as when a person prints |
 
 A document that did not come is stopped when its time is over: with its
 request where that is so by then (the request's own load ran out of its
@@ -476,41 +476,121 @@ Paper size and orientation of a PDF are the profile's (A4, portrait,
 backgrounds on): Firefox takes them from preferences, not per print, so
 the request's `format` and `landscape` are not honored on this engine.
 So is the file it prints into (`print_to_filename`, read when the browser
-starts): every PDF of a context is written to the same file. The engine
-prints one page at a time (F252; the review of #116): a print waits for
-the one before it within its own 18 s (its wait included, under the
-session's 20 s limit for a PDF, so that it fails as "Firefox wrote no
-PDF" and never as a stuck renderer). A print that ended without its file
-(its step or request ended, its time ran out, or its keys failed after
-they went out) hands nothing over, presses nothing more, and holds the
-file until Firefox wrote it and it was removed, never by the time alone;
-a print asked for meanwhile waits within its own 18 s and then fails
-("the print before it is still running"), and one with less than 2 s left
-presses nothing. A heavy page's file that Firefox writes late is so never
-handed to the next print. A file that has not come 120 s after its keys
-is lost: the browser prints nothing more ("Firefox wrote no file for a
-print within 120000 ms of its keys"). A browser that still owes a print's
-file once its operation ended is replaced as its context is opened next,
-before the cookies of the persona's http path go into it; a context that
-was busy then gets its new browser as soon as that operation ended, and
-answers `context_busy` until then, which Kage waits out. The sidecar logs
-it as a warning ("the browser is replaced before its next operation", with
-the reason) and counts it in `sidecar_browser_recycles_total`. A page that
-has the keyboard (a flow clicked into it) and keeps `Ctrl+P` from the
-browser (`preventDefault`) is one reason: no file comes at all, and every
-operation that asked for a PDF there costs one replacement. A browser that
-does not close within 15 s as it is replaced fails the open, and the
-persona's context is not opened again until it ended. A flow whose final page was to have a PDF that could not be
-printed keeps the rest of that page, with `pdf` null and a warning in the
-log ("a flow ends without the PDF it asked for", with the reason). What a
-page prints itself (`window.print()`, silent by the profile) goes into
-the same file, and the engine does not see it: a print removes what lies
-there before its own keys, but nothing ties a file to the keys that asked
-for it, so one a page's own print writes while a print waits is taken for
-that print's. The file is still the profile's one, removed when the
-browser closes: the prints Kage asks for are kept apart by their order. Before, the
-polling of a given-up print went on beside the next one, and could hand
-it the earlier page or delete its file.
+starts): every print of a browser ends in the same file, a page's own
+`window.print()` too, which the profile prints silently, and it may land
+long after its page went. So the engine tells a print by two other things
+(F262). Firefox writes a print into a temporary file (`[0-9A-Z]{6}.tmp` in
+its `TMPDIR`) that is there before the page answers again, and renames it
+when the print is done. And every document tells the engine of its
+`beforeprint` and `afterprint`, from the driver's own world, whose names,
+listeners and console no page reads, in a tab it opened, after
+`document.open()` or in a frame of another site neither. It counts out
+nothing of the window's: a listener that set a timer was told by the gap in
+the page's own timer numbers. The print of a page reaches every frame below it; a frame's own
+print does not reach the page, and one the page calls as its own begins is
+over before the page's.
+
+Firefox's `TMPDIR` and the printed file are both in one directory of the
+browser's own, `/tmp/kage-print-<pid>-<8 hex digits>` (mode 0700), so that
+the rename stays on one file system. It is removed when the browser closes
+or fails to start; what a killed sidecar left is removed when the next one
+starts, except a directory whose sidecar or browser still runs. In compose
+`/tmp` is a tmpfs: nothing a page printed reaches a disk, and what is
+there counts toward the container's memory. A page that prints itself in a
+loop fills it, as before: 2.5 GB in a minute at most, measured with pages
+of 20 large pictures. One bound: with more than 256 MB in the directory at
+the end of an operation the browser is replaced before its next one. A
+single operation is not cut off by it.
+
+What a PDF goes through:
+
+| Where | What is asked | Else |
+|---|---|---|
+| before the first load | every other tab is closed, one that waits for its first document too, within 1 s; then no process is left that held a page of another request, after at most 1 s of waiting and the end of those that stay; then the fresh tab answers within 1 s, and is still alone | another fresh tab, three at most; then no PDF: "a tab or a process of the pages before a PDF was asked for did not end, and may still print" |
+| with it | the browser takes the script that listens within 5 s | no PDF: "the browser did not take the listener", with the reason |
+| before each further page of a crawl | every tab answers within 1 s | no PDF: "a page before this one, or a frame in a process of its own, may have printed unheard" |
+| before the keys | every print told of has its file, within the print's 18 s | no PDF: "a print of a page before this one has not come to its file", and after 2 s "a page printed itself and nobody heard it" where a file is there that no document told of |
+| right before the `p`, and as its file is judged | no tab is there, or was, that may be another request's: any at all where nothing was clicked, in a flow or a visit that clicks its way in one its own tab did not lead to | no PDF: "a tab nobody asked for was there, and may have printed" |
+| after the `p` | one print in all tabs and frames, the open page's, and one file | no PDF: "after the keys 2 prints began, ..." |
+| when Firefox is done | the file is whole (`%%EOF`) | no PDF: "Firefox gave the print up" |
+
+Every refusal but the last says "whose file Firefox wrote is not
+certain, so none is taken" and makes the browser one to replace as its
+context is opened next. Also refused: a cross-origin isolated page
+(`Cross-Origin-Opener-Policy` and `-Embedder-Policy`) with a frame of
+another origin, which has a process of its own that the driver does not
+see (looked for before the keys, after them and as a page goes: one that
+such a page puts in and takes out between those is missed); a page that
+prints itself while it handles the `p`; and a tab kept from a page
+nobody listened to, which a crawl never has, since all its pages ask for
+the same formats. The limits are the spec's (§10.5), each within one
+request or crawl.
+
+The driver (Playwright) reports a tab only once its first document began.
+Until then, and for good where the site answers a `204`, `pages()` does not
+name it and it cannot be closed there. So the engine reads the driver's own
+list, which has every tab from when the browser opens it, 10 to 60 ms before
+its request goes out, and who opened it (`other-tabs.ts`:
+`possiblyUninitializedPages()` behind the context, `_opener` and
+`closePage()` of each). This is not the driver's public interface: with
+another version of `playwright-core` the integration tests tell whether it
+is still there, and without it no PDF is printed after another request.
+
+A page's process is told by what the system lists (`/proc`): the
+browser's main process and those below it carry the browser's own
+`TMPDIR`, which no other browser in the sidecar has, and each is known
+by its id and its start time. `forkserver`, `Socket Process`,
+`WebExtensions`, `RDD Process`, `Utility Process`, `GPU Process`,
+`Privileged Cont` and `Isolated Servic` hold no page; `Web Content` and
+`Isolated Web Co` (a cross-origin isolated page) do; one of a name not
+known here is waited for and never ended. What this relies on, to be
+looked at again with each Camoufox: Firefox gives a fresh tab a process
+that has no tab, and a new one where every process has one, while fewer
+than `dom.ipc.processCount` (8) run; it starts none ahead
+(`dom.ipc.processPrelaunch.enabled` is off in this build); and sites
+have no processes of their own (`fission.webContentIsolationStrategy`
+0), so that a service worker lives in a plain `Web Content`. A fresh tab
+that gets a process that was there is kept while another is opened,
+which then gets another process.
+
+The sidecar logs "a process that outlived its pages was ended" with its id
+and name (not a warning: a site with a service worker does it each time a
+PDF follows within some 30 s), and, as a warning, "nothing is printed in
+this browser any more" with the reason, where a process could not be shown
+to have ended or a tab not to have closed. Ending one leaves no crash report, no minidump and no crash
+page, and the profile starts as before.
+
+Measured (2026-12-20, a PDF of two pages, the whole request, medians): in
+a new browser 1.3 s, after an ordinary page 1.3 s, after a page with a
+service worker 2.3 s, after one stuck in a script 1.7 s; a request without
+a PDF takes 0.18 s after any of them, as before F262. The fresh tab itself
+takes 0.2 s of it, 1.2 s where a process is ended.
+
+The engine prints one page at a time (F252; the review of #116): a print
+waits for the one before it within its own 18 s (its wait included, under
+the session's 20 s limit for a PDF, so that it fails as "Firefox wrote no
+PDF" and never as a stuck renderer). A print that ended before it is known
+to have begun (its step or request ended, or its keys failed after they
+went out) hands nothing over, presses nothing more, and holds the next one
+back until it began and has its file, never by the time alone; a print
+asked for meanwhile waits within its own 18 s and then fails ("the print
+before it is still running"), and one with less than 2 s left presses
+nothing. One that has not begun 120 s after its keys is lost: the browser
+prints nothing more ("Firefox began no print within 120000 ms of its
+keys"). A browser that still owes a print once its operation ended is
+replaced as its context is opened next, before the cookies of the
+persona's http path go into it; a context that was busy then gets its new
+browser as soon as that operation ended, and answers `context_busy` until
+then, which Kage waits out. The sidecar logs it as a warning ("the browser
+is replaced before its next operation", with the reason) and counts it in
+`sidecar_browser_recycles_total`. A page that has the keyboard (a flow
+clicked into it) and keeps `Ctrl+P` from the browser (`preventDefault`) is
+one reason: no print begins at all, and every operation that asked for a
+PDF there costs one replacement. A browser that does not close within 15 s
+as it is replaced fails the open, and the persona's context is not opened
+again until it ended. A flow whose final page was to have a PDF that could
+not be printed keeps the rest of that page, with `pdf` null and a warning
+in the log ("a flow ends without the PDF it asked for", with the reason).
 
 An error answer with an empty body (an empty `403`, as a provider's proxy
 refuses a plain `http://` target) is replaced by Firefox's own page,

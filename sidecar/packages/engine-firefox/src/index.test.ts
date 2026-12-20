@@ -849,7 +849,6 @@ describe('the engine before it launches anything', () => {
       userData: '/var/lib/kage/personas/p1/user-data',
       home: '/var/lib/kage/personas/p1/home',
       fontconfig: '/var/lib/kage/personas/p1/home/fontconfig',
-      pdf: '/var/lib/kage/personas/p1/home/print/page.pdf',
       keptHeads: '/var/lib/kage/personas/p1/kept-heads.json',
     });
   });

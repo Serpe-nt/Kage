@@ -2064,34 +2064,107 @@ as always (F252; the review of #116). The tab a request leaves goes on
 until the fresh one is there, but for a load that failed or whose time is
 over, which is stopped (F261, §10.6), and what it reports until then stays
 in its own request's document state (the second review of #116). On
-Firefox, which prints every PDF of a context into one file (the profile
-names it), the prints are kept apart by their order: one runs at a time,
-and one that ended without its file (its step ended, its time ran out, or its keys
-failed after they went out) hands nothing over, presses nothing more,
-and holds the file until the browser wrote it and it was removed, never
-by the time alone. A print asked for meanwhile waits for it, no longer
-than its own time, which ends before the session's limit for a PDF, and
-then fails (the print before it is still running). A file that has not
-come 120 s after its keys is lost: the browser prints nothing more. From
-when a print's keys went out until its file was taken or removed, the
-browser is one to replace once its operation ended (§10.6): a page that
-has the keyboard and keeps the keys from the browser (`preventDefault` on
-`Ctrl+P`, after a click into it) has no file come at all, and costs the
-persona one replacement for each operation that asked for a PDF in vain. So of the prints Kage asks for none is handed another's
-file, as long as no page prints itself: nothing ties a file to the keys
-that asked for it, and a file a page's own `window.print()` wrote while a
-print waits for its own is taken for that one (F252; the reviews of
-#116). A PDF the browser could not print in time fails the step or
-navigation that asked for it; of a flow's final page it is left out, and
-the rest of the page is kept, its `side_effects` with the print's events
-where the keys went out. One exception, Kage's own: a crawl's
-pages name their job as their tab (contract 1.7.0, `tab`) and share it, so that the next page
-is reached by a click on the page before (§13); a navigation of another
-name, or of none, replaces the tab first. A fresh tab is a new tab of the
-same window: the page it loads reads the same window as before, and a
-site sees timing only. The page that is left sees its tab close, as when a
-person opens a new tab (in Chrome its window loses focus first), not a
-navigation away; in Firefox a page left this way sends no farewell beacon.
+Firefox every print of a browser ends in one file, whose name the browser
+reads as it starts: those Kage asks for, a page's own `window.print()`
+(silent by the profile), and one of a page that is gone by the time it
+lands. So the engine takes a file only where it is sure of it (F262). One
+print runs at a time. Before its keys go out, every print a document told
+of (`beforeprint`, heard in the driver's own world, in every tab and
+frame) has its file; from the key on, exactly one print is told of, the
+open document's and not called by its own handler of that key, and
+exactly one file is begun, which is held open and read when Firefox is
+done with it. Anything else refuses the PDF and makes the browser one to
+replace (§10.6): another tab's or frame's print beside it, a print taken
+back by the page, one before it that does not come to its file in time,
+a cross-origin frame of a cross-origin isolated page, whose prints nobody
+hears. Nothing is ever taken because it is the first file to come.
+
+A print of a page that is gone may begin long after its tab closed, and a
+page that writes itself anew (`document.open()`) has no listener to tell of
+it. So a request that asks for a PDF loads its page only once no page of
+another request is left in that browser that could print:
+
+- It gets a fresh tab, and every other tab is closed, one the driver has
+  not reported yet too. A site that holds its answer back puts that report
+  off for as long as it likes, and may answer at any moment, into a process
+  that is not there yet; the driver itself knows of every tab as the browser
+  opens it, and once a tab is closed an answer brings no page any more.
+- Then no process is left that held another page: the fresh tab's own is
+  the only one. Nearly every other ends by itself with its tab. One that
+  does not within 1 s is ended, whatever holds it: a print its page held
+  up, a script that never ends, or a service worker, which lives in the
+  same process as pages do and cannot be told from them. What such a process
+  handed to the browser before it ended is known once the browser answered
+  the fresh tab after that, and never taken.
+- As the keys are about to go out and as the print's file is judged, the
+  tabs are looked at again. No page opens one unless it was clicked, so any
+  other tab refuses the PDF of a navigation that clicks nothing. In a flow,
+  and where a visit clicks its way in, a tab the open one led to is the
+  request's own, as the browser itself says who opened it; one nobody is
+  named for refuses the PDF. That is a window of its own opened with
+  `noopener` and a size, which costs a flow its PDF.
+
+Where none of three fresh tabs gets that far (each step has 1 s), where the
+driver cannot name the browser's tabs, or where the browser does not take
+the listener to prints within 5 s, nothing is printed in that browser any
+more, and it is one to replace. Nothing of this waits for a page: one that
+waits for its answer, or never answers, costs these seconds at most. Only
+the tabs and processes of this context's own browser are looked at. A
+request that asks for no PDF is as before: nobody listens to its prints,
+and nothing is waited for or ended.
+
+What a site can notice of it: its service worker is stopped about 1 s after
+its last page closed, where a browser gives an idle one up to 30 s, and
+what the worker was fetching is cut off; it starts again when the site is
+next loaded. A page that was stuck or held up in its print is gone without
+`pagehide` or any other farewell, as when a person quits the browser, or it
+crashes. Cookies, local storage and finished IndexedDB transactions are
+kept as where a tab is only closed, but for local storage that a script
+that never ended wrote last: that may be lost.
+
+A crawl's pages share their tab, and all ask for the same formats, so that
+the tab is listened to from the crawl's first page on. Before each further
+page every tab is asked once, for at most 1 s, from the driver's own world:
+a document that answers has begun no print whose file is not there, and one
+that does not answer may print unheard, so that the next PDF is refused. A
+kept tab nobody listened to prints nothing (the PDF fails as below, and the
+next open replaces the browser).
+
+**The limits.** Two are left, each within one request, or one crawl, of one
+caller. Where a page keeps the keys from the browser (`preventDefault` on
+`Ctrl+P`, after a click into it) and prints itself just after it handled
+them (from a timer), its own `window.print()` is taken for the print asked
+for: the same document in the same tab, as it showed itself to that print.
+One that prints itself as it handles them is refused. And a document that
+writes itself anew after the question may print unheard: a page of a crawl
+before the next one arrives, the page a flow leaves for the next one, and a
+frame of the page, or a tab it opened in a flow. The file of such a print
+is taken for the page's only where the page's own print is told of and
+makes no file, as that of a page that removes itself as it is printed.
+
+A print that ended before it is known to have begun (its step ended, or
+its keys failed after they went out) hands nothing over, presses nothing
+more, and holds the next one back until it began, never by the time
+alone. A print asked for meanwhile waits for it, no longer than its own
+time, which ends before the session's limit for a PDF, and then fails
+(the print before it is still running). One that has not begun 120 s
+after its keys is lost: the browser prints nothing more. From when a
+print's keys went out until it is known to have begun, the browser is
+one to replace once its operation ended: a page that keeps the keys from
+the browser has no print begin at all, and costs the persona one
+replacement for each operation that asked for a PDF in vain (F252; the
+reviews of #116). A PDF the browser could not print in time fails the
+step or navigation that asked for it; of a flow's final page it is left
+out, and the rest of the page is kept, its `side_effects` with the
+print's events where the keys went out. One exception, Kage's own: a
+crawl's pages name their job as their tab (contract 1.7.0, `tab`) and
+share it, so that the next page is reached by a click on the page before
+(§13); a navigation of another name, or of none, replaces the tab first.
+A fresh tab is a new tab of the same window: the page it loads reads the
+same window as before, and a site sees timing only. The page that is
+left sees its tab close, as when a person opens a new tab (in Chrome its
+window loses focus first), not a navigation away; in Firefox a page left
+this way sends no farewell beacon.
 
 **A tab a flow's page opens (F184, contract 1.8.0).** The flow's page stays
 the flow's page: a step acts on it or fails, never on a tab the page
@@ -2267,13 +2340,16 @@ and jobs, and leave the last free session to a request that waits for one.
 An operator's self-test counts as a synchronous request. All of them close
 a context only when they opened it. A browser process is recycled after
 `SIDECAR_MAX_PAGES_PER_BROWSER` (default 500) navigations, and so is one
-its engine can no longer trust: Firefox, while a print's file has not come
-(§10.5), and Chrome, once a tab did not close (F261, below). It is replaced as its context is opened next, from the same
-request, on the same profile and under the same id, before anything is
-handed to it: the cookies of the persona's http path (§6.4) go into the
-browser that loads the page. The open answers `reused: false`, for the
-session the browser had is over and only what its profile keeps is there,
-and the metrics count it. A context that runs an operation as it is opened is handed over as it is:
+its engine can no longer trust: Firefox, while a print's file is not
+certain, or once its pages printed more than 256 MB that nobody asked
+for (§10.5), and Chrome, once a tab did not close (F261, below). It is
+replaced as its context is opened next, from the
+same request, on the same profile and under the same id, before
+anything is handed to it: the cookies of the persona's http path (§6.4)
+go into the browser that loads the page. The open answers `reused:
+false`, for the session the browser had is over and only what its
+profile keeps is there, and the metrics count it.
+A context that runs an operation as it is opened is handed over as it is:
 its browser is never replaced under the operation, but as soon as that
 ended, and the context answers `context_busy` until the new one is there,
 which Kage waits out as any busy context (§10.1). So no cookie goes into
