@@ -19,6 +19,14 @@ version's date is the day, in UTC, its tag was made.
   the caller may replace. The member is absent when there is nothing to say
   (spec §16.7).
 
+### Changed
+
+- **Refusals made before the scheduler is asked are counted (F67).**
+  `kage_scheduler_refusals_total` now has level 0's
+  `plain_exit_unavailable`, an enforced `robots.txt` that cannot be had,
+  `robots_unavailable`, and what a server that stops turns away,
+  `shutting_down`. These series stood at 0 whatever happened.
+
 ## [2.1.0] - 2026-12-21
 
 2.1.0 has the fixes of QA rounds two to four (rounds E to G) since 2.0.4.
