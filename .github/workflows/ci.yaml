@@ -221,7 +221,10 @@ jobs:
           name: sbom-source
           path: target/sbom/
 
-  # The images, built once: the jobs below load them.
+  # The images a release publishes, built once: the jobs below load them.
+  # They build the Firefox image themselves, in about two minutes: it holds
+  # fonts nobody may pass on (ADR 0008), and an artifact of a public
+  # repository is there for anyone to download.
   images:
     name: images
     runs-on: ubuntu-24.04
@@ -231,7 +234,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-just
-      - run: just build-images
+      - run: just build-images kage browser-chromium
       - run: just save-images
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -258,6 +261,7 @@ jobs:
           name: images
           path: target/
       - run: just load-images
+      - run: just build-images browser-firefox
       - name: The container checklist on the built images
         run: just hardening-images
       - name: Trivy
@@ -301,6 +305,7 @@ jobs:
           name: images
           path: target/
       - run: just load-images
+      - run: just build-images browser-firefox
       - name: The stack end to end
         run: just test-e2e ${{ matrix.scripts }}
 
