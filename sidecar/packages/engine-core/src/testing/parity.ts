@@ -1166,7 +1166,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         // Firefox's flow ends at once, Chrome's waits for the answer.
         { ms: 2000, timeout_ms: 30_000 },
         // Either flow's own end comes first.
-        { ms: 8000, timeout_ms: 8000 },
+        { ms: 6500, timeout_ms: 6500 },
       ];
       for (const { ms, timeout_ms } of cases) {
         await withContext(`submit-${String(ms)}`, async (context) => {
@@ -1188,7 +1188,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           }
           expect(await ends()).toEqual(['answered']);
           // The browser has read the answer by now.
-          await sleep(500);
+          await sleep(2000);
           expect((await go(context, named('/landing'))).status).toBe(200);
           const cookies = (await lastRequest('/landing'))?.headers.find(
             ([name]) => name.toLowerCase() === 'cookie',
