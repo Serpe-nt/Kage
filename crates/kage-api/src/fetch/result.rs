@@ -217,7 +217,13 @@ pub(crate) struct AttemptView {
     /// `forwarder_refused` (Kage's own forwarder refused the credential
     /// the persona's client presented: neither the site's answer nor the
     /// proxy's), `too_many_redirects` (more redirects than
-    /// `http.max_redirects`, at every level), or
+    /// `http.max_redirects`, at every level), `redirect_denied` (a
+    /// redirect to an address a crawl's `deny` names: not followed at
+    /// levels 0 and 1), `robots_unavailable` (a redirect to a site whose
+    /// enforced `robots.txt` was not known: not followed, and the attempt
+    /// made again once it is), `redirect_scout` (a level-1 redirect to a
+    /// site whose `robots.txt` scout the persona is: not followed, and the
+    /// attempt made again by another persona), or
     /// `hop_exit_unavailable` (a level-0 redirect to another site whose
     /// own plain exit could not carry traffic: the hop was not asked for).
     pub(crate) reason: Option<String>,
@@ -457,6 +463,14 @@ pub(crate) struct FetchResult {
     /// `forwarder_refused` (Kage's own forwarder refused the credential
     /// the persona's client presented), `too_many_redirects` (more
     /// redirects than `http.max_redirects`, at every level),
+    /// `redirect_denied` (a crawl's page redirected to an address its
+    /// `deny` names, `final_url`: nothing of it is kept),
+    /// `robots_unavailable` (the `robots.txt` of an address the request
+    /// reached, `final_url`, could not be had; a `POST` that a redirect
+    /// led to one whose file nobody had ends so at once: it is never sent
+    /// again), `redirect_scout` (a redirect led to a site whose
+    /// `robots.txt` scout the persona is: the request was a `POST`, or no
+    /// other persona could make it),
     /// `timeout`, `interrupted`
     /// (the server stopped while the page was being read),
     /// `hop_exit_unavailable` (a level-0 redirect to another site whose own
@@ -574,6 +588,11 @@ pub(crate) struct RobotsView {
     /// The `Crawl-delay` of the group that applies, in seconds. Kept to
     /// only where the file is enforced.
     pub(crate) crawl_delay: Option<f64>,
+    /// The address the verdict is about, when it is not the one that was
+    /// asked for: one a redirect led to, a later `goto` of a flow, or
+    /// where the flow ended. Left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) url: Option<String>,
 }
 
 impl From<&RobotsVerdict> for RobotsView {
@@ -583,6 +602,7 @@ impl From<&RobotsVerdict> for RobotsView {
             allowed: verdict.allowed,
             matched_rule: verdict.matched_rule.clone(),
             crawl_delay: verdict.crawl_delay,
+            url: verdict.url.clone(),
         }
     }
 }
@@ -1234,6 +1254,7 @@ mod tests {
             allowed: false,
             matched_rule: Some("Disallow: /private".to_owned()),
             crawl_delay: Some(2.5),
+            url: None,
         };
         assert_eq!(
             serde_json::to_value(RobotsView::from(&verdict)).unwrap(),
@@ -1243,6 +1264,12 @@ mod tests {
                 "matched_rule": "Disallow: /private",
                 "crawl_delay": 2.5,
             })
+        );
+        // One of another address than the one asked for says which.
+        let hop = url::Url::parse("https://example.org/private/a").unwrap();
+        assert_eq!(
+            serde_json::to_value(RobotsView::from(&verdict.about(&hop))).unwrap()["url"],
+            "https://example.org/private/a"
         );
     }
 

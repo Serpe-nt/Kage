@@ -1201,7 +1201,10 @@ one job's, begun once and ended once (QA round three's flows-03).
   as one with none. Without the setting no resolver is injected
   (`HopResolver`) and nothing is looked up from the host. At level 0 a
   hop to another site is asked for from that site's own plain exit, never
-  from the first site's (§25, F166).
+  from the first site's (§25, F166). Before any hop is asked for, the
+  request's own rules are asked too (`kage_http::HopRules`): the
+  `robots.txt` of the hop's site (§14) and a crawl's `deny` patterns
+  (§13). A hop they refuse is not asked for (F53).
 - **Cookies.** One jar per persona (§6.4; per proxy for a client without a persona), with
   the rules browsers apply (RFC 6265bis): `SameSite` with `Lax` as the
   default, `Secure`, the `__Secure-` and `__Host-` prefixes, no cookie for a
@@ -2894,8 +2897,15 @@ at most `jobs.max_items`) counts pages asked of the sites, a page that
 failed included. `allow` and `deny` (at most 32 patterns of at most 512
 bytes each) match the normalized URL; a seed is read whatever `allow`
 says, and `deny` wins everywhere: a seed it matches is refused with the
-job. An address that ends like a file (`crawl.skipped_extensions`) is not
-a page. The crawl keeps at most `crawl.max_frontier` (50 000) addresses;
+job, and a page is not read by way of a redirect to an address it matches
+either (F53). At levels 0 and 1 such a hop is not asked for; a browser
+follows by itself, so its page is judged after the fact, on every address
+it went through, and dropped. The page's item fails `provider_error`,
+reason `redirect_denied`, not retried, with the address as its result's
+`final_url`; nothing of the page is kept, and none of its links becomes a
+page of the crawl. `allow`, `same_site_only` and the skipped extensions
+are for links and are not asked about a redirect. An address that ends
+like a file (`crawl.skipped_extensions`) is not a page. The crawl keeps at most `crawl.max_frontier` (50 000) addresses;
 what it finds beyond is counted (`dropped`) and forgotten.
 
 **URL normalization** (`kage_core::urlnorm`, pure, property-tested):
@@ -2987,7 +2997,9 @@ file that cannot be had holds the site as the seed's does (crawl-03). An address
 `skipped.invalid_url`, never an item that fails (F139). The first page
 of an origin whose file is not known yet waits for it in the pipeline
 like any fetch, and a file that cannot be had holds the site
-(`robots_unavailable`). Every page's result carries the verdict. A crawl's
+(`robots_unavailable`). A page whose redirect leads to an address an
+enforced file disallows is dropped, and nothing in it is followed (§14).
+Every page's result carries the verdict. A crawl's
 `defaults` may say `robots` like a fetch.
 
 **The job.** A crawl has no items when it is accepted; an item is added
@@ -3283,8 +3295,77 @@ never fetch what the file disallows, keep to its `Crawl-delay`).
   where it enforces is refused (`robots_enforced`); `enforce` where it
   ignores is refused (`robots_ignored`: no verdict will ever exist);
   `report` where it ignores answers `fetched: false`.
-- **Not covered**: a redirect. The verdict is about the address that was
-  asked for; where a redirect leads is the site's own doing.
+- **A redirect** leads to an address like the one that was asked for, and
+  the file of its site is kept to as that site's own policy says, with
+  the request's wish (F53). When that can be known depends on who follows
+  the redirect:
+  - *Levels 0 and 1*: Kage's clients ask before each hop, and only what is
+    known: the attempt holds its turn at the site, for which the scout
+    might have to wait. Under `enforce` a disallowed hop is not asked for:
+    the attempt and the request end `robots_denied`, as a request for that
+    address would. Where nothing is known of the file, the client stops at
+    the redirect (the attempt is `robots_denied`,
+    `robots_unavailable`), the scout brings the file once the attempt's
+    turn is given back, and the attempt is made again, which spends no
+    retry (at most three times for a request). The address asked for is
+    therefore asked once more for every origin on the way whose enforced
+    file nobody had. A `POST` is not sent twice, across a job's wait and
+    a restart too: it ends `robots_unavailable` at once and never waits,
+    with `retry_at` only when the file is known by then; its caller sends
+    it again. The persona of a level 1 attempt is never led to a page of a
+    site whose scout it is, whatever that site's policy says of its file
+    (D46): its client stops at the redirect (`provider_error`,
+    `redirect_scout`) and another persona makes the attempt, which spends
+    no retry; a session's request ends `session_persona_conflict`, as one
+    that names the scout does, after its own address was asked (a `POST`
+    sent), and a `POST`, or a request no other persona may make, ends
+    `redirect_scout`.
+  - *Levels 2 and 3*: a browser follows by itself, and its requests are
+    not intercepted. What the sidecar reports of the way is judged once
+    the page is there: every HTTP redirect of the page's main navigation,
+    and the address the page showed when it was captured, which is where
+    a script or a `meta` refresh took the tab while it was open. Each has
+    been asked for by then. The hops of such a navigation by the page
+    itself are not reported, and `history.pushState` cannot be told from
+    it: the address shown is judged as one asked for, the cautious choice.
+    Chrome's own try of an `http` address over https (§10.3) is no hop:
+    nobody was sent there, and the address itself is judged.
+    Under `enforce` a page reached over a disallowed address is dropped:
+    the result is `robots_denied`, and nothing that was read is kept or
+    handed on. Where nothing is known of a file, the scout asks for it
+    then, and the page waits for the verdict and is not read twice. A
+    browser cannot be stopped before a redirect to a site whose scout its
+    persona is: the persona has read that site then, and is its scout no
+    more from that moment (D46). The next file the site needs chooses
+    another, among the personas that have not read it for
+    `robots.scout_quarantine`; where the site's level 0 traffic leaves by
+    its scout's proxy (§25), it leaves by the new scout's from then on.
+  - *The scouts of every site on the way* make none of the request's
+    later attempts, at any level and whatever the attempt is made again
+    for. A job taken up again judges every address its last attempt went
+    through, as stored with the attempt, before it asks anything.
+  - *Under `report`*, at every level, the redirect is followed and the page
+    kept. The result reports the first address of the way its file
+    disallows; a file nobody had is asked for after the fetch, for the
+    next result.
+  - *What the result says*: `robots.url` names the address the verdict is
+    about whenever that is not the one asked for, and `final_url` of a
+    refused request is the address that was refused. A refused request has
+    its attempts, which say what the site answered.
+  - A file that cannot be had refuses the page or lets a job's page wait,
+    as above; a job's page that waits asks for that file again before it
+    asks the site for anything. A wish is settled with the policy of
+    every site on the way as with the first one's: `enforce` is refused
+    (`robots_ignored`) where a redirect leads to a site whose policy
+    ignores its file, `report` and `ignore` (`robots_enforced`) where it
+    leads to one whose policy enforces it. The `Crawl-delay` of another site a redirect led to
+    paces nothing.
+- **A flow** is not refused for a redirect or a click: the file of every
+  address its `goto` steps name is read before it begins (F101), and its
+  result reports the verdict of the address it ended on (F186), named by
+  `robots.url`.
+- **Not covered**: what a page itself asks for (its scripts, images and
+  frames), as for a person's browser.
 
 ---
 
@@ -3829,18 +3910,22 @@ As built (the OpenAPI document is the contract):
 - `extract` is the object of §14, with `include: ["extract"]`; null for a
   fetch that did not get its page and for a response that is no HTML
   document. `robots` is `{ fetched, allowed, matched_rule, crawl_delay }`
-  on every result that got as far as the site's policy; `fetched: false`
+  on every result that got as far as the site's policy, with `url` beside
+  them when the verdict is about another address than the one asked for
+  (one a redirect led to, or a flow's; §14); `fetched: false`
   says that nothing is known of the file (the default: nobody asks), or,
   with `allowed: false`, that the file could not be had: it is kept as
   unreachable, or no scout could bring it. A page refused
   `robots_unavailable` or `robots_no_scout` never says `allowed: true`.
 - `outcome: "robots_denied"` is a result like a block: `200`, no attempts,
-  nothing asked of the site. Its `reason` is null when a rule of the file
+  nothing asked of the site; attempts, and no page, when a redirect led to
+  the address (`robots.url`, §14). Its `reason` is null when a rule of the file
   disallows the address (`robots.matched_rule` names it),
   `robots_unavailable` when the file is enforced and could not be had
   (`retry_at` says when it is asked for again), `robots_no_scout` when
   nobody can ask for it, and `robots_enforced` or `robots_ignored` when a
-  policy changed under a job's request.
+  redirect led to a site whose policy the request's `robots` cannot be
+  had with, or a policy changed under a job's request.
 - `advisories`, in the answer to the fetch itself and only when there is
   something to say: the site is asked for more than a day's reading
   (§16.7).

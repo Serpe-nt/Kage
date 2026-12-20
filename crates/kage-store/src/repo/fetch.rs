@@ -266,6 +266,7 @@ struct AttemptRow {
     finished_at: DateTime<Utc>,
     status: Option<i32>,
     final_url: Option<String>,
+    redirects: Vec<String>,
     truncated: bool,
     outcome: String,
     block: Option<serde_json::Value>,
@@ -292,6 +293,7 @@ impl TryFrom<AttemptRow> for Attempt {
             finished_at: row.finished_at,
             status: to_u16_opt((TABLE, "status"), row.status)?,
             final_url: row.final_url,
+            redirects: row.redirects,
             truncated: row.truncated,
             outcome: parse((TABLE, "outcome"), &row.outcome)?,
             block: from_json_opt((TABLE, "block"), row.block)?,
@@ -318,9 +320,9 @@ impl AttemptRepo<'_> {
         sqlx::query!(
             "INSERT INTO attempts (id, request_id, n, persona_id, engine, exit, render, started_at,
                                    finished_at, status, final_url, outcome, block, timing, seed,
-                                   reason, patience_ms, truncated)
+                                   reason, patience_ms, truncated, redirects)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-                     $18)",
+                     $18, $19)",
             attempt.id.as_uuid(),
             attempt.request_id.as_uuid(),
             to_i32((TABLE, "n"), attempt.n)?,
@@ -342,6 +344,7 @@ impl AttemptRepo<'_> {
                 .map(|millis| to_i64((TABLE, "patience_ms"), millis))
                 .transpose()?,
             attempt.truncated,
+            &attempt.redirects,
         )
         .execute(self.pool)
         .await?;
@@ -360,8 +363,8 @@ impl AttemptRepo<'_> {
         sqlx::query_as!(
             AttemptRow,
             "SELECT id, request_id, n, persona_id, engine, exit, render, started_at, finished_at,
-                    status, final_url, truncated, outcome, block, timing, seed, reason,
-                    patience_ms
+                    status, final_url, redirects, truncated, outcome, block, timing, seed,
+                    reason, patience_ms
              FROM attempts WHERE request_id = $1 ORDER BY n",
             request_id.as_uuid(),
         )

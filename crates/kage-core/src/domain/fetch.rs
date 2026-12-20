@@ -99,6 +99,10 @@ pub struct Attempt {
     pub status: Option<u16>,
     /// URL after redirects, if a response arrived.
     pub final_url: Option<String>,
+    /// The addresses the attempt went through before `final_url`: the
+    /// one asked for, then each redirect (spec §14, F53). Empty when no
+    /// response came or none but to the address asked for.
+    pub redirects: Vec<String>,
     /// Whether the body of the response was cut at `max_body_bytes`
     /// (spec §9, F122).
     pub truncated: bool,
@@ -198,6 +202,19 @@ pub struct RobotsVerdict {
     /// `Crawl-delay` in seconds, if declared.
     #[serde(default)]
     pub crawl_delay: Option<f64>,
+    /// The address the verdict is about, when it is not the one that was
+    /// asked for: where a redirect led (F53), or an address of a flow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+impl RobotsVerdict {
+    /// The same verdict, said to be about `url`.
+    #[must_use]
+    pub fn about(mut self, url: &url::Url) -> Self {
+        self.url = Some(url.to_string());
+        self
+    }
 }
 
 string_enum! {
@@ -625,6 +642,7 @@ mod tests {
             allowed: false,
             matched_rule: Some("Disallow: /private".to_owned()),
             crawl_delay: Some(2.0),
+            url: None,
         };
         let json = serde_json::to_string(&robots).unwrap();
         assert_eq!(

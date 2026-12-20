@@ -21,7 +21,7 @@ use utoipa::openapi::{OpenApi, RefOr};
 /// The members of answers that are left out when there is nothing to say,
 /// by their schema. A type that skips a member when it is serialized
 /// (`skip_serializing_if`) names it here.
-const SOMETIMES_ABSENT: [(&str, &str); 7] = [
+const SOMETIMES_ABSENT: [(&str, &str); 8] = [
     // For a key with the admin scope only.
     ("AttemptView", "seed"),
     ("BehaviorView", "seed"),
@@ -33,6 +33,8 @@ const SOMETIMES_ABSENT: [(&str, &str); 7] = [
     ("PersonaAdminView", "fingerprint"),
     // A problem answered before the request had an id.
     ("Problem", "request_id"),
+    // When the verdict is about another address than the one asked for.
+    ("RobotsView", "url"),
 ];
 
 const SCHEMAS: &str = "#/components/schemas/";

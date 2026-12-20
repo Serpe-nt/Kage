@@ -1451,6 +1451,7 @@ async fn requests_attempts_and_results_round_trip() {
         finished_at: started + Duration::milliseconds(840),
         status: Some(403),
         final_url: Some("https://example.org/listing?page=2".to_owned()),
+        redirects: vec!["https://example.org/listing".to_owned()],
         truncated: false,
         outcome: Outcome::ChallengeFailed,
         block: Some(block()),
@@ -1592,6 +1593,7 @@ async fn requests_attempts_and_results_round_trip() {
             allowed: true,
             matched_rule: None,
             crawl_delay: None,
+            url: None,
         }),
         cached: false,
         cached_at: None,
@@ -2404,6 +2406,18 @@ async fn a_site_has_one_scout_and_everybody_else_who_asked_it_is_a_reader() {
         expected
     );
 
+    // A scout a redirect led to its site is taken off (F53), and only the
+    // one named: another persona's word leaves the scout where it is.
+    scouts.clear("example.org", reader.id).await.unwrap();
+    assert_eq!(scouts.get("example.org").await.unwrap(), Some(stranger.id));
+    scouts.clear("example.org", stranger.id).await.unwrap();
+    assert_eq!(scouts.get("example.org").await.unwrap(), None);
+    scouts.clear("example.org", stranger.id).await.unwrap();
+    scouts
+        .set("example.org", stranger.id, at + Duration::hours(5))
+        .await
+        .unwrap();
+
     // A retired persona is nobody's scout, and the row goes with it.
     db.store
         .personas()
@@ -3123,6 +3137,7 @@ async fn a_level_zero_attempt_names_its_exit_and_no_persona() {
             finished_at: at + Duration::milliseconds(120),
             status: Some(200),
             final_url: Some("https://example.org/".to_owned()),
+            redirects: Vec::new(),
             truncated: false,
             outcome: Outcome::Ok,
             block: None,

@@ -51,8 +51,8 @@ use crate::client::{ClientFactory, HopResolver, HttpSettings};
 use crate::cookies::{CookieContext, CookieJar};
 use crate::error::{HttpError, Stage, from_wreq};
 use crate::fetch::{
-    Fetched, Guard, Hop, REDIRECT_BODY_BYTES, Trail, add, check_addresses, millis, read_body,
-    redirect_location, version_name,
+    Fetched, Guard, Hop, HopRules, REDIRECT_BODY_BYTES, Trail, add, check_addresses, check_hop,
+    millis, read_body, redirect_location, version_name,
 };
 use crate::headers::CallerHeaders;
 use crate::site;
@@ -85,6 +85,9 @@ pub struct PlainSpec {
     pub max_body_bytes: Option<usize>,
     /// Redirect hops to follow; the client's setting when `None`.
     pub max_redirects: Option<usize>,
+    /// Who says whether a redirect's target may be asked for; `None` for
+    /// the guard alone.
+    pub hop_rules: Option<Arc<dyn HopRules>>,
 }
 
 /// Where a plain client's redirect hops leave from (F166, spec §25).
@@ -373,7 +376,6 @@ impl PlainClient {
         let started = Instant::now();
         let deadline = started + spec.timeout.unwrap_or(self.settings.timeout);
         let jar = Arc::new(CookieJar::new());
-        let first = spec.url.clone();
 
         let mut method = spec.method.clone();
         let mut body = spec.body.clone();
@@ -384,6 +386,7 @@ impl PlainClient {
             // name points into a denied range is never asked for.
             check_addresses(self.resolver.as_deref(), &trail).await?;
             let url = trail.current().clone();
+            check_hop(spec.hop_rules.as_deref(), &url, trail.redirects()).await?;
             // A hop to another site leaves from that site's own exit, or not
             // at all (F166).
             let routed = hop_client(exits, &url, trail.redirects()).await?;
@@ -396,7 +399,7 @@ impl PlainClient {
                     body.clone(),
                     &caller,
                     &jar,
-                    &first,
+                    &spec.url,
                     started,
                     deadline,
                 )

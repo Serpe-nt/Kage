@@ -90,7 +90,10 @@ pub(crate) struct CrawlJob {
     #[schema(max_items = 32, example = json!(["^https://example\\.org/articles/"]))]
     pub(crate) allow: Vec<String>,
     /// Regular expressions on the normalized address: a page one of them
-    /// matches is never read, whatever `allow` says.
+    /// matches is never read, whatever `allow` says. Nor is one reached by
+    /// way of a redirect to such an address: at levels 0 and 1 the address
+    /// is not asked for, a browser's page is dropped after the fact, and
+    /// the page ends `provider_error` with the reason `redirect_denied`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schema(max_items = 32, example = json!(["/login"]))]
     pub(crate) deny: Vec<String>,

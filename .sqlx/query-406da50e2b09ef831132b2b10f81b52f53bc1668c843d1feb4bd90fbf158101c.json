@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM site_scouts WHERE site = $1 AND persona_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "406da50e2b09ef831132b2b10f81b52f53bc1668c843d1feb4bd90fbf158101c"
+}

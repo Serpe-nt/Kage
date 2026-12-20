@@ -121,6 +121,11 @@ pub enum Unmade {
     /// before it asked the site (the persona's cookies): the next attempt
     /// asks it again (review of #98).
     Store,
+    /// A redirect led to an address whose site enforces its `robots.txt`,
+    /// and what the file says was not known: the target was not asked for
+    /// (F53). The file is asked for with no attempt under way, and the
+    /// attempt made again, by the same persona or another.
+    Robots,
 }
 
 /// How far a request has come.
@@ -219,13 +224,25 @@ impl RequestProgress {
     /// attempt, since asking it again is refused the same at once. Past
     /// [`MAX_UNMADE`] such attempts it counts as a failure that may be
     /// retried, as before.
-    pub fn record_unmade(&mut self, persona: PersonaId, why: Unmade) -> Ruling {
+    ///
+    /// An attempt stopped at a redirect ([`Unmade::Robots`]) was made, and
+    /// its site asked: it spends no retry all the same, up to the same
+    /// bound, past which the request ends. `persona` is `None` at level 0.
+    pub fn record_unmade(&mut self, persona: Option<PersonaId>, why: Unmade) -> Ruling {
         if self.unmade >= MAX_UNMADE {
-            return self.record(Some(persona), AttemptVerdict::plain(Outcome::ProviderError));
+            let outcome = match why {
+                Unmade::Busy | Unmade::Conflict | Unmade::Store => Outcome::ProviderError,
+                // The file cannot be had, however often it is asked for.
+                Unmade::Robots => Outcome::RobotsDenied,
+            };
+            return self.record(persona, AttemptVerdict::plain(outcome));
         }
         self.attempts = self.attempts.saturating_add(1);
         self.unmade = self.unmade.saturating_add(1);
-        if why == Unmade::Conflict && !self.used.contains(&persona) {
+        if why == Unmade::Conflict
+            && let Some(persona) = persona
+            && !self.used.contains(&persona)
+        {
             self.used.push(persona);
         }
         Ruling {
@@ -595,7 +612,7 @@ mod tests {
         let busy = PersonaId::new();
         let mut progress = RequestProgress::new(Level::Human, 0);
         for made in 1..=MAX_UNMADE {
-            let ruling = progress.record_unmade(busy, Unmade::Busy);
+            let ruling = progress.record_unmade(Some(busy), Unmade::Busy);
             assert_eq!(
                 ruling,
                 Ruling {
@@ -610,14 +627,14 @@ mod tests {
         }
         // Past the bound it is a failure like another: with no retry left
         // the request ends.
-        let ruling = progress.record_unmade(busy, Unmade::Busy);
+        let ruling = progress.record_unmade(Some(busy), Unmade::Busy);
         assert_eq!(ruling.step, Step::Finish);
         assert_eq!(progress.used(), [busy]);
         assert!(!progress.attempts_left());
 
         // The attempt that is made after one that was not is the first.
         let mut progress = RequestProgress::new(Level::Human, 0);
-        progress.record_unmade(busy, Unmade::Busy);
+        progress.record_unmade(Some(busy), Unmade::Busy);
         let ruling = progress.record(Some(busy), verdict(Outcome::Timeout));
         assert_eq!(ruling.step, Step::Finish);
         assert_eq!(progress.attempts(), 2);
@@ -640,12 +657,30 @@ mod tests {
     }
 
     #[test]
+    fn an_attempt_stopped_at_a_redirect_for_want_of_a_file_spends_no_retry() {
+        // F53: made again once the file is known, by a plain client or a
+        // persona, which it leaves free.
+        for maker in [None, Some(PersonaId::new())] {
+            let mut progress = RequestProgress::new(Level::Plain, 0);
+            for _ in 0..MAX_UNMADE {
+                let ruling = progress.record_unmade(maker, Unmade::Robots);
+                assert_eq!((ruling.step, ruling.penalty), (Step::Retry, None));
+                assert!(progress.attempts_left());
+                assert_eq!(progress.used(), []);
+            }
+            // A chain that always has one more such redirect ends.
+            let ruling = progress.record_unmade(maker, Unmade::Robots);
+            assert_eq!((ruling.step, ruling.penalty), (Step::Finish, None));
+        }
+    }
+
+    #[test]
     fn an_attempt_a_conflicting_context_refused_spends_no_retry_and_leaves_its_persona_out() {
         // #78's review: a context open with other parameters is refused
         // again at once, so the next attempt goes to another persona.
         let conflicting = PersonaId::new();
         let mut progress = RequestProgress::new(Level::Human, 0);
-        let ruling = progress.record_unmade(conflicting, Unmade::Conflict);
+        let ruling = progress.record_unmade(Some(conflicting), Unmade::Conflict);
         assert_eq!(ruling.step, Step::Retry);
         assert_eq!(ruling.penalty, None);
         assert_eq!(progress.unmade(), 1);

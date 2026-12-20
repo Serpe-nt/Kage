@@ -53,7 +53,7 @@ pub use bandwidth::{Bandwidth, Ledger, StoreLedger, Term};
 pub use error::SchedulerError;
 pub use executor::{
     Arrival, AttemptExecutor, AttemptJob, AttemptOutput, BehaviorApplied, BehaviorWish, FlowPlan,
-    FlowRun, FlowStep, PathExecutor, PlainJob, Reached,
+    FlowRun, FlowStep, PathExecutor, PlainJob, REDIRECT_DENIED, REDIRECT_SCOUT, Reached,
 };
 pub use forwarder::{
     Caller, Denial, Denials, Forwarder, ForwarderEgress, ForwarderSettings, Meter, PlainRoute,

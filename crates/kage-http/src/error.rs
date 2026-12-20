@@ -59,6 +59,16 @@ pub enum HttpError {
         /// Why its site's exit cannot be had.
         reason: String,
     },
+    /// The rules of the request refused a redirect's target
+    /// ([`crate::HopRules`], F53): a `robots.txt` that is enforced, a
+    /// crawl's `deny` pattern. Nothing of the hop was asked for.
+    #[error("the redirect to {url:?} was not followed: {reason}")]
+    HopRefused {
+        /// The hop.
+        url: String,
+        /// Why, as a stable name.
+        reason: &'static str,
+    },
     /// The server redirected more often than allowed.
     #[error("more than {max} redirects; the last one pointed at {location:?}")]
     TooManyRedirects {

@@ -599,7 +599,12 @@ fn robots_sentence(verdict: &kage_core::domain::RobotsVerdict) -> String {
         .crawl_delay
         .map(|delay| format!("; crawl-delay {delay} s"))
         .unwrap_or_default();
-    format!("robots.txt: {word}{rule}{delay}")
+    let address = verdict
+        .url
+        .as_ref()
+        .map(|url| format!(" (of {url}, where a redirect led)"))
+        .unwrap_or_default();
+    format!("robots.txt: {word}{rule}{delay}{address}")
 }
 
 /// What was extracted, in a sentence: the title, the words of the main
@@ -894,6 +899,7 @@ domains:
                 finished_at: at,
                 status: last.status,
                 final_url: last.final_url.clone(),
+                redirects: Vec::new(),
                 truncated: false,
                 outcome,
                 block: block.clone(),
@@ -1374,6 +1380,27 @@ domains:
         assert_eq!(keys.len(), count);
     }
 
+    /// F53.
+    #[test]
+    fn a_verdict_of_where_a_redirect_led_names_the_address() {
+        let mut led = report(Outcome::RobotsDenied);
+        led.robots = Some(RobotsVerdict {
+            fetched: true,
+            allowed: false,
+            matched_rule: Some("Disallow: /private".to_owned()),
+            crawl_delay: None,
+            url: Some("https://other.example/private/a".to_owned()),
+        });
+        let text = said(&led, &shown());
+        assert!(
+            text.contains(
+                "robots.txt: disallowed by \"Disallow: /private\" (of \
+                 https://other.example/private/a, where a redirect led)\n"
+            ),
+            "{text}"
+        );
+    }
+
     #[test]
     fn what_was_extracted_the_cache_and_robots_txt_are_shown() {
         // Nothing asked and nothing known: none of the three is mentioned.
@@ -1383,6 +1410,7 @@ domains:
             allowed: true,
             matched_rule: None,
             crawl_delay: None,
+            url: None,
         });
         let text = said(&plain, &shown());
         assert!(
@@ -1403,6 +1431,7 @@ domains:
             allowed: true,
             matched_rule: Some("Allow: /page".to_owned()),
             crawl_delay: Some(2.5),
+            url: None,
         });
         read.extract = Some(json!({
             "title": "The shop",
@@ -1464,6 +1493,7 @@ domains:
             allowed: false,
             matched_rule: Some("Disallow: /private".to_owned()),
             crawl_delay: None,
+            url: None,
         });
         let text = said(&denied, &shown());
         assert!(text.starts_with("robots_denied  -  -\n"), "{text}");

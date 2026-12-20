@@ -415,6 +415,28 @@ domains:
   can. A scout's request carries its browser's `User-Agent`; a plain
   client's (level 0) carries `kage/<version>` or the operator's
   `egress.plain_user_agent`.
+- **Redirects are covered too.** Where a redirect leads, the file of that
+  site is kept to as that site's policy says. Under `enforce` levels 0 and
+  1 do not ask for an address the file disallows. A browser (levels 2 and
+  3) follows redirects by itself, so it has asked by the time Kage knows:
+  its page is dropped. Both end `robots_denied`; `robots.url` and
+  `final_url` name the address. Under `report` the page is kept, and
+  `robots` with its `url` says which address of the way the file
+  disallows. When nobody had the file of the other site yet, it is asked
+  for first. At levels 0 and 1 the first attempt then ends
+  `robots_denied`, `robots_unavailable`, and the next one, which is no
+  retry, follows the redirect; a `POST` is not sent again, also by a job
+  (it ends at once and does not wait), so send it once more yourself. A
+  level 1 persona is not led to a site whose `robots.txt` scout it is: the
+  attempt stops there (`redirect_scout`) and another persona makes it. A
+  `POST`, or a request no other persona may make, ends `redirect_scout`; a
+  session's request ends `409 session_persona_conflict`, after the
+  session's own address was asked (a `POST` was sent). Since an `http://`
+  address and the `https://` one it redirects to are two origins with a
+  file each, asking for the final address saves a request under `enforce`.
+  A request's own `robots` is held against the policy of the site a
+  redirect leads to as well: the request then ends `robots_denied` with
+  `robots_enforced` or `robots_ignored`.
 - A request may say `robots` itself: `enforce` where the policy reports
   is honoured. Less than the policy enforces is refused
   (`robots_enforced`), and so is `enforce` where the policy never asks
@@ -772,7 +794,9 @@ A flow is a script of steps in one browser, by one persona:
   `cancelled`, the steps it ran are not reported, and the job is
   `cancelled` (F175).
 - The result's `robots` is the verdict of the address the flow ended on,
-  under that site's policy (F186).
+  under that site's policy (F186); `robots.url` names it when it is not
+  the first one. A redirect or a click to an address the file disallows
+  does not end a flow.
 - The items of the job are the steps, each with `step.ok`,
   `step.duration_ms`, `step.paced_ms` and `step.opened_tabs`; an `extract`,
   `screenshot` or `pdf` step names a result of its own; the last item is the
@@ -808,7 +832,7 @@ scope besides `jobs`.
 | Field | Default | |
 |---|---|---|
 | `seeds` | | 1 to 100 addresses. A seed is read whatever `allow` says. |
-| `allow`, `deny` | none | Regular expressions on the normalized address, at most 32 each. `deny` wins; a seed it matches refuses the job. |
+| `allow`, `deny` | none | Regular expressions on the normalized address, at most 32 each. `deny` wins; a seed it matches refuses the job, and a page that redirects to an address it matches fails with `redirect_denied` and is not kept. |
 | `max_depth` | 3 | Links from a seed, by the shortest way the crawl finds; at most 32; 0 reads the seeds only. |
 | `max_pages` | 100 | Pages asked of the sites, a failed one included; at most `jobs.max_items`. |
 | `same_site_only` | true | A site is a registrable domain: `shop.example.org` and `www.example.org` are one. |
@@ -920,8 +944,9 @@ linked from nowhere, not as a habit.
 **A crawl keeps to an enforced `robots.txt`.** Where a site's policy says
 `robots: enforce`, an address the file disallows never becomes a page of
 the crawl: it has no item, costs no page, and is counted under
-`crawl.skipped.robots_denied`. Every page's result carries the verdict.
-The first page of an origin waits for the file like any fetch; a file
+`crawl.skipped.robots_denied`. A page that redirects to such an address
+fails `robots_denied`, and no link in it is followed. Every page's result
+carries the verdict. The first page of an origin waits for the file like any fetch; a file
 that cannot be had pauses the job (`robots_unavailable`) until it is
 asked for again. A crawl's `defaults` take `include: ["extract"]`,
 `cache_ttl_s` (its pages then fill the cache for later fetches) and
