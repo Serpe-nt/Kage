@@ -113,6 +113,15 @@ export const HUMAN_BOUNDS = {
   thinkingSigma: 0.5,
   /** Every thinking time lies in it. */
   thinkingMs: [80, 5000],
+  /**
+   * How long a person looks at an empty tab that opened in front of the
+   * page before they go back to it (the owner's decision on F280). Around
+   * 760 to 1620 ms, by the persona's own thinking time.
+   */
+  emptyTabMs: [700, 2000],
+  /** An empty tab as a multiple of that thinking time, and the sigma of the look at it. */
+  emptyTabFactor: 1.8,
+  emptyTabSigma: 0.25,
 } as const;
 
 const round = (value: number, digits: number) => {

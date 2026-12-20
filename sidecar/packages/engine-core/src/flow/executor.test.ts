@@ -133,7 +133,7 @@ function rig(
       return Promise.resolve(pageResult);
     },
     // A page that opens no tab (F184): the flow's page stays in front.
-    keepFront: () => Promise.resolve(),
+    keepFront: () => Promise.resolve(0),
     openedTabs: () => [],
   };
   const events: FlowEvent[] = [];
@@ -242,7 +242,7 @@ describe('the flow executor', () => {
     const { calls, events, run, host } = rig();
     host.keepFront = () => {
       calls.push('keepFront');
-      return Promise.resolve();
+      return Promise.resolve(0);
     };
     // The browser reports the tab the link opened once.
     let reported = false;
@@ -299,7 +299,7 @@ describe('the flow executor', () => {
               "a tab the page opened (https://ads.example/) stays in front of the flow's page",
             ),
           )
-        : Promise.resolve();
+        : Promise.resolve(0);
     };
     const ok = await run([
       { action: 'type', selector: '#q', text: 'hello' },
@@ -720,6 +720,52 @@ describe('the flow executor', () => {
     await front.run([{ action: 'click', selector: '#next' }]);
     expect(told).toEqual([Number.NEGATIVE_INFINITY]);
     expect(front.events.at(-1)).toMatchObject({ error: 'a tab the page opened stays in front' });
+  });
+
+  it('counts a look at an empty tab against the time of the step before which it ends (F280)', async () => {
+    const { calls, events, run, host } = rig({ missing: ['#gone'] });
+    const within: (number | undefined)[] = [];
+    let waits: number | null = 1500;
+    host.keepFront = (ms) => {
+      within.push(ms);
+      // The second step's, before it begins; every other is not waited for.
+      return Promise.resolve(within.length === 3 ? waits : 0);
+    };
+    const script: FlowAction[] = [
+      { action: 'hover', selector: '#menu' },
+      { action: 'click', selector: '#gone', timeout_ms: 4000 },
+    ];
+    expect(await run(script)).toBe(false);
+    expect(within.slice(0, 1).concat(within[2])).toEqual([DEFAULT_STEP_TIMEOUT_MS, 4000]);
+    expect(events.at(-1)).toMatchObject({
+      error:
+        "no element matched #gone within 2500 ms (1500 ms of the step's time passed at a tab the page had opened)",
+    });
+    // A look the step's time does not hold fails it, and it sends nothing.
+    within.length = 0;
+    calls.length = 0;
+    waits = null;
+    expect(await run(script)).toBe(false);
+    expect(calls.filter((call) => call.includes('#gone'))).toEqual([]);
+    expect(events.at(-1)).toMatchObject({
+      action: 'click',
+      error:
+        "a tab the page opened, whose site has not answered, was still in front of the flow's page after the 4000 ms the step had",
+    });
+    // A step that only reads waits for no look, and one that acted is done
+    // though the look after it is not over.
+    within.length = 0;
+    host.keepFront = (ms) => {
+      within.push(ms);
+      return Promise.resolve(within.length === 1 ? 0 : null);
+    };
+    expect(
+      await run([
+        { action: 'hover', selector: '#menu' },
+        { action: 'wait_for', ms: 0 },
+      ]),
+    ).toBe(true);
+    expect(within.at(-1)).toBe(0);
   });
 
   it('reports a wait for an address in the words of the context when it has better ones', async () => {

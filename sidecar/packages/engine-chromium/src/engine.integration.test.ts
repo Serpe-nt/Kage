@@ -26,6 +26,7 @@ import type {
 import {
   ArtifactWriter,
   EngineError,
+  HUMAN_BOUNDS,
   parseProbeReport,
   silentLog,
   type EngineContext,
@@ -39,6 +40,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   CHROME_SWITCHES,
   ChromiumEngine,
+  type ChromiumContext,
   LOOPBACK_THROUGH_PROXY,
   chromeUserAgentOf,
   detectHost,
@@ -1307,8 +1309,11 @@ describe('the browser stays inside its limits', () => {
   };
   const flowOf = async (context: EngineContext, actions: FlowRequest['actions']) => {
     const events: FlowEvent[] = [];
-    await context.flow({ capture: NO_CAPTURE, timeout_ms: 60_000, actions }, env, (event) =>
-      events.push(event),
+    // With one seed, the looks at the tabs the page opens take the same time.
+    await context.flow(
+      { capture: NO_CAPTURE, timeout_ms: 60_000, actions, behavior: { seed: SEED } },
+      env,
+      (event) => events.push(event),
     );
     const steps = events.filter((event) => event.type === 'step');
     expect(steps.map((step) => [step.action, step.error])).toEqual(
@@ -1400,7 +1405,7 @@ describe('the browser stays inside its limits', () => {
       // The answer follows the close about: a little later after a tab that
       // was answered before it was closed, a little sooner after one that
       // was not, so the two come together on a slow machine as on a fast one.
-      let ms = 320;
+      let ms = 1000;
       const gone: number[] = [];
       for (let turn = 0; turn < 24; turn += 1) {
         await site.reset();
@@ -1410,7 +1415,7 @@ describe('the browser stays inside its limits', () => {
         expect([held, await tabsOf(context)]).toEqual([held, [page]]);
         const wasLetGo = await letGo();
         gone.push(wasLetGo);
-        ms = Math.max(0, ms + (wasLetGo === 0 ? 9 : -14));
+        ms += wasLetGo === 1 ? -14 : gone.includes(1) ? 9 : 150;
         expect(await flowOf(context, [{ action: 'goto', url: named('/landing') }])).toEqual([]);
       }
       expect([...new Set(gone)].sort()).toEqual([0, 1]);
@@ -1426,6 +1431,163 @@ describe('the browser stays inside its limits', () => {
       expect(opened).toEqual([named('/held?ms=1200')]);
       expect([await letGo(), await tabsOf(context)]).toEqual([0, [page]]);
     });
+  });
+
+  /** Types into the flow's page after its button opened a tab, and says what came of it. */
+  const typesOn = async (context: EngineContext, page: string, seed = SEED) => {
+    await site.reset();
+    const fronts: number[] = [];
+    const front = (context as ChromiumContext).front.bind(context);
+    const spy = vi.spyOn(context as ChromiumContext, 'front').mockImplementation(() => {
+      fronts.push(Date.now());
+      return front();
+    });
+    const events: FlowEvent[] = [];
+    const actions: FlowRequest['actions'] = [
+      { action: 'goto', url: named(page) },
+      { action: 'click', selector: '#open' },
+      { action: 'type', selector: '#q', text: 'hello' },
+    ];
+    await context.flow(
+      { capture: NO_CAPTURE, timeout_ms: 60_000, actions, behavior: { seed } },
+      env,
+      (event) => events.push(event),
+    );
+    spy.mockRestore();
+    const reports = (await site.reports()).filter((report) => report['who'] === 'opener');
+    const opened = (await site.requests()).find((request) => request.path.startsWith('/held'));
+    const steps = events.filter((event) => event.type === 'step');
+    return {
+      errors: steps.map((step) => step.error),
+      keys: reports
+        .filter((report) => report['type'] === 'keydown')
+        .map((report) => String(report['key']))
+        .join(''),
+      presses: reports.filter((report) => report['type'] === 'mousedown').length,
+      // How long the empty tab was in front: the page is told of neither end.
+      away: (fronts[0] ?? Number.NaN) - (opened?.at ?? 0),
+      fronts: fronts.length,
+      tabs: steps.flatMap((step) => step.opened_tabs ?? []),
+    };
+  };
+  const all = { errors: [null, null, null], keys: 'hello', presses: 2, fronts: 1 };
+
+  it('goes back to the flow’s page after a moment, and clicks and types there (F280)', async () => {
+    const [shortest, longest] = HUMAN_BOUNDS.emptyTabMs;
+    for (const how of ['window', 'noopener', 'link']) {
+      await withContext(`empty-${how}`, async (context) => {
+        const run = await typesOn(context, opens(how, '/held'));
+        expect([how, run]).toEqual([how, expect.objectContaining({ ...all, tabs: [] })]);
+        expect(run.away).toBeGreaterThanOrEqual(shortest - 100);
+        expect(run.away).toBeLessThan(longest + 200);
+      });
+    }
+  });
+
+  it('stays away as long for the same seed (F280)', async () => {
+    const away: number[] = [];
+    for (const [nth, seed] of [SEED, SEED, 'c'.repeat(64)].entries()) {
+      await withContext(`empty-seed-${String(nth)}`, async (context) => {
+        const run = await typesOn(context, opens('noopener', '/held'), seed);
+        expect(run).toMatchObject(all);
+        away.push(run.away);
+      });
+    }
+    const [first = 0, again = 0, other = 0] = away;
+    expect(Math.abs(first - again)).toBeLessThan(100);
+    expect(Math.abs(first - other)).toBeGreaterThan(100);
+  });
+
+  /** Has the open page open one more tab, as with a press of its own: Chrome opens one for each. */
+  const opensAnother = async (context: EngineContext, nth: number) => {
+    const { session } = (context as unknown as { tab: { session: CDPSession } }).tab;
+    await session.send('Runtime.evaluate', {
+      expression: `window.open('/held?nth=${String(nth)}', '_blank', 'noopener')`,
+      userGesture: true,
+    });
+  };
+
+  it('looks once at several such tabs (F280)', async () => {
+    await withContext('empty-several', async (context) => {
+      await site.reset();
+      const front = vi.spyOn(context as ChromiumContext, 'front');
+      const page = named(opens('noopener', '/held'));
+      const flow = flowOf(context, [
+        { action: 'goto', url: page },
+        press,
+        { action: 'type', selector: '#q', text: 'hello' },
+      ]);
+      await vi.waitFor(async () => {
+        expect(await tabsOf(context)).toHaveLength(2);
+      }, 10_000);
+      await opensAnother(context, 1);
+      await opensAnother(context, 2);
+      expect(await tabsOf(context)).toHaveLength(4);
+      await flow;
+      expect(front).toHaveBeenCalledOnce();
+      front.mockRestore();
+      const keys = (await site.reports()).filter((report) => report['type'] === 'keydown');
+      expect(keys.map((report) => report['key']).join('')).toBe('hello');
+      expect(await tabsOf(context)).toEqual([page]);
+    });
+  });
+
+  it('goes back at once where the tab is answered meanwhile, and reports it (F280)', async () => {
+    await withContext('empty-answers', async (context) => {
+      const run = await typesOn(context, opens('noopener', '/held?ms=300'));
+      expect(run).toMatchObject({ ...all, tabs: [named('/held?ms=300')] });
+      expect(run.away).toBeLessThan(HUMAN_BOUNDS.emptyTabMs[0]);
+    });
+  });
+
+  it('types every key though the first one opens a tab (F280)', async () => {
+    await withContext('empty-key', async (context) => {
+      await site.reset();
+      const page = named(`${opens('noopener', '/held')}&on=key`);
+      await flowOf(context, [
+        { action: 'goto', url: page },
+        { action: 'type', selector: '#q', text: 'hello there' },
+      ]);
+      const keys = (await site.reports()).filter((report) => report['type'] === 'keydown');
+      expect(keys.map((report) => report['key']).join('')).toBe('hello there');
+    });
+  });
+
+  it('gives up where the next tab opens each time the page is back, and where Chrome does not bring it back (F280)', async () => {
+    for (const again of [true, false]) {
+      await withContext(`empty-again-${String(again)}`, async (context) => {
+        await site.reset();
+        const own = context as ChromiumContext;
+        const front = own.front.bind(own);
+        let fronts = 0;
+        // Chrome tells a page nothing of its return, and opens no tab for a
+        // script nobody pressed a button for: the press is the test's.
+        const spy = vi.spyOn(own, 'front').mockImplementation(async () => {
+          fronts += 1;
+          if (!again) {
+            throw new Error('the tab was not activated');
+          }
+          await front();
+          await opensAnother(context, fronts);
+        });
+        const events: FlowEvent[] = [];
+        const actions: FlowRequest['actions'] = [
+          { action: 'goto', url: named(opens('noopener', '/held')) },
+          press,
+          { action: 'type', selector: '#q', text: 'hello' },
+        ];
+        await context.flow({ capture: NO_CAPTURE, timeout_ms: 60_000, actions }, env, (event) =>
+          events.push(event),
+        );
+        spy.mockRestore();
+        const last = events.filter((event) => event.type === 'step').at(-1);
+        expect([again, last?.ok, fronts]).toEqual([again, false, again ? 3 : 1]);
+        expect(last?.error).toContain(again ? 'each of the 3 times' : 'stays in front');
+        const reports = await site.reports();
+        expect(reports.filter((report) => report['type'] === 'keydown')).toEqual([]);
+        expect(await tabsOf(context)).toHaveLength(1);
+      });
+    }
   });
 
   it('closes a context cleanly with a pending tab (F280)', async () => {

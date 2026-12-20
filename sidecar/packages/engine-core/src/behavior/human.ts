@@ -76,6 +76,15 @@ export interface HumanParts {
   /** The stream of this request. */
   readonly random: SeededRandom;
   readonly clock?: Clock;
+  readonly cover?: Cover;
+}
+
+/** What may be in front of the page: a tab the page opened (F280). Nothing the hand does reaches the page then. */
+export interface Cover {
+  /** Whether something is in front of the page now. Asks the page nothing. */
+  on(): boolean;
+  /** Waits until the page has the focus again; throws when it does not get it. */
+  lifted(): Promise<unknown>;
 }
 
 /**
@@ -146,6 +155,27 @@ export class Human {
   private async position(): Promise<Point> {
     this.pointer ??= await this.parts.device.pointerPosition();
     return this.pointer;
+  }
+
+  /**
+   * Waits while something the page opened is in front of it: what the hand
+   * did then would go there (F280).
+   *
+   * @returns whether it had to wait. The hand is on the mouse then.
+   */
+  private async uncovered(): Promise<boolean> {
+    const { cover } = this.parts;
+    if (cover?.on() !== true) {
+      return false;
+    }
+    await cover.lifted();
+    this.backOnPage();
+    return true;
+  }
+
+  /** Notes that the persona came back to its page just now, with the mouse: a key keeps its time to that. */
+  backOnPage(): void {
+    this.pointerUsed();
   }
 
   /** Notes that the hand is on the mouse now. */
@@ -257,6 +287,7 @@ export class Human {
       if (gap > 0) {
         await this.clock.sleep(gap);
       }
+      await this.uncovered();
       await this.parts.device.wheelNotch(direction);
     }
     this.counts.notches += flick.gaps.length;
@@ -385,8 +416,14 @@ export class Human {
    * rests on (after {@link Human.hover}) before it clicks.
    */
   async pressButton(): Promise<void> {
+    const { buttonHold, hover } = this.parts.profile;
+    if (await this.uncovered()) {
+      // Nobody presses in the moment their page is back.
+      await this.clock.sleep(
+        Math.min(1500, this.parts.random.logNormal(hover.median, hover.sigma)),
+      );
+    }
     this.pointerUsed();
-    const { buttonHold } = this.parts.profile;
     await this.parts.device.buttonDown('left');
     await this.clock.sleep(
       Math.max(35, this.parts.random.normal(buttonHold.mean, buttonHold.deviation)),
@@ -506,7 +543,7 @@ export class Human {
         await this.beforeKey(this.physicalOf(first.key), signal);
       }
       this.lastInput = null;
-      const started = this.clock.now();
+      let started = this.clock.now();
       for (const action of plan.actions) {
         const wait = started + action.t - this.clock.now();
         if (wait > 0) {
@@ -514,6 +551,21 @@ export class Human {
         }
         if (stopped() && !composing) {
           throw new BehaviorError('stopped', 'typing was stopped before its last key');
+        }
+        if (action.action === 'down' && !composing && this.parts.cover?.on() === true) {
+          // A tab the text's own keys opened is in front (F280): no key
+          // stays down meanwhile, where it would repeat, but the modifiers.
+          const came = this.clock.now();
+          for (const key of down.filter((held) => held !== 'Shift' && held !== 'AltGraph')) {
+            await device.keyUp(key);
+            down.splice(down.lastIndexOf(key), 1);
+          }
+          await this.uncovered();
+          await this.pause(drawHandTravel(profile, random), signal);
+          if (stopped()) {
+            throw new BehaviorError('stopped', 'typing was stopped before its last key');
+          }
+          started += this.clock.now() - came;
         }
         if (action.action === 'down') {
           await device.keyDown(action.key);
@@ -524,7 +576,7 @@ export class Human {
             const now = this.clock.now();
             last = { key: action.key, downAt: now, upAt: now };
           }
-        } else {
+        } else if (down.includes(action.key)) {
           await device.keyUp(action.key);
           if (last?.key === action.key) {
             last.upAt = this.clock.now();
@@ -645,6 +697,7 @@ export class Human {
   async chord(modifiers: readonly string[], key: string): Promise<void> {
     const { device, profile, random } = this.parts;
     const physical = [...modifiers, physicalKey(key, device.levelsOf(key))].join('+');
+    await this.uncovered();
     await this.beforeKey(physical);
     this.lastInput = null;
     // Keys down, in the order they went down: a display that refuses a

@@ -15,9 +15,16 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 
 import { ArtifactWriter } from './artifacts.js';
-import { motorProfile, type InputDevice } from './behavior/index.js';
+import {
+  EMPTY_TAB_LABEL,
+  drawEmptyTabLook,
+  motorProfile,
+  tempo,
+  type InputDevice,
+} from './behavior/index.js';
 import { ConsoleLog } from './console-log.js';
 import { EngineError, PrintUnavailable, silentLog, type OperationEnv } from './engine.js';
+import { SeededRandom } from './seeded-random.js';
 import {
   PageMoved,
   PageSession,
@@ -4419,4 +4426,162 @@ describe('a tab a page opened whose site has not answered (F280)', () => {
       0,
     ]);
   });
+});
+
+describe('a flow whose page opened a tab no site has answered (F280)', () => {
+  const env: OperationEnv = {
+    artifacts: new ArtifactWriter(path.join(tmpdir(), 'kage-empty-tab-unused')),
+    defaultArtifactPrefix: 'sidecar/test',
+  };
+  const capture = { dom: true, raw: false, xhr: null, console: false, screenshot: null, pdf: null };
+  const seed = 'b'.repeat(64);
+  const next = { action: 'click', selector: '#blank-next', human: false } as const;
+  /** What the first looks of a flow with this seed come to. */
+  const looksOf = (count: number) => {
+    const random = new SeededRandom(PERSONA_SEED, `${EMPTY_TAB_LABEL}:${seed}`);
+    return Array.from({ length: count }, () => drawEmptyTabLook(tempo(PERSONA_SEED), random));
+  };
+  const rig = () => {
+    const { driver, tabs } = scriptedDriver();
+    const at: { opened: number; fronts: number[] } = { opened: 0, fronts: [] };
+    let report: (pending?: boolean) => void = () => undefined;
+    const own = driver.onOpenedTab.bind(driver);
+    driver.onOpenedTab = (listener) => {
+      report = listener;
+      own(listener);
+    };
+    const front = driver.front.bind(driver);
+    driver.front = () => {
+      at.fronts.push(Date.now() - at.opened);
+      return front();
+    };
+    const on = new PageSession({
+      driver,
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: silentLog,
+    });
+    /** The browser shows the empty tab in front, and tells of it. */
+    const opens = () => {
+      at.opened ||= Date.now();
+      tabs.focused = false;
+      report(true);
+    };
+    /** A flow whose first page opens such a tab, and what it does then. */
+    const run = async (actions: FlowRequest['actions'], opened = opens) => {
+      const events: FlowEvent[] = [];
+      await on.flow(
+        { actions: [{ action: 'goto', url: site('/a') }, ...actions], capture, behavior: { seed } },
+        env,
+        (event) => {
+          if (events.push(event) === 1) {
+            opened();
+          }
+        },
+      );
+      const steps = events.filter((event) => event.type === 'step').slice(1);
+      return { steps, final: events.find((event) => event.type === 'final') };
+    };
+    return { driver, tabs, at, opens, run };
+  };
+
+  it('looks at it for the moment its seed gives, and goes back before the next step acts', async () => {
+    const { tabs, at, opens, run } = rig();
+    const { steps, final } = await run([next], () => {
+      // Several that open together are one look.
+      opens();
+      opens();
+    });
+    const [look = 0] = looksOf(1);
+    expect(steps).toMatchObject([{ ok: true }]);
+    expect(at.fronts[0]).toBeGreaterThanOrEqual(look - 5);
+    expect(at.fronts[0]).toBeLessThan(look + 150);
+    expect(steps[0]?.duration_ms).toBeGreaterThanOrEqual(look - 20);
+    // The tab its own click opened was answered, and put behind at once.
+    expect(tabs.opened.map((tab) => tab.url)).toEqual([site('/next')]);
+    // The seed the moment was drawn from is reported, though no hand acted.
+    expect(final).toMatchObject({ behavior: { seed, moves: 0, keys: 0 } });
+  });
+
+  it('reads on meanwhile, and fails the next step that acts where the page does not get the focus', async () => {
+    const { tabs, run } = rig();
+    tabs.frontable = false;
+    const { steps } = await run([{ action: 'wait_for', ms: 5 }, next]);
+    expect(steps.map((step) => [step.action, step.ok, step.error])).toEqual([
+      ['wait_for', true, null],
+      [
+        'click',
+        false,
+        "a tab the page opened, whose site has not answered, stays in front of the flow's page",
+      ],
+    ]);
+    expect(steps[0]?.duration_ms).toBeLessThan(300);
+    expect(tabs.opened).toEqual([]);
+  });
+
+  it('fails a step whose time is over before the look is', async () => {
+    const { tabs, run } = rig();
+    const { steps } = await run([{ ...next, timeout_ms: 200 }]);
+    expect(steps).toMatchObject([
+      { ok: false, error: expect.stringContaining('after the 200 ms the step had') as string },
+    ]);
+    expect(tabs.opened).toEqual([]);
+  });
+
+  it('puts the page in front at once where the tab is answered meanwhile', async () => {
+    const { tabs, at, opens, run } = rig();
+    const { steps } = await run([next], () => {
+      opens();
+      setTimeout(() => {
+        tabs.open(site('/answered'));
+      }, 100);
+    });
+    expect(steps).toMatchObject([{ ok: true }]);
+    expect(at.fronts[0]).toBeLessThan(400);
+    // The look is over with it: the step waits no longer.
+    expect(steps[0]?.duration_ms).toBeLessThan(600);
+  });
+
+  it('sends nothing while the browser has not said that the page is back, and fails where it does not say so', async () => {
+    const { driver, tabs, opens, run } = rig();
+    let takes = 300;
+    driver.front = () => sleep(takes);
+    // As Chrome's pages: they say that they have the focus, whatever is in front.
+    const opened = () => {
+      opens();
+      tabs.focused = true;
+    };
+    const follow = {
+      action: 'click',
+      selector: 'a[href="https://www.example.org/b"]',
+      human: false,
+    } as const;
+    const [look = 0] = looksOf(1);
+    const slow = await run([follow], opened);
+    expect(slow.steps).toMatchObject([{ ok: true }]);
+    expect(slow.steps[0]?.duration_ms).toBeGreaterThanOrEqual(look + 250);
+    takes = 5000;
+    const never = await run([follow], opened);
+    expect(never.steps).toMatchObject([{ ok: false }]);
+    expect(never.steps[0]?.error).toContain('stays in front');
+  });
+
+  it('gives up on a page that opens the next one each time it has the focus again', async () => {
+    const { driver, tabs, at, opens, run } = rig();
+    const front = driver.front.bind(driver);
+    driver.front = async () => {
+      await front();
+      setTimeout(opens, 10);
+    };
+    const { steps } = await run([next]);
+    expect(steps).toMatchObject([
+      {
+        ok: false,
+        error:
+          'the page opened a tab in front of itself again each of the 3 times the persona came back to it',
+      },
+    ]);
+    expect(at.fronts).toHaveLength(3);
+    expect(tabs.opened).toEqual([]);
+  }, 20_000);
 });

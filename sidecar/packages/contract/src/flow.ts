@@ -292,7 +292,7 @@ export const FlowFinalEventSchema = z
     ok: z.boolean().describe('Whether every step succeeded.'),
     result: PageResultSchema.describe('The page as the flow left it.'),
     behavior: BehaviorReportSchema.nullable().describe(
-      'What the behavior engine did over the whole flow; null when no step was a human one and the flow was not paced. Its `dwell_ms` is the sum of the dwells of a paced flow, 0 otherwise.',
+      'What the behavior engine did over the whole flow; null when no step was a human one, the flow was not paced and no tab its page opened was looked at empty (the `seed` is then what that look was drawn from). Its `dwell_ms` is the sum of the dwells of a paced flow, 0 otherwise.',
     ),
   })
   .meta({ id: 'FlowFinalEvent', description: 'The end of a flow.' });

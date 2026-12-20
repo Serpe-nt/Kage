@@ -2198,11 +2198,31 @@ back for as long as it likes, while the browser process tells of it as it
 opens. One that opens while no flow runs is closed at once, during a request
 or after it. A flow keeps it as its own, reports it once its site answers,
 and closes it as it ends. Nothing is attached to a page for this, and a site
-sees a tab close, as when a person closes it. Two gaps are known. Firefox
-still keeps such a tab until its site answers or a request asks for a PDF
-(F262). And the tab stays in front of the flow's page until it is reported
-(measured in Chrome): what a flow clicks and types meanwhile goes to the
-tab, which shows nothing, and the step says `ok`.
+sees a tab close, as when a person closes it. Firefox still keeps such a tab
+until its site answers or a request asks for a PDF (F262).
+
+While such a tab is in front of a flow's page, it shows nothing, and the
+persona goes back as a person does who looked at an empty tab for a moment
+(F280, Chrome; the owner's decision): the flow's page is put in front again
+0.7 to 2 s after the tab opened. The time is log-normal, its median 1.8
+times the persona's own thinking time (0.76 to 1.62 s), drawn anew while it
+is out of those bounds, from a stream of its own of the flow's seed, so that
+the same seed gives the same time and the hand's other draws stay what they
+were. Tabs that open during the look are part of it; one that is answered
+meanwhile is put behind the page at once, as above. No step that acts
+begins before the page is in front again, and the hand waits too where the
+tab opens in the middle of its step: no key stays down meanwhile, and the
+next press comes after the time a hand takes to the keyboard. A step that
+only reads does not wait. The look counts against the time of the step it
+falls in and of the flow, in `duration_ms` and not in `paced_ms`: after a
+step that acted it is waited for in what is left of that step's time, and
+otherwise before the next one, which fails when its time is over first. A
+step fails as well where the browser does not put the page in front (`a tab
+the page opened, whose site has not answered, stays in front of the flow's
+page`), and where the page has opened the next such tab each of the three
+times the persona came back to it. What a site can see of it is that its
+page has the focus back after that time; Chrome's page is not told even
+that, since the driver has it believe that it never lost the focus.
 
 Before 2.0.3 the tab stayed in front and open: the
 persona's later clicks and typed text went into it while every step said

@@ -87,6 +87,11 @@ version's date is the day, in UTC, its tag was made.
   one that was held back was not closed: it went on loading, and a later
   request, perhaps another API key's, could name its address in a flow's
   `opened_tabs`. Camoufox follows.
+- **A flow goes back to its page from a tab whose site has not answered
+  (F280, Chrome).** Such a tab stayed in front of the flow's page, and what
+  the flow clicked and typed went into it while its steps said `ok`. The
+  persona now looks at the empty tab for 0.7 to 2 s and goes back; a step
+  that acts waits for that, and fails where the page does not come back.
 - **A page that failed or never came is not asked for again once the
   attempt is over (F261).** Chrome's own error page loads its address
   again about 1, 6, 36 and 96 s after a load failed, and on from there,
