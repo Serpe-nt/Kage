@@ -2366,9 +2366,11 @@ So the engine stops such a load as the browser's Stop button does
 Firefox, which asks for nothing again once it shows its own page):
 
 - with the navigation, flow or self-test that leaves it, where the load
-  failed, where it is the request's own typed load and ran out of the
-  request's time, where its document's time is over (the read limit, 10 s,
-  from when it was asked), and where the flow's caller went away;
+  failed, also where it is Chrome's own next try of one that did, where it
+  is the request's own typed load (the page a navigation starts from
+  included) and ran out of the request's time, where its document's time is
+  over (the read limit, 10 s, from when it was asked), and where the flow's
+  caller went away;
 - when its time is over, where it was younger than that and the tab still
   waits for it: a form the last step submitted or a page's own redirect is
   let arrive, and its cookies are kept, since a person who clicked would
@@ -2392,9 +2394,10 @@ though it was still loading when the time ran out: the browser does not
 ask for it again, and what it goes on loading, or loads again (an image
 whose connection the site closed), is the page's own. The stop has
 1 s, in which Chrome must also show its page for a load that failed, since
-a stop before it ends none of its reloads; one that fails or takes longer
-is a warning in the sidecar's log, never a failure of the request, and the
-next request takes a fresh tab whatever it names.
+a stop before it ends none of its reloads (a page the tab showed before the
+load was asked for is an earlier failure's, and is not it); one that fails or
+takes longer is a warning in the sidecar's log, never a failure of the
+request, and the next request takes a fresh tab whatever it names.
 
 **A page that moves under the hand (F192).** A page may send the tab on by
 itself (a meta refresh, a script) while the persona's hand reads where it

@@ -97,6 +97,47 @@ describe('the main frame’s document requests as the debugger saw them (F167)',
   });
 });
 
+describe('Chrome’s own page for the latest load (F261)', () => {
+  const ERROR_URL = 'chrome-error://chromewebdata/';
+
+  it('is shown once it came after the load was asked, not where an earlier failure’s is', () => {
+    const requests = new DocumentRequests(MAIN);
+    expect(requests.failureShown()).toBe(false);
+    for (const id of ['A', 'B']) {
+      requests.requested(asked(id, 'http://site.test/a'));
+      requests.failed({ requestId: id, canceled: false });
+      expect(requests.failureShown()).toBe(false);
+      requests.shows(ERROR_URL);
+      expect(requests.failureShown()).toBe(true);
+    }
+    requests.requested(asked('C', 'http://site.test/c'));
+    requests.shows('http://site.test/c');
+    expect(requests.failureShown()).toBe(false);
+  });
+
+  it('is the one before where Chrome gave its own next try up', () => {
+    const requests = new DocumentRequests(MAIN);
+    requests.requested(asked('A', 'http://site.test/a'));
+    requests.shows(ERROR_URL);
+    requests.requested(asked('B', 'http://site.test/a'));
+    // The earlier load's end says nothing of this one, nor does its failure.
+    requests.failed({ requestId: 'A', canceled: true });
+    requests.failed({ requestId: 'B', canceled: false });
+    expect(requests.failureShown()).toBe(false);
+    requests.failed({ requestId: 'B', canceled: true });
+    expect(requests.failureShown()).toBe(true);
+  });
+
+  it('is none where a load Chrome gave up left a site’s page in place', () => {
+    const requests = new DocumentRequests(MAIN);
+    requests.requested(asked('A', 'http://site.test/a'));
+    requests.shows('http://site.test/a');
+    requests.requested(asked('B', 'http://site.test/b'));
+    requests.failed({ requestId: 'B', canceled: true });
+    expect(requests.failureShown()).toBe(false);
+  });
+});
+
 describe('the response the tab shows, as the debugger announced it (F178, F204)', () => {
   const answered = (
     requestId: string,

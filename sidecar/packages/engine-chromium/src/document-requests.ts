@@ -40,6 +40,15 @@ export interface DocumentAnswered {
   };
 }
 
+/** The end of a request no answer came of (`Network.loadingFailed`). */
+export interface LoadingFailed {
+  readonly requestId: string;
+  readonly canceled?: boolean;
+}
+
+/** The page Chrome shows in place of a document it could not load. */
+const ERROR_PAGE = 'chrome-error://';
+
 /** A document's response as the tab shows it. */
 export interface ShownAnswer {
   readonly status: number;
@@ -48,6 +57,10 @@ export interface ShownAnswer {
 
 interface Latest {
   readonly id: string;
+  /** Whether the tab shows what came of it: a document, or Chrome's own page. */
+  shows: boolean;
+  /** Whether Chrome gave it up: no page comes of it, and the one before stays. */
+  canceled: boolean;
   /** The address of the request and of every redirect it followed, in order. */
   readonly urls: string[];
   /** The redirects it was answered with, in order. */
@@ -117,6 +130,8 @@ export function wireLines(text: string): { name: string; value: string }[] | nul
  */
 export class DocumentRequests {
   private latest: Latest | null = null;
+  /** Whether the tab shows Chrome's own page. */
+  private errorPage = false;
 
   /**
    * @param mainFrame the id of the tab's main frame, once it is known; a
@@ -127,6 +142,23 @@ export class DocumentRequests {
   /** The id of the tab's main frame, when it was looked up after the tab opened. */
   knowMainFrame(id: string): void {
     this.mainFrame = id;
+  }
+
+  /** The main frame shows another document, at this address. */
+  shows(url: string): void {
+    this.errorPage = url.startsWith(ERROR_PAGE);
+    if (this.latest !== null) {
+      this.latest.shows = true;
+    }
+  }
+
+  /**
+   * Whether the tab shows Chrome's own page for the latest load (F261). Its
+   * address alone says nothing: a tab may show that page for an earlier
+   * failure still. That page is the one only where Chrome gave the load up.
+   */
+  failureShown(): boolean {
+    return this.errorPage && (this.latest === null || this.latest.shows || this.latest.canceled);
   }
 
   requested(event: DocumentRequested): void {
@@ -145,6 +177,8 @@ export class DocumentRequests {
     }
     this.latest = {
       id: event.requestId,
+      shows: false,
+      canceled: false,
       urls: [event.request.url],
       answers: [],
       answered: false,
@@ -153,6 +187,17 @@ export class DocumentRequests {
       wireHeaders: [],
       shown: null,
     };
+  }
+
+  /**
+   * Chrome's own next try of a load that failed ends so where it fails as
+   * the load did: Chrome keeps the page it shows and tries again later
+   * (measured on 155, F261).
+   */
+  failed(event: LoadingFailed): void {
+    if (this.latest?.id === event.requestId && event.canceled === true) {
+      this.latest.canceled = true;
+    }
   }
 
   seen(event: AnswerSeen): void {

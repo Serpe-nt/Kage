@@ -451,13 +451,24 @@ the attempt had ended:
 
 The stop took 1 to 5 ms, and held right after a load failed, between two
 such reloads and while one was on its way (62 flows ended at moments
-100 ms or 250 ms apart). One sent in the few milliseconds between a load's
-failure and Chrome's page for it does not hold: the page comes after it and
+100 ms or 250 ms apart; a reload on its way measured again on 2026-12-20,
+8 flows 150 ms apart and 25 s idle). One sent in the few milliseconds
+between a load's failure and Chrome's page for it does not hold, or is
+refused (`Not attached to an active page`): the page comes after it and
 reloads itself. So the engine waits for that page before it stops a load
 that failed, and stops again where a load fails once its request is over.
-A stop that fails or takes longer than 1 s is a warning in the sidecar's log
-(`the load a request left behind could not be stopped`), and the tab is
-replaced at the next request.
+The page counts only where it came after the latest request for a document,
+since a tab that failed before shows `chrome-error://chromewebdata/`
+already. The driver's event says so; a question to the page
+(`Page.getFrameTree`) waits for the page's process, which a loaded host
+starts late, and Chrome had asked the site again by then. Where Chrome's own
+next try fails as the load did, Chrome gives that try up
+(`Network.loadingFailed` with `canceled`) and keeps the page it shows: that
+page is stopped then. A close of the tab as the page comes is lost too,
+though Chrome answers it with success, and the driver's `page.close()` then
+never ends: the engine says it again after 1 s. A stop that fails or takes
+longer than 1 s is a warning in the sidecar's log (`the load a request left
+behind could not be stopped`), and the tab is replaced at the next request.
 
 One page does more on Chromium: a script that nests a few thousand
 elements (about 1750 and more, measured 2026-11-02 on Chrome 155) overflows

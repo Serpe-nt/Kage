@@ -447,9 +447,9 @@ baseline M5 recorded on 2026-10-09, which it replaces):
 
 A document that did not come is stopped when its time is over: with its
 request where that is so by then (the request's own load ran out of its
-time, 10 s have passed since it was asked for, the caller went away), else
-10 s after it was asked for, unless the next request has the tab by then
-(F261, spec §10.6). A flow does not wait for what its last step began, so
+time, 10 s have passed since it was asked for, a flow's caller went away),
+else 10 s after it was asked for, unless the next request has the tab by
+then (F261, spec §10.6). A flow does not wait for what its last step began, so
 it is often the second: a form's answer may still come, and where the site
 hangs up instead, Firefox's own further tries (ten in all) go on until
 those 10 s are over (after the flow's end 8 requests, 0.7 s apart, at a

@@ -206,11 +206,15 @@ export function defineParitySuite(subject: ParitySubject): void {
   ): Promise<PageResult> =>
     context.navigate({ url, wait: { until: 'load' }, capture: NO_CAPTURE, ...change }, env);
 
+  /** What the engine warned of since the latest context was opened, in order. */
+  const warnings: string[] = [];
+
   async function withContext<T>(
     profile: string,
     run: (context: EngineContext) => Promise<T>,
     options: { document?: FingerprintDocument; change?: Partial<OpenContextRequest> } = {},
   ): Promise<T> {
+    warnings.length = 0;
     const context = await engine.openContext(
       openRequest(options.document ?? persona, profile, options.change),
     );
@@ -314,7 +318,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       allowCrossOsClaims: false,
       gl: 'llvmpipe',
       selftestPages: [{ id: 'probe', url: secure('/probe/'), kind: 'probe' }],
-      log: silentLog,
+      log: { ...silentLog, warn: (_fields, message) => warnings.push(message) },
     });
     env = {
       artifacts: new ArtifactWriter(path.join(root, 'artifacts')),
@@ -1105,6 +1109,21 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    /**
+     * The site is asked for `/hangup` no more, past Chrome's first two tries
+     * of its own: 1 s, and 5 s after that. Nor was a stop given up, which
+     * costs the request a second and its tab.
+     */
+    const silence = async () => {
+      // A request still on its way is the request's own.
+      await sleep(300);
+      const asked = (await askedFor('/hangup')).length;
+      expect(asked).toBeGreaterThan(0);
+      await sleep(7_500);
+      expect(await askedFor('/hangup')).toHaveLength(asked);
+      expect(warnings.filter((message) => message.includes('could not be stopped'))).toEqual([]);
+    };
+
     it('asks a site for nothing more once a load has failed, however long the tab stays (F261)', async () => {
       await withContext('hangup', async (context) => {
         await site.reset();
@@ -1117,15 +1136,82 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(failed.error?.code).toBe(
           subject.name === 'chromium' ? 'navigation_failed' : 'proxy_failed',
         );
-        const asked = (await askedFor('/hangup')).length;
-        expect(asked).toBeGreaterThan(0);
-        // Past the first two of those: 1 s, and 5 s after that.
-        await sleep(7_500);
-        expect(await askedFor('/hangup')).toHaveLength(asked);
+        await silence();
         // The context is as good as before for the next page.
         expect(await go(context, named('/landing'))).toMatchObject({ status: 200, error: null });
       });
     });
+
+    it('asks a site for nothing more once a tab that showed the browser’s own page failed again (F261)', async () => {
+      await withContext('hangup-again', async (context) => {
+        await site.reset();
+        // A crawl's tab is kept: its second failure finds Chrome's page for
+        // the first, whose address is the same.
+        for (const page of ['first', 'second']) {
+          const failed = await go(context, named(`/hangup?page=${page}`), { tab: 'job' });
+          expect(failed.error).not.toBeNull();
+        }
+        await silence();
+        // So does a self-test's second try of its last page.
+        await context.selftest(
+          {
+            expected: {
+              claimed_os: subject.claimedOs,
+              browser_major: subject.browserMajor,
+              timezone: 'Europe/Berlin',
+              languages: LANGUAGES,
+            },
+            pages: [{ id: 'gone', url: named('/hangup?page=selftest'), kind: 'generic' }],
+            timeout_ms: 20_000,
+          },
+          env,
+        );
+        await silence();
+      });
+    });
+
+    // Firefox asks for nothing again once it shows its own page.
+    it.skipIf(subject.name !== 'chromium')(
+      'stops Chrome’s own next try of a load that failed with the request it meets (F261)',
+      async () => {
+        await withContext('hangup-tries', async (context) => {
+          await site.reset();
+          // The first three requests, which are one load of Chrome's, fail at
+          // once; its own next one, 1 s later, hangs for 6 s. The flow's end
+          // meets that.
+          const tried = await flow(context, {
+            timeout_ms: 5000,
+            actions: [
+              {
+                action: 'goto',
+                url: named(`/leaves?to=${encodeURIComponent('/hangup?quick=3&ms=6000')}`),
+              },
+              { action: 'wait_for', ms: 3500 },
+            ],
+          });
+          expect(tried.steps.map((step) => step.ok)).toEqual([true, true]);
+          expect(await askedFor('/hangup')).toHaveLength(4);
+          // Past when the site hangs up, and the next tries after that.
+          await sleep(12_000);
+          expect(await askedFor('/hangup')).toHaveLength(4);
+
+          // One that failed as the load did leaves Chrome's page of the
+          // load in place, and the next comes 5 s later.
+          await site.reset();
+          const over = await flow(context, {
+            timeout_ms: 20_000,
+            actions: [
+              { action: 'goto', url: named(`/leaves?to=${encodeURIComponent('/hangup?as=over')}`) },
+              { action: 'wait_for', ms: 3500 },
+            ],
+          });
+          expect(over.steps.map((step) => step.ok)).toEqual([true, true]);
+          // Two loads of Chrome's, of three requests each.
+          expect(await askedFor('/hangup')).toHaveLength(6);
+          await silence();
+        });
+      },
+    );
 
     it('asks a site for nothing more once its time ran out, though the site then closes the connection (F261)', async () => {
       await withContext('hangup-late', async (context) => {
@@ -1166,7 +1252,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         // Firefox's flow ends at once, Chrome's waits for the answer.
         { ms: 2000, timeout_ms: 30_000 },
         // Either flow's own end comes first.
-        { ms: 6500, timeout_ms: 6500 },
+        { ms: 8000, timeout_ms: 8000 },
       ];
       for (const { ms, timeout_ms } of cases) {
         await withContext(`submit-${String(ms)}`, async (context) => {
