@@ -4566,6 +4566,15 @@ describe('a flow whose page opened a tab no site has answered (F280)', () => {
     expect(never.steps[0]?.error).toContain('stays in front');
   });
 
+  it('leaves the tab of what comes next where it is when a look outlasts its flow', async () => {
+    const { at, run } = rig();
+    const { steps } = await run([{ action: 'wait_for', ms: 5 }]);
+    expect(steps).toMatchObject([{ ok: true }]);
+    const [look = 0] = looksOf(1);
+    await sleep(look + 300);
+    expect(at.fronts).toEqual([]);
+  });
+
   it('gives up on a page that opens the next one each time it has the focus again', async () => {
     const { driver, tabs, at, opens, run } = rig();
     const front = driver.front.bind(driver);

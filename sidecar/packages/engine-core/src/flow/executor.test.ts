@@ -737,6 +737,9 @@ describe('the flow executor', () => {
     ];
     expect(await run(script)).toBe(false);
     expect(within.slice(0, 1).concat(within[2])).toEqual([DEFAULT_STEP_TIMEOUT_MS, 4000]);
+    // After a step that acted, a look is waited for in what is left of its
+    // time: the persona's dwell and the flow's end come after it.
+    expect(within[1]).toBeGreaterThan(DEFAULT_STEP_TIMEOUT_MS - 1000);
     expect(events.at(-1)).toMatchObject({
       error:
         "no element matched #gone within 2500 ms (1500 ms of the step's time passed at a tab the page had opened)",
