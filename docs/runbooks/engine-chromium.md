@@ -96,6 +96,8 @@ review.
 | no variations seed, no Safe Browsing list update, no `X-Client-Data` header to Google's properties (search, YouTube, reCAPTCHA's frames) | Google | `--disable-background-networking`; measured live, the switch saves about 50 kB per persona-hour and keeps two Google hosts quiet ("What an idle browser costs") |
 | Cast discovery off (`MediaRouter`, `DialMediaRouteProvider`) | nobody measured: `PresentationRequest.getAvailability()` and Remote Playback answer the same | no page can start multicast discovery on the sidecar's network |
 | after the driver's first typed navigation the address bar keeps the keyboard focus (a person who typed the address and pressed Enter has the page focused); `document.hasFocus()` says true either way | a page that waits for keys without a click first | follow-up F64: a typed navigation by the hand |
+| the pointer leaves the page (`pointerleave`, `mouseout`) while the page stays visible, focused and drawn at 60 frames a second, as when a tab it opened is in front of it | a page that listens to the pointer | the driver's focus emulation (`Emulation.setFocusEmulationEnabled`), which has every tab believe it has the focus; not of the engine's own doing (F280) |
+| two documents both say they have the focus: the page and a tab that loaded behind it | a same-origin opener that compares them | the driver's focus emulation, as above (F280) |
 | `history.length` counts the driver's `about:blank` start page | nobody: the same as for a person who opened a new tab and typed | — |
 | every request starts in a fresh tab (F96): the page that was open sees `blur`, `visibilitychange` and `pagehide` as its tab closes, and the next page a window with the same values | the page that is left, which could record it; a person who opens a new tab does the same to the page they leave | a persona's tab must hold nothing of another request (spec §10.5, §16.5); only a crawl's pages share a tab |
 | a character the persona's layout has no key for and no dead key makes (`ñ` on a German layout, Cyrillic, emoji) is typed on a spare key lent before the text: the page sees its own `key` with an empty `code` | a page's key listener | no key of the layout gives it; a real person would use an input method; up to 2.0.4 Chrome named such a key `"\u0000"` and held it 0 to 29 ms (QA round three, browser-07), and after that every key lent after Chrome's first key on the display was still `"\u0000"`: Chrome reads the key map only at its first key and when the display announces a new keyboard, which lending a text's spare keys and giving them back now do (QA round four typing-01, #105) |
@@ -251,7 +253,13 @@ fails, or takes longer than 1 s, fails the step. The page cannot say it. The
 driver switches `Emulation.setFocusEmulationEnabled` on for every tab, so
 `document.hasFocus()` is `true`, `visibilityState` `visible`, and no `blur`,
 `focus` or `visibilitychange` comes, while another tab is in front (measured
-on 155). Nor does the browser process name the tab in front, and the order
+on 155). What the page does hear is the pointer: behind a `noopener` tab a
+`pointerleave` and `mouseout` about 10 ms after the press (`relatedTarget`
+null, at a point 87 px too low, Chrome's top bar), and `pointerenter` and
+`mouseover` at the unchanged point as it is put in front; behind a tab
+opened otherwise one `mousemove` at the unchanged point as it is put in
+front, some 200 ms before the hand moves. The same comes of a tab that was
+answered at once (F184). Nor does the browser process name the tab in front, and the order
 of `Target.getTargets` does not tell. A tab that opens afterwards is told
 of by its event. Chrome opens one tab a script asks for with one press, and
 none without a press.

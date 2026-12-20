@@ -1464,7 +1464,7 @@ describe('the browser stays inside its limits', () => {
         .map((report) => String(report['key']))
         .join(''),
       presses: reports.filter((report) => report['type'] === 'mousedown').length,
-      // How long the empty tab was in front: the page is told of neither end.
+      // How long the empty tab was in front, from its request to the return.
       away: (fronts[0] ?? Number.NaN) - (opened?.at ?? 0),
       fronts: fronts.length,
       tabs: steps.flatMap((step) => step.opened_tabs ?? []),
