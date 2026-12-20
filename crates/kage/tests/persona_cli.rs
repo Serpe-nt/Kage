@@ -63,6 +63,11 @@ impl Cli {
     /// Runs the binary to its end without blocking the runtime that serves
     /// the mock sidecars.
     async fn run(&self, arguments: &[&str]) -> Output {
+        self.run_with(arguments, &[]).await
+    }
+
+    /// The same, with `env` over the environment of every run.
+    async fn run_with(&self, arguments: &[&str], env: &[(&str, &str)]) -> Output {
         let mut command = Command::new(env!("CARGO_BIN_EXE_kage"));
         command.env_clear();
         // Coverage runs collect profiles from the child process through this.
@@ -70,6 +75,7 @@ impl Cli {
             command.env("LLVM_PROFILE_FILE", profile);
         }
         command.envs(self.env.iter().map(|(name, value)| (name, value)));
+        command.envs(env.iter().copied());
         command.arg("--config").arg(&self.config).args(arguments);
         tokio::task::spawn_blocking(move || command.output().expect("cannot run the kage binary"))
             .await
@@ -140,6 +146,17 @@ async fn the_persona_commands_inspect_test_replace_and_retire_personas() {
         "{table}"
     );
     assert!(table.contains("2 live: chromium/linux "), "{table}");
+    // The answer alone is on stdout, also when the command has something to
+    // log: that is on stderr (F79).
+    let logging = cli
+        .run_with(&["persona", "list"], &[("RUST_LOG", "debug")])
+        .await;
+    assert_eq!(text(&logging.stdout), table);
+    let logged = text(&logging.stderr);
+    assert!(
+        logged.lines().count() > 0 && logged.lines().all(|line| line.starts_with('{')),
+        "{logged}"
+    );
     assert_eq!(
         cli.json(&["persona", "list", "--state", "cooling"]).await["personas"],
         json!([])

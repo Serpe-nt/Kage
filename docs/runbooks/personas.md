@@ -72,6 +72,15 @@ kage selftest http --persona <id>
 kage selftest browser --persona <id> [--third-party]
 ```
 
+A command's answer is on stdout and its log lines are on stderr. `docker
+compose exec` opens a terminal, which shows both in one stream, so a log
+line can stand above the table. To read or pipe the answer alone, give
+`exec` the `-T` option (no terminal) and leave stderr out:
+
+```bash
+docker compose --file deploy/compose.yaml exec -T kage kage persona list --json 2> /dev/null
+```
+
 `retire`, `regenerate` and `selftest` leave an audit event.
 
 A self-test command's exit status says what `passed` in its JSON document
