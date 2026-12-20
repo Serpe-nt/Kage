@@ -1838,6 +1838,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           actions: [
             { action: 'goto', url: named('/polling') },
             { action: 'wait_for', ms: 3000 },
+            { action: 'extract', capture: { ...NO_CAPTURE, console: true } },
             { action: 'goto', url: named('/landing') },
             { action: 'extract', capture: { ...NO_CAPTURE, console: true } },
             { action: 'back' },
@@ -1845,14 +1846,17 @@ export function defineParitySuite(subject: ParitySubject): void {
             { action: 'extract', capture: { ...NO_CAPTURE, console: true } },
           ],
         });
-        const [landed, again] = run.steps.flatMap((step) =>
+        const [polled, landed, again] = run.steps.flatMap((step) =>
           step.capture === null ? [] : [step.capture],
         );
-        // About sixty lines were the page before's. The few it wrote between
-        // the next page's answer and the browser's commit of it still count
-        // as that one's: room for two seconds of them on a busy machine.
+        // The lines of three seconds were the page before's. The few it
+        // wrote between the next page's answer and the browser's commit of it
+        // still count as that one's: room for two seconds of them on a busy
+        // machine.
+        const before = polled?.console.length ?? 0;
+        expect(before).toBeGreaterThan(5);
         expect(landed?.final_url).toBe(named('/landing'));
-        expect(landed?.console.length).toBeLessThanOrEqual(40);
+        expect(landed?.console.length).toBeLessThan((before * 2) / 3);
         // The page that came back has lines of its own again.
         expect(again?.final_url).toBe(named('/polling'));
         expect(again?.console.length).toBeGreaterThan(0);
@@ -1908,6 +1912,76 @@ export function defineParitySuite(subject: ParitySubject): void {
           title: 'Your download starts now',
           unanswered_url: named('/download?self'),
         });
+      });
+    });
+
+    it('holds to the page where a click, a step or an address of its own leads to a download (the second review of #119)', async () => {
+      const all: CaptureOptions = {
+        ...NO_CAPTURE,
+        dom: true,
+        xhr: { content_types: ['application/json'], max_bytes: 10_000 },
+      };
+      const downloads = 'Your download starts now';
+      await withContext('downloading-by-click', async (context) => {
+        for (const [path, file] of [
+          ['/downloading', null],
+          ['/downloading?self=300', named('/download?self')],
+        ] as const) {
+          const result = await go(context, named(path), {
+            capture: all,
+            wait: { until: 'load', extra_ms: 500 },
+            behavior: {
+              seed: SEEDS.other,
+              entry: { strategy: 'link', from_url: named('/downloading/from'), fallback: 'stop' },
+            },
+          });
+          expect(result, path).toMatchObject({
+            final_url: named(path),
+            status: 200,
+            error: null,
+            title: downloads,
+            xhr: [{ url: named('/api/time?downloading') }],
+            unanswered_url: file,
+            behavior: { entry: { outcome: 'arrived' } },
+          });
+        }
+        // What fails on the page later is the page's, not the file's site's.
+        const late = await go(context, named('/downloading?self=300'), {
+          capture: all,
+          wait: { until: 'load', selector: '#never' },
+          timeout_ms: 3000,
+        });
+        expect(late).toMatchObject({
+          status: 200,
+          title: downloads,
+          error: { code: 'timeout' },
+          unanswered_url: null,
+        });
+        const idle = await go(context, named('/downloading?self=300'), {
+          capture: all,
+          wait: { until: 'network_idle' },
+        });
+        expect(idle).toMatchObject({ error: null, title: downloads });
+        const onward = await flow(context, {
+          actions: [{ action: 'goto', url: named('/downloading/from?go') }],
+          capture: all,
+        });
+        expect(onward.steps[0]).toMatchObject({ ok: true });
+        expect(onward.steps[0]?.duration_ms).toBeLessThan(10_000);
+        expect(onward.final.result).toMatchObject({ title: downloads });
+        const own = await flow(context, {
+          actions: [
+            { action: 'goto', url: named('/export') },
+            { action: 'wait_for', ms: 900 },
+          ],
+          capture: all,
+        });
+        expect(own.final.result).toMatchObject({
+          final_url: named('/export'),
+          title: 'Export',
+          xhr: [{ url: named('/api/time?export') }],
+        });
+        expect(own.final.result.headers).not.toHaveProperty('content-disposition');
       });
     });
 

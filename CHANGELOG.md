@@ -35,12 +35,16 @@ version's date is the day, in UTC, its tag was made.
 - **A page on which a download begins is still that page (review of
   #119).** A "your download starts now" page lost everything when a file
   began to save before its `load`: a frame's, or one the page sent the tab
-  to. The load ended as a download and nothing of the page was reported.
-  Only a file at the address asked for ends the load now. Sent on to a file
+  to. The load, or the click on a link to it, ended as a download and
+  nothing of the page was reported. Only a file at the address asked for or
+  clicked ends it now. Sent on to a file
   after its `load`, the page came with the file's status and headers, on
   Camoufox with the file's bytes as its `raw_body`, and nothing named the
   file. The result is now the page's own, and the sidecar's
-  `unanswered_url` names the file's address, as it does in a flow.
+  `unanswered_url` names the file's address, as it does in a flow, unless
+  the visit or a step failed: a timeout of the page was booked to the site
+  of a file it had sent the tab to. A flow whose page is answered with a
+  file at its own address (a form that exports) stays on that page too.
 - **A page the browser brings back has its first data and log lines
   (review of #119).** What a page asked for and logged as Chrome brought it
   back out of its back/forward cache (a flow's `back`, or a script's) was
