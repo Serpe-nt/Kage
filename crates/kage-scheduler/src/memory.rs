@@ -443,6 +443,14 @@ impl Backend for MemoryBackend {
         Ok(())
     }
 
+    async fn clear_scout(&self, site: &str, persona: PersonaId) -> Result<(), SchedulerError> {
+        let mut state = self.state();
+        if state.scouts.get(site) == Some(&persona) {
+            state.scouts.remove(site);
+        }
+        Ok(())
+    }
+
     async fn readers(
         &self,
         site: &str,

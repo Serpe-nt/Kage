@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use chrono::Utc;
-use common::{ScriptedResolver, TestEcho, TestProxy, factory, observation, spec};
+use common::{ClosedHops, ScriptedResolver, TestEcho, TestProxy, factory, observation, spec};
 use http::Method;
 use kage_core::domain::{ClaimedOs, CookieSameSite, HttpCookie};
 use kage_core::ssrf::{DeniedRange, SsrfDenial, SsrfPolicy};
@@ -851,6 +851,45 @@ async fn a_redirect_changes_the_method_the_way_a_browser_does() {
         received(&world.site).await.last().unwrap().method.as_str(),
         "HEAD"
     );
+}
+
+/// F53: whoever makes the request says whether a redirect's target may be
+/// asked for. The first address is not asked about; a hop that is refused
+/// is never sent, and the error names it and why.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hop_the_requests_rules_refuse_is_never_asked_for() {
+    let world = World::start().await;
+    page(&world.site, "/go", redirect(302, "/next")).await;
+    page(&world.site, "/next", redirect(302, "/closed")).await;
+    page(&world.site, "/closed", ResponseTemplate::new(200)).await;
+    let rules = Arc::new(ClosedHops::default());
+    let spec = FetchSpec {
+        hop_rules: Some(Arc::<ClosedHops>::clone(&rules)),
+        ..get("http://site.kage.test/go")
+    };
+    let mut asked = Vec::new();
+    let error = world
+        .chrome()
+        .fetch_traced(&spec, &mut asked)
+        .await
+        .unwrap_err();
+    let HttpError::HopRefused { url, reason } = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(
+        (url.as_str(), *reason),
+        ("http://site.kage.test/closed", "closed")
+    );
+    assert!(!error.is_ssrf_denied());
+    let asked: Vec<&str> = asked.iter().map(Url::path).collect();
+    assert_eq!(asked, ["/go", "/next"]);
+    let sent: Vec<String> = received(&world.site)
+        .await
+        .iter()
+        .map(|request| request.url.path().to_owned())
+        .collect();
+    assert_eq!(sent, ["/go", "/next"]);
+    assert_eq!(rules.seen(), ["/next", "/closed"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -13,7 +13,7 @@
 
 use std::collections::BTreeSet;
 
-use kage_core::urlnorm::UrlKey;
+use kage_core::urlnorm::{NormalizeOptions, UrlKey, normalize};
 use regex::{Regex, RegexBuilder};
 use url::Url;
 
@@ -116,6 +116,26 @@ pub struct ScopeRequest {
     pub skipped_extensions: Vec<String>,
 }
 
+/// The `deny` patterns of a crawl by themselves, for the addresses the
+/// redirects of its pages lead to (F53): a page the crawl would not ask
+/// for is not read by way of another either.
+#[derive(Debug, Clone)]
+pub struct DenyRules {
+    deny: Vec<Regex>,
+    normalize: NormalizeOptions,
+}
+
+impl DenyRules {
+    /// Whether a pattern names the address, in its normalized form as for a
+    /// link.
+    pub fn names(&self, url: &Url) -> bool {
+        let key = normalize(url, &self.normalize);
+        self.deny
+            .iter()
+            .any(|pattern| pattern.is_match(key.as_str()))
+    }
+}
+
 /// The judge of a crawl's addresses.
 #[derive(Debug, Clone)]
 pub struct Scope {
@@ -186,6 +206,15 @@ impl Scope {
                 .map(|extension| extension.trim_start_matches('.').to_ascii_lowercase())
                 .filter(|extension| !extension.is_empty())
                 .collect(),
+        })
+    }
+
+    /// The `deny` patterns, for what the crawl's redirects lead to; `None`
+    /// when there are none. `normalize` is how the crawl keys an address.
+    pub fn deny_rules(&self, normalize: &NormalizeOptions) -> Option<DenyRules> {
+        (!self.deny.is_empty()).then(|| DenyRules {
+            deny: self.deny.clone(),
+            normalize: normalize.clone(),
         })
     }
 
@@ -561,6 +590,38 @@ mod tests {
             })
         );
         assert_eq!(with(Vec::new(), vec!["a".to_owned(); MAX_PATTERNS]), Ok(()));
+    }
+
+    #[test]
+    fn the_deny_patterns_by_themselves_judge_as_they_judge_a_link() {
+        let scope = |deny: &[&str]| {
+            let request = ScopeRequest {
+                deny: deny.iter().map(|&text| text.to_owned()).collect(),
+                ..request()
+            };
+            Scope::new(&request, &[url("https://example.org/")]).unwrap()
+        };
+        let normalize = NormalizeOptions::default();
+        assert!(scope(&[]).deny_rules(&normalize).is_none());
+
+        // On the normalized address: a tracking parameter is no part of it.
+        let scope = scope(&["/login$", "\\?sort="]);
+        let rules = scope.deny_rules(&normalize).unwrap();
+        for (address, named) in [
+            ("https://example.org/login", true),
+            ("https://example.org/login?utm_source=x#top", true),
+            ("https://elsewhere.test/list?sort=price", true),
+            ("https://example.org/login/help", false),
+            ("https://example.org/", false),
+        ] {
+            let address = url(address);
+            assert_eq!(rules.names(&address), named, "{address}");
+            assert_eq!(
+                scope.judge_seed(&key(&address)).is_err(),
+                named,
+                "{address}"
+            );
+        }
     }
 
     #[test]

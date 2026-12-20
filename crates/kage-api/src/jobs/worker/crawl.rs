@@ -47,6 +47,7 @@ use kage_core::schedule::queue::Priority;
 use kage_crawl::frontier::{
     Entry, EntryId, FoundLink, Frontier, Left, PageRead, Recorded, Source, State, Way,
 };
+use kage_crawl::scope::DenyRules;
 use kage_crawl::{site, sitemap};
 use kage_scheduler::{
     Arrival, AttemptOutput, CrawlReading, FetchOrder, FetchReport, Peek, Reached, RobotsRead,
@@ -304,6 +305,9 @@ fn page_of(report: &FetchReport, asked: &Url) -> PageRead {
 /// One crawl in the hands of its runner.
 struct Crawl {
     rules: CrawlRules,
+    /// The `deny` patterns, for where the redirects of its pages lead
+    /// (F53).
+    deny: Option<Arc<DenyRules>>,
     defaults: Option<Map<String, Value>>,
     session: Option<String>,
     /// The persona of the job's session, which reads every page.
@@ -420,6 +424,7 @@ impl Crawl {
             .and_then(Level::from_number)
             .unwrap_or(Level::Human);
         Ok(Ok(Self {
+            deny: rules.scope.deny_rules(&rules.normalize).map(Arc::new),
             rules,
             defaults: request.defaults.clone(),
             session: request.session_id.clone(),
@@ -819,6 +824,7 @@ impl Crawl {
         let tune = Tune {
             arrival: Some(arrival),
             exclude: self.excluded(&site, flight.slot, runner.work.engine.pipeline.own_scout()),
+            deny: self.deny.clone(),
             links: true,
             page: true,
         };

@@ -1624,6 +1624,7 @@ async fn written_meanwhile(with_result: bool, taken_up: bool) -> Meanwhile {
             finished_at: now,
             status: Some(200),
             final_url: None,
+            redirects: Vec::new(),
             truncated: false,
             outcome: Outcome::Ok,
             block: None,

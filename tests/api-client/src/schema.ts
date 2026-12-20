@@ -704,7 +704,13 @@ export interface components {
              *     `forwarder_refused` (Kage's own forwarder refused the credential
              *     the persona's client presented: neither the site's answer nor the
              *     proxy's), `too_many_redirects` (more redirects than
-             *     `http.max_redirects`, at every level), or
+             *     `http.max_redirects`, at every level), `redirect_denied` (a
+             *     redirect to an address a crawl's `deny` names: not followed at
+             *     levels 0 and 1), `robots_unavailable` (a redirect to a site whose
+             *     enforced `robots.txt` was not known: not followed, and the attempt
+             *     made again once it is), `redirect_scout` (a level-1 redirect to a
+             *     site whose `robots.txt` scout the persona is: not followed, and the
+             *     attempt made again by another persona), or
              *     `hop_exit_unavailable` (a level-0 redirect to another site whose
              *     own plain exit could not carry traffic: the hop was not asked for).
              */
@@ -1247,7 +1253,10 @@ export interface components {
             defaults?: components["schemas"]["FreeForm"] | null;
             /**
              * @description Regular expressions on the normalized address: a page one of them
-             *     matches is never read, whatever `allow` says.
+             *     matches is never read, whatever `allow` says. Nor is one reached by
+             *     way of a redirect to such an address: at levels 0 and 1 the address
+             *     is not asked for, a browser's page is dropped after the fact, and
+             *     the page ends `provider_error` with the reason `redirect_denied`.
              * @example [
              *       "/login"
              *     ]
@@ -1867,6 +1876,14 @@ export interface components {
              *     `forwarder_refused` (Kage's own forwarder refused the credential
              *     the persona's client presented), `too_many_redirects` (more
              *     redirects than `http.max_redirects`, at every level),
+             *     `redirect_denied` (a crawl's page redirected to an address its
+             *     `deny` names, `final_url`: nothing of it is kept),
+             *     `robots_unavailable` (the `robots.txt` of an address the request
+             *     reached, `final_url`, could not be had; a `POST` that a redirect
+             *     led to one whose file nobody had ends so at once: it is never sent
+             *     again), `redirect_scout` (a redirect led to a site whose
+             *     `robots.txt` scout the persona is: the request was a `POST`, or no
+             *     other persona could make it),
              *     `timeout`, `interrupted`
              *     (the server stopped while the page was being read),
              *     `hop_exit_unavailable` (a level-0 redirect to another site whose own
@@ -2887,6 +2904,12 @@ export interface components {
              * @example Disallow: /private
              */
             matched_rule: string | null;
+            /**
+             * @description The address the verdict is about, when it is not the one that was
+             *     asked for: one a redirect led to, a later `goto` of a flow, or
+             *     where the flow ended. Left out otherwise.
+             */
+            url?: string | null;
         };
         /**
          * @description What an API key may do.

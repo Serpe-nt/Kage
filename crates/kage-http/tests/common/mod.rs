@@ -36,7 +36,7 @@ use kage_core::ids::ProxyId;
 use kage_core::secret::Secret;
 use kage_http::echo::{EchoServer, EchoTls, Observation};
 use kage_http::headers::IdentityOverride;
-use kage_http::{ClientFactory, ClientSpec, HopResolver, HttpSettings, ProfileChoice};
+use kage_http::{ClientFactory, ClientSpec, HopResolver, HopRules, HttpSettings, ProfileChoice};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -481,6 +481,30 @@ pub fn spec(profile: &str, os: ClaimedOs) -> ClientSpec {
 /// A factory with in-memory cookies that trusts the echo's authority.
 pub fn factory(echo: &TestEcho) -> ClientFactory {
     ClientFactory::in_memory(HttpSettings::default()).with_trust_anchor(echo.ca_pem.clone())
+}
+
+/// [`HopRules`] that refuse every path with `closed` in it and record what
+/// they were asked.
+#[derive(Debug, Default)]
+pub struct ClosedHops {
+    seen: Mutex<Vec<String>>,
+}
+
+impl ClosedHops {
+    pub fn seen(&self) -> Vec<String> {
+        self.seen.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl HopRules for ClosedHops {
+    async fn may_ask(&self, url: &url::Url) -> Result<(), &'static str> {
+        self.seen.lock().unwrap().push(url.path().to_owned());
+        if url.path().contains("closed") {
+            return Err("closed");
+        }
+        Ok(())
+    }
 }
 
 /// A resolver that answers from a table and counts its questions.

@@ -59,6 +59,7 @@ use kage_core::ids::{JobId, JobItemId, PersonaId, RequestId};
 use kage_core::outcome::Outcome;
 use kage_core::schedule::planner::{Refusal, Visitors};
 use kage_core::schedule::queue::Priority;
+use kage_crawl::scope::DenyRules;
 use kage_proxy::CredentialCipher;
 use kage_scheduler::{
     Arrival, Capture, FetchOrder, FetchReport, INTERRUPTED, JobFetch, Running, SchedulerError, Stop,
@@ -598,6 +599,9 @@ struct Tune {
     arrival: Option<Arrival>,
     /// Personas that may not read the page.
     exclude: Vec<PersonaId>,
+    /// The crawl's `deny` patterns, which a redirect may not lead to
+    /// (F53).
+    deny: Option<Arc<DenyRules>>,
     /// Whether the links of the page are brought back.
     links: bool,
     /// Whether the page is a crawl's: it is a visit every time (it fills
@@ -1059,6 +1063,7 @@ impl Work {
             // batch starts in a fresh one.
             tab: tune.page.then(|| self.job.to_string()),
             exclude: tune.exclude,
+            deny: tune.deny,
             read_page: tune.page,
             ..planned.order
         };
@@ -2971,6 +2976,7 @@ mod tests {
             finished_at: at,
             status: None,
             final_url: None,
+            redirects: Vec::new(),
             truncated: false,
             outcome,
             block: None,

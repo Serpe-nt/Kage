@@ -2859,7 +2859,7 @@
               "string",
               "null"
             ],
-            "description": "Why it ended as it did when the site did not say, for example\n`proxy_failed`, `proxy_refused` (the persona's proxy refused the\ntunnel to the target, as a provider that will not carry a site\ndoes: neither the site's answer nor a failure of the proxy),\n`forwarder_refused` (Kage's own forwarder refused the credential\nthe persona's client presented: neither the site's answer nor the\nproxy's), `too_many_redirects` (more redirects than\n`http.max_redirects`, at every level), or\n`hop_exit_unavailable` (a level-0 redirect to another site whose\nown plain exit could not carry traffic: the hop was not asked for)."
+            "description": "Why it ended as it did when the site did not say, for example\n`proxy_failed`, `proxy_refused` (the persona's proxy refused the\ntunnel to the target, as a provider that will not carry a site\ndoes: neither the site's answer nor a failure of the proxy),\n`forwarder_refused` (Kage's own forwarder refused the credential\nthe persona's client presented: neither the site's answer nor the\nproxy's), `too_many_redirects` (more redirects than\n`http.max_redirects`, at every level), `redirect_denied` (a\nredirect to an address a crawl's `deny` names: not followed at\nlevels 0 and 1), `robots_unavailable` (a redirect to a site whose\nenforced `robots.txt` was not known: not followed, and the attempt\nmade again once it is), `redirect_scout` (a level-1 redirect to a\nsite whose `robots.txt` scout the persona is: not followed, and the\nattempt made again by another persona), or\n`hop_exit_unavailable` (a level-0 redirect to another site whose\nown plain exit could not carry traffic: the hop was not asked for)."
           },
           "render": {
             "$ref": "#/components/schemas/RenderTaken",
@@ -3763,7 +3763,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Regular expressions on the normalized address: a page one of them\nmatches is never read, whatever `allow` says.",
+            "description": "Regular expressions on the normalized address: a page one of them\nmatches is never read, whatever `allow` says. Nor is one reached by\nway of a redirect to such an address: at levels 0 and 1 the address\nis not asked for, a browser's page is dropped after the fact, and\nthe page ends `provider_error` with the reason `redirect_denied`.",
             "example": [
               "/login"
             ],
@@ -4868,7 +4868,7 @@
               "string",
               "null"
             ],
-            "description": "Why it ended without the site's verdict, as a stable name:\n`no_persona` (no persona can start in time), `domain_paused`,\n`server_errors` (the site paused itself with its own 5xx and\ntimeouts, at any level: the pause ends after the fetch would have\nwaited; `retry_at` is its end), `crawl_delay` (level 0 keeps to\nthe `Crawl-delay` of the site's enforced robots.txt, and the next\npage may start only after the fetch would have waited),\n`egress_unsafe`,\n`bandwidth_exhausted`, `proxy_failed`, `proxy_refused` (the\npersona's proxy refused the tunnel to the target: nothing was\nasked of the site, and the proxy is not set aside for it),\n`forwarder_refused` (Kage's own forwarder refused the credential\nthe persona's client presented), `too_many_redirects` (more\nredirects than `http.max_redirects`, at every level),\n`timeout`, `interrupted`\n(the server stopped while the page was being read),\n`hop_exit_unavailable` (a level-0 redirect to another site whose own\nplain exit could not carry traffic now: the hop was not asked for,\nand never from another address) and others."
+            "description": "Why it ended without the site's verdict, as a stable name:\n`no_persona` (no persona can start in time), `domain_paused`,\n`server_errors` (the site paused itself with its own 5xx and\ntimeouts, at any level: the pause ends after the fetch would have\nwaited; `retry_at` is its end), `crawl_delay` (level 0 keeps to\nthe `Crawl-delay` of the site's enforced robots.txt, and the next\npage may start only after the fetch would have waited),\n`egress_unsafe`,\n`bandwidth_exhausted`, `proxy_failed`, `proxy_refused` (the\npersona's proxy refused the tunnel to the target: nothing was\nasked of the site, and the proxy is not set aside for it),\n`forwarder_refused` (Kage's own forwarder refused the credential\nthe persona's client presented), `too_many_redirects` (more\nredirects than `http.max_redirects`, at every level),\n`redirect_denied` (a crawl's page redirected to an address its\n`deny` names, `final_url`: nothing of it is kept),\n`robots_unavailable` (the `robots.txt` of an address the request\nreached, `final_url`, could not be had; a `POST` that a redirect\nled to one whose file nobody had ends so at once: it is never sent\nagain), `redirect_scout` (a redirect led to a site whose\n`robots.txt` scout the persona is: the request was a `POST`, or no\nother persona could make it),\n`timeout`, `interrupted`\n(the server stopped while the page was being read),\n`hop_exit_unavailable` (a level-0 redirect to another site whose own\nplain exit could not carry traffic now: the hop was not asked for,\nand never from another address) and others."
           },
           "redirects": {
             "type": "array",
@@ -7160,6 +7160,13 @@
             ],
             "description": "The line that decided, as `Allow: <pattern>` or `Disallow:\n<pattern>`; null when no rule matched.",
             "example": "Disallow: /private"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address the verdict is about, when it is not the one that was\nasked for: one a redirect led to, a later `goto` of a flow, or\nwhere the flow ended. Left out otherwise."
           }
         }
       },

@@ -87,6 +87,7 @@ fn allowed(crawl_delay: Option<f64>) -> RobotsVerdict {
         allowed: true,
         matched_rule: None,
         crawl_delay,
+        url: None,
     }
 }
 
@@ -95,6 +96,7 @@ const UNASKED: RobotsVerdict = RobotsVerdict {
     allowed: true,
     matched_rule: None,
     crawl_delay: None,
+    url: None,
 };
 
 /// A file kept as unreachable: not the file's verdict, and never `allowed`
@@ -104,6 +106,7 @@ const UNREACHABLE: RobotsVerdict = RobotsVerdict {
     allowed: false,
     matched_rule: None,
     crawl_delay: None,
+    url: None,
 };
 
 fn never() -> (watch::Sender<bool>, Stop) {
@@ -230,6 +233,7 @@ async fn where_a_file_is_enforced_a_scout_asks_first_and_the_reader_never() {
             allowed: false,
             matched_rule: Some("Disallow: /private".to_owned()),
             crawl_delay: Some(30.0),
+            url: None,
         })
     );
     assert_eq!(world.script.seen().len(), 2);
@@ -417,6 +421,7 @@ async fn where_a_file_is_reported_nothing_waits_and_nothing_is_refused() {
             allowed: false,
             matched_rule: Some("Disallow: /private".to_owned()),
             crawl_delay: Some(30.0),
+            url: None,
         })
     );
     assert_eq!(second.attempts.len(), 1);
@@ -2336,6 +2341,7 @@ async fn a_robots_txt_a_plain_client_brought_is_kept_as_sent_and_enforced_at_eve
             allowed: false,
             matched_rule: Some("Disallow: /private".to_owned()),
             crawl_delay: Some(30.0),
+            url: None,
         })
     );
     let entry = world
@@ -2616,7 +2622,8 @@ async fn a_flow_that_ended_where_the_file_could_not_be_had_is_not_allowed_there(
         .await
         .unwrap();
     assert_eq!(clicked.outcome, Outcome::Ok, "{:?}", clicked.reason);
-    assert_eq!(clicked.robots, Some(UNREACHABLE));
+    let ended = Url::parse("https://down.enforced.example/clicked").unwrap();
+    assert_eq!(clicked.robots, Some(UNREACHABLE.about(&ended)));
     // Nothing more was asked of the file.
     assert_eq!(asked(&world).0.len(), 1);
     world.shut_down().await;
@@ -2626,11 +2633,14 @@ async fn a_flow_that_ended_where_the_file_could_not_be_had_is_not_allowed_there(
 async fn every_goto_of_a_flow_meets_the_file_of_its_own_address() {
     let mut world = World::new(4, SITES);
     robots_txt(&world, |url| file(url, 200, RULES));
-    let disallowed = RobotsVerdict {
+    // The verdict says which address it is about: none the flow's result
+    // would name otherwise.
+    let disallowed = |url: &str| RobotsVerdict {
         fetched: true,
         allowed: false,
         matched_rule: Some("Disallow: /private".to_owned()),
         crawl_delay: Some(30.0),
+        url: Some(url.to_owned()),
     };
 
     // A later goto to what the enforced file disallows, on the flow's own
@@ -2646,7 +2656,10 @@ async fn every_goto_of_a_flow_meets_the_file_of_its_own_address() {
         .unwrap();
     assert_eq!(same_site.outcome, Outcome::RobotsDenied);
     assert!(same_site.attempts.is_empty() && same_site.persona.is_none());
-    assert_eq!(same_site.robots, Some(disallowed.clone()));
+    assert_eq!(
+        same_site.robots,
+        Some(disallowed("https://enforced.example/private/later"))
+    );
     let (_, pages) = asked(&world);
     assert_eq!(pages, []);
 
@@ -2662,7 +2675,10 @@ async fn every_goto_of_a_flow_meets_the_file_of_its_own_address() {
         .unwrap();
     assert_eq!(other_site.outcome, Outcome::RobotsDenied);
     assert_eq!(other_site.attempts.len(), 0);
-    assert_eq!(other_site.robots, Some(disallowed.clone()));
+    assert_eq!(
+        other_site.robots,
+        Some(disallowed("https://enforced.example/private/second"))
+    );
     // The later site named with its root dot is the same site (F104): its
     // file, asked for once, disallows the address.
     let dotted = world
@@ -2675,7 +2691,10 @@ async fn every_goto_of_a_flow_meets_the_file_of_its_own_address() {
         .unwrap();
     assert_eq!(dotted.outcome, Outcome::RobotsDenied);
     assert_eq!(dotted.attempts.len(), 0);
-    assert_eq!(dotted.robots, Some(disallowed));
+    assert_eq!(
+        dotted.robots,
+        Some(disallowed("https://enforced.example/private/third"))
+    );
     let (files, pages) = asked(&world);
     assert_eq!(
         files
@@ -2718,7 +2737,8 @@ async fn every_goto_of_a_flow_meets_the_file_of_its_own_address() {
     // that site's policy, with its `Crawl-delay`; not the first site's,
     // whose file nobody asks for (F186, flows-01). The later site's file
     // was asked for once.
-    assert_eq!(allowed_flow.robots, Some(allowed(Some(30.0))));
+    let ended = Url::parse("https://enforced.example/open").unwrap();
+    assert_eq!(allowed_flow.robots, Some(allowed(Some(30.0)).about(&ended)));
     let (files, pages) = asked(&world);
     assert_eq!(files.len(), 1);
     assert_eq!(pages.len(), 1);

@@ -10,6 +10,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use kage_core::domain::{Exit, Level, RobotsVerdict};
 use kage_core::ids::{PersonaId, RequestId};
+use kage_core::outcome::Outcome;
 use kage_core::policy::{EffectivePolicy, RobotsMode};
 use kage_core::schedule::planner::{PersonaView, Refusal};
 use kage_core::schedule::politeness::Courtesy;
@@ -17,9 +18,10 @@ use kage_core::schedule::queue::Priority;
 use kage_store::repo::HeldPersona;
 use url::Url;
 
+use super::landing::host_of;
 use super::{Course, Deferred, FetchOrder, FetchReport, Overflow, Pipeline, Ran, Stop, stopped};
 use crate::SchedulerError;
-use crate::executor::{Arrival, AttemptOutput};
+use crate::executor::{Arrival, AttemptOutput, REDIRECT_DENIED};
 use crate::metrics;
 use crate::robots::{self, Answer, Known, RobotsWish, Standing};
 use crate::scheduler::Refused;
@@ -49,6 +51,9 @@ pub(super) enum Gate {
     /// It ends `robots_denied`: a rule of the file disallows the address
     /// (`None`), or the request's wish and the policy cannot both be had.
     Denied(Option<&'static str>),
+    /// A redirect led to an address that a `deny` pattern of the request's
+    /// crawl names: it ends `provider_error`, `redirect_denied` (F53).
+    Listed,
     /// The site's file is enforced and what it says cannot be had now: a
     /// job waits, a caller that waits for its page is told
     /// `robots_denied`.
@@ -65,6 +70,53 @@ pub(super) enum Gate {
     Stopped,
 }
 
+impl Gate {
+    /// What a request ends with that this gate stops: its outcome, the
+    /// reason, and when it is worth asking again. `None` for a gate that is
+    /// open, or that the stop signal left undecided.
+    pub(super) fn ending(&self) -> Option<(Outcome, Option<String>, Option<DateTime<Utc>>)> {
+        match self {
+            Self::Open | Self::Stopped => None,
+            Self::Denied(reason) => Some((Outcome::RobotsDenied, reason.map(str::to_owned), None)),
+            Self::Listed => Some((
+                Outcome::ProviderError,
+                Some(REDIRECT_DENIED.to_owned()),
+                None,
+            )),
+            Self::Unavailable { reason, retry_at } => {
+                Some((Outcome::RobotsDenied, Some((*reason).to_owned()), *retry_at))
+            }
+            Self::Refused(refused) => Some((
+                Outcome::ProviderError,
+                Some(refused.reason.as_str().to_owned()),
+                refused.retry_at,
+            )),
+        }
+    }
+}
+
+/// Which address of a request a gate is of.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Whose<'a> {
+    /// The one the request asks for.
+    Own,
+    /// A later `goto` of a flow (F101).
+    Goto(&'a Url),
+    /// One a redirect led to (F53).
+    Hop(&'a Url),
+}
+
+impl Whose<'_> {
+    /// The verdict as the result reports it: one of another address than
+    /// the request's own says which.
+    fn says(self, verdict: RobotsVerdict) -> RobotsVerdict {
+        match self {
+            Self::Own => verdict,
+            Self::Goto(url) | Self::Hop(url) => verdict.about(url),
+        }
+    }
+}
+
 /// The gate of an address whose enforced file cannot be had now. The
 /// page is refused (a job's waits), and what its result reports of the
 /// file is never `allowed` beside that refusal: whether the file is kept
@@ -72,8 +124,13 @@ pub(super) enum Gate {
 /// attempt that failed before the site had a say), it disallows the
 /// address until it is asked for again (RFC 9309 §2.3.1.4; QA round
 /// three's level0-04, round four's pool0-01).
-fn unavailable(course: &mut Course, reason: &'static str, retry_at: Option<DateTime<Utc>>) -> Gate {
-    course.robots = Some(robots::unreachable());
+fn unavailable(
+    course: &mut Course,
+    whose: Whose<'_>,
+    reason: &'static str,
+    retry_at: Option<DateTime<Utc>>,
+) -> Gate {
+    course.robots = Some(whose.says(robots::unreachable()));
     Gate::Unavailable { reason, retry_at }
 }
 
@@ -290,7 +347,10 @@ impl Pipeline {
     }
 
     /// What is kept of an origin's file and still stands.
-    async fn robots_fresh(&self, origin: &str) -> Result<Option<Arc<Known>>, SchedulerError> {
+    pub(super) async fn robots_fresh(
+        &self,
+        origin: &str,
+    ) -> Result<Option<Arc<Known>>, SchedulerError> {
         let now = self.now();
         Ok(self
             .robots_known(origin)
@@ -817,12 +877,12 @@ impl Pipeline {
         course: &mut Course,
         stop: Option<&Stop>,
     ) -> Result<Gate, SchedulerError> {
-        let gate = self.robots_gate_at(course, None, stop).await?;
+        let gate = self.robots_gate_at(course, Whose::Own, stop).await?;
         if !matches!(gate, Gate::Open) {
             return Ok(gate);
         }
         for url in super::flow_gotos(&course.order).into_iter().skip(1) {
-            let gate = self.robots_gate_at(course, Some(&url), stop).await?;
+            let gate = self.robots_gate_at(course, Whose::Goto(&url), stop).await?;
             if !matches!(gate, Gate::Open) {
                 return Ok(gate);
             }
@@ -830,28 +890,28 @@ impl Pipeline {
         Ok(Gate::Open)
     }
 
-    /// The gate of one address: the request's own (`later` is `None`), or
-    /// a later `goto` of a flow, judged under its own site's policy. Only
-    /// the request's own address sets what the result reports, unless a
-    /// later one is disallowed: then its verdict is the result's.
+    /// The gate of one address: the request's own, a later `goto` of a flow
+    /// or one a redirect led to, each judged under its own site's policy.
+    /// Only the request's own address sets what the result reports, unless
+    /// another one is disallowed: then its verdict is the result's, and says
+    /// which address it is about.
     #[allow(clippy::too_many_lines)] // One address against its site's file, every way it can be had.
-    async fn robots_gate_at(
+    pub(super) async fn robots_gate_at(
         &self,
         course: &mut Course,
-        later: Option<&Url>,
+        whose: Whose<'_>,
         stop: Option<&Stop>,
     ) -> Result<Gate, SchedulerError> {
         // The scout's own request is for what the file cannot speak of.
         if course.order.scout {
             return Ok(Gate::Open);
         }
-        let url = later.unwrap_or(&course.order.url).clone();
-        let robots_policy = match later {
-            None => {
+        let (url, robots_policy) = match whose {
+            Whose::Own => {
                 course.robots = Some(robots::unasked());
-                course.policy.robots
+                (course.order.url.clone(), course.policy.robots)
             }
-            Some(url) => self.robots_policy_of(course, url),
+            Whose::Goto(url) | Whose::Hop(url) => (url.clone(), self.robots_policy_of(course, url)),
         };
         let mode = match robots::mode(robots_policy, course.order.robots) {
             Ok(mode) => mode,
@@ -862,6 +922,11 @@ impl Pipeline {
         }
         let order = &course.order;
         let mut readers: Vec<PersonaId> = order.pin.into_iter().collect();
+        if matches!(whose, Whose::Hop(_)) {
+            // Whoever was led there has read the site, or is to.
+            let attempts = course.attempts.iter();
+            readers.extend(attempts.filter_map(|attempt| attempt.persona_id));
+        }
         let mut readers_needed = 1;
         if let Some(visitors) = &order.visitors {
             readers.extend_from_slice(&visitors.known);
@@ -883,19 +948,27 @@ impl Pipeline {
             // Nothing waits: the verdict is what is known, and the scout
             // follows after this fetch for the next one. A later address of
             // a flow reports nothing of its own.
-            if later.is_some() {
+            if matches!(whose, Whose::Goto(_)) {
                 return Ok(Gate::Open);
             }
             if let Some(known) = known {
-                course.robots = Some(
-                    known
-                        .verdict(&self.robots.agents, &url)
-                        .unwrap_or_else(robots::unreachable),
-                );
+                let verdict = known
+                    .verdict(&self.robots.agents, &url)
+                    .unwrap_or_else(robots::unreachable);
+                // The first address of the way that the file disallows is
+                // what the result reports; the request's own when none is.
+                let before = course.robots.as_ref();
+                let reports = match whose {
+                    Whose::Own | Whose::Goto(_) => true,
+                    Whose::Hop(_) => !verdict.allowed && before.is_none_or(|told| told.allowed),
+                };
+                if reports {
+                    course.robots = Some(whose.says(verdict));
+                }
             } else {
                 call.need.priority = Priority::Job;
                 call.need.patience = Some(FOLLOW_UP_PATIENCE);
-                course.robots_due = Some(call);
+                course.robots_due.push(call);
             }
             return Ok(Gate::Open);
         }
@@ -911,7 +984,7 @@ impl Pipeline {
                 Asked::Known(known) => known,
                 Asked::NoScout => {
                     let retry_at = self.later(self.robots.error_ttl);
-                    return Ok(unavailable(course, ROBOTS_NO_SCOUT, retry_at));
+                    return Ok(unavailable(course, whose, ROBOTS_NO_SCOUT, retry_at));
                 }
                 // The scout is not ready and nobody knows until when: the
                 // verdict cannot be had now.
@@ -921,7 +994,7 @@ impl Pipeline {
                 })
                 | Asked::NoAnswer => {
                     let retry_at = self.unanswered_until(&call);
-                    return Ok(unavailable(course, ROBOTS_UNAVAILABLE, retry_at));
+                    return Ok(unavailable(course, whose, ROBOTS_UNAVAILABLE, retry_at));
                 }
                 Asked::Refused(refused) => return Ok(Gate::Refused(refused)),
                 Asked::Stopped => return Ok(Gate::Stopped),
@@ -932,18 +1005,19 @@ impl Pipeline {
             // file is asked for again, and the result says so.
             return Ok(unavailable(
                 course,
+                whose,
                 ROBOTS_UNAVAILABLE,
                 Some(known.expires_at),
             ));
         };
         let allowed = verdict.allowed;
         let floor = robots::gap_floor(&verdict);
-        match later {
-            None => {
+        match whose {
+            Whose::Own => {
                 course.gap_floor = floor;
                 course.robots = Some(verdict);
             }
-            Some(url) => {
+            Whose::Goto(url) | Whose::Hop(url) => {
                 // The `Crawl-delay` of a later site paces the flow's persona
                 // there; a disallowed address is what the result reports.
                 let host = url
@@ -956,7 +1030,7 @@ impl Pipeline {
                     course.gap_floor = course.gap_floor.max(floor);
                 }
                 if !allowed {
-                    course.robots = Some(verdict);
+                    course.robots = Some(whose.says(verdict));
                 }
             }
         }
@@ -974,10 +1048,7 @@ impl Pipeline {
     /// policy (F163); the policy in force for a site the request does not
     /// know.
     fn robots_policy_of(&self, course: &Course, url: &Url) -> RobotsMode {
-        let host = url
-            .host_str()
-            .map(|host| host.trim_end_matches('.').to_ascii_lowercase())
-            .unwrap_or_default();
+        let host = host_of(url);
         if host == course.domain {
             return course.policy.robots;
         }
@@ -985,17 +1056,13 @@ impl Pipeline {
             .legs
             .iter()
             .find(|leg| leg.domain == host)
-            .map_or_else(
-                || {
-                    self.verdicts
-                        .policies()
-                        .current()
-                        .domains
-                        .resolve(&host)
-                        .robots
-                },
-                |leg| leg.policy.robots,
-            )
+            .map_or_else(|| self.robots_mode_in_force(&host), |leg| leg.policy.robots)
+    }
+
+    /// The `robots` mode of the policy in force for a host.
+    pub(super) fn robots_mode_in_force(&self, host: &str) -> RobotsMode {
+        let policies = self.verdicts.policies().current();
+        policies.domains.resolve(host).robots
     }
 
     /// What a flow's result reports of `robots.txt` when the flow ended on
@@ -1016,17 +1083,18 @@ impl Pipeline {
             robots::mode(policy, course.order.robots),
             Ok(RobotsMode::Enforce | RobotsMode::Report)
         ) {
-            return Ok(robots::unasked());
+            return Ok(robots::unasked().about(ended));
         }
         let Some(origin) = robots::origin_of(ended) else {
-            return Ok(robots::unasked());
+            return Ok(robots::unasked().about(ended));
         };
-        Ok(match self.robots_fresh(&origin).await? {
+        let verdict = match self.robots_fresh(&origin).await? {
             Some(known) => known
                 .verdict(&self.robots.agents, ended)
                 .unwrap_or_else(robots::unreachable),
             None => robots::unasked(),
-        })
+        };
+        Ok(verdict.about(ended))
     }
 
     /// What a crawl is told about an address before it makes it a page of

@@ -178,6 +178,10 @@ pub trait Backend: Send + Sync + fmt::Debug {
         at: DateTime<Utc>,
     ) -> Result<(), SchedulerError>;
 
+    /// Takes a persona off as the scout of a site, when it still is: a
+    /// redirect led it to one of the site's pages (F53).
+    async fn clear_scout(&self, site: &str, persona: PersonaId) -> Result<(), SchedulerError>;
+
     /// The personas that asked a host of a site for a page after `since`
     /// and are not its scout.
     async fn readers(
@@ -581,6 +585,10 @@ impl Backend for StoreBackend {
         at: DateTime<Utc>,
     ) -> Result<(), SchedulerError> {
         Ok(self.store.site_scouts().set(site, persona, at).await?)
+    }
+
+    async fn clear_scout(&self, site: &str, persona: PersonaId) -> Result<(), SchedulerError> {
+        Ok(self.store.site_scouts().clear(site, persona).await?)
     }
 
     async fn readers(

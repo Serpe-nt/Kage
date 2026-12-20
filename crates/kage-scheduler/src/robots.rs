@@ -320,6 +320,7 @@ impl Known {
                     allowed: decision.allowed,
                     matched_rule: decision.matched_rule,
                     crawl_delay: decision.crawl_delay,
+                    url: None,
                 })
             }
             Standing::Missing => Some(RobotsVerdict {
@@ -327,6 +328,7 @@ impl Known {
                 allowed: true,
                 matched_rule: None,
                 crawl_delay: None,
+                url: None,
             }),
             Standing::Unreachable => None,
         }
@@ -349,6 +351,7 @@ pub const fn unasked() -> RobotsVerdict {
         allowed: true,
         matched_rule: None,
         crawl_delay: None,
+        url: None,
     }
 }
 
@@ -364,6 +367,7 @@ pub const fn unreachable() -> RobotsVerdict {
         allowed: false,
         matched_rule: None,
         crawl_delay: None,
+        url: None,
     }
 }
 
@@ -907,6 +911,7 @@ mod tests {
                 allowed: false,
                 matched_rule: Some("Disallow: /private".to_owned()),
                 crawl_delay: Some(2.5),
+                url: None,
             })
         );
         let open = known
@@ -932,6 +937,7 @@ mod tests {
                 allowed: true,
                 matched_rule: None,
                 crawl_delay: None,
+                url: None,
             })
         );
         assert_eq!(missing.sitemaps().len(), 0);
@@ -954,6 +960,7 @@ mod tests {
                 allowed: true,
                 matched_rule: None,
                 crawl_delay: None,
+                url: None,
             }
         );
     }

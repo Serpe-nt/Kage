@@ -38,7 +38,8 @@ it (`invalid_url`).
 
 What the three return is shown like everything else. `robots.txt:` says
 what the site's file says of the address (`allowed` or `disallowed`, the
-rule that decided, a `Crawl-delay`), or `not asked for` when the command
+rule that decided, a `Crawl-delay`, and which address it is about when a
+redirect led to it), or `not asked for` when the command
 named `--robots` and the policy leaves the file alone. `cache:` says
 whether the answer came from the cache and when its page was fetched, or
 that the page was fetched now and is kept. `extract:` is the sentence
@@ -100,7 +101,15 @@ closed, an entry that found no link).
 
 An attempt can end with a reason too, when it was not the site that
 ended it: `proxy_failed`, `proxy_refused`, `forwarder_refused`,
-`too_many_redirects`, `timeout`, and `interrupted`. `proxy_failed`
+`too_many_redirects`, `redirect_denied`, `robots_unavailable` (an
+attempt of level 0 or 1 that stopped at a redirect until the other site's
+`robots.txt` is known), `redirect_scout` (an attempt of level 1 that
+stopped at a redirect to a site whose scout its persona is: another
+persona makes it), `timeout`, and `interrupted`. Neither of the last
+two redirect reasons spends a retry, and neither is the trial of a
+half-open breaker: the site's answer, a redirect, says nothing of its
+health. A `POST` stopped either way is never sent again: it ends with
+that reason, and its caller sends it. `proxy_failed`
 counts nothing against the site: no pause after server errors, no
 breaker. A browser reports a plain `http://` page whose proxy is down as
 if the site did not answer (`navigation_failed`); the forwarder knows
@@ -146,7 +155,20 @@ counted against either, and the attempt is tried again (F211). The
 forwarder logs each such refusal at `info` with the persona it names; one
 that keeps coming is a bug or a client that kept an old credential.
 
-`too_many_redirects` is a chain longer than `http.max_redirects` (10): the
+`redirect_denied` is a page of a crawl whose redirect led to an address a
+`deny` pattern of the crawl names (`final_url` says which): nothing of it
+is kept.
+
+A browser follows a redirect before anybody can say where it leads. When
+it takes a persona to a page of a site whose `robots.txt` scout that
+persona is, the persona has read the site and is its scout no more (D46):
+the scheduler logs it at `warn` ("a redirect led a site's scout to one of
+its pages"), with the site and the persona, and the site's next file is
+asked for by a scout chosen then. Where the site's level 0 traffic leaves
+by its scout's proxy (spec §25), it leaves by the new one's from then on.
+A few such lines are the web as it is; many for one site mean that its
+pages redirect to another site of the same owner, which then wants a
+policy of its own. `too_many_redirects` is a chain longer than `http.max_redirects` (10): the
 same at every level and in both engines, not tried again, nothing of it
 kept (F181). A URL whose port is one the browsers refuse to connect to
 (25, 110, 6667, …) is `422 ssrf_denied` at every level, and a redirect to
@@ -191,15 +213,17 @@ The log says what happened: `the server stops: the pages that are being
 read are finished first` with their number, and a warning with the number
 that was cut.
 
-A fetch can also end without an attempt as `robots_denied`: the site's
-policy enforces its `robots.txt` (`docs/runbooks/api.md`, "robots.txt").
+A fetch can also end as `robots_denied`: the site's policy enforces its
+`robots.txt` (`docs/runbooks/api.md`, "robots.txt"). It has no attempt,
+unless a redirect led to the address: then `robots.url` and `final_url`
+name it, and a browser's page was read and dropped.
 
 | Reason | Meaning | What to do |
 |---|---|---|
 | none | A rule of the file disallows the address; `robots.matched_rule` names it. | Nothing: the site said no. |
 | `robots_unavailable` | The file could not be had (a server error, a timeout, a block of the scout), so nothing of the origin is fetched; `retry_at` says when it is asked for again (`robots.error_ttl`, 1 h, for a file kept as unreachable; a minute when nobody could ask for it, the proxy or the sidecar having failed first). A job's pages of the site wait for it. | Wait, or look at the scout's attempts in the log (`a robots.txt was asked for`). |
 | `robots_no_scout` | Nobody can ask for the file: every persona that could has read the site within `robots.scout_quarantine`, or there is only one. Sessions alone never bring it about where the policy says `enforce`: the site has its scout before a session for it takes a persona, and takes one from a session when nobody else is left (that session is then `409 session_persona_conflict`, `robots.scout`; open another). Where the policy says `report` and only the request asked for `enforce`, a persona in a session for the site does not ask for a fetch at level 1 to 3. | Add a persona, or set `robots: report` for the site; under `report`, end the sessions or leave the request's `robots` out. |
-| `robots_enforced`, `robots_ignored` | The request's `robots` and the policy cannot both be had; only seen in a job whose site's policy changed after it was accepted (the API refuses such a request at once). | Send the job again. |
+| `robots_enforced`, `robots_ignored` | The request's `robots` and the policy cannot both be had. Seen where a redirect led to a site with another policy (`final_url` names the address), and in a job whose site's policy changed after it was accepted; the API refuses any other such request at once. | Leave `robots` out of the request, or send the job again. |
 
 ## Upgrading Kage
 

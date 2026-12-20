@@ -78,8 +78,8 @@ use kage_core::schedule::politeness::Courtesy;
 use kage_core::seed::Seed;
 use kage_core::ssrf::{SsrfDenial, SsrfPolicy, check_url};
 use kage_http::{
-    CookieBackendError, FetchSpec, Fetched, Guard, HopExits, HttpError, PlainClient, PlainSpec,
-    RequestKind,
+    CookieBackendError, FetchSpec, Fetched, Guard, HopExits, HopRules, HttpError, PlainClient,
+    PlainSpec, RequestKind,
 };
 use kage_persona::identity::http_spec;
 use kage_persona::{ContextRuns, PersonaError, PersonaManager, Via, probe_context};
@@ -146,6 +146,38 @@ struct StepFailure {
     reason: &'static str,
     courtesy: Courtesy,
     retryable: bool,
+}
+
+/// Takes the browser's own tries of https out of a chain. Chrome asks a
+/// public host for an `http` address over https first and, where that comes
+/// to nothing, goes back to the address by an internal 307, which it reports
+/// as a hop (spec §10.3). Nobody was sent there and no page came of it: the
+/// address itself is judged, and the `robots.txt` of an https origin that
+/// does not answer can never be had (F53). So is a site whose https sends
+/// the same address back to http.
+fn without_https_tries(chain: &mut Vec<Url>, page: &PageResult) {
+    let tried = |http: &Url, https: &Url| {
+        let mut upgraded = http.clone();
+        http.scheme() == "http"
+            && upgraded.set_scheme("https").is_ok()
+            && upgraded == *https
+            && page.redirects.iter().any(|hop| {
+                hop.status == 307
+                    && Url::parse(&hop.url).is_ok_and(|url| url == *https)
+                    && hop
+                        .location
+                        .as_deref()
+                        .is_some_and(|to| Url::parse(to).is_ok_and(|to| to == *http))
+            })
+    };
+    let mut at = 0;
+    while let Some([before, between, after]) = chain.get(at..at + 3) {
+        if before == after && tried(before, between) {
+            chain.drain(at + 1..at + 3);
+        } else {
+            at += 1;
+        }
+    }
 }
 
 /// Reads what a failed step means from its error. A `goto` that did not
@@ -319,6 +351,9 @@ pub struct PlainJob {
     pub timeout: Duration,
     /// The largest body kept.
     pub max_body_bytes: Option<u64>,
+    /// Who says whether a redirect's target may be asked for (F53); `None`
+    /// for the SSRF guard alone.
+    pub hop_rules: Option<Arc<dyn HopRules>>,
 }
 
 /// Where a site's plain traffic leaves from (spec §25, D50): under the pool
@@ -461,6 +496,10 @@ pub struct AttemptJob {
     pub wait: Wait,
     /// The largest body kept.
     pub max_body_bytes: Option<u64>,
+    /// Who says whether a redirect's target may be asked for (http path,
+    /// F53); `None` for the SSRF guard alone. A browser follows by itself:
+    /// where it was led is judged after the fact.
+    pub hop_rules: Option<Arc<dyn HopRules>>,
     /// The flow a browser attempt runs in place of loading `url`, which
     /// is then where the flow starts.
     pub flow: Option<FlowPlan>,
@@ -613,6 +652,61 @@ impl AttemptOutput {
                 .fetched
                 .as_deref()
                 .is_some_and(|fetched| fetched.truncated),
+        }
+    }
+
+    /// The addresses the attempt went through: `start`, the one it asked
+    /// for, then every one it was led to, the last being where it ended or
+    /// was stopped. For a browser that is also where a script took the tab
+    /// while the page was open.
+    pub(crate) fn chain(&self, start: &Url) -> Vec<Url> {
+        let mut chain = vec![start.clone()];
+        match self.page.as_deref() {
+            Some(page) => {
+                let hops = ssrf::chain_hops(page).into_iter().skip(1);
+                chain.extend(hops.map(|(_, url)| url));
+                without_https_tries(&mut chain, page);
+            }
+            None => chain.extend(
+                self.redirects
+                    .iter()
+                    .skip(1)
+                    .chain(&self.final_url)
+                    .filter_map(|url| Url::parse(url).ok())
+                    .filter(|url| url != start || self.redirects.len() > 1),
+            ),
+        }
+        chain
+    }
+
+    /// Whether the http path's client stopped at a redirect without asking
+    /// for where it pointed (F53): its `final_url` is that address, which
+    /// is none of those it asked.
+    pub(crate) fn stopped_at_hop(&self) -> bool {
+        self.page.is_none()
+            && !self.asked.is_empty()
+            && self
+                .final_url
+                .as_deref()
+                .is_some_and(|hop| !self.asked.iter().any(|asked| asked.as_str() == hop))
+    }
+
+    /// Turns the attempt into one whose page may not be had: it was read
+    /// over `hop`, which a rule keeps the request from (F53). Nothing that
+    /// was read is kept; `final_url` names the hop, and `redirects` the
+    /// addresses before it.
+    pub(crate) fn bar(&mut self, why: (Outcome, Option<&str>), before: &[Url], hop: &Url) {
+        let (outcome, reason) = why;
+        self.classification = unanswered(outcome, reason.unwrap_or(HOP_DISALLOWED));
+        self.classification.retryable = false;
+        self.reason = reason.map(str::to_owned);
+        self.status = None;
+        self.headers.clear();
+        self.final_url = Some(hop.to_string());
+        self.redirects = before.iter().map(Url::to_string).collect();
+        self.fetched = None;
+        if let Some(page) = self.page.as_deref_mut() {
+            ssrf::drop_captures(page);
         }
     }
 
@@ -1157,6 +1251,38 @@ fn denied_by_forwarder(denial: &Denial) -> AttemptOutput {
     output
 }
 
+/// The reason of a fetch that a redirect led to an address a `deny` pattern
+/// of its crawl names (F53).
+pub const REDIRECT_DENIED: &str = "redirect_denied";
+
+/// The reason of a fetch whose client (level 1) stopped at a redirect to a
+/// site whose `robots.txt` scout the persona is, which reads none of the
+/// site's pages (D46): another persona makes it, unless it is a `POST`.
+pub const REDIRECT_SCOUT: &str = "redirect_scout";
+
+/// What [`HopRules`] say of an address its site's enforced `robots.txt`
+/// disallows. The attempt is `robots_denied` with no reason, as a fetch of
+/// the address would be.
+pub(crate) const HOP_DISALLOWED: &str = "disallowed";
+
+/// What an attempt comes to that its client stopped at a redirect (F53):
+/// the site answered, and nothing was asked of the address it pointed at.
+/// The reason `robots_unavailable` says that nothing was known of that
+/// address's file: the pipeline finds it out and has the attempt made
+/// again. Every other reason stands.
+fn hop_refused(reason: &str) -> AttemptOutput {
+    let outcome = if reason == REDIRECT_DENIED || reason == REDIRECT_SCOUT {
+        Outcome::ProviderError
+    } else {
+        Outcome::RobotsDenied
+    };
+    let mut output = AttemptOutput::failed(outcome, reason, Courtesy::Answered).finally();
+    if reason == HOP_DISALLOWED {
+        output.reason = None;
+    }
+    output
+}
+
 /// What an attempt comes to whose chain was longer than
 /// `http.max_redirects`: the site answered with nothing that can be used,
 /// `provider_error`, `too_many_redirects`, not retried. One outcome at
@@ -1690,6 +1816,7 @@ impl PathExecutor {
                 .max_body_bytes
                 .and_then(|bytes| usize::try_from(bytes).ok()),
             max_redirects: None,
+            hop_rules: job.hop_rules.clone(),
         };
         let exits = job.sites.as_deref().map(|sites| AttemptExits {
             executor: self,
@@ -1867,6 +1994,7 @@ impl PathExecutor {
                 .max_body_bytes
                 .and_then(|bytes| usize::try_from(bytes).ok()),
             max_redirects: None,
+            hop_rules: job.hop_rules.clone(),
             fetch_subresources: None,
             seed: Some(job.seed),
         };
@@ -1926,6 +2054,10 @@ impl PathExecutor {
     /// tunnel the proxy refused read as the site's failure).
     fn failed_asking(error: &HttpError, asked: Vec<Url>, asked_by: Vec<Caller>) -> AttemptOutput {
         let mut output = Self::http_failure(error);
+        if let HttpError::HopRefused { url, .. } = error {
+            output.final_url = Some(url.clone());
+            output.redirects = asked.iter().map(Url::to_string).collect();
+        }
         output.asked = asked;
         output.asked_by = asked_by;
         output
@@ -1965,6 +2097,7 @@ impl PathExecutor {
                 Courtesy::NotTheSite,
             )
             .finally(),
+            HttpError::HopRefused { reason, .. } => hop_refused(reason),
             // A hop to another site whose own exit cannot be had now (F166):
             // nothing of the hop was asked for, and no other address may.
             HttpError::HopExitUnavailable { .. } => AttemptOutput::failed(
@@ -2460,6 +2593,10 @@ fn loggable(error: &HttpError) -> String {
             "the redirect to {} was not followed: {reason}",
             sent_origin(url)
         ),
+        HttpError::HopRefused { url, reason } => format!(
+            "the redirect to {} was not followed: {reason}",
+            sent_origin(url)
+        ),
         other => other.to_string(),
     }
 }
@@ -2557,7 +2694,11 @@ mod tests {
             url: "https://other.kage.test/a/b?token=secret-value".to_owned(),
             reason: "its exit cannot carry traffic now".to_owned(),
         };
-        let lines: Vec<String> = [&denied, &too_many, &unparsed, &hop]
+        let refused = HttpError::HopRefused {
+            url: "https://other.kage.test/a/b?token=secret-value".to_owned(),
+            reason: super::HOP_DISALLOWED,
+        };
+        let lines: Vec<String> = [&denied, &too_many, &unparsed, &hop, &refused]
             .into_iter()
             .map(super::loggable)
             .collect();
@@ -2568,9 +2709,10 @@ mod tests {
                 "more than 10 redirects; the last one pointed at https://shop.kage.test:8443",
                 "redirect hop 2 to a location without a host denied: the location is not a valid URL",
                 "the redirect to https://other.kage.test was not followed: its exit cannot carry traffic now",
+                "the redirect to https://other.kage.test was not followed: disallowed",
             ]
         );
-        for (error, line) in [&denied, &too_many, &unparsed, &hop]
+        for (error, line) in [&denied, &too_many, &unparsed, &hop, &refused]
             .into_iter()
             .zip(&lines)
         {
@@ -3794,6 +3936,41 @@ mod tests {
             Some("https://shop.example")
         );
         assert_eq!(origin("data:text/plain,hi"), None);
+    }
+
+    #[test]
+    fn an_attempt_stopped_at_a_hop_names_it_and_is_not_made_again_for_it() {
+        // A hop the request's rules refuse (F53): the site answered, and
+        // no other persona is sent there.
+        let refused = |reason: &'static str| {
+            let output = PathExecutor::failed_asking(
+                &HttpError::HopRefused {
+                    url: "http://other.example/x".to_owned(),
+                    reason,
+                },
+                vec![Url::parse("http://shop.kage.test/go").unwrap()],
+                Vec::new(),
+            );
+            assert_eq!(output.final_url.as_deref(), Some("http://other.example/x"));
+            assert_eq!(output.redirects, ["http://shop.kage.test/go"]);
+            assert_eq!(output.courtesy, Courtesy::Answered);
+            assert!(!output.classification.retryable);
+            (output.outcome(), output.reason)
+        };
+        assert_eq!(
+            refused(super::REDIRECT_DENIED),
+            (Outcome::ProviderError, Some("redirect_denied".to_owned()))
+        );
+        assert_eq!(
+            refused(super::HOP_DISALLOWED),
+            (Outcome::RobotsDenied, None)
+        );
+        for reason in ["robots_unavailable", "robots_enforced", "robots_ignored"] {
+            assert_eq!(
+                refused(reason),
+                (Outcome::RobotsDenied, Some(reason.to_owned()))
+            );
+        }
     }
 
     #[test]

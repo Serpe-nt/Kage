@@ -1,0 +1,1162 @@
+//! Where a request's redirects lead (spec §14, F53): the `robots.txt` of
+//! the site a redirect leads to is kept to as the file of the address
+//! that was asked for is. Kage's own clients (levels 0 and 1) are run for
+//! real against two sites and stopped before the hop; a browser is
+//! scripted, follows by itself, and is judged after the fact.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::too_many_lines
+)]
+
+mod common;
+#[path = "common/counted.rs"]
+mod counted;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use common::lab::{Lab, SITE, article};
+use common::{World, blocked, file, id, network, page_with, persona, server_error, timed_out};
+use kage_core::domain::Level;
+use kage_core::ids::RequestId;
+use kage_core::outcome::Outcome;
+use kage_core::schedule::planner::Refusal;
+use kage_core::schedule::politeness::Courtesy;
+use kage_core::schedule::queue::Priority;
+use kage_scheduler::{
+    AttemptOutput, Backend, FetchOrder, FetchReport, JobFetch, ROBOTS_UNAVAILABLE, RobotsWish,
+    SESSION_PERSONA_CONFLICT,
+};
+use serde_json::{Value, json};
+use tokio::sync::watch;
+use url::Url;
+use wiremock::matchers::path;
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+/// The site the redirects lead to, whose file is enforced, and what
+/// [`SITE`] does with its own: nothing.
+const OTHER: &str = "shop.other.test";
+const ENFORCED: &str = "defaults: { pacing: fast, active_hours: ignore }\n\
+                        domains:\n  shop.other.test: { robots: enforce }\n";
+const REPORTED: &str = "defaults: { pacing: fast, active_hours: ignore }\n\
+                        domains:\n  shop.other.test: { robots: report }\n";
+
+/// The three policies a browser's redirect is judged under.
+const SITES: &str = "defaults: { pacing: fast, active_hours: ignore }\n\
+                     domains:\n  enforced.example: { robots: enforce }\n  \
+                     reported.example: { robots: report }\n";
+
+const RULES: &str = "User-agent: *\nDisallow: /private\n";
+
+fn get(level: Level, url: &str) -> FetchOrder {
+    FetchOrder {
+        level,
+        ..FetchOrder::get(Url::parse(url).unwrap(), Priority::Sync)
+    }
+}
+
+/// What the result says of `robots.txt`, as it is stored: the verdict and
+/// the address it is about.
+fn robots(report: &FetchReport) -> Value {
+    serde_json::to_value(&report.robots).unwrap()
+}
+
+/// The second site of a lab, behind every proxy, with [`RULES`].
+async fn other_site(lab: &Lab) -> MockServer {
+    let other = MockServer::start().await;
+    for proxy in &lab.proxies {
+        proxy.route(&format!("{OTHER}:80"), *other.address());
+    }
+    for (at, response) in [
+        (
+            "/robots.txt",
+            ResponseTemplate::new(200).set_body_raw(RULES, "text/plain"),
+        ),
+        (
+            "/private/ledger",
+            ResponseTemplate::new(200).set_body_raw(article("Private"), "text/html"),
+        ),
+        (
+            "/open",
+            ResponseTemplate::new(200).set_body_raw(article("Open"), "text/html"),
+        ),
+    ] {
+        Mock::given(path(at))
+            .respond_with(response)
+            .mount(&other)
+            .await;
+    }
+    let shown = json!({
+        "status": 200,
+        "dom_html": format!("<html><head></head><body><pre>{RULES}</pre></body></html>"),
+        "raw_body": {
+            "data": RULES, "encoding": "utf8", "bytes": RULES.len(), "truncated": false,
+        },
+    });
+    let file = format!("http://{OTHER}/robots.txt");
+    lab.chromium.with(|state| state.pages.insert(file, shown));
+    for (at, to) in [("/to-private", "/private/ledger"), ("/to-open", "/open")] {
+        Mock::given(path(at))
+            .respond_with(
+                ResponseTemplate::new(302).insert_header("location", format!("http://{OTHER}{to}")),
+            )
+            .mount(&lab.site)
+            .await;
+    }
+    other
+}
+
+/// How often the second site was asked for its file: by a plain client, or
+/// by a scout in its browser, which the lab's sidecar answers.
+async fn files(lab: &Lab, other: &MockServer) -> usize {
+    let at = format!("http://{OTHER}/robots.txt");
+    let typed = lab.chromium.with(|state| {
+        state
+            .navigated
+            .iter()
+            .filter(|one| one["url"] == at)
+            .count()
+    });
+    typed + count(other, "/robots.txt").await
+}
+
+/// How often a site was asked for `at`.
+async fn count(site: &MockServer, at: &str) -> usize {
+    site.received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path() == at)
+        .count()
+}
+
+#[tokio::test]
+async fn kages_own_clients_stop_before_a_hop_an_enforced_file_disallows() {
+    for level in [Level::Plain, Level::Emulated] {
+        let mut lab = Lab::start(3, 149, ENFORCED).await;
+        let other = other_site(&lab).await;
+
+        let denied = lab
+            .pipeline
+            .fetch(get(level, &format!("http://{SITE}/to-private")))
+            .await
+            .unwrap();
+        assert_eq!(
+            count(&other, "/private/ledger").await,
+            0,
+            "{level:?}: a page the site's enforced robots.txt disallows was asked for"
+        );
+        assert_eq!(denied.outcome, Outcome::RobotsDenied, "{level:?}");
+        assert_eq!(denied.reason, None, "{level:?}");
+        assert_eq!(
+            robots(&denied),
+            json!({
+                "fetched": true,
+                "allowed": false,
+                "matched_rule": "Disallow: /private",
+                "crawl_delay": null,
+                "url": format!("http://{OTHER}/private/ledger"),
+            }),
+            "{level:?}"
+        );
+        // The result names the address that was not read, and how the
+        // request came to it. The site was asked for that one redirect.
+        let last = denied.last.as_ref().unwrap();
+        assert_eq!(
+            last.final_url,
+            Some(format!("http://{OTHER}/private/ledger"))
+        );
+        assert_eq!(last.redirects, [format!("http://{SITE}/to-private")]);
+        assert_eq!(count(&lab.site, "/to-private").await, 1, "{level:?}");
+
+        // Known by now: the hop is refused or asked for at once.
+        let read = lab
+            .pipeline
+            .fetch(get(level, &format!("http://{SITE}/to-open")))
+            .await
+            .unwrap();
+        assert_eq!(read.outcome, Outcome::Ok, "{level:?}: {:?}", read.reason);
+        assert_eq!(read.attempts.len(), 1, "{level:?}");
+        assert_eq!(count(&other, "/open").await, 1, "{level:?}");
+        assert_eq!(files(&lab, &other).await, 1, "{level:?}");
+        lab.shut_down().await;
+    }
+}
+
+#[tokio::test]
+async fn a_hop_to_a_site_whose_file_nobody_had_is_asked_for_once_the_file_is_known() {
+    for level in [Level::Plain, Level::Emulated] {
+        let mut lab = Lab::start(3, 149, ENFORCED).await;
+        let other = other_site(&lab).await;
+
+        // Not even a retry is allowed: the second attempt is none.
+        let order = FetchOrder {
+            max_retries: Some(0),
+            ..get(level, &format!("http://{SITE}/to-open"))
+        };
+        let read = lab.pipeline.fetch(order).await.unwrap();
+        assert_eq!(read.outcome, Outcome::Ok, "{level:?}: {:?}", read.reason);
+        let attempts: Vec<_> = read
+            .attempts
+            .iter()
+            .map(|attempt| (attempt.outcome, attempt.reason.as_deref()))
+            .collect();
+        assert_eq!(
+            attempts,
+            [
+                (Outcome::RobotsDenied, Some(ROBOTS_UNAVAILABLE)),
+                (Outcome::Ok, None),
+            ],
+            "{level:?}"
+        );
+        // The file was asked for, and the page once.
+        assert_eq!(files(&lab, &other).await, 1, "{level:?}");
+        assert_eq!(count(&other, "/open").await, 1, "{level:?}");
+        assert_eq!(count(&lab.site, "/to-open").await, 2, "{level:?}");
+        // Whoever had the file of the other site reads none of its pages.
+        if level == Level::Emulated {
+            let site = kage_crawl::site::of_host(OTHER);
+            let scout = lab.backend.scout(&site).await.unwrap();
+            assert!(scout.is_some());
+            assert!(read.attempts.iter().all(|one| one.persona_id != scout));
+        }
+        lab.shut_down().await;
+    }
+}
+
+#[tokio::test]
+async fn a_post_that_was_stopped_at_a_hop_is_not_sent_twice() {
+    let mut lab = Lab::start(3, 149, ENFORCED).await;
+    let other = other_site(&lab).await;
+    let order = FetchOrder {
+        method: http::Method::POST,
+        body: Some("a=1".into()),
+        ..get(Level::Plain, &format!("http://{SITE}/to-open"))
+    };
+    let stopped = lab.pipeline.fetch(order).await.unwrap();
+    assert_eq!(stopped.outcome, Outcome::RobotsDenied);
+    assert_eq!(stopped.reason.as_deref(), Some(ROBOTS_UNAVAILABLE));
+    assert_eq!(count(&lab.site, "/to-open").await, 1);
+    assert_eq!(count(&other, "/open").await, 0);
+    lab.shut_down().await;
+}
+
+#[tokio::test]
+async fn where_the_file_is_reported_kages_own_clients_follow_and_say_so() {
+    let mut lab = Lab::start(3, 149, REPORTED).await;
+    let other = other_site(&lab).await;
+    let fetch = || {
+        lab.pipeline
+            .fetch(get(Level::Plain, &format!("http://{SITE}/to-private")))
+    };
+    let first = fetch().await.unwrap();
+    assert_eq!(first.outcome, Outcome::Ok, "{:?}", first.reason);
+    // The file is asked for after the fetch, for the next one.
+    for _ in 0..100 {
+        if count(&other, "/robots.txt").await == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let second = fetch().await.unwrap();
+    assert_eq!(second.outcome, Outcome::Ok, "{:?}", second.reason);
+    assert_eq!(second.attempts.len(), 1);
+    assert_eq!(robots(&second)["allowed"], false);
+    assert_eq!(
+        robots(&second)["url"],
+        format!("http://{OTHER}/private/ledger")
+    );
+    assert_eq!(count(&other, "/private/ledger").await, 2);
+    lab.shut_down().await;
+}
+
+/// A page a browser reached from `from` over a redirect to `to`.
+fn led(from: &str, to: &str) -> AttemptOutput {
+    page_with(
+        from,
+        &json!({
+            "final_url": to,
+            "redirects": [{ "url": from, "status": 302, "location": to }],
+            "dom_html": "<html><body><h1>The ledger</h1></body></html>",
+        }),
+    )
+}
+
+/// Every `robots.txt` is answered with [`RULES`].
+fn rules(world: &World) {
+    world
+        .script
+        .when(|job| (job.url.path() == "/robots.txt").then(|| file(job.url.as_str(), 200, RULES)));
+}
+
+/// The addresses asked for so far that are no `robots.txt`.
+fn pages(world: &World) -> Vec<String> {
+    let mut urls = world.script.urls();
+    urls.retain(|url| !url.ends_with("/robots.txt"));
+    urls
+}
+
+const START: &str = "https://free.example/start";
+const PRIVATE: &str = "https://enforced.example/private/ledger";
+
+#[tokio::test(start_paused = true)]
+async fn a_browsers_page_behind_a_disallowed_redirect_is_dropped() {
+    let mut world = World::new(4, SITES);
+    rules(&world);
+    world.script.then(led(START, PRIVATE));
+
+    let denied = world
+        .pipeline
+        .fetch(get(Level::Human, START))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        denied.outcome,
+        Outcome::RobotsDenied,
+        "a page that the enforced robots.txt of its site disallows was handed on"
+    );
+    assert_eq!((denied.reason.as_deref(), denied.retry_at), (None, None));
+    assert_eq!(robots(&denied)["allowed"], false);
+    assert_eq!(robots(&denied)["matched_rule"], "Disallow: /private");
+    assert_eq!(robots(&denied)["url"], PRIVATE);
+    // Nothing of the page is kept, and nobody goes there again.
+    let last = denied.last.as_ref().unwrap();
+    let page = last.page.as_ref().unwrap();
+    assert_eq!((last.status, &page.dom_html), (None, &None));
+    assert_eq!(last.final_url.as_deref(), Some(PRIVATE));
+    assert_eq!(last.redirects, [START]);
+    assert_eq!(pages(&world), [START]);
+    // The attempt keeps what the site answered.
+    assert_eq!(denied.attempts.len(), 1);
+    assert_eq!(denied.attempts[0].outcome, Outcome::Ok);
+    let records = world.backend.records();
+    let stored = records
+        .iter()
+        .find(|record| record.request_id == denied.request)
+        .unwrap();
+    assert_eq!(stored.outcome, Outcome::RobotsDenied);
+    assert_eq!(stored.final_url.as_deref(), Some(PRIVATE));
+    // Whoever was led to the site is not its scout.
+    let scout = world.backend.scout_of("enforced.example");
+    assert!(scout.is_some() && scout != denied.attempts[0].persona_id);
+    world.shut_down().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_address_on_the_way_is_judged_and_not_only_the_last() {
+    let mut world = World::new(4, SITES);
+    rules(&world);
+    // Over the disallowed address back to one that may be read.
+    world.script.then(page_with(
+        START,
+        &json!({
+            "final_url": "https://free.example/home",
+            "redirects": [
+                { "url": START, "status": 302, "location": PRIVATE },
+                { "url": PRIVATE, "status": 302, "location": "https://free.example/home" },
+            ],
+        }),
+    ));
+    let denied = world.pipeline.fetch(get(Level::Fast, START)).await.unwrap();
+    assert_eq!(denied.outcome, Outcome::RobotsDenied);
+    assert_eq!(robots(&denied)["url"], PRIVATE);
+    world.shut_down().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_browsers_page_behind_an_allowed_redirect_is_kept_as_it_came() {
+    let mut world = World::new(4, SITES);
+    rules(&world);
+    let open = "https://enforced.example/open";
+    world.script.then(led(START, open));
+    let read = world
+        .pipeline
+        .fetch(get(Level::Human, START))
+        .await
+        .unwrap();
+    assert_eq!(read.outcome, Outcome::Ok);
+    // The address asked for is what the verdict is about, as ever.
+    assert_eq!(robots(&read).get("url"), None);
+    let last = read.last.as_ref().unwrap();
+    assert_eq!(last.final_url.as_deref(), Some(open));
+    assert!(last.page.as_ref().unwrap().dom_html.is_some());
+    // The file was asked for once the page was there, and the page once.
+    assert_eq!(
+        world.script.urls(),
+        [START, "https://enforced.example/robots.txt"]
+    );
+    world.shut_down().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn where_the_file_is_reported_a_redirected_page_is_kept_and_its_verdict_named() {
+    let mut world = World::new(4, SITES);
+    rules(&world);
+    let private = "https://reported.example/private/a";
+    world.script.then(led(START, private));
+    let first = world
+        .pipeline
+        .fetch(get(Level::Human, START))
+        .await
+        .unwrap();
+    assert_eq!(first.outcome, Outcome::Ok);
+    assert_eq!(robots(&first).get("url"), None);
+
+    // The scout follows, and the next result says what the file says.
+    tokio::time::sleep(Duration::from_mins(2)).await;
+    assert_eq!(
+        world.script.urls(),
+        [START, "https://reported.example/robots.txt"]
+    );
+    world.script.then(led(START, private));
+    let second = world
+        .pipeline
+        .fetch(get(Level::Human, START))
+        .await
+        .unwrap();
+    assert_eq!(second.outcome, Outcome::Ok);
+    assert_eq!(robots(&second)["allowed"], false);
+    assert_eq!(robots(&second)["url"], private);
+    assert!(
+        second
+            .last
+            .unwrap()
+            .page
+            .is_some_and(|page| page.dom_html.is_some())
+    );
+
+    // An attempt that was led there and failed says nothing of the one
+    // that was not.
+    let mut failed = led(START, private);
+    failed.classification = timed_out().classification;
+    world.script.then(failed);
+    world.script.then(page_with(START, &json!({})));
+    let third = world
+        .pipeline
+        .fetch(get(Level::Human, START))
+        .await
+        .unwrap();
+    assert_eq!((third.outcome, third.attempts.len()), (Outcome::Ok, 2));
+    assert_eq!(robots(&third).get("url"), None);
+    assert_eq!(robots(&third)["allowed"], true);
+    world.shut_down().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_that_wants_the_file_kept_to_is_refused_where_a_redirects_site_ignores_it() {
+    let mut world = World::new(4, SITES);
+    rules(&world);
+    world.script.then(led(
+        "https://enforced.example/out",
+        "https://free.example/landing",
+    ));
+    let order = FetchOrder {
+        robots: RobotsWish::Enforce,
+        ..get(Level::Human, "https://enforced.example/out")
+    };
+    let refused = world.pipeline.fetch(order).await.unwrap();
+    assert_eq!(refused.outcome, Outcome::RobotsDenied);
+    assert_eq!(refused.reason.as_deref(), Some("robots_ignored"));
+    world.shut_down().await;
+}
+
+/// The other way round: a wish for less care than the site a redirect leads
+/// to enforces is refused as a request for that address is, at every level.
+#[tokio::test(start_paused = true)]
+async fn a_request_that_wants_less_care_is_refused_where_a_redirects_site_enforces_its_file() {
+    let mut world = World::new(4, SITES);
+    rules(&world);
+    for wish in [RobotsWish::Ignore, RobotsWish::Report] {
+        world
+            .script
+            .then(led(START, "https://enforced.example/open"));
+        let order = FetchOrder {
+            robots: wish,
+            ..get(Level::Human, START)
+        };
+        let refused = world.pipeline.fetch(order).await.unwrap();
+        assert_eq!(refused.outcome, Outcome::RobotsDenied, "{wish:?}");
+        assert_eq!(refused.reason.as_deref(), Some("robots_enforced"));
+        let page = refused.last.as_ref().unwrap().page.as_ref().unwrap();
+        assert_eq!(page.dom_html, None);
+    }
+    world.shut_down().await;
+}
+
+#[tokio::test]
+async fn kages_own_clients_stop_where_the_request_wants_less_care_than_the_hops_site() {
+    for level in [Level::Plain, Level::Emulated] {
+        let mut lab = Lab::start(3, 149, ENFORCED).await;
+        let other = other_site(&lab).await;
+        let order = FetchOrder {
+            robots: RobotsWish::Ignore,
+            ..get(level, &format!("http://{SITE}/to-open"))
+        };
+        let refused = lab.pipeline.fetch(order).await.unwrap();
+        assert_eq!(refused.outcome, Outcome::RobotsDenied, "{level:?}");
+        assert_eq!(refused.reason.as_deref(), Some("robots_enforced"));
+        assert_eq!(refused.attempts.len(), 1, "{level:?}");
+        assert_eq!(count(&other, "/open").await, 0, "{level:?}");
+        lab.shut_down().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_jobs_page_waits_for_the_file_of_where_it_was_led_and_is_not_read_again_for_nothing() {
+    let mut world = World::new(4, SITES);
+    // The site cannot give its file at first.
+    let failed = AtomicBool::new(false);
+    world.script.when(move |job| {
+        (job.url.path() == "/robots.txt").then(|| {
+            if failed.swap(true, Ordering::SeqCst) {
+                file(job.url.as_str(), 200, RULES)
+            } else {
+                server_error(503)
+            }
+        })
+    });
+    world.script.then(led(START, PRIVATE));
+    let id = RequestId::new();
+    let (_keep, stop) = watch::channel(false);
+    let waiting = world
+        .pipeline
+        .fetch_for_job(id, get(Level::Human, START), None, stop.clone())
+        .await
+        .unwrap();
+    let JobFetch::Deferred(deferred) = waiting else {
+        panic!("the page did not wait: {waiting:?}");
+    };
+    assert_eq!(deferred.reason, Refusal::RobotsUnavailable);
+    let retry_at = deferred.retry_at.unwrap();
+    // Nothing is concluded while nobody knows.
+    assert!(
+        !world
+            .backend
+            .records()
+            .iter()
+            .any(|record| record.request_id == id)
+    );
+
+    let wait = (retry_at - world.now()).to_std().unwrap();
+    tokio::time::sleep(wait + Duration::from_secs(1)).await;
+    let mut earlier = world.backend.attempts();
+    earlier.retain(|attempt| attempt.request_id == id);
+    assert_eq!(earlier.len(), 1);
+    let again = world
+        .pipeline
+        .fetch_for_job(id, get(Level::Human, START), Some(earlier), stop)
+        .await
+        .unwrap();
+    let JobFetch::Finished(report) = again else {
+        panic!("the page did not end: {again:?}");
+    };
+    assert_eq!(report.outcome, Outcome::RobotsDenied);
+    assert_eq!(robots(&report)["url"], PRIVATE);
+    // The page was asked for once: the file was looked at first.
+    assert_eq!(pages(&world), [START]);
+    world.shut_down().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_that_waits_is_told_that_the_file_of_where_it_was_led_cannot_be_had() {
+    let mut world = World::new(4, SITES);
+    world
+        .script
+        .when(|job| (job.url.path() == "/robots.txt").then(|| blocked(Outcome::Forbidden, 1.0)));
+    let open = "https://enforced.example/open";
+    world.script.then(led(START, open));
+    let refused = world
+        .pipeline
+        .fetch(get(Level::Human, START))
+        .await
+        .unwrap();
+    assert_eq!(refused.outcome, Outcome::RobotsDenied);
+    assert_eq!(refused.reason.as_deref(), Some(ROBOTS_UNAVAILABLE));
+    assert!(refused.retry_at.is_some());
+    // Never `allowed` beside the refusal, and the address it is about.
+    assert_eq!(robots(&refused)["fetched"], false);
+    assert_eq!(robots(&refused)["allowed"], false);
+    assert_eq!(robots(&refused)["url"], open);
+    assert!(refused.last.unwrap().page.unwrap().dom_html.is_none());
+    assert_eq!(pages(&world), [START]);
+    world.shut_down().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn chromes_own_try_of_https_is_no_address_a_page_was_led_to() {
+    // Chrome tries an `http` address over https by itself and comes back by
+    // an internal 307. The site has no https, so the file of that origin
+    // can never be had; the one of the address that was asked for can.
+    let http = "http://enforced.example/open";
+    let tried = |to: &str| {
+        page_with(
+            http,
+            &json!({
+                "final_url": to,
+                "redirects": [
+                    { "url": "https://enforced.example/open", "status": 307, "location": to },
+                ],
+            }),
+        )
+    };
+    let elsewhere = "http://enforced.example/other";
+    for (to, outcome) in [(http, Outcome::Ok), (elsewhere, Outcome::RobotsDenied)] {
+        let mut world = World::new(4, SITES);
+        world.script.when(|job| {
+            (job.url.path() == "/robots.txt").then(|| {
+                if job.url.scheme() == "http" {
+                    file(job.url.as_str(), 200, RULES)
+                } else {
+                    timed_out()
+                }
+            })
+        });
+        world.script.then(tried(to));
+        let report = world.pipeline.fetch(get(Level::Human, http)).await.unwrap();
+        assert_eq!(report.outcome, outcome, "{to}: {:?}", report.reason);
+        world.shut_down().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_whose_way_asks_for_the_files_of_several_sites_is_one_refusal_at_most() {
+    // F67 and F53: the file of the page's own site cannot be had, then that
+    // of the site it is led to. The request is one refusal, met before its
+    // first attempt; one that was led there by an attempt is none.
+    let counted = counted::Counted::default();
+    let _recording = metrics::set_default_local_recorder(&counted);
+    let refusals = || counted.all("kage_scheduler_refusals_total");
+    let first = "https://enforced.example/start";
+    let second = "https://second.example/page";
+    let mut world = World::new(
+        6,
+        "defaults: { pacing: fast, active_hours: ignore }\n\
+         domains:\n  enforced.example: { robots: enforce }\n  \
+         second.example: { robots: enforce }\n",
+    );
+    let failed = AtomicBool::new(false);
+    world.script.when(move |job| {
+        (job.url.path() == "/robots.txt").then(|| {
+            let own = job.url.host_str() == Some("enforced.example");
+            if own && failed.swap(true, Ordering::SeqCst) {
+                file(job.url.as_str(), 200, RULES)
+            } else {
+                server_error(503)
+            }
+        })
+    });
+    let id = RequestId::new();
+    let (_keep, stop) = watch::channel(false);
+    let mut earlier = None;
+    for attempts in [0, 1] {
+        world.script.then(led(first, second));
+        let waiting = world
+            .pipeline
+            .fetch_for_job(id, get(Level::Human, first), earlier, stop.clone())
+            .await
+            .unwrap();
+        let JobFetch::Deferred(deferred) = waiting else {
+            panic!("the page did not wait: {waiting:?}");
+        };
+        assert_eq!(deferred.reason, Refusal::RobotsUnavailable);
+        assert_eq!(pages(&world).len(), attempts);
+        assert_eq!(
+            counted.of("kage_scheduler_refusals_total{reason=\"robots_unavailable\"}"),
+            1
+        );
+        assert_eq!(refusals(), 1);
+        let wait = (deferred.retry_at.unwrap() - world.now()).to_std().unwrap();
+        tokio::time::sleep(wait + Duration::from_secs(1)).await;
+        let mut made = world.backend.attempts();
+        made.retain(|attempt| attempt.request_id == id);
+        earlier = Some(made);
+    }
+    // A caller that waits, led to the second site by its first attempt.
+    let told = world
+        .pipeline
+        .fetch(get(Level::Human, first))
+        .await
+        .unwrap();
+    assert_eq!(told.reason.as_deref(), Some(ROBOTS_UNAVAILABLE));
+    assert_eq!(told.attempts.len(), 1);
+    assert_eq!(refusals(), 1);
+    world.shut_down().await;
+}
+
+/// The review of #124 (F53, D46)
+///
+/// The reason of an attempt whose client stopped at a redirect to a site
+/// whose scout its persona is, spelled out.
+const REDIRECT_SCOUT: &str = "redirect_scout";
+
+/// A page of a site whose file nobody keeps to, beside [`START`]'s own.
+const ELSEWHERE: &str = "https://other.example/page";
+const LOOSE: &str = "defaults: { pacing: fast, active_hours: ignore }\n\
+                     domains:\n  free.example: { robots: ignore }\n  \
+                     other.example: { robots: ignore }\n";
+const IGNORED: &str = "defaults: { pacing: fast, active_hours: ignore }\n\
+                       domains:\n  shop.other.test: { robots: ignore }\n";
+
+/// What Kage's own client (level 1) comes to that stopped at the redirect
+/// from `from` to `to` for `reason`: the site answered, and nothing was
+/// asked of `to`.
+fn stopped(from: &str, to: &str, reason: &str) -> AttemptOutput {
+    let mut output =
+        AttemptOutput::failed(Outcome::RobotsDenied, reason, Courtesy::Answered).finally();
+    output.final_url = Some(to.to_owned());
+    output.redirects = vec![from.to_owned()];
+    output.asked = vec![Url::parse(from).unwrap()];
+    output
+}
+
+/// A page Kage's own client was turned away from after a redirect from
+/// `from` to `to`.
+fn turned_away_http(from: &str, to: &str) -> AttemptOutput {
+    let mut output = blocked(Outcome::Forbidden, 1.0);
+    output.final_url = Some(to.to_owned());
+    output.redirects = vec![from.to_owned()];
+    output
+}
+
+/// Every `robots.txt` cannot be had the first time it is asked for, and is
+/// [`RULES`] from then on.
+fn rules_later(world: &World) {
+    let failed = AtomicBool::new(false);
+    world.script.when(move |job| {
+        (job.url.path() == "/robots.txt").then(|| {
+            if failed.swap(true, Ordering::SeqCst) {
+                file(job.url.as_str(), 200, RULES)
+            } else {
+                server_error(503)
+            }
+        })
+    });
+}
+
+/// What a fetch of the lab came to, which ends within a minute.
+async fn within(
+    fetch: impl Future<Output = Result<FetchReport, kage_scheduler::SchedulerError>>,
+) -> FetchReport {
+    tokio::time::timeout(Duration::from_secs(60), fetch)
+        .await
+        .expect("the request never ended")
+        .unwrap()
+}
+
+fn post(level: Level, url: &str) -> FetchOrder {
+    FetchOrder {
+        method: http::Method::POST,
+        body: Some("a=1".into()),
+        ..get(level, url)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_post_stopped_at_a_hop_whose_file_cannot_be_had_ends_and_is_never_deferred() {
+    let mut world = World::new(4, SITES);
+    rules_later(&world);
+    world.script.then(stopped(
+        START,
+        "https://enforced.example/open",
+        ROBOTS_UNAVAILABLE,
+    ));
+    let request = RequestId::new();
+    let (_keep, stop) = watch::channel(false);
+    let ran = world
+        .pipeline
+        .fetch_for_job(request, post(Level::Emulated, START), None, stop)
+        .await
+        .unwrap();
+    let JobFetch::Finished(report) = ran else {
+        panic!("the POST waited to be sent again: {ran:?}");
+    };
+    assert_eq!(report.outcome, Outcome::RobotsDenied);
+    assert_eq!(report.reason.as_deref(), Some(ROBOTS_UNAVAILABLE));
+    assert_eq!(pages(&world), [START]);
+    world.shut_down().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_post_taken_up_again_after_it_stopped_at_a_hop_is_not_sent_again() {
+    let mut world = World::new(4, SITES);
+    rules_later(&world);
+    // The process that sent it went away before it judged the hop: all
+    // there is of it is what it stored.
+    world.script.then(stopped(
+        START,
+        "https://enforced.example/open",
+        ROBOTS_UNAVAILABLE,
+    ));
+    let request = RequestId::new();
+    let (_keep, stop) = watch::channel(false);
+    let first = world
+        .pipeline
+        .fetch_for_job(request, get(Level::Emulated, START), None, stop.clone())
+        .await
+        .unwrap();
+    assert!(matches!(first, JobFetch::Deferred(_)), "{first:?}");
+    tokio::time::sleep(Duration::from_mins(10)).await;
+    let mut earlier = world.backend.attempts();
+    earlier.retain(|attempt| attempt.request_id == request);
+    let again = world
+        .pipeline
+        .fetch_for_job(request, post(Level::Emulated, START), Some(earlier), stop)
+        .await
+        .unwrap();
+    let JobFetch::Finished(report) = again else {
+        panic!("the POST did not end: {again:?}");
+    };
+    assert_eq!(report.outcome, Outcome::RobotsDenied);
+    assert_eq!(report.reason.as_deref(), Some(ROBOTS_UNAVAILABLE));
+    assert_eq!(pages(&world), [START], "the POST was sent again");
+    world.shut_down().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_post_stopped_for_its_scout_is_not_sent_again_by_another_persona() {
+    let mut world = World::new(3, LOOSE);
+    world.script.then(stopped(START, ELSEWHERE, REDIRECT_SCOUT));
+    let report = world
+        .pipeline
+        .fetch(post(Level::Emulated, START))
+        .await
+        .unwrap();
+    assert_eq!(report.outcome, Outcome::ProviderError);
+    assert_eq!(report.reason.as_deref(), Some(REDIRECT_SCOUT));
+    assert_eq!(pages(&world), [START], "the POST was sent again");
+    // A GET is made again.
+    world.script.then(stopped(START, ELSEWHERE, REDIRECT_SCOUT));
+    let read = world
+        .pipeline
+        .fetch(get(Level::Emulated, START))
+        .await
+        .unwrap();
+    assert_eq!(read.outcome, Outcome::Ok, "{:?}", read.reason);
+    assert_eq!(read.attempts.len(), 2);
+    world.shut_down().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_post_taken_up_again_after_it_stopped_for_its_scout_is_not_sent_again() {
+    let mut world = World::new(2, LOOSE);
+    world.script.then(stopped(START, ELSEWHERE, REDIRECT_SCOUT));
+    let request = RequestId::new();
+    let (_keep, stop) = watch::channel(false);
+    let first = world
+        .pipeline
+        .fetch_for_job(request, get(Level::Emulated, START), None, stop.clone())
+        .await
+        .unwrap();
+    assert!(matches!(first, JobFetch::Finished(_)), "{first:?}");
+    // What a process that went away after the first attempt stored.
+    let mut earlier = world.backend.attempts();
+    earlier.retain(|attempt| attempt.request_id == request);
+    earlier.truncate(1);
+    let asked = pages(&world).len();
+    let again = world
+        .pipeline
+        .fetch_for_job(request, post(Level::Emulated, START), Some(earlier), stop)
+        .await
+        .unwrap();
+    let JobFetch::Finished(report) = again else {
+        panic!("the POST did not end: {again:?}");
+    };
+    assert_eq!(report.outcome, Outcome::ProviderError);
+    assert_eq!(report.reason.as_deref(), Some(REDIRECT_SCOUT));
+    assert_eq!(pages(&world).len(), asked, "the POST was sent again");
+    world.shut_down().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_job_taken_up_again_judges_every_address_its_last_attempt_went_through() {
+    let mut world = World::new(4, SITES);
+    rules_later(&world);
+    let home = "https://free.example/home";
+    world.script.then(page_with(
+        START,
+        &json!({
+            "final_url": home,
+            "redirects": [
+                { "url": START, "status": 302, "location": PRIVATE },
+                { "url": PRIVATE, "status": 302, "location": home },
+            ],
+        }),
+    ));
+    let request = RequestId::new();
+    let (_keep, stop) = watch::channel(false);
+    let first = world
+        .pipeline
+        .fetch_for_job(request, get(Level::Human, START), None, stop.clone())
+        .await
+        .unwrap();
+    let JobFetch::Deferred(deferred) = first else {
+        panic!("the page did not wait: {first:?}");
+    };
+    let wait = (deferred.retry_at.unwrap() - world.now()).to_std().unwrap();
+    tokio::time::sleep(wait + Duration::from_secs(1)).await;
+    let mut earlier = world.backend.attempts();
+    earlier.retain(|attempt| attempt.request_id == request);
+    let again = world
+        .pipeline
+        .fetch_for_job(request, get(Level::Human, START), Some(earlier), stop)
+        .await
+        .unwrap();
+    let JobFetch::Finished(report) = again else {
+        panic!("the page did not end: {again:?}");
+    };
+    assert_eq!(report.outcome, Outcome::RobotsDenied);
+    assert_eq!(robots(&report)["url"], PRIVATE);
+    assert_eq!(
+        pages(&world),
+        [START],
+        "the site was asked again over a closed hop"
+    );
+    world.shut_down().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_scout_of_a_site_a_redirect_led_to_makes_no_later_attempt_of_the_request() {
+    for level in [Level::Emulated, Level::Human] {
+        let mut world = World::new(1, LOOSE);
+        let now = world.now();
+        world
+            .backend
+            .set_scout("other.example", id(1), now)
+            .await
+            .unwrap();
+        let backend = Arc::clone(&world.backend);
+        world.script.then_with(move |_| {
+            // The scout is ready only once the first attempt is under way.
+            backend.put_persona(persona(1, true), true, network(1));
+            if level == Level::Human {
+                let mut turned = led(START, ELSEWHERE);
+                turned.classification = blocked(Outcome::Forbidden, 1.0).classification;
+                turned
+            } else {
+                turned_away_http(START, ELSEWHERE)
+            }
+        });
+        let report = tokio::time::timeout(
+            Duration::from_hours(1),
+            world.pipeline.fetch(get(level, START)),
+        )
+        .await
+        .expect("the request never ended")
+        .unwrap();
+        assert_eq!(report.attempts[0].persona_id, Some(id(0)), "{level:?}");
+        assert!(
+            world.script.personas().iter().all(|one| *one != id(1)),
+            "{level:?}: the scout of the site a redirect led to made an attempt: {:?}",
+            world.script.personas()
+        );
+        world.shut_down().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_scout_a_browser_was_led_to_its_site_by_is_its_scout_no_more() {
+    let mut world = World::new(1, LOOSE);
+    let now = world.now();
+    world
+        .backend
+        .set_scout("other.example", id(0), now)
+        .await
+        .unwrap();
+    world.script.then(led(START, ELSEWHERE));
+    let read = world
+        .pipeline
+        .fetch(get(Level::Human, START))
+        .await
+        .unwrap();
+    assert_eq!(read.outcome, Outcome::Ok, "{:?}", read.reason);
+    assert_eq!(world.backend.scout_of("other.example"), None);
+    // It read a page of the site, which keeps it from scouting it.
+    let state = world.backend.domain_state(id(0), "other.example").unwrap();
+    assert!(state.last_request_at.is_some());
+    world.shut_down().await;
+}
+
+#[tokio::test]
+async fn kages_own_client_never_leads_a_persona_to_the_site_whose_scout_it_is() {
+    let mut lab = Lab::start(3, 149, IGNORED).await;
+    let other = other_site(&lab).await;
+    let site = kage_crawl::site::of_host(OTHER);
+    let scout = lab.personas[0].id;
+    lab.backend
+        .set_scout(&site, scout, chrono::Utc::now())
+        .await
+        .unwrap();
+    let url = format!("http://{SITE}/to-open");
+    let others: Vec<_> = lab.personas[1..].iter().map(|one| one.id).collect();
+    // Only the scout may make the attempt: it stops at the redirect, and a
+    // `POST` is not sent again by anybody.
+    let posted = within(Box::pin(lab.pipeline.fetch(FetchOrder {
+        exclude: others.clone(),
+        ..post(Level::Emulated, &url)
+    })))
+    .await;
+    assert_eq!(posted.outcome, Outcome::ProviderError);
+    assert_eq!(posted.reason.as_deref(), Some(REDIRECT_SCOUT));
+    assert_eq!(posted.attempts.len(), 1);
+    assert_eq!(
+        count(&lab.site, "/to-open").await,
+        1,
+        "the POST was sent again"
+    );
+    let alone = within(Box::pin(lab.pipeline.fetch(FetchOrder {
+        exclude: others,
+        ..get(Level::Emulated, &url)
+    })))
+    .await;
+    assert_eq!(count(&other, "/open").await, 0, "the scout read its site");
+    assert_eq!(alone.attempts[0].reason.as_deref(), Some(REDIRECT_SCOUT));
+    // Nobody else may make it.
+    assert_eq!(alone.outcome, Outcome::ProviderError);
+    assert_eq!(alone.reason.as_deref(), Some(REDIRECT_SCOUT));
+    // A session's persona is never another one: the request is refused.
+    let pinned = within(Box::pin(lab.pipeline.fetch(FetchOrder {
+        pin: Some(scout),
+        ..get(Level::Emulated, &url)
+    })))
+    .await;
+    assert_eq!(pinned.outcome, Outcome::ProviderError);
+    assert_eq!(pinned.reason.as_deref(), Some(SESSION_PERSONA_CONFLICT));
+    assert_eq!(count(&other, "/open").await, 0, "the scout read its site");
+    // Anybody else follows. Where the scout makes the first attempt, not
+    // knowing where it leads, it stops at the redirect again.
+    let read = within(Box::pin(lab.pipeline.fetch(get(Level::Emulated, &url)))).await;
+    assert_eq!(read.outcome, Outcome::Ok, "{:?}", read.reason);
+    let (last, before) = read.attempts.split_last().unwrap();
+    assert_ne!(last.persona_id, Some(scout));
+    assert!(
+        before
+            .iter()
+            .all(|one| one.reason.as_deref() == Some(REDIRECT_SCOUT))
+    );
+    assert_eq!(count(&other, "/open").await, 1);
+    lab.shut_down().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_attempt_stopped_at_a_hop_gives_back_the_breakers_trial_and_counts_as_a_page() {
+    let mut world = World::new(3, SITES);
+    rules(&world);
+    let site = "free.example";
+    let breaker = world.verdicts.breaker_rules(site);
+    for _ in 0..breaker.threshold {
+        let now = world.now();
+        world
+            .backend
+            .breaker_block(site, &breaker, now)
+            .await
+            .unwrap();
+    }
+    tokio::time::sleep(Duration::from_hours(3)).await;
+    world.script.then(stopped(
+        START,
+        "https://enforced.example/open",
+        ROBOTS_UNAVAILABLE,
+    ));
+    let began = world.now();
+    let read = world
+        .pipeline
+        .fetch(get(Level::Emulated, START))
+        .await
+        .unwrap();
+    assert_eq!(read.outcome, Outcome::Ok, "{:?}", read.reason);
+    assert_eq!(read.attempts.len(), 2);
+    assert!(
+        // The pause before another persona tries is drawn, and may pass a
+        // minute; a trial that was kept is held for ten.
+        world.now() - began < chrono::Duration::minutes(5),
+        "the next attempt waited for a trial nobody held: {}",
+        world.now() - began
+    );
+    let held = world.backend.breaker(site).unwrap();
+    assert_eq!(held.trial_started_at, None);
+    // The site was asked twice: both are pages of the personas' days.
+    let asked: u32 = (0..3)
+        .filter_map(|one| world.backend.domain_state(id(one), site))
+        .map(|state| state.requests_today)
+        .sum();
+    assert_eq!(asked, 2);
+    world.shut_down().await;
+}
+
+/// The draw of a scout ranks the personas by a seed of the site and of
+/// each: one of three, always the same, comes first. Each makes the
+/// attempt in turn, so that one of them is first in the draw.
+#[tokio::test(start_paused = true)]
+async fn whoever_a_redirect_led_toward_a_site_is_never_chosen_as_its_scout() {
+    for attempter in 0..3 {
+        let mut world = World::new(3, SITES);
+        rules(&world);
+        world.script.then(stopped(
+            START,
+            "https://enforced.example/open",
+            ROBOTS_UNAVAILABLE,
+        ));
+        let others = (0..3).filter(|one| *one != attempter).map(id).collect();
+        let read = world
+            .pipeline
+            .fetch(FetchOrder {
+                exclude: others,
+                ..get(Level::Emulated, START)
+            })
+            .await
+            .unwrap();
+        assert_eq!(read.outcome, Outcome::Ok, "{attempter}: {:?}", read.reason);
+        let scout = world.backend.scout_of("enforced.example");
+        assert!(
+            scout.is_some() && scout != Some(id(attempter)),
+            "{attempter}: the persona that was led there became the scout"
+        );
+        world.shut_down().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_that_hung_up_while_the_file_of_where_it_was_led_was_had_is_told_so() {
+    let mut world = World::new(4, SITES);
+    rules(&world);
+    world.script.takes(Duration::from_secs(10));
+    let open = "https://enforced.example/open";
+    world
+        .script
+        .when(move |job| (job.url.path() != "/robots.txt").then(|| led(job.url.as_str(), open)));
+    // The first request's scout asks for the file; the second waits for it.
+    let pipeline = world.pipeline.clone();
+    let first = tokio::spawn(async move {
+        pipeline
+            .fetch(get(Level::Human, "https://a.example/x"))
+            .await
+            .unwrap()
+    });
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let request = RequestId::new();
+    let waited = tokio::time::timeout(
+        Duration::from_secs(13),
+        world
+            .pipeline
+            .fetch_sync_as(request, get(Level::Human, "https://b.example/y")),
+    )
+    .await;
+    assert!(waited.is_err(), "the caller did not hang up: {waited:?}");
+    let first = first.await.unwrap();
+    assert_eq!(first.outcome, Outcome::Ok, "{:?}", first.reason);
+    tokio::time::sleep(Duration::from_mins(1)).await;
+    let records = world.backend.records();
+    let record = records
+        .iter()
+        .find(|record| record.request_id == request)
+        .unwrap();
+    assert_eq!(record.outcome, Outcome::RobotsDenied);
+    assert_eq!(record.reason.as_deref(), Some(ROBOTS_UNAVAILABLE));
+    world.shut_down().await;
+}

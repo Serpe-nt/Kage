@@ -138,6 +138,24 @@ impl SiteScoutRepo<'_> {
         Ok(())
     }
 
+    /// Takes a persona off as the scout of a site, when it still is: a
+    /// redirect led it to one of the site's pages (F53, D46). The next
+    /// file the site needs chooses another.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the query fails.
+    pub async fn clear(&self, site: &str, persona: PersonaId) -> Result<(), StoreError> {
+        sqlx::query!(
+            "DELETE FROM site_scouts WHERE site = $1 AND persona_id = $2",
+            site,
+            persona.as_uuid(),
+        )
+        .execute(self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// The personas that have asked a host of a site for a page after
     /// `since` and are not its scout: its readers. A host belongs to
     /// a site when it is the site's registrable domain or ends in a dot and

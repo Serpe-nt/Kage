@@ -139,6 +139,40 @@ version's date is the day, in UTC, its tag was made.
   of each composition on the German layout in both engines (spec §10.4).
   Nothing a page sees changed; what was fixed is the test, which checked
   three key presses.
+- **Where a redirect leads is checked by `robots.txt` and a crawl's `deny`
+  patterns too (F53).** Only the address asked for was: a redirect to a page
+  the site's enforced file disallows, or a crawl's `deny` names, was read,
+  returned, and its links followed. Levels 0 and 1 now do not ask for such an
+  address. A browser follows redirects by itself and is not intercepted, so
+  its page is judged once it is there and dropped. The request ends
+  `robots_denied`, or `provider_error` with the new reason `redirect_denied`
+  for a `deny` pattern, with the address as its `final_url`. Each address is
+  judged under the policy of its own site; under `report` the page is kept and
+  the result says what the file says. `robots` in a result has a new member
+  `url`, there when the verdict is about another address than the one asked
+  for (a redirect's, or a flow's). Where an enforced file of the other site is
+  not known yet, the site's scout asks for it first: at levels 0 and 1 the
+  first attempt ends `robots_denied`, `robots_unavailable`, and the next one
+  follows the redirect and spends no retry, so the first address is asked
+  twice. A `POST` is not sent twice, also by a job, which does not wait for
+  the file, or after a restart: it ends at once. A persona is never led to a
+  page of a site whose `robots.txt` scout it is (D46): at level 1 the attempt
+  stops at the redirect (`provider_error`, the new reason `redirect_scout`)
+  and another persona makes it, and a session's request ends
+  `session_persona_conflict`; a browser cannot be stopped, and the persona it
+  took there is that site's scout no more. The scouts of every site a
+  request's redirects reached make none of its later attempts, and an attempt
+  stopped at a redirect is no half-open breaker's trial. An attempt stores the
+  addresses it went through (`attempts.redirects`, migration 0023), and a job
+  taken up again judges each of them before it asks anything. Flows report as
+  before and are not refused for a redirect. A request's own `robots` is held
+  against the policy of the site a redirect leads to as well
+  (`robots_enforced`, `robots_ignored`). Where every site on the way has
+  `robots: ignore`, the default, and a crawl has no `deny`, the scout's rule
+  still holds: a site may have a scout under `ignore` too, whose proxy its
+  level 0 traffic leaves by (spec §25). A level 1 persona is then not led to
+  its site, and a persona that went there by a redirect has read it, which
+  counts as a page of its day there. Nothing else changes for such sites.
 
 ## [2.1.0] - 2026-12-21
 

@@ -41,6 +41,7 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use async_trait::async_trait;
 use bytes::{Bytes, BytesMut};
 use http::header::{ACCEPT, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION, REFERER};
 use http::{Method, StatusCode, Uri, Version};
@@ -75,6 +76,42 @@ pub enum Guard {
     OperatorEndpoint,
 }
 
+/// Who says whether the target of a redirect may be asked for, besides the
+/// SSRF guard: the site's `robots.txt` and a crawl's `deny` patterns
+/// (spec §14, F53). Kage knows them, the client follows the redirects: it
+/// asks before every hop after the first address.
+#[async_trait]
+pub trait HopRules: Send + Sync + std::fmt::Debug {
+    /// Whether the redirect target `url` may be asked for.
+    ///
+    /// # Errors
+    ///
+    /// Why it may not, as a stable name. The hop is not asked for and the
+    /// fetch ends [`HttpError::HopRefused`].
+    async fn may_ask(&self, url: &Url) -> Result<(), &'static str>;
+}
+
+/// Asks `rules` about hop `hop` of a chain. The first address (hop 0) is
+/// whoever made the request's to judge.
+pub(crate) async fn check_hop(
+    rules: Option<&dyn HopRules>,
+    url: &Url,
+    hop: usize,
+) -> Result<(), HttpError> {
+    match rules {
+        Some(rules) if hop > 0 => {
+            rules
+                .may_ask(url)
+                .await
+                .map_err(|reason| HttpError::HopRefused {
+                    url: url.to_string(),
+                    reason,
+                })
+        }
+        _ => Ok(()),
+    }
+}
+
 /// What to fetch.
 #[derive(Debug, Clone)]
 pub struct FetchSpec {
@@ -100,6 +137,9 @@ pub struct FetchSpec {
     pub max_body_bytes: Option<usize>,
     /// Redirect hops to follow; the client's setting when `None`.
     pub max_redirects: Option<usize>,
+    /// Who says whether a redirect's target may be asked for; `None` for
+    /// the guard alone.
+    pub hop_rules: Option<Arc<dyn HopRules>>,
     /// Whether to fetch the page's own assets afterwards; the client's
     /// setting when `None`.
     pub fetch_subresources: Option<bool>,
@@ -121,6 +161,7 @@ impl FetchSpec {
             timeout: None,
             max_body_bytes: None,
             max_redirects: None,
+            hop_rules: None,
             fetch_subresources: None,
             seed: None,
         }
@@ -140,6 +181,7 @@ impl FetchSpec {
             timeout: None,
             max_body_bytes: None,
             max_redirects: Some(0),
+            hop_rules: None,
             fetch_subresources: Some(false),
             seed: None,
         }
@@ -820,6 +862,7 @@ impl HttpClient {
         loop {
             check_addresses(self.resolver.as_deref(), trail).await?;
             let url = trail.current().clone();
+            check_hop(spec.hop_rules.as_deref(), &url, trail.redirects()).await?;
             asked.push(url.clone());
             let incoming = self
                 .send(Outgoing {
