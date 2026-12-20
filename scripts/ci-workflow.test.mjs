@@ -43,6 +43,15 @@ test('every end-to-end script is in one leg of e2e', () => {
   );
 });
 
+test('no image leaves its job but those a release publishes (ADR 0008)', () => {
+  const images = /^published_images := "(.*)"$/m.exec(read('justfile'))[1].split(' ');
+  const released = [...read('.github/workflows/release.yaml').matchAll(/^ +- name: (kage[\w-]*)$/gm)];
+  assert.deepEqual(images, released.map(([, name]) => `${name}:dev`));
+  assert.match(read('justfile'), /^    docker save \{\{ published_images \}\} \|/m);
+  assert.equal(read('justfile').match(/docker save/g).length, 1);
+  assert.doesNotMatch(workflow, /docker (save|push)/);
+});
+
 test('every part of the parity suites has a job', () => {
   const parts = Number(/^const PARITY_PARTS = (\d+);$/m.exec(read('sidecar/vitest.config.ts'))[1]);
   const listed = /^ +part: \[(.*)\]$/m.exec(jobs.get('node-parity'))[1].split(', ');

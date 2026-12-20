@@ -161,9 +161,9 @@ queue. Each job calls the same `just` targets a developer runs locally, and
 | `node-parity`, four legs | `test-node-part parity-<engine>-<n>` | each engine's parity suite, in two parts |
 | `node-coverage` | `cov-node-merge` | 80 % line coverage on each of the sidecar's five packages, from the five parts above together; fails when a part is missing |
 | `security` | `deny`, `hardening`, `secrets`, `sbom` | cargo-deny, cargo-audit, pnpm audit, sidecar license policy, `openssl-sys` check, the container checklist on the Dockerfiles and compose files, gitleaks, CycloneDX SBOMs |
-| `images` | `build-images`, `save-images` | image builds; the jobs below load them from the run's `images` artifact |
-| `image-checks` | `hardening-images`, `scan-images`, `sbom-images` | the container checklist on the images, Trivy (fixable HIGH and CRITICAL), SBOM per image |
-| `e2e`, four legs | `test-e2e <scripts>` | the stack end to end and the load test's design A |
+| `images` | `build-images kage browser-chromium`, `save-images` | the builds of the two published images; the jobs below load them from the run's `images` artifact |
+| `image-checks` | `load-images`, `build-images browser-firefox`, `hardening-images`, `scan-images`, `sbom-images` | the container checklist on the images, Trivy (fixable HIGH and CRITICAL), SBOM per image |
+| `e2e`, four legs | `load-images`, `build-images browser-firefox`, `test-e2e <scripts>` | the stack end to end and the load test's design A |
 | `mutants` | `mutants-diff` | reported on every pull request: the mutants of the lines it changes in `kage-core`, as far as a 26-minute budget reaches (the job ends green when the budget is spent, so the run is not cancelled and the CI badge does not read it as failing); the gate (70 % on `kage-core`, `just mutants`) is run before a milestone is merged |
 | `coverage-badge` | none | on a push to `main` only: writes the figure `cov-rust` measured to the `gh-pages` branch ("Badges" below); not a check, and `ci-ok` does not wait for it |
 | `ci-ok` | none | fails unless every job above but `mutants` and `coverage-badge` passed |
@@ -182,14 +182,19 @@ in the pull request that split it, [Serpe-nt/Kage#120](https://github.com/Serpe-
   over `PARITY_PARTS` of them, whose tests take turns by their place in the
   file, and `rest`, every other file. `just test` and `just cov` still run
   all of it on one machine.
-- **The images are built once** and handed to the jobs that need them.
+- **The images a release publishes are built once** and handed to the jobs
+  that need them as an artifact. The Firefox image never is: anyone signed in
+  to GitHub can download an artifact of a public repository, and the image
+  holds Microsoft's and Apple's fonts (ADR 0008). Each job that needs it
+  builds it.
 - **The end-to-end scripts need nothing of each other**: each starts a stack
   of its own. `just test-e2e crawl load` runs the ones named.
 
 When a chain grows, raise `PARITY_PARTS` and the matrix of `node-parity`, or
 move a script to another leg of `e2e`. `scripts/ci-workflow.test.mjs` (in the
 `node` job) fails when a part or a script has no leg, when a script is in two,
-or when `ci-ok` does not wait for a job. GitHub runs 20 jobs of one account at
+when `ci-ok` does not wait for a job, or when an image a release does not
+publish would be handed on. GitHub runs 20 jobs of one account at
 a time, over all its repositories, and a run starts with 11: more legs shorten
 one run and make two at once wait.
 

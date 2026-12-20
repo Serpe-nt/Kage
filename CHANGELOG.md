@@ -1324,8 +1324,8 @@ version's date is the day, in UTC, its tag was made.
 
 - **A pull request's CI run is half as long and runs every test (F224,
   F58).** The sidecar's suite runs once, under coverage, in five parts side
-  by side; it ran twice, one browser after the other. The images are built
-  once and the end-to-end scripts run on them in four legs; Rust's coverage
+  by side; it ran twice, one browser after the other. The two published
+  images are built once and the end-to-end scripts run on them in four legs; Rust's coverage
   runs beside its tests. `ci-ok` is still the one required check, waits for
   every part, and no longer passes when one was skipped. The mutants of a
   pull request are those of the lines it changes (`just mutants-diff`), and

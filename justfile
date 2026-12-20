@@ -44,6 +44,11 @@ compose := "docker compose --file deploy/compose.yaml"
 # Image tags built by `build-images`; they match the defaults in deploy/compose.yaml.
 images := "kage:dev kage-browser-chromium:dev kage-browser-firefox:dev"
 
+# Those a release publishes, and so the only ones that may leave the machine
+# that built them: the Firefox image holds fonts nobody may pass on (ADR
+# 0008), and anyone signed in to GitHub can download a CI artifact.
+published_images := "kage:dev kage-browser-chromium:dev"
+
 # Spec §21: these crates must keep at least this line coverage. kage-store
 # joined the list in M1, kage-http in M3, kage-browser in M4,
 # kage-persona in M6 and kage-scheduler in M7
@@ -420,15 +425,16 @@ sbom:
 
 # --- Images ------------------------------------------------------------------
 
-# Docker images for kage and both sidecar variants.
-build-images: setup-env
-    {{ compose }} build
+# Docker images for kage and both sidecar variants, or for the compose
+# services named: `just build-images browser-firefox`.
+build-images *services: setup-env
+    {{ compose }} build {{ services }}
 
-# The built images as one file, and back: CI builds them in one job and
-# tests them in others.
+# The published images as one file, and back: CI builds them in one job and
+# tests them in others, which build the Firefox image themselves.
 save-images:
     mkdir -p target
-    docker save {{ images }} | zstd -T0 --force -o target/images.tar.zst
+    docker save {{ published_images }} | zstd -T0 --force -o target/images.tar.zst
 
 load-images:
     zstd --decompress --stdout target/images.tar.zst | docker load
