@@ -1,0 +1,680 @@
+/**
+ * Whose print a PDF is, on the real Camoufox (F262): every print of a
+ * browser ends in one file, a page's own `window.print()` too, and lands
+ * long after the page that asked for it went. It needs the pinned Camoufox
+ * build and Xvfb (`just setup-camoufox`) and a user that is not root.
+ *
+ * The pages come from names below `localhost`, always through the proxy:
+ * there a page can be cross-origin isolated without TLS, and Firefox gives
+ * the tab another process for it and for the page after it.
+ */
+import { EventEmitter, once } from 'node:events';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createServer, type Server, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { constants, inflateSync } from 'node:zlib';
+
+import type { CaptureOptions, FlowEvent } from '@kage/contract';
+import {
+  ArtifactWriter,
+  PrintUnavailable,
+  silentLog,
+  type Engine,
+  type EngineContext,
+  type FingerprintDocument,
+} from '@kage/engine-core';
+import { startTestProxy } from '@kage/engine-core/testing';
+import type { Page } from 'playwright-core';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import type { FirefoxContext, FirefoxContextParts } from './context.js';
+import { createEngine } from './index.js';
+
+/**
+ * A page that shows `own` pages to the prints it asks for itself, if it
+ * says no other number, and `asked` pages to any other, so that a PDF says whose it is.
+ *
+ * @param script what it does once it is there; `call()` prints the page, `call(9)` with nine pages.
+ */
+function page(own: number, asked: number, script = '', body = ''): string {
+  return `<!doctype html><meta charset=utf-8><title>print</title>
+<style>.p{break-after:page}</style><h1>print</h1>${body}<div id=d></div><script>
+let own = 0;
+const line = '<p>lorem ipsum dolor sit amet</p>'.repeat(20);
+const fill = (n) => { document.getElementById('d').innerHTML = ('<div class=p>' + line + '</div>').repeat(n); };
+addEventListener('beforeprint', () => fill(own || ${String(asked)}));
+const call = (pages = ${String(own)}) => { own = pages; window.print(); own = 0; };
+const stall = (ms) => { const end = performance.now() + ms; while (performance.now() < end); };
+/** Once the page is printed for another, and before that print begins. */
+const asPrinted = (act) => addEventListener('beforeprint', () => { if (!own) act(); });
+${script}
+</script>`;
+}
+
+/** Why no file is taken after the keys: the prints that were told of, the open page's, and the files. */
+const refusal = (prints: number, own: number, files: number) =>
+  `after the keys ${String(prints)} prints began, ${String(own)} of them of the open page, and ${String(files)} files came: whose file Firefox wrote is not certain, so none is taken`;
+
+/** Why nothing is printed where a page did not answer before it went. */
+const UNHEARD =
+  'a page before this one, or a frame in a process of its own, may have printed unheard: whose file Firefox wrote is not certain, so none is taken';
+
+const FRAME = '<iframe src="/inner"></iframe>';
+
+/** A page that prints itself with nine pages, tells the server so, and is held up for 3 s as it does; `?leave` sends its tab on first. */
+const HELD = JSON.stringify(
+  page(
+    9,
+    4,
+    `const leaves = location.search.includes('leave');
+     addEventListener('beforeprint', () => { if (own) navigator.sendBeacon('/began'); });
+     for (let i = 0; i < 6; i += 1) addEventListener('beforeprint', () => { if (own) stall(500); });
+     setTimeout(() => { if (leaves) location.href = '/asked'; call(); }, 1500);`,
+  ),
+).replaceAll('</', '<\\/');
+
+const PAGES: Readonly<Record<string, string>> = {
+  '/asked': page(4, 4),
+  // Longer than what `/late` prints of itself.
+  '/more': page(5, 5),
+  // Five long prints of its own, which land some seconds after it went.
+  '/long': page(70, 4, 'setTimeout(() => { for (let i = 0; i < 5; i += 1) call(); }, 120);'),
+  // Cross-origin isolated (`?isolated`), so that the next page is in another
+  // process and does not wait for this one, which takes its time before its
+  // own print begins: that ends while the next page is printed.
+  '/late': page(
+    1,
+    4,
+    "addEventListener('beforeprint', () => { if (own) stall(1200); }); setTimeout(() => call(), 120);",
+  ),
+  // Its print for another never begins: there is nothing left to print.
+  // `?long` is at it for as long as a print of `/held` takes to come.
+  '/gone': page(
+    1,
+    4,
+    "asPrinted(() => { stall(location.search.includes('long') ? 4000 : 400); document.documentElement.remove(); });",
+  ),
+  // Prints itself just after the keys.
+  '/echo': page(
+    2,
+    4,
+    'let once = false; asPrinted(() => { if (!once) { once = true; setTimeout(() => call(), 1); } });',
+  ),
+  '/inner': page(1, 1),
+  '/frame': page(2, 4, "asPrinted(() => { frames[0].eval('call()'); });", FRAME),
+  '/frame-instead': page(
+    2,
+    4,
+    "asPrinted(() => { frames[0].eval('call()'); document.documentElement.remove(); });",
+    FRAME,
+  ),
+  // A cross-origin isolated page, whose frame of another site is in another
+  // process and prints itself while the page is held up in its own print.
+  '/isolated': page(
+    2,
+    4,
+    "asPrinted(() => { frames[0].postMessage('print', '*'); stall(800); document.documentElement.remove(); });",
+    '<iframe src="http://frame.localhost/told?isolated"></iframe>',
+  ),
+  '/told': page(1, 1, 'onmessage = () => call();'),
+  // A tab it opened prints in place of it.
+  '/popup-instead': page(
+    2,
+    4,
+    "let other; onclick = () => { other ??= open('/inner'); setTimeout(() => { document.body.dataset.opened = ''; }, 1000); }; asPrinted(() => { other.eval('call()'); document.documentElement.remove(); });",
+  ),
+  // As pages print a receipt: a frame written and printed, unasked.
+  '/receipt': page(
+    2,
+    4,
+    `const frame = document.createElement('iframe'); document.body.prepend(frame);
+     setTimeout(() => frame.contentWindow.print(), 100);`,
+  ),
+  // Writes itself anew, which drops every listener of the document.
+  '/rewritten': `<!doctype html><script>addEventListener('load', () => setTimeout(() => {
+    document.open(); document.write(${JSON.stringify('<!doctype html><style>.p{break-after:page}</style>' + '<p class=p>again</p>'.repeat(4))}); document.close();
+  }, 50));</script>`,
+  '/frames': page(4, 4, '', `${FRAME}<iframe src="http://frame.localhost/inner"></iframe>`),
+  // Writes itself anew, so that nobody hears its prints, and prints itself
+  // long after its tab closed: that ends the handler that runs and no other.
+  '/held': `<!doctype html><script>addEventListener('load', () => setTimeout(() => {
+    document.open(); document.write(${HELD}); document.close();
+  }, 50));</script>`,
+  // The same, whose process a service worker holds too.
+  '/held-by-worker': `<!doctype html><script>navigator.serviceWorker.register('/worker.js').then(() => navigator.serviceWorker.ready).then(() => {
+    document.open(); document.write(${HELD}); document.close();
+  });</script>`,
+  '/worker.js':
+    "addEventListener('install', () => skipWaiting()); addEventListener('fetch', () => undefined);",
+  '/shop': page(4, 4),
+  // Opens a tab whose address the server answers when the test says so:
+  // until then the driver does not report that tab.
+  '/opens': page(
+    2,
+    4,
+    "onclick = () => { open('/withheld', '_blank', new URL(location).searchParams.get('as')); setTimeout(() => { document.body.dataset.opened = ''; }, 300); };",
+  ),
+  // Keeps the keys from the browser and prints itself as it is given them.
+  '/on-key': page(
+    9,
+    4,
+    "onclick = () => { document.body.dataset.opened = ''; }; addEventListener('keydown', (event) => { if (event.key !== 'p') return; event.preventDefault(); const how = location.search; if (how === '?then') Promise.resolve().then(() => call()); else if (how === '?later') setTimeout(() => call(), 0); else call(); });",
+  ),
+  // What each key finds: the next number of every kind the window counts out.
+  '/counts': `<!doctype html><body>counts<script>
+    const found = [];
+    const note = (event) => {
+      const row = [event.type, event.key ?? ''];
+      for (const ask of [setTimeout, requestAnimationFrame, requestIdleCallback]) row.push(ask(() => {}));
+      found.push(row);
+      setTimeout(() => { document.body.dataset.found = JSON.stringify(found); }, 50);
+    };
+    for (const type of ['keydown', 'keyup']) addEventListener(type, note);
+  </script>`,
+  // Says what its window holds, in every kind of tab and frame.
+  '/worlds': `<!doctype html><body><script>
+    const tell = (where) => setTimeout(() => {
+      const names = Object.getOwnPropertyNames(window).filter((name) => /kage|print/i.test(name));
+      new Image().src = 'http://print.localhost/told-of?' + new URLSearchParams({ where, names });
+    }, 300);
+    onclick = () => {
+      if (window.frames.length === 0) return;
+      if (document.body.dataset.opened === undefined) open('/worlds?as=popup');
+      else open('/worlds?as=noopener', '_blank', 'noopener');
+      setTimeout(() => { document.body.dataset.opened = ''; }, 1500);
+    };
+    const as = new URL(location).searchParams.get('as') ?? 'top';
+    tell(as);
+    if (as === 'top') document.body.innerHTML = '<h1>x</h1><iframe src="/worlds?as=frame"></iframe><iframe src="http://frame.localhost/worlds?as=foreign"></iframe><iframe src="/worlds?as=rewritten"></iframe>';
+    if (as === 'rewritten') onload = () => setTimeout(() => {
+      document.open();
+      document.write('<body><script>(' + tell + ')("anew")</' + 'script>');
+      document.close();
+    }, 500);
+  </script>`,
+};
+
+/** How many pages a PDF has, as Firefox writes one: its objects are in deflated streams. */
+function pagesOf(data: Buffer): number {
+  const raw = data.toString('latin1');
+  const streams = [...raw.matchAll(/stream\r?\n/g)].map((found) => {
+    try {
+      return inflateSync(data.subarray(found.index + found[0].length), {
+        finishFlush: constants.Z_SYNC_FLUSH,
+      }).toString('latin1');
+    } catch {
+      return '';
+    }
+  });
+  return (raw + streams.join('')).match(/\/Type\s*\/Page[^s]/g)?.length ?? 0;
+}
+
+const capture = (pdf: boolean): CaptureOptions => ({
+  dom: false,
+  raw: false,
+  xhr: null,
+  console: false,
+  screenshot: null,
+  pdf: pdf ? {} : null,
+});
+
+// Room for a slow shared runner.
+describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
+  let server: Server;
+  let proxy: Awaited<ReturnType<typeof startTestProxy>>;
+  let root = '';
+  let engine: Engine;
+  let persona: FingerprintDocument;
+  let count = 0;
+  /** The `Cookie` header of the last request for a path. */
+  const sent = new Map<string, string | undefined>();
+  /** A page said that its own print begins. */
+  const told = new EventEmitter();
+  /** The requests for `/withheld` that wait for their answer. */
+  let withheld: ServerResponse[] = [];
+  /** What was asked for, and when a request was given up before its answer. */
+  let asked: string[] = [];
+  /** Answers them with a page in a process of its own, which prints itself as soon as it can. */
+  const answer = () => {
+    for (const response of withheld.splice(0)) {
+      response.writeHead(200, {
+        'content-type': 'text/html',
+        'cross-origin-opener-policy': 'same-origin',
+        'cross-origin-embedder-policy': 'require-corp',
+      });
+      response.end(PAGES['/held']?.replace('1500', '30'));
+    }
+  };
+
+  beforeAll(async () => {
+    server = createServer((request, response) => {
+      const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
+      const body = PAGES[url.pathname];
+      sent.set(url.pathname, request.headers.cookie);
+      asked.push(url.pathname + (url.pathname === '/told-of' ? url.search : ''));
+      if (url.pathname === '/began') {
+        told.emit('began');
+      }
+      if (url.pathname === '/withheld') {
+        withheld.push(response);
+        response.on('close', () => {
+          asked.push(response.writableFinished ? 'answered' : 'given up');
+        });
+        return;
+      }
+      response.writeHead(body === undefined ? 404 : 200, {
+        'content-type': url.pathname.endsWith('.js') ? 'text/javascript' : 'text/html',
+        ...(url.searchParams.has('cookie') ? { 'set-cookie': 'own=1; Path=/' } : {}),
+        ...(url.searchParams.has('isolated')
+          ? {
+              'cross-origin-opener-policy': 'same-origin',
+              'cross-origin-embedder-policy': 'require-corp',
+              'cross-origin-resource-policy': 'cross-origin',
+            }
+          : {}),
+      });
+      // Slow: the page before it is there for a while yet.
+      setTimeout(() => response.end(body ?? ''), url.searchParams.has('slow') ? 600 : 0);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    proxy = await startTestProxy({ httpPort: (server.address() as AddressInfo).port });
+    root = await mkdtemp(path.join(tmpdir(), 'kage-print-firefox-'));
+    engine = await createEngine({
+      personasDir: path.join(root, 'personas'),
+      allowCrossOsClaims: false,
+      gl: 'llvmpipe',
+      selftestPages: [],
+      log: silentLog,
+    });
+    persona = (
+      await engine.generatePersona({
+        seed: 'ab'.repeat(32),
+        claimed_os: 'windows',
+        languages: ['de-DE', 'de', 'en'],
+        screen: { max_width: 1920, max_height: 1080 },
+      })
+    ).fingerprint as FingerprintDocument;
+  }, 120_000);
+
+  afterAll(async () => {
+    await engine.close();
+    await proxy.stop();
+    server.close();
+    await rm(root, { recursive: true, force: true });
+  }, 120_000);
+
+  const env = () => ({
+    artifacts: new ArtifactWriter(path.join(root, 'artifacts')),
+    defaultArtifactPrefix: 'print',
+  });
+  const pages = async (pdf: { path: string } | null) =>
+    pdf === null ? null : pagesOf(await readFile(path.join(root, 'artifacts', pdf.path)));
+
+  /** Runs `act` in a context of its own. */
+  const withContext = async (act: (context: EngineContext) => Promise<void>) => {
+    count += 1;
+    const context = await engine.openContext({
+      persona_id: '0199c1f2-6b7a-7c3e-9d41-2f8a5b6c7d8e',
+      fingerprint: persona,
+      proxy: { server: proxy.server, username: proxy.username, password: proxy.password },
+      locale: 'de-DE',
+      languages: ['de-DE', 'de', 'en'],
+      timezone: 'Europe/Berlin',
+      geolocation: { latitude: 52.52, longitude: 13.405, accuracy_m: 35 },
+      screen: { width: 1920, height: 1080, dpr: 1, color_depth: 24 },
+      profile_dir: `personas/p${String(count)}`,
+    });
+    try {
+      await act(context);
+    } finally {
+      await context.close();
+    }
+  };
+
+  /** Loads a page; resolves with how many pages its PDF has, `null` without one, or why there is none. */
+  const load = async (
+    context: EngineContext,
+    address: string,
+    { pdf = false, tab, restMs = 0 }: { pdf?: boolean; tab?: string; restMs?: number } = {},
+  ): Promise<number | string | null> => {
+    try {
+      const result = await context.navigate(
+        {
+          url: address.startsWith('http') ? address : `http://print.localhost/${address}`,
+          wait: { until: 'load', extra_ms: restMs },
+          capture: capture(pdf),
+          ...(tab === undefined ? {} : { tab }),
+        },
+        env(),
+      );
+      if (result.error?.code === 'aborted') {
+        // Firefox loads nothing into a tab whose page is about to print.
+        return await load(context, address, { pdf, restMs, ...(tab === undefined ? {} : { tab }) });
+      }
+      expect(result.error).toBeNull();
+      return await pages(result.pdf);
+    } catch (error) {
+      if (error instanceof PrintUnavailable) {
+        return error.message;
+      }
+      throw error;
+    }
+  };
+
+  it('is the page asked for, where another request’s page printed itself at length', async () => {
+    await withContext(async (context) => {
+      await load(context, 'long');
+      // Its prints land some seconds on, while the next request's page is printed.
+      expect(await load(context, 'asked', { pdf: true, restMs: 5_000 })).toBe(4);
+    });
+  });
+
+  it('is the page asked for, where the page before in the same tab prints itself only once it went, out of another process', async () => {
+    await withContext(async (context) => {
+      expect(await load(context, 'asked', { pdf: true, tab: 'job' })).toBe(4);
+      await load(context, 'late?isolated', { tab: 'job' });
+      // On a slow machine that print may hold the page up as it is asked.
+      const printed = await load(context, 'more?slow', { pdf: true, tab: 'job' });
+      expect([5, UNHEARD]).toContain(printed);
+      expect(context.worn).toBe(printed === 5 ? null : UNHEARD);
+    });
+  });
+
+  it('is none, where the page takes its own print back while that of the page before lands', async () => {
+    await withContext(async (context) => {
+      expect(await load(context, 'asked', { pdf: true, tab: 'job' })).toBe(4);
+      await load(context, 'late?isolated', { tab: 'job' });
+      const printed = await load(context, 'gone?slow', { pdf: true, tab: 'job' });
+      expect([refusal(1, 1, 0), UNHEARD]).toContain(printed);
+      // Its next request gets another browser.
+      expect(context.worn).toBe(printed);
+    });
+  });
+
+  it('is the page’s or none, where the page prints itself just after the keys', async () => {
+    await withContext(async (context) => {
+      expect(String(await load(context, 'echo', { pdf: true }))).toMatch(/^4$|is not certain/);
+    });
+  });
+
+  it.each([
+    ['frame', refusal(2, 1, 2)],
+    // Only the frame's file is there.
+    ['frame-instead', refusal(2, 1, 1)],
+    ['isolated?isolated', expect.stringContaining('may have printed unheard')],
+  ])('is never a frame’s that prints as the page does (%s)', async (address, reason) => {
+    await withContext(async (context) => {
+      expect(await load(context, address, { pdf: true })).toEqual(reason);
+    });
+  });
+
+  it('is the page’s, where it has frames, of other sites too', async () => {
+    await withContext(async (context) => {
+      for (const address of ['frames', 'frames?again']) {
+        expect(await load(context, address, { pdf: true, tab: 'job' })).toBe(4);
+      }
+      expect(context.worn).toBeNull();
+    });
+  });
+
+  it('is the page’s, where a frame printed a receipt before', async () => {
+    await withContext(async (context) => {
+      expect(await load(context, 'receipt', { pdf: true, restMs: 1_000 })).toBe(4);
+    });
+  });
+
+  it('is the page’s, where the page wrote itself anew', async () => {
+    await withContext(async (context) => {
+      expect(await load(context, 'rewritten', { pdf: true, restMs: 1_000 })).toBe(4);
+    });
+  });
+
+  it('is never that of a tab the flow’s page opened', async () => {
+    await withContext(async (context) => {
+      const events: FlowEvent[] = [];
+      await context.flow(
+        {
+          actions: [
+            { action: 'goto', url: 'http://print.localhost/popup-instead' },
+            { action: 'click', selector: 'h1' },
+            { action: 'wait_for', selector: 'body[data-opened]' },
+          ],
+          capture: capture(true),
+        },
+        env(),
+        (event) => events.push(event),
+      );
+      const result = events.at(-1);
+      // The page is kept; only its PDF is left out: the file that came is the other tab's.
+      expect(result).toMatchObject({ result: { error: null, pdf: null } });
+      expect(context.worn).toBe(refusal(2, 1, 1));
+    });
+  });
+
+  /** Loads a page that prints itself, and resolves once that print is held up. */
+  const hold = async (context: EngineContext, address: string, tab?: string): Promise<void> => {
+    const began = once(told, 'began');
+    await load(context, address, tab === undefined ? {} : { tab });
+    await began;
+  };
+
+  it.each(['held', 'held?isolated', 'held?isolated&leave', 'held-by-worker'])(
+    'is none of a page of the request before that nobody hears print, and that does so after its tab closed (%s)',
+    async (address) => {
+      await withContext(async (context) => {
+        expect(await load(context, 'asked', { pdf: true })).toBe(4);
+        await hold(context, address);
+        // Were that print still to come, its file would be taken for this page's.
+        expect(await load(context, 'gone?long', { pdf: true })).toBe(refusal(1, 1, 0));
+      });
+    },
+  );
+
+  it('costs the requests after a page that is stuck in a script nothing but that page’s tab', async () => {
+    await withContext(async (context) => {
+      for (const pdf of [false, true]) {
+        expect(await load(context, 'asked', { pdf: true })).toBe(4);
+        // Stuck for good, where its prints are listened to.
+        await (context as FirefoxContext).page.evaluate('setTimeout(() => { for (;;); }, 50)');
+        await sleep(500);
+        const began = performance.now();
+        expect(await load(context, 'more', { pdf })).toBe(pdf ? 5 : null);
+        // A stuck page is waited for nowhere; a read of one would take 20 s.
+        expect(performance.now() - began).toBeLessThan(15_000);
+      }
+      expect(context.worn).toBeNull();
+    });
+  });
+
+  it('is none of a page of the same tab that nobody hears print, and that does so after it went', async () => {
+    await withContext(async (context) => {
+      expect(await load(context, 'asked', { pdf: true, tab: 'job' })).toBe(4);
+      await hold(context, 'held?isolated', 'job');
+      expect(await load(context, 'gone?long', { pdf: true, tab: 'job' })).toContain(
+        'is not certain',
+      );
+    });
+  });
+
+  it('is the page’s in the same browser, whatever held the process of the one before, and leaves another browser alone', async () => {
+    await withContext(async (context) => {
+      await withContext(async (other) => {
+        await load(other, 'held-by-worker');
+        await load(context, 'shop?cookie');
+        for (const address of ['held', 'held-by-worker']) {
+          await hold(context, address);
+          expect(await load(context, 'shop', { pdf: true })).toBe(4);
+          // What the persona's session holds is still there.
+          expect(sent.get('/shop')).toBe('own=1');
+          expect(context.worn).toBeNull();
+        }
+        expect(await load(other, 'asked', { pdf: true })).toBe(4);
+        expect(other.worn).toBeNull();
+      });
+    });
+  });
+
+  /** Runs a flow that loads a page and clicks on it; how many pages the PDF of its final page has. */
+  const click = async (
+    context: EngineContext,
+    address: string,
+    pdf: boolean,
+    times = 1,
+  ): Promise<number | null | undefined> => {
+    const events: FlowEvent[] = [];
+    await context.flow(
+      {
+        actions: [
+          { action: 'goto', url: `http://print.localhost/${address}` },
+          ...Array.from({ length: times }, () => [
+            { action: 'click' as const, selector: 'h1' },
+            { action: 'wait_for' as const, selector: 'body[data-opened]' },
+          ]).flat(),
+          // What the last click opened says so meanwhile.
+          { action: 'wait_for', ms: times * 600 },
+        ],
+        capture: capture(pdf),
+      },
+      env(),
+      (event) => events.push(event),
+    );
+    const last = events.at(-1);
+    return last?.type === 'final' ? pages(last.result.pdf) : undefined;
+  };
+  const partsOf = (context: EngineContext) =>
+    (context as unknown as { parts: FirefoxContextParts }).parts;
+
+  it.each([
+    ['', 150],
+    // As the fresh tab opens, as the other closes, and as its process would be ended.
+    ['noopener', 0],
+    ['noopener', 150],
+    ['noopener', 1_100],
+    ['noopener,width=300,height=300', 150],
+  ])(
+    'is none of a tab of the request before that its driver has not reported (opened as "%s", answered after %i ms)',
+    async (as, after) => {
+      await withContext(async (context) => {
+        withheld = [];
+        await click(context, `opens?as=${encodeURIComponent(as)}`, false);
+        const { context: browser, otherTabs } = partsOf(context);
+        expect(withheld).toHaveLength(1);
+        // Were another driver to report it, or not to list it, this would tell.
+        expect(browser.pages()).toHaveLength(1);
+        expect(otherTabs((context as FirefoxContext).page as Page)).toHaveLength(1);
+        asked = [];
+        const answered = setTimeout(answer, after);
+        const began = performance.now();
+        expect(await load(context, 'gone?long', { pdf: true })).toBe(refusal(1, 1, 0));
+        expect(performance.now() - began).toBeLessThan(60_000);
+        clearTimeout(answered);
+        if (after > 1_000) {
+          // Its tab is closed before the page is asked for.
+          expect(asked.slice(0, 2)).toEqual(['given up', '/gone']);
+        }
+      });
+    },
+  );
+
+  it('is the page’s, where a tab of the request before still waits for its answer', async () => {
+    await withContext(async (context) => {
+      for (const after of [0, 150, null]) {
+        await click(context, 'opens?as=noopener', false);
+        if (after !== null) {
+          setTimeout(answer, after);
+        }
+        const began = performance.now();
+        expect(await load(context, 'shop', { pdf: true })).toBe(4);
+        expect(performance.now() - began).toBeLessThan(30_000);
+        expect(context.worn).toBeNull();
+      }
+    });
+  });
+
+  it.each([
+    ['none, where the page keeps the keys and prints itself as it is given them', 'on-key', null],
+    ['none, where it does so once its script ended', 'on-key?then', null],
+    // The limit of §10.5: the same document in the same tab, told of as the print asked for is.
+    ['the page’s own, where it does so just after', 'on-key?later', 9],
+  ])('is %s', async (_what, address, printed) => {
+    await withContext(async (context) => {
+      expect(await click(context, address, true)).toBe(printed);
+      if (printed === null) {
+        expect(context.worn).toContain('as it was given the key');
+      } else {
+        expect(context.worn).toBeNull();
+      }
+    });
+  });
+
+  it('is the page’s in a flow whose page opened a tab, and none where nobody knows whose tab it is', async () => {
+    for (const [as, printed, worn] of [
+      ['', 4, null],
+      ['noopener', 4, null],
+      // A window of its own that names no opener may be another request's.
+      ['noopener,width=300,height=300', null, expect.stringContaining('nobody asked for')],
+    ] as const) {
+      await withContext(async (context) => {
+        expect([
+          as,
+          await click(context, `opens?as=${encodeURIComponent(as)}`, true),
+          context.worn,
+        ]).toEqual([as, printed, worn]);
+      });
+    }
+  });
+
+  it('is heard of in no number a window counts out, in a frame neither, nor in any world of a page', async () => {
+    const seen: unknown[] = [];
+    for (const pdf of [false, true]) {
+      await withContext(async (context) => {
+        await load(context, 'counts', { pdf });
+        const { page: tab } = context as unknown as { page: Page };
+        for (const target of [
+          'http://print.localhost/counts',
+          'data:text/html,<iframe src="http://print.localhost/counts" width=600 height=400></iframe>',
+        ]) {
+          await tab.goto(target);
+          const frame = tab.frames().at(-1) ?? tab.mainFrame();
+          await frame.click('body');
+          for (const key of ['x', 'p', 'x', 'p', 'p', 'x']) {
+            await tab.keyboard.press(key);
+          }
+          await frame.evaluate('new Promise((done) => setTimeout(done, 300))');
+          const found = JSON.parse((await frame.getAttribute('body', 'data-found')) ?? '[]') as [
+            string,
+            string,
+            ...number[],
+          ][];
+          expect(found).toHaveLength(12);
+          // How far each number went on since the key before.
+          seen.push(
+            found
+              .slice(1)
+              .map(([type, key, ...numbers], nth) => [
+                type,
+                key,
+                ...numbers.map((number, kind) => number - Number(found[nth]?.[kind + 2])),
+              ]),
+          );
+        }
+      });
+    }
+    const [top, framed, topHeard, framedHeard] = seen;
+    expect(topHeard).toEqual(top);
+    expect(framedHeard).toEqual(framed);
+    await withContext(async (context) => {
+      asked = [];
+      await click(context, 'worlds', true, 2);
+      const told = asked.filter((what) => what.startsWith('/told-of')).sort();
+      expect(told).toEqual(
+        ['anew', 'foreign', 'frame', 'noopener', 'popup', 'rewritten', 'top'].map(
+          (where) => `/told-of?where=${where}&names=print%2Conafterprint%2Conbeforeprint`,
+        ),
+      );
+    });
+  });
+});

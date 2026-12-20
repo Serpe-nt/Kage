@@ -2,6 +2,7 @@ import type { Engine, EngineOptions } from '@kage/engine-core';
 
 import { FirefoxEngine } from './engine.js';
 import { DEFAULT_CAMOUFOX_DIR, detectHost } from './host.js';
+import { dropLeftPrintDirs } from './print-dir.js';
 
 export { CAMOUFOX_WRAPPER, FirefoxEngine, profilePaths, type ProfilePaths } from './engine.js';
 export { FirefoxContext, classifyNavigationError, joinedHeaders } from './context.js';
@@ -23,6 +24,7 @@ export * from './upgrade.js';
  */
 export async function createEngine(options: EngineOptions): Promise<Engine> {
   const host = await detectHost(process.env['SIDECAR_CAMOUFOX_DIR'] ?? DEFAULT_CAMOUFOX_DIR);
+  await dropLeftPrintDirs(options.log);
   options.log.info(
     { camoufox: `${host.version}-${host.release}`, cpus: host.cpus.length },
     'firefox engine ready',

@@ -9,6 +9,28 @@ version's date is the day, in UTC, its tag was made.
 
 ### Fixed
 
+- **A PDF on Firefox is never another request's print (F262).** Every
+  print of a Firefox browser ends in one file, a page's own
+  `window.print()` too, and the first file that stopped growing was
+  taken for the one asked for: a print of the page before, of another
+  request or another API key's, of a frame or of a tab the page opened
+  could be handed over as the page's PDF. A print is now told by the
+  temporary file Firefox makes as it begins and by what every document
+  says of its prints, and it is refused where that is not certain (no
+  PDF, and another browser for the next operation). A request that asks
+  for a PDF gets a fresh tab, and loads its page only once every other tab
+  of the browser is closed, one whose site has not answered yet too, and no
+  process is left that held another request's page: such a process ends
+  with its tab, and one that does not within 1 s (a page held up in its
+  print or stuck in a script, a service worker) is ended. That takes
+  some 0.2 s, 1.2 s after a page with a service worker, and requests
+  without a PDF are as before. What Firefox prints is in a temporary
+  directory of the browser's own under `/tmp` instead of the persona's
+  profile, and goes with the browser; after more than 256 MB of it the
+  browser is replaced. Within one crawl or flow a PDF may still be
+  another print in the cases `docs/01-spec.md` §10.5 names, all of them
+  pages built for it: such as one that keeps the keys from the browser
+  and prints itself just after.
 - **A crawl's result says nothing of the page its tab was on before
   (follow-up of #106's reviews).** An address typed into a tab that is
   used again (a crawl's) and that brought no page left the page before in

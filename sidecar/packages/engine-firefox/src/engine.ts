@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -30,6 +30,9 @@ import { FirefoxContext } from './context.js';
 import { generateFingerprint, upgradeFingerprint } from './fingerprint.js';
 import type { HostFacts } from './host.js';
 import { cpuListOf, launchPlan } from './launch-plan.js';
+import { otherTabs } from './other-tabs.js';
+import { PageProcesses } from './page-processes.js';
+import { PRINTED_FILE, dropPrintDir, makePrintDir, printDirName } from './print-dir.js';
 import { keepBeforeUpgrade } from './upgrade.js';
 
 /** The wrapper that starts the browser under the persona's CPU affinity mask. */
@@ -48,8 +51,6 @@ export interface ProfilePaths {
   readonly home: string;
   /** The directory with the persona's fontconfig file. */
   readonly fontconfig: string;
-  /** Where the browser writes a printed page. */
-  readonly pdf: string;
   /** The heads of the pages the browser keeps, as the engine noted them (F178). */
   readonly keptHeads: string;
 }
@@ -67,7 +68,6 @@ export function profilePaths(profileDir: string): ProfilePaths {
     userData: path.join(profileDir, 'user-data'),
     home,
     fontconfig: path.join(home, 'fontconfig'),
-    pdf: path.join(home, 'print', 'page.pdf'),
     keptHeads: path.join(profileDir, 'kept-heads.json'),
   };
 }
@@ -134,7 +134,8 @@ export class FirefoxEngine implements Engine {
     }
     const profileDir = path.join(this.options.personasDir, ...request.profile_dir.split('/'));
     const paths = profilePaths(profileDir);
-    const plan = launchPlan(document, request, this.host, paths.pdf);
+    const printDir = printDirName();
+    const plan = launchPlan(document, request, this.host, path.join(printDir, PRINTED_FILE));
     // The first start under a newer Firefox moves the profile for good: the
     // profile as it was is kept first, or the browser does not start.
     const kept = await keepBeforeUpgrade({
@@ -158,9 +159,11 @@ export class FirefoxEngine implements Engine {
         'the profile starts under a newer Firefox: the profile as it was is kept',
       );
     }
-    for (const directory of [paths.userData, paths.fontconfig, path.dirname(paths.pdf)]) {
+    for (const directory of [paths.userData, paths.fontconfig]) {
       await mkdir(directory, { recursive: true, mode: 0o700 });
     }
+    // Where a browser printed before F262: nothing of a page stays there.
+    await rm(path.join(paths.home, 'print'), { recursive: true, force: true });
     await writeFile(path.join(paths.fontconfig, 'fonts.conf'), plan.fontconfig, { mode: 0o600 });
 
     let displayNumber: number | null = null;
@@ -173,6 +176,7 @@ export class FirefoxEngine implements Engine {
       }
     };
     try {
+      await makePrintDir(printDir);
       ({ number: displayNumber, display } = await this.displays.start(plan.display, {
         layout: plan.layout,
       }));
@@ -191,6 +195,11 @@ export class FirefoxEngine implements Engine {
           HOME: paths.home,
           XDG_CONFIG_HOME: path.join(paths.home, '.config'),
           XDG_CACHE_HOME: path.join(paths.home, '.cache'),
+          // Firefox makes a print's file here as the print begins, and
+          // renames it into the same directory when it is complete: which
+          // tells whose it is (`PrintWatch`, F262). Every process of this
+          // browser has it, and no other (`PageProcesses`).
+          TMPDIR: printDir,
           DISPLAY: display.name,
           FONTCONFIG_PATH: paths.fontconfig,
           KAGE_CAMOUFOX: this.host.binary,
@@ -220,6 +229,7 @@ export class FirefoxEngine implements Engine {
         inject: 'none',
         script_sha256: null,
       };
+      const tabsOf = browser;
       const context: EngineContext = new FirefoxContext({
         context: browser,
         page,
@@ -230,7 +240,9 @@ export class FirefoxEngine implements Engine {
         applied,
         personaSeed: document.seed,
         display: display.name,
-        pdfPath: paths.pdf,
+        printDir,
+        processes: new PageProcesses(printDir),
+        otherTabs: (page) => otherTabs(tabsOf, page),
         selftestPages: this.options.selftestPages,
         log: this.options.log,
         release: async () => {
@@ -246,6 +258,7 @@ export class FirefoxEngine implements Engine {
       return context;
     } catch (error) {
       await browser?.close().catch(() => undefined);
+      await dropPrintDir(printDir).catch(() => undefined);
       await release();
       if (error instanceof EngineError) {
         throw error;
