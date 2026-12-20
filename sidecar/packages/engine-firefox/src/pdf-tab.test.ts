@@ -12,6 +12,13 @@ import { FirefoxContext, type FirefoxContextParts } from './context.js';
 import type { PageProcess } from './page-processes.js';
 import { makePrintDir, printDirName } from './print-dir.js';
 
+/** A tab the driver reports as it closes, which it keeps as `kept`. */
+const closedPage = (kept: object) =>
+  Object.assign(new EventEmitter(), {
+    isClosed: () => true,
+    _connection: { toImpl: () => kept },
+  });
+
 /** A browser that only opens and closes tabs, each in a process of its own unless it says another. */
 class FakeBrowser extends EventEmitter {
   tabs: object[] = [];
@@ -39,6 +46,7 @@ class FakeBrowser extends EventEmitter {
     this.running = [...new Set([...this.running, pid])];
     const page = Object.assign(new EventEmitter(), {
       pid,
+      isClosed: () => !this.tabs.includes(page),
       frames: () => [page],
       parentFrame: () => null,
       evaluate: () =>
@@ -57,6 +65,7 @@ class FakeBrowser extends EventEmitter {
     return page as unknown as Page;
   }
   newPage = () => {
+    this.opens();
     const page = this.tab();
     this.emit('page', page);
     return Promise.resolve(page);
@@ -70,10 +79,37 @@ class FakeBrowser extends EventEmitter {
           this.unreported = this.closes
             ? this.unreported.filter((other) => other !== tab)
             : this.unreported;
+          if (this.closes && this.reportsClosing) {
+            // The driver reports a tab also as it closes, a while after.
+            setTimeout(() => {
+              this.emit('page', closedPage(tab));
+            }, 30);
+          }
           return Promise.resolve();
         },
+        kept: tab,
       })),
-    ].map((tab) => ({ own: this.led, close: () => tab.close() }));
+    ].map((tab) => ({
+      own: this.led,
+      close: () => tab.close(),
+      kept: 'kept' in tab ? tab.kept : tab,
+      // A reported tab's document began; an unreported one's where it says so.
+      began: 'kept' in tab ? (tab.kept as { began?: boolean }).began === true : true,
+    }));
+  /** Whether the driver reports a tab that has not answered as it closes. */
+  reportsClosing = true;
+  /** Those that hear of a tab as Firefox opens it. */
+  hear: (() => void)[] = [];
+  onTabOpened = (listener: () => void) => {
+    this.hear.push(listener);
+    return true;
+  };
+  /** Firefox opens a tab. */
+  opens(): void {
+    for (const listener of this.hear) {
+      listener();
+    }
+  }
   /** Whether the open tab led to every other. */
   led = false;
   addInitScript = () => {
@@ -146,6 +182,7 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
       printDir: dir,
       processes: browser,
       otherTabs: browser.others,
+      onTabOpened: browser.onTabOpened,
       keptHeads: KeptHeads.parse(null),
       keptHeadsPath: path.join(root, 'heads.json'),
       cacheEntries: path.join(root, 'entries'),
@@ -199,8 +236,8 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
   it('are closed for a PDF, those a page opened too, and the fresh one is no page’s', async () => {
     await run(false, false);
     let told = 0;
-    context.onOpenedTab(() => {
-      told += 1;
+    context.onOpenedTab((pending) => {
+      told += pending ? 0 : 1;
     });
     await browser.newPage();
     expect(told).toBe(1);
@@ -329,6 +366,117 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
     const tab = await browser.newPage();
     await tab.close();
     expect(strangers()).toBe(true);
+  });
+
+  it('tell of any that is there where nothing was clicked, the page’s own too', async () => {
+    await run(false, true);
+    expect(strangers()).toBe(false);
+    browser.led = true;
+    browser.unreported = [{}];
+    expect(strangers()).toBe(true);
+  });
+
+  /** A page of a crawl come to by a click, which also opened a tab that has not answered. */
+  const clickedPage = async () => {
+    context.onOpenedTab(() => undefined);
+    await run(false, true, 'job');
+    Object.assign(context, {
+      pageSession: {
+        navigate: () => {
+          browser.led = true;
+          browser.unreported = [{}];
+          return Promise.resolve();
+        },
+        close: () => undefined,
+      },
+    });
+    await context.navigate(
+      {
+        ...asks(true, 'job'),
+        behavior: { entry: { strategy: 'link' } },
+      } as unknown as NavigateRequest,
+      env,
+    );
+    expect(strangers()).toBe(false);
+  };
+
+  it('are closed as a request ends, those the driver has not reported too, which costs the next page of a crawl nothing', async () => {
+    await clickedPage();
+    // As the session does as the request ends (F280).
+    await context.closeOtherTabs();
+    expect(browser.unreported).toEqual([]);
+    // The driver reports them as they close, after the next page asked for nothing to be clicked.
+    await run(false, true, 'job');
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(strangers()).toBe(false);
+    expect(context.worn).toBeNull();
+  });
+
+  it('are another request’s where one is reported as it closed whose first document had begun', async () => {
+    const said: boolean[] = [];
+    context.onOpenedTab((pending) => said.push(pending));
+    await run(false, true, 'job');
+    browser.unreported = [{ began: true }];
+    await context.closeOtherTabs();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(said).toEqual([false]);
+    expect(strangers()).toBe(true);
+  });
+
+  it('are another request’s where one was reported as it closed by itself, with nothing clicked', async () => {
+    const said: boolean[] = [];
+    context.onOpenedTab((pending) => said.push(pending));
+    await run(false, true, 'job');
+    browser.emit('page', closedPage({}));
+    expect(said).toEqual([false]);
+    expect(strangers()).toBe(true);
+  });
+
+  it.each([
+    ['one stays', false],
+    ['nobody can tell them', null],
+  ])('make the browser one to replace where %s', async (_what, closes) => {
+    await run(false, true, 'job');
+    browser.unreported = [{}];
+    if (closes === null) {
+      Object.assign((context as unknown as { parts: object }).parts, { otherTabs: () => null });
+    } else {
+      browser.closes = closes;
+    }
+    await context.closeOtherTabs();
+    expect(context.worn).toContain('did not close, or nobody can tell');
+    expect(await printed()).toBe(false);
+  });
+
+  it('cost a request nothing where there are none', async () => {
+    await run(false, true, 'job');
+    const others = vi.fn(browser.others);
+    Object.assign((context as unknown as { parts: object }).parts, { otherTabs: others });
+    await context.closeOtherTabs();
+    expect(others).toHaveBeenCalledOnce();
+    expect(context.worn).toBeNull();
+  });
+
+  it('are told of as Firefox opens them, before their site answered, but not the tab the context opens itself', async () => {
+    const said: boolean[] = [];
+    context.onOpenedTab((pending) => said.push(pending));
+    await run(false, false);
+    browser.opens();
+    expect(said).toEqual([true]);
+    // A fresh tab of the context's own.
+    await run(true, false);
+    expect(said).toEqual([true]);
+  });
+
+  it('leave the keys to the open tab, which is brought to the front where another is there', async () => {
+    await run(false, true);
+    const raised = vi.fn(() => Promise.resolve());
+    Object.assign(context.page, { bringToFront: raised });
+    await context.pdf().catch(() => undefined);
+    expect(raised).not.toHaveBeenCalled();
+    browser.unreported = [{}];
+    await context.pdf().catch(() => undefined);
+    expect(raised).toHaveBeenCalledOnce();
   });
 
   it('take those a flow’s page led to for the flow’s, and no other', async () => {

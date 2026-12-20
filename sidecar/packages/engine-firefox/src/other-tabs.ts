@@ -6,6 +6,14 @@ export interface OtherTab {
   readonly own: boolean;
   /** Asks the browser to close it, whatever its page does. */
   close(): Promise<unknown>;
+  /** The driver's own side of it, as {@link keptTab} names a tab the driver reported. */
+  readonly kept: object;
+  /**
+   * Whether its first document may have begun: the browser told the driver
+   * so, which is when the driver begins to report it. Where that cannot be
+   * read, it may have.
+   */
+  readonly began: boolean;
 }
 
 /** A tab as the driver's own side keeps it. */
@@ -13,12 +21,26 @@ interface KeptTab {
   readonly delegate: {
     /** The tab that opened it, if the driver still had that one. */
     readonly _opener?: { readonly _page: KeptTab } | null;
+    /** Whether the browser said the tab is ready, its first document begun. */
+    readonly _reportedAsNew?: boolean;
     closePage(runBeforeUnload: boolean): Promise<unknown>;
   };
 }
 
 interface KeptContext {
   possiblyUninitializedPages(): readonly KeptTab[];
+  /** The browser, which hears of every tab as Firefox opens it. */
+  readonly _browser: {
+    readonly session: {
+      on(event: 'Browser.attachedToTarget', listener: (payload: Attached) => void): unknown;
+    };
+    readonly _ffPages: ReadonlyMap<string, { readonly _browserContext: unknown }>;
+  };
+}
+
+/** What Firefox tells the driver of a tab it opened. */
+interface Attached {
+  readonly targetInfo: { readonly targetId: string };
 }
 
 /**
@@ -46,8 +68,45 @@ export function otherTabs(context: BrowserContext, current: Page): readonly Othe
           .map((tab) => ({
             own: descends(tab, open),
             close: () => tab.delegate.closePage(false),
+            kept: tab,
+            began: tab.delegate._reportedAsNew !== false,
           }))
       : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Calls `listener` whenever Firefox opens a tab of `context`, as it tells
+ * the driver, before the tab asks its site for anything (F280); the driver
+ * reports the tab only once its first document began. Whether it can: `false`
+ * where the driver has no such word, as {@link otherTabs} says.
+ */
+export function onTabOpened(context: BrowserContext, listener: () => void): boolean {
+  try {
+    const own = kept(context) as KeptContext;
+    const { session, _ffPages: tabs } = own._browser;
+    if (typeof session.on !== 'function' || typeof tabs.get !== 'function') {
+      return false;
+    }
+    // The driver heard of it first: it keeps the tab by now.
+    session.on('Browser.attachedToTarget', ({ targetInfo }) => {
+      if (tabs.get(targetInfo.targetId)?._browserContext === own) {
+        listener();
+      }
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The driver's own side of a tab it reported, as {@link OtherTab.kept} has it; `null` where that cannot be known. */
+export function keptTab(page: Page): object | null {
+  try {
+    const tab = kept(page);
+    return typeof tab === 'object' && tab !== null ? tab : null;
   } catch {
     return null;
   }

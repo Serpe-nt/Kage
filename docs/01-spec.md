@@ -2077,7 +2077,10 @@ done with it. Anything else refuses the PDF and makes the browser one to
 replace (§10.6): another tab's or frame's print beside it, a print taken
 back by the page, one before it that does not come to its file in time,
 a cross-origin frame of a cross-origin isolated page, whose prints nobody
-hears. Nothing is ever taken because it is the first file to come.
+hears. Nothing is ever taken because it is the first file to come. A
+document written with `document.write` has dropped its listener: one that
+prints itself costs the request its PDF, a receipt written into a frame or
+a popup and printed from there too.
 
 A print of a page that is gone may begin long after its tab closed, and a
 page that writes itself anew (`document.open()`) has no listener to tell of
@@ -2097,8 +2100,10 @@ another request is left in that browser that could print:
   handed to the browser before it ended is known once the browser answered
   the fresh tab after that, and never taken.
 - As the keys are about to go out and as the print's file is judged, the
-  tabs are looked at again. No page opens one unless it was clicked, so any
-  other tab refuses the PDF of a navigation that clicks nothing. In a flow,
+  tabs are looked at again. No page opens one unless it was clicked, and
+  every tab a page opened is closed as its request ends, one that has not
+  answered yet too (F280; a crawl's next page finds none). So any other tab
+  refuses the PDF of a navigation that clicks nothing. In a flow,
   and where a visit clicks its way in, a tab the open one led to is the
   request's own, as the browser itself says who opened it; one nobody is
   named for refuses the PDF. That is a window of its own opened with
@@ -2137,10 +2142,11 @@ them (from a timer), its own `window.print()` is taken for the print asked
 for: the same document in the same tab, as it showed itself to that print.
 One that prints itself as it handles them is refused. And a document that
 writes itself anew after the question may print unheard: a page of a crawl
-before the next one arrives, the page a flow leaves for the next one, and a
-frame of the page, or a tab it opened in a flow. The file of such a print
-is taken for the page's only where the page's own print is told of and
-makes no file, as that of a page that removes itself as it is printed.
+before the next one arrives, a tab the click on it opened, the page a flow
+leaves for the next one, and a frame of the page, or a tab it opened in a
+flow. The file of such a print is taken for the page's only where the
+page's own print is told of and makes no file, as that of a page that
+removes itself as it is printed.
 
 A print that ended before it is known to have begun (its step ended, or
 its keys failed after they went out) hands nothing over, presses nothing
@@ -2192,18 +2198,21 @@ closes any tab of another before it begins: nothing a page opened outlives
 the request it opened in or reaches another request, another key's least
 of all (§16.5).
 
-That holds for a tab whose site has not answered too (F280, Chrome): the
-driver reports a tab only with its first document, which a site may hold
-back for as long as it likes, while the browser process tells of it as it
-opens. One that opens while no flow runs is closed at once, during a request
-or after it. A flow keeps it as its own, reports it once its site answers,
-and closes it as it ends. Nothing is attached to a page for this, and a site
-sees a tab close, as when a person closes it. Firefox still keeps such a tab
-until its site answers or a request asks for a PDF (F262).
+That holds for a tab whose site has not answered too (F280): the driver
+reports a tab only with its first document, which a site may hold back for
+as long as it likes, while the browser process tells of it as it opens
+(Chrome; in Firefox the browser tells the driver, which lists the tab before
+it reports it). One that opens while no flow runs is closed at once, during
+a request or after it. A flow keeps it as its own, reports it once its site
+answers, and closes it as it ends. Nothing is attached to a page for this,
+and a site sees a tab close, as when a person closes it. Where such a tab
+does not close, or the engine cannot tell the browser's tabs, the browser is
+one to replace, and on Firefox no PDF is printed in it any more.
 
 While such a tab is in front of a flow's page, it shows nothing, and the
 persona goes back as a person does who looked at an empty tab for a moment
-(F280, Chrome; the owner's decision): the flow's page is put in front again
+(F280; the owner's decision, for both browsers): the flow's page is put in
+front again
 0.7 to 2 s after the tab opened. The time is log-normal, its median 1.8
 times the persona's own thinking time (0.76 to 1.62 s), drawn anew while it
 is out of those bounds, from a stream of its own of the flow's seed, so that
