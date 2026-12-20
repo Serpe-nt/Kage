@@ -206,8 +206,9 @@ fn complete_operation(operation: &mut Operation) {
         name(operation, shared);
     }
     // A `429` an operation documents itself (`POST /v1/fetch`, `POST
-    // /v1/jobs` with `jobs_limited`) carries `Retry-After` as the shared one
-    // does: every `429` has it (QA round four, api-02).
+    // /v1/jobs` with `jobs_limited`, `POST /v1/sessions` with
+    // `sessions_limited`) carries `Retry-After` as the shared one does:
+    // every `429` has it (QA round four, api-02).
     if let Some(RefOr::T(own)) = operation.responses.responses.get_mut(TOO_MANY.status) {
         own.headers
             .entry(RETRY_AFTER.to_owned())

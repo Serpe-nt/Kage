@@ -13,7 +13,7 @@ mod personas;
 mod proxies;
 mod webhooks;
 
-pub use access::{ApiKeyRepo, AuditRepo, SessionRepo};
+pub use access::{ApiKeyRepo, AuditRepo, Inserted, SessionRepo};
 pub use artifacts::ArtifactRepo;
 pub use bandwidth::{BandwidthRepo, Traffic};
 pub use caches::{

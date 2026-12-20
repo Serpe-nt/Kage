@@ -72,6 +72,7 @@ working, `kage key revoke <id>` otherwise, then read what it did:
 | Open jobs (queued, running, paused), per key | `jobs.max_open_per_key` 20 | `429 jobs_limited` with `open_jobs` and `max_open_jobs`; `Retry-After` a minute. The jobs the key asked for: a fetch carried on as a job (`origin: sync_overflow`) is not one of them, nor its item a waiting item |
 | Fetches carried on as jobs open (`origin: sync_overflow`), per key | `jobs.max_open_carried_per_key` 20 (at least 1) | the next `POST /v1/fetch` is `429 jobs_limited` with `open_carried` and `max_open_carried`, counted when it is accepted, before anything is fetched or spent; fetches still within `scheduler.sync_wall_time` are no jobs yet, so up to `max_open_carried_per_key + max_concurrent - 1` (23 by default) may be open; `Retry-After` a minute; wait for one to end or end it with `POST /v1/jobs/{id}/cancel` (one held by a breaker may wait up to `jobs.max_age`) |
 | Items of a key's open jobs waiting, the new job's included | `jobs.max_queued_items_per_key`, unset twice `jobs.max_items` and at least 20 000 | `429 jobs_limited` with `queued_items` and `max_queued_items`; a crawl counts its `max_pages` from its acceptance, less the pages it has begun |
+| Open sessions, per key | `sessions.max_open_per_key` 100 (at least 1) | a new session is `429 sessions_limited` with `open_sessions` and `max_open_sessions`; `Retry-After` a minute. Naming one that is open is never refused, and one that ended or expired is not counted; end what you no longer need with `DELETE /v1/sessions/{id}` |
 | Requests per minute, all keys | `server.requests_per_minute` 600 | `429 rate_limited`, `limit: server.requests_per_minute` |
 
 Every `429` has `Retry-After`. A minute's allowance is a bucket: a key
@@ -373,8 +374,9 @@ domains:
   under `enforce`). After the 30 days a persona that read the site may
   become its scout. A site's only Firefox is not taken as its scout while
   another persona can ask, nor the persona of an open session opened
-  with a `domain` of the site (`POST /v1/sessions`): such sessions count
-  as readers, so a site whose every persona holds one has nobody to ask. For a request at level 0 the file is asked for
+  with a `domain` of the site (`POST /v1/sessions`) while anybody else
+  can; under `enforce` one of them asks when nobody else is left (F264).
+  For a request at level 0 the file is asked for
   by the plain client from the site's plain exit, which under the pool is
   the scout's proxy; under `egress.mode: direct` from the host, where a
   lone host persona is its own scout
@@ -921,10 +923,15 @@ persona's, so a fetch at level 0 cannot name one
   with the `constraint` that failed; nothing is fetched. Drop the
   constraint or open another session.
 - Open a session for a site with its `domain`: the session records it,
-  and while it is open its persona never becomes the site's `robots.txt`
-  scout, which reads nothing of the site (`robots.scout`). A session
-  opened without one can find its persona made the scout later and then
-  fetch nothing more there.
+  and while it is open its persona does not become the site's
+  `robots.txt` scout, which reads nothing of the site (`robots.scout`),
+  unless the site's policy enforces the file and nobody else is left to
+  ask. Then the session is `409 session_persona_conflict` there: open
+  another. A session opened without a `domain` can find its persona made
+  the scout at any time.
+- A key has at most `sessions.max_open_per_key` (100) sessions open; one
+  more is `429 sessions_limited`. Naming an open one always works. End a
+  session you are done with rather than let it idle out.
 - A session's persona that is blocked is not replaced: the result is the
   block.
 - Sessions are a key's own; another key's id is not found.
@@ -1043,10 +1050,12 @@ HTTP defines, `other` for anything else a client sends, so the series
 stay few whatever is sent; `scope_missing` is counted where a handler
 asks for its scope, F182, `jobs_limited` where `POST /v1/jobs` refuses a
 job and where `POST /v1/fetch` refuses a fetch for the key's open carried
-ones, and `budget_exhausted` where a fetch spends its page): a rise of
+ones, `sessions_limited` where `POST /v1/sessions` refuses a session for
+the key's open ones, and `budget_exhausted` where a fetch spends its page): a rise of
 `invalid_key` is someone guessing, of `scope_missing` a consumer with the
 wrong key, of `jobs_limited` one that queues jobs faster than they are
-worked, of `rate_limited` one that needs a larger allowance or a slower
+worked, of `sessions_limited` one that opens sessions and does not end
+them, of `rate_limited` one that needs a larger allowance or a slower
 loop, of `budget_exhausted` a key whose day is spent.
 
 The server's lock on its database (one server per database, ADR 0005):
@@ -1165,6 +1174,6 @@ behind a residential provider.
 | `idempotency_key_reused` | `409`: the `Idempotency-Key` made another job within the last day; `job_id` names it. |
 | `webhook_origin_not_allowed` | `422`: the webhook's receiver is not in `webhooks.allowed_origins`. |
 | `driver_input_denied` | `422`: a flow step with `human: false` on a site whose policy does not have `driver_input: true`. |
-| `session_not_found`, `session_persona_conflict`, `no_matching_persona` | Sessions (above). |
+| `session_not_found`, `session_persona_conflict`, `no_matching_persona`, `sessions_limited` | Sessions (above). |
 | `unavailable` | `503`: no proxy pool is configured, the server is stopping (a fetch or a job sent once the stop began; send it to another server or again after the restart), or the database could not be reached before the site was asked (a site's scout or cached result, a session, the key's carried fetches, the pages it spent today, a job's `Idempotency-Key` or the key's open jobs looked up, a session's persona checked; send it again later). Nothing was asked of the site, and no job and no result was stored. A database lost while a job itself is written is `500 internal`: it may have been stored, and sending it again with its `Idempotency-Key` says so. A database lost while a page is fetched is `500 internal`: the site may have been asked already. |
 | `internal` | `500`. The cause is in the log under `request_id`, never in the answer. |

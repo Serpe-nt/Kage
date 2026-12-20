@@ -2436,7 +2436,7 @@
           "sessions"
         ],
         "summary": "Open a session, or return the open one.",
-        "description": "`201` for a new session, `200` for one that is open under the id. The\npersona is the ready one with the fewest open sessions among those the\nhints and the domain's policy allow, and never the `robots.txt` scout of\nthe domain's site, which reads none of its pages (`robots.scout`). A new\nsession for a domain keeps its persona from becoming the scout of the\ndomain's site while it is open; one that was open keeps the domain it\nwas opened for, if any.",
+        "description": "`201` for a new session, `200` for one that is open under the id. The\npersona is the ready one with the fewest open sessions among those the\nhints and the domain's policy allow, and never the `robots.txt` scout of\nthe domain's site, which reads none of its pages (`robots.scout`). Where\nthe domain's policy enforces `robots.txt` and its site has no scout, one\nis chosen first, so that a session never takes the last persona that\ncould ask. While a session for a domain is open its persona becomes the\nscout of the domain's site only if the site enforces its file and nobody\nelse can ask for it; one that was open keeps the domain it was opened\nfor, if any. A key has at most `sessions.max_open_per_key` sessions\nopen; naming one that is open is never refused for it.",
         "operationId": "open_session",
         "requestBody": {
           "content": {
@@ -2511,7 +2511,23 @@
             }
           },
           "429": {
-            "$ref": "#/components/responses/TooManyRequests"
+            "description": "A limit of the key or of the API; `sessions_limited`: the key has as many open sessions as it may have (`sessions.max_open_per_key`).",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "description": "Seconds to wait before asking again."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "431": {
             "$ref": "#/components/responses/HeadersTooLarge"
@@ -3981,6 +3997,7 @@
           "rate_limited",
           "concurrency_limited",
           "jobs_limited",
+          "sessions_limited",
           "budget_exhausted",
           "invalid_request",
           "validation_failed",

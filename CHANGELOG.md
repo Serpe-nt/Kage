@@ -120,6 +120,19 @@ version's date is the day, in UTC, its tag was made.
 - **The tests of a key's daily page budget hold over midnight UTC.**
   They wait out the last two minutes of a UTC day before their job
   starts: one failed on a gate run at 23:59:57 UTC.
+- **One key's sessions never close a site for every key (F264).** A
+  session opened with a `domain` keeps its persona from asking for the
+  site's `robots.txt`, so a key with a session on every ready persona left
+  a site whose policy says `robots: enforce` with nobody to ask, and every
+  key's fetches of it were refused `robots_no_scout` until the sessions
+  ended. Such a site is now given its scout before a session for it takes
+  a persona, and the sessions share the others. Where only personas in
+  sessions are left to ask, because the scout was retired or the sessions
+  were opened for a host of the site that ignores the file, one of them
+  asks, and its session meets the `409 session_persona_conflict`
+  (`robots.scout`) there is. `POST /v1/admin/sites/{site}/scout` takes one
+  from a session too when the site's scout is not ready. Nothing changes
+  under `ignore` and `report`.
 - **A session's persona never becomes the scout of the site it was opened
   for (QA round four, F248).** A session opened with a `domain` before
   the site had a `robots.txt` scout could have its persona chosen as the
@@ -127,7 +140,8 @@ version's date is the day, in UTC, its tag was made.
   then read nothing more of the site (`409 session_persona_conflict`,
   `robots.scout`). A new session now records its host (migration
   `0022_sessions_domain`, `sessions.domain`), and the scout of a site is
-  chosen among the personas that hold no open session for it; a session
+  chosen among the personas that hold no open session for it (unless the
+  site enforces its file and nobody else can ask, F264); a session
   is opened for a host with no scout chosen meanwhile. The `409` stays for
   sessions opened for no host. The choice of a scout is held per site, and
   a session holds its site's only while it re-reads the scout and stores
@@ -1287,6 +1301,16 @@ version's date is the day, in UTC, its tag was made.
 
 ### Changed
 
+- **A key may have 100 sessions open (F264).**
+  `sessions.max_open_per_key` (new, at least 1): past it `POST
+  /v1/sessions` for a new session is `429 sessions_limited` (a new code)
+  with `open_sessions`, `max_open_sessions` and a `Retry-After` of a
+  minute, counted in `kage_api_refusals_total{code="sessions_limited"}`.
+  Nothing bounded them before. Upgrading: a caller that keeps more open
+  ends those it no longer needs (`DELETE /v1/sessions/{id}`), or the
+  operator raises `sessions.max_open_per_key`. Naming a session that is
+  open is never refused, also when a key has more than that at the
+  upgrade, and one that ended or expired is not counted.
 - **A key's carried fetches are counted from an index of their own
   (F250).** Every fetch the cache does not hold counts the key's fetches
   carried on as jobs that are under way (`jobs.max_open_carried_per_key`);

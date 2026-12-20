@@ -240,14 +240,58 @@ impl TryFrom<SessionRow> for Session {
     }
 }
 
+/// What storing a new session came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Inserted {
+    /// It is stored.
+    New,
+    /// The key has a session with this id already, and nothing was stored.
+    Taken,
+    /// The key has as many open sessions as it may have, and nothing was
+    /// stored.
+    Full {
+        /// How many it has.
+        open: u64,
+    },
+}
+
 impl SessionRepo<'_> {
-    /// Stores a new session.
+    /// Stores a new session of a key that has fewer than `most` open ones
+    /// (F264). Counted and stored in one transaction that holds the key's
+    /// row, so that sessions of one key opened at once never pass `most`
+    /// together. A session that expired by the new one's `created_at`, or
+    /// whose persona was retired, has ended and is not counted, whether the
+    /// sweep removed it or not.
     ///
     /// # Errors
     ///
-    /// [`StoreError::Conflict`] when the key already has a session with this
-    /// id.
-    pub async fn insert(&self, session: &Session) -> Result<(), StoreError> {
+    /// Fails when a query fails.
+    pub async fn insert(&self, session: &Session, most: u32) -> Result<Inserted, StoreError> {
+        let mut transaction = self.pool.begin().await?;
+        sqlx::query_scalar!(
+            "SELECT id FROM api_keys WHERE id = $1 FOR NO KEY UPDATE",
+            session.api_key_id.as_uuid(),
+        )
+        .fetch_optional(&mut *transaction)
+        .await?;
+        let found = sqlx::query!(
+            r#"SELECT count(*) FILTER (WHERE s.expires_at > $3 AND p.state <> 'retired') AS "open!",
+                      count(*) FILTER (WHERE s.id = $2) > 0 AS "taken!"
+               FROM sessions s JOIN personas p ON p.id = s.persona_id
+               WHERE s.api_key_id = $1"#,
+            session.api_key_id.as_uuid(),
+            session.id.as_str(),
+            session.created_at,
+        )
+        .fetch_one(&mut *transaction)
+        .await?;
+        if found.taken {
+            return Ok(Inserted::Taken);
+        }
+        let open = u64::try_from(found.open).unwrap_or(0);
+        if open >= u64::from(most) {
+            return Ok(Inserted::Full { open });
+        }
         sqlx::query!(
             "INSERT INTO sessions (api_key_id, id, persona_id, created_at, last_used_at, expires_at,
                                    domain)
@@ -260,9 +304,10 @@ impl SessionRepo<'_> {
             session.expires_at,
             session.domain.as_deref(),
         )
-        .execute(self.pool)
+        .execute(&mut *transaction)
         .await?;
-        Ok(())
+        transaction.commit().await?;
+        Ok(Inserted::New)
     }
 
     /// A key's session with this id, expired or not.

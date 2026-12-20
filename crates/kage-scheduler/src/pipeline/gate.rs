@@ -10,8 +10,8 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use kage_core::domain::{Exit, Level, RobotsVerdict};
 use kage_core::ids::{PersonaId, RequestId};
-use kage_core::policy::RobotsMode;
-use kage_core::schedule::planner::Refusal;
+use kage_core::policy::{EffectivePolicy, RobotsMode};
+use kage_core::schedule::planner::{PersonaView, Refusal};
 use kage_core::schedule::politeness::Courtesy;
 use kage_core::schedule::queue::Priority;
 use url::Url;
@@ -29,7 +29,7 @@ pub const ROBOTS_UNAVAILABLE: &str = "robots_unavailable";
 
 /// The `reason` of a fetch whose site enforces its `robots.txt` and has
 /// nobody who could ask for it: every persona that could has read the
-/// site.
+/// site, whether in a session or not.
 pub const ROBOTS_NO_SCOUT: &str = "robots_no_scout";
 
 /// How long a fetch whose scout could not ask (its proxy, the sidecar)
@@ -156,6 +156,63 @@ pub(super) struct Call {
     /// back at a stop, as the fetch is.
     job: bool,
     overflowed: Option<Overflow>,
+}
+
+/// What a site's scout is chosen from, read while the site's choice is
+/// held.
+struct Candidates {
+    remembered: Option<PersonaId>,
+    personas: Vec<PersonaView>,
+    /// Who read the site lately.
+    readers: Vec<PersonaId>,
+    /// Who holds a session opened for the site.
+    in_sessions: Vec<PersonaId>,
+    policy: EffectivePolicy,
+}
+
+impl Candidates {
+    /// The scout by [`robots::pick_scout`], none of `besides`. A persona
+    /// whose session was opened for the site reads it as a person, and is
+    /// no scout either (QA round four's F248).
+    fn pick(&self, site: &str, besides: &[PersonaId], readers_needed: usize) -> Option<PersonaId> {
+        self.pick_past(&self.in_sessions, site, besides, readers_needed)
+    }
+
+    /// The scout of a site that enforces its file when [`Self::pick`] finds
+    /// nobody: a persona that holds a session for the site and has not read
+    /// it. Without one the file is had by nobody and every fetch of the site
+    /// is refused, the session's own included: the sessions of one key would
+    /// close the site for every key (F264). That session meets
+    /// `robots.scout` from then on.
+    fn pick_from_sessions(
+        &self,
+        site: &str,
+        besides: &[PersonaId],
+        readers_needed: usize,
+    ) -> Option<PersonaId> {
+        if self.policy.robots != RobotsMode::Enforce {
+            return None;
+        }
+        self.pick_past(&[], site, besides, readers_needed)
+    }
+
+    fn pick_past(
+        &self,
+        in_sessions: &[PersonaId],
+        site: &str,
+        besides: &[PersonaId],
+        readers_needed: usize,
+    ) -> Option<PersonaId> {
+        let readers = [self.readers.as_slice(), in_sessions, besides].concat();
+        robots::pick_scout(
+            site,
+            self.remembered,
+            &self.personas,
+            &readers,
+            &self.policy,
+            readers_needed,
+        )
+    }
 }
 
 /// What came of a [`Call`].
@@ -307,11 +364,76 @@ impl Pipeline {
     /// Holds the choice of `site`'s scout: while the guard lives, the site
     /// is given no scout, and every other site may be. A new session for a
     /// host of the site is stored under it, so that the scout looked up
-    /// under it is still the scout once the session is stored, and a scout
-    /// chosen after it sees the session (QA round four's F248; one lock per
-    /// site since the review of #113).
+    /// under it ([`Self::scout_for_session`]) is still the scout once the
+    /// session is stored, and a scout chosen after it sees the session (QA
+    /// round four's F248; one lock per site since the review of #113).
     pub async fn choosing_scouts(&self, site: &str) -> tokio::sync::OwnedMutexGuard<()> {
         self.desk.choosing(site).lock_owned().await
+    }
+
+    /// The scout of the site of `host` for a new session that would be
+    /// `reader`'s, under the guard of [`Self::choosing_scouts`] for that
+    /// site: the one it has ([`Self::scout_at`]), and where the host's
+    /// policy enforces the file and the site has none that lives, one chosen
+    /// now, before the session takes a persona from the choice (F264).
+    /// Another one than `reader` while there is one; `reader` when nobody
+    /// else can ask, and the session goes to another persona. Never the
+    /// persona of an open session.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the backend fails.
+    pub async fn scout_for_session(
+        &self,
+        _choosing: &tokio::sync::OwnedMutexGuard<()>,
+        host: &str,
+        reader: PersonaId,
+    ) -> Result<Option<PersonaId>, SchedulerError> {
+        if self.robots.own_scout {
+            return Ok(None);
+        }
+        let site = kage_crawl::site::of_host(host);
+        let policy = self.verdicts.policies().current().domains.resolve(host);
+        if policy.robots != RobotsMode::Enforce {
+            return self.site_scout(&site).await;
+        }
+        let candidates = self.candidates(&site, host).await?;
+        let picked = candidates
+            .pick(&site, &[reader], 1)
+            .or_else(|| candidates.pick(&site, &[], 1));
+        self.keep_scout(&site, candidates.remembered, picked)
+            .await?;
+        Ok(picked)
+    }
+
+    /// What the scout of a site is chosen from now, under the policy of
+    /// `host`.
+    async fn candidates(&self, site: &str, host: &str) -> Result<Candidates, SchedulerError> {
+        Ok(Candidates {
+            remembered: self.backend().scout(site).await?,
+            personas: self.backend().personas().await?,
+            readers: self.backend().readers(site, self.lately()).await?,
+            in_sessions: self.backend().session_personas(site, self.now()).await?,
+            policy: self.verdicts.policies().current().domains.resolve(host),
+        })
+    }
+
+    /// Remembers the scout that was picked for a site, when it is not the
+    /// one the site had.
+    async fn keep_scout(
+        &self,
+        site: &str,
+        remembered: Option<PersonaId>,
+        picked: Option<PersonaId>,
+    ) -> Result<(), SchedulerError> {
+        if let Some(scout) = picked
+            && remembered != Some(scout)
+        {
+            self.backend().set_scout(site, scout, self.now()).await?;
+            tracing::info!(site, persona = %scout, "a site has a scout");
+        }
+        self.desk.note_scout(site, picked.or(remembered));
+        Ok(())
     }
 
     async fn choose_scout(
@@ -322,36 +444,18 @@ impl Pipeline {
         readers_needed: usize,
     ) -> Result<Option<PersonaId>, SchedulerError> {
         let _one = self.desk.choosing(site).lock_owned().await;
-        let remembered = self.backend().scout(site).await?;
-        let personas = self.backend().personas().await?;
-        let mut all_readers = self.backend().readers(site, self.lately()).await?;
-        all_readers.extend_from_slice(readers);
-        // A persona whose session was opened for the site reads it as a
-        // person: never its scout (QA round four's F248).
-        all_readers.extend(self.backend().session_personas(site, self.now()).await?);
-        let policy = self.verdicts.policies().current().domains.resolve(host);
-        let picked = robots::pick_scout(
-            site,
-            remembered,
-            &personas,
-            &all_readers,
-            &policy,
-            readers_needed,
-        )
-        // A host with one persona has nobody else to ask.
-        .or_else(|| {
-            self.robots
-                .own_scout
-                .then(|| robots::lone_scout(&personas))
-                .flatten()
-        });
-        if let Some(scout) = picked
-            && remembered != Some(scout)
-        {
-            self.backend().set_scout(site, scout, self.now()).await?;
-            tracing::info!(site, persona = %scout, "a site has a scout");
-        }
-        self.desk.note_scout(site, picked.or(remembered));
+        let candidates = self.candidates(site, host).await?;
+        let picked = candidates
+            .pick(site, readers, readers_needed)
+            .or_else(|| candidates.pick_from_sessions(site, readers, readers_needed))
+            // A host with one persona has nobody else to ask.
+            .or_else(|| {
+                self.robots
+                    .own_scout
+                    .then(|| robots::lone_scout(&candidates.personas))
+                    .flatten()
+            });
+        self.keep_scout(site, candidates.remembered, picked).await?;
         Ok(picked)
     }
 
@@ -360,21 +464,29 @@ impl Pipeline {
     /// back or retired. The new one is chosen as [`robots::pick_scout`]
     /// chooses, for a site that needs one reader, and never the scout the
     /// site had, which reads the site like anybody once it has asked it.
-    /// `None`, and the site keeps the scout it has, when nobody else may
-    /// ask.
+    /// The persona of a session opened for the site is taken only when the
+    /// site enforces its file, its scout is not ready and nobody else may
+    /// ask (F264). `None`, and the site keeps the scout it has, when nobody
+    /// else may ask.
     ///
     /// # Errors
     ///
     /// Fails when the backend fails.
     pub async fn replace_scout(&self, site: &str) -> Result<Option<NewScout>, SchedulerError> {
         let _one = self.desk.choosing(site).lock_owned().await;
-        let previous = self.backend().scout(site).await?;
-        let personas = self.backend().personas().await?;
-        let mut readers = self.backend().readers(site, self.lately()).await?;
-        readers.extend(previous);
-        readers.extend(self.backend().session_personas(site, self.now()).await?);
-        let policy = self.verdicts.policies().current().domains.resolve(site);
-        let Some(scout) = robots::pick_scout(site, None, &personas, &readers, &policy, 1) else {
+        let mut candidates = self.candidates(site, site).await?;
+        let previous = candidates.remembered.take();
+        let besides: Vec<PersonaId> = previous.into_iter().collect();
+        let closed = !candidates
+            .personas
+            .iter()
+            .any(|view| Some(view.id) == previous && view.ready);
+        let picked = candidates.pick(site, &besides, 1).or_else(|| {
+            closed
+                .then(|| candidates.pick_from_sessions(site, &besides, 1))
+                .flatten()
+        });
+        let Some(scout) = picked else {
             return Ok(None);
         };
         self.backend().set_scout(site, scout, self.now()).await?;

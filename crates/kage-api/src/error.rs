@@ -92,6 +92,9 @@ error_codes! {
     /// (`jobs.max_open_per_key`, `jobs.max_queued_items_per_key`,
     /// `jobs.max_open_carried_per_key`; the security review's L2).
     JobsLimited => ("jobs_limited", TOO_MANY_REQUESTS, "The key has as many open jobs, waiting items or carried fetches as it may have"),
+    /// The key has as many open sessions as it may have
+    /// (`sessions.max_open_per_key`, F264).
+    SessionsLimited => ("sessions_limited", TOO_MANY_REQUESTS, "The key has as many open sessions as it may have"),
     /// The key's daily page budget is used up.
     BudgetExhausted => ("budget_exhausted", TOO_MANY_REQUESTS, "The key's daily page budget is used up"),
     /// The body is not the JSON the endpoint takes.

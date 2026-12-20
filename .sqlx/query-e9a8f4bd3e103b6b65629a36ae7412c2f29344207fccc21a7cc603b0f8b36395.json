@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) FILTER (WHERE s.expires_at > $3 AND p.state <> 'retired') AS \"open!\",\n                      count(*) FILTER (WHERE s.id = $2) > 0 AS \"taken!\"\n               FROM sessions s JOIN personas p ON p.id = s.persona_id\n               WHERE s.api_key_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "open!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "taken!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "e9a8f4bd3e103b6b65629a36ae7412c2f29344207fccc21a7cc603b0f8b36395"
+}
