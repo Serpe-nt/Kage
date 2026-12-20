@@ -120,8 +120,8 @@ pub struct Session {
     /// The host the session was opened for (`domain` of `POST
     /// /v1/sessions`), normalized; `None` for a session opened for no
     /// host. While the session is open its persona is chosen as the
-    /// `robots.txt` scout of the host's site only when the site enforces
-    /// its file and nobody else can ask for it (spec §14).
+    /// `robots.txt` scout of the host's site only when the site cannot do
+    /// without one and nobody else is left (spec §14).
     pub domain: Option<String>,
 }
 

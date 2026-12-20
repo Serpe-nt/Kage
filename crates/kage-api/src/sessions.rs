@@ -235,10 +235,12 @@ fn too_many(open: u64, most: u32) -> ApiError {
 /// the domain's policy enforces `robots.txt` and its site has no scout, one
 /// is chosen first, so that a session never takes the last persona that
 /// could ask. While a session for a domain is open its persona becomes the
-/// scout of the domain's site only if the site enforces its file and nobody
-/// else can ask for it; one that was open keeps the domain it was opened
-/// for, if any. A key has at most `sessions.max_open_per_key` sessions
-/// open; naming one that is open is never refused for it.
+/// scout of the domain's site only if the site cannot do without one (its
+/// file is enforced, or level 0 leaves by the scout's proxy) and nobody
+/// else is left; it is then one of the key with the most sessions for the
+/// site. One that was open keeps the domain it was opened for, if any. A
+/// key has at most `sessions.max_open_per_key` sessions open; naming one
+/// that is open is never refused for it.
 #[utoipa::path(
     post,
     path = "/v1/sessions",
@@ -250,7 +252,7 @@ fn too_many(open: u64, most: u32) -> ApiError {
         (status = 200, description = "The session was open already.", body = SessionView),
         (status = 409, description = "`no_matching_persona`, or `session_persona_conflict` for an open session whose persona the request excludes.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "The id or a hint is not well formed.", body = Problem, content_type = "application/problem+json"),
-        (status = 429, description = "A limit of the key or of the API; `sessions_limited`: the key has as many open sessions as it may have (`sessions.max_open_per_key`).", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "A limit of the key or of the API; `sessions_limited`: the key has as many open sessions as it may have (`sessions.max_open_per_key`); `open_sessions` and `max_open_sessions` say how many.", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "`unavailable`: no proxy pool is configured, so there is no persona to pin a session to.", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = ["sessions"]))

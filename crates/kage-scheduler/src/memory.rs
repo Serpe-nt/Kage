@@ -6,7 +6,7 @@
 //! (the domain types' own), so what a test sees here is what Postgres
 //! would hold.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -15,7 +15,7 @@ use chrono::{DateTime, Utc};
 use kage_core::domain::{
     Attempt, DomainBreaker, FetchRecord, Persona, PersonaDomainState, RequestRecord,
 };
-use kage_core::ids::{PersonaId, ProxyId};
+use kage_core::ids::{ApiKeyId, PersonaId, ProxyId};
 use kage_core::outcome::Outcome;
 use kage_core::persona::place;
 use kage_core::schedule::breaker::{Admission, BreakerChange, BreakerRules};
@@ -23,7 +23,7 @@ use kage_core::schedule::planner::{DomainFacts, PersonaView};
 use kage_core::schedule::selection::Network;
 use kage_persona::identity::http_spec;
 use kage_store::StoreError;
-use kage_store::repo::{Lease, ResponseCacheEntry, RobotsCacheEntry};
+use kage_store::repo::{HeldPersona, Lease, ResponseCacheEntry, RobotsCacheEntry};
 
 use crate::SchedulerError;
 use crate::backend::{Backend, CacheHit};
@@ -42,9 +42,9 @@ struct State {
     plain_exits: Vec<(ProxyId, bool)>,
     site_exits: HashMap<String, ProxyId>,
     cache: HashMap<String, ResponseCacheEntry>,
-    /// Sessions opened for a host: the host, the persona and when the
+    /// Sessions opened for a host: the key, the host, the persona and when the
     /// session ends.
-    sessions: Vec<(String, PersonaId, DateTime<Utc>)>,
+    sessions: Vec<(ApiKeyId, String, PersonaId, DateTime<Utc>)>,
     /// Leases another claim took: a write under one of them is lost.
     lost: Vec<Lease>,
 }
@@ -173,11 +173,24 @@ impl MemoryBackend {
         self.state().lost.push(lease);
     }
 
-    /// Opens a session of `persona` for `host` that ends at `expires_at`.
+    /// Opens a session of `persona` for `host` that ends at `expires_at`:
+    /// one of the one key that opens them all here.
     pub fn put_session(&self, host: &str, persona: PersonaId, expires_at: DateTime<Utc>) {
+        let key = ApiKeyId::from_uuid(uuid::Uuid::nil());
+        self.put_session_of(key, host, persona, expires_at);
+    }
+
+    /// The same, of the key `key`.
+    pub fn put_session_of(
+        &self,
+        key: ApiKeyId,
+        host: &str,
+        persona: PersonaId,
+        expires_at: DateTime<Utc>,
+    ) {
         self.state()
             .sessions
-            .push((host.to_owned(), persona, expires_at));
+            .push((key, host.to_owned(), persona, expires_at));
     }
 
     /// The entry of the response cache under a key, expired or not.
@@ -458,21 +471,34 @@ impl Backend for MemoryBackend {
         &self,
         site: &str,
         now: DateTime<Utc>,
-    ) -> Result<Vec<PersonaId>, SchedulerError> {
+    ) -> Result<Vec<HeldPersona>, SchedulerError> {
         let below = format!(".{site}");
-        let mut personas: Vec<PersonaId> = self
+        let open: Vec<(ApiKeyId, PersonaId)> = self
             .state()
             .sessions
             .iter()
-            .filter(|(host, _, ends)| {
+            .filter(|(_, host, _, ends)| {
                 (host.trim_start_matches('[').trim_end_matches(']') == site
                     || host.ends_with(&below))
                     && *ends > now
             })
-            .map(|(_, persona, _)| *persona)
+            .map(|(key, _, persona, _)| (*key, *persona))
             .collect();
-        personas.sort_unstable();
-        personas.dedup();
+        let mut keys_of: BTreeMap<PersonaId, BTreeSet<ApiKeyId>> = BTreeMap::new();
+        for (key, persona) in &open {
+            keys_of.entry(*persona).or_default().insert(*key);
+        }
+        let count = |number: usize| u64::try_from(number).unwrap_or(u64::MAX);
+        let of_key = |key: &ApiKeyId| count(open.iter().filter(|(of, _)| of == key).count());
+        let mut personas: Vec<HeldPersona> = keys_of
+            .into_iter()
+            .map(|(persona, keys)| HeldPersona {
+                persona,
+                most: keys.iter().map(of_key).max().unwrap_or(0),
+                keys: count(keys.len()),
+            })
+            .collect();
+        personas.sort_by_key(|held| (std::cmp::Reverse(held.most), held.keys, held.persona));
         Ok(personas)
     }
 

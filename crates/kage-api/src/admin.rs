@@ -1090,7 +1090,7 @@ pub(crate) struct SiteScoutView {
     params(("site" = String, Path, description = "A host of the site, or the site itself (`example.org`).")),
     responses(
         (status = 200, description = "The site's new scout.", body = SiteScoutView),
-        (status = 409, description = "`no_matching_persona`: nobody else may ask the site (every other persona that may read it is needed to read it, read it lately, holds a session opened for it, or is not ready); the site keeps the scout it has.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`no_matching_persona`: nobody else may ask the site (every other persona that may read it is needed to read it, read it lately, or is not ready; one that holds a session opened for the site is taken only when the site has no scout that is ready); the site keeps the scout it has.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`: what was named is no host.", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "`unavailable`: no proxy pool is configured.", body = Problem, content_type = "application/problem+json"),
     ),
@@ -1119,8 +1119,8 @@ pub(crate) async fn replace_site_scout(
         return Err(ApiError::new(
             ErrorCode::NoMatchingPersona,
             "nobody else may ask the site: every other persona that may read it is needed to \
-             read it, read it lately, holds a session opened for it, or is not ready; the site \
-             keeps the scout it has",
+             read it, read it lately, is not ready, or holds a session opened for it while the \
+             site's scout is ready; the site keeps the scout it has",
         ));
     };
     let note = AuditNote::about(&site).with(json!({

@@ -181,8 +181,11 @@ the reason `plain_exit_unavailable` and a `retry_at`, and a job's page
 waits (`paused`). It happens when the site's plain exit, or its scout's
 proxy, is in backoff or being replaced, and, without plain exits of the
 pool's own, when nobody may scout the site: a pool of one persona, or
-every persona has read the site within `robots.scout_quarantine` (30
-days). What to do:
+every persona that is ready has read the site within
+`robots.scout_quarantine` (30 days). Open sessions for the site are no
+cause: when only their personas are left, one of them is the scout, under
+any `robots` policy, and its session is `409 session_persona_conflict`
+at the site from then on (F264). What to do:
 
 - Wait for the proxy ([proxies.md](proxies.md#states)).
 - Give the site another scout, `POST /v1/admin/sites/{site}/scout`

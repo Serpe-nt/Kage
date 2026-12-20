@@ -32,7 +32,7 @@ use kage_browser::contract::FlowAction;
 use kage_core::domain::{Level, Persona, Scope, SessionId};
 use kage_core::policy::EffectivePolicy;
 use kage_persona::identity::http_spec;
-use kage_scheduler::{SchedulerError, Synchronous};
+use kage_scheduler::{SESSION_PERSONA_CONFLICT, SchedulerError, Synchronous};
 
 use self::request::{FetchRequest, Planned, kept_spec, plan, url_refused};
 use self::result::{FetchAccepted, Viewer, from_report, from_stored};
@@ -144,29 +144,40 @@ pub(crate) async fn pinned(
             admin: caller.has(Scope::Admin),
             handles: state.handles(),
         };
-        let way_out = if constraint == "robots.scout" {
-            "open another session for the site (POST /v1/sessions with its domain), which is \
-             never pinned to its scout"
-        } else {
-            "drop the constraint, or open another session"
-        };
-        return Err(ApiError::new(
-            ErrorCode::SessionPersonaConflict,
-            format!(
-                "the session's persona does not satisfy {constraint}; nothing was fetched. A \
-                 session never moves to another persona: {way_out}"
-            ),
-        )
-        .with("session_id", session.as_str())
-        .with("constraint", constraint)
-        .with("engine", found.persona.engine.as_str())
-        .with(
-            "country",
-            found.persona.country.map(|country| country.to_string()),
-        )
-        .with("persona", viewer.name(found.persona.id)));
+        return Err(excluded(session, &found.persona, constraint, &viewer));
     }
     Ok(found.persona)
+}
+
+/// `409 session_persona_conflict`: the persona of `session` fails
+/// `constraint`, and nothing was fetched.
+fn excluded(
+    session: &SessionId,
+    persona: &Persona,
+    constraint: &str,
+    viewer: &Viewer<'_>,
+) -> ApiError {
+    let way_out = if constraint == "robots.scout" {
+        "open another session for the site (POST /v1/sessions with its domain), which is \
+         never pinned to its scout"
+    } else {
+        "drop the constraint, or open another session"
+    };
+    ApiError::new(
+        ErrorCode::SessionPersonaConflict,
+        format!(
+            "the session's persona does not satisfy {constraint}; nothing was fetched. A \
+             session never moves to another persona: {way_out}"
+        ),
+    )
+    .with("session_id", session.as_str())
+    .with("constraint", constraint)
+    .with("engine", persona.engine.as_str())
+    .with(
+        "country",
+        persona.country.map(|country| country.to_string()),
+    )
+    .with("persona", viewer.name(persona.id))
 }
 
 /// What a failure of the pipeline itself is answered with. A fetch that
@@ -281,9 +292,11 @@ pub(crate) async fn fetch(
     .map_err(|denial| url_refused(&denial))?;
 
     let session = planned.session.clone();
+    let mut held_by = None;
     if let Some(session) = &session {
         let persona = pinned(&state, engine, &caller, session, &planned).await?;
         planned.order.pin = Some(persona.id);
+        held_by = Some((session, persona));
     }
 
     // A page the cache holds is no visit and no page of the budget.
@@ -341,6 +354,14 @@ pub(crate) async fn fetch(
         .map_err(|error| failed(&error))?
     {
         Synchronous::Finished(report) => {
+            // The session's persona became the site's scout while the
+            // fetch waited for its turn (F264): refused as it is when it
+            // is the scout from the start.
+            if report.reason.as_deref() == Some(SESSION_PERSONA_CONFLICT)
+                && let Some((session, persona)) = &held_by
+            {
+                return Err(excluded(session, persona, "robots.scout", &viewer));
+            }
             let session = session.as_ref().map(SessionId::as_str);
             let result = match report.cached.as_deref() {
                 // Served from the cache: the stored result of the visit

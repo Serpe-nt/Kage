@@ -488,6 +488,13 @@ pub const JOB_PATIENCE: Duration = Duration::from_mins(5);
 /// its page was asked for (F128).
 pub const CANCELLED: &str = "cancelled";
 
+/// The reason a session's request ends with when the session's persona is
+/// the `robots.txt` scout of a site it reaches, which reads none of the
+/// site's pages (spec §14): chosen after the request was accepted, so that
+/// the API could not refuse it (`409 session_persona_conflict`,
+/// `robots.scout`). Nothing was asked of the site.
+pub const SESSION_PERSONA_CONFLICT: &str = "session_persona_conflict";
+
 /// Takes a synchronous fetch out of the queue when its caller stops
 /// waiting within the wall time: the future that waits for it is dropped,
 /// and the fetch is told to stop (F128). What waits for a persona or its
@@ -1528,6 +1535,18 @@ impl Pipeline {
         }
 
         loop {
+            // A session's persona that is the scout of a site the request
+            // reaches reads none of its pages, and a session never moves:
+            // nobody may serve it (QA round four's pool0-04).
+            if self.pinned_to_scout(&course) {
+                let (outcome, reason) = if course.attempts.is_empty() {
+                    let reason = SESSION_PERSONA_CONFLICT.to_owned();
+                    (Outcome::ProviderError, Some(reason))
+                } else {
+                    course.standing()
+                };
+                return finished(self.conclude(course, outcome, reason, None).await?);
+            }
             // Waiting for a persona and its turn (spec §20).
             let work = self.work(&course);
             let overflow = course.overflow_watch();
@@ -1547,6 +1566,12 @@ impl Pipeline {
                 Err(refused) => {
                     return Box::pin(self.refused(course, &refused)).await;
                 }
+            };
+            // Its persona may have become a scout while the request waited:
+            // the turn is given back, no attempt is spent, and another
+            // persona makes it, or the session is told above.
+            let Some(grant) = self.still_reads(&mut course, grant).await? else {
+                continue;
             };
             let ruling = self.attempt(&mut course, grant).await?;
             // The server stopped waiting for the page: this process asks
@@ -1699,7 +1724,7 @@ impl Pipeline {
         }
         let scout = match self.site_scout(site).await? {
             Some(scout) => Some(scout),
-            None => self.scout_for(url, &[], 1).await?,
+            None => self.scout_for(url, &[], 1, Level::Plain).await?,
         };
         let Some(scout) = scout else {
             return Ok(None);
@@ -1904,6 +1929,84 @@ impl Pipeline {
             .collect()
     }
 
+    /// Whether a session's request names the scout of a site it reaches.
+    fn pinned_to_scout(&self, course: &Course) -> bool {
+        let order = &course.order;
+        !order.scout
+            && !self.robots.own_scout
+            && order
+                .pin
+                .is_some_and(|pin| self.scouts_of(course).contains(&pin))
+    }
+
+    /// The turn of a request, unless its persona is by now the scout of a
+    /// site the request reaches: a scout may have been chosen while the
+    /// request waited, when nobody knew who would read (F264). Such a turn
+    /// is given back, with nothing asked of any site, and the course knows
+    /// the scout.
+    ///
+    /// The choice of a scout and this look cannot miss each other. The
+    /// scheduler writes the persona down as a reader of each of the sites
+    /// before it hands out the turn, and both the choice and this look hold
+    /// the choice of the site. A choice made after this look therefore
+    /// finds the persona among the readers and leaves it alone; one made
+    /// before it has stored its scout, which this look reads from the
+    /// store.
+    async fn still_reads(
+        &self,
+        course: &mut Course,
+        grant: Grant,
+    ) -> Result<Option<Grant>, SchedulerError> {
+        if course.order.scout || self.robots.own_scout {
+            return Ok(Some(grant));
+        }
+        let persona = grant.dispatch().persona;
+        course.site_scout = self.settled_scout(&course.site).await?;
+        let mut became = course.site_scout == Some(persona);
+        for leg in &mut course.legs {
+            leg.scout = self.settled_scout(&leg.site).await?;
+            became |= leg.scout == Some(persona);
+        }
+        if !became {
+            return Ok(Some(grant));
+        }
+        tracing::info!(
+            request = %course.request.id,
+            %persona,
+            "the persona became the site's scout while the request waited: it reads nothing there"
+        );
+        let dispatch = grant.dispatch().clone();
+        course.waited += dispatch.waited.to_std().unwrap_or(Duration::ZERO);
+        self.take_back(&dispatch, self.now()).await?;
+        grant.complete(Completion {
+            courtesy: Courtesy::NotTheSite,
+            blocked: false,
+            proxy_failed: false,
+        });
+        Ok(None)
+    }
+
+    /// Takes back what was counted when an attempt was dispatched that
+    /// asked nothing of any site: the page of the persona's day on each of
+    /// its sites, and the breakers' trials.
+    async fn take_back(
+        &self,
+        dispatch: &Dispatch,
+        at: DateTime<Utc>,
+    ) -> Result<(), SchedulerError> {
+        let sites = std::iter::once((&dispatch.domain, dispatch.trial))
+            .chain(dispatch.legs.iter().map(|leg| (&leg.domain, leg.trial)));
+        for (domain, trial) in sites {
+            self.backend()
+                .undispatched(dispatch.persona, domain, at)
+                .await?;
+            if trial {
+                self.verdicts.end_trial(domain, false).await?;
+            }
+        }
+        Ok(())
+    }
+
     /// The next attempt of a request, as work for the scheduler. A flow's
     /// persona is one every site of the flow admits (F101): an engine and
     /// a country each site's policy allows, and the scout of none of them.
@@ -1960,20 +2063,10 @@ impl Pipeline {
             render: course.progress.render(),
             // A session's persona.
             pin: order.pin,
-            exclude: if let Some(pin) = order.pin {
-                // Unless it is the scout of a site the request reaches,
-                // which reads none of its pages (spec §14): then nobody
-                // may serve it, and nothing of the site is asked (QA
-                // round four's pool0-04). The API refuses such a request
-                // before it begins; this holds for a scout the course
-                // learned since (`learn_scouts`, before each attempt). A
-                // scout chosen while the attempt waits for its turn is
-                // seen at its next attempt, as for any request.
-                if !order.scout && !self.robots.own_scout && self.scouts_of(course).contains(&pin) {
-                    vec![pin]
-                } else {
-                    Vec::new()
-                }
+            exclude: if order.pin.is_some() {
+                // A session whose persona is a scout got no turn at all
+                // (`pinned_to_scout`).
+                Vec::new()
             } else {
                 // Those that tried already, those the caller keeps out,
                 // and the site's scout, which reads none of its pages: the
@@ -2188,20 +2281,7 @@ impl Pipeline {
         let shown_by = shown_by(course, &output);
         if unmade.is_some() {
             // Counted as a page when it was dispatched: taken back.
-            self.backend()
-                .undispatched(persona.id, &dispatch.domain, started_at)
-                .await?;
-            for leg in &dispatch.legs {
-                self.backend()
-                    .undispatched(persona.id, &leg.domain, started_at)
-                    .await?;
-                if leg.trial {
-                    self.verdicts.end_trial(&leg.domain, false).await?;
-                }
-            }
-            if dispatch.trial {
-                self.verdicts.end_trial(&course.domain, false).await?;
-            }
+            self.take_back(&dispatch, started_at).await?;
         } else {
             self.settle_sites(
                 course,
