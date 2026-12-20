@@ -215,7 +215,8 @@ minted by the server and unique per API key. A session ends after
 `sessions.idle_ttl` (10 minutes) without use, `sessions.max_lifetime`
 (6 hours) after it was opened, or at once when its persona is retired; it
 never moves to another persona. A new session goes to the ready persona
-with the fewest open sessions.
+with the fewest open sessions. A key has at most
+`sessions.max_open_per_key` (100) open at once.
 
 Per domain, a persona has a cooldown after a block, a daily request count
 that turns over at midnight of its own time zone, and a count of blocks in

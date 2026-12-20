@@ -255,8 +255,8 @@ All ids are UUIDv7. Timestamps are UTC.
 | id | caller-supplied (≤ 64 chars, `[A-Za-z0-9_.-]`) or server-minted; unique per API key, primary key is `(api_key_id, id)` |
 | api_key_id | owner |
 | persona_id | pinned persona: the ready persona with the fewest open sessions when the session is opened; it never moves |
-| created_at, last_used_at, expires_at | idle TTL default 10 min, max lifetime default 6 h (`sessions.idle_ttl`, `sessions.max_lifetime`); ended at once when the persona is retired; an id whose session has ended names a new session |
-| domain | the host the session was opened for (`domain` of `POST /v1/sessions`, normalized), recorded when the session is new and never changed; `NULL` for one opened for no host. While the session is open its persona is never chosen as the `robots.txt` scout of the host's site (§14; QA round four's F248) |
+| created_at, last_used_at, expires_at | idle TTL default 10 min, max lifetime default 6 h (`sessions.idle_ttl`, `sessions.max_lifetime`); ended at once when the persona is retired; an id whose session has ended names a new session. A key has at most `sessions.max_open_per_key` (100) open (§16.2) |
+| domain | the host the session was opened for (`domain` of `POST /v1/sessions`, normalized), recorded when the session is new and never changed; `NULL` for one opened for no host. While the session is open its persona is chosen as the `robots.txt` scout of the host's site only when the site enforces its file and nobody else can ask (§14; QA round four's F248, F264) |
 
 ### FetchRequest (API) — see §16.3
 
@@ -2951,14 +2951,30 @@ never fetch what the file disallows, keep to its `Crawl-delay`).
   whose persona it is, or has become since, fetches nothing of the site
   (`409 session_persona_conflict`, constraint `robots.scout`; QA round
   four's pool0-04). Nor does the persona of a session opened for a host
-  of the site become its scout while the session is open: the session
-  records its host (`sessions.domain`), and the scout is chosen, by a
-  fetch or on the operator's word, as if that persona had read the site,
-  with no session opened between the look at the scout and the session
-  stored (F248). A session opened for no host, or one whose persona was
-  the scout already, is kept from the site by the `409` alone. It is
-  remembered (`site_scouts`), so that one address is marked and no
-  other.
+  of the site become its scout while the session is open, as long as
+  anybody else can ask: the session records its host
+  (`sessions.domain`), and the scout is chosen, by a fetch or on the
+  operator's word, as if that persona had read the site, with no session
+  opened between the look at the scout and the session stored (F248). A
+  session opened for no host, or one whose persona was the scout already,
+  is kept from the site by the `409` alone. It is remembered
+  (`site_scouts`), so that one address is marked and no other.
+  Sessions never close a site that enforces its file (F264). A session
+  for a host whose policy says `enforce`, at a site with no scout that
+  lives, is opened once the site has one: another persona than the
+  session would take while there is one, else that one, and the session
+  goes to the next (`409 no_matching_persona` when none is left). And
+  where such a site needs a scout and only personas in sessions for it
+  are left to ask (its scout was retired, or the sessions were opened
+  under another policy or for a host that ignores the file), one of them
+  is the scout, on the operator's word only when the scout it has is not
+  ready: that session meets the `409`, where without it every key's
+  fetches of the site, the session's own too, would be refused.
+  `ignore` and `report` close nothing, and nothing of this is done
+  there: no session chooses a scout or loses its persona to one. So a
+  request that asks for `enforce` itself at a site that only reports can
+  still be `robots_no_scout` while sessions hold every persona that could
+  ask.
   The scout is, in this order: the persona that asked before; a ready
   persona the site's policy keeps from reading anyway (another country or
   engine), which costs the site no reader; a ready persona that has not
@@ -3046,7 +3062,8 @@ never fetch what the file disallows, keep to its `Crawl-delay`).
   unreachable file means disallowed (RFC 9309 §2.3.1.4): `robots_denied`
   with `reason: robots_unavailable` and `retry_at` for a caller that
   waits, while a job's page waits (`paused`, `robots_unavailable`) up to
-  `jobs.max_age`; `robots_no_scout` when nobody can ask. A scout the
+  `jobs.max_age`; `robots_no_scout` when nobody can ask, which sessions
+  alone never bring about where the policy itself says `enforce`. A scout the
   scheduler refuses (the site is paused, the scout sleeps) is the page's
   own refusal. `Crawl-delay` is a floor under the gap from the start of
   one page to the start of the next for each persona on the host, and
@@ -3263,6 +3280,15 @@ begun. The check and the insert are one step for the server, so two jobs
 asked for at once cannot both pass it, and the same `Idempotency-Key`
 sent twice at once is one job and a replay.
 
+A key may have `sessions.max_open_per_key` (100, at least 1) sessions
+open at once; `POST /v1/sessions` for one more is `429
+sessions_limited` with `open_sessions` and `max_open_sessions` and a
+`Retry-After` of a minute (F264). The count and the insert are one
+transaction that holds the key's row, so sessions asked for at once
+cannot pass it together. A session that is open is never refused for it,
+and one that ended, or whose time is over, is not counted whether the
+sweep removed it or not.
+
 A fetch carried on as a job (§8.4, `origin: sync_overflow`) is not one of
 those jobs, nor its item one of those waiting items: a key may have
 `jobs.max_open_carried_per_key` (20, at least 1) of them open (queued,
@@ -3308,7 +3334,7 @@ job's key as `owner_key`; F117).
 | `POST /v1/jobs/{id}/cancel` | jobs | Cooperative cancel: what waits is cancelled at once (a job queued behind `jobs.max_running`, a paused one, a fetch carried on as a job), a page that is being fetched is finished, so at most one more item per visitor ends. A job that has ended is answered as it ended. Every cancel is on the audit trail (`job.cancel`), the owner's own included (F117) |
 | `GET /v1/results/{id}` | fetch | The result of a fetch by the request's id (the `id` of the result, `X-Request-Id` of the fetch): `200` once it ended, `202` while it runs. A request whose job ended without it (cancelled, expired, interrupted) has ended: `200`, `provider_error` with the item's reason (F109). A key reads what it fetched; another key's is `404` |
 | `GET /v1/artifacts/{id}` | fetch | What was kept of a page (document, raw body, screenshot, PDF, the body of a captured XHR response), streamed; served with `nosniff` and a sandboxing CSP, gzip passed through to a client that takes it (RFC 9110: the weight of `gzip` when the client names it, else of `*`; a weight of 0 in any spelling refuses, F142), each representation with a strong `ETag` of its own (the content's hash, `-gzip` after it for the compressed one; QA round three's extract-03) |
-| `POST /v1/sessions` | sessions | Open a session pinned to a persona matching the hints and a `domain`'s policy: `201` new, `200` when the id is open already, `409 no_matching_persona` |
+| `POST /v1/sessions` | sessions | Open a session pinned to a persona matching the hints and a `domain`'s policy: `201` new, `200` when the id is open already, `409 no_matching_persona`, `429 sessions_limited` past `sessions.max_open_per_key` (§16.2) |
 | `GET /v1/sessions/{id}` / `DELETE` | sessions | Inspect (not a use: the idle time does not start again) or end |
 | `GET /v1/policies/domains/{domain}` | fetch | Effective policy preview: the policy as it resolves (its `cache` as it holds under the configuration's `cache.max_ttl`), the pacing profile, the floor `min_level`, a pause in force. What is no host name (a wildcard, an empty label, a label over 63 characters) is `422 validation_failed` (F136) |
 | `GET /v1/admin/personas[?state=&all=]`, `GET …/{id}[?fingerprint=true]`, `POST …/{id}/retire`, `POST …/{id}/regenerate`, `POST …/{id}/selftest` | admin | The self-test runs in the server: the http path when the persona has one and an echo is configured, the browser path in the persona's own context through the scheduler's gate and the forwarder, so it never meets `context_conflict` with real work (F29) |
@@ -3330,13 +3356,14 @@ policy, exclude the session's persona, or that reaches a site whose
 `409 session_persona_conflict` naming the constraint, and nothing is
 fetched; a job is refused so when it is accepted, and its item when it
 is run. A session opened with a `domain` keeps its persona from becoming
-the scout of the domain's site while it is open (F248), so that it can
-meet `robots.scout` only when it was opened for no host, or for one
-whose scout its persona was already. The sessions of every key count: a
-key that holds sessions for a site on every ready persona leaves the
-site with nobody to ask for its `robots.txt` for every key
-(`robots_no_scout`) until they end; a cap on a key's sessions is not
-made yet (review of #113).
+the scout of the domain's site while it is open (F248), so that it
+meets `robots.scout` only when it was opened for no host, for one whose
+scout its persona was already, or when the site enforces its file and
+nobody but a session's persona is left to ask for it. The sessions of
+every key count, and no key's sessions close a site whose policy enforces
+the file for another: such a site has its scout before a session takes a
+persona, and takes one from the sessions before it has none (§14, F264).
+A key has at most `sessions.max_open_per_key` sessions open (§16.2).
 
 ### 16.4 FetchRequest
 
@@ -4031,7 +4058,8 @@ operator's own certificate authorities, none by default; §9, F191),
 the `interval` of its scheduled run), `personas` (`dir`, `mix`,
 `retention_days`, `upgrade_backup_days`, `archive_after`, `sweep_interval`,
 `warmup`), `sessions`
-(`idle_ttl`, `max_lifetime`, `sweep_interval`),
+(`idle_ttl`, `max_lifetime`, `max_open_per_key`, 100 and at least 1,
+§16.2, `sweep_interval`),
 `engines` (`engines.<engine>.browser_major`: 155 for the chromium image of
 M4, 156 for the firefox image since the Camoufox 156 milestone (152 in
 M5); a set major must be served by a profile,
@@ -4530,9 +4558,10 @@ are gzip-compressed on disk.
   `scope_missing` counted where a handler asks for its scope, F182;
   `jobs_limited` where `POST /v1/jobs` refuses a job for the key's open
   jobs and where `POST /v1/fetch` refuses a fetch for its open carried
-  ones, L2; `budget_exhausted` where a fetch spends its page, QA round
-  three api-05). The server's lock on its database (§16.6, ADR 0005) is
-  `kage_server_lock_held` (1 while the latest look found it held, 0 from
+  ones, L2; `sessions_limited` where `POST /v1/sessions` refuses a
+  session for the key's open ones, F264; `budget_exhausted` where a
+  fetch spends its page, QA round three api-05). The server's lock on its
+  database (§16.6, ADR 0005) is `kage_server_lock_held` (1 while the latest look found it held, 0 from
   a look that did not until it is held again) and
   `kage_server_lock_confirmed_timestamp_seconds` (when it was last seen
   held). During a cut the API's `/metrics` answers no scrape (its key

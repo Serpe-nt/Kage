@@ -6,7 +6,7 @@
 //! ends after `sessions.idle_ttl` without use, `sessions.max_lifetime`
 //! after it was opened, or at once when its persona is retired. An id
 //! whose session has ended names a new session, on whichever persona is
-//! chosen then.
+//! chosen then. A key has at most `sessions.max_open_per_key` open.
 //!
 //! A new session goes to a persona that is ready (active and warmed up),
 //! the one with the fewest open sessions; among equals the session id
@@ -20,6 +20,7 @@ use kage_core::domain::{Persona, Session, SessionId, SessionLimits};
 use kage_core::ids::{ApiKeyId, PersonaId};
 use kage_core::seed::Seed;
 use kage_proxy::Clock;
+use kage_store::repo::Inserted;
 use kage_store::{Store, StoreError};
 
 /// Why a session could not be opened.
@@ -31,6 +32,15 @@ pub enum SessionError {
     /// No persona is ready and allowed for a new session.
     #[error("no persona is ready for a new session")]
     NoPersona,
+    /// The key has as many open sessions as it may have
+    /// ([`SessionLimits::max_open_per_key`]).
+    #[error("the key has {open} open sessions, as many as it may have ({most})")]
+    TooMany {
+        /// How many it has.
+        open: u64,
+        /// How many it may have.
+        most: u32,
+    },
 }
 
 /// A session with the persona it is pinned to.
@@ -59,6 +69,14 @@ pub enum Opening {
 pub struct Prepared {
     id: SessionId,
     ranked: Vec<Persona>,
+}
+
+impl Prepared {
+    /// The persona the session is pinned to as things stand: the best of
+    /// those it may be pinned to. `None` when there is none.
+    pub fn first(&self) -> Option<PersonaId> {
+        self.ranked.first().map(|persona| persona.id)
+    }
 }
 
 /// The sessions service.
@@ -128,7 +146,8 @@ impl Sessions {
     /// # Errors
     ///
     /// [`SessionError::NoPersona`] when no persona is ready and allowed;
-    /// fails when the store fails.
+    /// [`SessionError::TooMany`] when the key has as many open sessions as
+    /// it may have; fails when the store fails.
     pub async fn open(
         &self,
         key: ApiKeyId,
@@ -205,12 +224,13 @@ impl Sessions {
     /// the first of its personas that is still ready, read again, and that
     /// `allowed` lets through, for `domain` ([`Session::domain`]). The
     /// same id opened at the same moment by another request is that
-    /// session.
+    /// session, whatever the key's other sessions come to.
     ///
     /// # Errors
     ///
-    /// [`SessionError::NoPersona`] when no persona is left; fails when the
-    /// store fails.
+    /// [`SessionError::NoPersona`] when no persona is left;
+    /// [`SessionError::TooMany`] when the key has as many open sessions as
+    /// it may have; fails when the store fails.
     pub async fn open_prepared(
         &self,
         key: ApiKeyId,
@@ -237,18 +257,17 @@ impl Sessions {
         let now = self.clock.now();
         let session =
             Session::open(id.clone(), key, persona.id, now, self.limits).for_domain(domain);
-        match self.store.sessions().insert(&session).await {
-            Ok(()) => Ok(Pinned {
+        let most = self.limits.max_open_per_key;
+        match self.store.sessions().insert(&session, most).await? {
+            Inserted::New => Ok(Pinned {
                 session,
                 persona,
                 created: true,
             }),
             // The same id was opened at the same moment: that session it
             // is.
-            Err(StoreError::Conflict { .. }) => {
-                self.resolve(key, &id).await?.ok_or(SessionError::NoPersona)
-            }
-            Err(error) => Err(error.into()),
+            Inserted::Taken => self.resolve(key, &id).await?.ok_or(SessionError::NoPersona),
+            Inserted::Full { open } => Err(SessionError::TooMany { open, most }),
         }
     }
 

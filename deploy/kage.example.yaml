@@ -432,6 +432,9 @@ sessions:
   # opened however busy it is.
   idle_ttl: 10m
   max_lifetime: 6h
+  # Sessions one key may have open at once, at least 1; a new one beyond
+  # it is refused with 429 sessions_limited. One that is open is not.
+  max_open_per_key: 100
   # How often ended sessions are removed.
   sweep_interval: 1m
 

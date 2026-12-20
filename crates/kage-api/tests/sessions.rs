@@ -525,3 +525,232 @@ async fn a_fetch_in_a_session_is_made_by_its_persona_and_never_opens_or_moves_on
     assert_eq!(api.lab.received("/a").await.len(), before);
     api.shut_down().await;
 }
+
+/// The lab's site with its `robots.txt` enforced, one host of it left
+/// alone.
+const ENFORCED: &str = "defaults: { pacing: fast, active_hours: ignore }\ndomains:\n  \
+                        kage.test: { robots: enforce }\n  \
+                        free.kage.test: { robots: ignore }\n";
+
+async fn serve_robots(api: &Api) {
+    Mock::given(method("GET"))
+        .and(path("/robots.txt"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/plain")
+                .set_body_string("User-agent: *\nDisallow: /private\n"),
+        )
+        .mount(&api.lab.site)
+        .await;
+}
+
+/// Opens a session of `token` under `id` for `host`.
+async fn open(api: &Api, token: &str, id: &str, host: &str) -> common::Reply {
+    let body = json!({ "id": id, "domain": host });
+    api.post(token, "/v1/sessions", &body).await
+}
+
+/// F264: one key's sessions for a site on every persona left the site
+/// without a `robots.txt` scout, and where the file is enforced no key
+/// could fetch it. The scout is chosen before the first session takes a
+/// persona, and the sessions share the rest.
+#[tokio::test]
+async fn one_keys_sessions_never_close_a_site_for_another_key() {
+    let mut api = Api::start(3, 149, ENFORCED).await;
+    let holder = api.key(&[Scope::Sessions, Scope::Fetch]).await;
+    let other = api.key(&[Scope::Fetch]).await;
+    serve(&api, "/a").await;
+    serve_robots(&api).await;
+    for id in ["s1", "s2", "s3", "s4"] {
+        let opened = open(&api, &holder, id, "www.kage.test").await;
+        assert_eq!(opened.status, StatusCode::CREATED, "{:?}", opened.json());
+    }
+
+    let page = json!({ "url": Api::url("/a"), "level": 1 });
+    let reply = api.post(&other, "/v1/fetch", &page).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+    assert_eq!(reply.json()["outcome"], "ok", "{:?}", reply.json());
+    // The sessions go on as well: none of them is the scout's.
+    let scout = scout_of_site(&api).await.unwrap();
+    for id in ["s1", "s2", "s3", "s4"] {
+        assert_ne!(persona_of(&api, id).await, scout, "{id}");
+    }
+    let mut mine = page;
+    mine["session_id"] = json!("s1");
+    let reply = api.post(&holder, "/v1/fetch", &mine).await;
+    assert_eq!(reply.json()["outcome"], "ok", "{:?}", reply.json());
+    api.shut_down().await;
+}
+
+/// F264: whoever opens sessions at the same moment, on whatever host of
+/// the site, the site has one scout and no session has its persona.
+#[tokio::test]
+async fn two_keys_that_open_sessions_at_once_leave_the_site_its_scout() {
+    let mut api = Api::start(3, 149, ENFORCED).await;
+    let first = api.key(&[Scope::Sessions]).await;
+    let second = api.key(&[Scope::Sessions]).await;
+    let names: Vec<String> = (0..12).map(|number| format!("s{number}")).collect();
+    let opened = futures_util::future::join_all(names.iter().enumerate().map(|(at, name)| {
+        let token = if at % 2 == 0 { &first } else { &second };
+        let host = if at % 3 == 0 {
+            "shop.kage.test"
+        } else {
+            "kage.test"
+        };
+        open(&api, token, name, host)
+    }))
+    .await;
+    for reply in opened {
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    }
+    let scout = scout_of_site(&api).await.unwrap();
+    for name in &names {
+        assert_ne!(persona_of(&api, name).await, scout, "{name}");
+    }
+    api.shut_down().await;
+}
+
+/// F264: the scout chosen before a session is another persona than the one
+/// the session's hints allow, so no session is refused for it.
+#[tokio::test]
+async fn a_sessions_hints_keep_their_one_persona_from_being_the_scout() {
+    // Whichever of the two it is.
+    for order in ["ASC", "DESC"] {
+        let mut api = Api::start(2, 149, ENFORCED).await;
+        let token = api.key(&[Scope::Sessions]).await;
+        let french: uuid::Uuid = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "UPDATE personas SET country = 'FR' \
+             WHERE id = (SELECT id FROM personas ORDER BY id {order} LIMIT 1) RETURNING id"
+        )))
+        .fetch_one(api.lab.store().pool())
+        .await
+        .unwrap();
+        let body = json!({
+            "id": "s1", "domain": "kage.test", "persona": { "countries": ["FR"] },
+        });
+        let opened = api.post(&token, "/v1/sessions", &body).await;
+        assert_eq!(opened.status, StatusCode::CREATED, "{:?}", opened.json());
+        assert_eq!(persona_of(&api, "s1").await, french);
+        let scout = scout_of_site(&api).await.unwrap();
+        assert_ne!(scout, french);
+        api.shut_down().await;
+    }
+}
+
+/// F264: a host whose policy leaves `robots.txt` alone gets no scout for a
+/// session, and no session is refused for it; nor is one in a pool of one
+/// persona, which has nobody to ask with or without it.
+#[tokio::test]
+async fn a_session_where_no_scout_is_needed_or_possible_is_opened_as_before() {
+    let mut api = Api::start(2, 149, ENFORCED).await;
+    let token = api.key(&[Scope::Sessions]).await;
+    let mut held = std::collections::BTreeSet::new();
+    for id in ["f1", "f2"] {
+        let opened = open(&api, &token, id, "free.kage.test").await;
+        assert_eq!(opened.status, StatusCode::CREATED, "{:?}", opened.json());
+        held.insert(persona_of(&api, id).await);
+    }
+    assert_eq!(held.len(), 2);
+    assert_eq!(scout_of_site(&api).await, None);
+    api.shut_down().await;
+
+    let mut alone = Api::start(1, 149, ENFORCED).await;
+    let token = alone.key(&[Scope::Sessions]).await;
+    let opened = open(&alone, &token, "s1", "kage.test").await;
+    assert_eq!(opened.status, StatusCode::CREATED, "{:?}", opened.json());
+    assert_eq!(scout_of_site(&alone).await, None);
+    alone.shut_down().await;
+}
+
+/// F264: sessions of a host that ignores the file hold every persona of
+/// the site. Another host of it enforces the file: the persona of one of
+/// the sessions is its scout, every key's fetches go on, and that one
+/// session is told so.
+#[tokio::test]
+async fn a_site_whose_every_persona_is_in_a_session_takes_its_scout_from_one() {
+    let mut api = Api::start(2, 149, ENFORCED).await;
+    let holder = api.key(&[Scope::Sessions, Scope::Fetch]).await;
+    let other = api.key(&[Scope::Fetch]).await;
+    serve(&api, "/a").await;
+    serve_robots(&api).await;
+    for id in ["f1", "f2"] {
+        open(&api, &holder, id, "free.kage.test").await;
+    }
+    let page = json!({ "url": Api::url("/a"), "level": 1 });
+    let reply = api.post(&other, "/v1/fetch", &page).await;
+    assert_eq!(reply.json()["outcome"], "ok", "{:?}", reply.json());
+    let scout = scout_of_site(&api).await.unwrap();
+    for id in ["f1", "f2"] {
+        let reply = open(&api, &holder, id, "free.kage.test").await;
+        if persona_of(&api, id).await == scout {
+            let problem = reply.problem(StatusCode::CONFLICT, "session_persona_conflict");
+            assert_eq!(problem["constraint"], "robots.scout");
+        } else {
+            assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+        }
+    }
+    api.shut_down().await;
+}
+
+/// F264: a key has at most `sessions.max_open_per_key` open sessions,
+/// however many it opens at once. One that is open is never refused, and
+/// one that ended makes room, also before the sweep removes it.
+#[tokio::test]
+async fn a_key_is_refused_a_session_past_its_open_ones() {
+    let mut api = Api::start_with(2, 149, FAST, |config| {
+        config.sessions.max_open_per_key = 3;
+    })
+    .await;
+    let token = api.key(&[Scope::Sessions]).await;
+    let other = api.key(&[Scope::Sessions]).await;
+    let names: Vec<String> = (0..12).map(|number| format!("s{number}")).collect();
+    // For no site: sessions of one site wait for one another anyway.
+    let replies = futures_util::future::join_all(names.iter().map(|name| {
+        let body = json!({ "id": name });
+        let (api, token) = (&api, &token);
+        async move { api.post(token, "/v1/sessions", &body).await }
+    }))
+    .await;
+    let mut mine = Vec::new();
+    for (name, reply) in names.iter().zip(&replies) {
+        if reply.status == StatusCode::CREATED {
+            mine.push(name.as_str());
+            continue;
+        }
+        let problem = reply.problem(StatusCode::TOO_MANY_REQUESTS, "sessions_limited");
+        assert_eq!(problem["open_sessions"], 3, "{problem}");
+        assert_eq!(problem["max_open_sessions"], 3, "{problem}");
+        assert_eq!(reply.headers["retry-after"], "60");
+    }
+    assert_eq!(mine.len(), 3, "{mine:?}");
+    // Those it has are named as before, and another key has its own.
+    for name in &mine {
+        let again = open(&api, &token, name, "kage.test").await;
+        assert_eq!(again.status, StatusCode::OK, "{:?}", again.json());
+    }
+    let others = open(&api, &other, "s0", "kage.test").await;
+    assert_eq!(others.status, StatusCode::CREATED, "{:?}", others.json());
+    // For a site it is refused the same.
+    open(&api, &token, "more", "kage.test")
+        .await
+        .problem(StatusCode::TOO_MANY_REQUESTS, "sessions_limited");
+
+    // One is ended by the caller, one expires and is not yet removed.
+    let ended = api
+        .delete(&token, &format!("/v1/sessions/{}", mine[0]))
+        .await;
+    assert_eq!(ended.status, StatusCode::NO_CONTENT);
+    sqlx::query("UPDATE sessions SET expires_at = now() - interval '1 second' WHERE id = $1")
+        .bind(mine[1])
+        .execute(api.lab.store().pool())
+        .await
+        .unwrap();
+    for name in ["n1", "n2"] {
+        let opened = open(&api, &token, name, "kage.test").await;
+        assert_eq!(opened.status, StatusCode::CREATED, "{:?}", opened.json());
+    }
+    open(&api, &token, "n3", "kage.test")
+        .await
+        .problem(StatusCode::TOO_MANY_REQUESTS, "sessions_limited");
+    api.shut_down().await;
+}

@@ -369,6 +369,11 @@ pub struct SessionsConfig {
     /// A session ends this long after it was opened, however busy it is.
     #[serde(default = "default_max_lifetime")]
     pub max_lifetime: HumanDuration,
+    /// How many sessions one key may have open at once, at least 1. A new
+    /// one beyond it is refused `429 sessions_limited`; a session that is
+    /// open is never refused (F264).
+    #[serde(default = "default_max_open_per_key")]
+    pub max_open_per_key: u32,
     /// How often ended sessions are removed.
     #[serde(default = "default_sweep_interval")]
     pub sweep_interval: HumanDuration,
@@ -382,11 +387,16 @@ const fn default_max_lifetime() -> HumanDuration {
     HumanDuration::from_hours(6)
 }
 
+const fn default_max_open_per_key() -> u32 {
+    100
+}
+
 impl Default for SessionsConfig {
     fn default() -> Self {
         Self {
             idle_ttl: default_idle_ttl(),
             max_lifetime: default_max_lifetime(),
+            max_open_per_key: default_max_open_per_key(),
             sweep_interval: default_sweep_interval(),
         }
     }
@@ -398,6 +408,7 @@ impl SessionsConfig {
         SessionLimits {
             idle_ttl: self.idle_ttl.get(),
             max_lifetime: self.max_lifetime.get(),
+            max_open_per_key: self.max_open_per_key,
         }
     }
 }
@@ -508,6 +519,9 @@ pub(super) fn validate(
     }
     if sessions.max_lifetime < sessions.idle_ttl {
         return fail("sessions.max_lifetime must not be shorter than sessions.idle_ttl");
+    }
+    if sessions.max_open_per_key == 0 {
+        return fail("sessions.max_open_per_key must be at least 1");
     }
     if sessions.sweep_interval.get() < second {
         return fail("sessions.sweep_interval must be at least 1s");
@@ -721,6 +735,9 @@ mod tests {
             }),
             ("sessions.max_lifetime", |_, s| {
                 s.max_lifetime = HumanDuration::from_mins(5);
+            }),
+            ("sessions.max_open_per_key must be at least 1", |_, s| {
+                s.max_open_per_key = 0;
             }),
             ("sessions.sweep_interval", |_, s| {
                 s.sweep_interval = HumanDuration::from_secs(0);

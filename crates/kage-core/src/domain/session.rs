@@ -79,21 +79,25 @@ impl<'de> Deserialize<'de> for SessionId {
     }
 }
 
-/// How long sessions live.
+/// How long sessions live, and how many a key may have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionLimits {
     /// A session ends after this long without use.
     pub idle_ttl: Duration,
     /// A session ends this long after creation, however busy it is.
     pub max_lifetime: Duration,
+    /// How many sessions one key may have open at once.
+    pub max_open_per_key: u32,
 }
 
 impl Default for SessionLimits {
-    /// Spec §5: idle TTL 10 minutes, maximum lifetime 6 hours.
+    /// Spec §5: idle TTL 10 minutes, maximum lifetime 6 hours, 100 open
+    /// per key.
     fn default() -> Self {
         Self {
             idle_ttl: Duration::from_mins(10),
             max_lifetime: Duration::from_hours(6),
+            max_open_per_key: 100,
         }
     }
 }
@@ -115,8 +119,9 @@ pub struct Session {
     pub expires_at: DateTime<Utc>,
     /// The host the session was opened for (`domain` of `POST
     /// /v1/sessions`), normalized; `None` for a session opened for no
-    /// host. While the session is open its persona is never chosen as the
-    /// `robots.txt` scout of the host's site (spec §14).
+    /// host. While the session is open its persona is chosen as the
+    /// `robots.txt` scout of the host's site only when the site enforces
+    /// its file and nobody else can ask for it (spec §14).
     pub domain: Option<String>,
 }
 
@@ -250,6 +255,7 @@ mod tests {
         let limits = SessionLimits {
             idle_ttl: Duration::MAX,
             max_lifetime: Duration::from_hours(200_000_000 * 24),
+            ..SessionLimits::default()
         };
         let start = Utc::now();
         let session = Session::open(

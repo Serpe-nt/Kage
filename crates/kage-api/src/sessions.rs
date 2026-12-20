@@ -129,7 +129,7 @@ struct Wanted {
     /// its pages (spec §14; QA round four's pool0-04).
     scout: Option<PersonaId>,
     /// The domain, normalized: what a new session records, so that its
-    /// persona never becomes the scout of the site (F248).
+    /// persona is the last the site's scout is chosen from (F248, F264).
     host: Option<String>,
 }
 
@@ -173,19 +173,6 @@ impl Wanted {
         })
     }
 
-    /// The scout of the domain's site as it stands now, read again: the
-    /// one [`Wanted::of`] read may have been chosen since.
-    async fn scout_now(&self, engine: &EngineParts) -> ApiResult<Option<PersonaId>> {
-        match &self.host {
-            Some(host) => {
-                let site = url::Url::parse(&format!("https://{host}/"))
-                    .map_err(|_| ApiError::field("domain", "a host name, without a scheme"))?;
-                scout_of(engine, &site).await
-            }
-            None => Ok(None),
-        }
-    }
-
     /// The first condition a persona fails.
     fn failed_by(&self, persona: &Persona) -> Option<&'static str> {
         self.asked_by(persona)
@@ -218,15 +205,40 @@ impl Wanted {
     }
 }
 
+/// The `Retry-After` of `sessions_limited`: a hint, as `jobs_limited`'s
+/// is. A session ends when the caller ends it, or unused.
+const SESSIONS_LIMITED_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Refuses a new session of a key that has as many open as
+/// `sessions.max_open_per_key` (F264): `429 sessions_limited`, counted in
+/// `kage_api_refusals_total{code}`.
+fn too_many(open: u64, most: u32) -> ApiError {
+    crate::metrics::refusal(ErrorCode::SessionsLimited.as_str());
+    ApiError::new(
+        ErrorCode::SessionsLimited,
+        format!(
+            "this key has {open} open session(s), as many as it may have ({most}): end one, or \
+             ask again when one ended"
+        ),
+    )
+    .with("open_sessions", open)
+    .with("max_open_sessions", most)
+    .retry_after(SESSIONS_LIMITED_RETRY)
+}
+
 /// Open a session, or return the open one.
 ///
 /// `201` for a new session, `200` for one that is open under the id. The
 /// persona is the ready one with the fewest open sessions among those the
 /// hints and the domain's policy allow, and never the `robots.txt` scout of
-/// the domain's site, which reads none of its pages (`robots.scout`). A new
-/// session for a domain keeps its persona from becoming the scout of the
-/// domain's site while it is open; one that was open keeps the domain it
-/// was opened for, if any.
+/// the domain's site, which reads none of its pages (`robots.scout`). Where
+/// the domain's policy enforces `robots.txt` and its site has no scout, one
+/// is chosen first, so that a session never takes the last persona that
+/// could ask. While a session for a domain is open its persona becomes the
+/// scout of the domain's site only if the site enforces its file and nobody
+/// else can ask for it; one that was open keeps the domain it was opened
+/// for, if any. A key has at most `sessions.max_open_per_key` sessions
+/// open; naming one that is open is never refused for it.
 #[utoipa::path(
     post,
     path = "/v1/sessions",
@@ -238,6 +250,7 @@ impl Wanted {
         (status = 200, description = "The session was open already.", body = SessionView),
         (status = 409, description = "`no_matching_persona`, or `session_persona_conflict` for an open session whose persona the request excludes.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "The id or a hint is not well formed.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "A limit of the key or of the API; `sessions_limited`: the key has as many open sessions as it may have (`sessions.max_open_per_key`).", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "`unavailable`: no proxy pool is configured, so there is no persona to pin a session to.", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = ["sessions"]))
@@ -257,6 +270,7 @@ pub(crate) async fn open(
             "no persona that is ready matches the hints and the domain's policy, other \
              than the robots.txt scout of the domain's site",
         ),
+        SessionError::TooMany { open, most } => too_many(open, most),
         SessionError::Store(error) => ApiError::internal(&error),
     };
     let sessions = engine.personas.sessions();
@@ -268,19 +282,22 @@ pub(crate) async fn open(
         .map_err(refused)?;
     let pinned = match (opening, &wanted.host) {
         (Opening::Open(pinned), _) => *pinned,
-        (Opening::New(prepared), None) => sessions
-            .open_prepared(caller.key.id, prepared, None, |persona| {
-                wanted.failed_by(persona).is_none()
-            })
-            .await
-            .map_err(refused)?,
         // No scout is chosen for the site between the look at its scout
-        // and the session stored (F248). Only that is done under the
-        // site's lock: the personas were ranked before (review of #113).
+        // and the session stored (F248), and a site that needs one has it
+        // before the session takes a persona (F264). Only that is done
+        // under the site's lock: the personas were ranked before (review
+        // of #113).
         (Opening::New(prepared), Some(host)) => {
             let site = kage_crawl::site::of_host(host);
-            let _choosing = engine.pipeline.choosing_scouts(&site).await;
-            let scout = wanted.scout_now(engine).await?;
+            let choosing = engine.pipeline.choosing_scouts(&site).await;
+            let scout = match prepared.first() {
+                Some(reader) => engine
+                    .pipeline
+                    .scout_for_session(&choosing, host, reader)
+                    .await
+                    .map_err(|error| ApiError::internal(&error))?,
+                None => None,
+            };
             sessions
                 .open_prepared(caller.key.id, prepared, Some(host.clone()), |persona| {
                     scout != Some(persona.id)
@@ -288,6 +305,12 @@ pub(crate) async fn open(
                 .await
                 .map_err(refused)?
         }
+        (Opening::New(prepared), None) => sessions
+            .open_prepared(caller.key.id, prepared, None, |persona| {
+                wanted.failed_by(persona).is_none()
+            })
+            .await
+            .map_err(refused)?,
     };
     // A session that was open is the persona it has; it is not moved to
     // one the request would rather have.

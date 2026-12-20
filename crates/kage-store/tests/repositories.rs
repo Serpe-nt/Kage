@@ -27,7 +27,7 @@ use kage_core::secret::SealedSecret;
 use kage_core::seed::Seed;
 use kage_store::StoreError;
 use kage_store::repo::{
-    BrowserUpgrade, Lease, OpenOfKey, ResponseCacheEntry, RobotsCacheEntry, Upgraded,
+    BrowserUpgrade, Inserted, Lease, OpenOfKey, ResponseCacheEntry, RobotsCacheEntry, Upgraded,
 };
 
 // One proxy followed through its whole life: each step needs the one before.
@@ -999,27 +999,26 @@ async fn sessions_are_unique_per_key_and_expire() {
     let id: SessionId = "proj-a-42".parse().unwrap();
 
     let mut session = Session::open(id.clone(), key.id, persona.id, start, limits);
-    sessions.insert(&session).await.unwrap();
+    sessions.insert(&session, 100).await.unwrap();
     assert_eq!(
         sessions.get(key.id, &id).await.unwrap(),
         Some(session.clone())
     );
     assert_eq!(sessions.get(other_key.id, &id).await.unwrap(), None);
 
-    // The same id under the same key conflicts; under another key it is fine.
-    let conflict = sessions
-        .insert(&Session::open(
-            id.clone(),
-            key.id,
-            persona.id,
-            start,
-            limits,
-        ))
-        .await
-        .unwrap_err();
-    assert!(conflict.is_conflict());
+    // The same id under the same key is taken, also when the key has as
+    // many as it may have; under another key it is fine.
+    for most in [100, 1] {
+        assert_eq!(
+            sessions.insert(&session, most).await.unwrap(),
+            Inserted::Taken
+        );
+    }
     let other_session = Session::open(id.clone(), other_key.id, persona.id, start, limits);
-    sessions.insert(&other_session).await.unwrap();
+    assert_eq!(
+        sessions.insert(&other_session, 1).await.unwrap(),
+        Inserted::New
+    );
 
     // Use extends the session.
     session.touch(start + Duration::minutes(5), limits);
@@ -1055,13 +1054,10 @@ async fn sessions_are_unique_per_key_and_expire() {
         ("c", other_persona.id),
     ] {
         sessions
-            .insert(&Session::open(
-                name.parse().unwrap(),
-                key.id,
-                pinned,
-                start,
-                limits,
-            ))
+            .insert(
+                &Session::open(name.parse().unwrap(), key.id, pinned, start, limits),
+                100,
+            )
             .await
             .unwrap();
     }
@@ -1086,6 +1082,64 @@ async fn sessions_are_unique_per_key_and_expire() {
             .unwrap(),
         1
     );
+}
+
+/// F264: one key has at most so many open sessions, counted with the
+/// insert: however many are opened at once, the key never has more. What
+/// ended is not counted, also before the sweep removes it.
+#[tokio::test]
+async fn a_key_never_has_more_open_sessions_than_it_may_have() {
+    let db = TestDb::migrated().await;
+    let persona = common::seed_persona(&db.store).await;
+    let retired = common::seed_persona(&db.store).await;
+    let key = common::seed_key(&db.store).await;
+    let limits = SessionLimits::default();
+    let start = now();
+    let open = |key, persona, at| Session::open(SessionId::mint(), key, persona, at, limits);
+    let sessions = db.store.sessions();
+    // One that expired, at the very moment the others are opened, and one
+    // whose persona is gone.
+    let idle = Duration::from_std(limits.idle_ttl).unwrap();
+    sessions
+        .insert(&open(key.id, persona.id, start - idle), 1)
+        .await
+        .unwrap();
+    sessions
+        .insert(&open(key.id, retired.id, start), 1)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE personas SET state = 'retired', retired_at = now(), retire_reason = 'manual' \
+         WHERE id = $1",
+    )
+    .bind(retired.id.as_uuid())
+    .execute(db.store.pool())
+    .await
+    .unwrap();
+
+    // Neither kept the next one out; however many come at once, one key
+    // after the other, each has its own one and no more.
+    let mut keys = vec![key.id];
+    for number in 0..9 {
+        let key = common::api_key(&format!("caller-{number}"), &[Scope::Sessions]);
+        db.store.api_keys().insert(&key).await.unwrap();
+        keys.push(key.id);
+    }
+    for key in keys {
+        let mut tasks = tokio::task::JoinSet::new();
+        for _ in 0..10 {
+            let (store, session) = (db.store.clone(), open(key, persona.id, start));
+            tasks.spawn(async move { store.sessions().insert(&session, 1).await.unwrap() });
+        }
+        let results = tasks.join_all().await;
+        let (stored, full): (Vec<_>, Vec<_>) =
+            results.into_iter().partition(|it| *it == Inserted::New);
+        assert_eq!(stored.len(), 1, "{stored:?}");
+        assert!(
+            full.iter().all(|it| *it == Inserted::Full { open: 1 }),
+            "{full:?}"
+        );
+    }
 }
 
 /// QA round four's F248: a session records the host it was opened for,
@@ -1123,7 +1177,7 @@ async fn the_personas_of_a_sites_open_sessions_are_known() {
         // An address is its own site, written in brackets when it is v6.
         open("v6", 3, Some("[::1]"), start),
     ] {
-        sessions.insert(&session).await.unwrap();
+        sessions.insert(&session, 100).await.unwrap();
     }
     // The host comes back as it was stored.
     assert_eq!(
