@@ -44,7 +44,10 @@ const PAGE_B = rehearsal ? process.env.KAGE_LIVE_JOBS_PAGE_B : "https://abrahamj
 const SETTLE_A_MS = rehearsal ? 500 : 4000;
 const SETTLE_B_MS = rehearsal ? 500 : 12_000;
 // The policy's floor under a persona's stay on a page.
-const MIN_DWELL_MS = 2000;
+// The figures judged by it are differences of two clock readings in whole
+// milliseconds, and Node may end a timer a fraction of one early: a dwell
+// drawn at the floor itself can read 1999 (as tests/api-client/src/e2e-jobs.ts).
+const MIN_DWELL_MS = 2000 - 5;
 // Only the flows: the fetches, the batch and the restart are left out.
 const ONLY_FLOWS = process.env.KAGE_LIVE_JOBS_ONLY === "flows";
 // A rehearsal may give the scroll a time it cannot make, to see it end

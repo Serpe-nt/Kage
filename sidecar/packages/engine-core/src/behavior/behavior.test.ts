@@ -392,6 +392,15 @@ describe('mouse paths', () => {
     expect(progress(2, 0.4)).toBe(1);
   });
 
+  it('compares the times between positions only where there are two of them (F274)', () => {
+    const moved = (...times: number[]) =>
+      pathStatistics(times.map((time, index) => ({ t: time, x: index * 60, y: index * index })));
+    // Two events a busy page heard at one time leave a single interval.
+    expect(moved(0, 0, 140)?.intervalSpread).toBeNull();
+    expect(moved(0, 70, 140)?.intervalSpread).toBe(1);
+    expect(moved(0, 40, 140)?.intervalSpread).toBe(2.5);
+  });
+
   it('takes the time Fitts measured: longer for far and for small targets', () => {
     const profile = motorProfile(seed);
     expect(fittsTime(profile, 800, 20)).toBeGreaterThan(fittsTime(profile, 200, 20));
