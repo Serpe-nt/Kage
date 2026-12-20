@@ -2806,13 +2806,13 @@
           "n",
           "render",
           "outcome",
-          "status",
           "total_ms",
-          "persona",
+          "truncated",
           "engine",
           "exit",
+          "persona",
           "reason",
-          "truncated"
+          "status"
         ],
         "properties": {
           "engine": {
@@ -2897,7 +2897,8 @@
         "type": "object",
         "description": "A page of the audit trail.",
         "required": [
-          "events"
+          "events",
+          "next_cursor"
         ],
         "properties": {
           "events": {
@@ -2926,7 +2927,9 @@
           "actor",
           "action",
           "outcome",
-          "details"
+          "details",
+          "api_key_id",
+          "target"
         ],
         "properties": {
           "action": {
@@ -3366,7 +3369,14 @@
         "required": [
           "applied",
           "request_ignored",
-          "referer_strategy"
+          "referer_strategy",
+          "dwell_ms",
+          "moves",
+          "notches",
+          "patience_ms",
+          "scroll_depth",
+          "scroll_ended_by",
+          "scroll_reached"
         ],
         "properties": {
           "applied": {
@@ -3531,7 +3541,8 @@
         "required": [
           "level",
           "source",
-          "text"
+          "text",
+          "url"
         ],
         "properties": {
           "level": {
@@ -3603,7 +3614,17 @@
         "description": "What a page of a crawl was to the crawl.",
         "required": [
           "depth",
-          "found_by"
+          "found_by",
+          "backs",
+          "content_hash",
+          "duplicate_of",
+          "final_url",
+          "found_on",
+          "lastmod",
+          "links",
+          "near_duplicate_of",
+          "reached",
+          "scroll"
         ],
         "properties": {
           "backs": {
@@ -3864,7 +3885,8 @@
           "max_pages",
           "max_depth",
           "reached",
-          "sitemaps"
+          "sitemaps",
+          "ended"
         ],
         "properties": {
           "depth_reached": {
@@ -3972,7 +3994,10 @@
           "type",
           "state",
           "attempts",
-          "created_at"
+          "created_at",
+          "last_error",
+          "last_status",
+          "next_attempt_at"
         ],
         "properties": {
           "attempts": {
@@ -4180,6 +4205,14 @@
           "text",
           "word_count",
           "thin_content",
+          "canonical",
+          "description",
+          "lang",
+          "links",
+          "markdown",
+          "modified_at",
+          "published_at",
+          "title",
           "truncated"
         ],
         "properties": {
@@ -4339,7 +4372,8 @@
         "required": [
           "id",
           "state",
-          "result"
+          "result",
+          "job_id"
         ],
         "properties": {
           "advisories": {
@@ -4616,7 +4650,25 @@
           "timing",
           "attempts",
           "cached",
-          "created_at"
+          "created_at",
+          "behavior",
+          "block",
+          "cached_at",
+          "console",
+          "dom_html",
+          "extract",
+          "final_url",
+          "headers",
+          "level",
+          "pacing",
+          "persona",
+          "raw_body",
+          "reason",
+          "retry_at",
+          "robots",
+          "session_id",
+          "status",
+          "xhr"
         ],
         "properties": {
           "advisories": {
@@ -5430,7 +5482,8 @@
         "description": "A heading of a page's main content.",
         "required": [
           "level",
-          "text"
+          "text",
+          "id"
         ],
         "properties": {
           "id": {
@@ -5484,7 +5537,17 @@
         "description": "One item of a job: a page of a batch or of a crawl, or a step of a\nflow.",
         "required": [
           "seq",
-          "state"
+          "state",
+          "crawl",
+          "error",
+          "finished_at",
+          "not_before",
+          "outcome",
+          "request_id",
+          "result",
+          "started_at",
+          "step",
+          "url"
         ],
         "properties": {
           "crawl": {
@@ -5593,7 +5656,8 @@
         "type": "object",
         "description": "A page of a job's items.",
         "required": [
-          "items"
+          "items",
+          "next_cursor"
         ],
         "properties": {
           "items": {
@@ -5719,7 +5783,16 @@
           "cancel_requested",
           "origin",
           "created_at",
-          "items_url"
+          "items_url",
+          "crawl",
+          "deadline",
+          "error",
+          "finished_at",
+          "paused",
+          "session_id",
+          "started_at",
+          "visitors",
+          "webhook"
         ],
         "properties": {
           "advisories": {
@@ -5947,7 +6020,10 @@
           "requests_per_minute",
           "max_concurrent",
           "active",
-          "created_at"
+          "created_at",
+          "daily_page_budget",
+          "disabled_at",
+          "last_used_at"
         ],
         "properties": {
           "active": {
@@ -6188,7 +6264,8 @@
         "type": "object",
         "description": "What a paused job waits for.",
         "required": [
-          "reason"
+          "reason",
+          "until"
         ],
         "properties": {
           "reason": {
@@ -6271,7 +6348,13 @@
           "ready",
           "warmup_visits",
           "browser_open",
-          "created_at"
+          "created_at",
+          "cooling_reason",
+          "country",
+          "http_profile",
+          "retire_reason",
+          "retired_at",
+          "warmed_at"
         ],
         "properties": {
           "browser_major": {
@@ -6448,7 +6531,8 @@
         "required": [
           "id",
           "engine",
-          "claimed_os"
+          "claimed_os",
+          "country"
         ],
         "properties": {
           "claimed_os": {
@@ -6506,7 +6590,8 @@
         "required": [
           "policy",
           "pacing_profile",
-          "min_level"
+          "min_level",
+          "paused_until"
         ],
         "properties": {
           "min_level": {
@@ -6540,7 +6625,9 @@
         "description": "The pool at a glance.",
         "required": [
           "proxies",
-          "personas"
+          "personas",
+          "bandwidth",
+          "provider"
         ],
         "properties": {
           "bandwidth": {
@@ -6672,7 +6759,16 @@
           "plain_exit",
           "state",
           "consecutive_failures",
-          "created_at"
+          "created_at",
+          "backoff_until",
+          "city",
+          "country",
+          "failing_since",
+          "last_health",
+          "locale",
+          "replacement_reason",
+          "retired_at",
+          "timezone"
         ],
         "properties": {
           "backoff_until": {
@@ -6864,6 +6960,12 @@
       "ReachedCounts": {
         "type": "object",
         "description": "How the pages of a crawl were reached, in numbers.",
+        "required": [
+          "back_click",
+          "click",
+          "referer",
+          "typed"
+        ],
         "properties": {
           "back_click": {
             "type": "integer",
@@ -6995,7 +7097,9 @@
         "description": "What the site's `robots.txt` says of the address (spec §14).",
         "required": [
           "fetched",
-          "allowed"
+          "allowed",
+          "crawl_delay",
+          "matched_rule"
         ],
         "properties": {
           "allowed": {
@@ -7143,6 +7247,11 @@
       "ScrollView": {
         "type": "object",
         "description": "How the scrolling of a page ended (spec §10.4).",
+        "required": [
+          "ended_by",
+          "patience_ms",
+          "reached"
+        ],
         "properties": {
           "ended_by": {
             "type": [
@@ -7215,7 +7324,10 @@
         "description": "One path of a self-test.",
         "required": [
           "verdict",
-          "findings"
+          "findings",
+          "run",
+          "score",
+          "skipped"
         ],
         "properties": {
           "findings": {
@@ -7367,7 +7479,8 @@
         "description": "A site's scout, after the operator gave the site another one.",
         "required": [
           "site",
-          "scout"
+          "scout",
+          "previous"
         ],
         "properties": {
           "previous": {
@@ -7489,7 +7602,11 @@
         "description": "What a step of a flow reports.",
         "required": [
           "action",
-          "opened_tabs"
+          "opened_tabs",
+          "duration_ms",
+          "error",
+          "ok",
+          "paced_ms"
         ],
         "properties": {
           "action": {
@@ -7575,7 +7692,12 @@
         "type": "object",
         "description": "Time per phase of the last attempt, in milliseconds; null for a phase\nthat did not happen on the path taken.",
         "required": [
-          "total_ms"
+          "total_ms",
+          "connect_ms",
+          "dom_content_loaded_ms",
+          "load_ms",
+          "tls_ms",
+          "ttfb_ms"
         ],
         "properties": {
           "connect_ms": {
@@ -7801,7 +7923,8 @@
         "description": "A job's webhook, as far as it is shown.",
         "required": [
           "host",
-          "deliveries"
+          "deliveries",
+          "progress_every"
         ],
         "properties": {
           "deliveries": {

@@ -3324,6 +3324,11 @@ minute like any call.
   deployment), generated from the Rust types and committed as
   `crates/kage-api/openapi.json`; `kage openapi` prints it. Swagger UI at
   `/docs` (admin scope; `server.docs: false` removes it).
+- The document marks every member of an answer as required that is always
+  sent, `null` when there is nothing (F76). Optional are the few that are
+  left out: `advisories`, a `seed` a key may not see, a persona's
+  `fingerprint` that was not asked for, a problem's `request_id`. A member
+  of a request is optional unless the request is refused without it.
 - Liveness `/healthz` (no dependency), readiness `/readyz` (the database
   answers, at least one persona is ready behind a usable proxy, at least
   one sidecar answers; `503` with the three checks otherwise, and from the

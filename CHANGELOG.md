@@ -26,6 +26,13 @@ version's date is the day, in UTC, its tag was made.
   `plain_exit_unavailable`, an enforced `robots.txt` that cannot be had,
   `robots_unavailable`, and what a server that stops turns away,
   `shutting_down`. These series stood at 0 whatever happened.
+- **The OpenAPI document says which members of an answer are always there
+  (F76).** 119 members that are always sent, `null` when there is nothing,
+  were optional in it, so a generated client had to ask whether they were
+  missing. They are required now, as the server has always sent them.
+  What the server answers and what a request may leave out are unchanged. A
+  client generated from the new document may need its own test data
+  completed.
 
 ## [2.1.0] - 2026-12-21
 

@@ -201,18 +201,14 @@ pub(crate) struct AttemptView {
     /// How it ended.
     pub(crate) outcome: OutcomeField,
     /// The status of the response, when one arrived.
-    #[schema(required = true)]
     pub(crate) status: Option<u16>,
     /// How long it took, in milliseconds.
     pub(crate) total_ms: u64,
     /// The persona that made it, as in `persona.id`; null at level 0.
-    #[schema(required = true)]
     pub(crate) persona: Option<String>,
     /// The engine of that persona; null at level 0.
-    #[schema(required = true)]
     pub(crate) engine: Option<EngineField>,
     /// Where a level-0 attempt left from; null for a persona's.
-    #[schema(required = true)]
     pub(crate) exit: Option<ExitField>,
     /// Why it ended as it did when the site did not say, for example
     /// `proxy_failed`, `proxy_refused` (the persona's proxy refused the
@@ -224,7 +220,6 @@ pub(crate) struct AttemptView {
     /// `http.max_redirects`, at every level), or
     /// `hop_exit_unavailable` (a level-0 redirect to another site whose
     /// own plain exit could not carry traffic: the hop was not asked for).
-    #[schema(required = true)]
     pub(crate) reason: Option<String>,
     /// Whether the body of its response was cut at `max_body_bytes`
     /// (spec §9).
@@ -692,7 +687,6 @@ pub(crate) struct ExtractView {
     /// the page as said of its first part: `thin_content` and
     /// `word_count` count what was read.
     #[serde(default)]
-    #[schema(required = true)]
     pub(crate) truncated: Option<TruncatedField>,
 }
 
