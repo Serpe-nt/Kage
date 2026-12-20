@@ -650,6 +650,29 @@ setInterval(() => {
       ),
     );
   },
+  // Links to such pages, and with `go` the first of its own accord before its
+  // load (the second review of #119).
+  '/downloading/from': (_req, res, url) =>
+    html(
+      res,
+      page(
+        'Downloads',
+        `<h1>Downloads</h1>${['', '?self=300', '?self=1500'].map((how) => `<p><a href="/downloading${how}">download ${how}</a></p>`).join('')}<p><a href="/archive.zip">archive</a></p>${url.searchParams.has('go') ? "<script>location.href = '/downloading?self=100';</script>" : ''}`,
+      ),
+    ),
+  // A file a browser saves for its type alone, with no `Content-Disposition`.
+  '/archive.zip': (_req, res) => send(res, 200, 'application/zip', 'PK file body'),
+  // A page whose form is answered with a file at the page's own address.
+  '/export': (req, res) =>
+    req.method === 'POST'
+      ? send(res, 200, 'application/octet-stream', 'file body', { 'content-disposition': 'attachment; filename="export.bin"' })
+      : html(
+          res,
+          page(
+            'Export',
+            `<h1>Export</h1><form method="post" action="/export"></form><script>fetch('/api/time?export'); setTimeout(() => document.forms[0].submit(), 300);</script>`,
+          ),
+        ),
   // A page that fetches and logs at once as the browser brings it back, out
   // of its back/forward cache or by a load (the review of #119). The fetch
   // that fails is the line of Chrome's log.

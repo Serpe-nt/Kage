@@ -941,8 +941,14 @@ interface DocumentState {
    * the page, and the state is the page's again (the review of #119).
    */
   before: ShownBefore | null;
-  /** Whether the page sent the tab to a file and stayed. */
-  stayed: boolean;
+  /** The address of the file the page sent the tab to last and stayed, the file being saved. */
+  savedAt: string | null;
+  /**
+   * How many documents the tab had asked for when it was last known to show
+   * the page of {@link response}; `null` until the browser shows it. While
+   * no more are asked for, a download is none the tab was sent to.
+   */
+  settled: number | null;
   /** Whether the proxy asked for credentials on the way to this document. */
   proxyChallenged: boolean;
   /**
@@ -1067,7 +1073,8 @@ const newDocument = (restored: string | null = null): DocumentState => ({
   turn: 0,
   file: null,
   before: null,
-  stayed: false,
+  savedAt: null,
+  settled: null,
   proxyChallenged: false,
   sentTo: null,
   sentFrom: null,
@@ -1370,13 +1377,6 @@ export class PageSession {
    */
   private documentsAsked = 0;
   /**
-   * How many files the browser began to save from this tab. A click whose
-   * answer is a file asks for a document that never comes in Chrome (the
-   * driver does not always report the download's response as a page's):
-   * the download itself says the click led to no page (F120).
-   */
-  private downloads = 0;
-  /**
    * The addresses of the documents this tab was answered with, as
    * {@link plainAddress} writes them, the latest last: what the tab can
    * hold at all. Kept short; a page from long ago is out of reach anyway.
@@ -1449,6 +1449,8 @@ export class PageSession {
   private readonly askedEver = new WeakSet<DriverRequest>();
   /** The state of the page a flow or a click left last, for a file that page turns out to have sent the tab to. */
   private left: DocumentState | null = null;
+  /** The page a load came to that sent the tab to a file and stayed, if any since the load began. */
+  private stayed: DocumentState | null = null;
   /** The address of a file the browser began to save before the driver named its answer. */
   private savedEarly: string | null = null;
   /** What was asked since the open document's state took over, in order. */
@@ -1810,7 +1812,6 @@ export class PageSession {
       'download',
       heard((download: DriverDownload) => {
         if (live()) {
-          this.downloads += 1;
           this.saves(withoutFragment(download.url()));
           // The answer to the navigation is a file the browser saves: no
           // document comes (flow-01). Another download (a link's, a frame's)
@@ -1826,6 +1827,16 @@ export class PageSession {
       heard((frame: DriverFrame) => {
         if (live() && frame === page.mainFrame()) {
           const address = withoutFragment(page.url());
+          const { document } = this;
+          if (document.response !== null && withoutFragment(document.response.url()) === address) {
+            // The page is there: what was shown before it does not come back.
+            document.settled ??= this.documentsAsked;
+            document.before = null;
+          }
+          if ([...this.moves.keys()].at(-1) === address) {
+            // The same page still: a fragment, or the address given again.
+            return;
+          }
           this.moves.delete(address);
           this.moves.set(address, {
             log: this.parts.driver.console.mark(),
@@ -1881,18 +1892,23 @@ export class PageSession {
    */
   private saves(address: string): void {
     const state = this.document;
+    if (state.settled === this.documentsAsked) {
+      // The tab was sent nowhere since it shows the page: a frame's file,
+      // or Chrome's second word on one the page stayed for.
+      return;
+    }
     const answered = state.response === null ? null : withoutFragment(state.response.url());
     if (answered === address) {
       if (state.before === null) {
         state.file = address;
         if (this.left !== null) {
           // A flow's page that is still loading goes on with it.
-          this.left.stayed = true;
+          this.stays(this.left, address);
         }
       } else {
         const { before, turn } = state;
         state.before = null;
-        state.stayed = true;
+        this.stays(state, address);
         if (turn === before.turn) {
           state.response = before.response;
           state.shownBy = before.shownBy;
@@ -1923,6 +1939,13 @@ export class PageSession {
         state.file = address;
       }
     }
+  }
+
+  /** Notes that the tab still shows the page of `state`, which sent it to the file at `address`. */
+  private stays(state: DocumentState, address: string): void {
+    state.savedAt = address;
+    state.settled = this.documentsAsked;
+    this.stayed = state;
   }
 
   /**
@@ -2176,6 +2199,7 @@ export class PageSession {
     this.logTo(document);
     this.askedIn = new WeakMap();
     this.left = null;
+    this.stayed = null;
     this.savedEarly = null;
     this.use = { page: this.parts.driver.page, document };
     const request = working.getStore();
@@ -2261,6 +2285,7 @@ export class PageSession {
       // The latest one counts: after a challenge resolved itself, the
       // document behind it is the result.
       this.document.response = response;
+      this.document.settled = null;
       this.document.brokenOff = null;
       if (!isFollowed(response) && noContentStatus(response) === null) {
         this.document.held = true;
@@ -2348,6 +2373,8 @@ export class PageSession {
     const page = this.page;
     const state = this.document;
     state.loadAsked = url;
+    this.left = null;
+    this.stayed = null;
     const until = Date.now() + options.timeout;
     let ended = false;
     // Read anew at every look: the load ends while the look waits.
@@ -2359,14 +2386,14 @@ export class PageSession {
       const grace = Date.now() + RESPONSE_GRACE_MS;
       while (
         brokenOff &&
-        !state.stayed &&
+        this.stayed === null &&
         state.held &&
         state.file === null &&
         Date.now() < grace
       ) {
         await sleep(20);
       }
-      if (!state.stayed) {
+      if (this.stayed === null) {
         throw thrown;
       }
       return new Promise<never>(() => undefined);
@@ -2378,19 +2405,15 @@ export class PageSession {
     const watching = async (): Promise<DriverResponse | null | typeof SHOWS_ERROR_PAGE> => {
       while (!settled()) {
         await sleep(ERROR_PAGE_LOOK_MS);
-        if (!settled() && state.stayed) {
-          // The page came and sent the tab to a file before it had loaded:
-          // the tab stays on it, and the driver's load ends no more. The
-          // page says when it has loaded (the review of #119).
-          if (await this.ready(options.waitUntil)) {
-            return state.response;
+        const { stayed } = this;
+        if (!settled() && stayed !== null) {
+          // A page came and sent the tab to a file before it had loaded: the
+          // tab stays on it, and the driver's `goto` ends no more (the
+          // review of #119).
+          if (options.waitUntil !== 'commit') {
+            await this.loadsOn(options.waitUntil, Math.max(1, until - Date.now()));
           }
-          if (Date.now() >= until) {
-            throw new ArrivalTimeout(
-              `page.goto: Timeout ${String(options.timeout)}ms exceeded while the page loaded on after it sent the tab to a file`,
-            );
-          }
-          continue;
+          return stayed.response;
         }
         if (!settled() && state.file !== null) {
           // The address answered with a file the browser saves: no page
@@ -2416,13 +2439,38 @@ export class PageSession {
     return Promise.race([going, watching()]);
   }
 
-  /** Whether the open page has loaded as far as asked, by its own word. */
-  private async ready(asked: LoadState): Promise<boolean> {
-    if (asked === 'commit') {
-      return true;
+  /**
+   * Waits until a page that sent the tab to a file has loaded as far as
+   * asked. Sent there before its `load`, the page never has one: both
+   * browsers stop its loading, and only the page says that it is complete.
+   * The driver's wait ends at a crash, a closed tab and the time limit.
+   */
+  private async loadsOn(asked: Exclude<LoadState, 'commit'>, timeout: number): Promise<void> {
+    let over = false;
+    const driven = this.page.waitForLoadState(asked, { timeout }).finally(() => {
+      over = true;
+    });
+    // Read anew at every look: the wait ends while the look waits.
+    const ended = (): boolean => over;
+    const said = async (): Promise<void> => {
+      while (!ended()) {
+        const state = await this.read<string>('document.readyState').catch(() => null);
+        if (
+          asked !== 'networkidle' &&
+          (state === 'complete' || (state === 'interactive' && asked === 'domcontentloaded'))
+        ) {
+          return;
+        }
+        await sleep(ERROR_PAGE_LOOK_MS);
+      }
+      return driven;
+    };
+    try {
+      await Promise.race([driven, said()]);
+    } finally {
+      over = true;
+      driven.catch(() => undefined);
     }
-    const state = await this.read<string>('document.readyState').catch(() => null);
-    return state === 'complete' || (state === 'interactive' && asked === 'domcontentloaded');
   }
 
   /**
@@ -2564,10 +2612,12 @@ export class PageSession {
       return;
     }
     const from = withoutFragment(shown?.from ?? this.page.url());
-    if (from === loadedFrom(state)) {
+    if (from === loadedFrom(state) && state.file === null) {
       return;
     }
-    this.leave(state);
+    if (state.file === null) {
+      this.leave(state);
+    }
     if (isBrowserErrorPage(from) || isBrowserErrorPage(this.page.url())) {
       // The browser's own error page in place of the page a click or the
       // way back sent the tab to: no document of the site, and where the
@@ -3023,8 +3073,10 @@ export class PageSession {
       // An answer with no content after a redirect ends it too: no
       // `load` comes of it (crawl-02).
       const empty = () => noContentStatus(this.document.response) !== null;
+      // The page that came may send the tab to a file itself, and stay.
+      const stays = () => this.stayed !== null && this.stayed === this.document;
       const file = (async () => {
-        while (!ended() && !saving() && !empty()) {
+        while (!ended() && !saving() && !empty() && !stays()) {
           await sleep(40);
         }
       })();
@@ -3035,6 +3087,11 @@ export class PageSession {
       }
       if (empty()) {
         load.catch(() => undefined);
+        return true;
+      }
+      if (stays()) {
+        load.catch(() => undefined);
+        await this.loadsOn(state, Math.max(1, deadline - Date.now()));
         return true;
       }
       await load;
@@ -3160,7 +3217,8 @@ export class PageSession {
       this.freshOnNavigation = 'never';
       return null;
     }
-    const downloads = this.downloads;
+    this.savedEarly = null;
+    this.stayed = null;
     await human.pressButton();
     const clicked = Date.now();
     // A click is watched for a moment whatever the budget says: whether it
@@ -3168,7 +3226,12 @@ export class PageSession {
     // page that is late. A file the browser began to save ends the watch at
     // once: no page will come (F120).
     const limit = Math.max(deadline, clicked + SOFT_NAVIGATION_MS);
-    const saving = () => this.downloads !== downloads;
+    // The driver does not always report the response of such a file: the
+    // download itself says it. A download of the page that came (a frame's,
+    // or a file it sends the tab to) is no answer (the review of #119).
+    const saving = () =>
+      this.document.file !== null ||
+      (this.savedEarly !== null && this.document.response === previous);
     const idle = () =>
       saving() ||
       (Date.now() > clicked + SOFT_NAVIGATION_MS &&
@@ -3413,6 +3476,8 @@ export class PageSession {
       readonly started: number;
       /** Whether the capture goes on without a PDF the browser could not print. */
       readonly spareThePdf?: boolean;
+      /** Whether the flow the page is the last of failed. */
+      readonly failed?: boolean;
     },
   ): Promise<PageResult> {
     // A capture of a request that is over reads nothing of the open tab (F252).
@@ -3435,7 +3500,7 @@ export class PageSession {
     const pageless = state.brokenOff;
     const seenResponse = pageless === null ? state.response : pageless.response;
     const seenSentTo = state.sentTo;
-    const { held, file } = state;
+    const { held, file, savedAt } = state;
     // A page that answers no read is read no further: what it showed is
     // unknown, and the result says why (F103). So is one whose tab waits
     // for a document that did not come within the read limit (flow-01).
@@ -3502,7 +3567,13 @@ export class PageSession {
     const unansweredUrl =
       failedThere ||
       refusedTo !== null ||
-      (sentOn !== null && withoutFragment(sentOn) === unshownAt)
+      (sentOn !== null && withoutFragment(sentOn) === unshownAt) ||
+      // A file the browser saved did answer, and what failed since is the
+      // page's: it is not booked to the file's site (the review of #119).
+      ((extra.error !== null || extra.failed === true) &&
+        savedAt !== null &&
+        sentOn !== null &&
+        withoutFragment(sentOn) === savedAt)
         ? null
         : sentOn;
     // A step of the flow was reported as a timeout of an address, whose
@@ -3884,17 +3955,11 @@ export class PageSession {
         // Its answer may be named a moment later.
         await this.pagelessAnswer(request.url, state);
       }
+      // The answer with no page is the result as it stands: nothing more is
+      // waited for, as the page the tab still shows may go on elsewhere and
+      // be answered there (the review of #119).
       pageless = error.code === 'aborted' && (!state.held || state.file !== null);
-      if (pageless) {
-        // The answer with no page is the result as it stands: the page the
-        // tab still shows may go on elsewhere while the browser settles,
-        // and is answered there (the review of #119).
-        this.document = newDocument();
-      }
       await driver.settleAfterFailure(error);
-      if (pageless) {
-        this.document = state;
-      }
     }
 
     if (!pageless && (error === null || this.document.response !== null)) {
@@ -4032,7 +4097,7 @@ export class PageSession {
     const snapshot = async (
       options: CaptureOptions,
       error: NavigationError | null,
-      spareThePdf = false,
+      last: { readonly failed: boolean } | null = null,
     ) => {
       const look = async () => {
         const brokenOff = this.document.brokenOff;
@@ -4040,7 +4105,9 @@ export class PageSession {
           brokenOff === null
             ? loadedFrom(this.document) !== null &&
               !isBrowserErrorPage(page.url()) &&
-              withoutFragment(page.url()) !== loadedFrom(this.document) &&
+              // A file may come from the very address of the page that asked.
+              (withoutFragment(page.url()) !== loadedFrom(this.document) ||
+                this.document.file !== null) &&
               // While Chrome waits for the tab's next document, a new address
               // of the page the tab was sent on from is that page's script's:
               // the document is still the one it was (the review of #112). A
@@ -4100,7 +4167,8 @@ export class PageSession {
           wait: NO_WAIT,
           behavior: null,
           started,
-          spareThePdf,
+          spareThePdf: last !== null,
+          failed: last?.failed === true,
         },
       );
     };
@@ -4320,7 +4388,7 @@ export class PageSession {
       }
       // A PDF the browser could not print takes nothing else of the final
       // page with it (the review of #116).
-      const result = await snapshot(request.capture, null, true);
+      const result = await snapshot(request.capture, null, { failed: !outcome.ok });
       // The tabs the flow's page opened end with the flow, before it is
       // reported done (F184).
       this.flowTabs = null;

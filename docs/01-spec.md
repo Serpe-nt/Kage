@@ -1870,12 +1870,16 @@ of a stream and keep the profile and its id (the review of #115 did, with
   with no entry report, nothing is typed after it, and the result is `ok`
   with the reason `download` (F120). A typed load that turns into a
   download ends the same way: one whose own address, behind its redirects,
-  is answered with the file. Another download says nothing of the page: one
-  of a frame's, and one the page sends the tab to itself, before its load
-  ended or after. The tab stays on that page, which loads on, and the
-  result is that page's: its status, document, data and captures. Where the
-  tab was sent to the file, `unanswered_url` names the file's address,
-  though it was answered: nothing of it was shown (the review of #119).
+  is answered with the file. Another download says nothing of the page that
+  came, typed or clicked: one of a frame's, and one the page sends the tab
+  to itself, before its load ended or after. The tab stays on that page, and
+  the result is that page's: its status, document, data and captures. Sent
+  away before its `load`, a page has none in either browser, which stop its
+  loading: it has loaded once it says it is complete. Where the tab was sent
+  to the file, `unanswered_url` names the file's address, though it was
+  answered: nothing of it was shown. Not where the visit or a step of the
+  flow failed: that is the page's failure and no business of the file's
+  site (the reviews of #119).
   A page that answers the click itself (`history.pushState`, a
   client-routed site) asks for no document: the wait for one ends about
   1.5 s after the click, the outcome is `link_not_found`, and with
