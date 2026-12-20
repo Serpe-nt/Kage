@@ -134,7 +134,11 @@ version's date is the day, in UTC, its tag was made.
   for level 0 where it leaves by the scout's proxy (a pool without plain
   exits of its own; it was refused `plain_exit_unavailable`), and for
   `POST /v1/admin/sites/{site}/scout` when the site's scout is not ready.
-  The persona is taken from the key with the most sessions for the site.
+  The persona is one the fewest keys hold, the key with the most sessions
+  for the site not counted: that key gives one it has to itself, and where
+  it puts its sessions does not move the draw. Other keys can still raise
+  the odds against one persona by opening sessions on all the others; the
+  harm is one `409` for that persona's session, which then opens another.
   Levels 1 to 3 under `ignore` and `report` need no scout and take nobody.
   A site that every persona has read within `robots.scout_quarantine` (30
   days) still has nobody to ask, with sessions or without.

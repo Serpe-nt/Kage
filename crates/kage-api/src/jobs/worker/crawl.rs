@@ -37,7 +37,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use kage_browser::contract::{NavigationErrorCode, PageResult};
 use kage_core::domain::{
-    Exit, FrontierEntry, FrontierSource, FrontierState, JobItem, JobItemState, JobState, Level,
+    FrontierEntry, FrontierSource, FrontierState, JobItem, JobItemState, JobState, Level,
 };
 use kage_core::ids::{FrontierId, JobItemId, PersonaId, RequestId};
 use kage_core::outcome::Outcome;
@@ -1195,13 +1195,11 @@ impl Crawl {
             }
             // The site's scout: whoever asked for its robots.txt or a
             // sitemap before, else one chosen now. One marked address a
-            // site, not two. A plain client on the host's connection asks
-            // itself.
+            // site, not two. A plain client that leaves from the host or
+            // from a plain exit of the pool's own asks by itself.
             let plain = self.level == Level::Plain;
             let pipeline = &runner.work.engine.pipeline;
-            let scout = if plain && pipeline.settings().plain_exit == Exit::Host {
-                None
-            } else {
+            let scout = if pipeline.needs_scout(&site, self.level).await? {
                 let scout = pipeline
                     .scout_for(&url, &need.readers, need.readers_needed, self.level)
                     .await?;
@@ -1213,6 +1211,8 @@ impl Crawl {
                     continue;
                 };
                 Some(scout)
+            } else {
+                None
             };
             if let Some(scout) = scout {
                 // A scout the site turned away is not waited for through

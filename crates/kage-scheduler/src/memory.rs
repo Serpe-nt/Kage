@@ -484,21 +484,23 @@ impl Backend for MemoryBackend {
             })
             .map(|(key, _, persona, _)| (*key, *persona))
             .collect();
-        let mut keys_of: BTreeMap<PersonaId, BTreeSet<ApiKeyId>> = BTreeMap::new();
+        let of_key = |key: &ApiKeyId| open.iter().filter(|(of, _)| of == key).count();
+        let most = open.iter().map(|(key, _)| of_key(key)).max();
+        let mut others: BTreeMap<PersonaId, BTreeSet<ApiKeyId>> = BTreeMap::new();
         for (key, persona) in &open {
-            keys_of.entry(*persona).or_default().insert(*key);
+            let keys = others.entry(*persona).or_default();
+            if Some(of_key(key)) < most {
+                keys.insert(*key);
+            }
         }
-        let count = |number: usize| u64::try_from(number).unwrap_or(u64::MAX);
-        let of_key = |key: &ApiKeyId| count(open.iter().filter(|(of, _)| of == key).count());
-        let mut personas: Vec<HeldPersona> = keys_of
+        let mut personas: Vec<HeldPersona> = others
             .into_iter()
             .map(|(persona, keys)| HeldPersona {
                 persona,
-                most: keys.iter().map(of_key).max().unwrap_or(0),
-                keys: count(keys.len()),
+                others: u64::try_from(keys.len()).unwrap_or(u64::MAX),
             })
             .collect();
-        personas.sort_by_key(|held| (std::cmp::Reverse(held.most), held.keys, held.persona));
+        personas.sort_by_key(|held| (held.others, held.persona));
         Ok(personas)
     }
 

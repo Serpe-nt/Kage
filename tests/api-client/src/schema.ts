@@ -598,10 +598,13 @@ export interface paths {
          *     could ask. While a session for a domain is open its persona becomes the
          *     scout of the domain's site only if the site cannot do without one (its
          *     file is enforced, or level 0 leaves by the scout's proxy) and nobody
-         *     else is left; it is then one of the key with the most sessions for the
-         *     site. One that was open keeps the domain it was opened for, if any. A
-         *     key has at most `sessions.max_open_per_key` sessions open; naming one
-         *     that is open is never refused for it.
+         *     else is left; it is then one the fewest keys hold, the key with the most
+         *     sessions for the site not counted, so where that key puts its sessions
+         *     does not move the draw (other keys can still raise the odds against one
+         *     persona by opening sessions on the others: its session is then refused
+         *     once, and another is opened). One that was open keeps the domain it
+         *     was opened for, if any. A key has at most `sessions.max_open_per_key`
+         *     sessions open; naming one that is open is never refused for it.
          */
         post: operations["open_session"];
         delete?: never;

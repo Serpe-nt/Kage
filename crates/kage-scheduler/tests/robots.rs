@@ -18,7 +18,7 @@ use chrono::Duration as Span;
 use common::{DEFAULT_DOMAINS, World, blocked, file, id, page_with, server_error};
 use kage_browser::contract::FlowAction;
 use kage_core::domain::{Header, Level, Render, RobotsVerdict, Timing};
-use kage_core::ids::{ApiKeyId, PersonaId, RequestId};
+use kage_core::ids::{ApiKeyId, PersonaId, ProxyId, RequestId};
 use kage_core::outcome::Outcome;
 use kage_core::schedule::planner::Refusal;
 use kage_core::schedule::politeness::Courtesy;
@@ -1268,10 +1268,8 @@ async fn sessions_never_leave_a_sites_level_0_without_an_address() {
     }
 }
 
-/// Review of #122: the persona that is taken from a session is one of the
-/// key with the most sessions for the site, and of them one no other key
-/// shares, so that nobody pushes another key's session off a site by
-/// opening many.
+/// Review of #122: the key with the most sessions for a site gives its
+/// scout where it has a persona to itself.
 #[tokio::test(start_paused = true)]
 async fn the_key_with_the_most_sessions_for_a_site_gives_its_scout() {
     let scout_of = async |sessions: &[(ApiKeyId, u8)]| {
@@ -1312,6 +1310,141 @@ async fn the_key_with_the_most_sessions_for_a_site_gives_its_scout() {
         ];
         assert_eq!(scout_of(&one_persona).await, id(theirs), "{theirs}");
     }
+}
+
+/// The second review of #122: the key with the most sessions for a site
+/// does not move the draw by where it puts them. Opening many sessions on
+/// another key's persona does not make it the one that is taken: the draw
+/// is as it is without them, for every site. (Keys that are not the
+/// heaviest can still raise the odds against one persona by opening
+/// sessions on all the others; the third review of #122 left that rule.)
+#[tokio::test(start_paused = true)]
+async fn the_heaviest_key_does_not_move_the_draw_by_where_it_puts_its_sessions() {
+    // A session of another key on each persona for each of the sites, and
+    // five of one key more on one of the personas.
+    let drawn_with = async |target: Option<u8>| {
+        let mut world = World::new(3, SITES);
+        let ends = world.now() + Span::minutes(10);
+        let attacker = ApiKeyId::new();
+        let mut drawn = Vec::new();
+        for number in 0..40 {
+            let site = format!("s{number}.example");
+            let hold = |key, persona| world.backend.put_session_of(key, &site, persona, ends);
+            (0..3).for_each(|persona| hold(ApiKeyId::new(), id(persona)));
+            if let Some(target) = target {
+                (0..5).for_each(|_| hold(attacker, id(target)));
+            }
+            let url = Url::parse(&format!("https://{site}/")).unwrap();
+            let scout = world.pipeline.scout_for(&url, &[], 1, Level::Plain).await;
+            drawn.push(scout.unwrap().unwrap());
+        }
+        world.shut_down().await;
+        drawn
+    };
+    let without = drawn_with(None).await;
+    for target in 0..3 {
+        assert!(without.contains(&id(target)));
+        assert_eq!(drawn_with(Some(target)).await, without, "{target}");
+    }
+}
+
+/// The second review of #122: where level 0 leaves by a plain exit of the
+/// pool's own nobody needs a scout, and a crawl that asks for one for a
+/// sitemap chooses none.
+#[tokio::test(start_paused = true)]
+async fn a_plain_exit_of_the_pools_own_needs_no_scout() {
+    let mut world = World::new(3, SITES);
+    let pipeline = &world.pipeline;
+    for site in ["quiet.example", "enforced.example"] {
+        assert!(pipeline.needs_scout(site, Level::Plain).await.unwrap());
+    }
+    world.backend.put_plain_exit(ProxyId::new(), true);
+    for site in ["quiet.example", "enforced.example"] {
+        let url = Url::parse(&format!("https://{site}/map.xml")).unwrap();
+        let scout = pipeline.scout_for(&url, &[], 1, Level::Plain).await;
+        assert_eq!(scout.unwrap(), None);
+        assert_eq!(world.backend.scout_of(site), None);
+        assert!(!pipeline.needs_scout(site, Level::Plain).await.unwrap());
+        // A browser asks for it as a persona, and that is the scout.
+        assert!(pipeline.needs_scout(site, Level::Human).await.unwrap());
+    }
+    world.shut_down().await;
+}
+
+/// The third review of #122: a level 0 fetch whose file is asked for from a
+/// plain exit of the pool's own chooses no scout, though every persona is
+/// in a session and the site enforces its file; no session meets the
+/// `409` for it.
+#[tokio::test(start_paused = true)]
+async fn a_level_0_file_from_a_plain_exit_of_the_pools_own_takes_no_session() {
+    let mut world = World::new(3, SITES);
+    let exit = ProxyId::new();
+    world.backend.put_plain_exit(exit, true);
+    world.script.when_plain(|job| {
+        (job.url.path() == "/robots.txt").then(|| file(job.url.as_str(), 200, RULES))
+    });
+    for number in 0..3 {
+        let ends = world.now() + Span::minutes(10);
+        world
+            .backend
+            .put_session("enforced.example", id(number), ends);
+    }
+    let plain = FetchOrder {
+        level: Level::Plain,
+        ..get("https://enforced.example/a")
+    };
+    let report = world.pipeline.fetch(plain).await.unwrap();
+
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    assert_eq!(world.backend.scout_of("enforced.example"), None);
+    let seen = world.script.plain_seen();
+    let paths: Vec<_> = seen.iter().map(|seen| seen.job.url.path()).collect();
+    assert_eq!(paths, ["/robots.txt", "/a"]);
+    for seen in &seen {
+        assert_eq!(seen.job.route, PlainRoute::Pool(exit));
+    }
+    world.shut_down().await;
+}
+
+/// The third review of #122: under `egress.mode: direct` the plain client
+/// leaves from the host, so level 0 needs no scout, and a site whose every
+/// persona is in a session is read at level 0 without taking one of them.
+#[tokio::test(start_paused = true)]
+async fn level_0_from_the_host_takes_no_session_for_a_scout() {
+    const DIRECT: &[(&str, &str)] = &[("KAGE__EGRESS__MODE", "direct")];
+    let mut world = World::with(3, true, SITES, DIRECT);
+    world.script.when_plain(|job| {
+        (job.url.path() == "/robots.txt").then(|| file(job.url.as_str(), 200, RULES))
+    });
+    for site in ["quiet.example", "enforced.example"] {
+        for number in 0..3 {
+            let ends = world.now() + Span::minutes(10);
+            world.backend.put_session(site, id(number), ends);
+        }
+        assert!(
+            !world
+                .pipeline
+                .needs_scout(site, Level::Plain)
+                .await
+                .unwrap()
+        );
+        let url = Url::parse(&format!("https://{site}/map.xml")).unwrap();
+        let scout = world.pipeline.scout_for(&url, &[], 1, Level::Plain).await;
+        assert_eq!(scout.unwrap(), None, "{site}");
+        let plain = FetchOrder {
+            level: Level::Plain,
+            ..get(&format!("https://{site}/a"))
+        };
+        let report = world.pipeline.fetch(plain).await.unwrap();
+        assert_eq!(report.outcome, Outcome::Ok, "{site}: {:?}", report.reason);
+        assert_eq!(world.backend.scout_of(site), None, "{site}");
+    }
+    let seen = world.script.plain_seen();
+    assert!(seen.iter().any(|seen| seen.job.url.path() == "/robots.txt"));
+    for seen in seen {
+        assert_eq!(seen.job.route, PlainRoute::Host);
+    }
+    world.shut_down().await;
 }
 
 /// Review of #122: on the operator's word a site whose scout is not ready
@@ -1531,6 +1664,145 @@ async fn a_turn_waits_for_a_choice_of_the_sites_scout_under_way() {
     let refused = reading.await.unwrap();
     assert_eq!(refused.reason.as_deref(), Some(SESSION_PERSONA_CONFLICT));
     assert_eq!(asked(&world).1, []);
+    world.shut_down().await;
+}
+
+/// A flow over `a.example` and `free.enforced.example`, whose persona
+/// becomes the scout of the second site while its turn is looked at.
+async fn flow_turned_back(world: &World, pin: Option<PersonaId>) -> (PersonaId, FetchReport) {
+    let choosing = world.pipeline.choosing_scouts("enforced.example").await;
+    let goto = |url: &str| FlowAction::Goto {
+        human: None,
+        timeout_ms: None,
+        url: url.to_owned(),
+    };
+    let order = FetchOrder {
+        pin,
+        flow: Some(FlowPlan {
+            actions: ["https://a.example/1", "https://free.enforced.example/2"]
+                .map(goto)
+                .to_vec(),
+            typos: false,
+        }),
+        ..get("https://a.example/1")
+    };
+    let pipeline = world.pipeline.clone();
+    let reading = tokio::spawn(async move { pipeline.fetch(order).await.unwrap() });
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let turned_back = (0..3)
+        .map(id)
+        .find(|persona| {
+            let state = world
+                .backend
+                .domain_state(*persona, "free.enforced.example");
+            state.is_some()
+        })
+        .expect("no turn was granted");
+    let now = world.now();
+    world
+        .backend
+        .set_scout("enforced.example", turned_back, now)
+        .await
+        .unwrap();
+    drop(choosing);
+    (turned_back, reading.await.unwrap())
+}
+
+/// The second review of #122: the scouts of a flow's later sites are
+/// looked at again too when its turn comes.
+#[tokio::test(start_paused = true)]
+async fn a_flow_is_turned_back_for_the_scout_of_a_later_site() {
+    let mut world = World::new(3, HOSTS);
+    let (_, refused) = flow_turned_back(&world, Some(id(0))).await;
+    assert_eq!(refused.reason.as_deref(), Some(SESSION_PERSONA_CONFLICT));
+    assert_eq!(refused.attempts, []);
+    assert!(world.script.seen().is_empty());
+    world.shut_down().await;
+
+    let mut world = World::new(3, HOSTS);
+    let (scout, report) = flow_turned_back(&world, None).await;
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    assert_eq!(report.attempts.len(), 1);
+    assert_ne!(report.attempts[0].persona_id, Some(scout));
+    world.shut_down().await;
+}
+
+/// The second review of #122: a turn that was a half-open breaker's trial
+/// gives it back, for each of the flow's sites, and the page of the day.
+#[tokio::test(start_paused = true)]
+async fn a_turn_given_back_gives_back_the_breakers_trial() {
+    let sites = ["a.example", "free.enforced.example"];
+    let mut world = World::new(3, HOSTS);
+    for site in sites {
+        let rules = world.verdicts.breaker_rules(site);
+        for _ in 0..rules.threshold {
+            let now = world.now();
+            world
+                .backend
+                .breaker_block(site, &rules, now)
+                .await
+                .unwrap();
+        }
+    }
+    tokio::time::sleep(Duration::from_hours(3)).await;
+    let (_, refused) = flow_turned_back(&world, Some(id(0))).await;
+    assert_eq!(refused.reason.as_deref(), Some(SESSION_PERSONA_CONFLICT));
+    for site in sites {
+        let breaker = world.backend.breaker(site).unwrap();
+        assert_eq!(breaker.trial_started_at, None, "{site}");
+        let state = world.backend.domain_state(id(0), site).unwrap();
+        assert_eq!(state.requests_today, 0, "{site}");
+        // The next fetch is the trial.
+        let next = world
+            .pipeline
+            .fetch(FetchOrder {
+                pin: Some(id(1)),
+                ..get(&format!("https://{site}/b"))
+            })
+            .await
+            .unwrap();
+        assert_eq!(next.outcome, Outcome::Ok, "{site}: {:?}", next.reason);
+    }
+    world.shut_down().await;
+}
+
+/// The second review of #122: the persona that gave its turn back leaves
+/// the site's one seat, which the request it was turned back from needs.
+#[tokio::test(start_paused = true)]
+async fn a_turn_given_back_gives_back_the_visitors_seat() {
+    const PATIENT: &str = "defaults: { pacing: patient, active_hours: ignore }\n\
+                           domains:\n  enforced.example: { robots: enforce }\n  \
+                           free.enforced.example: { robots: ignore }\n";
+    let mut world = World::new(3, PATIENT);
+    let choosing = world.pipeline.choosing_scouts("enforced.example").await;
+    let pipeline = world.pipeline.clone();
+    let reading = tokio::spawn(async move {
+        let order = FetchOrder {
+            priority: Priority::Job,
+            ..get("https://free.enforced.example/a")
+        };
+        pipeline.fetch(order).await.unwrap()
+    });
+    let host = "free.enforced.example";
+    let first = loop {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let mut personas = (0..3).map(id);
+        if let Some(one) = personas.find(|one| world.backend.domain_state(*one, host).is_some()) {
+            break one;
+        }
+    };
+    let turned_back = world.now();
+    world
+        .backend
+        .set_scout("enforced.example", first, turned_back)
+        .await
+        .unwrap();
+    drop(choosing);
+    let report = reading.await.unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    assert_ne!(report.attempts[0].persona_id, Some(first));
+    let waited = world.now() - turned_back;
+    assert!(waited < Span::minutes(1), "it waited {waited}");
     world.shut_down().await;
 }
 

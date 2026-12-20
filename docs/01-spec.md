@@ -2972,10 +2972,17 @@ never fetch what the file disallows, keep to its `Crawl-delay`).
   whatever the policy says, when the plain client leaves by the scout's
   proxy (§25, no plain exit of the pool's own); and on the operator's
   word, whatever the policy says, when the site's scout is not ready or
-  it has none. It is a persona of the key with the most open sessions for
-  the site, among those one the fewest keys hold, so that no key pushes
-  another's session off a site by opening many; the order below and the
-  draw decide among equals. That session meets the `409` from then on.
+  it has none. Of the personas in sessions for the site
+  it is one the fewest keys hold, where the key with the most open
+  sessions for the site (each of them, at a tie) is not counted; the
+  order below and the draw decide among equals. So that key gives a
+  persona it has to itself where it has one, and where it puts its
+  sessions does not move the draw. Other keys can still raise the odds
+  against one persona: keys that open sessions on every persona but that
+  one leave it the one the fewest keys hold, and any rule of fewest keys
+  can be moved so by keys that add sessions (review of #122). The harm is
+  one `409`: that session meets it from then on, and its caller opens
+  another.
   A fetch that waited for its turn meanwhile is no reader yet, so the
   site's scout is looked at again when the turn is granted, before
   anything is sent: a session's request is then refused as one whose
@@ -3376,8 +3383,12 @@ scout its persona was already, or when the site cannot do without a
 scout (its file is enforced, or level 0 leaves by the scout's proxy) and
 nobody but a session's persona is left. The sessions of every key count.
 A site that enforces its file has its scout before a session takes a
-persona, and one that needs a scout takes it from the key with the most
-sessions for the site before it has none (§14, F264). A persona that
+persona, and one that needs a scout takes it from a session before it has
+none: a persona the fewest keys hold, the key with the most sessions for
+the site not counted (§14, F264). Where that key puts its sessions does
+not move the draw; other keys can still raise the odds against one
+persona by opening sessions on the others, and the harm is the `409`
+below for that persona's session, whose caller opens another. A persona that
 becomes the scout while a fetch of its session waits for its turn is the
 same `409`, and nothing is fetched.
 A key has at most `sessions.max_open_per_key` sessions open (§16.2).

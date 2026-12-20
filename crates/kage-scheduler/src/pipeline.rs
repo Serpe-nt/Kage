@@ -1980,7 +1980,9 @@ impl Pipeline {
         self.take_back(&dispatch, self.now()).await?;
         grant.complete(Completion {
             courtesy: Courtesy::NotTheSite,
-            blocked: false,
+            // It reads nothing more of its own site: its visit there is
+            // over, and its seat is free for whoever makes the attempt.
+            blocked: course.site_scout == Some(persona),
             proxy_failed: false,
         });
         Ok(None)

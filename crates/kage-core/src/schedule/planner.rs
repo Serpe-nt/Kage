@@ -457,7 +457,8 @@ pub struct GrantId(u64);
 pub struct Completion {
     /// What the end says about the site's health.
     pub courtesy: Courtesy,
-    /// Whether the persona was blocked: its visit is over.
+    /// Whether the persona was blocked, or may read no more of the domain
+    /// for another reason: its visit is over.
     pub blocked: bool,
     /// Whether the attempt failed at the persona's proxy, before the site
     /// had a say: its visit is over, and for [`PROXY_SUSPICION`] it is set

@@ -270,11 +270,10 @@ pub struct OpenSessions {
 pub struct HeldPersona {
     /// The persona.
     pub persona: PersonaId,
-    /// Of the keys that hold it for the site, the one with the most open
-    /// sessions for the site: how many that key has, on any persona.
-    pub most: u64,
-    /// How many keys hold it for the site.
-    pub keys: u64,
+    /// How many keys hold it for the site, without the key that has the
+    /// most open sessions for the site, on any persona, or the keys that
+    /// have as many.
+    pub others: u64,
 }
 
 impl SessionRepo<'_> {
@@ -453,11 +452,11 @@ impl SessionRepo<'_> {
     /// of `site` (the site itself or a host below it) and have not expired
     /// by `now`. None of them may become the site's `robots.txt` scout
     /// while anybody else can (spec §14; QA round four's F248), and then
-    /// the first of them is the first to: those of the key with the most
-    /// such sessions, and of them those the fewest keys hold (F264). A
-    /// session's host that is an IPv6
-    /// address is stored in brackets (`[::1]`) and its site is the bare
-    /// address (`::1`): the brackets are not compared (review of #113).
+    /// the first of them is the first to: those the fewest keys hold beside
+    /// the key with the most such sessions, whose own count for nothing
+    /// wherever they are (F264). A session's host that is an IPv6 address
+    /// is stored in brackets (`[::1]`) and its site is the bare address
+    /// (`::1`): the brackets are not compared (review of #113).
     ///
     /// # Errors
     ///
@@ -468,15 +467,17 @@ impl SessionRepo<'_> {
         now: DateTime<Utc>,
     ) -> Result<Vec<HeldPersona>, StoreError> {
         let held = sqlx::query!(
-            r#"SELECT persona_id, max(of_key) AS "most!", count(DISTINCT api_key_id) AS "keys!"
-               FROM (SELECT persona_id, api_key_id,
-                            count(*) OVER (PARTITION BY api_key_id) AS of_key
-                     FROM sessions
-                     WHERE expires_at > $2
-                       AND (btrim(domain, '[]') = $1
-                            OR right(domain, length($1) + 1) = '.' || $1)) held
+            r#"SELECT persona_id,
+                      count(DISTINCT api_key_id) FILTER (WHERE of_key < most) AS "others!"
+               FROM (SELECT *, max(of_key) OVER () AS most
+                     FROM (SELECT persona_id, api_key_id,
+                                  count(*) OVER (PARTITION BY api_key_id) AS of_key
+                           FROM sessions
+                           WHERE expires_at > $2
+                             AND (btrim(domain, '[]') = $1
+                                  OR right(domain, length($1) + 1) = '.' || $1)) counted) held
                GROUP BY persona_id
-               ORDER BY 2 DESC, 3, 1"#,
+               ORDER BY 2, 1"#,
             site,
             now,
         )
@@ -486,8 +487,7 @@ impl SessionRepo<'_> {
             .into_iter()
             .map(|row| HeldPersona {
                 persona: PersonaId::from_uuid(row.persona_id),
-                most: u64::try_from(row.most).unwrap_or(0),
-                keys: u64::try_from(row.keys).unwrap_or(0),
+                others: u64::try_from(row.others).unwrap_or(0),
             })
             .collect())
     }
