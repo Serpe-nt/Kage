@@ -24,6 +24,7 @@
     clippy::must_use_candidate
 )]
 
+mod contract;
 #[path = "../../../kage-scheduler/tests/common/mod.rs"]
 pub mod sched;
 
@@ -176,12 +177,15 @@ pub fn request(
 
 /// Sends a request to a router and reads the whole answer.
 pub async fn ask(router: &Router, request: Request<Body>) -> Reply {
+    let (method, path) = (request.method().clone(), request.uri().path().to_owned());
     let response = router.clone().oneshot(request).await.unwrap();
     let (parts, body) = response.into_parts();
+    let body = body.collect().await.unwrap().to_bytes();
+    contract::holds(&method, &path, parts.status, &body);
     Reply {
         status: parts.status,
         headers: parts.headers,
-        body: body.collect().await.unwrap().to_bytes(),
+        body,
     }
 }
 

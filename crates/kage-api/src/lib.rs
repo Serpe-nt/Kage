@@ -33,6 +33,7 @@
 
 mod admin;
 mod advisory;
+mod answers;
 mod auth;
 pub mod error;
 mod extract;
@@ -361,6 +362,7 @@ fn cors(origins: &[String]) -> Option<CorsLayer> {
 pub fn router(state: ApiState) -> Router {
     let (documented, mut openapi) = api().split_for_parts();
     shared::complete(&mut openapi);
+    answers::complete(&mut openapi);
     let openapi = Arc::new(openapi);
     let settings = &state.config().server;
     let limit = usize::try_from(settings.max_body_bytes).unwrap_or(usize::MAX);
@@ -415,6 +417,7 @@ pub fn metrics_router(state: ApiState) -> Router {
 pub fn openapi() -> utoipa::openapi::OpenApi {
     let (_, mut openapi) = api().split_for_parts();
     shared::complete(&mut openapi);
+    answers::complete(&mut openapi);
     openapi
 }
 

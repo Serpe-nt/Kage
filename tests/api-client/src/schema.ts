@@ -737,7 +737,7 @@ export interface components {
              * Format: uuid
              * @description Pass it as `cursor` for the events before these; null at the end.
              */
-            next_cursor?: string | null;
+            next_cursor: string | null;
         };
         /** @description One entry of the audit trail. */
         AuditView: {
@@ -749,7 +749,7 @@ export interface components {
              * Format: uuid
              * @description The key, when the actor was one.
              */
-            api_key_id?: string | null;
+            api_key_id: string | null;
             /**
              * Format: date-time
              * @description When it happened.
@@ -765,7 +765,7 @@ export interface components {
             /** @description `success`, `failure` or `denied`. */
             outcome: string;
             /** @description What it was done to. */
-            target?: string | null;
+            target: string | null;
         };
         /** @description Go back one page in the tab's history. */
         BackStep: {
@@ -1038,17 +1038,17 @@ export interface components {
              * Format: int64
              * @description The time spent on the page after it loaded, in milliseconds.
              */
-            dwell_ms?: number | null;
+            dwell_ms: number | null;
             /**
              * Format: int64
              * @description Movements of the pointer.
              */
-            moves?: number | null;
+            moves: number | null;
             /**
              * Format: int64
              * @description Notches of the wheel.
              */
-            notches?: number | null;
+            notches: number | null;
             /**
              * Format: int64
              * @description The patience the persona had with this page, in milliseconds: how
@@ -1056,7 +1056,7 @@ export interface components {
              *     for every page; `timeout_ms` bounds reaching the page and nothing
              *     after it. Null for a flow, which scrolls where its steps say.
              */
-            patience_ms?: number | null;
+            patience_ms: number | null;
             /** @description How the page was arrived at. */
             referer_strategy: components["schemas"]["RefererStrategyField"];
             /**
@@ -1069,14 +1069,14 @@ export interface components {
              * @description How far the persona meant to scroll the page, from 0 to 1; 0 for
              *     no scrolling.
              */
-            scroll_depth?: number | null;
-            scroll_ended_by?: components["schemas"]["ScrollEndField"] | null;
+            scroll_depth: number | null;
+            scroll_ended_by: components["schemas"]["ScrollEndField"] | null;
             /**
              * Format: double
              * @description How far down the document it came, from 0 to 1; null when the page
              *     was not scrolled or the browser did not say.
              */
-            scroll_reached?: number | null;
+            scroll_reached: number | null;
             /** @description The seed all of it was drawn from. Admin keys only. */
             seed?: string | null;
         };
@@ -1125,7 +1125,7 @@ export interface components {
             /** @description The text. */
             text: string;
             /** @description The URL it names, if any. */
-            url?: string | null;
+            url: string | null;
         };
         /** @description How far a job has come. */
         Counters: {
@@ -1161,12 +1161,12 @@ export interface components {
              * Format: int32
              * @description How many pages back in its tab the persona went before the click.
              */
-            backs?: number | null;
+            backs: number | null;
             /**
              * @description The SHA-256 of what the page says, without what the site repeats on
              *     every page, as hexadecimal.
              */
-            content_hash?: string | null;
+            content_hash: string | null;
             /**
              * Format: int32
              * @description The least number of links from a seed the crawl knew when it asked
@@ -1177,25 +1177,25 @@ export interface components {
              * @description The page read before it that says the same word for word. Its own
              *     links were not followed from here: they are that page's.
              */
-            duplicate_of?: string | null;
+            duplicate_of: string | null;
             /** @description Where the page ended when a redirect led elsewhere. */
-            final_url?: string | null;
+            final_url: string | null;
             /**
              * @description How the crawl came to know the address: `seed`, `sitemap` or `link`.
              * @example link
              */
             found_by: string;
             /** @description The page its link was first seen on. */
-            found_on?: string | null;
+            found_on: string | null;
             /**
              * Format: date-time
              * @description When the site's sitemap says the page last changed.
              */
-            lastmod?: string | null;
-            links?: components["schemas"]["LinksView"] | null;
-            near_duplicate_of?: components["schemas"]["NearDuplicateView"] | null;
-            reached?: components["schemas"]["ReachedField"] | null;
-            scroll?: components["schemas"]["ScrollView"] | null;
+            lastmod: string | null;
+            links: components["schemas"]["LinksView"] | null;
+            near_duplicate_of: components["schemas"]["NearDuplicateView"] | null;
+            reached: components["schemas"]["ReachedField"] | null;
+            scroll: components["schemas"]["ScrollView"] | null;
         };
         /**
          * @description A crawl: a site read from its seeds along its links, the way a reader
@@ -1337,7 +1337,7 @@ export interface components {
              *     goes on.
              * @example completed
              */
-            ended?: string | null;
+            ended: string | null;
             /**
              * Format: int64
              * @description Pages that could not be read: the fetch failed, or the site
@@ -1425,17 +1425,17 @@ export interface components {
              *     `timeout`, `connect`, `tls` (the handshake was refused either way),
              *     `unresolved`, `address_denied`, …
              */
-            last_error?: string | null;
+            last_error: string | null;
             /**
              * Format: int32
              * @description The status of the last attempt, when the receiver answered.
              */
-            last_status?: number | null;
+            last_status: number | null;
             /**
              * Format: date-time
              * @description When the next attempt is due, while pending.
              */
-            next_attempt_at?: string | null;
+            next_attempt_at: string | null;
             /**
              * @description `pending`, `delivered`, `failed`, or `superseded` (a progress event
              *     that a later one overtook).
@@ -1492,9 +1492,9 @@ export interface components {
          */
         ExtractView: {
             /** @description `<link rel="canonical">`, as an absolute address. */
-            canonical?: string | null;
+            canonical: string | null;
             /** @description `<meta name="description">`. */
-            description?: string | null;
+            description: string | null;
             /** @description The headings of the main content, in order. */
             headings: components["schemas"]["HeadingView"][];
             /**
@@ -1508,12 +1508,12 @@ export interface components {
              */
             jsonld_skipped: number;
             /** @description The language the document says it is in (`<html lang>`). */
-            lang?: string | null;
+            lang: string | null;
             /**
              * @description The links a reader can see, in document order; null when the
              *     request said `extract.links: false`.
              */
-            links?: components["schemas"]["LinkView"][] | null;
+            links: components["schemas"]["LinkView"][] | null;
             /** @description Whether the page held more links than are listed. */
             links_truncated: boolean;
             /**
@@ -1521,7 +1521,7 @@ export interface components {
              *     language, tables, absolute links. Null when the request said
              *     `extract.markdown: false`.
              */
-            markdown?: string | null;
+            markdown: string | null;
             /**
              * @description Every `<meta name>` with content, by name in lower case: its values
              *     in document order.
@@ -1530,7 +1530,7 @@ export interface components {
                 [key: string]: string[];
             };
             /** @description When the page says it was last changed, read the same way. */
-            modified_at?: string | null;
+            modified_at: string | null;
             /**
              * @description The OpenGraph properties (`og:`, `article:` and their kin), by
              *     name.
@@ -1543,7 +1543,7 @@ export interface components {
              *     `article:` metadata, else other metadata, else a `<time>` of its
              *     content. In UTC when the page named a zone, as written when not.
              */
-            published_at?: string | null;
+            published_at: string | null;
             /**
              * @description The main content as text: what a reader would read, without the
              *     navigation, the side bars and the footer.
@@ -1556,7 +1556,7 @@ export interface components {
              */
             thin_content: boolean;
             /** @description The document's `<title>`. */
-            title?: string | null;
+            title: string | null;
             truncated: components["schemas"]["TruncatedField"] | null;
             /** @description The Twitter card properties, by name. */
             twitter: {
@@ -1587,7 +1587,7 @@ export interface components {
              *     `POST /v1/jobs/{id}/cancel` stops it. Null for a result that is
              *     asked for while a job's item is still being fetched.
              */
-            job_id?: string | null;
+            job_id: string | null;
             /**
              * @description Where the result will be: `GET` it until it is `finished`.
              * @example /v1/results/0199c1f2-6b7a-7c3e-9d41-2f8a5b6c7d8e
@@ -1759,8 +1759,8 @@ export interface components {
             };
             /** @description Every attempt, in order. */
             attempts: components["schemas"]["AttemptView"][];
-            behavior?: components["schemas"]["BehaviorView"] | null;
-            block?: components["schemas"]["BlockView"] | null;
+            behavior: components["schemas"]["BehaviorView"] | null;
+            block: components["schemas"]["BlockView"] | null;
             /**
              * @description Whether the result was served from the response cache: nothing was
              *     asked of the site, `attempts` is empty, and the page is the one a
@@ -1771,12 +1771,12 @@ export interface components {
              * Format: date-time
              * @description When the page of a result served from the cache was fetched.
              */
-            cached_at?: string | null;
+            cached_at: string | null;
             /**
              * @description The browser's log; with `include: ["console"]`. At most the first
              *     1000 entries, each text cut at 4096 bytes.
              */
-            console?: components["schemas"]["ConsoleView"][] | null;
+            console: components["schemas"]["ConsoleView"][] | null;
             /**
              * Format: date-time
              * @description When the result was stored.
@@ -1787,12 +1787,12 @@ export interface components {
              *     `include: ["dom"]`. Null on the http path, which has no DOM: the
              *     document is `raw_body` there.
              */
-            dom_html?: string | null;
-            extract?: components["schemas"]["ExtractView"] | null;
+            dom_html: string | null;
+            extract: components["schemas"]["ExtractView"] | null;
             /** @description The URL after redirects. */
-            final_url?: string | null;
+            final_url: string | null;
             /** @description The headers of the main response; with `include: ["headers"]`. */
-            headers?: components["schemas"]["HeaderView"][] | null;
+            headers: components["schemas"]["HeaderView"][] | null;
             /**
              * Format: uuid
              * @description The request's id, as in `X-Request-Id`; `GET /v1/results/{id}`
@@ -1805,14 +1805,14 @@ export interface components {
              *     stored before 2.0.
              * @example 3
              */
-            level?: number | null;
+            level: number | null;
             /**
              * @description How the request ended. A block is an outcome, not an HTTP error:
              *     the status of this answer is 200 whenever a fetch was made.
              */
             outcome: components["schemas"]["OutcomeField"];
-            pacing?: components["schemas"]["PacingView"] | null;
-            persona?: components["schemas"]["PersonaView"] | null;
+            pacing: components["schemas"]["PacingView"] | null;
+            persona: components["schemas"]["PersonaView"] | null;
             /**
              * @description The body of the main response as text, read in the encoding a
              *     browser takes for it (its byte order mark, the `charset` of its
@@ -1822,7 +1822,7 @@ export interface components {
              *     bytes, always. Null, with no artifact, for a file a browser saved
              *     (the reason `download`), in either engine.
              */
-            raw_body?: string | null;
+            raw_body: string | null;
             /**
              * @description Why it ended without the site's verdict, as a stable name:
              *     `no_persona` (no persona can start in time), `domain_paused`,
@@ -1844,7 +1844,7 @@ export interface components {
              *     plain exit could not carry traffic now: the hop was not asked for,
              *     and never from another address) and others.
              */
-            reason?: string | null;
+            reason: string | null;
             /** @description Every URL visited before `final_url`, in order. */
             redirects: string[];
             /**
@@ -1852,10 +1852,10 @@ export interface components {
              * @description When asking again is worth it, when Kage knows: the end of a
              *     domain's pause or of a persona's cooldown.
              */
-            retry_at?: string | null;
-            robots?: components["schemas"]["RobotsView"] | null;
+            retry_at: string | null;
+            robots: components["schemas"]["RobotsView"] | null;
             /** @description The session the request was made in. */
-            session_id?: string | null;
+            session_id: string | null;
             /**
              * @description Events a capture fired in the page (`resize` for a full-page
              *     screenshot on chromium, `beforeprint` and `afterprint` for a PDF), or
@@ -1871,7 +1871,7 @@ export interface components {
              * Format: int32
              * @description The status of the last response.
              */
-            status?: number | null;
+            status: number | null;
             /** @description Time per phase of the last attempt. */
             timing: components["schemas"]["TimingView"];
             /**
@@ -1881,7 +1881,7 @@ export interface components {
              *     first part. Such a result is not put into the cache.
              */
             truncated: boolean;
-            xhr?: components["schemas"]["XhrView"] | null;
+            xhr: components["schemas"]["XhrView"] | null;
         };
         /** @description What a flow may change of how its persona behaves. */
         FlowBehaviorField: {
@@ -2068,7 +2068,7 @@ export interface components {
         /** @description A heading of a page's main content. */
         HeadingView: {
             /** @description Its `id`, when it has one: the fragment that links to it. */
-            id?: string | null;
+            id: string | null;
             /**
              * Format: int32
              * @description 1 for `h1` to 6 for `h6`.
@@ -2092,30 +2092,30 @@ export interface components {
          *     flow.
          */
         JobItemView: {
-            crawl?: components["schemas"]["CrawlItemView"] | null;
+            crawl: components["schemas"]["CrawlItemView"] | null;
             /**
              * @description Why it failed, or was not attempted: an outcome's name, a reason
              *     such as `domain_paused` or `cancelled`, or a step's own error.
              */
-            error?: string | null;
+            error: string | null;
             /**
              * Format: date-time
              * @description When it ended.
              */
-            finished_at?: string | null;
+            finished_at: string | null;
             /**
              * Format: date-time
              * @description Not taken up before this moment: what it waits for is not over.
              */
-            not_before?: string | null;
-            outcome?: components["schemas"]["OutcomeField"] | null;
+            not_before: string | null;
+            outcome: components["schemas"]["OutcomeField"] | null;
             /**
              * Format: uuid
              * @description The id its result is stored under: `GET /v1/results/{id}` returns
              *     it with the document and the body.
              */
-            request_id?: string | null;
-            result?: components["schemas"]["FetchResult"] | null;
+            request_id: string | null;
+            result: components["schemas"]["FetchResult"] | null;
             /**
              * Format: int64
              * @description Its position in the job, from 0.
@@ -2125,19 +2125,19 @@ export interface components {
              * Format: date-time
              * @description When it was first taken up.
              */
-            started_at?: string | null;
+            started_at: string | null;
             /** @description Where it stands. */
             state: components["schemas"]["ItemStateField"];
-            step?: components["schemas"]["StepView"] | null;
+            step: components["schemas"]["StepView"] | null;
             /** @description The page, for an item of a batch or of a crawl. */
-            url?: string | null;
+            url: string | null;
         };
         /** @description A page of a job's items. */
         JobItemsPage: {
             /** @description The items, in the job's order. */
             items: components["schemas"]["JobItemView"][];
             /** @description What to pass as `cursor` for the next page; null on the last. */
-            next_cursor?: string | null;
+            next_cursor: string | null;
         };
         /** @description A job, chosen by `type`. */
         JobRequest: (components["schemas"]["BatchJob"] & {
@@ -2171,7 +2171,7 @@ export interface components {
             advisories?: components["schemas"]["Advisory"][];
             /** @description Whether a cancel was asked for. */
             cancel_requested: boolean;
-            crawl?: components["schemas"]["CrawlView"] | null;
+            crawl: components["schemas"]["CrawlView"] | null;
             /**
              * Format: date-time
              * @description When the job was accepted.
@@ -2182,14 +2182,14 @@ export interface components {
              * @description When it stops waiting for what holds its items: the items left then
              *     fail with what they were waiting for.
              */
-            deadline?: string | null;
+            deadline: string | null;
             /** @description Why the job failed as a whole, when it did. */
-            error?: string | null;
+            error: string | null;
             /**
              * Format: date-time
              * @description When it ended.
              */
-            finished_at?: string | null;
+            finished_at: string | null;
             /**
              * Format: uuid
              * @description The job's id.
@@ -2208,14 +2208,14 @@ export interface components {
              * @example api
              */
             origin: string;
-            paused?: components["schemas"]["PausedView"] | null;
+            paused: components["schemas"]["PausedView"] | null;
             /** @description The session the job runs in, when it names one. */
-            session_id?: string | null;
+            session_id: string | null;
             /**
              * Format: date-time
              * @description When work on it began.
              */
-            started_at?: string | null;
+            started_at: string | null;
             /** @description Where it stands. */
             state: components["schemas"]["JobStateField"];
             /** @description What kind of job it is. */
@@ -2224,8 +2224,8 @@ export interface components {
              * Format: int32
              * @description How many personas read one site for a batch or a crawl at a time.
              */
-            visitors?: number | null;
-            webhook?: components["schemas"]["WebhookView"] | null;
+            visitors: number | null;
+            webhook: components["schemas"]["WebhookView"] | null;
         };
         /** @description A key with its token, which is shown this once. */
         KeyCreated: {
@@ -2281,12 +2281,12 @@ export interface components {
              * Format: int32
              * @description Pages per day (UTC); null for no budget.
              */
-            daily_page_budget?: number | null;
+            daily_page_budget: number | null;
             /**
              * Format: date-time
              * @description When it was disabled.
              */
-            disabled_at?: string | null;
+            disabled_at: string | null;
             /**
              * Format: uuid
              * @description The key's id; the `<keyid>` of its token, with hyphens.
@@ -2296,7 +2296,7 @@ export interface components {
              * Format: date-time
              * @description When it last authenticated a request, to the minute.
              */
-            last_used_at?: string | null;
+            last_used_at: string | null;
             /**
              * Format: int32
              * @description Requests in flight at once.
@@ -2413,7 +2413,7 @@ export interface components {
              * Format: date-time
              * @description When the job looks again.
              */
-            until?: string | null;
+            until: string | null;
         };
         /**
          * @description How a PDF is printed. Printing fires `beforeprint` and `afterprint` in
@@ -2448,9 +2448,9 @@ export interface components {
             /** @description The operating system it claims. */
             claimed_os: components["schemas"]["ClaimedOsField"];
             /** @description Why it cools: `proxy_backoff`, `selftest_failed` or `geo_changed`. */
-            cooling_reason?: string | null;
+            cooling_reason: string | null;
             /** @description The country its address is in. */
-            country?: string | null;
+            country: string | null;
             /**
              * Format: date-time
              * @description When it was generated.
@@ -2463,7 +2463,7 @@ export interface components {
              * @description The emulation profile of its http path; null for a browser-only
              *     persona.
              */
-            http_profile?: string | null;
+            http_profile: string | null;
             /**
              * Format: uuid
              * @description The persona's id.
@@ -2481,12 +2481,12 @@ export interface components {
             /** @description Whether real work may use it: active and warmed up. */
             ready: boolean;
             /** @description Why it was retired. */
-            retire_reason?: string | null;
+            retire_reason: string | null;
             /**
              * Format: date-time
              * @description When it was retired.
              */
-            retired_at?: string | null;
+            retired_at: string | null;
             /** @description Its screen: `width`, `height`, `dpr`, `color_depth`. */
             screen: components["schemas"]["FreeForm"];
             /** @description `active`, `cooling` or `retired`. */
@@ -2499,7 +2499,7 @@ export interface components {
              * Format: date-time
              * @description When it was warmed up.
              */
-            warmed_at?: string | null;
+            warmed_at: string | null;
             /**
              * Format: int32
              * @description Warm-up visits made.
@@ -2534,7 +2534,7 @@ export interface components {
              * @description The country its address is in.
              * @example DE
              */
-            country?: string | null;
+            country: string | null;
             /** @description Its engine. */
             engine: components["schemas"]["EngineField"];
             /**
@@ -2575,7 +2575,7 @@ export interface components {
              *     blocked; null when it is not. A request made before then ends as
              *     `provider_error` with reason `domain_paused`.
              */
-            paused_until?: string | null;
+            paused_until: string | null;
             /**
              * @description Every field of the policy as it resolves for the host: `host`,
              *     `matched` (the entry that applies), `inherits`, `min_level`,
@@ -2588,13 +2588,13 @@ export interface components {
         };
         /** @description The pool at a glance. */
         PoolView: {
-            bandwidth?: components["schemas"]["FreeForm"] | null;
+            bandwidth: components["schemas"]["FreeForm"] | null;
             /**
              * @description The personas: how many per state and per engine, how many are
              *     ready, and how many browsers are open.
              */
             personas: components["schemas"]["FreeForm"];
-            provider?: components["schemas"]["FreeForm"] | null;
+            provider: components["schemas"]["FreeForm"] | null;
             /**
              * @description The proxies: by state, how many are usable, whether a leak is on
              *     record, and the replacement budget of the current term.
@@ -2643,14 +2643,14 @@ export interface components {
              * Format: date-time
              * @description Until when it is left alone.
              */
-            backoff_until?: string | null;
+            backoff_until: string | null;
             /**
              * @description Whether it carries a persona: not a declared entry without a
              *     country, and not one that leaves by another proxy's address.
              */
             carries_persona: boolean;
             /** @description The city the provider states; informational. */
-            city?: string | null;
+            city: string | null;
             /**
              * Format: int32
              * @description Failed probes in a row.
@@ -2662,7 +2662,7 @@ export interface components {
              *     only verifies (ADR 0013); for Webshare a fallback the observed
              *     country overrides.
              */
-            country?: string | null;
+            country: string | null;
             /**
              * Format: date-time
              * @description When it joined the pool.
@@ -2674,7 +2674,7 @@ export interface components {
              * Format: date-time
              * @description Since when it fails without a break.
              */
-            failing_since?: string | null;
+            failing_since: string | null;
             /** @description Its address. */
             host: string;
             /**
@@ -2682,9 +2682,9 @@ export interface components {
              * @description The proxy's id.
              */
             id: string;
-            last_health?: components["schemas"]["FreeForm"] | null;
+            last_health: components["schemas"]["FreeForm"] | null;
             /** @description The declared locale (BCP 47), when one is declared. */
-            locale?: string | null;
+            locale: string | null;
             /** @description Whether it is one of the pool's plain exits only (level 0). */
             plain_exit: boolean;
             /**
@@ -2698,16 +2698,16 @@ export interface components {
              */
             provider: string;
             /** @description Why a replacement was requested, when one was. */
-            replacement_reason?: string | null;
+            replacement_reason: string | null;
             /**
              * Format: date-time
              * @description When it left.
              */
-            retired_at?: string | null;
+            retired_at: string | null;
             /** @description `new`, `healthy`, `degraded`, `backoff`, `replacing` or `retired`. */
             state: string;
             /** @description The declared IANA time zone, when one is declared. */
-            timezone?: string | null;
+            timezone: string | null;
         };
         /** @description The proxies. */
         ProxyList: {
@@ -2753,22 +2753,22 @@ export interface components {
              * Format: int64
              * @description Links clicked after going back.
              */
-            back_click?: number;
+            back_click: number;
             /**
              * Format: int64
              * @description Links clicked on the open page.
              */
-            click?: number;
+            click: number;
             /**
              * Format: int64
              * @description Pages of the http path that named the page before them.
              */
-            referer?: number;
+            referer: number;
             /**
              * Format: int64
              * @description Addresses typed.
              */
-            typed?: number;
+            typed: number;
         };
         /**
          * @description How a page of a crawl was reached.
@@ -2842,7 +2842,7 @@ export interface components {
              * @description The `Crawl-delay` of the group that applies, in seconds. Kept to
              *     only where the file is enforced.
              */
-            crawl_delay?: number | null;
+            crawl_delay: number | null;
             /**
              * @description Whether the verdict is the file's. False when nothing is known of
              *     it: the site's policy never asks for it (the default), the request
@@ -2857,7 +2857,7 @@ export interface components {
              *     <pattern>`; null when no rule matched.
              * @example Disallow: /private
              */
-            matched_rule?: string | null;
+            matched_rule: string | null;
         };
         /**
          * @description What an API key may do.
@@ -2925,18 +2925,18 @@ export interface components {
              *     first) or `page` (the page does not go further).
              * @example depth
              */
-            ended_by?: string | null;
+            ended_by: string | null;
             /**
              * Format: int64
              * @description The patience the persona had with this page, in milliseconds: how
              *     long it would have gone on scrolling at most.
              */
-            patience_ms?: number | null;
+            patience_ms: number | null;
             /**
              * Format: double
              * @description How far down the document it came, from 0 to 1.
              */
-            reached?: number | null;
+            reached: number | null;
         };
         /** @description Choose an option of a select element. */
         SelectStep: {
@@ -2964,14 +2964,14 @@ export interface components {
              * Format: uuid
              * @description The stored run.
              */
-            run?: string | null;
+            run: string | null;
             /**
              * Format: double
              * @description The score of a browser self-test, from 0 to 100.
              */
-            score?: number | null;
+            score: number | null;
             /** @description Why the path was not tested, when it was skipped. */
-            skipped?: string | null;
+            skipped: string | null;
             /**
              * @description `passed`, `failed`, `inconclusive` (the test site could not be
              *     read), or `skipped`.
@@ -3048,7 +3048,7 @@ export interface components {
              * @description The scout the site had, when it had one that lives. Once it has
              *     asked the site, it is one of its readers.
              */
-            previous?: string | null;
+            previous: string | null;
             /**
              * Format: uuid
              * @description The persona that asks the site for its `robots.txt` and its
@@ -3154,11 +3154,11 @@ export interface components {
              * @description How long it took, in milliseconds, the persona's own time on the
              *     page included.
              */
-            duration_ms?: number | null;
+            duration_ms: number | null;
             /** @description Why it failed. */
-            error?: string | null;
+            error: string | null;
             /** @description Whether the step succeeded; null while it has not run. */
-            ok?: boolean | null;
+            ok: boolean | null;
             /**
              * @description The addresses of the tabs the flow's page opened while the step ran
              *     (a link with `target=_blank`, a window a click opened). Such a tab
@@ -3170,7 +3170,7 @@ export interface components {
              * Format: int64
              * @description How much of that was the persona's dwell and thinking time.
              */
-            paced_ms?: number | null;
+            paced_ms: number | null;
         };
         /** @description A step that acts on one element: `click` or `hover`. */
         TargetStep: {
@@ -3199,22 +3199,22 @@ export interface components {
              * Format: int64
              * @description TCP to the proxy and the tunnel (http path).
              */
-            connect_ms?: number | null;
+            connect_ms: number | null;
             /**
              * Format: int64
              * @description To `DOMContentLoaded` (browser).
              */
-            dom_content_loaded_ms?: number | null;
+            dom_content_loaded_ms: number | null;
             /**
              * Format: int64
              * @description To the load event (browser).
              */
-            load_ms?: number | null;
+            load_ms: number | null;
             /**
              * Format: int64
              * @description The TLS handshake (http path).
              */
-            tls_ms?: number | null;
+            tls_ms: number | null;
             /**
              * Format: int64
              * @description The whole attempt: on a browser render this includes the time the
@@ -3225,7 +3225,7 @@ export interface components {
              * Format: int64
              * @description To the first byte of the response.
              */
-            ttfb_ms?: number | null;
+            ttfb_ms: number | null;
         };
         /**
          * @description Why an extraction is not of the whole document.
@@ -3332,7 +3332,7 @@ export interface components {
              * Format: int32
              * @description `job.progress` every so many items; null for none.
              */
-            progress_every?: number | null;
+            progress_every: number | null;
         };
         /** @description Which responses of the page's scripts are kept. */
         XhrField: {
