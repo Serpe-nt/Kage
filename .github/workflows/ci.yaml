@@ -61,6 +61,20 @@ jobs:
         run: just sqlx-check
       # The store and CLI tests start Postgres containers (testcontainers).
       - run: just test-rust
+
+  # The same tests instrumented, which is a second build: beside `rust` and
+  # not after it.
+  rust-coverage:
+    name: rust coverage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        # Bounded on its own: an apt mirror once stalled it to the job limit (F207).
+        timeout-minutes: 15
       - name: Coverage with the per-crate gate
         run: just cov-rust
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -70,15 +84,14 @@ jobs:
           path: target/coverage/
           if-no-files-found: ignore
 
+  # The sidecar's suite runs once, instrumented, in parts: `rest` here and
+  # the engines' parity suites in `node-parity`, most of its time by far
+  # (41 of 45 minutes on 2026-12-20). `node-coverage` judges the parts
+  # together.
   node:
     name: node
     runs-on: ubuntu-24.04
-    # The engines' integration tests start real browsers. The suite runs
-    # twice, here and under coverage in `node-coverage`: in one job the two
-    # runs grew with the parity cases from 23.5 minutes (1.0.0) to 48 to 55,
-    # and #115's cases took them past the 60 the job had, so the coverage
-    # run was cut (2026-12-19). Each job takes about half of that.
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,27 +99,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup-node
-      - name: Install the pinned Chrome, Xvfb and Mesa
-        run: just setup-chrome
-      # The Camoufox archive is 1.29 GB: kept between runs under its pinned
-      # checksum, so that it is downloaded once per build. setup-camoufox.sh
-      # verifies a kept copy against that checksum like a download.
-      - name: The pinned Camoufox archive's checksum
-        id: camoufox
-        run: echo "sha256=$(sed -n 's/^ARG CAMOUFOX_SHA256=//p' deploy/docker/sidecar.Dockerfile)" >> "${GITHUB_OUTPUT}"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/camoufox.zip
-          key: camoufox-${{ steps.camoufox.outputs.sha256 }}
-      - name: Install the pinned Camoufox build and the libraries it needs
-        run: just setup-camoufox
-        env:
-          KAGE_CAMOUFOX_ARCHIVE: ${{ runner.temp }}/camoufox.zip
-      - name: Let Chrome's sandbox create user namespaces
-        # Ubuntu 24.04 restricts unprivileged user namespaces to programs
-        # with an AppArmor profile. Chrome's sandbox needs them, and the
-        # tests run Chrome sandboxed, as production does.
-        run: sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
+      - uses: ./.github/actions/setup-browsers
       - run: just fmt-check-node
       - run: just lint-node
       - name: The dashboards and the alert rules of the observability profile
@@ -121,52 +114,75 @@ jobs:
         env:
           KAGE_BASE_REF: ${{ github.event.pull_request.base.sha || 'origin/main' }}
         run: just contract-check
-      - run: just test-node
-        env:
-          # What the engines' parity suites measured (timings, input events
-          # a page saw): the runner's numbers next to a workstation's.
-          KAGE_PARITY_NOTES: ${{ runner.temp }}/parity-notes.jsonl
+      - name: The API test client
+        run: just test-api-client
+      - name: The sidecar's suite but for the parity suites
+        run: just test-node-part rest
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
         with:
-          name: parity-notes
-          path: ${{ runner.temp }}/parity-notes.jsonl
-          if-no-files-found: ignore
+          name: node-part-rest
+          path: sidecar/parts/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
 
-  # The sidecar's suite once more, instrumented, with the coverage gates: a
-  # job of its own beside `node`, which says why.
-  node-coverage:
-    name: node coverage
+  # The engines' parity suites: real browsers, one at a time, so they are
+  # split over runners and not over a runner's cores. The parts are the
+  # projects of sidecar/vitest.config.ts; scripts/ci-workflow.test.mjs holds
+  # this list to them.
+  node-parity:
+    name: node ${{ matrix.part }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 40
+    strategy:
+      # One engine's failure says nothing about the other's.
+      fail-fast: false
+      matrix:
+        part: [parity-firefox-1, parity-firefox-2, parity-chromium-1, parity-chromium-2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-node
-      - name: Install the pinned Chrome, Xvfb and Mesa
-        run: just setup-chrome
-      # The Camoufox archive is 1.29 GB: kept between runs under its pinned
-      # checksum, so that it is downloaded once per build. setup-camoufox.sh
-      # verifies a kept copy against that checksum like a download.
-      - name: The pinned Camoufox archive's checksum
-        id: camoufox
-        run: echo "sha256=$(sed -n 's/^ARG CAMOUFOX_SHA256=//p' deploy/docker/sidecar.Dockerfile)" >> "${GITHUB_OUTPUT}"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/camoufox.zip
-          key: camoufox-${{ steps.camoufox.outputs.sha256 }}
-      - name: Install the pinned Camoufox build and the libraries it needs
-        run: just setup-camoufox
+      - uses: ./.github/actions/setup-browsers
+      - run: just test-node-part ${{ matrix.part }}
         env:
-          KAGE_CAMOUFOX_ARCHIVE: ${{ runner.temp }}/camoufox.zip
-      - name: Let Chrome's sandbox create user namespaces
-        # Ubuntu 24.04 restricts unprivileged user namespaces to programs
-        # with an AppArmor profile. Chrome's sandbox needs them, and the
-        # tests run Chrome sandboxed, as production does.
-        run: sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
+          # What the engines' parity suites measured (timings, input events
+          # a page saw): the runner's numbers next to a workstation's.
+          KAGE_PARITY_NOTES: ${{ runner.temp }}/parity-notes.jsonl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: node-part-${{ matrix.part }}
+          path: sidecar/parts/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: parity-notes-${{ matrix.part }}
+          path: ${{ runner.temp }}/parity-notes.jsonl
+          if-no-files-found: ignore
+
+  # The per-package coverage gates: engine-core is covered by both engines'
+  # suites, so no part can be judged alone. Fails when a part is missing.
+  node-coverage:
+    name: node coverage
+    needs: [node, node-parity]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: node-part-*
+          merge-multiple: true
+          path: sidecar/parts/
       - name: Coverage with the per-package gates
-        run: just cov-node
+        run: just cov-node-merge
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -205,11 +221,71 @@ jobs:
           name: sbom-source
           path: target/sbom/
 
+  # The images, built once: the jobs below load them.
   images:
     name: images
     runs-on: ubuntu-24.04
-    # The images, then seven end-to-end scripts and the load test's design A.
-    timeout-minutes: 120
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-just
+      - run: just build-images
+      - run: just save-images
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images
+          path: target/images.tar.zst
+          if-no-files-found: error
+          # Compressed already.
+          compression-level: 0
+          overwrite: true
+          retention-days: 1
+
+  image-checks:
+    name: image checks
+    needs: [images]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: images
+          path: target/
+      - run: just load-images
+      - name: The container checklist on the built images
+        run: just hardening-images
+      - name: Trivy
+        run: just scan-images
+      - name: CycloneDX SBOM per image
+        run: just sbom-images
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-images
+          path: target/sbom/
+
+  # The end-to-end scripts, each with a stack of its own, over four runners
+  # in legs of about eight and a half minutes (their times on 2026-12-20).
+  # scripts/ci-workflow.test.mjs fails when a script of `just test-e2e` is in
+  # no leg or in two.
+  e2e:
+    name: e2e (${{ matrix.scripts }})
+    needs: [images]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        scripts:
+          - crawl extract declared
+          - observability fetch guard
+          - field jobs direct smoke
+          - pool api load
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -220,46 +296,44 @@ jobs:
       - name: Let Chrome's sandbox create user namespaces
         # The smoke test opens a browser context in the hardened container.
         run: sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
-      - run: just build-images
-      - name: The container checklist on the built images
-        run: just hardening-images
-      - name: Trivy
-        run: just scan-images
-      - name: CycloneDX SBOM per image
-        run: just sbom-images
-      - name: The stack end to end, and 200 queued fetches under fast (load test A)
-        run: just test-e2e
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: sbom-images
-          path: target/sbom/
+          name: images
+          path: target/
+      - run: just load-images
+      - name: The stack end to end
+        run: just test-e2e ${{ matrix.scripts }}
 
   mutants:
     name: mutants (report only)
+    # The lines a pull request changes: on main there is nothing left to ask.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Report only: the gate (70 % on kage-core, spec §21) runs before a
-    # milestone is merged (docs/runbooks/repo.md). A whole run takes more
-    # than an hour on 32 CPUs, so here it stops at its budget and the
-    # artifact holds the mutants it reached.
+    # milestone is merged (docs/runbooks/repo.md).
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The merge commit and its parents: the first is the base.
+          fetch-depth: 2
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
         # Bounded on its own: an apt mirror once stalled it to the job limit (F207).
         timeout-minutes: 15
         with:
           build-deps: "false"
-      - name: Mutants, as far as the budget reaches
+      - name: Mutants of the changed lines, as far as the budget reaches
         # The run stops itself before the job's timeout: a job that reaches
         # its timeout is cancelled whatever continue-on-error says, the run
         # ends cancelled, and the README's CI badge reads that as failing.
         # timeout's 124 is the budget spent; any other status is just's.
+        env:
+          KAGE_BASE_REF: HEAD^1
         run: |
           status=0
-          timeout --signal=INT --kill-after=1m 26m just mutants || status=$?
+          timeout --signal=INT --kill-after=1m 26m just mutants-diff || status=$?
           if [ "${status}" -eq 124 ]; then
             echo "::notice title=mutants::stopped at its 26-minute budget; the artifact holds the mutants it reached"
             exit 0
@@ -273,7 +347,7 @@ jobs:
           if-no-files-found: ignore
 
   # The README's coverage badge (docs/runbooks/repo.md, "Badges"): on a push
-  # to main, the figure the rust job measured is written as the one file of
+  # to main, the figure the rust-coverage job measured is written as the one file of
   # the gh-pages branch, which shields.io renders. The only job that may
   # write to the repository, and it checks nothing out and runs nothing of
   # it. Not a check: it never runs on a pull request, and ci-ok does not
@@ -281,7 +355,7 @@ jobs:
   coverage-badge:
     name: coverage badge
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [rust]
+    needs: [rust-coverage]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -328,24 +402,35 @@ jobs:
           echo "gh-pages now says $(cat coverage.json)"
 
   # The single required status check for branch protection (docs/runbooks/repo.md).
+  # scripts/ci-workflow.test.mjs fails when a job is missing in `needs`.
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [commits, rust, node, node-coverage, security, images]
+    needs:
+      - commits
+      - rust
+      - rust-coverage
+      - node
+      - node-parity
+      - node-coverage
+      - security
+      - images
+      - image-checks
+      - e2e
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Fail unless every required job passed
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          echo "job results: ${RESULTS}"
-          for result in ${RESULTS}; do
-            case "${result}" in
-              success | skipped) ;;
-              *)
-                echo "::error::a required job ended with: ${result}"
-                exit 1
-                ;;
-            esac
-          done
+          jq --raw-output 'to_entries[] | "\(.key): \(.value.result)"' <<< "${NEEDS}"
+          # Only `commits` may be skipped: it runs on pull requests alone. Any
+          # other skipped job waited for one that did not pass.
+          bad="$(jq --raw-output 'to_entries[]
+            | select(.value.result != "success" and [.key, .value.result] != ["commits", "skipped"])
+            | .key' <<< "${NEEDS}")"
+          if [ -n "${bad}" ]; then
+            echo "::error::did not pass: ${bad//$'\n'/, }"
+            exit 1
+          fi

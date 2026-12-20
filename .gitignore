@@ -16,6 +16,7 @@ mutants.out*/
 node_modules/
 dist/
 coverage/
+/sidecar/parts/
 *.tsbuildinfo
 
 # Local secrets: created by `just setup`, never committed

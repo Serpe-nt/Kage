@@ -27,7 +27,7 @@ import type {
   PageResult,
   SideEffect,
 } from '@kage/contract';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it as everyIt, vi } from 'vitest';
 
 import { ArtifactWriter } from '../artifacts.js';
 import { HUMAN_BOUNDS, motorProfile } from '../behavior/profile.js';
@@ -43,6 +43,7 @@ import type { FingerprintDocument } from '../fingerprint.js';
 import { judgeProbe, parseProbeReport, type ProbeReport } from '../selftest/probe.js';
 import { READ_LIMIT_MS } from '../session.js';
 
+import { testsOfPart } from './part.js';
 import { startFixtureSite, type FixtureRequest, type FixtureSite } from './fixture-site.js';
 import {
   activationReportOf,
@@ -158,6 +159,9 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Defines the parity suite for one engine. Call it from that engine's test file. */
 export function defineParitySuite(subject: ParitySubject): void {
   vi.setConfig({ testTimeout: 240_000, hookTimeout: 240_000 });
+
+  // Shadows vitest's own, so that a new test is in one part by itself.
+  const it = testsOfPart(everyIt, process.env['KAGE_PARITY_PART']);
 
   let site: FixtureSite;
   let proxy: TestProxy;
