@@ -4675,7 +4675,11 @@ are gzip-compressed on disk.
   `kage_attempt_duration_seconds{level,outcome}`, `kage_persona_state{state}`,
   `kage_proxy_state{state}`, `kage_scheduler_wait_seconds{kind}`,
   `kage_queue_depth{kind}`, `kage_scheduler_in_flight{render}`,
-  `kage_scheduler_refusals_total{reason}`, `kage_breaker_open{domain}` (1
+  `kage_scheduler_refusals_total{reason}` (requests answered, or put off,
+  without an attempt: what the planner refuses, and what the pipeline
+  refuses before it asks the planner, `plain_exit_unavailable` and
+  `robots_unavailable`, the latter also where nobody can ask for the file,
+  `robots_no_scout`; and `shutting_down`, F67), `kage_breaker_open{domain}` (1
   while a domain's pause runs, read from the stored breakers at the scrape,
   F126),
   `kage_policy_breaker_threshold{domain}` (the blocks per hour that pause a

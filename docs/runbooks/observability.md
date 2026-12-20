@@ -159,7 +159,9 @@ zero from the start of the process: the webhook deliveries by event and
 result, the jobs accepted and finished and the items finished by kind,
 state and level, the crawl's pages, skips and duplicates, the API's
 refusals by code (`scope_missing` included, counted where the handler asks
-for the scope, F182), the scheduler's refusals by reason, the bytes by
+for the scope, F182), the scheduler's refusals by reason (those the
+pipeline makes before the scheduler is asked, `plain_exit_unavailable` and
+`robots_unavailable`, and `shutting_down` included, F67), the bytes by
 direction and exit, the cache, the `robots.txt` asked for and the robots
 denials by result, the replacements by reason, and the sidecars' own
 counters by result and reason (F150). So the first event of each

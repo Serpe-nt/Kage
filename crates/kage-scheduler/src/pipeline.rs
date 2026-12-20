@@ -1641,6 +1641,9 @@ impl Pipeline {
     ) -> Result<Ran, SchedulerError> {
         loop {
             let Some(route) = self.plain_route(&course).await? else {
+                // The planner never sees this one, so it is counted here
+                // (F67).
+                metrics::refused(Refusal::PlainExitUnavailable);
                 let refused = crate::scheduler::Refused {
                     reason: Refusal::PlainExitUnavailable,
                     retry_at: self.later_by(PLAIN_EXIT_WAIT),
@@ -1836,6 +1839,8 @@ impl Pipeline {
                 (Outcome::RobotsDenied, reason.map(str::to_owned), None)
             }
             Gate::Unavailable { reason, retry_at } => {
+                // Nor this one (F67).
+                metrics::refused(Refusal::RobotsUnavailable);
                 // A job waits until the file can be had; a caller that
                 // waits for its page is told that it is not fetched.
                 if course.waits_like_a_job() {

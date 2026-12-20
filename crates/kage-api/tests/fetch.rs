@@ -1630,6 +1630,59 @@ async fn level_one_is_refused_where_no_browser_of_the_installation_has_an_http_p
     api.shut_down().await;
 }
 
+/// F67: a refusal the pipeline or the scheduler makes by itself, without the
+/// planner, is in `kage_scheduler_refusals_total` as one of the planner's is,
+/// once.
+#[tokio::test]
+async fn every_refusal_without_an_attempt_is_counted_whoever_made_it() {
+    const ENFORCED: &str = "defaults: { pacing: fast, active_hours: ignore, min_dwell: 500ms }\ndomains:\n  kage.test: { robots: enforce }\n";
+    // The test's runtime has one thread, so this recorder sees all of it.
+    let (recorder, counted) = kage_api::metrics::local().unwrap();
+    let _recording = metrics::set_default_local_recorder(&recorder);
+    let count = |reason: &str| {
+        let series = format!("kage_scheduler_refusals_total{{reason=\"{reason}\"}} ");
+        counted
+            .render()
+            .lines()
+            .find_map(|line| line.strip_prefix(&series).map(str::to_owned))
+    };
+    let once = Some("1".to_owned());
+
+    // Nobody has an address: level 0 has no exit, and no persona reads.
+    let mut api = Api::start(0, 155, FAST).await;
+    let token = api.key(&[Scope::Fetch]).await;
+    for (level, reason) in [(0, "plain_exit_unavailable"), (3, "no_persona")] {
+        assert_eq!(count(reason), None, "{reason}");
+        let body = json!({ "url": Api::url("/page"), "level": level });
+        let refused = api.post(&token, "/v1/fetch", &body).await.json();
+        assert_eq!(refused["reason"], reason, "{refused}");
+        assert_eq!(refused["attempts"], json!([]), "{refused}");
+        assert_eq!(count(reason), once, "{reason}");
+    }
+    // A scheduler that has stopped takes no more.
+    api.shut_down().await;
+    assert_eq!(count("shutting_down"), None);
+    let body = json!({ "url": Api::url("/page"), "level": 3 });
+    let stopped = api.post(&token, "/v1/fetch", &body).await.json();
+    assert_eq!(count("shutting_down"), once, "{stopped}");
+
+    // The site's file is enforced and cannot be had.
+    let mut api = Api::start(3, 155, ENFORCED).await;
+    let token = api.key(&[Scope::Fetch]).await;
+    api.lab.chromium.with(|sidecar| {
+        sidecar.pages.insert(
+            Api::url("/robots.txt"),
+            json!({ "status": 503, "title": "Down", "dom_html": "<html><body>Down</body></html>" }),
+        );
+    });
+    let body = json!({ "url": Api::url("/page"), "level": 3 });
+    let denied = api.post(&token, "/v1/fetch", &body).await.json();
+    assert_eq!(denied["outcome"], "robots_denied", "{denied}");
+    assert_eq!(denied["reason"], "robots_unavailable", "{denied}");
+    assert_eq!(count("robots_unavailable"), once);
+    api.shut_down().await;
+}
+
 #[tokio::test]
 async fn a_session_is_a_personas_and_a_plain_client_has_none() {
     let mut api = Api::start(1, 149, FAST).await;
