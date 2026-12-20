@@ -3364,6 +3364,12 @@ async fn a_key_may_have_so_many_fetches_carried_on_as_jobs_open() {
         json!({ "type": "batch", "urls": urls("/held/batch", 1), "defaults": { "level": 3 } });
     let first = api.post(&token, "/v1/jobs", &batch).await;
     assert_eq!(first.status, StatusCode::CREATED, "{:?}", first.json());
+    // The worker takes the job's item up too before it finds every persona
+    // cooling, and an item being worked is none that waits (F259): counted
+    // once the job is put by, when its item and the carried one both wait.
+    let first = first.json()["id"].as_str().unwrap().to_owned();
+    api.job_until(&token, &first, |job| job["state"] == "paused")
+        .await;
     let refused = api
         .post(&token, "/v1/jobs", &batch)
         .await
