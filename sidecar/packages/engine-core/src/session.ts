@@ -1419,6 +1419,8 @@ interface FlowTabs {
   looks: number;
   /** How long the next look takes. */
   readonly drawLook: () => number;
+  /** The stream of the looks, which the hand draws from too for what it does because it was away. */
+  readonly random: () => SeededRandom;
   /** Hears that the persona is back at its page. */
   readonly back: () => void;
 }
@@ -3296,6 +3298,8 @@ export class PageSession {
         cover: {
           on: () => this.flowTabs?.covered === true,
           lifted: () => this.keepFront(),
+          random: () =>
+            this.flowTabs?.random() ?? new SeededRandom(this.parts.personaSeed, EMPTY_TAB_LABEL),
         },
       }),
     };
@@ -4550,6 +4554,10 @@ export class PageSession {
     // anything was drawn from it.
     const seed = request.behavior?.seed ?? randomBytes(32).toString('hex');
     const looks: { drawn: SeededRandom | null } = { drawn: null };
+    // A stream of its own: the hand's draws are the same whether the page
+    // opened such a tab or not.
+    const lookStream = () =>
+      (looks.drawn ??= new SeededRandom(this.parts.personaSeed, `${EMPTY_TAB_LABEL}:${seed}`));
     this.flowTabs = {
       fronted: new Set(),
       reported: new Set(),
@@ -4557,15 +4565,13 @@ export class PageSession {
       look: null,
       refused: false,
       looks: 0,
+      random: lookStream,
       drawLook: () => {
-        // A stream of its own: the hand's draws are the same whether the
-        // page opened such a tab or not.
-        looks.drawn ??= new SeededRandom(this.parts.personaSeed, `${EMPTY_TAB_LABEL}:${seed}`);
         this.tempo ??= tempo(this.parts.personaSeed);
-        return drawEmptyTabLook(this.tempo, looks.drawn);
+        return drawEmptyTabLook(this.tempo, lookStream());
       },
       back: () => {
-        acting.current?.human.backOnPage();
+        acting.current?.human.backOnPage(lookStream());
       },
     };
     const started = Date.now();

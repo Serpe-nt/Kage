@@ -85,6 +85,12 @@ export interface Cover {
   on(): boolean;
   /** Waits until the page has the focus again; throws when it does not get it. */
   lifted(): Promise<unknown>;
+  /**
+   * The stream the hand draws from for what it does because it was away:
+   * the request's own stream gives the same draws whether a tab opened or
+   * not.
+   */
+  random(): SeededRandom;
 }
 
 /**
@@ -146,6 +152,12 @@ export class Human {
     | { readonly kind: 'key'; readonly key: string; readonly downAt: number; readonly upAt: number }
     | { readonly kind: 'pointer'; readonly at: number }
     | null = null;
+  /**
+   * When the persona came back to its page from a tab in front of it, and
+   * the stream to draw its way back to the keyboard from (F280); `null`
+   * once the hand used the mouse or a key since.
+   */
+  private away: { readonly at: number; readonly random: SeededRandom | null } | null = null;
   private readonly clock: Clock;
 
   constructor(private readonly parts: HumanParts) {
@@ -161,26 +173,33 @@ export class Human {
    * Waits while something the page opened is in front of it: what the hand
    * did then would go there (F280).
    *
-   * @returns whether it had to wait. The hand is on the mouse then.
+   * @returns the stream to draw from for what comes of the wait, or `null`
+   *   where it did not wait. The hand is on the mouse then.
    */
-  private async uncovered(): Promise<boolean> {
+  private async uncovered(): Promise<SeededRandom | null> {
     const { cover } = this.parts;
     if (cover?.on() !== true) {
-      return false;
+      return null;
     }
+    const random = cover.random();
     await cover.lifted();
-    this.backOnPage();
-    return true;
+    this.backOnPage(random);
+    return random;
   }
 
-  /** Notes that the persona came back to its page just now, with the mouse: a key keeps its time to that. */
-  backOnPage(): void {
-    this.pointerUsed();
+  /**
+   * Notes that the persona came back to its page just now, with the mouse:
+   * a key keeps its time to that. What it draws for it comes from `random`,
+   * so that the hand's own draws stay what they were (F280).
+   */
+  backOnPage(random?: SeededRandom): void {
+    this.away = { at: this.clock.now(), random: random ?? null };
   }
 
   /** Notes that the hand is on the mouse now. */
   private pointerUsed(): void {
     this.lastInput = { kind: 'pointer', at: this.clock.now() };
+    this.away = null;
   }
 
   private async play(path: PointerPath): Promise<void> {
@@ -417,11 +436,10 @@ export class Human {
    */
   async pressButton(): Promise<void> {
     const { buttonHold, hover } = this.parts.profile;
-    if (await this.uncovered()) {
+    const away = await this.uncovered();
+    if (away !== null) {
       // Nobody presses in the moment their page is back.
-      await this.clock.sleep(
-        Math.min(1500, this.parts.random.logNormal(hover.median, hover.sigma)),
-      );
+      await this.clock.sleep(Math.min(1500, away.logNormal(hover.median, hover.sigma)));
     }
     this.pointerUsed();
     await this.parts.device.buttonDown('left');
@@ -560,8 +578,9 @@ export class Human {
             await device.keyUp(key);
             down.splice(down.lastIndexOf(key), 1);
           }
-          await this.uncovered();
-          await this.pause(drawHandTravel(profile, random), signal);
+          const away = await this.uncovered();
+          this.away = null;
+          await this.pause(drawHandTravel(profile, away ?? random), signal);
           if (stopped()) {
             throw new BehaviorError('stopped', 'typing was stopped before its last key');
           }
@@ -674,18 +693,24 @@ export class Human {
    */
   private async beforeKey(physical: string, signal?: AbortSignal): Promise<void> {
     const last = this.lastInput;
-    if (last === null) {
-      return;
-    }
     const { profile, random } = this.parts;
-    let at: number;
-    if (last.kind === 'pointer') {
+    let at = Number.NEGATIVE_INFINITY;
+    if (last?.kind === 'pointer') {
       at = last.at + drawHandTravel(profile, random);
-    } else {
+    } else if (last?.kind === 'key') {
       const same = physical === last.key;
       const gap = same ? drawKeyRepeat(profile, random) : drawKeyInterval(profile, random);
       const repress = random.uniform(REPRESS_MS[0], REPRESS_MS[1]);
       at = Math.max(last.downAt + gap, same ? last.upAt + repress : 0);
+    }
+    const { away } = this;
+    if (away !== null) {
+      // Back from a tab in front of the page: the hand comes from the mouse.
+      this.away = null;
+      at = Math.max(at, away.at + drawHandTravel(profile, away.random ?? random));
+    }
+    if (!Number.isFinite(at)) {
+      return;
     }
     const wait = at - this.clock.now();
     if (wait > 0) {

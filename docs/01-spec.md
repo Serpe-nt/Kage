@@ -2208,7 +2208,8 @@ persona goes back as a person does who looked at an empty tab for a moment
 times the persona's own thinking time (0.76 to 1.62 s), drawn anew while it
 is out of those bounds, from a stream of its own of the flow's seed, so that
 the same seed gives the same time and the hand's other draws stay what they
-were. Tabs that open during the look are part of it; one that is answered
+were; what the hand draws because it was away (its rest before the next
+press, its way back to the keyboard) comes from that stream too. Tabs that open during the look are part of it; one that is answered
 meanwhile is put behind the page at once, as above. No step that acts
 begins before the page is in front again, and the hand waits too where the
 tab opens in the middle of its step: no key stays down meanwhile, and the
