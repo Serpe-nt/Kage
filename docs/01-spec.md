@@ -1869,7 +1869,13 @@ of a stream and keep the profile and its id (the review of #115 did, with
   person over plain `http` without a download event), reports `aborted`
   with no entry report, nothing is typed after it, and the result is `ok`
   with the reason `download` (F120). A typed load that turns into a
-  download ends the same way.
+  download ends the same way: one whose own address, behind its redirects,
+  is answered with the file. Another download says nothing of the page: one
+  of a frame's, and one the page sends the tab to itself, before its load
+  ended or after. The tab stays on that page, which loads on, and the
+  result is that page's: its status, document, data and captures. Where the
+  tab was sent to the file, `unanswered_url` names the file's address,
+  though it was answered: nothing of it was shown (the review of #119).
   A page that answers the click itself (`history.pushState`, a
   client-routed site) asks for no document: the wait for one ends about
   1.5 s after the click, the outcome is `link_not_found`, and with
@@ -1977,14 +1983,17 @@ noticed, and the capture is still that answer.
 the tab was on when they were asked for, whenever they come, and log lines
 to the page it was on when they were written; what the page before asks
 for or logs while the tab waits for its next document is nobody's. A page
-a flow comes back to has its own again. Two known gaps: what comes between
-a page's answer and the browser's commit of it is counted as that page's,
-and a capture taken there with no failed load may name the one's answer
-and the other's document, a window the browser bounds, not Kage (Chrome
-waits for body bytes to sniff a page sent without a `Content-Type`, so the
-next site decides how long it lasts); and a plain navigation whose page
-moves itself on (a challenge that resolves itself, a meta refresh, a script) is the
-last page's and still carries what the ones before it fetched and logged.
+a flow comes back to has its own again, with what it asks for and logs as
+the browser brings it back, before the sidecar has seen which page it is.
+Two known gaps. What comes between a page's answer and the browser's commit
+of it is counted as that page's, and a capture taken there with no failed
+load may name the one's answer and the other's document. That window is
+Camoufox's: its driver names an answer before the document is shown, so
+the next site decides how long it lasts, while Chrome's names none before
+enough of the body came to show it. And a plain navigation whose page moves
+itself on (a challenge that resolves itself, a meta refresh, a script) is
+the last page's and still carries what the ones before it fetched and
+logged, unless the last came through a redirect: then it has its own only.
 
 **Pacing (contract 1.2.0).** With `behavior.pace` a flow paces itself the
 way a person does. After every step that arrived on a page (a `goto`, or a
