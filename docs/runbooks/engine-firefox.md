@@ -402,9 +402,9 @@ in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
   key next to the one meant on the persona's layout, and a `\r\n` is one
   `Enter`.
 - A navigation without `behavior` sends no input at all. Kage asks for
-  human behavior on every level-3 visit (`dwell: "human"`, a scroll
-  depth, wander): a page load with no scroll and no dwell is not a
-  person's. A level-2 visit is such a load on purpose (`behavior.mode:
+  human behavior on every level-3 visit (a dwell drawn around the
+  persona's own and sent as `dwell: "fixed"`, a scroll depth, wander): a
+  page load with no scroll and no dwell is not a person's. A level-2 visit is such a load on purpose (`behavior.mode:
   "still"`, the policy's dwell, no input); the caller asked for it by
   name ([levels-and-egress.md](levels-and-egress.md)).
 - Flow steps with `human: false` are done by the driver and are visible to

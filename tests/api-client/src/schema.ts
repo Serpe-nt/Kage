@@ -1013,7 +1013,7 @@ export interface components {
              * @description The median of the time spent on the page after it loaded, in
              *     milliseconds. Each attempt's dwell is drawn around it and is never
              *     shorter than the policy's `min_dwell`. Default: the persona's own
-             *     human dwell (a median of about 6 s).
+             *     human dwell (a median of about 6 s), never shorter either.
              * @example 3000
              */
             dwell_ms?: number | null;

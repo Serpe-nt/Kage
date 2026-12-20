@@ -21,7 +21,7 @@ use kage_core::domain::{
 };
 use kage_core::ids::{PersonaId, ProxyId};
 use kage_core::outcome::Outcome;
-use kage_core::persona::pacing_factor;
+use kage_core::persona::{dwell, pacing_factor};
 use kage_core::schedule::budget::{BudgetLevel, BudgetRules};
 use kage_core::schedule::planner::Refusal;
 use kage_core::schedule::queue::Priority;
@@ -407,16 +407,21 @@ async fn a_personas_cookies_flow_between_its_http_path_and_its_browser() {
     assert_eq!(imported[0]["cookies"][0]["name"], "pre");
     assert_eq!(imported[0]["cookies"][0]["value"], "1");
 
-    // The page was asked for with the behavior of a person: a human
-    // dwell, a scroll depth from the attempt's seed, a wandering pointer,
-    // a typed navigation; and with time for a challenge to resolve.
+    // The page was asked for with the behavior of a person: the persona's
+    // own dwell, drawn for this attempt above the policy's floor of two
+    // seconds (F59), a scroll depth from the attempt's seed, a wandering
+    // pointer, a typed navigation; and with time for a challenge to resolve.
     assert_eq!(navigated.len(), 1);
     let asked = &navigated[0];
     assert_eq!(asked["url"], format!("http://{SITE}/wall"));
     let seed = attempt_seed(&persona.seed, report.request, 1);
     assert_eq!(attempt.seed, Some(seed));
     let behavior = &asked["behavior"];
-    assert_eq!(behavior["dwell"], "human");
+    assert_eq!(behavior["dwell"], "fixed");
+    let stays = u128::from(asked["dwell_ms"].as_u64().unwrap());
+    let drawn = dwell::draw(&persona.seed, Duration::from_secs(2), &seed);
+    assert_eq!(stays, drawn.as_millis());
+    assert!(stays >= 2_000, "{stays}");
     assert_eq!(behavior["wander"], true);
     assert_eq!(behavior["seed"], seed.to_string());
     assert_eq!(behavior["entry"]["strategy"], "direct");
@@ -596,6 +601,53 @@ async fn on_the_http_path_the_page_that_holds_the_link_is_the_referer() {
     let d = lab.pipeline.fetch(typed).await.unwrap();
     assert_eq!(referer_at(&lab, "/d").await, None);
     assert_eq!(reached(&d), Some(Reached::Typed));
+    lab.shut_down().await;
+}
+
+/// F59: the policy's `min_dwell` bounds the persona's own dwell as it does
+/// a request's. The sidecar draws a human dwell with no floor (19 of the
+/// first field round's 439 were under the policy's 2 s), so Kage draws it.
+#[tokio::test]
+async fn the_personas_own_dwell_keeps_to_the_policys_floor_and_does_not_pile_up_there() {
+    let rules = "defaults: { pacing: fast, active_hours: ignore, min_dwell: 5s }\n\
+                 domains: {}\n";
+    let mut lab = Lab::start(1, 149, rules).await;
+
+    for n in 0..24 {
+        let order = at(Level::Human, &format!("/page/{n}"));
+        let report = lab.pipeline.fetch(order).await.unwrap();
+        assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    }
+
+    let asked: Vec<(String, Option<u64>)> = lab.chromium.with(|sidecar| {
+        sidecar
+            .navigated
+            .iter()
+            .map(|asked| {
+                (
+                    asked["behavior"]["dwell"].as_str().unwrap().to_owned(),
+                    asked["dwell_ms"].as_u64(),
+                )
+            })
+            .collect()
+    });
+    assert_eq!(asked.len(), 24);
+    let mut dwells: Vec<u64> = asked
+        .iter()
+        .map(|(mode, dwell)| match dwell {
+            Some(dwell) if mode == "fixed" => *dwell,
+            _ => panic!("a dwell that no floor bounds: {asked:?}"),
+        })
+        .collect();
+    assert!(
+        dwells.iter().all(|dwell| (5_000..=45_000).contains(dwell)),
+        "{dwells:?}"
+    );
+    // Drawn, page by page: no two alike, and none raised to the floor.
+    dwells.sort_unstable();
+    dwells.dedup();
+    assert_eq!(dwells.len(), 24, "{dwells:?}");
+    assert_ne!(dwells[0], 5_000);
     lab.shut_down().await;
 }
 

@@ -199,7 +199,9 @@ sites.)
 - `scroll_depth` is taken as given; `0` is no scrolling.
 - `dwell_ms` is the middle of what the persona draws from, not a fixed
   time, and never below the policy's `min_dwell` (2 s unless a domain says
-  otherwise). The result's `behavior.dwell_ms` is what it dwelt.
+  otherwise). Left out, the persona dwells by its own habit (4.5 to 8.1 s
+  in the middle, at most 45 s), above the same floor. The result's
+  `behavior.dwell_ms` is what it dwelt.
 - At level 3 the pointer always moves. A page that is loaded and left with
   no input is level 2, which the caller asks for by name: a site that
   watches learns from it that the visitor is a script, so give such a site

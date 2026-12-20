@@ -1776,7 +1776,22 @@ of a stream and keep the profile and its id (the review of #115 did, with
   consumer that needs the bottom of a tall page uses a flow's `scroll`
   step.
 - Dwell: `behavior.dwell_ms` drawn from a log-normal (median 6 s, cap 45 s)
-  unless the caller fixes it.
+  unless the caller fixes it. The median (4.5 to 8.1 s) and the spread
+  (sigma 0.45 to 0.85) are the persona's own for life: traits of its motor
+  profile, drawn from its seed. Kage draws the dwell of every page it
+  fetches from the attempt's seed and sends it as a fixed one
+  (`kage_core::persona::dwell`, which repeats the engine's derivation of
+  the two traits), because the site's `min_dwell` bounds it: a draw below
+  the floor or above the cap is drawn again, never moved to it, so that no
+  pile of pages is left after exactly the floor. Where one and a half times
+  the floor is more than 4.5 s, the shortest median a persona may have,
+  every persona's median moves up by the difference, so that each keeps
+  one of its own, and the cap is at least three times the floor; a floor
+  of up to 3 s moves nothing (F59: the engine's own draw knows no floor,
+  and 19 of the first field round's 439 dwells were under the policy's
+  2 s). A flow's dwells are the engine's draws above the same
+  floor (§10.5). A warm-up visit (§6.1) still dwells as the engine draws,
+  with no site's floor.
 - Typing: per-key delay 60–220 ms, occasional typo plus backspace when
   `behavior.typos` is on. A key is up before it goes down again: where the
   next character is on the key still held, on any of its levels (a doubled
@@ -3663,7 +3678,9 @@ place in one (`header_not_placeable`). A request a browser would preflight
 page, at level 3: `scroll_depth` from 0 (no scrolling) to 1, honoured as
 given; `dwell_ms`, the median of a log-normal the attempt's seed draws
 from (p95 at twice the median), never below the domain policy's
-`min_dwell` (2 s unless set) and at most 60 000; `referer_strategy`. A
+`min_dwell` (2 s unless set) and at most 60 000, and the persona's own
+dwell when it is left out, above the same floor (§10.4);
+`referer_strategy`. A
 policy with `behavior_locked` ignores all three, and the result says so.
 At level 3 the pointer always wanders; a page nobody touches is level 2. How long the persona
 goes on scrolling a page is no field either: it is the patience Kage
@@ -4459,7 +4476,8 @@ Resolution cascades per field: exact host, then each parent domain from
 nearest to furthest (suffix on label boundaries), then `defaults`, then the
 built-in defaults; each field takes the value from the first level that sets
 it, and `pacing_locked`, `min_dwell` (between 500 ms and 45 s: the floor
-below which a request cannot shorten a persona's stay on a page),
+below which neither a request nor the persona's own draw shortens its stay
+on a page),
 `behavior_locked`, the per-outcome cooldowns and each member of `cache`
 cascade the same way. `robots` is `ignore` unless set (§14: asking for
 the file marks an address, so the operator says where a verdict is worth

@@ -368,7 +368,7 @@ pub(crate) struct BehaviorField {
     /// The median of the time spent on the page after it loaded, in
     /// milliseconds. Each attempt's dwell is drawn around it and is never
     /// shorter than the policy's `min_dwell`. Default: the persona's own
-    /// human dwell (a median of about 6 s).
+    /// human dwell (a median of about 6 s), never shorter either.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(maximum = 60000, example = 3000)]
     pub(crate) dwell_ms: Option<u64>,

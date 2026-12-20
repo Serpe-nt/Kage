@@ -3325,7 +3325,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The median of the time spent on the page after it loaded, in\nmilliseconds. Each attempt's dwell is drawn around it and is never\nshorter than the policy's `min_dwell`. Default: the persona's own\nhuman dwell (a median of about 6 s).",
+            "description": "The median of the time spent on the page after it loaded, in\nmilliseconds. Each attempt's dwell is drawn around it and is never\nshorter than the policy's `min_dwell`. Default: the persona's own\nhuman dwell (a median of about 6 s), never shorter either.",
             "example": 3000,
             "maximum": 60000,
             "minimum": 0

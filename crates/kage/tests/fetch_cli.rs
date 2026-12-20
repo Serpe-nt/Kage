@@ -232,7 +232,10 @@ async fn fetch_runs_one_request_through_the_whole_pipeline() {
     assert_ne!(server, "http://kage:8899");
     assert_eq!(navigated.len(), 1);
     assert_eq!(navigated[0]["timeout_ms"], 40_000);
-    assert_eq!(navigated[0]["behavior"]["dwell"], "human");
+    // The persona's own dwell, drawn by Kage above the site's floor (F59).
+    assert_eq!(navigated[0]["behavior"]["dwell"], "fixed");
+    let dwell = navigated[0]["dwell_ms"].as_u64().unwrap();
+    assert!((2_000..=45_000).contains(&dwell), "{dwell}");
     assert_eq!(
         navigated[0]["behavior"]["seed"],
         rendered["attempts"][0]["seed"]
