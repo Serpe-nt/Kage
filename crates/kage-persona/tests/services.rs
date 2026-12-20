@@ -38,6 +38,37 @@ fn only(engine: Engine, os: ClaimedOs) -> Vec<MixEntry> {
     }]
 }
 
+/// F264: a key at its cap is refused before its caller does anything for
+/// the session, and the count when the session is stored still decides.
+#[tokio::test]
+async fn a_key_at_its_cap_is_refused_before_and_when_a_session_is_stored() {
+    let harness = Harness::start_with(|config| config.sessions.max_open_per_key = 1).await;
+    harness.persona("DE").await;
+    let sessions = harness.manager.sessions();
+    let alice = harness.api_key("alice").await;
+    let everyone = |_: &kage_core::domain::Persona| true;
+    let mut prepared = Vec::new();
+    for _ in 0..2 {
+        match sessions.prepare(alice, None, everyone).await.unwrap() {
+            Opening::New(new) => prepared.push(new),
+            Opening::Open(_) => panic!("no session is open under no id"),
+        }
+    }
+    let full = |error| matches!(error, SessionError::TooMany { open: 1, most: 1 });
+    let late = prepared.pop().unwrap();
+    let first = sessions
+        .open_prepared(alice, prepared.pop().unwrap(), None, everyone)
+        .await
+        .unwrap();
+    let stored = sessions.open_prepared(alice, late, None, everyone).await;
+    assert!(full(stored.unwrap_err()));
+    let refused = sessions.prepare(alice, Some(id("more")), everyone).await;
+    assert!(full(refused.err().unwrap()));
+    // The one it has is found all the same.
+    let open = sessions.prepare(alice, Some(first.session.id), everyone);
+    assert!(matches!(open.await.unwrap(), Opening::Open(_)));
+}
+
 #[tokio::test]
 async fn sessions_pin_a_callers_requests_to_one_persona_until_they_end() {
     let harness = Harness::start().await;

@@ -14,6 +14,7 @@ use kage_core::policy::{EffectivePolicy, RobotsMode};
 use kage_core::schedule::planner::{PersonaView, Refusal};
 use kage_core::schedule::politeness::Courtesy;
 use kage_core::schedule::queue::Priority;
+use kage_store::repo::HeldPersona;
 use url::Url;
 
 use super::{Course, Deferred, FetchOrder, FetchReport, Overflow, Pipeline, Ran, Stop, stopped};
@@ -165,8 +166,9 @@ struct Candidates {
     personas: Vec<PersonaView>,
     /// Who read the site lately.
     readers: Vec<PersonaId>,
-    /// Who holds a session opened for the site.
-    in_sessions: Vec<PersonaId>,
+    /// Who holds a session opened for the site, the first to be taken from
+    /// its sessions first.
+    in_sessions: Vec<HeldPersona>,
     policy: EffectivePolicy,
 }
 
@@ -175,35 +177,42 @@ impl Candidates {
     /// whose session was opened for the site reads it as a person, and is
     /// no scout either (QA round four's F248).
     fn pick(&self, site: &str, besides: &[PersonaId], readers_needed: usize) -> Option<PersonaId> {
-        self.pick_past(&self.in_sessions, site, besides, readers_needed)
+        self.pick_beside(|_| true, site, besides, readers_needed)
     }
 
-    /// The scout of a site that enforces its file when [`Self::pick`] finds
-    /// nobody: a persona that holds a session for the site and has not read
-    /// it. Without one the file is had by nobody and every fetch of the site
-    /// is refused, the session's own included: the sessions of one key would
-    /// close the site for every key (F264). That session meets
-    /// `robots.scout` from then on.
+    /// The scout when [`Self::pick`] finds nobody and the site cannot be
+    /// read without one: a persona that holds a session for the site and
+    /// has not read it. Else the sessions of one key would close the site
+    /// for every key (F264). That session meets `robots.scout` from then
+    /// on, so it is one of the key that holds the most sessions for the
+    /// site, of a persona the fewest other keys share, and the draw is as
+    /// ever among those that are alike.
     fn pick_from_sessions(
         &self,
         site: &str,
         besides: &[PersonaId],
         readers_needed: usize,
     ) -> Option<PersonaId> {
-        if self.policy.robots != RobotsMode::Enforce {
-            return None;
-        }
-        self.pick_past(&[], site, besides, readers_needed)
+        let rank = |held: &HeldPersona| (held.most, held.keys);
+        self.in_sessions
+            .chunk_by(|one, next| rank(one) == rank(next))
+            .find_map(|alike| {
+                self.pick_beside(|held| !alike.contains(held), site, besides, readers_needed)
+            })
     }
 
-    fn pick_past(
+    /// The scout by [`robots::pick_scout`], none of `besides` nor of the
+    /// personas in sessions that `kept` names.
+    fn pick_beside(
         &self,
-        in_sessions: &[PersonaId],
+        kept: impl Fn(&HeldPersona) -> bool,
         site: &str,
         besides: &[PersonaId],
         readers_needed: usize,
     ) -> Option<PersonaId> {
-        let readers = [self.readers.as_slice(), in_sessions, besides].concat();
+        let mut readers = [self.readers.as_slice(), besides].concat();
+        let in_sessions = self.in_sessions.iter().filter(|held| kept(held));
+        readers.extend(in_sessions.map(|held| held.persona));
         robots::pick_scout(
             site,
             self.remembered,
@@ -289,7 +298,10 @@ impl Pipeline {
     /// The site's scout for a file no reader asks for (its `robots.txt`,
     /// a sitemap): the persona that asked before, else one chosen now and
     /// remembered ([`robots::pick_scout`]). `None` when nobody can ask.
-    /// An order for the file names it as `pin` and says `scout`.
+    /// An order for the file names it as `pin` and says `scout`. `level` is
+    /// that of the work that needs it: level 0 leaves by the scout's proxy
+    /// where the pool has no plain exit of its own, so it needs a scout
+    /// whatever the site's policy says of the file (F264).
     ///
     /// # Errors
     ///
@@ -299,17 +311,17 @@ impl Pipeline {
         url: &Url,
         readers: &[PersonaId],
         readers_needed: usize,
+        level: Level,
     ) -> Result<Option<PersonaId>, SchedulerError> {
         let Some(host) = url.host_str().map(str::to_ascii_lowercase) else {
             return Ok(None);
         };
-        self.choose_scout(
-            &kage_crawl::site::of_host(&host),
-            &host,
-            readers,
-            readers_needed,
-        )
-        .await
+        let site = kage_crawl::site::of_host(&host);
+        let exit = level == Level::Plain
+            && self.settings.plain_exit != Exit::Host
+            && self.own_plain_exit(&site).await?.is_none();
+        self.choose_scout(&site, &host, (readers, readers_needed), exit)
+            .await
     }
 
     /// Until when a site's scout is kept from a host because the site
@@ -436,18 +448,40 @@ impl Pipeline {
         Ok(())
     }
 
+    /// The scout of a site as the store has it once every choice that began
+    /// before is made.
+    pub(super) async fn settled_scout(
+        &self,
+        site: &str,
+    ) -> Result<Option<PersonaId>, SchedulerError> {
+        let _one = self.desk.choosing(site).lock_owned().await;
+        let scout = self.backend().scout(site).await?;
+        self.desk.note_scout(site, scout);
+        Ok(scout)
+    }
+
+    /// The scout of a site, chosen now when it has none. `exit` says that
+    /// its proxy is the address the site's level 0 leaves by. Only where
+    /// the site cannot be read without a scout, at level 0 by such an exit
+    /// and at any level where the policy enforces the file, is the persona
+    /// of a session taken when nobody else is left.
     async fn choose_scout(
         &self,
         site: &str,
         host: &str,
-        readers: &[PersonaId],
-        readers_needed: usize,
+        (readers, readers_needed): (&[PersonaId], usize),
+        exit: bool,
     ) -> Result<Option<PersonaId>, SchedulerError> {
         let _one = self.desk.choosing(site).lock_owned().await;
         let candidates = self.candidates(site, host).await?;
+        let needed = exit || candidates.policy.robots == RobotsMode::Enforce;
         let picked = candidates
             .pick(site, readers, readers_needed)
-            .or_else(|| candidates.pick_from_sessions(site, readers, readers_needed))
+            .or_else(|| {
+                needed
+                    .then(|| candidates.pick_from_sessions(site, readers, readers_needed))
+                    .flatten()
+            })
             // A host with one persona has nobody else to ask.
             .or_else(|| {
                 self.robots
@@ -465,9 +499,10 @@ impl Pipeline {
     /// chooses, for a site that needs one reader, and never the scout the
     /// site had, which reads the site like anybody once it has asked it.
     /// The persona of a session opened for the site is taken only when the
-    /// site enforces its file, its scout is not ready and nobody else may
-    /// ask (F264). `None`, and the site keeps the scout it has, when nobody
-    /// else may ask.
+    /// site has no scout that is ready and nobody else may ask (F264),
+    /// whatever the site's policy says of the file: the operator asked for
+    /// one. `None`, and the site keeps the scout it has, when nobody else
+    /// may ask.
     ///
     /// # Errors
     ///
@@ -541,8 +576,8 @@ impl Pipeline {
                 .choose_scout(
                     &call.site,
                     &call.host,
-                    &call.need.readers,
-                    call.need.readers_needed,
+                    (&call.need.readers, call.need.readers_needed),
+                    plain,
                 )
                 .await?
             else {

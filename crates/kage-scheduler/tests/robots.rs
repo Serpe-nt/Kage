@@ -18,15 +18,16 @@ use chrono::Duration as Span;
 use common::{DEFAULT_DOMAINS, World, blocked, file, id, page_with, server_error};
 use kage_browser::contract::FlowAction;
 use kage_core::domain::{Header, Level, Render, RobotsVerdict, Timing};
-use kage_core::ids::{PersonaId, RequestId};
+use kage_core::ids::{ApiKeyId, PersonaId, RequestId};
 use kage_core::outcome::Outcome;
 use kage_core::schedule::planner::Refusal;
 use kage_core::schedule::politeness::Courtesy;
 use kage_core::schedule::queue::Priority;
 use kage_http::Fetched;
 use kage_scheduler::{
-    Arrival, AttemptOutput, FetchOrder, FetchReport, FlowPlan, JobFetch, Peek, ROBOTS_NO_SCOUT,
-    ROBOTS_UNAVAILABLE, RobotsRead, RobotsWish, ScoutNeed, Stop,
+    Arrival, AttemptOutput, Backend as _, FetchOrder, FetchReport, FlowPlan, JobFetch, Peek,
+    PlainRoute, ROBOTS_NO_SCOUT, ROBOTS_UNAVAILABLE, RobotsRead, RobotsWish,
+    SESSION_PERSONA_CONFLICT, ScoutNeed, Stop,
 };
 use tokio::sync::watch;
 use url::Url;
@@ -35,6 +36,13 @@ use url::Url;
 /// other site left alone.
 const SITES: &str = "defaults: { pacing: fast, active_hours: ignore }\n\
                      domains:\n  enforced.example: { robots: enforce }\n  \
+                     reported.example: { robots: report }\n";
+
+/// The same, with a host of the first site whose pages may be read without
+/// its file.
+const HOSTS: &str = "defaults: { pacing: fast, active_hours: ignore }\n\
+                     domains:\n  enforced.example: { robots: enforce }\n  \
+                     free.enforced.example: { robots: ignore }\n  \
                      reported.example: { robots: report }\n";
 
 /// A file that closes one directory and asks for half a minute between
@@ -645,7 +653,7 @@ async fn a_request_pinned_to_the_sites_scout_reads_nothing_of_it() {
         .await
         .unwrap();
     assert_ne!(pinned.outcome, Outcome::Ok);
-    assert_eq!(pinned.reason.as_deref(), Some("no_persona"));
+    assert_eq!(pinned.reason.as_deref(), Some(SESSION_PERSONA_CONFLICT));
     assert_eq!(pinned.attempts, []);
     assert_eq!(world.script.seen().len(), before);
     // A flow whose later site's scout it is: nothing of the flow either.
@@ -661,7 +669,7 @@ async fn a_request_pinned_to_the_sites_scout_reads_nothing_of_it() {
         })
         .await
         .unwrap();
-    assert_eq!(flow.reason.as_deref(), Some("no_persona"));
+    assert_eq!(flow.reason.as_deref(), Some(SESSION_PERSONA_CONFLICT));
     assert_eq!(flow.attempts, []);
     assert_eq!(world.script.seen().len(), before);
 
@@ -1066,10 +1074,6 @@ async fn a_persona_whose_session_is_open_for_a_site_never_scouts_it() {
 /// session does, whichever of the site's hosts the session is for.
 #[tokio::test(start_paused = true)]
 async fn sessions_never_leave_a_site_that_enforces_its_file_without_a_scout() {
-    const HOSTS: &str = "defaults: { pacing: fast, active_hours: ignore }\n\
-                         domains:\n  enforced.example: { robots: enforce }\n  \
-                         free.enforced.example: { robots: ignore }\n  \
-                         reported.example: { robots: report }\n";
     let hold_all = |world: &World, host: &str, personas: std::ops::Range<u8>| {
         for number in personas {
             world
@@ -1206,10 +1210,327 @@ async fn sessions_never_leave_a_site_that_enforces_its_file_without_a_scout() {
     for host in ["reported.example", "quiet.example"] {
         hold_all(&world, host, 0..3);
         let url = Url::parse(&format!("https://{host}/sitemap.xml")).unwrap();
-        assert_eq!(world.pipeline.scout_for(&url, &[], 1).await.unwrap(), None);
-        assert_eq!(world.pipeline.replace_scout(host).await.unwrap(), None);
+        assert_eq!(
+            world
+                .pipeline
+                .scout_for(&url, &[], 1, Level::Human)
+                .await
+                .unwrap(),
+            None
+        );
+        let page = format!("https://{host}/a");
+        assert_eq!(
+            world.pipeline.fetch(get(&page)).await.unwrap().outcome,
+            Outcome::Ok
+        );
         assert_eq!(world.backend.scout_of(host), None);
     }
+    world.shut_down().await;
+}
+
+/// Review of #122: level 0 leaves by the scout's proxy where the pool has
+/// no plain exit of its own, so a site whose every persona is in a session
+/// was closed to it for every key, whatever its policy. One of the
+/// sessions' personas is its scout then, and its address serves the site
+/// from there on.
+#[tokio::test(start_paused = true)]
+async fn sessions_never_leave_a_sites_level_0_without_an_address() {
+    for host in ["quiet.example", "reported.example", "enforced.example"] {
+        let mut world = World::new(3, SITES);
+        world.script.when_plain(|job| {
+            (job.url.path() == "/robots.txt").then(|| file(job.url.as_str(), 200, RULES))
+        });
+        for number in 0..3 {
+            world
+                .backend
+                .put_session(host, id(number), world.now() + Span::minutes(10));
+        }
+        for path in ["a", "b", "c"] {
+            let plain = FetchOrder {
+                level: Level::Plain,
+                ..get(&format!("https://{host}/{path}"))
+            };
+            let report = world.pipeline.fetch(plain).await.unwrap();
+            assert_eq!(report.outcome, Outcome::Ok, "{host}: {:?}", report.reason);
+        }
+        let scout = world.backend.scout_of(host).unwrap();
+        let exit = (0..3)
+            .map(|number| common::persona(number, true))
+            .find(|persona| persona.id == scout)
+            .unwrap()
+            .proxy_id;
+        let seen = world.script.plain_seen();
+        assert!(seen.len() >= 3);
+        for seen in seen {
+            assert_eq!(seen.job.route, PlainRoute::Pool(exit), "{host}");
+        }
+        world.shut_down().await;
+    }
+}
+
+/// Review of #122: the persona that is taken from a session is one of the
+/// key with the most sessions for the site, and of them one no other key
+/// shares, so that nobody pushes another key's session off a site by
+/// opening many.
+#[tokio::test(start_paused = true)]
+async fn the_key_with_the_most_sessions_for_a_site_gives_its_scout() {
+    let scout_of = async |sessions: &[(ApiKeyId, u8)]| {
+        let mut world = World::new(3, SITES);
+        robots_txt(&world, |url| file(url, 200, RULES));
+        for (key, number) in sessions {
+            let ends = world.now() + Span::minutes(10);
+            world
+                .backend
+                .put_session_of(*key, "www.enforced.example", id(*number), ends);
+        }
+        let report = world
+            .pipeline
+            .fetch(get("https://enforced.example/a"))
+            .await
+            .unwrap();
+        assert_eq!(report.outcome, Outcome::Ok);
+        let scout = world.backend.scout_of("enforced.example").unwrap();
+        world.shut_down().await;
+        scout
+    };
+    let (many, few) = (ApiKeyId::new(), ApiKeyId::new());
+    for theirs in 0..3 {
+        let [one, other] = [(theirs + 1) % 3, (theirs + 2) % 3];
+        // One key holds two personas, the other key the third.
+        let apart = [(many, one), (many, other), (few, theirs)];
+        assert_ne!(scout_of(&apart).await, id(theirs), "{theirs}");
+        // The key with the most holds them all, one with the other key.
+        let shared = [(many, one), (many, other), (many, theirs), (few, theirs)];
+        assert_ne!(scout_of(&shared).await, id(theirs), "{theirs}");
+        // The many are sessions, not personas.
+        let one_persona = [
+            (few, one),
+            (few, other),
+            (many, theirs),
+            (many, theirs),
+            (many, theirs),
+        ];
+        assert_eq!(scout_of(&one_persona).await, id(theirs), "{theirs}");
+    }
+}
+
+/// Review of #122: on the operator's word a site whose scout is not ready
+/// gets one from a session whatever its policy says of the file; it was
+/// refused where only a host below the site enforces it.
+#[tokio::test(start_paused = true)]
+async fn the_operator_gets_a_scout_from_a_session_under_any_policy() {
+    const BELOW: &str = "defaults: { pacing: fast, active_hours: ignore }\n\
+                         domains:\n  www.partly.example: { robots: enforce }\n";
+    let mut world = World::new(3, BELOW);
+    robots_txt(&world, |url| file(url, 200, RULES));
+    for number in 0..2 {
+        let ends = world.now() + Span::minutes(10);
+        world
+            .backend
+            .put_session("www.partly.example", id(number), ends);
+        world.backend.put_session("quiet.example", id(number), ends);
+    }
+    let ends = world.now() + Span::minutes(10);
+    world.backend.put_session("quiet.example", id(2), ends);
+    // A site that has none and is never asked for its file.
+    let none = world.pipeline.replace_scout("quiet.example").await.unwrap();
+    assert_eq!(none.expect("the operator got no scout").previous, None);
+    let first = world
+        .pipeline
+        .replace_scout("partly.example")
+        .await
+        .unwrap();
+    assert_eq!(first.unwrap().scout, id(2));
+    // Ready: no session's persona is taken in its place.
+    let again = world
+        .pipeline
+        .replace_scout("partly.example")
+        .await
+        .unwrap();
+    assert_eq!(again, None);
+    world
+        .backend
+        .put_persona(common::persona(2, true), false, common::network(2));
+    let new = world
+        .pipeline
+        .replace_scout("partly.example")
+        .await
+        .unwrap()
+        .expect("the operator got no scout");
+    assert_eq!(new.previous, Some(id(2)));
+    let read = world
+        .pipeline
+        .fetch(get("https://www.partly.example/a"))
+        .await
+        .unwrap();
+    assert_eq!(read.outcome, Outcome::Ok);
+    world.shut_down().await;
+}
+
+/// Waits until `count` attempts are under way or made.
+async fn until_asked(world: &World, count: usize) {
+    while world.script.seen().len() < count {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// The pages of `enforced.example` and the hosts below it that the site's
+/// scout was sent to read.
+fn read_by_the_scout(world: &World) -> Vec<Ask> {
+    let scout = world.backend.scout_of("enforced.example");
+    let (_, pages) = asked(world);
+    pages
+        .into_iter()
+        .filter(|(page, by)| page.contains("enforced.example") && Some(*by) == scout)
+        .collect()
+}
+
+/// Review of #122: a fetch that waited for its turn was no reader yet, so
+/// its persona could become the site's scout and then read its page. The
+/// scout is looked at again when the turn comes: a session's request is
+/// refused, and nothing of it leaves.
+#[tokio::test(start_paused = true)]
+async fn a_session_whose_persona_became_the_scout_while_it_waited_reads_nothing() {
+    for reader in 0..3 {
+        let mut world = World::new(3, HOSTS);
+        robots_txt(&world, |url| file(url, 200, RULES));
+        // The reader's key has the most sessions: its persona is taken.
+        let (many, few) = (ApiKeyId::new(), ApiKeyId::new());
+        for number in 0..3 {
+            let key = if number == reader { many } else { few };
+            for _ in 0..if number == reader { 3 } else { 1 } {
+                let ends = world.now() + Span::minutes(10);
+                world
+                    .backend
+                    .put_session_of(key, "free.enforced.example", id(number), ends);
+            }
+        }
+        world.script.takes(Duration::from_secs(40));
+        let pinned = |address: &str| {
+            let (pipeline, order) = (world.pipeline.clone(), get(address));
+            tokio::spawn(async move {
+                let order = FetchOrder {
+                    pin: Some(id(reader)),
+                    ..order
+                };
+                pipeline.fetch(order).await.unwrap()
+            })
+        };
+        let busy = pinned("https://elsewhere.example/x");
+        until_asked(&world, 1).await;
+        let waiting = pinned("https://free.enforced.example/a");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let other = world
+            .pipeline
+            .fetch(get("https://enforced.example/a"))
+            .await
+            .unwrap();
+        assert_eq!(other.outcome, Outcome::Ok);
+        assert_eq!(busy.await.unwrap().outcome, Outcome::Ok);
+        assert_eq!(world.backend.scout_of("enforced.example"), Some(id(reader)));
+        let refused = waiting.await.unwrap();
+        assert_eq!(refused.outcome, Outcome::ProviderError);
+        assert_eq!(refused.reason.as_deref(), Some(SESSION_PERSONA_CONFLICT));
+        assert_eq!(refused.attempts, []);
+        assert_eq!(read_by_the_scout(&world), []);
+        // The page it did not read is not one of its day.
+        let counted =
+            world
+                .backend
+                .with_domain_state(id(reader), "free.enforced.example", |state| {
+                    state.requests_today
+                });
+        assert_eq!(counted, 0);
+        // It keeps its place, though the turn it gave back left it among
+        // the site's readers.
+        let url = Url::parse("https://enforced.example/b").unwrap();
+        let kept = world.pipeline.scout_for(&url, &[], 1, Level::Human).await;
+        assert_eq!(kept.unwrap(), Some(id(reader)));
+        world.shut_down().await;
+    }
+}
+
+/// Review of #122: the same of a request of no session. Another persona
+/// makes it, and no attempt is spent.
+#[tokio::test(start_paused = true)]
+async fn a_request_whose_persona_became_the_scout_goes_to_another() {
+    // The scout the operator's word draws, whoever waits.
+    let mut probe = World::new(3, HOSTS);
+    let drawn = probe.pipeline.replace_scout("enforced.example").await;
+    let scout = drawn.unwrap().unwrap().scout;
+    probe.shut_down().await;
+
+    let mut world = World::new(3, HOSTS);
+    robots_txt(&world, |url| file(url, 200, RULES));
+    world.script.takes(Duration::from_secs(40));
+    // Every persona is busy, and the one that will be the scout is free
+    // first.
+    let mut busy = Vec::new();
+    let mut personas: Vec<PersonaId> = (0..3).map(id).collect();
+    personas.sort_by_key(|persona| *persona != scout);
+    for persona in personas {
+        let pipeline = world.pipeline.clone();
+        busy.push(tokio::spawn(async move {
+            let order = FetchOrder {
+                pin: Some(persona),
+                ..get(&format!("https://{persona}.example/x"))
+            };
+            pipeline.fetch(order).await.unwrap()
+        }));
+        until_asked(&world, busy.len()).await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+    let pipeline = world.pipeline.clone();
+    let waiting = tokio::spawn(async move {
+        let order = FetchOrder {
+            max_retries: Some(0),
+            ..get("https://free.enforced.example/a")
+        };
+        pipeline.fetch(order).await.unwrap()
+    });
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let new = world.pipeline.replace_scout("enforced.example").await;
+    assert_eq!(new.unwrap().unwrap().scout, scout);
+
+    let report = waiting.await.unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    assert_eq!(report.attempts.len(), 1);
+    assert_ne!(report.attempts[0].persona_id, Some(scout));
+    assert_eq!(read_by_the_scout(&world), []);
+    for other in busy {
+        other.await.unwrap();
+    }
+    world.shut_down().await;
+}
+
+/// Review of #122: the look at the scout when a turn comes waits for a
+/// choice that is being made, which may have read the site's readers
+/// before the turn was counted.
+#[tokio::test(start_paused = true)]
+async fn a_turn_waits_for_a_choice_of_the_sites_scout_under_way() {
+    let mut world = World::new(3, HOSTS);
+    let choosing = world.pipeline.choosing_scouts("enforced.example").await;
+    let pipeline = world.pipeline.clone();
+    let reading = tokio::spawn(async move {
+        let order = FetchOrder {
+            pin: Some(id(0)),
+            ..get("https://free.enforced.example/a")
+        };
+        pipeline.fetch(order).await.unwrap()
+    });
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(asked(&world).1, []);
+    // The choice was made without the reader.
+    let now = world.now();
+    world
+        .backend
+        .set_scout("enforced.example", id(0), now)
+        .await
+        .unwrap();
+    drop(choosing);
+    let refused = reading.await.unwrap();
+    assert_eq!(refused.reason.as_deref(), Some(SESSION_PERSONA_CONFLICT));
+    assert_eq!(asked(&world).1, []);
     world.shut_down().await;
 }
 
@@ -1558,7 +1879,12 @@ async fn a_crawl_is_told_what_is_known_and_reads_the_sitemaps_a_file_names() {
     assert_eq!(
         world
             .pipeline
-            .scout_for(&url("https://www.enforced.example/map.xml"), &[], 1)
+            .scout_for(
+                &url("https://www.enforced.example/map.xml"),
+                &[],
+                1,
+                Level::Human
+            )
             .await
             .unwrap(),
         Some(scout)

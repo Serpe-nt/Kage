@@ -754,3 +754,133 @@ async fn a_key_is_refused_a_session_past_its_open_ones() {
         .problem(StatusCode::TOO_MANY_REQUESTS, "sessions_limited");
     api.shut_down().await;
 }
+
+/// Review of #122: level 0 leaves by the scout's proxy where the pool has
+/// no plain exit of its own, so one key's sessions on every persona closed
+/// a site of the default policy to every key's level 0.
+#[tokio::test]
+async fn one_keys_sessions_never_close_a_sites_level_0() {
+    let mut api = Api::start(3, 149, FAST).await;
+    let holder = api.key(&[Scope::Sessions]).await;
+    let other = api.key(&[Scope::Fetch]).await;
+    serve(&api, "/a").await;
+    for id in ["s1", "s2", "s3"] {
+        let opened = open(&api, &holder, id, "kage.test").await;
+        assert_eq!(opened.status, StatusCode::CREATED, "{:?}", opened.json());
+    }
+    // No session of such a site chooses a scout.
+    assert_eq!(scout_of_site(&api).await, None);
+    let page = json!({ "url": Api::url("/a"), "level": 0 });
+    let reply = api.post(&other, "/v1/fetch", &page).await;
+    assert_eq!(reply.json()["outcome"], "ok", "{:?}", reply.json());
+    let scout = scout_of_site(&api).await.unwrap();
+    let mut held = Vec::new();
+    for id in ["s1", "s2", "s3"] {
+        held.push(persona_of(&api, id).await);
+    }
+    assert!(held.contains(&scout));
+    api.shut_down().await;
+}
+
+/// Review of #122: a session refused at the cap left the site it named
+/// with a scout, so a key at its cap could mark a persona for any name.
+#[tokio::test]
+async fn a_session_refused_at_the_cap_chooses_no_scout() {
+    const ALL: &str = "defaults: { pacing: fast, active_hours: ignore, robots: enforce }\n";
+    let mut api = Api::start_with(3, 149, ALL, |config| {
+        config.sessions.max_open_per_key = 1;
+    })
+    .await;
+    let token = api.key(&[Scope::Sessions]).await;
+    let first = open(&api, &token, "one", "kage.test").await;
+    assert_eq!(first.status, StatusCode::CREATED, "{:?}", first.json());
+    for number in 0..5 {
+        let domain = format!("made-up-{number}.example");
+        open(&api, &token, &format!("s{number}"), &domain)
+            .await
+            .problem(StatusCode::TOO_MANY_REQUESTS, "sessions_limited");
+    }
+    let sites: Vec<String> = sqlx::query_scalar("SELECT site FROM site_scouts")
+        .fetch_all(api.lab.store().pool())
+        .await
+        .unwrap();
+    assert_eq!(sites, ["kage.test"]);
+    api.shut_down().await;
+}
+
+/// Makes the persona of the session `id` the scout of the lab's site once
+/// a turn of it on the site was counted, as a choice that was made before
+/// then does: it holds the site's choice meanwhile.
+async fn choose_late(api: &Api, id: &str) {
+    let choosing = api.lab.pipeline.choosing_scouts("kage.test").await;
+    let persona = persona_of(api, id).await;
+    let pool = api.lab.store().pool();
+    for _ in 0..600 {
+        let counted: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM persona_domain_state \
+                            WHERE persona_id = $1 AND domain = 'kage.test')",
+        )
+        .bind(persona)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if counted {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    sqlx::query(
+        "INSERT INTO site_scouts (site, persona_id, since) VALUES ('kage.test', $1, now())",
+    )
+    .bind(persona)
+    .execute(pool)
+    .await
+    .unwrap();
+    drop(choosing);
+}
+
+/// Review of #122: a session's persona that becomes the site's scout while
+/// its fetch waits for its turn is a conflict as one that is the scout
+/// from the start, for a fetch and for a job's item, and nothing is asked
+/// of the site.
+#[tokio::test]
+async fn a_session_whose_persona_becomes_the_scout_meanwhile_is_a_conflict() {
+    let fetch = json!({ "url": Api::url("/a"), "level": 1, "session_id": "visit" });
+    let mut api = Api::start(3, 149, FAST).await;
+    let token = api.key(&[Scope::Fetch, Scope::Sessions]).await;
+    serve(&api, "/a").await;
+    open(&api, &token, "visit", "kage.test").await;
+    let (reply, ()) = tokio::join!(
+        api.post(&token, "/v1/fetch", &fetch),
+        choose_late(&api, "visit")
+    );
+    let problem = reply.problem(StatusCode::CONFLICT, "session_persona_conflict");
+    assert_eq!(problem["constraint"], "robots.scout");
+    assert_eq!(problem["session_id"], "visit");
+    assert!(api.lab.received("/a").await.is_empty());
+    api.shut_down().await;
+
+    let mut api = Api::start(3, 149, FAST).await;
+    let token = api.key(&[Scope::Fetch, Scope::Jobs, Scope::Sessions]).await;
+    serve(&api, "/a").await;
+    open(&api, &token, "visit", "kage.test").await;
+    let job = json!({
+        "type": "batch",
+        "urls": [Api::url("/a")],
+        "defaults": { "level": 1 },
+        "session_id": "visit",
+    });
+    let accepted = api.post(&token, "/v1/jobs", &job).await;
+    let id = accepted.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+    choose_late(&api, "visit").await;
+    let done = api
+        .job_until(&token, &id, |job| job["state"] == "failed")
+        .await;
+    assert_eq!(done["state"], "failed", "{done}");
+    let items = api.job_items(&token, &id).await;
+    assert_eq!(items[0]["error"], "session_persona_conflict", "{items:?}");
+    work.stop().await;
+    assert!(api.lab.received("/a").await.is_empty());
+    api.shut_down().await;
+}

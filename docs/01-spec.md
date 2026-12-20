@@ -256,7 +256,7 @@ All ids are UUIDv7. Timestamps are UTC.
 | api_key_id | owner |
 | persona_id | pinned persona: the ready persona with the fewest open sessions when the session is opened; it never moves |
 | created_at, last_used_at, expires_at | idle TTL default 10 min, max lifetime default 6 h (`sessions.idle_ttl`, `sessions.max_lifetime`); ended at once when the persona is retired; an id whose session has ended names a new session. A key has at most `sessions.max_open_per_key` (100) open (§16.2) |
-| domain | the host the session was opened for (`domain` of `POST /v1/sessions`, normalized), recorded when the session is new and never changed; `NULL` for one opened for no host. While the session is open its persona is chosen as the `robots.txt` scout of the host's site only when the site enforces its file and nobody else can ask (§14; QA round four's F248, F264) |
+| domain | the host the session was opened for (`domain` of `POST /v1/sessions`, normalized), recorded when the session is new and never changed; `NULL` for one opened for no host. While the session is open its persona is chosen as the `robots.txt` scout of the host's site only when the site cannot do without a scout and nobody else is left (§14; QA round four's F248, F264) |
 
 ### FetchRequest (API) — see §16.3
 
@@ -2959,22 +2959,36 @@ never fetch what the file disallows, keep to its `Crawl-delay`).
   session opened for no host, or one whose persona was the scout already,
   is kept from the site by the `409` alone. It is remembered
   (`site_scouts`), so that one address is marked and no other.
-  Sessions never close a site that enforces its file (F264). A session
+  The sessions of one key never close a site for every key while a
+  persona that has not read it is left to be its scout (F264). A session
   for a host whose policy says `enforce`, at a site with no scout that
   lives, is opened once the site has one: another persona than the
   session would take while there is one, else that one, and the session
   goes to the next (`409 no_matching_persona` when none is left). And
-  where such a site needs a scout and only personas in sessions for it
-  are left to ask (its scout was retired, or the sessions were opened
-  under another policy or for a host that ignores the file), one of them
-  is the scout, on the operator's word only when the scout it has is not
-  ready: that session meets the `409`, where without it every key's
-  fetches of the site, the session's own too, would be refused.
-  `ignore` and `report` close nothing, and nothing of this is done
-  there: no session chooses a scout or loses its persona to one. So a
-  request that asks for `enforce` itself at a site that only reports can
-  still be `robots_no_scout` while sessions hold every persona that could
-  ask.
+  where a scout cannot be done without and only personas in sessions for
+  the site are left, one of them is the scout: at a host whose policy
+  says `enforce` (the scout was retired, or the sessions were opened
+  under another policy or for a host that ignores the file); at level 0
+  whatever the policy says, when the plain client leaves by the scout's
+  proxy (§25, no plain exit of the pool's own); and on the operator's
+  word, whatever the policy says, when the site's scout is not ready or
+  it has none. It is a persona of the key with the most open sessions for
+  the site, among those one the fewest keys hold, so that no key pushes
+  another's session off a site by opening many; the order below and the
+  draw decide among equals. That session meets the `409` from then on.
+  A fetch that waited for its turn meanwhile is no reader yet, so the
+  site's scout is looked at again when the turn is granted, before
+  anything is sent: a session's request is then refused as one whose
+  persona was the scout from the start (a job's item ends with the error
+  `session_persona_conflict`), and any other goes to another persona
+  with no attempt spent.
+  Elsewhere `ignore` and `report` take nobody from a session: no session
+  chooses a scout there, and no fetch at level 1, 2 or 3 needs one. So a
+  request at one of them that asks for `enforce` itself at a site that
+  only reports can still be `robots_no_scout` while sessions hold every
+  persona that could ask. And a site all of whose personas have read it within
+  `robots.scout_quarantine` has no scout, in sessions or not: it stays
+  closed where a scout cannot be done without.
   The scout is, in this order: the persona that asked before; a ready
   persona the site's policy keeps from reading anyway (another country or
   engine), which costs the site no reader; a ready persona that has not
@@ -3358,11 +3372,14 @@ fetched; a job is refused so when it is accepted, and its item when it
 is run. A session opened with a `domain` keeps its persona from becoming
 the scout of the domain's site while it is open (F248), so that it
 meets `robots.scout` only when it was opened for no host, for one whose
-scout its persona was already, or when the site enforces its file and
-nobody but a session's persona is left to ask for it. The sessions of
-every key count, and no key's sessions close a site whose policy enforces
-the file for another: such a site has its scout before a session takes a
-persona, and takes one from the sessions before it has none (§14, F264).
+scout its persona was already, or when the site cannot do without a
+scout (its file is enforced, or level 0 leaves by the scout's proxy) and
+nobody but a session's persona is left. The sessions of every key count.
+A site that enforces its file has its scout before a session takes a
+persona, and one that needs a scout takes it from the key with the most
+sessions for the site before it has none (§14, F264). A persona that
+becomes the scout while a fetch of its session waits for its turn is the
+same `409`, and nothing is fetched.
 A key has at most `sessions.max_open_per_key` sessions open (§16.2).
 
 ### 16.4 FetchRequest

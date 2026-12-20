@@ -27,7 +27,8 @@ use kage_core::secret::SealedSecret;
 use kage_core::seed::Seed;
 use kage_store::StoreError;
 use kage_store::repo::{
-    BrowserUpgrade, Inserted, Lease, OpenOfKey, ResponseCacheEntry, RobotsCacheEntry, Upgraded,
+    BrowserUpgrade, HeldPersona, Inserted, Lease, OpenOfKey, ResponseCacheEntry, RobotsCacheEntry,
+    Upgraded,
 };
 
 // One proxy followed through its whole life: each step needs the one before.
@@ -1008,6 +1009,8 @@ async fn sessions_are_unique_per_key_and_expire() {
 
     // The same id under the same key is taken, also when the key has as
     // many as it may have; under another key it is fine.
+    let found = sessions.of_key(key.id, &id, start).await.unwrap();
+    assert_eq!((found.open, found.taken), (1, true));
     for most in [100, 1] {
         assert_eq!(
             sessions.insert(&session, most).await.unwrap(),
@@ -1186,8 +1189,14 @@ async fn the_personas_of_a_sites_open_sessions_are_known() {
     );
     assert_eq!(shop.domain.as_deref(), Some("shop.example.org"));
 
-    let mut expected = vec![personas[0], personas[1]];
-    expected.sort_unstable();
+    // All of one key, which has two sessions for this site.
+    let held = |persona: usize, most, keys| HeldPersona {
+        persona: personas[persona],
+        most,
+        keys,
+    };
+    let mut expected = [held(0, 2, 1), held(1, 2, 1)];
+    expected.sort_by_key(|held| held.persona);
     assert_eq!(
         sessions
             .personas_for_site("example.org", start)
@@ -1200,18 +1209,40 @@ async fn the_personas_of_a_sites_open_sessions_are_known() {
             .personas_for_site("badexample.org", start)
             .await
             .unwrap(),
-        vec![personas[2]]
+        [held(2, 1, 1)]
     );
     assert_eq!(
         sessions
             .personas_for_site("other.example", start)
             .await
             .unwrap(),
-        Vec::new()
+        []
     );
     assert_eq!(
         sessions.personas_for_site("::1", start).await.unwrap(),
-        vec![personas[3]]
+        [held(3, 1, 1)]
+    );
+    // The key with the most sessions for the site comes first, and of its
+    // personas those no other key holds (F264).
+    let other_key = common::api_key("other", &[Scope::Sessions]);
+    db.store.api_keys().insert(&other_key).await.unwrap();
+    for (name, persona) in [("a", 0), ("b", 2), ("c", 2)] {
+        let session = Session::open(
+            name.parse().unwrap(),
+            other_key.id,
+            personas[persona],
+            start,
+            limits,
+        )
+        .for_domain(Some("example.org".to_owned()));
+        sessions.insert(&session, 100).await.unwrap();
+    }
+    assert_eq!(
+        sessions
+            .personas_for_site("example.org", start)
+            .await
+            .unwrap(),
+        [held(2, 3, 1), held(0, 3, 2), held(1, 2, 1)]
     );
     // Ten idle minutes later every session has ended.
     assert_eq!(
@@ -1219,7 +1250,7 @@ async fn the_personas_of_a_sites_open_sessions_are_known() {
             .personas_for_site("example.org", start + Duration::minutes(10))
             .await
             .unwrap(),
-        Vec::new()
+        []
     );
 }
 

@@ -1203,7 +1203,7 @@ impl Crawl {
                 None
             } else {
                 let scout = pipeline
-                    .scout_for(&url, &need.readers, need.readers_needed)
+                    .scout_for(&url, &need.readers, need.readers_needed, self.level)
                     .await?;
                 let Some(scout) = scout else {
                     // Nobody but the reader could ask, and a reader does

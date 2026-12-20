@@ -20,7 +20,7 @@ use kage_core::domain::{Persona, Session, SessionId, SessionLimits};
 use kage_core::ids::{ApiKeyId, PersonaId};
 use kage_core::seed::Seed;
 use kage_proxy::Clock;
-use kage_store::repo::Inserted;
+use kage_store::repo::{Inserted, OpenSessions};
 use kage_store::{Store, StoreError};
 
 /// Why a session could not be opened.
@@ -159,8 +159,9 @@ impl Sessions {
 
     /// As [`Sessions::open`], for a host: a session that is new records
     /// `domain` (normalized by the caller; [`Session::domain`]), and its
-    /// persona is never the `robots.txt` scout chosen for the host's site
-    /// while it is open. A session that was open keeps the host it had.
+    /// persona becomes the `robots.txt` scout of the host's site while it is
+    /// open only when the site cannot be read without one and nobody else
+    /// can ask (F264). A session that was open keeps the host it had.
     ///
     /// # Errors
     ///
@@ -185,9 +186,15 @@ impl Sessions {
     /// must hold something while the session is stored holds it for
     /// [`Sessions::open_prepared`] alone (review of #113).
     ///
+    /// A key that has as many open sessions as it may have is refused here,
+    /// before its caller does anything for the session (chooses a site's
+    /// scout, F264). Nothing is held, so the count
+    /// [`Sessions::open_prepared`] stores by is the one that decides.
+    ///
     /// # Errors
     ///
-    /// Fails when the store fails.
+    /// [`SessionError::TooMany`] when the key has as many open sessions as
+    /// it may have; fails when the store fails.
     pub async fn prepare(
         &self,
         key: ApiKeyId,
@@ -201,6 +208,12 @@ impl Sessions {
         }
         let id = id.unwrap_or_else(SessionId::mint);
         let now = self.clock.now();
+        let most = self.limits.max_open_per_key;
+        let OpenSessions { open, taken } = self.store.sessions().of_key(key, &id, now).await?;
+        // Opened at this moment by another request: that session it is.
+        if !taken && open >= u64::from(most) {
+            return Err(SessionError::TooMany { open, most });
+        }
         let mut ranked: Vec<((u64, u64), Persona)> = Vec::new();
         for persona in self.store.personas().list_live().await? {
             if !persona.is_ready() || !allowed(&persona) {

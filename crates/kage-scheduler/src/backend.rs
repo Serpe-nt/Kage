@@ -28,7 +28,7 @@ use kage_core::schedule::selection::Network;
 use kage_persona::identity::http_spec;
 use kage_proxy::{Pool, machine};
 use kage_store::Store;
-use kage_store::repo::{Lease, ResponseCacheEntry, RobotsCacheEntry};
+use kage_store::repo::{HeldPersona, Lease, ResponseCacheEntry, RobotsCacheEntry};
 use tokio::time::Instant;
 
 use crate::SchedulerError;
@@ -187,12 +187,14 @@ pub trait Backend: Send + Sync + fmt::Debug {
     ) -> Result<Vec<PersonaId>, SchedulerError>;
 
     /// The personas of the sessions opened for a host of a site that are
-    /// open at `now`: none of them may become its scout (spec §14).
+    /// open at `now`: none of them may become its scout while anybody else
+    /// can ask (spec §14). Those of the key with the most such sessions
+    /// first, and of them those the fewest keys hold.
     async fn session_personas(
         &self,
         site: &str,
         now: DateTime<Utc>,
-    ) -> Result<Vec<PersonaId>, SchedulerError>;
+    ) -> Result<Vec<HeldPersona>, SchedulerError>;
 
     /// The entry of the response cache under a key that has not expired
     /// by `now`, with its result.
@@ -593,7 +595,7 @@ impl Backend for StoreBackend {
         &self,
         site: &str,
         now: DateTime<Utc>,
-    ) -> Result<Vec<PersonaId>, SchedulerError> {
+    ) -> Result<Vec<HeldPersona>, SchedulerError> {
         Ok(self.store.sessions().personas_for_site(site, now).await?)
     }
 

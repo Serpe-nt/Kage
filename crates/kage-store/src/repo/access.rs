@@ -255,13 +255,49 @@ pub enum Inserted {
     },
 }
 
+/// A key's sessions as a new one finds them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpenSessions {
+    /// How many are open. A session that expired, or whose persona was
+    /// retired, has ended, whether the sweep removed it or not.
+    pub open: u64,
+    /// Whether the key has one with the new one's id, ended or not.
+    pub taken: bool,
+}
+
+/// A persona of the open sessions for one site.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeldPersona {
+    /// The persona.
+    pub persona: PersonaId,
+    /// Of the keys that hold it for the site, the one with the most open
+    /// sessions for the site: how many that key has, on any persona.
+    pub most: u64,
+    /// How many keys hold it for the site.
+    pub keys: u64,
+}
+
 impl SessionRepo<'_> {
+    /// The sessions of a key at `now`, as a new one under `id` finds them.
+    /// Nothing is held: only [`Self::insert`]'s own count decides.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the query fails.
+    pub async fn of_key(
+        &self,
+        key: ApiKeyId,
+        id: &SessionId,
+        now: DateTime<Utc>,
+    ) -> Result<OpenSessions, StoreError> {
+        sessions_of(self.pool, key, id, now).await
+    }
+
     /// Stores a new session of a key that has fewer than `most` open ones
     /// (F264). Counted and stored in one transaction that holds the key's
     /// row, so that sessions of one key opened at once never pass `most`
-    /// together. A session that expired by the new one's `created_at`, or
-    /// whose persona was retired, has ended and is not counted, whether the
-    /// sweep removed it or not.
+    /// together. What has ended by the new one's `created_at` is not
+    /// counted ([`OpenSessions::open`]).
     ///
     /// # Errors
     ///
@@ -274,21 +310,16 @@ impl SessionRepo<'_> {
         )
         .fetch_optional(&mut *transaction)
         .await?;
-        let found = sqlx::query!(
-            r#"SELECT count(*) FILTER (WHERE s.expires_at > $3 AND p.state <> 'retired') AS "open!",
-                      count(*) FILTER (WHERE s.id = $2) > 0 AS "taken!"
-               FROM sessions s JOIN personas p ON p.id = s.persona_id
-               WHERE s.api_key_id = $1"#,
-            session.api_key_id.as_uuid(),
-            session.id.as_str(),
+        let OpenSessions { open, taken } = sessions_of(
+            &mut *transaction,
+            session.api_key_id,
+            &session.id,
             session.created_at,
         )
-        .fetch_one(&mut *transaction)
         .await?;
-        if found.taken {
+        if taken {
             return Ok(Inserted::Taken);
         }
-        let open = u64::try_from(found.open).unwrap_or(0);
         if open >= u64::from(most) {
             return Ok(Inserted::Full { open });
         }
@@ -421,7 +452,10 @@ impl SessionRepo<'_> {
     /// The personas of the sessions of any key that were opened for a host
     /// of `site` (the site itself or a host below it) and have not expired
     /// by `now`. None of them may become the site's `robots.txt` scout
-    /// (spec §14; QA round four's F248). A session's host that is an IPv6
+    /// while anybody else can (spec §14; QA round four's F248), and then
+    /// the first of them is the first to: those of the key with the most
+    /// such sessions, and of them those the fewest keys hold (F264). A
+    /// session's host that is an IPv6
     /// address is stored in brackets (`[::1]`) and its site is the bare
     /// address (`::1`): the brackets are not compared (review of #113).
     ///
@@ -432,19 +466,55 @@ impl SessionRepo<'_> {
         &self,
         site: &str,
         now: DateTime<Utc>,
-    ) -> Result<Vec<PersonaId>, StoreError> {
-        let personas = sqlx::query_scalar!(
-            "SELECT DISTINCT persona_id FROM sessions
-             WHERE expires_at > $2
-               AND (btrim(domain, '[]') = $1 OR right(domain, length($1) + 1) = '.' || $1)
-             ORDER BY persona_id",
+    ) -> Result<Vec<HeldPersona>, StoreError> {
+        let held = sqlx::query!(
+            r#"SELECT persona_id, max(of_key) AS "most!", count(DISTINCT api_key_id) AS "keys!"
+               FROM (SELECT persona_id, api_key_id,
+                            count(*) OVER (PARTITION BY api_key_id) AS of_key
+                     FROM sessions
+                     WHERE expires_at > $2
+                       AND (btrim(domain, '[]') = $1
+                            OR right(domain, length($1) + 1) = '.' || $1)) held
+               GROUP BY persona_id
+               ORDER BY 2 DESC, 3, 1"#,
             site,
             now,
         )
         .fetch_all(self.pool)
         .await?;
-        Ok(personas.into_iter().map(PersonaId::from_uuid).collect())
+        Ok(held
+            .into_iter()
+            .map(|row| HeldPersona {
+                persona: PersonaId::from_uuid(row.persona_id),
+                most: u64::try_from(row.most).unwrap_or(0),
+                keys: u64::try_from(row.keys).unwrap_or(0),
+            })
+            .collect())
     }
+}
+
+/// [`SessionRepo::of_key`], where `executor` reads.
+async fn sessions_of(
+    executor: impl sqlx::PgExecutor<'_>,
+    key: ApiKeyId,
+    id: &SessionId,
+    now: DateTime<Utc>,
+) -> Result<OpenSessions, StoreError> {
+    let found = sqlx::query!(
+        r#"SELECT count(*) FILTER (WHERE s.expires_at > $3 AND p.state <> 'retired') AS "open!",
+                  count(*) FILTER (WHERE s.id = $2) > 0 AS "taken!"
+           FROM sessions s JOIN personas p ON p.id = s.persona_id
+           WHERE s.api_key_id = $1"#,
+        key.as_uuid(),
+        id.as_str(),
+        now,
+    )
+    .fetch_one(executor)
+    .await?;
+    Ok(OpenSessions {
+        open: u64::try_from(found.open).unwrap_or(0),
+        taken: found.taken,
+    })
 }
 
 repository!(

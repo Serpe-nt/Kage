@@ -120,7 +120,7 @@ version's date is the day, in UTC, its tag was made.
 - **The tests of a key's daily page budget hold over midnight UTC.**
   They wait out the last two minutes of a UTC day before their job
   starts: one failed on a gate run at 23:59:57 UTC.
-- **One key's sessions never close a site for every key (F264).** A
+- **One key's sessions no longer close a site for every key (F264).** A
   session opened with a `domain` keeps its persona from asking for the
   site's `robots.txt`, so a key with a session on every ready persona left
   a site whose policy says `robots: enforce` with nobody to ask, and every
@@ -130,9 +130,23 @@ version's date is the day, in UTC, its tag was made.
   sessions are left to ask, because the scout was retired or the sessions
   were opened for a host of the site that ignores the file, one of them
   asks, and its session meets the `409 session_persona_conflict`
-  (`robots.scout`) there is. `POST /v1/admin/sites/{site}/scout` takes one
-  from a session too when the site's scout is not ready. Nothing changes
-  under `ignore` and `report`.
+  (`robots.scout`) there is. The same holds under any `robots` policy
+  for level 0 where it leaves by the scout's proxy (a pool without plain
+  exits of its own; it was refused `plain_exit_unavailable`), and for
+  `POST /v1/admin/sites/{site}/scout` when the site's scout is not ready.
+  The persona is taken from the key with the most sessions for the site.
+  Levels 1 to 3 under `ignore` and `report` need no scout and take nobody.
+  A site that every persona has read within `robots.scout_quarantine` (30
+  days) still has nobody to ask, with sessions or without.
+- **A persona that becomes a site's scout while its fetch waits reads
+  nothing of the site (F264).** A fetch that waited for its turn was not
+  yet known as a reader, so its persona could be chosen as the scout, ask
+  for `robots.txt` and read the page too. The scout is looked at again when
+  the turn comes: a session's fetch is `409 session_persona_conflict`
+  (`robots.scout`), a job's item ends with that error, and any other fetch
+  goes to another persona with no attempt spent. A session's request whose
+  persona is found to be the scout only once it runs now ends with the
+  reason `session_persona_conflict`, not `no_persona`.
 - **A session's persona never becomes the scout of the site it was opened
   for (QA round four, F248).** A session opened with a `domain` before
   the site had a `robots.txt` scout could have its persona chosen as the
@@ -141,7 +155,7 @@ version's date is the day, in UTC, its tag was made.
   `robots.scout`). A new session now records its host (migration
   `0022_sessions_domain`, `sessions.domain`), and the scout of a site is
   chosen among the personas that hold no open session for it (unless the
-  site enforces its file and nobody else can ask, F264); a session
+  site needs a scout and nobody else is left, F264); a session
   is opened for a host with no scout chosen meanwhile. The `409` stays for
   sessions opened for no host. The choice of a scout is held per site, and
   a session holds its site's only while it re-reads the scout and stores

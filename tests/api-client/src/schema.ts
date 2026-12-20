@@ -596,10 +596,12 @@ export interface paths {
          *     the domain's policy enforces `robots.txt` and its site has no scout, one
          *     is chosen first, so that a session never takes the last persona that
          *     could ask. While a session for a domain is open its persona becomes the
-         *     scout of the domain's site only if the site enforces its file and nobody
-         *     else can ask for it; one that was open keeps the domain it was opened
-         *     for, if any. A key has at most `sessions.max_open_per_key` sessions
-         *     open; naming one that is open is never refused for it.
+         *     scout of the domain's site only if the site cannot do without one (its
+         *     file is enforced, or level 0 leaves by the scout's proxy) and nobody
+         *     else is left; it is then one of the key with the most sessions for the
+         *     site. One that was open keeps the domain it was opened for, if any. A
+         *     key has at most `sessions.max_open_per_key` sessions open; naming one
+         *     that is open is never refused for it.
          */
         post: operations["open_session"];
         delete?: never;
@@ -4218,7 +4220,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             408: components["responses"]["RequestTimeout"];
-            /** @description `no_matching_persona`: nobody else may ask the site (every other persona that may read it is needed to read it, read it lately, holds a session opened for it, or is not ready); the site keeps the scout it has. */
+            /** @description `no_matching_persona`: nobody else may ask the site (every other persona that may read it is needed to read it, read it lately, or is not ready; one that holds a session opened for the site is taken only when the site has no scout that is ready); the site keeps the scout it has. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4818,7 +4820,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A limit of the key or of the API; `sessions_limited`: the key has as many open sessions as it may have (`sessions.max_open_per_key`). */
+            /** @description A limit of the key or of the API; `sessions_limited`: the key has as many open sessions as it may have (`sessions.max_open_per_key`); `open_sessions` and `max_open_sessions` say how many. */
             429: {
                 headers: {
                     /** @description Seconds to wait before asking again. */

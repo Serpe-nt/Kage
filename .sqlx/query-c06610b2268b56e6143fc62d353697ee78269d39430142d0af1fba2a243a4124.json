@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT count(*) FILTER (WHERE s.expires_at > $3 AND p.state <> 'retired') AS \"open!\",\n                      count(*) FILTER (WHERE s.id = $2) > 0 AS \"taken!\"\n               FROM sessions s JOIN personas p ON p.id = s.persona_id\n               WHERE s.api_key_id = $1",
+  "query": "SELECT count(*) FILTER (WHERE s.expires_at > $3 AND p.state <> 'retired') AS \"open!\",\n                  count(*) FILTER (WHERE s.id = $2) > 0 AS \"taken!\"\n           FROM sessions s JOIN personas p ON p.id = s.persona_id\n           WHERE s.api_key_id = $1",
   "describe": {
     "columns": [
       {
@@ -28,5 +28,5 @@
       null
     ]
   },
-  "hash": "e9a8f4bd3e103b6b65629a36ae7412c2f29344207fccc21a7cc603b0f8b36395"
+  "hash": "c06610b2268b56e6143fc62d353697ee78269d39430142d0af1fba2a243a4124"
 }
