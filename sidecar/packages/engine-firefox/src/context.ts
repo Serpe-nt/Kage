@@ -577,6 +577,10 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     return this.parts.context.pages().filter((page) => page !== this.current);
   }
 
+  async closeTab(tab: Page): Promise<void> {
+    await tab.close().catch(() => undefined);
+  }
+
   /** Selects the open tab in its window and raises the window, as a click on the tab does (F184). */
   async front(): Promise<void> {
     await this.current.bringToFront();

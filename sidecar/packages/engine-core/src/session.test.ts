@@ -276,7 +276,8 @@ const sleep = (ms: number) =>
  * answer: a `204`, a `file` the browser saves, a `body` that does not come
  * after its head or is `broken` off, a redirect (`hop`) whose
  * target never answers, or `never`; `came` is a page that did come, gave
- * itself another address and loaded no further. One with `logs=<line>` logs it once it
+ * itself another address and loaded no further; with `stuck` in it too, the
+ * tab answers no read from then on. One with `logs=<line>` logs it once it
  * loaded, and `asksin` has the page before ask for data that comes after
  * the answer. With `lateload` in it the page before ends its load first.
  * With `downloading=<what>` a download begins while the page still loads:
@@ -320,16 +321,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
       const entry = {
         url,
         closed: false,
-        tab: {
-          url: () => url,
-          close: () => {
-            entry.closed = true;
-            if (tabs.opened.every((other) => other.closed)) {
-              tabs.focused = true;
-            }
-            return Promise.resolve();
-          },
-        },
+        tab: { url: () => url },
       };
       tabs.opened.push(entry);
       tabs.focused = false;
@@ -634,6 +626,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
         }
         const stays = sent('stays');
         if (stays !== null) {
+          stuck = url.includes('stuck');
           const polled = () => {
             tabs.asks(site('/api/polled'))();
             const script = answer(site('/cdn-cgi/challenge-platform/polled.js')).request();
@@ -654,8 +647,10 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
             emit('response', there);
           }
           if (stays === 'came') {
-            address = site('/moved');
+            address = url;
             cameFrom = url;
+            moved();
+            address = site('/moved');
             moved();
           }
           if (stays === 'hop') {
@@ -1223,6 +1218,13 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     unshownAnswer: (url) =>
       url.includes('unkept') ? { status: 304, headers: [{ name: 'ETag', value: '"x"' }] } : null,
     otherTabs: () => tabs.opened.filter((entry) => !entry.closed).map((entry) => entry.tab),
+    closeTab: (tab) => {
+      for (const entry of tabs.opened) {
+        entry.closed ||= entry.tab === tab;
+      }
+      tabs.focused ||= tabs.opened.every((entry) => entry.closed);
+      return Promise.resolve();
+    },
     front: () => {
       tabs.fronts += 1;
       tabs.focused = tabs.frontable;
@@ -2148,16 +2150,7 @@ describe('a tab a flow’s page opens (F184)', () => {
     tabs.opened.push({
       url: site('/unreported'),
       closed: false,
-      tab: {
-        url: () => site('/unreported'),
-        close: () => {
-          const entry = tabs.opened.at(-1);
-          if (entry !== undefined) {
-            entry.closed = true;
-          }
-          return Promise.resolve();
-        },
-      },
+      tab: { url: () => site('/unreported') },
     });
     const run = await flow(on, [{ action: 'goto', url: site('/b') }]);
     expect(run.steps[0]).toMatchObject({ ok: true, opened_tabs: [] });
@@ -3878,6 +3871,33 @@ describe('the load a request leaves behind in its tab (F261)', () => {
     const result = await on.navigate({ ...request, url: site('/unanswered') }, env);
     expect(result.error?.code).toBe('timeout');
     expect(tabs.stops).toEqual([false]);
+  });
+
+  it('is stopped so where it was answered, and nothing of the page came to the tab', async () => {
+    // Firefox names the answer, and answers no read until more comes.
+    const { on, tabs } = session(100);
+    tabs.readsWait = false;
+    await navigate(on, site('/a'));
+    const result = await navigate(on, site('/b?stays=body&stuck'));
+    expect(result).toMatchObject({ status: 200, error: { code: 'timeout' } });
+    expect(tabs.stops).toEqual([false]);
+  });
+
+  it('is left alone where its page answered a read, though it is reported only after the request', async () => {
+    const { on, tabs } = session(100);
+    tabs.readsWait = false;
+    const result = await navigate(on, site('/b?stays=body'));
+    expect(result).toMatchObject({ status: 200, error: { code: 'timeout' } });
+    expect(tabs.stops).toEqual([]);
+  });
+
+  it('is left alone where its page came, though its time ran out as it loaded', async () => {
+    const { on, tabs } = session(100);
+    const result = await navigate(on, site('/b?stays=came'));
+    expect(result).toMatchObject({ title: 'A page', error: { code: 'timeout' } });
+    // A page that came and whose script never yields is one too.
+    expect((await navigate(on, site('/b?stays=came&stuck'))).error?.code).toBe('timeout');
+    expect(tabs.stops).toEqual([]);
   });
 
   it('is stopped so where Firefox asked again after its proxy’s challenge, on a self-test’s later page too', async () => {

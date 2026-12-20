@@ -462,6 +462,14 @@ connection after 4 s it asked again every 4 s (measured on 156). A load
 that failed is not stopped: Firefox asks up to ten times within
 milliseconds, shows its own page and asks for nothing more.
 
+A typed page may be answered and not come: the driver names the answer
+once its head is there, and Firefox shows the page before until it has
+enough of the body. It answers no read of the tab meanwhile, so the request
+waits the 10 s of a read for it, beyond its own time, and then stops the load
+(`window.stop()` took 4 to 6 ms there). Where the read is answered the page
+came, and is left alone, though the driver reports it only 7 to 61 ms later
+(16 loads, 2026-12-20).
+
 Paper size and orientation of a PDF are the profile's (A4, portrait,
 backgrounds on): Firefox takes them from preferences, not per print, so
 the request's `format` and `landscape` are not honored on this engine.

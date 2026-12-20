@@ -686,14 +686,27 @@ describe('closeTab (F261)', () => {
         }
         return told === 1 ? Promise.reject(new Error('busy')) : Promise.resolve();
       };
-      await closeTab(close, again, () => new Promise((resolve) => setTimeout(resolve, 5)));
+      const wait = () => new Promise((resolve) => setTimeout(resolve, 5));
+      await expect(closeTab(close, again, wait)).resolves.toBe(true);
       expect(told).toBe(forgotten);
     }
     // A tab that cannot be closed any more is gone.
-    await closeTab(
+    const closed = closeTab(
       () => Promise.reject(new Error('Target closed')),
       () => Promise.reject(new Error('never asked')),
     );
+    await expect(closed).resolves.toBe(true);
+  });
+
+  it('gives a tab up that never closes, though nothing answers for it', async () => {
+    const never = () => new Promise<never>(() => undefined);
+    let told = 0;
+    const again = () => {
+      told += 1;
+      return never();
+    };
+    await expect(closeTab(never, again, () => Promise.resolve())).resolves.toBe(false);
+    expect(told).toBe(10);
   });
 });
 

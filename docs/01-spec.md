@@ -2369,8 +2369,10 @@ Firefox, which asks for nothing again once it shows its own page):
   failed, also where it is Chrome's own next try of one that did, where it
   is the request's own typed load (the page a navigation starts from
   included) and ran out of the request's time, where its document's time is
-  over (the read limit, 10 s, from when it was asked), and where the flow's
-  caller went away;
+  over (the read limit, 10 s, from when it was asked), where it was
+  answered but the tab showed nothing of it and answered no read for that
+  limit (Firefox, whose driver names an answer before its page), and where
+  the flow's caller went away;
 - when its time is over, where it was younger than that and the tab still
   waits for it: a form the last step submitted or a page's own redirect is
   let arrive, and its cookies are kept, since a person who clicked would
@@ -2398,6 +2400,8 @@ a stop before it ends none of its reloads (a page the tab showed before the
 load was asked for is an earlier failure's, and is not it); one that fails or
 takes longer is a warning in the sidecar's log, never a failure of the
 request, and the next request takes a fresh tab whatever it names.
+A tab that is closed while its load fails may stay open in Chrome: it is
+told again, ten times at most, a second apart.
 
 **A page that moves under the hand (F192).** A page may send the tab on by
 itself (a meta refresh, a script) while the persona's hand reads where it
