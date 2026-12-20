@@ -622,8 +622,11 @@ pub(crate) struct FetchRequest {
     pub(crate) persona: Option<PersonaHints>,
     /// The pacing; ignored, and reported as ignored, when the domain's
     /// policy locks pacing. In a browser the gap is a floor under the time
-    /// on the page, so a faster profile shortens nothing there. Not at
-    /// level 0, which the site's own limits pace.
+    /// on the page, so a faster profile shortens nothing there. A custom
+    /// profile also sets how many pages one persona reads of the site in a
+    /// day (`daily_cap_per_persona_per_domain`; 300 under `human`, what a
+    /// person reads in a whole day): more than that from one address looks
+    /// like a bot. Not at level 0, which the site's own limits pace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) pacing: Option<PacingField>,
     /// What a browser waits for; at level 2 and 3.

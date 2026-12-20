@@ -418,7 +418,9 @@ export interface paths {
          * @description The answer is `200` with the result whenever a fetch was made, whatever
          *     the site did: a block is `outcome`, with `block` saying who and how. A
          *     request that cannot be made as asked is a problem document with a
-         *     stable `code`. A fetch that takes longer than the server's wall time
+         *     stable `code`. How much is asked of a site is the caller's to decide:
+         *     past what its visitors read there in a day the answer says so in
+         *     `advisories`, and the page is fetched all the same. A fetch that takes longer than the server's wall time
          *     (180 s unless configured) is answered `202` and carried on as a job
          *     (`job_id`); `GET /v1/results/{id}` has its result when it ends, also
          *     after a restart of the server.
@@ -447,7 +449,9 @@ export interface paths {
          *
          *     `201` with the job, which then runs in the background: read it with
          *     `GET /v1/jobs/{id}` and its items with `GET /v1/jobs/{id}/items`, or
-         *     name a `webhook` to be told. With an `Idempotency-Key` header the same
+         *     name a `webhook` to be told. A job that asks a site for more pages than
+         *     its visitors read there in a day is accepted like any other, and says so
+         *     in `advisories`. With an `Idempotency-Key` header the same
          *     request within a day is answered `200` with the job it made the first
          *     time (`Idempotency-Replayed: true`), and another request under that key
          *     is `409 idempotency_key_reused`. Nothing is stored for a job that is
@@ -638,6 +642,29 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description Something the caller should know of a request that was accepted. It
+         *     changes nothing: the request is fetched as asked.
+         */
+        Advisory: {
+            /** @description What it is about, as a stable name. */
+            code: components["schemas"]["AdvisoryCode"];
+            /** @description The same in words. */
+            detail: string;
+            /** @description Those sites, the most days first; at most 20 of them. */
+            sites: components["schemas"]["SiteVolume"][];
+            /**
+             * Format: int64
+             * @description How many sites of the request it is true of.
+             * @example 1
+             */
+            sites_total: number;
+        };
+        /**
+         * @description What an advisory is about. The names are stable.
+         * @enum {string}
+         */
+        AdvisoryCode: "volume_over_a_day";
         /** @description Any JSON value. */
         AnyJson: unknown;
         /** @description End the flow unless a condition holds: exactly one of the two is given. */
@@ -956,7 +983,9 @@ export interface components {
              * Format: int32
              * @description How many personas read one site for the batch at a time; 1 unless
              *     said, at most the `domain_concurrency` of the pacing in force for
-             *     the site (3 under `human`). More is refused, not reduced.
+             *     the site (3 under `human`). More is refused, not reduced. Each
+             *     reads from an address of its own, so more visitors read more in a
+             *     day without one address reading more than a person does.
              * @example 1
              */
             visitors?: number | null;
@@ -1065,6 +1094,11 @@ export interface components {
             /** @description The vendor, for example `cloudflare`. */
             vendor: string;
         };
+        /**
+         * @description What of the request would change an advisory.
+         * @enum {string}
+         */
+        ChangedBy: "visitors" | "pacing";
         /** @description What readiness was found to be. */
         Checks: {
             /** @description The database answers. */
@@ -1537,6 +1571,11 @@ export interface components {
         /** @description The answer to a fetch that is not finished: `202`. */
         FetchAccepted: {
             /**
+             * @description As in the answer to a fetch that ended in time; absent when there is
+             *     nothing to say, and from `GET /v1/results/{id}`.
+             */
+            advisories?: components["schemas"]["Advisory"][];
+            /**
              * Format: uuid
              * @description The request's id.
              */
@@ -1700,6 +1739,14 @@ export interface components {
         };
         /** @description The result of a fetch (spec §16.5). */
         FetchResult: {
+            /**
+             * @description What the caller should know of the request; absent when there is
+             *     nothing. `volume_over_a_day`: with this page the key has begun more
+             *     pages of the site today than its visitors read there in a day. Only
+             *     in the answer to the fetch itself: `GET /v1/results/{id}` and an item
+             *     of a job never have it, and a page served from the cache is no visit.
+             */
+            advisories?: components["schemas"]["Advisory"][];
             /**
              * @description What was stored of the page, by kind (`dom_html`, `raw_body`,
              *     `screenshot`, `pdf`): ids for `GET /v1/artifacts/{id}`. The page a
@@ -2115,6 +2162,13 @@ export interface components {
         JobTypeField: "batch" | "flow" | "crawl";
         /** @description A job (spec §16.6). */
         JobView: {
+            /**
+             * @description What the caller should know of the job, as it was when the job was
+             *     accepted; absent when there was nothing. `volume_over_a_day`: the
+             *     job asks a site for more pages than its visitors read there in a
+             *     day. The job runs as asked all the same.
+             */
+            advisories?: components["schemas"]["Advisory"][];
             /** @description Whether a cancel was asked for. */
             cancel_requested: boolean;
             crawl?: components["schemas"]["CrawlView"] | null;
@@ -3003,6 +3057,59 @@ export interface components {
             scout: string;
             /** @description The site: the registrable domain of the host that was named. */
             site: string;
+        };
+        /** @description The volume asked of one site, with the numbers an advisory rests on. */
+        SiteVolume: {
+            /**
+             * @description What of the request would change that; empty when nothing would
+             *     (the site's policy locks the pacing, and a visitor more is not to
+             *     be had).
+             */
+            changed_by: components["schemas"]["ChangedBy"][];
+            /**
+             * Format: int64
+             * @description How many days those visitors need for `pages` and `pages_today`
+             *     together; at least 2.
+             * @example 3
+             */
+            days: number;
+            /**
+             * Format: int64
+             * @description The pages this request asks of it: 1 for a fetch, the items of a
+             *     batch, the `goto` steps of a flow, the `max_pages` of a crawl (the
+             *     most it may ask of any one of its sites).
+             * @example 900
+             */
+            pages: number;
+            /**
+             * Format: int32
+             * @description The most pages one of them reads there in a day at the pacing in
+             *     force: its daily cap, or fewer where its gaps and breaks leave no
+             *     room for that many.
+             * @example 300
+             */
+            pages_per_visitor_per_day: number;
+            /**
+             * Format: int64
+             * @description The pages this key had begun there before, since midnight UTC, as
+             *     far as the server remembers: it counts them in memory, and forgets
+             *     them when it restarts.
+             * @example 0
+             */
+            pages_today: number;
+            /**
+             * @description The site: a host, as the pacing and the daily cap count it.
+             * @example example.org
+             */
+            site: string;
+            /**
+             * Format: int32
+             * @description The visitors in force: how many personas read the site at a time.
+             *     A job's `visitors`; 1 in a session and for a flow; for a fetch
+             *     outside a session, the `domain_concurrency` of the pacing.
+             * @example 1
+             */
+            visitors: number;
         };
         /** @description How reading one sitemap file went. */
         SitemapView: {

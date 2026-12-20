@@ -69,16 +69,18 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::JoinSet;
 use tracing::Instrument;
+use url::Url;
 use uuid::Uuid;
 
 use super::request::{
     Checks, FlowJob, JobRequest, StepKeep, plan_flow, stored_progress, stored_request,
 };
 use super::webhook::{self, WebhookSender};
+use crate::advisory::site_of;
 use crate::error::{ApiError, ErrorCode};
 use crate::fetch::request::{FetchRequest, Planned, lost_credential, plan};
 use crate::fetch::terms::{CacheUse, settle};
-use crate::fetch::{conflict_of, scout_conflict};
+use crate::fetch::{conflict_of, gotos_of, scout_conflict};
 use crate::state::{ApiState, EngineParts};
 
 mod crawl;
@@ -814,6 +816,16 @@ impl Work {
         self.state.store().attempts().list_for_request(id).await
     }
 
+    /// Counts a page a persona begins on its site among those of the key's
+    /// day there: what the next advisory on that site goes by.
+    fn begins_on(&self, page: &Url) {
+        if let Some(site) = site_of(page) {
+            self.state
+                .limits()
+                .begin_on_site(self.key.id, &site, 1, self.now());
+        }
+    }
+
     /// Counts a page against the key's daily budget; `Err` with the time
     /// to come back when it is used up.
     async fn spend_page(&self) -> Result<(), ItemEnd> {
@@ -1018,8 +1030,13 @@ impl Work {
                 .has_cached(&planned.order)
                 .await
                 .unwrap_or(false);
-            if !held && let Err(end) = self.spend_page().await {
-                return end;
+            if !held {
+                if let Err(end) = self.spend_page().await {
+                    return end;
+                }
+                if planned.level != Level::Plain {
+                    self.begins_on(&planned.order.url);
+                }
             }
         }
         let request = item.request_id.unwrap_or_default();
@@ -1917,6 +1934,11 @@ impl Runner {
             && let Err(end) = work.spend_page().await
         {
             return (id, keeps, end);
+        }
+        if earlier.is_none() {
+            for page in gotos_of(&planned.planned) {
+                work.begins_on(&page);
+            }
         }
         // The flow's request is written on its first open item, so that it
         // is found again when the job changes hands.

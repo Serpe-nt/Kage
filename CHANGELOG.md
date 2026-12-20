@@ -7,6 +7,18 @@ version's date is the day, in UTC, its tag was made.
 
 ## [Unreleased]
 
+### Added
+
+- **The API says when you ask a site for more than a day's reading (F87).**
+  The answer that accepts a fetch, a batch, a flow or a crawl has
+  `advisories` when a site is asked for more pages than the visitors in
+  force read there in a day at the pacing in force. Each names the site,
+  the pages asked for and begun today, the visitors, the pages one of them
+  reads in a day, the days it takes, and what would change it. Nothing is
+  refused and nothing is fetched differently: the daily cap stays a default
+  the caller may replace. The member is absent when there is nothing to say
+  (spec §16.7).
+
 ## [2.1.0] - 2026-12-21
 
 2.1.0 has the fixes of QA rounds two to four (rounds E to G) since 2.0.4.

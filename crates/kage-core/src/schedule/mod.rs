@@ -16,6 +16,8 @@
 //! - [`breaker`]: the circuit breaker of a domain (spec §8.3).
 //! - [`politeness`]: the pause after server errors in a row.
 //! - [`budget`]: the bandwidth budget of the proxy plan (decision D5).
+//! - [`reading`]: what a persona reads of a site in a day, for the notice a
+//!   caller gets who asks for more.
 //! - [`planner`]: the rules together: which waiting request leaves now, on
 //!   which persona, and when to look again.
 
@@ -25,5 +27,6 @@ pub mod day;
 pub mod planner;
 pub mod politeness;
 pub mod queue;
+pub mod reading;
 pub mod retry;
 pub mod selection;

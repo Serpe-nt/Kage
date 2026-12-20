@@ -49,8 +49,12 @@ Whoever runs Kage answers for how it is used.
   what it is: level 0 sends `User-Agent: kage/<version>` unless you name
   another client, and levels 1 and 2 behave like no person. A site's floor
   (`min_level`) is the operator's to set.
-- **Stay polite.** Default pacing is one human visitor per persona. Don't
-  raise it to read more than a person could.
+- **Stay polite.** A person who spends a whole day on one site reads some
+  300 pages of it, with breaks, from one address. That is the default for
+  one persona, and more from one address looks like a bot. You decide how
+  much to ask for: Kage fetches it, and
+  [tells you](docs/runbooks/api.md#when-you-ask-for-more-than-a-days-reading)
+  when it is more than a day's reading.
 - **`robots.txt` is a per-site choice.** Readers never ask for it, so asking
   marks the address that does. Kage asks only where the domain policy says
   `report` or `enforce`, from an address that never reads the site. Under

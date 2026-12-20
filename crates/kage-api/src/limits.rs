@@ -13,10 +13,15 @@
 //!   so a restart forgets nothing, read once a day per key and counted on
 //!   in memory.
 //!
+//! What a key has begun per site today is kept beside them ([`SiteDays`]). It
+//! limits nothing: it is for the advisory a caller gets who asks a site for
+//! more than its visitors read in a day (spec §16.7).
+//!
 //! The limits are a key's own (`api_keys`); a key that was made again with
 //! other limits gets a new state the next time it is seen.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -81,11 +86,24 @@ pub(crate) struct Admitted {
     _permit: OwnedSemaphorePermit,
 }
 
+/// The most pairs of a key and a site whose pages of the day are kept: a
+/// site beyond them counts as one nothing was asked of.
+const MAX_SITE_DAYS: usize = 10_000;
+
+/// The pages every key has begun on every site since midnight UTC. In memory
+/// only: a server that starts again begins at nothing.
+#[derive(Debug, Default)]
+struct SiteDays {
+    day: NaiveDate,
+    pages: HashMap<(ApiKeyId, String), u64>,
+}
+
 /// See the module documentation.
 #[derive(Debug)]
 pub(crate) struct Limits {
     global: Option<DefaultDirectRateLimiter>,
     keys: Mutex<HashMap<ApiKeyId, Arc<KeyState>>>,
+    sites: Mutex<SiteDays>,
     clock: DefaultClock,
 }
 
@@ -97,6 +115,7 @@ impl Limits {
             global: (requests_per_minute > 0)
                 .then(|| RateLimiter::direct(quota(requests_per_minute))),
             keys: Mutex::new(HashMap::new()),
+            sites: Mutex::new(SiteDays::default()),
             clock: DefaultClock::default(),
         }
     }
@@ -234,6 +253,52 @@ impl Limits {
         Ok(())
     }
 
+    /// Counts `pages` that `key` begins on `site`, and returns how many it
+    /// had begun there today before them.
+    pub(crate) fn begin_on_site(
+        &self,
+        key: ApiKeyId,
+        site: &str,
+        pages: u64,
+        now: DateTime<Utc>,
+    ) -> u64 {
+        let mut sites = self.sites.lock().unwrap_or_else(PoisonError::into_inner);
+        let today = now.date_naive();
+        if sites.day != today {
+            *sites = SiteDays {
+                day: today,
+                pages: HashMap::new(),
+            };
+        }
+        let full = sites.pages.len() >= MAX_SITE_DAYS;
+        match sites.pages.entry((key, site.to_owned())) {
+            Entry::Occupied(mut known) => {
+                let before = *known.get();
+                known.insert(before.saturating_add(pages));
+                before
+            }
+            Entry::Vacant(new) => {
+                if !full {
+                    new.insert(pages);
+                }
+                0
+            }
+        }
+    }
+
+    /// How many pages `key` has begun on `site` today.
+    pub(crate) fn begun_on_site(&self, key: ApiKeyId, site: &str, now: DateTime<Utc>) -> u64 {
+        let sites = self.sites.lock().unwrap_or_else(PoisonError::into_inner);
+        if sites.day != now.date_naive() {
+            return 0;
+        }
+        sites
+            .pages
+            .get(&(key, site.to_owned()))
+            .copied()
+            .unwrap_or_default()
+    }
+
     /// Forgets the keys that have nothing in flight and were not seen for
     /// two minutes, so that the map does not keep every key that was ever
     /// seen. By then a key's bucket is full again, and its day count is
@@ -265,7 +330,7 @@ mod tests {
     use kage_core::domain::{ApiKey, KeyLimits, Scope};
     use kage_core::ids::ApiKeyId;
 
-    use super::{FORGET_AFTER, Limits};
+    use super::{FORGET_AFTER, Limits, MAX_SITE_DAYS};
     use crate::error::{ApiError, ErrorCode};
 
     fn key(limits: KeyLimits) -> ApiKey {
@@ -307,6 +372,47 @@ mod tests {
         assert!((15..=20).contains(&wait), "{wait}");
         // Another key is not held by it.
         drop(all.admit(&self::key(limits(3, 10, None))).unwrap());
+    }
+
+    #[test]
+    fn the_pages_of_a_keys_day_on_a_site_are_counted_until_midnight() {
+        let all = Limits::new(0);
+        let (one, other) = (ApiKeyId::new(), ApiKeyId::new());
+        let noon = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
+        let last = Utc.with_ymd_and_hms(2026, 10, 11, 23, 59, 59).unwrap();
+        let next = Utc.with_ymd_and_hms(2026, 10, 12, 0, 0, 0).unwrap();
+
+        assert_eq!(all.begun_on_site(one, "a.example", noon), 0);
+        assert_eq!(all.begin_on_site(one, "a.example", 1, noon), 0);
+        assert_eq!(all.begin_on_site(one, "a.example", 2, last), 1);
+        assert_eq!(all.begun_on_site(one, "a.example", last), 3);
+        // Another site and another key are counted apart.
+        assert_eq!(all.begun_on_site(one, "b.example", last), 0);
+        assert_eq!(all.begun_on_site(other, "a.example", last), 0);
+        // A quiet key is forgotten, its day on a site is not.
+        all.forget_idle_at(Instant::now() + FORGET_AFTER);
+        assert_eq!(all.begun_on_site(one, "a.example", last), 3);
+        // Midnight UTC begins a new day.
+        assert_eq!(all.begun_on_site(one, "a.example", next), 0);
+        assert_eq!(all.begin_on_site(one, "a.example", 1, next), 0);
+        assert_eq!(all.begun_on_site(one, "a.example", next), 1);
+    }
+
+    #[test]
+    fn only_so_many_sites_are_remembered() {
+        let all = Limits::new(0);
+        let key = ApiKeyId::new();
+        let noon = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
+        for number in 0..MAX_SITE_DAYS {
+            all.begin_on_site(key, &format!("s{number}.example"), 1, noon);
+        }
+
+        assert_eq!(all.begin_on_site(key, "more.example", 1, noon), 0);
+
+        assert_eq!(all.begun_on_site(key, "more.example", noon), 0);
+        // One that is known goes on being counted.
+        assert_eq!(all.begin_on_site(key, "s0.example", 1, noon), 1);
+        assert_eq!(all.begun_on_site(key, "s0.example", noon), 2);
     }
 
     #[test]

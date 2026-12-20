@@ -38,6 +38,7 @@ use utoipa::openapi::schema::Schema;
 use utoipa::{PartialSchema, ToSchema};
 
 use super::crawl::CrawlJob;
+use crate::advisory::Advisory;
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::extract::typed_value;
 use crate::fetch::request::{
@@ -163,7 +164,9 @@ pub(crate) struct BatchJob {
     pub(crate) defaults: Option<Map<String, Value>>,
     /// How many personas read one site for the batch at a time; 1 unless
     /// said, at most the `domain_concurrency` of the pacing in force for
-    /// the site (3 under `human`). More is refused, not reduced.
+    /// the site (3 under `human`). More is refused, not reduced. Each
+    /// reads from an address of its own, so more visitors read more in a
+    /// day without one address reading more than a person does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(minimum = 1, example = 1)]
     pub(crate) visitors: Option<u32>,
@@ -1661,19 +1664,30 @@ pub(crate) fn canonical(value: &Value) -> Value {
 /// often its webhook hears of its progress.
 pub(crate) const PROGRESS_EVERY: &str = "progress_every";
 
+/// What the caller was told of the job when it was accepted.
+const ADVISORIES: &str = "advisories";
+
 /// What a stored batch says in place of its items: how many it had.
 const ITEM_COUNT: &str = "item_count";
 
 /// The job as it is stored: what was accepted, without the webhook's
 /// secret and URL (kept apart, the secret sealed) and, for a batch,
-/// without its items (kept as items). [`stored_request`] reads it back.
-pub(crate) fn stored_spec(request: &JobRequest, items: usize) -> ApiResult<Value> {
+/// without its items (kept as items); with it what the caller was told of
+/// the job. [`stored_request`] reads it back.
+pub(crate) fn stored_spec(
+    request: &JobRequest,
+    items: usize,
+    advisories: &[Advisory],
+) -> ApiResult<Value> {
     let mut spec = serde_json::to_value(request).map_err(|error| ApiError::internal(&error))?;
     if let Value::Object(members) = &mut spec {
         let progress = request.webhook().and_then(|webhook| webhook.progress_every);
         members.remove("webhook");
         if let Some(every) = progress {
             members.insert(PROGRESS_EVERY.to_owned(), json!(every));
+        }
+        if !advisories.is_empty() {
+            members.insert(ADVISORIES.to_owned(), json!(advisories));
         }
         if matches!(request, JobRequest::Batch(_)) {
             members.remove("urls");
@@ -1698,8 +1712,16 @@ pub(crate) fn stored_request(spec: &Value) -> Result<JobRequest, serde_json::Err
     if let Value::Object(members) = &mut spec {
         members.remove(PROGRESS_EVERY);
         members.remove(ITEM_COUNT);
+        members.remove(ADVISORIES);
     }
     serde_json::from_value(spec)
+}
+
+/// What the caller was told of a stored job when it was accepted.
+pub(crate) fn stored_advisories(spec: &Value) -> Vec<Advisory> {
+    spec.get(ADVISORIES)
+        .and_then(|told| serde_json::from_value(told.clone()).ok())
+        .unwrap_or_default()
 }
 
 /// How often a stored job's webhook hears of its progress: every so many
@@ -1723,8 +1745,9 @@ mod tests {
 
     use super::{
         Checks, FlowJob, JobRequest, canonical, plan_batch, plan_flow, plan_webhook,
-        stored_progress, stored_request, stored_spec,
+        stored_advisories, stored_progress, stored_request, stored_spec,
     };
+    use crate::advisory::Advisory;
     use crate::error::{ApiError, ErrorCode};
 
     const PACING: &str = include_str!(concat!(
@@ -2498,6 +2521,28 @@ mod tests {
     }
 
     #[test]
+    fn what_the_caller_was_told_is_kept_beside_the_request_and_no_part_of_it() {
+        let request = job(json!({ "type": "crawl", "seeds": ["https://shop.example/"] }));
+        let told: Vec<Advisory> = serde_json::from_value(json!([{
+            "code": "volume_over_a_day", "detail": "much", "sites_total": 1,
+            "sites": [{ "site": "shop.example", "pages": 900, "pages_today": 0, "visitors": 1,
+                        "pages_per_visitor_per_day": 300, "days": 3, "changed_by": ["pacing"] }],
+        }]))
+        .unwrap();
+
+        let spec = stored_spec(&request, 0, &told).unwrap();
+
+        assert_eq!(stored_advisories(&spec), told);
+        assert_eq!(stored_request(&spec).unwrap(), request);
+        // A job of before, and one whose notice this release cannot read.
+        assert_eq!(stored_advisories(&json!({})), []);
+        assert_eq!(
+            stored_advisories(&json!({ "advisories": [{ "code": "new" }] })),
+            []
+        );
+    }
+
+    #[test]
     fn a_job_is_stored_without_its_secret_and_hashed_whatever_the_order_of_its_members() {
         let request = job(json!({
             "type": "batch",
@@ -2507,7 +2552,8 @@ mod tests {
                          "progress_every": 5 },
         }));
 
-        let spec = stored_spec(&request, 1).unwrap();
+        let spec = stored_spec(&request, 1, &[]).unwrap();
+        assert!(spec.get("advisories").is_none());
 
         let text = spec.to_string();
         assert!(
@@ -2528,7 +2574,7 @@ mod tests {
             "actions": [{ "action": "goto", "url": "https://shop.example/" }],
         }));
         assert_eq!(
-            stored_spec(&flow, 2).unwrap()["actions"][0]["action"],
+            stored_spec(&flow, 2, &[]).unwrap()["actions"][0]["action"],
             "goto"
         );
         assert_eq!(flow.session_id(), Some("s-1"));
@@ -2583,18 +2629,18 @@ mod tests {
             }
             let plain = job(body.clone());
             assert_eq!(
-                stored_request(&stored_spec(&plain, 2).unwrap()).unwrap(),
+                stored_request(&stored_spec(&plain, 2, &[]).unwrap()).unwrap(),
                 job(expected.clone()),
                 "{kind}"
             );
-            assert_eq!(stored_progress(&stored_spec(&plain, 2).unwrap()), None);
+            assert_eq!(stored_progress(&stored_spec(&plain, 2, &[]).unwrap()), None);
 
             // And so is one whose webhook asks to hear of its progress:
             // what is kept of the webhook beside the request is no member
             // of the request.
             let mut with_webhook = body;
             with_webhook["webhook"] = webhook.clone();
-            let spec = stored_spec(&job(with_webhook), 2).unwrap();
+            let spec = stored_spec(&job(with_webhook), 2, &[]).unwrap();
             assert_eq!(spec["progress_every"], 5, "{kind}");
             assert_eq!(stored_progress(&spec), Some(5), "{kind}");
             assert_eq!(stored_request(&spec).unwrap(), job(expected), "{kind}");
