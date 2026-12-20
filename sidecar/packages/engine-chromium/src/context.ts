@@ -59,37 +59,61 @@ const LOG_LEVELS: Readonly<Record<string, ConsoleLevel>> = {
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** The page Chrome shows in place of a document it could not load. */
-const ERROR_PAGE = 'chrome-error://';
-
 /**
- * How long the stop of a load that failed waits for that page, and how often
- * it looks (F261): far longer than the session waits for the stop, for a
- * machine so loaded that Chrome shows the page late.
+ * How long the stop of a load that failed waits for the page Chrome shows in
+ * place of the document, and how often it looks (F261): far longer than the
+ * session waits for the stop, for a machine so loaded that the page is late.
  */
 const ERROR_PAGE_WAIT_MS = 30_000;
+/** How long the next step after a load that failed waits for that page. */
+const ERROR_PAGE_SETTLE_MS = 2000;
 const ERROR_PAGE_LOOK_MS = 50;
 
 /**
- * Stops the tab of a load that failed once Chrome shows its own page for it:
- * it is that page which loads the address again by itself, and a stop before
- * it ends nothing (F261). No stop is sent to a tab that was closed meanwhile,
- * nor where the page never came.
+ * Waits until the tab shows Chrome's own page for the load that failed
+ * (F261, {@link DocumentRequests.failureShown}).
+ *
+ * @returns whether the page came; `false` where it did not within `limitMs`
+ *   or the tab was closed.
  */
-export async function stopErrorPage(
-  page: { url(): string; isClosed(): boolean },
-  stop: () => Promise<unknown>,
+export async function errorPageCame(
+  shown: () => boolean,
+  isClosed: () => boolean,
+  limitMs: number,
   wait: (ms: number) => Promise<unknown> = (ms) => pause(ms, undefined, { ref: false }),
-): Promise<void> {
-  for (let waited = 0; waited <= ERROR_PAGE_WAIT_MS; waited += ERROR_PAGE_LOOK_MS) {
-    if (page.isClosed()) {
-      return;
-    }
-    if (page.url().startsWith(ERROR_PAGE)) {
-      await stop();
-      return;
+): Promise<boolean> {
+  for (let waited = 0; waited <= limitMs && !isClosed(); waited += ERROR_PAGE_LOOK_MS) {
+    if (shown()) {
+      return true;
     }
     await wait(ERROR_PAGE_LOOK_MS);
+  }
+  return false;
+}
+
+/** How long a tab has to close before Chrome is told again. */
+const CLOSE_AGAIN_MS = 1000;
+
+/**
+ * Closes a tab. Chrome says yes to a close that comes in the moment its own
+ * page replaces the document of a load that failed, and keeps the tab
+ * (measured on 155), and the driver waits for the end of it for ever: so it
+ * is told again until the tab is gone (the third review of #118).
+ *
+ * @param close the driver's close, which settles once the tab is gone.
+ * @param again tells Chrome once more.
+ */
+export async function closeTab(
+  close: () => Promise<unknown>,
+  again: () => Promise<unknown>,
+  wait: (ms: number) => Promise<unknown> = (ms) => pause(ms, undefined, { ref: false }),
+): Promise<void> {
+  const gone = close().then(
+    () => true,
+    () => true,
+  );
+  while (!(await Promise.race([gone, wait(CLOSE_AGAIN_MS).then(() => false)]))) {
+    await again().catch(() => undefined);
   }
 }
 
@@ -271,6 +295,16 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     tab.session.on('Network.requestWillBeSent', (event) => {
       requests.requested(event);
     });
+    // From the driver, which hears of a page as it comes: a question to the
+    // page waits for its process, under load for seconds (F261).
+    tab.page.on('framenavigated', (frame) => {
+      if (frame === tab.page.mainFrame()) {
+        requests.shows(frame.url());
+      }
+    });
+    tab.session.on('Network.loadingFailed', (event) => {
+      requests.failed(event);
+    });
     tab.session.on('Network.responseReceivedExtraInfo', (event) => {
       requests.seen(event);
     });
@@ -314,7 +348,10 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     const previous = this.tab;
     this.tab = next;
     this.driverPage = this.adopt(next);
-    await previous.page.close().catch(() => undefined);
+    await closeTab(
+      () => previous.page.close(),
+      () => previous.session.send('Page.close'),
+    );
     await previous.session.detach().catch(() => undefined);
   }
 
@@ -377,26 +414,32 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     if (error.net_error === null || error.code === 'aborted') {
       return;
     }
-    for (
-      let waited = 0;
-      waited < 2000 && !this.tab.page.url().startsWith(ERROR_PAGE);
-      waited += 50
-    ) {
-      await sleep(50);
-    }
+    await this.showsFailure(ERROR_PAGE_SETTLE_MS);
+  }
+
+  /** Waits until the open tab shows Chrome's own page for its latest load, which failed. */
+  private showsFailure(limitMs: number): Promise<boolean> {
+    // The tab of now, and its requests.
+    const { tab, requests } = this;
+    return errorPageCame(
+      () => requests.failureShown(),
+      () => tab.page.isClosed(),
+      limitMs,
+    );
   }
 
   /**
    * `WebContents::Stop`, which is what Chrome's own Stop button calls. On
    * Chrome's error page it also ends the reloads Chrome makes of it by
    * itself, until the next error page comes: so the one on its way is
-   * waited for first (F261, {@link stopErrorPage}).
+   * waited for first, and nothing is stopped where it does not come (F261).
    */
   async stopLoading(failed: boolean): Promise<void> {
     // The tab of now: a stop that comes late stops no other.
-    const { page, session } = this.tab;
-    const stop = () => session.send('Page.stopLoading');
-    await (failed ? stopErrorPage(page, stop) : stop());
+    const { session } = this.tab;
+    if (!failed || (await this.showsFailure(ERROR_PAGE_WAIT_MS))) {
+      await session.send('Page.stopLoading');
+    }
   }
 
   async screenshot(

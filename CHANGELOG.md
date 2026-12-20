@@ -73,10 +73,10 @@ version's date is the day, in UTC, its tag was made.
   browser's Stop button does, once everything of the result was read:
   with the navigation, flow or self-test where the load failed, where the
   request's own load ran out of its time, where 10 s have passed since it
-  was asked for, and where the caller went away. Anything younger, such as
-  a form a flow's last step submitted, is let arrive with its cookies, and
-  is stopped if it has not come 10 s after it was asked for, or as it
-  fails. Results are what they were, no request waits for such a load,
+  was asked for, and where a flow's caller went away. Anything younger,
+  such as a form a flow's last step submitted, is let arrive with its
+  cookies, and is stopped if it has not come 10 s after it was asked for,
+  or as it fails. Results are what they were, no request waits for such a load,
   and a page that came is left alone.
 - **A crawl's retry that waits by itself keeps only who tried it
   (review of #109, F240).** It kept who it might not have when it began

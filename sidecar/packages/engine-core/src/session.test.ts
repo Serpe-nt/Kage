@@ -266,7 +266,9 @@ const sleep = (ms: number) =>
  * `Location` is empty, another's names an address (the third review of
  * #112). One with
  * `unanswered` in it is asked for and runs out of its time, the tab going
- * on waiting for it (F261); one with `brokenoff` in it is asked for and broken off with no answer, the tab
+ * on waiting for it (F261), with `challenged` in it once its proxy asked
+ * for the credentials and it was asked for again, as Firefox does; one with `askslate=<ms>` is asked for only after that long;
+ * one with `brokenoff` in it is asked for and broken off with no answer, the tab
  * still on the page before, as Chrome breaks off a `304` it kept no page
  * for; with `stuck` in it too, the page before answers no read from then on.
  * One with `stays=<what>` leaves the tab on the page before, which fetches,
@@ -510,7 +512,11 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
       },
       mainFrame: () => mainFrame,
       frames: () => [mainFrame],
-      goto: (url, options) => {
+      goto: async (url, options) => {
+        const askedLate = new URL(url, 'http://a.test/').searchParams.get('askslate');
+        if (askedLate !== null) {
+          await sleep(Number(askedLate));
+        }
         driven.loaded.push(url);
         // The document the tab showed: a load the browser breaks off leaves it.
         const shownUri = documentUri;
@@ -535,7 +541,13 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
         if (url.includes('unanswered')) {
           // The site never answers: the load runs out of its time, and the
           // tab goes on waiting (F261).
-          emit('request', answer(url).request());
+          const challenge = answer(url, 407);
+          emit('request', challenge.request());
+          if (url.includes('challenged')) {
+            emit('response', challenge);
+            emit('requestfinished', challenge.request());
+            emit('request', answer(url).request());
+          }
           return sleep(options.timeout).then(() => {
             throw new Error(`Timeout ${String(options.timeout)}ms exceeded.`);
           });
@@ -3868,6 +3880,37 @@ describe('the load a request leaves behind in its tab (F261)', () => {
     expect(tabs.stops).toEqual([false]);
   });
 
+  it('is stopped so where Firefox asked again after its proxy’s challenge, on a self-test’s later page too', async () => {
+    const { on, tabs } = session(2000);
+    const pages = ['/a', '/unanswered?challenged'].map((address, index) => ({
+      id: String(index),
+      url: site(address),
+      kind: 'probe',
+    }));
+    // Its second try comes after a pause.
+    await on.selftest({ pages, settle_ms: 0, timeout_ms: 20 } as never, env);
+    expect(tabs.stops).toEqual([false]);
+  }, 20_000);
+
+  it('is stopped so where it is the page a navigation was to start from', async () => {
+    const { on, tabs } = session(2000);
+    const result = await on.navigate(
+      {
+        url: site('/b'),
+        wait: { until: 'load' },
+        capture,
+        timeout_ms: 50,
+        behavior: {
+          seed: PERSONA_SEED,
+          entry: { strategy: 'link', from_url: site('/unanswered') },
+        },
+      },
+      env,
+    );
+    expect(result.error).not.toBeNull();
+    expect(tabs.stops).toEqual([false]);
+  });
+
   // Firefox's tab answers its reads meanwhile, so its request is over while
   // what the page began is still young: for 2 s here, which no stall of the
   // machine uses up before the request, a few milliseconds' work, is over.
@@ -3926,9 +3969,10 @@ describe('the load a request leaves behind in its tab (F261)', () => {
   it('is stopped in no tab of a later request', async () => {
     const { on, tabs } = young();
     await navigate(on, `${waiting}&reads`);
-    // The next request waits in the same tab when that load's time is over.
-    const next = { url: site('/b'), wait: { until: 'load' as const }, capture, tab: 'job' };
-    expect((await on.navigate({ ...next, dwell_ms: PAST_ITS_TIME_MS }, env)).error).toBeNull();
+    // The next request has the same tab when that load's time is over,
+    // and its own load, which would be told from that one, is asked for later.
+    const next = site(`/b?askslate=${String(PAST_ITS_TIME_MS)}`);
+    expect((await navigate(on, next)).error).toBeNull();
     expect(tabs.fresh).toBe(0);
     expect(tabs.stops).toEqual([]);
   });
@@ -3970,6 +4014,32 @@ describe('the load a request leaves behind in its tab (F261)', () => {
     expect((await navigate(on, site('/b'))).error).toBeNull();
     expect(tabs.fresh).toBe(0);
     expect(tabs.stops).toEqual([true]);
+  });
+
+  it('is stopped at once where it is Chrome’s own next try of a load that failed', async () => {
+    const { on, tabs } = young();
+    tabs.failure = 'net::ERR_CONNECTION_RESET';
+    // The flow's end meets one on its way.
+    await on.flow(
+      {
+        actions: [
+          { action: 'goto', url: site('/a') },
+          { action: 'wait_for', ms: 20 },
+        ],
+        capture,
+      },
+      env,
+      (event) => {
+        if (event.type === 'step' && event.action === 'wait_for') {
+          tabs.sendOn(site('/dead'), true);
+          tabs.sendOn(site('/dead'));
+        }
+      },
+    );
+    expect(tabs.stops).toEqual([false]);
+    // And one that begins all the same once the request is over.
+    tabs.sendOn(site('/dead'));
+    expect(tabs.stops).toEqual([false, false]);
   });
 
   it('is stopped where it failed, the browser’s own page still to come', async () => {

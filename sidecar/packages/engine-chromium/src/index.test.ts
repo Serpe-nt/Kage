@@ -28,8 +28,10 @@ import {
   captureWhenDrawn,
   chromeBrands,
   classifyNavigationError,
+  closeTab,
   cpuListOf,
   detectChromeVersion,
+  errorPageCame,
   formatCpuList,
   generateFingerprint,
   launchPlan,
@@ -40,7 +42,6 @@ import {
   personaCpus,
   prepareProfile,
   profilePaths,
-  stopErrorPage,
   suiteVersion,
 } from './index.js';
 
@@ -666,38 +667,64 @@ describe('captureWhenDrawn', () => {
   });
 });
 
-describe('stopErrorPage (F261)', () => {
-  const tab = (shownAfter: number, closedAfter = Number.POSITIVE_INFINITY) => {
-    const seen = { waited: 0, stoppedAt: [] as number[] };
-    const page = {
-      url: () => (seen.waited >= shownAfter ? 'chrome-error://chromewebdata/' : 'http://a.test/'),
-      isClosed: () => seen.waited >= closedAfter,
-    };
-    const stop = () => {
-      seen.stoppedAt.push(seen.waited);
-      return Promise.resolve();
-    };
+describe('closeTab (F261)', () => {
+  it('tells Chrome again until the tab is gone, and a tab that closes nothing twice', async () => {
+    for (const forgotten of [0, 1, 3]) {
+      let told = 0;
+      let gone: () => void = () => undefined;
+      const close = () =>
+        new Promise<void>((resolve) => {
+          gone = resolve;
+          if (forgotten === 0) {
+            resolve();
+          }
+        });
+      const again = () => {
+        told += 1;
+        if (told === forgotten) {
+          gone();
+        }
+        return told === 1 ? Promise.reject(new Error('busy')) : Promise.resolve();
+      };
+      await closeTab(close, again, () => new Promise((resolve) => setTimeout(resolve, 5)));
+      expect(told).toBe(forgotten);
+    }
+    // A tab that cannot be closed any more is gone.
+    await closeTab(
+      () => Promise.reject(new Error('Target closed')),
+      () => Promise.reject(new Error('never asked')),
+    );
+  });
+});
+
+describe('errorPageCame (F261)', () => {
+  /** A tab that shows Chrome's page after `comesAfter` ms of waiting. */
+  const tab = (comesAfter: number, closedAfter = Number.POSITIVE_INFINITY) => {
+    const seen = { waited: 0 };
     const wait = (ms: number) => {
       seen.waited += ms;
       return Promise.resolve();
     };
-    return { seen, run: () => stopErrorPage(page, stop, wait) };
+    const shown = () => seen.waited >= comesAfter;
+    const closed = () => seen.waited >= closedAfter;
+    return { seen, came: () => errorPageCame(shown, closed, 30_000, wait) };
   };
 
-  it('stops the tab as Chrome shows its page, however late that is', async () => {
+  it('waits for the page, however late', async () => {
     for (const after of [0, 100, 3000]) {
-      const { seen, run } = tab(after);
-      await run();
-      expect(seen.stoppedAt).toEqual([after]);
+      const { seen, came } = tab(after);
+      await expect(came()).resolves.toBe(true);
+      expect(seen.waited).toBe(after);
     }
   });
 
-  it('stops nothing where the tab was closed meanwhile, or the page never comes', async () => {
-    for (const { seen, run } of [tab(3000, 1000), tab(Number.POSITIVE_INFINITY)]) {
-      await run();
-      expect(seen.stoppedAt).toEqual([]);
-      expect(seen.waited).toBeLessThan(60_000);
-    }
+  it('says so where the tab was closed meanwhile, or the page never comes', async () => {
+    const closed = tab(3000, 1000);
+    await expect(closed.came()).resolves.toBe(false);
+    expect(closed.seen.waited).toBe(1000);
+    const never = tab(Number.POSITIVE_INFINITY);
+    await expect(never.came()).resolves.toBe(false);
+    expect(never.seen.waited).toBeGreaterThanOrEqual(30_000);
   });
 });
 

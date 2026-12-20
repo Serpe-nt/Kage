@@ -993,6 +993,8 @@ interface DocumentState {
    * began (the third and fourth reviews of #112).
    */
   loadAsked: DriverRequest | string | undefined;
+  /** The answer the state held as that request went out (F261). */
+  loadFrom: DriverResponse | null;
   /**
    * A flow's `goto` the browser broke off at an answer that holds no page
    * (a `204` or `205`, or a `304` it kept no page for; QA round four,
@@ -1099,6 +1101,7 @@ const newDocument = (restored: string | null = null): DocumentState => ({
   sentTo: null,
   sentFrom: null,
   loadAsked: undefined,
+  loadFrom: null,
   brokenOff: null,
 });
 
@@ -1817,13 +1820,17 @@ export class PageSession {
                 };
             this.loadFailed = false;
             if (!carried) {
-              const load = this.document.loadAsked;
-              if (typeof load === 'string' && plainAddress(asked.url()) === plainAddress(load)) {
+              // Firefox asks again, in a request of its own, once its proxy
+              // wanted the credentials (a `407`, which is no answer of the
+              // page; measured on Camoufox 156): the load's all the same.
+              const { loadAsked: load, loadFrom, response } = this.document;
+              const typed = typeof load === 'object' && response === loadFrom ? load.url() : load;
+              if (typeof typed === 'string' && plainAddress(asked.url()) === plainAddress(typed)) {
                 this.document.loadAsked = asked;
+                this.document.loadFrom = response;
               }
               if (this.idle) {
-                // The page left there sends the tab on: no request waits.
-                this.stopLater(this.sending);
+                void this.seeToIdle(this.sending);
               }
               // The reads under way wait for this navigation's document now.
               for (const rearm of [...this.rearming]) {
@@ -2033,19 +2040,8 @@ export class PageSession {
       return;
     }
     if (error.code === 'timeout') {
-      const { loadAsked } = state;
-      const waits = this.sending;
-      // Firefox reports a typed load's request twice, the second as one of
-      // its own (measured on Camoufox 156): it is known by its address, no
-      // page having come.
-      if (
-        waits !== null &&
-        typeof loadAsked === 'object' &&
-        (waits.chain === loadAsked ||
-          (waits.from === null &&
-            plainAddress(waits.chain.url()) === plainAddress(loadAsked.url())))
-      ) {
-        this.overdue = waits.chain;
+      if (this.sending?.chain === state.loadAsked) {
+        this.overdue = this.sending?.chain ?? null;
       }
       return;
     }
@@ -3228,9 +3224,16 @@ export class PageSession {
       throw new EngineError('invalid_request', `the entry ${entry.strategy} needs from_url`);
     }
     const left = () => Math.max(1, deadline - Date.now());
+    // A load of the request's own, until it ended (F261).
+    const state = this.document;
+    state.loadAsked = from;
     const first = await this.page
       .goto(from, { waitUntil: 'load', timeout: left() })
-      .catch(() => null);
+      .catch((thrown: unknown) => {
+        this.loadEnded(this.parts.driver.classifyError(thrown), state);
+        return null;
+      });
+    state.loadAsked = undefined;
     const observation = await this.observe().catch(() => emptyObservation);
     if (first === null || first.status() >= 400 || findInterstitial(observation) !== null) {
       // The page to start from did not load, or shows a wall. Nothing is
@@ -3943,8 +3946,8 @@ export class PageSession {
    *
    * - at once, a load that failed, the request's own typed load that ran
    *   out of its time, a load whose time is over
-   *   ({@link PageSession.timeOver}), and whatever is under way when the
-   *   caller went away;
+   *   ({@link PageSession.timeOver}), Chrome's own next try of one that
+   *   failed, and whatever is under way when a flow's caller went away;
    * - once its time is over, anything younger that the tab still waits for
    *   then, and what the page left there begins by itself afterwards: the
    *   form a last step submitted is let arrive, with the cookies of its
@@ -3972,23 +3975,32 @@ export class PageSession {
       }
       return;
     }
-    if (request.callerLeft || waits.chain === this.overdue || Date.now() >= this.timeOver(waits)) {
+    if (request.callerLeft || waits.chain === this.overdue) {
       await this.stopLoad(false);
       return;
     }
-    this.stopLater(waits);
+    await this.seeToIdle(waits);
   }
 
-  /** Stops a load of a tab no request has once its time is over, if the tab still waits for it then (F261). */
-  private stopLater(waits: Sending): void {
+  /**
+   * Stops the load a tab no request has waits for: at once where its time
+   * is over, or where the tab shows the browser's own page, whose load is
+   * Chrome's asking again by itself; else once its time is over, if the tab
+   * still waits for it then (F261).
+   */
+  private async seeToIdle(waits: Sending): Promise<void> {
     clearTimeout(this.lateStop);
+    if (isBrowserErrorPage(this.page.url()) || Date.now() >= this.timeOver(waits)) {
+      await this.stopLoad(false);
+      return;
+    }
     this.lateStop = setTimeout(
       () => {
         if (this.sending?.chain === waits.chain) {
           void this.stopLoad(false);
         }
       },
-      Math.max(0, this.timeOver(waits) - Date.now()),
+      this.timeOver(waits) - Date.now(),
     );
     // It keeps no process alive that has nothing else to do.
     this.lateStop.unref();

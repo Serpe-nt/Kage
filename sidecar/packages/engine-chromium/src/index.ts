@@ -8,7 +8,8 @@ export {
   ChromiumContext,
   captureWhenDrawn,
   classifyNavigationError,
-  stopErrorPage,
+  closeTab,
+  errorPageCame,
 } from './context.js';
 export {
   DEFAULT_POLL_MS,

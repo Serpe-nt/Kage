@@ -640,7 +640,8 @@ setInterval(() => {
   '/cdn-cgi/challenge-platform/polling': (_req, res) => html(res, page('Check', '<p>check</p>')),
   // The connection closes without an answer, after `ms` milliseconds:
   // every time, or with `times` only the first so many times the page is
-  // asked for under one `as`, and then the page comes (F261).
+  // asked for under one `as`, and then the page comes (F261). With `quick`
+  // the first so many times it closes at once.
   '/hangup': (req, res, url) => {
     const as = url.searchParams.get('as') ?? '';
     const asked = (hungUp.get(as) ?? 0) + 1;
@@ -649,7 +650,8 @@ setInterval(() => {
       html(res, page('Back', '<h1 id="back">Back again</h1>'), { 'cache-control': 'no-store' });
       return;
     }
-    setTimeout(() => req.socket.destroy(), Number(url.searchParams.get('ms') ?? '0'));
+    const quick = asked <= Number(url.searchParams.get('quick') ?? '0');
+    setTimeout(() => req.socket.destroy(), quick ? 0 : Number(url.searchParams.get('ms') ?? '0'));
   },
   // A form whose answer comes after `ms` milliseconds, sets a cookie and
   // says whether the browser still waited for it (F261).
