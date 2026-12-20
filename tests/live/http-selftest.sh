@@ -11,6 +11,11 @@
 # and not the pool: the pair moves through the pool by date, so with twenty
 # proxies each address is shown about once in ten runs.
 #
+# A proxy that does not open its tunnel is passed over for another, up to
+# two times a profile, and the output says which (F152): one dead proxy says
+# nothing of the fingerprint, and proxy-health.sh is the check that counts
+# it. The echo hears nothing of such a try, so it still sees two addresses.
+#
 # It contacts the Webshare API (one read of the list and of the account) and
 # the echo, and nothing else: never a target site. It requests no
 # replacement and changes no account setting. Run it through
@@ -90,12 +95,8 @@ node tests/live/pick-selftest-pair.mjs "${workdir}/proxies.json" "${workdir}/con
     > "${workdir}/pair.txt" || fail "no pair of proxies and profiles could be picked"
 
 status=0
-while read -r proxy profile; do
-    echo "    ${profile} through one proxy"
-    # A failing self-test still prints its report; the judge reads it.
-    kage selftest http --proxy "${proxy}" --profile "${profile}" --json \
-        > "${workdir}/${profile}.json" || status=1
-done < "${workdir}/pair.txt"
+node tests/live/run-http-selftests.mjs "${workdir}/pair.txt" "${workdir}" \
+    cargo run --quiet --locked --package kage -- || status=1
 
 node tests/live/check-http-selftest.mjs "${workdir}"/chrome_*.json "${workdir}"/firefox_*.json
 [ "${status}" -eq 0 ] || fail "a self-test command failed; its log is above"

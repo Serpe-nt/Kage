@@ -30,7 +30,7 @@ of its own build.
 |---|---|---|---|
 | `just ci` (`crates/kage-http/tests/fingerprints.rs`) | every change | the in-repo echo, in the test process | loopback only |
 | `kage selftest http` | when an operator asks | the operator's own, else a third party | one request through one proxy |
-| `tests/live/http-selftest.sh` (`just test-live`) | the gated live suite | the same choice | one request through each of two proxies |
+| `tests/live/http-selftest.sh` (`just test-live`) | the gated live suite | the same choice | one request through each of two proxies; one that opens no tunnel is passed over for another |
 
 The server never contacts a third-party echo on a timer. The scheduled
 check of each persona (spec §7.4, every 24 h) arrives with personas in M6

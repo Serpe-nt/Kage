@@ -1,11 +1,15 @@
-// Picks the two proxies and the two profiles of one live self-test run.
+// Picks the proxies and the two profiles of one live self-test run.
 //
 //   node pick-selftest-pair.mjs <proxy list json> <config check json> <day number>
 //
-// Prints two lines, `<proxy id> <profile>`: the newest Chrome profile and the
-// newest Firefox profile this build serves, each through one usable proxy.
-// The pair moves through the pool by the day number, so that an echo run by
-// someone else sees each address about once in (pool size / 2) runs.
+// Prints lines of `<profile> <proxy id> <place> of <pool size> (<country>)`:
+// the newest Chrome profile and the newest Firefox profile this build
+// serves, each with the usable proxies to try in turn, the day's first. The
+// day's pair moves through the pool by the day number, so that an echo run
+// by someone else sees each address about once in (pool size / 2) runs. The
+// others stand in for one that opens no tunnel
+// (run-http-selftests.mjs): they are the pairs of the days before, because
+// the ones after are the browser self-test's today (pick-browser-proxy.mjs).
 import { readFileSync } from "node:fs";
 
 const [listFile, configFile, dayText] = process.argv.slice(2);
@@ -24,8 +28,7 @@ if (!Number.isInteger(day) || day < 0) {
 const usable = new Set(["new", "healthy", "degraded"]);
 const proxies = JSON.parse(readFileSync(listFile, "utf8"))
   .proxies.filter((proxy) => usable.has(proxy.state))
-  .map((proxy) => proxy.id)
-  .sort();
+  .sort((a, b) => (a.id < b.id ? -1 : 1));
 if (proxies.length < 2) {
   console.error(`the pool has ${proxies.length} usable proxies; the self-test needs two`);
   process.exit(1);
@@ -36,7 +39,17 @@ const newest = (majors) => Math.max(...majors);
 const chrome = `chrome_${newest(profiles.chromium)}`;
 const firefox = `firefox_${newest(profiles.firefox)}`;
 
-const first = (2 * day) % proxies.length;
-const second = (2 * day + 1) % proxies.length;
-console.log(`${proxies[first]} ${chrome}`);
-console.log(`${proxies[second]} ${firefox}`);
+// No proxy twice, also in a pool smaller than the tries.
+const DAYS = 3;
+const taken = new Set();
+for (let back = 0; back < DAYS; back += 1) {
+  [chrome, firefox].forEach((profile, at) => {
+    const steps = 2 * (day - back) + at;
+    const place = ((steps % proxies.length) + proxies.length) % proxies.length;
+    if (!taken.has(place)) {
+      taken.add(place);
+      const { id, observed_country: observed, country } = proxies[place];
+      console.log(`${profile} ${id} ${place + 1} of ${proxies.length} (${observed ?? country ?? "country unknown"})`);
+    }
+  });
+}
