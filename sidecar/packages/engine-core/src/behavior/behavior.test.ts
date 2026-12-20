@@ -1122,6 +1122,7 @@ describe('a hand whose page a tab covers (F280)', () => {
         state.log.push('lifted');
         return Promise.resolve();
       },
+      random: () => stream('empty-tab:rig'),
     };
     return { state, cover };
   };
@@ -1179,13 +1180,57 @@ describe('a hand whose page a tab covers (F280)', () => {
     expect(overlaps).toBeGreaterThan(0);
   });
 
+  it('moves and presses after it as it would have without it, for the same seed', async () => {
+    const boxes = {
+      '#go': { x: 300, y: 300, width: 80, height: 40 },
+      '#q': { x: 200, y: 500, width: 300, height: 40 },
+      '#far': { x: 1000, y: 650, width: 120, height: 40 },
+    };
+    const run = async (away: boolean) => {
+      const { state, cover } = covering();
+      let keys = 0;
+      const { human, log } = rig({
+        boxes,
+        cover,
+        onKey: () => {
+          keys += 1;
+          // A tab the second key opened.
+          state.on ||= away && keys === 2;
+        },
+      });
+      state.on = away;
+      await human.click('#go');
+      await human.click('#q');
+      await human.type('hello there', { typos: false });
+      // One that the text's last key opened, in front as the next key comes.
+      state.on = away;
+      await human.press('Tab');
+      await human.click('#far');
+      return {
+        lifted: state.lifted,
+        hand: log
+          .filter((line) => /^(move|down|key) /.test(line))
+          .map((line) => line.replace(/ @\d+$/, '')),
+      };
+    };
+    const still = await run(false);
+    const away = await run(true);
+    expect([still.lifted, away.lifted]).toEqual([0, 3]);
+    expect(away.hand).toEqual(still.hand);
+  });
+
   it('presses no button, key or wheel before it, and not in the moment the page is back', async () => {
     for (const act of ['click', 'press', 'scroll'] as const) {
       const { state, cover } = covering();
-      const { human, log, elapsed } = rig({
+      let keyAt = Number.NaN;
+      const rigged = rig({
         cover,
         boxes: { '#go': { x: 300, y: 300, width: 80, height: 40 } },
+        onKey: () => {
+          keyAt = Number.isNaN(keyAt) ? rigged.elapsed() : keyAt;
+        },
       });
+      const { human, log, elapsed } = rigged;
       state.log = log;
       let back = 0;
       const lifted = cover.lifted.bind(cover);
@@ -1204,6 +1249,10 @@ describe('a hand whose page a tab covers (F280)', () => {
       if (act === 'click') {
         const pressedAt = Number(/@(\d+)/.exec(log[first] ?? '')?.[1]) - 1000;
         expect(pressedAt - back).toBeGreaterThan(40);
+      }
+      if (act === 'press') {
+        // The hand goes from the mouse to the keyboard first.
+        expect(keyAt - back).toBeGreaterThanOrEqual(HUMAN_BOUNDS.handTravelMs[0] - 1);
       }
     }
   });
