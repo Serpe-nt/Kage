@@ -1,7 +1,7 @@
 name: image-scan
 
 # The images of `main` against today's advisories (F220). A pull request's
-# `images` job scans its images once, with the Trivy database of that day;
+# `image-checks` job scans its images once, with the Trivy database of that day;
 # an advisory published later shows only when the next release builds and
 # scans its images, as two zlib advisories did on 2.0.3's release day. Every
 # morning this builds the three images from `main` and runs the same scan as
