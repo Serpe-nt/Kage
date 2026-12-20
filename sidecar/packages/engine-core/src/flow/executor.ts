@@ -100,11 +100,15 @@ export interface FlowHost {
   /**
    * Keeps the flow's page the one the persona's hand and keys reach (F184):
    * a tab the page opened, which a browser shows in front of it, is put
-   * behind it again.
+   * behind it again. A tab whose site has not answered is looked at for a
+   * moment first, as a person looks at an empty tab (F280).
    *
+   * @param withinMs how long that look is waited for at most; without it, to its end.
+   * @returns the milliseconds that look was waited for; `null` when it was
+   *   not over, and the page is not in front yet.
    * @throws FlowStepError when a tab the page opened stays in front of it.
    */
-  keepFront(): Promise<void>;
+  keepFront(withinMs?: number): Promise<number | null>;
   /** The addresses of the tabs the flow's page opened since the last time this was asked (F184). */
   openedTabs(): string[];
   /**
@@ -606,6 +610,7 @@ export async function runFlow(
     const started = now();
     let left = deadline - started;
     let paced = 0;
+    let looked = 0;
     let capture: PageResult | null = null;
     let error: string | null = null;
     // When the step itself began; a failure before it (the pace, the tab in
@@ -621,10 +626,20 @@ export async function runFlow(
           left -= thought;
         }
         // Every step starts on the flow's page, never on a tab it opened (F184).
+        const own = action.timeout_ms ?? DEFAULT_STEP_TIMEOUT_MS;
         if (!READING.has(action.action)) {
-          await host.keepFront();
+          // A look at an empty tab takes of the step's time and the flow's (F280).
+          const within = Math.min(own, Math.max(0, left));
+          const waited = await host.keepFront(within);
+          if (waited === null) {
+            throw new FlowStepError(
+              `a tab the page opened, whose site has not answered, was still in front of the flow's page after the ${within} ms the step had`,
+            );
+          }
+          looked = waited;
+          left -= waited;
         }
-        const timeout = Math.min(action.timeout_ms ?? DEFAULT_STEP_TIMEOUT_MS, Math.max(0, left));
+        const timeout = Math.max(0, Math.min(own - looked, left));
         // The wall clock, not the flow's `now`: the host compares it with
         // when the browser asked for a navigation.
         stepBegan = Date.now();
@@ -638,8 +653,12 @@ export async function runFlow(
         );
         capture = performed.capture;
         // A tab the step opened goes behind the flow's page before the
-        // persona dwells there (F184).
-        await host.keepFront();
+        // persona dwells there (F184). A look at an empty one is waited for
+        // in what is left of the step's time, and else before the next step
+        // that acts: this one did its work.
+        await host.keepFront(
+          READING.has(action.action) ? 0 : Math.max(0, timeout - (Date.now() - stepBegan)),
+        );
         if (pacer !== null) {
           paced += await pacer.after(performed);
         }
@@ -657,6 +676,9 @@ export async function runFlow(
           if (unanswered !== null) {
             error = `${unanswered}; the step: ${error}`;
           }
+        }
+        if (looked > 0) {
+          error = `${error} (${Math.round(looked)} ms of the step's time passed at a tab the page had opened)`;
         }
       }
     }

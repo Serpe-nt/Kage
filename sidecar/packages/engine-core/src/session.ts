@@ -52,6 +52,8 @@ import {
   withoutInputGrant,
   withInputGrant,
   tempo,
+  EMPTY_TAB_LABEL,
+  drawEmptyTabLook,
   type BehaviorCounts,
   type Box,
   type InputDevice,
@@ -554,6 +556,12 @@ const TAB_REPORT_MS = 1500;
 /** How often a page put in front again is asked whether it has the focus, and the rest between two looks (F184). */
 const FRONT_LOOKS = 20;
 const FRONT_REST_MS = 50;
+/**
+ * How often in a row the persona goes back to a flow's page from a tab
+ * whose site has not answered: a page may open the next one the moment it
+ * has the focus again (F280).
+ */
+const EMPTY_TAB_LOOKS = 3;
 /** How many addresses of documents a session remembers its tab to have shown. */
 const SHOWN_LIMIT = 256;
 /** How often a page that still glides from the last flick is asked where it is, and the rest between two looks. */
@@ -1385,6 +1393,36 @@ const noInput = (): BehaviorCounts => ({
  * {@link SessionDriver}; everything here is the same code for both, which
  * is what keeps the engines' results comparable.
  */
+/** The persona's look at a tab whose site has not answered (F280). */
+interface EmptyTabLook {
+  /** Whether the persona is on its way back: the browser was told to put the page in front. */
+  over: boolean;
+  /** Settles once the browser has answered that. */
+  readonly ended: Promise<void>;
+  /** Ends it at once. */
+  readonly end: () => void;
+}
+
+/** The tabs the page of a flow opened (F184). */
+interface FlowTabs {
+  /** Those the persona was put back in front of. */
+  readonly fronted: Set<DriverTab>;
+  /** Those a step has reported. */
+  readonly reported: Set<DriverTab>;
+  /** Whether one whose site has not answered is in front of the page, as far as anybody asked the page since (F280). */
+  covered: boolean;
+  /** The look at such a tab that goes on. */
+  look: EmptyTabLook | null;
+  /** Whether the browser did not put the page in front after the last look. */
+  refused: boolean;
+  /** How many looks began since the page last kept the focus. */
+  looks: number;
+  /** How long the next look takes. */
+  readonly drawLook: () => number;
+  /** Hears that the persona is back at its page. */
+  readonly back: () => void;
+}
+
 export class PageSession {
   /** The open tab's use by the request it was given to last (F252). */
   private use: TabUse;
@@ -1547,8 +1585,7 @@ export class PageSession {
    * persona was put back in front of, and those a step has reported. `null`
    * outside a flow, where a tab a page opens is closed at once.
    */
-  private flowTabs: { readonly fronted: Set<DriverTab>; readonly reported: Set<DriverTab> } | null =
-    null;
+  private flowTabs: FlowTabs | null = null;
   /** Whether the open tab is being replaced by a fresh one (F96). */
   private replacing = false;
 
@@ -1569,8 +1606,8 @@ export class PageSession {
    * closed at once: nothing a page opens outlives the request it opened in,
    * or reaches another.
    *
-   * @param pending whether its site has not answered yet (F280): the flow
-   *   that runs closes it as it ends, if it does not answer before.
+   * @param pending whether its site has not answered yet (F280): a flow
+   *   looks at it for a moment and goes back to its page.
    */
   private tabOpened(pending: boolean): void {
     if (this.replacing) {
@@ -1580,7 +1617,9 @@ export class PageSession {
     }
     if (this.flowTabs === null) {
       void this.closeOtherTabs();
-    } else if (!pending) {
+    } else if (pending) {
+      this.lookAtEmptyTab(this.flowTabs);
+    } else {
       this.keepFront().catch(() => undefined);
     }
   }
@@ -1612,6 +1651,113 @@ export class PageSession {
   }
 
   /**
+   * A page of a flow opened a tab whose site has not answered (F280). The
+   * browser shows it, empty, in front of the flow's page: the persona looks
+   * at it for a moment and goes back. Tabs that open during that look are
+   * part of it. One that answers meanwhile is put behind the page at once,
+   * as ever, and ends the look.
+   */
+  private lookAtEmptyTab(tabs: FlowTabs): void {
+    tabs.covered = true;
+    if (tabs.look?.over === false) {
+      return;
+    }
+    tabs.looks += 1;
+    if (tabs.looks > EMPTY_TAB_LOOKS) {
+      // The persona goes back no more: this one stays in front.
+      return;
+    }
+    let end: () => void = () => undefined;
+    const ended = new Promise<void>((resolve) => {
+      end = resolve;
+    });
+    const back = async () => {
+      // A tab that opens from now on is one to look at anew.
+      look.over = true;
+      let refused = false;
+      if (this.flowTabs === tabs) {
+        // Chrome's word for it: its pages say that they have the focus
+        // whatever is in front of them (the driver has it emulated), so
+        // what is asked of the page below tells only in Firefox.
+        refused = await Promise.race([
+          this.parts.driver.front().then(
+            () => false,
+            () => true,
+          ),
+          sleep(FRONT_LOOKS * FRONT_REST_MS).then(() => true),
+        ]);
+      }
+      if (tabs.look === look) {
+        tabs.look = null;
+        tabs.refused = refused;
+      }
+      end();
+    };
+    const timer = setTimeout(() => void back(), tabs.drawLook());
+    const look: EmptyTabLook = {
+      over: false,
+      ended,
+      end: () => {
+        clearTimeout(timer);
+        tabs.look = null;
+        end();
+      },
+    };
+    tabs.look = look;
+  }
+
+  /**
+   * Waits until the persona is back from a tab whose site has not answered,
+   * and its page has the focus (F280).
+   *
+   * @returns as {@link FlowHost.keepFront}.
+   * @throws FlowStepError when the page does not get the focus.
+   */
+  private async backFromEmptyTab(tabs: FlowTabs, withinMs: number): Promise<number | null> {
+    const began = Date.now();
+    const left = () => withinMs - (Date.now() - began);
+    const looking = () => tabs.look !== null;
+    while (tabs.covered) {
+      if (tabs.look !== null) {
+        if (left() <= 0) {
+          return null;
+        }
+        const { ended } = tabs.look;
+        await (Number.isFinite(withinMs) ? Promise.race([ended, sleep(left())]) : ended);
+        this.mine();
+        continue;
+      }
+      if (withinMs === 0) {
+        return null;
+      }
+      // Looked at twice: a page may open the next tab as it gets the focus.
+      const stuck = () => tabs.refused || tabs.looks > EMPTY_TAB_LOOKS;
+      let seen = 0;
+      for (let look = 0; look < FRONT_LOOKS && !stuck() && seen < 2 && !looking(); look += 1) {
+        seen = (await this.focused()) ? seen + 1 : 0;
+        if (seen < 2) {
+          await sleep(FRONT_REST_MS);
+        }
+      }
+      this.mine();
+      if (looking()) {
+        continue;
+      }
+      if (stuck() || seen < 2) {
+        throw new FlowStepError(
+          tabs.looks > EMPTY_TAB_LOOKS
+            ? `the page opened a tab in front of itself again each of the ${EMPTY_TAB_LOOKS} times the persona came back to it`
+            : "a tab the page opened, whose site has not answered, stays in front of the flow's page",
+        );
+      }
+      tabs.covered = false;
+      tabs.looks = 0;
+      tabs.back();
+    }
+    return Date.now() - began;
+  }
+
+  /**
    * Keeps the flow's page the one the persona's hand and keys reach
    * (F184). A browser puts a tab a page opened in front of the page; the
    * page is put in front of it again, as a person who goes back to it does,
@@ -1619,14 +1765,25 @@ export class PageSession {
    * was reported yet is given a moment for the report: a driver may report
    * a tab only once its first document came.
    *
+   * @param withinMs how long a look at a tab whose site has not answered is waited for (F280).
+   * @returns as {@link FlowHost.keepFront}.
    * @throws FlowStepError when a tab the page opened stays in front of it.
    */
-  private async keepFront(): Promise<void> {
+  private async keepFront(withinMs = Number.POSITIVE_INFINITY): Promise<number | null> {
     this.mine();
     const tabs = this.flowTabs;
     if (tabs === null) {
-      return;
+      return 0;
     }
+    const others = this.parts.driver.otherTabs();
+    if (!tabs.covered || others.some((tab) => !tabs.fronted.has(tab))) {
+      await this.behindThePage(tabs);
+    }
+    return tabs.covered ? this.backFromEmptyTab(tabs, withinMs) : 0;
+  }
+
+  /** Puts the tabs that were reported behind the flow's page, as {@link PageSession.keepFront} says. */
+  private async behindThePage(tabs: FlowTabs): Promise<void> {
     const { driver } = this.parts;
     let others = driver.otherTabs();
     if (others.length === 0) {
@@ -1634,7 +1791,7 @@ export class PageSession {
         return;
       }
       const until = Date.now() + TAB_REPORT_MS;
-      while (others.length === 0 && Date.now() < until) {
+      while (others.length === 0 && !tabs.covered && Date.now() < until) {
         await sleep(FRONT_REST_MS);
         others = driver.otherTabs();
       }
@@ -1651,7 +1808,11 @@ export class PageSession {
       tabs.fronted.add(tab);
     }
     this.mine();
+    // The look at an empty tab is over too: the page comes in front of all.
+    tabs.look?.end();
     await driver.front();
+    tabs.refused = false;
+    tabs.looks = 0;
     for (let look = 0; look < FRONT_LOOKS; look += 1) {
       if (await this.focused()) {
         return;
@@ -3132,6 +3293,10 @@ export class PageSession {
         profile: this.profile,
         tempo: this.tempo,
         random: new SeededRandom(this.parts.personaSeed, `behavior:${requestSeed}`),
+        cover: {
+          on: () => this.flowTabs?.covered === true,
+          lifted: () => this.keepFront(),
+        },
       }),
     };
   }
@@ -4381,7 +4546,28 @@ export class PageSession {
     this.waitEndsBy = asked + (request.timeout_ms ?? DEFAULT_FLOW_TIMEOUT_MS);
     const page = this.page;
     // A tab the flow's page opens is the flow's until the flow ends (F184).
-    this.flowTabs = { fronted: new Set(), reported: new Set() };
+    // The flow's seed, drawn here when the request has none, is reported once
+    // anything was drawn from it.
+    const seed = request.behavior?.seed ?? randomBytes(32).toString('hex');
+    const looks: { drawn: SeededRandom | null } = { drawn: null };
+    this.flowTabs = {
+      fronted: new Set(),
+      reported: new Set(),
+      covered: false,
+      look: null,
+      refused: false,
+      looks: 0,
+      drawLook: () => {
+        // A stream of its own: the hand's draws are the same whether the
+        // page opened such a tab or not.
+        looks.drawn ??= new SeededRandom(this.parts.personaSeed, `${EMPTY_TAB_LABEL}:${seed}`);
+        this.tempo ??= tempo(this.parts.personaSeed);
+        return drawEmptyTabLook(this.tempo, looks.drawn);
+      },
+      back: () => {
+        acting.current?.human.backOnPage();
+      },
+    };
     const started = Date.now();
     const prefix = env.defaultArtifactPrefix;
     const acting: { current: { human: Human; seed: string } | null } = { current: null };
@@ -4483,7 +4669,7 @@ export class PageSession {
     };
     const host: FlowHost = {
       human: async () => {
-        acting.current ??= await this.human(request.behavior?.seed);
+        acting.current ??= await this.human(seed);
         return acting.current.human;
       },
       log: this.parts.log,
@@ -4653,7 +4839,7 @@ export class PageSession {
       extract: (options) => snapshot(options, null),
       screenshot: (options) => snapshot({ ...nothing, screenshot: options }, null),
       pdf: (options) => snapshot({ ...nothing, pdf: options }, null),
-      keepFront: () => this.keepFront(),
+      keepFront: (withinMs) => this.keepFront(withinMs),
       openedTabs: () => this.openedTabs(),
       unansweredNavigation: (stepBegan) => {
         const pending = this.pending();
@@ -4700,7 +4886,9 @@ export class PageSession {
         ok: outcome.ok,
         result,
         behavior:
-          done === null ? null : this.report(done.seed, done.human.counts, outcome.dwellMs, null),
+          done === null && looks.drawn === null
+            ? null
+            : this.report(seed, done?.human.counts ?? noInput(), outcome.dwellMs, null),
       });
     } finally {
       const request = working.getStore();

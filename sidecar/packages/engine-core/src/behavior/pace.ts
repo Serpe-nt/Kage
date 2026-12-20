@@ -93,8 +93,30 @@ export function drawPacedDwell(
  * piles up at either bound.
  */
 export function drawThinking(own: Tempo, random: SeededRandom): number {
-  const [shortest, longest] = HUMAN_BOUNDS.thinkingMs;
   const { median, sigma } = own.thinking;
+  return drawWithin(median, sigma, HUMAN_BOUNDS.thinkingMs, random);
+}
+
+/** Label of the stream the looks at empty tabs of one flow are drawn from. */
+export const EMPTY_TAB_LABEL = 'empty-tab';
+
+/**
+ * How long a persona looks at a tab its page opened and whose site has not
+ * answered, before it goes back to its page (F280): a log-normal around its
+ * own thinking time, inside the bounds of {@link HUMAN_BOUNDS}.
+ */
+export function drawEmptyTabLook(own: Tempo, random: SeededRandom): number {
+  const { emptyTabFactor, emptyTabSigma, emptyTabMs } = HUMAN_BOUNDS;
+  return drawWithin(own.thinking.median * emptyTabFactor, emptyTabSigma, emptyTabMs, random);
+}
+
+/** A log-normal, drawn again while it is out of its bounds. */
+function drawWithin(
+  median: number,
+  sigma: number,
+  [shortest, longest]: readonly [number, number],
+  random: SeededRandom,
+): number {
   for (let draw = 0; draw < MAX_REDRAWS; draw += 1) {
     const drawn = Math.round(random.logNormal(median, sigma));
     if (drawn >= shortest && drawn <= longest) {

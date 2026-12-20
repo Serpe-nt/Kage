@@ -244,6 +244,18 @@ the site sees its connection let go). Only targets created as a `page`
 count. A page Chrome renders ahead for the same tab is no target it tells
 of, and one for a new tab an `other` that goes within the millisecond.
 
+In a flow the persona looks at such a tab for 0.7 to 2 s and goes back to its
+page (spec §10.5). Whether the page is in front again is Chrome's word:
+`Page.bringToFront` activates the tab and answers within some 5 ms; one that
+fails, or takes longer than 1 s, fails the step. The page cannot say it. The
+driver switches `Emulation.setFocusEmulationEnabled` on for every tab, so
+`document.hasFocus()` is `true`, `visibilityState` `visible`, and no `blur`,
+`focus` or `visibilitychange` comes, while another tab is in front (measured
+on 155). Nor does the browser process name the tab in front, and the order
+of `Target.getTargets` does not tell. A tab that opens afterwards is told
+of by its event. Chrome opens one tab a script asks for with one press, and
+none without a press.
+
 The engine also gives a promise of the driver's that nobody waits for a
 handler, as it makes a tab its own (`driver-promise.ts`:
 `setRequestInterception(true)`, which patchright-core 1.63.0's `CRPage`

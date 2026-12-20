@@ -683,7 +683,9 @@ A flow is a script of steps in one browser, by one persona:
   (F184): the step during which it opened names its address in
   `opened_tabs`, no later step acts on it (the persona's hand and keys stay
   on the flow's page, and a step whose input could not reach it fails),
-  nothing of it is captured, and it is closed when the flow ends. To read
+  nothing of it is captured, and it is closed when the flow ends. Where the
+  site does not answer such a tab, the flow goes back to its page after 0.7
+  to 2 s (Chrome), which counts in that step's `duration_ms`. To read
   what such a link points to, `goto` its address.
 
 ### Crawls

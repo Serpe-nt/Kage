@@ -11,7 +11,7 @@ import type {
   Point,
   SurfaceMetrics,
 } from './device.js';
-import { BehaviorError, Human } from './human.js';
+import { BehaviorError, Human, type Cover } from './human.js';
 import {
   OVERSHOOT_MIN_DISTANCE,
   fittsTime,
@@ -23,9 +23,11 @@ import {
 } from './mouse.js';
 import {
   DEFAULT_TEMPO,
+  EMPTY_TAB_LABEL,
   MAX_REDRAWS,
   PACED_DWELL_SIGMA,
   TEMPO_LABEL,
+  drawEmptyTabLook,
   drawPacedDwell,
   drawThinking,
   tempo,
@@ -903,6 +905,25 @@ describe('the pace of a flow', () => {
     );
   });
 
+  it('looks at an empty tab for a moment of its own, never outside the bounds (F280)', () => {
+    const [shortest, longest] = HUMAN_BOUNDS.emptyTabMs;
+    const medians = SEEDS.slice(0, 6).map((each) => {
+      const draw = () => {
+        const random = stream(EMPTY_TAB_LABEL, each);
+        return Array.from({ length: 2000 }, () => drawEmptyTabLook(tempo(each), random));
+      };
+      const drawn = draw();
+      expect(draw()).toEqual(drawn);
+      const times = [...drawn].sort((a, b) => a - b);
+      expect(times[0]).toBeGreaterThanOrEqual(shortest);
+      expect(times.at(-1)).toBeLessThanOrEqual(longest);
+      // Nothing piles up at either bound.
+      expect(times.filter((time) => time === shortest || time === longest).length).toBeLessThan(20);
+      return times[1000] ?? 0;
+    });
+    expect(Math.max(...medians) - Math.min(...medians)).toBeGreaterThan(200);
+  });
+
   it('draws a dwell around the median it is given, and again when it falls below the floor', () => {
     const hand = motorProfile(seed);
     const draw = (pace: { median: number | null; floor: number }, count = 4000) => {
@@ -952,6 +973,10 @@ function rig(
     onKey?: (key: string) => void;
     /** Told of every key let up, after the release. */
     onKeyUp?: (key: string) => void;
+    /** The persona whose hand it is. */
+    hand?: string;
+    /** What is in front of the page (F280). */
+    cover?: Cover;
   } = {},
 ) {
   const log: string[] = [];
@@ -1067,9 +1092,10 @@ function rig(
   const human = new Human({
     device,
     surface,
-    profile: motorProfile(seed),
+    profile: motorProfile(options.hand ?? seed),
     random: stream('behavior:rig'),
     clock,
+    ...(options.cover === undefined ? {} : { cover: options.cover }),
   });
   return {
     human,
@@ -1083,6 +1109,105 @@ function rig(
     },
   };
 }
+
+describe('a hand whose page a tab covers (F280)', () => {
+  /** A page that is covered once `covers` says so, until the wait for it is over. */
+  const covering = () => {
+    const state = { on: false, lifted: 0, log: [] as string[] };
+    const cover: Cover = {
+      on: () => state.on,
+      lifted: () => {
+        state.on = false;
+        state.lifted += 1;
+        state.log.push('lifted');
+        return Promise.resolve();
+      },
+    };
+    return { state, cover };
+  };
+
+  it('types on once the page is back, with no key held down meanwhile and none lost', async () => {
+    const text = 'Hello there, the other stairs are here';
+    const held = (log: readonly string[]) => {
+      const down = new Set<string>();
+      for (const line of log) {
+        const [what, key = ''] = line.split(' ');
+        if (what === 'key') down.add(key);
+        if (what === 'keyup') down.delete(key);
+      }
+      return [...down];
+    };
+    // The hand that lets its keys up the latest, after the next went down.
+    const late = (each: string) => {
+      const { hold, interval } = motorProfile(each).typing;
+      return hold - interval;
+    };
+    const hand = SEEDS.reduce((best, each) => (late(each) > late(best) ? each : best));
+    let overlaps = 0;
+    for (let nth = 1; nth <= text.length; nth += 1) {
+      const { state, cover } = covering();
+      const at: number[] = [];
+      const { human, log, elapsed } = rig({
+        hand,
+        cover,
+        onKey: () => {
+          at.push(elapsed());
+          state.on = at.length === nth;
+        },
+      });
+      state.log = log;
+      await human.type(text, { typos: false });
+      expect([nth, state.lifted]).toEqual([nth, 1]);
+      const lifted = log.indexOf('lifted');
+      // Only a modifier stays down: the letter it is for comes after.
+      expect(held(log.slice(0, lifted)).filter((key) => key !== 'Shift')).toEqual([]);
+      const last = log.slice(0, lifted).findLastIndex((line) => line.startsWith('key '));
+      const down = held(log.slice(0, last + 1)).filter((key) => key !== 'Shift');
+      overlaps += down.length > 1 ? 1 : 0;
+      const keys = log.filter((line) => line.startsWith('key ')).map((line) => line.slice(4));
+      const typed = keys
+        .filter((key) => key !== 'Shift')
+        .map((key) => (key === 'space' ? ' ' : key));
+      expect(typed.join('')).toBe(text);
+      // Every key that went down came up, once.
+      expect(log.filter((line) => line.startsWith('keyup '))).toHaveLength(keys.length);
+      // What the wait took is not made up for: the keys keep their gaps.
+      const { human: free, elapsed: clock } = rig({ hand });
+      await free.type(text, { typos: false });
+      expect(elapsed() - clock()).toBeGreaterThanOrEqual(HUMAN_BOUNDS.handTravelMs[0] - 1);
+    }
+    expect(overlaps).toBeGreaterThan(0);
+  });
+
+  it('presses no button, key or wheel before it, and not in the moment the page is back', async () => {
+    for (const act of ['click', 'press', 'scroll'] as const) {
+      const { state, cover } = covering();
+      const { human, log, elapsed } = rig({
+        cover,
+        boxes: { '#go': { x: 300, y: 300, width: 80, height: 40 } },
+      });
+      state.log = log;
+      let back = 0;
+      const lifted = cover.lifted.bind(cover);
+      cover.lifted = () => {
+        back = elapsed();
+        return lifted();
+      };
+      state.on = true;
+      await (act === 'click'
+        ? human.click('#go')
+        : act === 'press'
+          ? human.press('Enter')
+          : human.scrollTo(0.2));
+      const first = log.findIndex((line) => /^(down|key|wheel) /.test(line));
+      expect([act, state.lifted, log.indexOf('lifted') < first]).toEqual([act, 1, true]);
+      if (act === 'click') {
+        const pressedAt = Number(/@(\d+)/.exec(log[first] ?? '')?.[1]) - 1000;
+        expect(pressedAt - back).toBeGreaterThan(40);
+      }
+    }
+  });
+});
 
 describe('a persona at its mouse and keyboard', () => {
   it('travels to an element, rests, and clicks inside it', async () => {

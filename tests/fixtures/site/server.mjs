@@ -671,8 +671,8 @@ setInterval(() => {
     html(res, page('Leaves', `<h1>Here for a moment</h1><script>addEventListener('load', () => setTimeout(() => { location.href = ${JSON.stringify(url.searchParams.get('to') ?? '/landing')}; }, ${Number(url.searchParams.get('ms') ?? '300')}));</script>`)),
   // A page whose button opens a tab of its own on `to`, `after` milliseconds
   // after the press (F280): by a script (`window`, or `noopener`), by a link
-  // with `target=_blank` (`link`), or from inside a frame (`frame`). Its
-  // other link leads to `next`, and opens the tab too.
+  // with `target=_blank` (`link`), or from inside a frame (`frame`).
+  // `on=key` opens it at the first key in the field too. Its other link leads to `next`, and opens the tab too.
   '/opens': (_req, res, url) => {
     const asked = (name, other) => url.searchParams.get(name) ?? other;
     const to = asked('to', '/held');
@@ -691,6 +691,7 @@ setInterval(() => {
         'Opens',
         `${opener}<p><a id="onward" href="${asked('next', '/landing')}">Onward</a></p><p><input id="q" style="width:520px;height:48px"></p>${openerRecorder('opener')}<script>
 const open = () => window.open(${JSON.stringify(to)}, '_blank'${how === 'noopener' ? ", 'noopener'" : ''});
+${asked('on', '') === 'key' ? "document.querySelector('#q').addEventListener('keydown', open, { once: true });" : ''}
 const opens = () => ${after > 0 ? `setTimeout(open, ${after})` : 'open()'};
 document.querySelector('button')?.addEventListener('click', opens);
 document.querySelector('#onward').addEventListener('click', opens);
