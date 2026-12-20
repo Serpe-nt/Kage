@@ -35,6 +35,7 @@ use serde_json::Value;
 use utoipa::ToSchema;
 
 use super::request::{EngineField, Include, Included, RefererStrategyField};
+use crate::advisory::Advisory;
 use crate::handle::Handles;
 use crate::schema::FreeForm;
 
@@ -545,6 +546,13 @@ pub(crate) struct FetchResult {
     pub(crate) cached_at: Option<DateTime<Utc>>,
     /// When the result was stored.
     pub(crate) created_at: DateTime<Utc>,
+    /// What the caller should know of the request; absent when there is
+    /// nothing. `volume_over_a_day`: with this page the key has begun more
+    /// pages of the site today than its visitors read there in a day. Only
+    /// in the answer to the fetch itself: `GET /v1/results/{id}` and an item
+    /// of a job never have it, and a page served from the cache is no visit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) advisories: Vec<Advisory>,
 }
 
 /// What the site's `robots.txt` says of the address (spec §14).
@@ -711,6 +719,10 @@ pub(crate) struct FetchAccepted {
     /// Where the result will be: `GET` it until it is `finished`.
     #[schema(example = "/v1/results/0199c1f2-6b7a-7c3e-9d41-2f8a5b6c7d8e")]
     pub(crate) result: String,
+    /// As in the answer to a fetch that ended in time; absent when there is
+    /// nothing to say, and from `GET /v1/results/{id}`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) advisories: Vec<Advisory>,
 }
 
 impl FetchAccepted {
@@ -720,6 +732,7 @@ impl FetchAccepted {
             state: ResultState::Running,
             job_id: None,
             result: format!("/v1/results/{id}"),
+            advisories: Vec::new(),
         }
     }
 
@@ -1026,6 +1039,7 @@ pub(crate) fn from_report(
         cached: false,
         cached_at: None,
         created_at: crate::stored(report.finished_at),
+        advisories: Vec::new(),
     }
 }
 
@@ -1091,6 +1105,7 @@ pub(crate) fn from_stored(
         // As the store keeps it: a result served from the cache was made
         // just now and must say what a read of it says later (F134).
         created_at: crate::stored(record.created_at),
+        advisories: Vec::new(),
     }
 }
 

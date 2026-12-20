@@ -62,6 +62,13 @@ impl DayRules {
         Duration::seconds((self.to_bed.0 - self.drift) - (self.up.1 + self.drift))
     }
 
+    /// How long a persona is awake on a day in the middle of both ranges.
+    pub fn usual_day(&self) -> Duration {
+        Duration::seconds(
+            i64::midpoint(self.to_bed.0, self.to_bed.1) - i64::midpoint(self.up.0, self.up.1),
+        )
+    }
+
     /// The longest a persona can be awake on one day.
     pub fn longest_day(&self) -> Duration {
         Duration::seconds((self.to_bed.1 + self.drift) - (self.up.0 - self.drift))
@@ -221,6 +228,8 @@ mod tests {
         // 22:30 minus 20: 13 h 20 min. From 06:10 to 00:50: 18 h 40 min.
         assert_eq!(rules.shortest_day(), Duration::minutes(13 * 60 + 20));
         assert_eq!(rules.longest_day(), Duration::minutes(18 * 60 + 40));
+        // In the middle, from 07:30 to 23:30.
+        assert_eq!(rules.usual_day(), Duration::hours(16));
 
         // A bedtime at or before the time of getting up is the next day's,
         // and a range may end where it began.

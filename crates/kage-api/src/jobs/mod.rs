@@ -35,6 +35,8 @@ pub(crate) mod view;
 pub mod webhook;
 pub(crate) mod worker;
 
+use std::collections::HashSet;
+
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -46,10 +48,12 @@ use kage_core::domain::{
     AuditOutcome, Job, JobItem, JobItemState, JobKind, JobOrigin, JobState, Level, Scope, SessionId,
 };
 use kage_core::ids::{JobId, JobItemId};
+use kage_core::policy::{PacingRequest, PolicySet};
 use kage_store::repo::Created;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::Sha256;
+use url::Url;
 use utoipa::IntoParams;
 
 use self::crawl::plan_crawl;
@@ -58,12 +62,13 @@ use self::request::{
     plan_flow, plan_webhook, stored_spec,
 };
 use self::view::{DeliveryView, JobItemView, JobItemsPage, JobView};
+use crate::advisory::{Advisory, Readers, Volumes, site_of};
 use crate::auth::Caller;
 use crate::error::{ApiError, ApiResult, ErrorCode, Problem};
 use crate::extract::{Body, Params};
 use crate::fetch::request::{FetchRequest, Included, Planned};
 use crate::fetch::result::{Bodies, Viewer, from_stored};
-use crate::fetch::{conflict_of, pinned, scout_conflict};
+use crate::fetch::{conflict_of, gotos_of, pinned, scout_conflict};
 use crate::state::ApiState;
 
 /// The header that names a job for a day.
@@ -310,7 +315,9 @@ async fn check_session(
 ///
 /// `201` with the job, which then runs in the background: read it with
 /// `GET /v1/jobs/{id}` and its items with `GET /v1/jobs/{id}/items`, or
-/// name a `webhook` to be told. With an `Idempotency-Key` header the same
+/// name a `webhook` to be told. A job that asks a site for more pages than
+/// its visitors read there in a day is accepted like any other, and says so
+/// in `advisories`. With an `Idempotency-Key` header the same
 /// request within a day is answered `200` with the job it made the first
 /// time (`Idempotency-Replayed: true`), and another request under that key
 /// is `409 idempotency_key_reused`. Nothing is stored for a job that is
@@ -405,23 +412,47 @@ pub(crate) async fn create(
         finished_at: None,
     };
     let mut crawl_start = None;
-    let (kind, items, level) = match &request {
+    let readers = |visitors: Option<u32>| {
+        if session.is_some() {
+            Readers::One
+        } else {
+            Readers::Asked(visitors.unwrap_or(1))
+        }
+    };
+    let told =
+        |readers, asked: Vec<Asked<'_>>| advisories_of(&state, &caller, &policies, readers, asked);
+    let (kind, items, level, advisories) = match &request {
         JobRequest::Batch(batch) => {
             let planned = plan_batch(batch, checks).await?;
             let orders: Vec<&Planned> = planned.iter().map(|item| &item.planned).collect();
             check_session(&state, &caller, session.as_ref(), &orders).await?;
             let level = shared_level(orders.iter().map(|order| order.level));
+            // A page of level 0 is read by nobody.
+            let advisories = told(
+                readers(batch.visitors),
+                orders
+                    .iter()
+                    .filter(|order| order.level != Level::Plain)
+                    .map(|order| (order.order.url.clone(), 1, order.order.pacing.as_ref()))
+                    .collect(),
+            );
             let items = planned
                 .into_iter()
                 .zip(0_u64..)
                 .map(|(planned, seq)| item(seq, planned.input, Some(planned.site)))
                 .collect::<Vec<JobItem>>();
-            (JobKind::Batch, items, level)
+            (JobKind::Batch, items, level, advisories)
         }
         JobRequest::Flow(flow) => {
             let planned = plan_flow(flow, checks).await?;
             let level = planned.planned.level.label();
             check_session(&state, &caller, session.as_ref(), &[&planned.planned]).await?;
+            let advisories = told(
+                Readers::One,
+                gotos_of(&planned.planned)
+                    .map(|url| (url, 1, planned.planned.order.pacing.as_ref()))
+                    .collect(),
+            );
             // One item per step, and one for the page the flow ends on.
             let mut items = Vec::with_capacity(flow.actions.len() + 1);
             for (step, seq) in flow.actions.iter().zip(0_u64..) {
@@ -431,18 +462,38 @@ pub(crate) async fn create(
             }
             let last = u64::try_from(items.len()).unwrap_or(u64::MAX);
             items.push(item(last, json!({ "final": true }), Some(planned.site)));
-            (JobKind::Flow, items, level)
+            (JobKind::Flow, items, level, advisories)
         }
         JobRequest::Crawl(crawl) => {
             let planned = plan_crawl(crawl, checks).await?;
             let seeds: Vec<&Planned> = planned.seeds.iter().collect();
             check_session(&state, &caller, session.as_ref(), &seeds).await?;
             let level = shared_level(seeds.iter().map(|seed| seed.level));
+            // `max_pages` is the crawl's, over all its sites: each is asked
+            // for at most that many, however many seeds it has.
+            let mut seen = HashSet::new();
+            let advisories = told(
+                readers(crawl.visitors),
+                seeds
+                    .iter()
+                    .filter(|seed| seed.level != Level::Plain)
+                    .map(|seed| {
+                        let url = seed.order.url.clone();
+                        let first = seen.insert(site_of(&url));
+                        let pages = if first {
+                            planned.start.progress.max_pages.into()
+                        } else {
+                            0
+                        };
+                        (url, pages, seed.order.pacing.as_ref())
+                    })
+                    .collect(),
+            );
             // A crawl has no items yet: one is added for every page it
             // asks a site for. Its `max_pages` counts against the key's
             // waiting items from now on (L2).
             crawl_start = Some(planned.start);
-            (JobKind::Crawl, Vec::new(), level)
+            (JobKind::Crawl, Vec::new(), level, advisories)
         }
     };
 
@@ -467,7 +518,7 @@ pub(crate) async fn create(
         api_key_id: caller.key.id,
         kind,
         state: JobState::Queued,
-        spec: stored_spec(&request, items.len())?,
+        spec: stored_spec(&request, items.len(), &advisories)?,
         idempotency_hash: key.as_ref().map(|_| hash),
         idempotency_until: key
             .as_ref()
@@ -545,6 +596,30 @@ pub(crate) async fn create(
         response.headers_mut().insert(LOCATION, location);
     }
     Ok(response)
+}
+
+/// Pages a job asks a site for: an address of it, how many, and the pacing
+/// the request names for them.
+type Asked<'a> = (Url, u64, Option<&'a PacingRequest>);
+
+/// What the caller should know of a job's volume: the pages each of its
+/// sites is asked for, against what the visitors it asked for read there
+/// in a day. Pages of level 0 are nobody's to read.
+fn advisories_of(
+    state: &ApiState,
+    caller: &Caller,
+    policies: &PolicySet,
+    readers: Readers,
+    asked: Vec<Asked<'_>>,
+) -> Vec<Advisory> {
+    let mut volumes = Volumes::new(state.config(), policies);
+    for (url, pages, pacing) in asked {
+        volumes.ask(&url, pages, pacing);
+    }
+    let now = state.clock().now();
+    Vec::from_iter(volumes.advisory(readers, |site| {
+        state.limits().begun_on_site(caller.key.id, site, now)
+    }))
 }
 
 /// The job this key made with this `Idempotency-Key` while the key still

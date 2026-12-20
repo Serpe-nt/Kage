@@ -144,6 +144,20 @@ impl Lognormal {
         Ok(())
     }
 
+    /// The spread of the part above `min`, on the log scale.
+    fn sigma(&self) -> f64 {
+        let floor = self.min.unwrap_or(0.0);
+        ((self.p95 - floor) / (self.median - floor)).ln() / Z95
+    }
+
+    /// See [`Distribution::mean`]. What a `max` cuts off is only bounded,
+    /// not taken out: it is at most the last 5 % of the draws.
+    fn mean(&self) -> f64 {
+        let floor = self.min.unwrap_or(0.0);
+        let mean = floor + (self.median - floor) * (self.sigma().powi(2) / 2.0).exp();
+        self.max.map_or(mean, |max| mean.min(max))
+    }
+
     /// Draws one value.
     ///
     /// With a `min` this is a shifted log-normal: `min` plus a log-normal
@@ -153,7 +167,7 @@ impl Lognormal {
     pub fn sample(&self, rng: &mut SeededRng) -> f64 {
         let floor = self.min.unwrap_or(0.0);
         let mu = (self.median - floor).ln();
-        let sigma = ((self.p95 - floor) / (self.median - floor)).ln() / Z95;
+        let sigma = self.sigma();
         for _ in 0..MAX_REDRAWS {
             let value = floor + (mu + sigma * rng.standard_normal()).exp();
             if self.max.is_none_or(|max| value <= max) {
@@ -234,6 +248,15 @@ impl Distribution {
         match self {
             Self::Lognormal(parameters) => parameters.sample(rng),
             Self::Uniform(parameters) => parameters.sample(rng),
+        }
+    }
+
+    /// The mean in milliseconds, what many draws come to on average; that
+    /// of a log-normal with a `max` is never above it.
+    pub fn mean(&self) -> f64 {
+        match self {
+            Self::Lognormal(parameters) => parameters.mean(),
+            Self::Uniform(parameters) => f64::midpoint(parameters.min, parameters.max),
         }
     }
 

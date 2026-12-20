@@ -32,6 +32,7 @@
 #![forbid(unsafe_code)]
 
 mod admin;
+mod advisory;
 mod auth;
 pub mod error;
 mod extract;
@@ -150,7 +151,12 @@ impl Modify for Security {
                        and leaves, for sites that need a browser but not a reader; 3 is a \
                        person. Below 3 Kage is not pretending to be a person; a request's \
                        level is the caller's responsibility, and a site's floor \
-                       (`min_level`) is the operator's. See docs/01-spec.md §16 and §25, \
+                       (`min_level`) is the operator's. How much is asked of a site is the \
+                       caller's decision too. A person who spends a whole day on one site \
+                       reads some 300 pages of it, with breaks, from one address, and more \
+                       from one address looks like a bot. A request that asks for more than \
+                       the site's visitors read there in a day is fetched all the same, and \
+                       its answer says so in `advisories`. See docs/01-spec.md §16 and §25, \
                        docs/runbooks/api.md and docs/runbooks/levels-and-egress.md.",
         license(name = "MIT OR Apache-2.0")
     ),

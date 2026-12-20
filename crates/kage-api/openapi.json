@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Kage API",
-    "description": "Self-hosted page fetching API. Every request but `/healthz`, `/readyz` and `/openapi.json` carries an API key as `Authorization: Bearer kage_<keyid>_<secret>`. Errors are RFC 9457 problem documents (`application/problem+json`) with a stable `code`; every answer carries `X-Request-Id`. A fetch that was made answers `200` whatever the site did: a block is the result's `outcome`, not an HTTP error. Every fetch names its camouflage `level`, and it costs what it says: 0 is a plain HTTP client that says it is Kage, for pages that can be read with curl; 1 is a persona's http client with its browser's wire fingerprint and no page behaviour (refused while no browser version has a verified profile); 2 is a persona's browser that loads the page and leaves, for sites that need a browser but not a reader; 3 is a person. Below 3 Kage is not pretending to be a person; a request's level is the caller's responsibility, and a site's floor (`min_level`) is the operator's. See docs/01-spec.md §16 and §25, docs/runbooks/api.md and docs/runbooks/levels-and-egress.md.",
+    "description": "Self-hosted page fetching API. Every request but `/healthz`, `/readyz` and `/openapi.json` carries an API key as `Authorization: Bearer kage_<keyid>_<secret>`. Errors are RFC 9457 problem documents (`application/problem+json`) with a stable `code`; every answer carries `X-Request-Id`. A fetch that was made answers `200` whatever the site did: a block is the result's `outcome`, not an HTTP error. Every fetch names its camouflage `level`, and it costs what it says: 0 is a plain HTTP client that says it is Kage, for pages that can be read with curl; 1 is a persona's http client with its browser's wire fingerprint and no page behaviour (refused while no browser version has a verified profile); 2 is a persona's browser that loads the page and leaves, for sites that need a browser but not a reader; 3 is a person. Below 3 Kage is not pretending to be a person; a request's level is the caller's responsibility, and a site's floor (`min_level`) is the operator's. How much is asked of a site is the caller's decision too. A person who spends a whole day on one site reads some 300 pages of it, with breaks, from one address, and more from one address looks like a bot. A request that asks for more than the site's visitors read there in a day is fetched all the same, and its answer says so in `advisories`. See docs/01-spec.md §16 and §25, docs/runbooks/api.md and docs/runbooks/levels-and-egress.md.",
     "contact": {
       "name": "serpe-nt"
     },
@@ -1630,7 +1630,7 @@
           "fetch"
         ],
         "summary": "Fetch one page.",
-        "description": "The answer is `200` with the result whenever a fetch was made, whatever\nthe site did: a block is `outcome`, with `block` saying who and how. A\nrequest that cannot be made as asked is a problem document with a\nstable `code`. A fetch that takes longer than the server's wall time\n(180 s unless configured) is answered `202` and carried on as a job\n(`job_id`); `GET /v1/results/{id}` has its result when it ends, also\nafter a restart of the server.",
+        "description": "The answer is `200` with the result whenever a fetch was made, whatever\nthe site did: a block is `outcome`, with `block` saying who and how. A\nrequest that cannot be made as asked is a problem document with a\nstable `code`. How much is asked of a site is the caller's to decide:\npast what its visitors read there in a day the answer says so in\n`advisories`, and the page is fetched all the same. A fetch that takes longer than the server's wall time\n(180 s unless configured) is answered `202` and carried on as a job\n(`job_id`); `GET /v1/results/{id}` has its result when it ends, also\nafter a restart of the server.",
         "operationId": "fetch",
         "requestBody": {
           "content": {
@@ -1802,7 +1802,7 @@
           "jobs"
         ],
         "summary": "Accept a job.",
-        "description": "A `batch` (pages fetched one after another), a `flow` (a script of\nsteps in one browser) or a `crawl` (a site read from its seeds along\nits links; it needs the `crawl` scope besides `jobs`).\n\n`201` with the job, which then runs in the background: read it with\n`GET /v1/jobs/{id}` and its items with `GET /v1/jobs/{id}/items`, or\nname a `webhook` to be told. With an `Idempotency-Key` header the same\nrequest within a day is answered `200` with the job it made the first\ntime (`Idempotency-Replayed: true`), and another request under that key\nis `409 idempotency_key_reused`. Nothing is stored for a job that is\nrefused.",
+        "description": "A `batch` (pages fetched one after another), a `flow` (a script of\nsteps in one browser) or a `crawl` (a site read from its seeds along\nits links; it needs the `crawl` scope besides `jobs`).\n\n`201` with the job, which then runs in the background: read it with\n`GET /v1/jobs/{id}` and its items with `GET /v1/jobs/{id}/items`, or\nname a `webhook` to be told. A job that asks a site for more pages than\nits visitors read there in a day is accepted like any other, and says so\nin `advisories`. With an `Idempotency-Key` header the same\nrequest within a day is answered `200` with the job it made the first\ntime (`Idempotency-Replayed: true`), and another request under that key\nis `409 idempotency_key_reused`. Nothing is stored for a job that is\nrefused.",
         "operationId": "create_job",
         "parameters": [
           {
@@ -2721,6 +2721,47 @@
   },
   "components": {
     "schemas": {
+      "Advisory": {
+        "type": "object",
+        "description": "Something the caller should know of a request that was accepted. It\nchanges nothing: the request is fetched as asked.",
+        "required": [
+          "code",
+          "detail",
+          "sites_total",
+          "sites"
+        ],
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/AdvisoryCode",
+            "description": "What it is about, as a stable name."
+          },
+          "detail": {
+            "type": "string",
+            "description": "The same in words."
+          },
+          "sites": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SiteVolume"
+            },
+            "description": "Those sites, the most days first; at most 20 of them."
+          },
+          "sites_total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many sites of the request it is true of.",
+            "example": 1,
+            "minimum": 0
+          }
+        }
+      },
+      "AdvisoryCode": {
+        "type": "string",
+        "description": "What an advisory is about. The names are stable.",
+        "enum": [
+          "volume_over_a_day"
+        ]
+      },
       "AnyJson": {
         "description": "Any JSON value."
       },
@@ -3058,7 +3099,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/PacingField",
-                "description": "The pacing; ignored, and reported as ignored, when the domain's\npolicy locks pacing. In a browser the gap is a floor under the time\non the page, so a faster profile shortens nothing there. Not at\nlevel 0, which the site's own limits pace."
+                "description": "The pacing; ignored, and reported as ignored, when the domain's\npolicy locks pacing. In a browser the gap is a floor under the time\non the page, so a faster profile shortens nothing there. A custom\nprofile also sets how many pages one persona reads of the site in a\nday (`daily_cap_per_persona_per_domain`; 300 under `human`, what a\nperson reads in a whole day): more than that from one address looks\nlike a bot. Not at level 0, which the site's own limits pace."
               },
               {
                 "type": "null"
@@ -3230,7 +3271,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "How many personas read one site for the batch at a time; 1 unless\nsaid, at most the `domain_concurrency` of the pacing in force for\nthe site (3 under `human`). More is refused, not reduced.",
+            "description": "How many personas read one site for the batch at a time; 1 unless\nsaid, at most the `domain_concurrency` of the pacing in force for\nthe site (3 under `human`). More is refused, not reduced. Each\nreads from an address of its own, so more visitors read more in a\nday without one address reading more than a person does.",
             "example": 1,
             "minimum": 1
           },
@@ -3443,6 +3484,14 @@
             "description": "The vendor, for example `cloudflare`."
           }
         }
+      },
+      "ChangedBy": {
+        "type": "string",
+        "description": "What of the request would change an advisory.",
+        "enum": [
+          "visitors",
+          "pacing"
+        ]
       },
       "Checks": {
         "type": "object",
@@ -4293,6 +4342,13 @@
           "result"
         ],
         "properties": {
+          "advisories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Advisory"
+            },
+            "description": "As in the answer to a fetch that ended in time; absent when there is\nnothing to say, and from `GET /v1/results/{id}`."
+          },
           "id": {
             "type": "string",
             "format": "uuid",
@@ -4421,7 +4477,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/PacingField",
-                "description": "The pacing; ignored, and reported as ignored, when the domain's\npolicy locks pacing. In a browser the gap is a floor under the time\non the page, so a faster profile shortens nothing there. Not at\nlevel 0, which the site's own limits pace."
+                "description": "The pacing; ignored, and reported as ignored, when the domain's\npolicy locks pacing. In a browser the gap is a floor under the time\non the page, so a faster profile shortens nothing there. A custom\nprofile also sets how many pages one persona reads of the site in a\nday (`daily_cap_per_persona_per_domain`; 300 under `human`, what a\nperson reads in a whole day): more than that from one address looks\nlike a bot. Not at level 0, which the site's own limits pace."
               },
               {
                 "type": "null"
@@ -4563,6 +4619,13 @@
           "created_at"
         ],
         "properties": {
+          "advisories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Advisory"
+            },
+            "description": "What the caller should know of the request; absent when there is\nnothing. `volume_over_a_day`: with this page the key has begun more\npages of the site today than its visitors read there in a day. Only\nin the answer to the fetch itself: `GET /v1/results/{id}` and an item\nof a job never have it, and a page served from the cache is no visit."
+          },
           "artifacts": {
             "type": "object",
             "description": "What was stored of the page, by kind (`dom_html`, `raw_body`,\n`screenshot`, `pdf`): ids for `GET /v1/artifacts/{id}`. The page a\nflow ended on may have no `pdf` though one was asked for and the flow\nsucceeded: the browser could not print it, and the sidecar's log says\nwhy.",
@@ -5659,6 +5722,13 @@
           "items_url"
         ],
         "properties": {
+          "advisories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Advisory"
+            },
+            "description": "What the caller should know of the job, as it was when the job was\naccepted; absent when there was nothing. `volume_over_a_day`: the\njob asks a site for more pages than its visitors read there in a\nday. The job runs as asked all the same."
+          },
           "cancel_requested": {
             "type": "boolean",
             "description": "Whether a cancel was asked for."
@@ -7316,6 +7386,68 @@
           "site": {
             "type": "string",
             "description": "The site: the registrable domain of the host that was named."
+          }
+        }
+      },
+      "SiteVolume": {
+        "type": "object",
+        "description": "The volume asked of one site, with the numbers an advisory rests on.",
+        "required": [
+          "site",
+          "pages",
+          "pages_today",
+          "visitors",
+          "pages_per_visitor_per_day",
+          "days",
+          "changed_by"
+        ],
+        "properties": {
+          "changed_by": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChangedBy"
+            },
+            "description": "What of the request would change that; empty when nothing would\n(the site's policy locks the pacing, and a visitor more is not to\nbe had)."
+          },
+          "days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many days those visitors need for `pages` and `pages_today`\ntogether; at least 2.",
+            "example": 3,
+            "minimum": 0
+          },
+          "pages": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The pages this request asks of it: 1 for a fetch, the items of a\nbatch, the `goto` steps of a flow, the `max_pages` of a crawl (the\nmost it may ask of any one of its sites).",
+            "example": 900,
+            "minimum": 0
+          },
+          "pages_per_visitor_per_day": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The most pages one of them reads there in a day at the pacing in\nforce: its daily cap, or fewer where its gaps and breaks leave no\nroom for that many.",
+            "example": 300,
+            "minimum": 0
+          },
+          "pages_today": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The pages this key had begun there before, since midnight UTC, as\nfar as the server remembers: it counts them in memory, and forgets\nthem when it restarts.",
+            "example": 0,
+            "minimum": 0
+          },
+          "site": {
+            "type": "string",
+            "description": "The site: a host, as the pacing and the daily cap count it.",
+            "example": "example.org"
+          },
+          "visitors": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The visitors in force: how many personas read the site at a time.\nA job's `visitors`; 1 in a session and for a flow; for a fetch\noutside a session, the `domain_concurrency` of the pacing.",
+            "example": 1,
+            "minimum": 0
           }
         }
       },

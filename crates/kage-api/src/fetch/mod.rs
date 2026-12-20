@@ -12,6 +12,8 @@
 //!    is settled against the policy of its site ([`terms`]).
 //! 4. The page counts against the key's daily budget, unless the response
 //!    cache holds it: a page that is not fetched is no page of the budget.
+//!    Then, too, the answer says when the key has begun more pages of the
+//!    site today than its visitors read in a day ([`crate::advisory`]).
 //! 5. The pipeline fetches, or answers from the cache. A block is a result
 //!    (`200` with its outcome), not an error.
 //! 6. A fetch that outlasts `scheduler.sync_wall_time` runs on as a job:
@@ -30,13 +32,14 @@ use axum::http::header::{HeaderValue, LOCATION, RETRY_AFTER};
 use axum::response::{IntoResponse, Response};
 use kage_browser::contract::FlowAction;
 use kage_core::domain::{Level, Persona, Scope, SessionId};
-use kage_core::policy::EffectivePolicy;
+use kage_core::policy::{EffectivePolicy, PolicySet};
 use kage_persona::identity::http_spec;
 use kage_scheduler::{SESSION_PERSONA_CONFLICT, SchedulerError, Synchronous};
 
 use self::request::{FetchRequest, Planned, kept_spec, plan, url_refused};
-use self::result::{FetchAccepted, Viewer, from_report, from_stored};
+use self::result::{FetchAccepted, FetchResult, Viewer, from_report, from_stored};
 use self::terms::{CacheUse, settle};
+use crate::advisory::{Advisory, Readers, Volumes, site_of};
 use crate::auth::Caller;
 use crate::error::{ApiError, ApiResult, ErrorCode, Problem};
 use crate::extract::Body;
@@ -88,7 +91,19 @@ pub(crate) async fn scout_conflict(
     persona: &Persona,
     planned: &Planned,
 ) -> Result<Option<&'static str>, SchedulerError> {
-    let gotos = planned
+    for url in std::iter::once(planned.order.url.clone()).chain(gotos_of(planned)) {
+        let scout = engine.pipeline.scout_at(&url).await?;
+        if scout == Some(persona.id) {
+            return Ok(Some("robots.scout"));
+        }
+    }
+    Ok(None)
+}
+
+/// The pages the `goto` steps of a request's flow load, the first included;
+/// none for a request without one.
+pub(crate) fn gotos_of(planned: &Planned) -> impl Iterator<Item = url::Url> + '_ {
+    planned
         .order
         .flow
         .iter()
@@ -96,14 +111,7 @@ pub(crate) async fn scout_conflict(
         .filter_map(|action| match action {
             FlowAction::Goto { url, .. } => url::Url::parse(url).ok(),
             _ => None,
-        });
-    for url in std::iter::once(planned.order.url.clone()).chain(gotos) {
-        let scout = engine.pipeline.scout_at(&url).await?;
-        if scout == Some(persona.id) {
-            return Ok(Some("robots.scout"));
-        }
-    }
-    Ok(None)
+        })
 }
 
 /// The persona of the session a request names.
@@ -216,12 +224,41 @@ pub(crate) fn failed_before_asking(error: &SchedulerError) -> ApiError {
     }
 }
 
+/// Counts the page as one the key begins on its site, and returns what the
+/// caller should know of that: nothing but when the site's visitors have
+/// more than a day's pages from this key today. A plain client (level 0)
+/// reads as nobody.
+fn begin(
+    state: &ApiState,
+    policies: &PolicySet,
+    caller: &Caller,
+    planned: &Planned,
+) -> Vec<Advisory> {
+    let url = &planned.order.url;
+    let Some(site) = site_of(url).filter(|_| planned.level != Level::Plain) else {
+        return Vec::new();
+    };
+    let before = state
+        .limits()
+        .begin_on_site(caller.key.id, &site, 1, state.clock().now());
+    let mut volumes = Volumes::new(state.config(), policies);
+    volumes.ask(url, 1, planned.order.pacing.as_ref());
+    let readers = if planned.session.is_some() {
+        Readers::One
+    } else {
+        Readers::SitesOwn
+    };
+    Vec::from_iter(volumes.advisory(readers, |_| before))
+}
+
 /// Fetch one page.
 ///
 /// The answer is `200` with the result whenever a fetch was made, whatever
 /// the site did: a block is `outcome`, with `block` saying who and how. A
 /// request that cannot be made as asked is a problem document with a
-/// stable `code`. A fetch that takes longer than the server's wall time
+/// stable `code`. How much is asked of a site is the caller's to decide:
+/// past what its visitors read there in a day the answer says so in
+/// `advisories`, and the page is fetched all the same. A fetch that takes longer than the server's wall time
 /// (180 s unless configured) is answered `202` and carried on as a job
 /// (`job_id`); `GET /v1/results/{id}` has its result when it ends, also
 /// after a restart of the server.
@@ -232,7 +269,7 @@ pub(crate) fn failed_before_asking(error: &SchedulerError) -> ApiError {
     operation_id = "fetch",
     request_body = FetchRequest,
     responses(
-        (status = 200, description = "The fetch ended; `outcome` says how.", body = result::FetchResult),
+        (status = 200, description = "The fetch ended; `outcome` says how.", body = FetchResult),
         (status = 202, description = "The fetch outlasted the wall time and runs on.", body = FetchAccepted,
             headers(("Location" = String, description = "Where the result will be."),
                     ("Retry-After" = u64, description = "Seconds to wait before asking for it."))),
@@ -305,6 +342,7 @@ pub(crate) async fn fetch(
         .has_cached(&planned.order)
         .await
         .map_err(|error| failed_before_asking(&error))?;
+    let mut advisories = Vec::new();
     if !held {
         // A key's fetches carried on as jobs are bounded where a fetch is
         // accepted (QA round four, api-05; L2).
@@ -328,6 +366,7 @@ pub(crate) async fn fetch(
                     crate::metrics::refusal(error.code().as_str());
                 }
             })?;
+        advisories = begin(&state, &policies, &caller, &planned);
     }
 
     let mut order = planned.order;
@@ -377,7 +416,10 @@ pub(crate) async fn fetch(
                         &viewer,
                     )
                 }
-                None => from_report(&report, planned.level, &planned.include, session, &viewer),
+                None => FetchResult {
+                    advisories,
+                    ..from_report(&report, planned.level, &planned.include, session, &viewer)
+                },
             };
             Ok(Json(result).into_response())
         }
@@ -412,7 +454,10 @@ pub(crate) async fn fetch(
                 .await
                 .map_err(|error| ApiError::internal(&error))?
                 .map_err(|error| ApiError::internal(&error))?;
-            let accepted = FetchAccepted::carried(request, job);
+            let accepted = FetchAccepted {
+                advisories,
+                ..FetchAccepted::carried(request, job)
+            };
             let mut response = (StatusCode::ACCEPTED, Json(&accepted)).into_response();
             if let Ok(location) = HeaderValue::from_str(&accepted.result) {
                 response.headers_mut().insert(LOCATION, location);

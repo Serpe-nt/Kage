@@ -17,7 +17,8 @@ use url::Url;
 use utoipa::ToSchema;
 
 use super::crawl::{CrawlItemView, CrawlView};
-use super::request::stored_progress;
+use super::request::{stored_advisories, stored_progress};
+use crate::advisory::Advisory;
 use crate::fetch::result::{FetchResult, OutcomeField};
 
 /// The kind of a job.
@@ -242,6 +243,12 @@ pub(crate) struct JobView {
     /// Where its items are read, page by page.
     #[schema(example = "/v1/jobs/0199c1f2-6b7a-7c3e-9d41-2f8a5b6c7d8e/items")]
     pub(crate) items_url: String,
+    /// What the caller should know of the job, as it was when the job was
+    /// accepted; absent when there was nothing. `volume_over_a_day`: the
+    /// job asks a site for more pages than its visitors read there in a
+    /// day. The job runs as asked all the same.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) advisories: Vec<Advisory>,
 }
 
 impl JobView {
@@ -297,6 +304,7 @@ impl JobView {
             finished_at: job.finished_at,
             deadline: job.deadline,
             items_url: format!("/v1/jobs/{}/items", job.id),
+            advisories: stored_advisories(&job.spec),
         }
     }
 }

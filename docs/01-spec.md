@@ -2664,6 +2664,13 @@ persona first, never wakes a sleeper for a job, and lets a sync request
 wake one for a single page; `enforce` fetches nothing at night; `ignore`
 ignores the hour.
 
+**Nobody's volume is limited.** The daily cap is how much one persona
+reads of one host on its own day, a default of the profile and not a
+limit on the caller: a custom pacing replaces it, and past it another
+persona reads on, where one is free. A caller who asks a site for more
+than its visitors read there in a day is told, and served all the same
+(§16.7).
+
 **Never in lockstep.** Every sampler is seeded from the persona, the domain
 and the visit number and scaled by the persona's factor; nothing dispatches
 on a shared timer; starts that a persona's own slot did not time are kept
@@ -2765,8 +2772,9 @@ breaks, waking hours, breaker and cooldowns, and another persona takes
 over only when that one cannot go on. `visitors` asks for more, up to the
 `domain_concurrency` of the pacing in force, refused beyond; each has a
 tab of its own. A job-level `session_id` pins every page to the session's
-persona. With `same_site_only: false` a link to any site is followed
-inside the same limits, each site with a visitor of its own; every address
+persona. A `max_pages` that is more than the visitors read of a site in a
+day is accepted with an advisory (§16.7). With `same_site_only: false` a
+link to any site is followed inside the same limits, each site with a visitor of its own; every address
 passes the SSRF guard before it is asked for, and one it refuses is
 counted (`ssrf_denied`) and never requested.
 
@@ -3719,6 +3727,9 @@ As built (the OpenAPI document is the contract):
   (`retry_at` says when it is asked for again), `robots_no_scout` when
   nobody can ask for it, and `robots_enforced` or `robots_ignored` when a
   policy changed under a job's request.
+- `advisories`, in the answer to the fetch itself and only when there is
+  something to say: the site is asked for more than a day's reading
+  (§16.7).
 - `cached: true` says the result was served from the response cache:
   `cached_at` is when its page was fetched, `attempts` is empty, and
   `persona` is shown only to the key that had the page fetched. The page
@@ -3761,7 +3772,9 @@ names the job it made for `jobs.idempotency_ttl` (a day) per API key: the
 same request again, whatever the order of its members, is answered with
 that job; another request under the key is `409 idempotency_key_reused`.
 What is compared is a keyed fingerprint of the body, because the body
-holds the webhook's secret.
+holds the webhook's secret. How much a job asks of a site refuses nothing:
+more than its visitors read there in a day is said in the job's
+`advisories` (§16.7).
 
 **A batch** is `urls` (fetched as `defaults` says) and `items` (fetch
 requests of their own, with whatever they set in place of the default), in
@@ -4088,6 +4101,55 @@ restart.
 artifacts are deleted `jobs.retention_days` (14) after it ended; a result
 that is no job's goes when it is as old as `artifacts.retention_days`. The
 admin purge (§16.3) does the same for one key before that time.
+
+### 16.7 What the caller is told of the volume
+
+How much is asked of a site is the caller's decision: Kage sets no limit
+per persona and request (the owner's ruling of 2026-10-25). It says when
+the decision is one a person could not have made. The answer that accepts
+a fetch (its `200` or `202`) or a job (`201`) carries `advisories` when a
+site is asked for more pages than the visitors in force read there in a
+day at the pacing in force. The member is absent when there is nothing to
+say. It is a notice and never a refusal: the request is fetched the same
+with and without it.
+
+An advisory is `{ code, detail, sites_total, sites }`. `code` is stable,
+and `volume_over_a_day` is the only one; a client ignores one it does not
+know. `sites` has one entry per site that is over, the most days first
+and then by name, at most 20; `sites_total` counts them all. An entry is
+
+| Member | Says |
+|---|---|
+| `site` | The host, as the daily cap counts it (`www.example.org` and `example.org` are two). |
+| `pages` | What this request asks of it: 1 for a fetch, the batch's items, the flow's `goto` steps, the crawl's `max_pages` (the most it may ask of any one host, named once for each host of its seeds). |
+| `pages_today` | What the key began there before, since midnight UTC. |
+| `visitors` | The personas that read at a time: a job's `visitors`; 1 in a session and for a flow; the pacing's `domain_concurrency` for a fetch outside a session. Under `egress.mode: direct` never more than `egress.direct.personas`. |
+| `pages_per_visitor_per_day` | The daily cap of the pacing in force, or fewer where its gaps and breaks leave no room for that many in a persona's usual waking day (16 h with the defaults, 24 h under `active_hours: ignore`). |
+| `days` | `pages` and `pages_today` over what the visitors read in a day, rounded up: at least 2. |
+| `changed_by` | What of the request would change it: `visitors` where a batch or a crawl may have more, `pacing` unless the site's policy locks it. May be empty. |
+
+- **Levels 1 to 3 only.** Level 0 reads as nobody and has no visitors.
+- **Pages spent today count, from memory.** The server counts the pages
+  each key begins on each host, in memory and for at most 10 000 pairs of
+  key and host, so that the advisory costs the store nothing. A restart
+  forgets them, and the advisory then rests on the request alone. A page
+  answered from the cache is no visit: it is not counted, and a fetch it
+  answers has no advisory. A batch is not checked against the cache when
+  it is accepted, so its items count even where the cache holds them.
+- **It is arithmetic, not a forecast.** `days` is days of reading for
+  those visitors. The time on each page and `domain_rpm` are left out, so
+  a visitor may read fewer pages in a day than
+  `pages_per_visitor_per_day`. When one has read its cap another persona
+  takes over where one is free, so a job may end sooner, with the site
+  seeing more addresses; in a session, or with nobody free, the rest
+  waits for the next day. How many personas the pool has is not looked at.
+- **Several pacings on one site.** Where items of a batch name different
+  pacings for one host, the slowest is counted.
+- **What a job was told stays with it.** It is stored with the job's
+  request, so the `201`, its replay under an `Idempotency-Key`,
+  `GET /v1/jobs/{id}` and the webhook's body say the same. A fetch's
+  advisory is in the fetch's own answer alone, not in
+  `GET /v1/results/{id}`.
 
 ---
 

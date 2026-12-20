@@ -572,6 +572,66 @@ independent and are read side by side, each by its own visitor. A faster
 `pacing` does the rest where the policy does not lock it. Every page
 counts against the key's daily page budget when it is begun.
 
+### When you ask for more than a day's reading
+
+A person who spends a whole working day on one site reads some 300 pages
+of it, in sittings, with breaks, from one address. That is what one
+persona does under `human`. More than that from one address looks like a
+bot, however well each page is read.
+
+How much you ask for is your decision, and Kage fetches it. It tells you
+when a site is asked for more than its visitors read there in a day: the
+answer to the fetch or the job carries `advisories`.
+
+```json
+{
+  "id": "0198c2f0-4e1b-7a52-9c0e-3d2b1a09f8e7",
+  "type": "batch",
+  "state": "queued",
+  "advisories": [
+    {
+      "code": "volume_over_a_day",
+      "detail": "1 site(s) are asked for more pages than the visitors in force read there in a day: up to 3 days of their reading. …",
+      "sites_total": 1,
+      "sites": [
+        {
+          "site": "shop.example.org",
+          "pages": 900,
+          "pages_today": 0,
+          "visitors": 1,
+          "pages_per_visitor_per_day": 300,
+          "days": 3,
+          "changed_by": ["visitors", "pacing"]
+        }
+      ]
+    }
+  ]
+}
+```
+
+(The job's other members are left out.) 900 pages are three days of one
+visitor's reading. What you can do:
+
+- **Leave it.** The batch runs: when its visitor has read its 300 pages,
+  another persona takes over, at another address, where one is free.
+  With no persona free, and always in a session, the rest waits for the
+  next day.
+- **Ask for more `visitors`** (`changed_by` has `visitors` while the site
+  takes more). Three visitors read 900 pages in a day, and the site sees
+  three addresses or more.
+- **Send a custom `pacing`** with a higher
+  `daily_cap_per_persona_per_domain`. Then one address reads more than a
+  person does, and a site that counts will see it.
+- **Ask for less**, or spread it over days yourself.
+
+`pages_today` is what your key has begun on the site since midnight UTC, so
+single fetches add up to an advisory too. It is kept in memory: after a
+restart it starts at 0. Level 0 has no visitors and no advisory. A job
+keeps what it was told, in `GET /v1/jobs/{id}` and in its webhook; a
+fetch's is in its own answer only. The whole rule is in the spec, §16.7.
+
+### A batch in a session
+
 A job-level `session_id` pins every item to an open session's persona
 (the `sessions` scope and a fetch's session rules apply); the job counts
 as use of the session while it has items left.
@@ -722,9 +782,10 @@ link of the menu when the text within reach is exhausted, and types an
 address only when its tab leads nowhere new. In a browser every page is scrolled and dwelt
 on like any other and the persona rests before the next one. A crawl
 therefore costs what a batch of as many pages of one site costs (see
-"What a batch costs"), and a crawl that meets its visitor's night goes on
-in the morning: it is `paused` meanwhile, with the reason and the time. A
-faster `pacing` in `defaults` and more `visitors` buy time with stealth,
+"What a batch costs"), says so when `max_pages` is more than a day's
+reading ("When you ask for more than a day's reading"), and goes on in the
+morning when it meets its visitor's night: it is `paused` meanwhile, with
+the reason and the time. A faster `pacing` in `defaults` and more `visitors` buy time with stealth,
 as in a batch. A crawl has no breadth-first mode: on a shop or a blog that
 order types four addresses of five, each arriving from nowhere, which no
 reader does.
