@@ -3826,7 +3826,7 @@ describe('the load a request leaves behind in its tab (F261)', () => {
     defaultArtifactPrefix: 'sidecar/test',
   };
   const capture = { dom: true, raw: false, xhr: null, console: false, screenshot: null, pdf: null };
-  const session = () => {
+  const session = (readLimitMs = 300) => {
     const { driver, tabs } = scriptedDriver();
     const warned: string[] = [];
     const on = new PageSession({
@@ -3834,7 +3834,7 @@ describe('the load a request leaves behind in its tab (F261)', () => {
       personaSeed: PERSONA_SEED,
       selftestPages: [],
       log: { ...silentLog, warn: (_fields: unknown, message: string) => warned.push(message) },
-      readLimitMs: 300,
+      readLimitMs,
     });
     return { on, tabs, warned };
   };
@@ -3869,9 +3869,12 @@ describe('the load a request leaves behind in its tab (F261)', () => {
   });
 
   // Firefox's tab answers its reads meanwhile, so its request is over while
-  // what the page began is still young.
+  // what the page began is still young: for 2 s here, which no stall of the
+  // machine uses up before the request, a few milliseconds' work, is over.
+  const YOUNG_MS = 2000;
+  const PAST_ITS_TIME_MS = YOUNG_MS + 500;
   const young = () => {
-    const given = session();
+    const given = session(YOUNG_MS);
     given.tabs.readsWait = false;
     return given;
   };
@@ -3885,24 +3888,27 @@ describe('the load a request leaves behind in its tab (F261)', () => {
     const kept = timers.mock.results.map((made) => (made.value as NodeJS.Timeout).hasRef());
     timers.mockRestore();
     expect(kept).toContain(false);
-    await sleep(500);
+    await sleep(PAST_ITS_TIME_MS);
     expect(tabs.stops).toEqual([false]);
     expect((await navigate(on, site('/b'))).error).toBeNull();
     expect(tabs.fresh).toBe(0);
   });
 
-  it('is let arrive while it is young, and stopped where it fails', async () => {
+  it('is let arrive while it is young', async () => {
     const { on, tabs } = young();
-    await navigate(on, `${waiting}&reads&answers=60`);
-    await sleep(500);
+    await navigate(on, `${waiting}&reads&answers=1000`);
+    await sleep(PAST_ITS_TIME_MS);
     expect(tabs.stops).toEqual([]);
-    const { on: other, tabs: others } = young();
-    others.failure = 'net::ERR_CONNECTION_RESET';
-    await navigate(other, `${waiting}&reads&breaks=60`);
-    expect(others.stops).toEqual([]);
-    await sleep(200);
+  });
+
+  it('is stopped as it fails, once the request is over', async () => {
+    const { on, tabs } = young();
+    tabs.failure = 'net::ERR_CONNECTION_RESET';
+    await navigate(on, `${waiting}&reads&breaks=1000`);
+    expect(tabs.stops).toEqual([]);
+    await sleep(1500);
     // The page Chrome shows for it would ask again, whoever waits.
-    expect(others.stops).toEqual([true]);
+    expect(tabs.stops).toEqual([true]);
   });
 
   it('is stopped where the page begins it once the request is over', async () => {
@@ -3910,24 +3916,28 @@ describe('the load a request leaves behind in its tab (F261)', () => {
     await navigate(on, site('/a'));
     tabs.sendOn(site('/dead'));
     expect(tabs.stops).toEqual([]);
-    await sleep(500);
+    await sleep(PAST_ITS_TIME_MS);
     expect(tabs.stops).toEqual([false]);
     tabs.failure = 'net::ERR_CONNECTION_RESET';
     tabs.sendOn(site('/dead'), true);
     expect(tabs.stops).toEqual([false, true]);
   });
 
-  it('is stopped in no tab of a later request, nor in a closed context', async () => {
+  it('is stopped in no tab of a later request', async () => {
     const { on, tabs } = young();
     await navigate(on, `${waiting}&reads`);
     // The next request waits in the same tab when that load's time is over.
     const next = { url: site('/b'), wait: { until: 'load' as const }, capture, tab: 'job' };
-    expect((await on.navigate({ ...next, dwell_ms: 500 }, env)).error).toBeNull();
+    expect((await on.navigate({ ...next, dwell_ms: PAST_ITS_TIME_MS }, env)).error).toBeNull();
     expect(tabs.fresh).toBe(0);
     expect(tabs.stops).toEqual([]);
+  });
+
+  it('is stopped in no context that was closed', async () => {
+    const { on, tabs } = young();
     await navigate(on, `${waiting}&reads`);
     await on.close();
-    await sleep(500);
+    await sleep(PAST_ITS_TIME_MS);
     expect(tabs.stops).toEqual([]);
   });
 
@@ -3939,8 +3949,10 @@ describe('the load a request leaves behind in its tab (F261)', () => {
         end = resolve;
       });
     await navigate(on, `${waiting}&reads`);
-    await sleep(400);
-    expect(tabs.stops).toEqual([false]);
+    // As it begins: it has 1 s.
+    await vi.waitFor(() => {
+      expect(tabs.stops).toEqual([false]);
+    }, PAST_ITS_TIME_MS);
     const read = tabs.reads.length;
     const next = navigate(on, site('/b'));
     await sleep(50);

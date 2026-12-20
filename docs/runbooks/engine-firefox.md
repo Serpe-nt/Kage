@@ -452,8 +452,9 @@ time, 10 s have passed since it was asked for, the caller went away), else
 (F261, spec §10.6). A flow does not wait for what its last step began, so
 it is often the second: a form's answer may still come, and where the site
 hangs up instead, Firefox's own further tries (ten in all) go on until
-those 10 s are over (3 requests, 1.2 s before and 2.8 and 6.8 s after the
-flow's end, at a site that hangs up after 4 s). Juggler has no command for
+those 10 s are over (after the flow's end 8 requests, 0.7 s apart, at a
+site that hangs up after 0.7 s, and 2 at one that does after 4 s; Chrome
+is stopped at the first failure then). Juggler has no command for
 a stop, so the engine evaluates
 `window.stop()` in its own world, where a page's own `stop` is not the one
 called. Without it Firefox went on waiting, and where the site closed the
