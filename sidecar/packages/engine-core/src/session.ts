@@ -219,7 +219,6 @@ export interface DriverDownload {
  */
 export interface DriverTab {
   url(): string;
-  close(): Promise<void>;
 }
 
 /** What only an engine knows how to do with its browser. */
@@ -239,6 +238,8 @@ export interface SessionDriver {
    * them.
    */
   otherTabs(): readonly DriverTab[];
+  /** Closes one of them, and returns once it is gone or was given up. It never throws. */
+  closeTab(tab: DriverTab): Promise<void>;
   /**
    * Puts the open tab in front of its window again, as a person does who
    * goes back to it; the others stay open behind it (F184).
@@ -1566,9 +1567,8 @@ export class PageSession {
 
   /** Closes every tab of the context besides the open one (F184). */
   private async closeOtherTabs(): Promise<void> {
-    await Promise.all(
-      this.parts.driver.otherTabs().map((tab) => tab.close().catch(() => undefined)),
-    );
+    const { driver } = this.parts;
+    await Promise.all(driver.otherTabs().map((tab) => driver.closeTab(tab)));
   }
 
   /** Whether the open page has the focus: whether the persona's keys reach it. */
@@ -3947,7 +3947,10 @@ export class PageSession {
    * - at once, a load that failed, the request's own typed load that ran
    *   out of its time, a load whose time is over
    *   ({@link PageSession.timeOver}), Chrome's own next try of one that
-   *   failed, and whatever is under way when a flow's caller went away;
+   *   failed, whatever is under way when a flow's caller went away, and
+   *   one that was answered but whose document did not come while a read
+   *   waited for it: Firefox names an answer before it has enough of it to
+   *   show, and answers no read of the tab from then on;
    * - once its time is over, anything younger that the tab still waits for
    *   then, and what the page left there begins by itself afterwards: the
    *   form a last step submitted is let arrive, with the cookies of its
@@ -3955,7 +3958,9 @@ export class PageSession {
    * - as it fails, any load of the tab until the next request is given it.
    *
    * A page that arrived is left alone, though it was still loading when
-   * the request's time ran out: what it goes on asking for is its own.
+   * the request's time ran out: what it goes on asking for is its own. Where
+   * the read was answered a page came, though the driver may report it only
+   * a moment later (7 to 61 ms, measured on Firefox 156).
    *
    * A stop at once comes when all of the request was read, and before it
    * returns; one that comes later is taken back by the next request
@@ -3970,8 +3975,11 @@ export class PageSession {
     this.idle = true;
     const waits = this.sending;
     if (waits === null) {
+      const { response, settled } = use.document;
       if (this.loadFailed || isBrowserErrorPage(use.page.url())) {
         await this.stopLoad(true);
+      } else if (response !== null && settled === null && this.unanswering !== null) {
+        await this.stopLoad(false);
       }
       return;
     }

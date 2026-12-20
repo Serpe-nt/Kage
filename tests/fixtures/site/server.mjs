@@ -674,12 +674,19 @@ setInterval(() => {
   },
   // A page whose head and first byte come at once, with no `Content-Type`,
   // and whose rest comes after `ms`: a browser waits for more of it to tell
-  // what it is, and shows the page before until then (follow-up of #106).
+  // what it is, and shows the page before until then (follow-up of #106). With
+  // `shown` its heading comes at once, and the tab shows it. Either asks the
+  // site for something at its end (F261).
   '/slow/body': (_req, res, url) => {
-    res.writeHead(200, { 'cache-control': 'no-store' });
-    res.write('<');
-    const rest = page('Slow body', '<h1>Slow body</h1>').slice(1);
-    setTimeout(() => res.end(rest), Number(url.searchParams.get('ms') ?? '1000'));
+    const shown = url.searchParams.has('shown');
+    res.writeHead(200, {
+      'cache-control': 'no-store',
+      ...(shown ? { 'content-type': 'text/html; charset=utf-8' } : {}),
+    });
+    const whole = page('Slow body', "<h1>Slow body</h1><script>fetch('/api/time?at-last');</script>");
+    const begun = shown ? whole.indexOf('<script>') : 1;
+    res.write(whole.slice(0, begun));
+    setTimeout(() => res.end(whole.slice(begun)), Number(url.searchParams.get('ms') ?? '1000'));
   },
   // A page that begins a download while an image holds its load back: of a
   // frame's, or (`self`) by sending itself to the file after so many

@@ -32,6 +32,7 @@ import {
   type OperationEnv,
   type ProbeReport,
 } from '@kage/engine-core';
+import type { Page } from 'patchright';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -1270,6 +1271,25 @@ describe('the browser stays inside its limits', () => {
     await expect(
       engine.upgradePersona({ fingerprint: { ...linux, engine: 'firefox' } }),
     ).rejects.toMatchObject({ code: 'invalid_request' });
+  });
+
+  it('tells Chrome again to close a tab whose close it lost, and the page is asked for no leave (F261)', async () => {
+    await withContext('close-again', async (context) => {
+      for (const lost of [false, true]) {
+        await site.reset();
+        await go(context, named('/leave/'));
+        const { page } = (context as unknown as { tab: { page: Page } }).tab;
+        // As where Chrome says yes and keeps the tab: the driver waits on.
+        const close = vi.spyOn(page, 'close');
+        if (lost) {
+          close.mockImplementation(() => page.waitForEvent('close').then(() => undefined));
+        }
+        expect((await go(context, named('/landing'))).error).toBeNull();
+        expect(close).toHaveBeenCalledOnce();
+        expect(page.isClosed()).toBe(true);
+        expect(JSON.stringify(await site.reports())).not.toContain('beforeunload');
+      }
+    });
   });
 
   it('closes every open context when the engine closes, and closing twice is fine', async () => {

@@ -466,7 +466,11 @@ next try fails as the load did, Chrome gives that try up
 (`Network.loadingFailed` with `canceled`) and keeps the page it shows: that
 page is stopped then. A close of the tab as the page comes is lost too,
 though Chrome answers it with success, and the driver's `page.close()` then
-never ends: the engine says it again after 1 s. A stop that fails or takes
+never ends. So the engine tells Chrome again every second, for the tab a
+fresh one replaced and for those a page opened alike, with the command the
+driver itself uses (`Target.closeTarget`; `Page.close` would run the page's
+`beforeunload`). After ten times the request goes on without it, and the
+sidecar logs `a tab did not close`. A stop that fails or takes
 longer than 1 s is a warning in the sidecar's log (`the load a request left
 behind could not be stopped`), and the tab is replaced at the next request.
 

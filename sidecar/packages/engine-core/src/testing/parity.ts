@@ -1177,14 +1177,15 @@ export function defineParitySuite(subject: ParitySubject): void {
         await withContext('hangup-tries', async (context) => {
           await site.reset();
           // The first three requests, which are one load of Chrome's, fail at
-          // once; its own next one, 1 s later, hangs for 6 s. The flow's end
-          // meets that.
+          // once; its own next one, 1 s later, hangs past the flow's time,
+          // though not for the 10 s a young load has. The flow's end meets
+          // that.
           const tried = await flow(context, {
-            timeout_ms: 5000,
+            timeout_ms: 8000,
             actions: [
               {
                 action: 'goto',
-                url: named(`/leaves?to=${encodeURIComponent('/hangup?quick=3&ms=6000')}`),
+                url: named(`/leaves?to=${encodeURIComponent('/hangup?quick=3&ms=8500')}`),
               },
               { action: 'wait_for', ms: 3500 },
             ],
@@ -1192,7 +1193,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           expect(tried.steps.map((step) => step.ok)).toEqual([true, true]);
           expect(await askedFor('/hangup')).toHaveLength(4);
           // Past when the site hangs up, and the next tries after that.
-          await sleep(12_000);
+          await sleep(14_000);
           expect(await askedFor('/hangup')).toHaveLength(4);
 
           // One that failed as the load did leaves Chrome's page of the
@@ -1244,6 +1245,24 @@ export function defineParitySuite(subject: ParitySubject): void {
           '/hangup?ms=14000&as=clicked',
         ]);
         expect(await go(context, named('/landing'))).toMatchObject({ status: 200, error: null });
+      });
+    });
+
+    it('lets no page come after its request that was answered and never shown, and leaves one alone that was (F261)', async () => {
+      await withContext('answered', async (context) => {
+        for (const shown of [false, true]) {
+          await site.reset();
+          // Firefox answers some read of the tab only once the whole page is
+          // there: its request waits the 10 s of a read for that.
+          const rest = Date.now() + 17_000;
+          const address = named(`/slow/body?ms=17000${shown ? '&shown' : ''}`);
+          const load = await go(context, address, { timeout_ms: 1000 });
+          expect(load.error?.code).toBe('timeout');
+          expect(Date.now()).toBeLessThan(rest);
+          await sleep(rest + 3000 - Date.now());
+          // What the page asks for at its end.
+          expect(await askedFor('/api/time'), String(shown)).toHaveLength(shown ? 1 : 0);
+        }
       });
     });
 
