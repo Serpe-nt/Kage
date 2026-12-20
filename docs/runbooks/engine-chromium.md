@@ -431,8 +431,9 @@ navigation is under way;
 the look at the focus between a flow's steps does not ask such a tab, nor
 does the way back's first look.
 
-A load that failed or never came is stopped once its request is over
-(F261, spec §10.6). Chrome's error page reloads itself
+A load that failed is stopped with its request, and one that did not come
+when its time is over: with the request where that is so by then, else 10 s
+after it was asked for (F261, spec §10.6). Chrome's error page reloads itself
 (`NetErrorAutoReloader`; 1, 5, 30 and 60 s after one another, then after
 5, 10 and 30 minutes) while its tab is visible, with no switch of Kage's
 against it: `--disable-auto-reload` would also change what a flow finds
@@ -450,9 +451,13 @@ the attempt had ended:
 
 The stop took 1 to 5 ms, and held right after a load failed, between two
 such reloads and while one was on its way (62 flows ended at moments
-100 ms or 250 ms apart). A stop that fails or takes longer than 1 s is a
-warning in the sidecar's log (`the load a request left behind could not be
-stopped`), and the tab is replaced at the next request.
+100 ms or 250 ms apart). One sent in the few milliseconds between a load's
+failure and Chrome's page for it does not hold: the page comes after it and
+reloads itself. So the engine waits for that page before it stops a load
+that failed, and stops again where a load fails once its request is over.
+A stop that fails or takes longer than 1 s is a warning in the sidecar's log
+(`the load a request left behind could not be stopped`), and the tab is
+replaced at the next request.
 
 One page does more on Chromium: a script that nests a few thousand
 elements (about 1750 and more, measured 2026-11-02 on Chrome 155) overflows

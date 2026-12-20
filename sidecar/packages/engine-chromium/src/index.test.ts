@@ -40,6 +40,7 @@ import {
   personaCpus,
   prepareProfile,
   profilePaths,
+  stopErrorPage,
   suiteVersion,
 } from './index.js';
 
@@ -662,6 +663,41 @@ describe('captureWhenDrawn', () => {
       'Target closed',
     );
     expect(asked).toBe(1);
+  });
+});
+
+describe('stopErrorPage (F261)', () => {
+  const tab = (shownAfter: number, closedAfter = Number.POSITIVE_INFINITY) => {
+    const seen = { waited: 0, stoppedAt: [] as number[] };
+    const page = {
+      url: () => (seen.waited >= shownAfter ? 'chrome-error://chromewebdata/' : 'http://a.test/'),
+      isClosed: () => seen.waited >= closedAfter,
+    };
+    const stop = () => {
+      seen.stoppedAt.push(seen.waited);
+      return Promise.resolve();
+    };
+    const wait = (ms: number) => {
+      seen.waited += ms;
+      return Promise.resolve();
+    };
+    return { seen, run: () => stopErrorPage(page, stop, wait) };
+  };
+
+  it('stops the tab as Chrome shows its page, however late that is', async () => {
+    for (const after of [0, 100, 3000]) {
+      const { seen, run } = tab(after);
+      await run();
+      expect(seen.stoppedAt).toEqual([after]);
+    }
+  });
+
+  it('stops nothing where the tab was closed meanwhile, or the page never comes', async () => {
+    for (const { seen, run } of [tab(3000, 1000), tab(Number.POSITIVE_INFINITY)]) {
+      await run();
+      expect(seen.stoppedAt).toEqual([]);
+      expect(seen.waited).toBeLessThan(60_000);
+    }
   });
 });
 

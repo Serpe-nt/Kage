@@ -651,6 +651,22 @@ setInterval(() => {
     }
     setTimeout(() => req.socket.destroy(), Number(url.searchParams.get('ms') ?? '0'));
   },
+  // A form whose answer comes after `ms` milliseconds, sets a cookie and
+  // says whether the browser still waited for it (F261).
+  '/submit': (_req, res, url) =>
+    html(res, page('Submit', `<form method="post" action="/submit/done?ms=${Number(url.searchParams.get('ms') ?? '2000')}"><button id="submit">Submit</button></form>`)),
+  '/submit/done': (_req, res, url) => {
+    const timer = setTimeout(() => html(res, page('Submitted', '<h1 id="submitted">Submitted</h1>'), { 'set-cookie': 'submitted=yes; Path=/', 'cache-control': 'no-store' }), Number(url.searchParams.get('ms')));
+    res.on('finish', () => reports.push({ page: 'submit', what: 'answered' }));
+    res.on('close', () => {
+      clearTimeout(timer);
+      if (!res.writableFinished) reports.push({ page: 'submit', what: 'let go' });
+    });
+  },
+  // A page that sends its tab on to `to` by itself, `ms` milliseconds after
+  // it loaded (F261).
+  '/leaves': (_req, res, url) =>
+    html(res, page('Leaves', `<h1>Here for a moment</h1><script>addEventListener('load', () => setTimeout(() => { location.href = ${JSON.stringify(url.searchParams.get('to') ?? '/landing')}; }, ${Number(url.searchParams.get('ms') ?? '300')}));</script>`)),
   '/slow': (_req, res, url) => {
     setTimeout(() => html(res, page('Slow', '<h1>Slow</h1>')), Number(url.searchParams.get('ms') ?? '1000'));
   },

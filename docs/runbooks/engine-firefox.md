@@ -445,8 +445,16 @@ baseline M5 recorded on 2026-10-09, which it replaces):
 | screenshot as WebP | Firefox encodes PNG and JPEG only: a PNG is written and the artifact says `image/png` | nothing |
 | PDF | `Ctrl+P` on the display's keyboard; the profile prints silently into a file | `beforeprint`, `afterprint`, and the two keys of the shortcut, as when a person prints |
 
-A document that did not come in time is stopped once its request is over
-(F261, spec §10.6): Juggler has no command for it, so the engine evaluates
+A document that did not come is stopped when its time is over: with its
+request where that is so by then (the request's own load ran out of its
+time, 10 s have passed since it was asked for, the caller went away), else
+10 s after it was asked for, unless the next request has the tab by then
+(F261, spec §10.6). A flow does not wait for what its last step began, so
+it is often the second: a form's answer may still come, and where the site
+hangs up instead, Firefox's own further tries (ten in all) go on until
+those 10 s are over (3 requests, 1.2 s before and 2.8 and 6.8 s after the
+flow's end, at a site that hangs up after 4 s). Juggler has no command for
+a stop, so the engine evaluates
 `window.stop()` in its own world, where a page's own `stop` is not the one
 called. Without it Firefox went on waiting, and where the site closed the
 connection after 4 s it asked again every 4 s (measured on 156). A load
