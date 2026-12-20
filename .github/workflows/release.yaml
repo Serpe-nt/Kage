@@ -4,13 +4,14 @@ name: release
 # image, records their digests and creates the GitHub release (spec §21).
 # The digests go into deploy/compose.yaml in a follow-up PR.
 #
-# Each image is pushed by digest only. Its tags (X.Y.Z, X.Y and latest)
-# move in the `tags` job, once every image was scanned, signed and
-# attested: an image any step refused never carries a release's tag (the
-# kage image of v2.0.3 did, because the build pushed its tags first).
+# Each image is built and scanned before anything of it is pushed (F58),
+# then pushed by digest only. Its tags (X.Y.Z, X.Y and latest) move in the
+# `tags` job, once every image was signed and attested: an image any step
+# refused never carries a release's tag (the kage image of v2.0.3 did,
+# because the build pushed its tags first).
 #
 # The tag must be annotated and signed by a key that .github/allowed_signers
-# on main lists (the owner's SSH signing key). Each image is scanned, signed
+# on main lists (the owner's SSH signing key). Each image is signed
 # by digest with cosign under this workflow's own identity (keyless, through
 # GitHub's OIDC token; the signature is in Sigstore's transparency log), and
 # carries two attestations bound to its digest: the SLSA build provenance
@@ -112,6 +113,8 @@ jobs:
           # `just build-images`; CI still builds and scans it on every PR.
     env:
       IMAGE: ghcr.io/${{ needs.verify.outputs.owner }}/${{ matrix.name }}
+      # The image as Trivy reads it, on this runner only.
+      SCANNED: ${{ matrix.name }}:scanned
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -133,6 +136,26 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
 
+      - name: Build the image on this runner, for the scan
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          build-args: |
+            ENGINE=${{ matrix.engine }}
+          load: true
+          tags: ${{ env.SCANNED }}
+
+      - name: Trivy on the built image (fixable HIGH and CRITICAL)
+        run: |
+          docker run --rm --volume "${PWD}/.trivyignore:/.trivyignore:ro" \
+            --volume /var/run/docker.sock:/var/run/docker.sock \
+            "ghcr.io/aquasecurity/trivy:0.75.0@sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa" image \
+            --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+            --ignorefile /.trivyignore --exit-code 1 --no-progress "${SCANNED}"
+
+      # The same build again: every step comes from this builder's cache, and
+      # a step below checks that it did.
       - id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -158,16 +181,19 @@ jobs:
             echo "\`${IMAGE}@${DIGEST}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Trivy on the pushed image (fixable HIGH and CRITICAL)
+      - name: The pushed image is the scanned one, layer for layer
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
-          # The registry login of this job lets Trivy pull the new image.
-          docker run --rm --volume "${PWD}/.trivyignore:/.trivyignore:ro" \
-            --volume "${HOME}/.docker/config.json:/root/.docker/config.json:ro" \
-            "ghcr.io/aquasecurity/trivy:0.75.0@sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa" image \
-            --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
-            --ignorefile /.trivyignore --exit-code 1 --no-progress "${IMAGE}@${DIGEST}"
+          scanned="$(docker image inspect --format '{{json .RootFS.Layers}}' "${SCANNED}")"
+          docker pull --quiet "${IMAGE}@${DIGEST}"
+          pushed="$(docker image inspect --format '{{json .RootFS.Layers}}' "${IMAGE}@${DIGEST}")"
+          if [ "${scanned}" != "${pushed}" ]; then
+            echo "::error::${IMAGE}@${DIGEST} has other layers than the image Trivy passed"
+            echo "scanned: ${scanned}"
+            echo "pushed:  ${pushed}"
+            exit 1
+          fi
 
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
         with:
