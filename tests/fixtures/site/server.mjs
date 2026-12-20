@@ -633,6 +633,34 @@ setInterval(() => {
     const rest = page('Slow body', '<h1>Slow body</h1>').slice(1);
     setTimeout(() => res.end(rest), Number(url.searchParams.get('ms') ?? '1000'));
   },
+  // A page that begins a download while an image holds its load back: of a
+  // frame's, or (`self`) by sending itself to the file after so many
+  // milliseconds (the review of #119).
+  '/downloading': (_req, res, url) => {
+    const self = url.searchParams.get('self');
+    const begin =
+      self === null
+        ? '<iframe src="/download?in-frame" title="file"></iframe>'
+        : `<script>setTimeout(() => { location.href = '/download?self'; }, ${Number(self)});</script>`;
+    html(
+      res,
+      page(
+        'Your download starts now',
+        `<h1>Your download starts now</h1><p><a href="/landing">next</a></p>${begin}<img src="/slow?ms=900" alt=""><script>fetch('/api/time?downloading'); console.log('downloading');</script>`,
+      ),
+    );
+  },
+  // A page that fetches and logs at once as the browser brings it back, out
+  // of its back/forward cache or by a load (the review of #119). The fetch
+  // that fails is the line of Chrome's log.
+  '/returns': (_req, res) =>
+    html(
+      res,
+      page(
+        'Returns',
+        `<h1>Returns</h1><p><a id="next" href="/landing?from=returns">next</a></p><script>addEventListener('pageshow', (event) => { const how = event.persisted ? 'kept' : 'loaded'; console.log('shown ' + how); fetch('/api/time?shown=' + how); fetch('/polling/missing?shown=' + how).catch(() => undefined); });</script>`,
+      ),
+    ),
   // A link to a page that answers after 15 s: a click on it sends the
   // tab where nothing answers in time (QA round three, flows-04). With
   // `via=redirect` the link goes there by two redirects, and with

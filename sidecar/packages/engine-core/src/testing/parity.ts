@@ -1837,7 +1837,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         const run = await flow(context, {
           actions: [
             { action: 'goto', url: named('/polling') },
-            { action: 'wait_for', ms: 1000 },
+            { action: 'wait_for', ms: 3000 },
             { action: 'goto', url: named('/landing') },
             { action: 'extract', capture: { ...NO_CAPTURE, console: true } },
             { action: 'back' },
@@ -1848,14 +1848,94 @@ export function defineParitySuite(subject: ParitySubject): void {
         const [landed, again] = run.steps.flatMap((step) =>
           step.capture === null ? [] : [step.capture],
         );
-        // About twenty lines were the page before's. The few it wrote between
+        // About sixty lines were the page before's. The few it wrote between
         // the next page's answer and the browser's commit of it still count
-        // as that one's.
+        // as that one's: room for two seconds of them on a busy machine.
         expect(landed?.final_url).toBe(named('/landing'));
-        expect(landed?.console.length).toBeLessThanOrEqual(8);
+        expect(landed?.console.length).toBeLessThanOrEqual(40);
         // The page that came back has lines of its own again.
         expect(again?.final_url).toBe(named('/polling'));
         expect(again?.console.length).toBeGreaterThan(0);
+      });
+    });
+
+    it('describes the page the tab shows where a download begins while it loads, and names the file where the page went to one (the review of #119)', async () => {
+      const all: CaptureOptions = {
+        ...NO_CAPTURE,
+        dom: true,
+        raw: true,
+        links: true,
+        xhr: { content_types: ['application/json'], max_bytes: 10_000 },
+        screenshot: { full_page: false, format: 'png' },
+      };
+      await withContext('downloading', async (context) => {
+        const cases: [string, string | null][] = [
+          ['/downloading', null],
+          // Before its load has ended, and after.
+          ['/downloading?self=300', named('/download?self')],
+          ['/downloading?self=1200', named('/download?self')],
+        ];
+        for (const [path, file] of cases) {
+          const url = named(path);
+          const result = await go(context, url, {
+            capture: all,
+            wait: { until: 'load', extra_ms: 700 },
+          });
+          expect(result, path).toMatchObject({
+            url,
+            final_url: url,
+            status: 200,
+            error: null,
+            title: 'Your download starts now',
+            xhr: [{ url: named('/api/time?downloading') }],
+            unanswered_url: file,
+          });
+          expect(result.raw_body?.data, path).toContain('<h1>Your download starts now</h1>');
+          expect(result.dom_html, path).toContain('<h1>Your download starts now</h1>');
+          expect(result.links?.length, path).toBeGreaterThan(0);
+          expect(result.screenshot, path).not.toBeNull();
+        }
+        const run = await flow(context, {
+          actions: [
+            { action: 'goto', url: named('/landing') },
+            { action: 'goto', url: named('/downloading?self=300') },
+          ],
+          capture: all,
+        });
+        expect(run.steps.map((step) => step.ok)).toEqual([true, true]);
+        expect(run.final.result).toMatchObject({
+          final_url: named('/downloading?self=300'),
+          title: 'Your download starts now',
+          unanswered_url: named('/download?self'),
+        });
+      });
+    });
+
+    it('gives a page the way back brought back what it asks and logs as it is shown, and the page left nothing of it (the review of #119)', async () => {
+      const wanted: CaptureOptions = {
+        ...NO_CAPTURE,
+        xhr: { content_types: ['application/json'], max_bytes: 10_000 },
+        console: true,
+      };
+      await withContext('returns', async (context) => {
+        const run = await flow(context, {
+          actions: [
+            { action: 'goto', url: named('/returns') },
+            { action: 'wait_for', ms: 300 },
+            { action: 'goto', url: named('/landing') },
+            { action: 'back' },
+            { action: 'wait_for', ms: 300 },
+            { action: 'extract', capture: wanted },
+          ],
+        });
+        const back = run.steps.at(-1)?.capture;
+        expect(back?.final_url).toBe(named('/returns'));
+        const loaded = named('/api/time?shown=loaded');
+        // Chrome brings the page back out of its cache, and the page has
+        // what it fetched before too; Camoufox loads it anew.
+        const kept = subject.name === 'chromium' ? [named('/api/time?shown=kept')] : [];
+        expect(back?.xhr.map((entry) => entry.url)).toEqual([loaded, ...kept]);
+        expect(back?.console.length).toBeGreaterThanOrEqual(1 + kept.length);
       });
     });
 

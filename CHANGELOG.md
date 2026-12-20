@@ -32,6 +32,26 @@ version's date is the day, in UTC, its tag was made.
   with no page is that answer also where a navigation of the page before
   was answered as the capture began: it had that one's status at the page
   before's address.
+- **A page on which a download begins is still that page (review of
+  #119).** A "your download starts now" page lost everything when a file
+  began to save before its `load`: a frame's, or one the page sent the tab
+  to. The load ended as a download and nothing of the page was reported.
+  Only a file at the address asked for ends the load now. Sent on to a file
+  after its `load`, the page came with the file's status and headers, on
+  Camoufox with the file's bytes as its `raw_body`, and nothing named the
+  file. The result is now the page's own, and the sidecar's
+  `unanswered_url` names the file's address, as it does in a flow.
+- **A page the browser brings back has its first data and log lines
+  (review of #119).** What a page asked for and logged as Chrome brought it
+  back out of its back/forward cache (a flow's `back`, or a script's) was
+  counted as the page's that was left. A flow's capture also looks again at
+  which page the tab shows after it waited for the bodies of what the page
+  fetched: a navigation answered meanwhile mixed two pages.
+- **Three smaller mixes of a reused tab's pages (review of #119).** A typed
+  address answered with no content is that answer also where the page before
+  goes on elsewhere at that moment; the `timing` of a page no longer takes
+  the late `load` of the one before it; and a tab kept for long no longer
+  keeps the data of the pages it left in memory.
 - **`kage fetch --json` says nothing of a page the SSRF guard refused.**
   Its `challenge` named the hosts of that page's scripts and frames and
   the vendor it saw; the page's links were kept on the result inside Kage
@@ -305,9 +325,9 @@ version's date is the day, in UTC, its tag was made.
   the answer to it were reported in the next page's capture, which named
   only the next page's address. They are dropped when an answer that
   brings a page comes. Still open: what arrives between that answer and
-  the browser's commit of the new document is counted as the new page's
-  (a window the browser bounds: Chrome waits for body bytes to sniff a
-  page sent without a `Content-Type`).
+  the browser's commit of the new document is counted as the new page's.
+  That window is Camoufox's, whose driver names an answer before its
+  document is shown; Chrome's names none before enough of it came.
 - **A revalidated page's header order on Chrome, documented (QA round
   four, b85-02).** A page Chrome revalidated (answered `304`) has its
   lines in the order Chrome's debugger announces them, not the site's:
