@@ -3907,6 +3907,36 @@ describe('the load a request leaves behind in its tab (F261)', () => {
     expect(tabs.stops).toEqual([false]);
   });
 
+  it('is stopped at once, also while a tab its page opened does not close (F280)', async () => {
+    const { driver, tabs } = scriptedDriver();
+    let closing = false;
+    let closed = false;
+    let stoppedWhile: boolean | null = null;
+    driver.closeOtherTabs = async () => {
+      // As the request ends, a tab that takes its time.
+      if (closing) {
+        await sleep(400);
+        closed = true;
+      }
+    };
+    tabs.stop = () => {
+      stoppedWhile = !closed;
+      return Promise.resolve();
+    };
+    const on = new PageSession({
+      driver,
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: silentLog,
+      readLimitMs: 300,
+    });
+    const asks = navigate(on, waiting);
+    await sleep(20);
+    closing = true;
+    await asks;
+    expect([stoppedWhile, closed]).toEqual([true, true]);
+  });
+
   it('is stopped with the request where its own load ran out of time, though younger than a read’s limit', async () => {
     const { on, tabs } = session();
     const request = { wait: { until: 'load' as const }, capture, tab: 'job', timeout_ms: 20 };
@@ -4320,5 +4350,73 @@ describe('the load a request leaves behind in its tab (F261)', () => {
       expect((await navigate(on, site('/b'))).error).toBeNull();
       expect(tabs.fresh).toBe(1);
     }
+  });
+});
+
+describe('a tab a page opened whose site has not answered (F280)', () => {
+  it('is closed as its request ends, and at once where it opens after that', async () => {
+    const { driver, tabs } = scriptedDriver();
+    const closed: string[] = [];
+    let when = 'before';
+    driver.closeOtherTabs = () => {
+      closed.push(when);
+      return Promise.resolve();
+    };
+    let opens: (pending?: boolean) => void = () => undefined;
+    driver.onOpenedTab = (listener) => {
+      opens = listener;
+    };
+    const on = new PageSession({
+      driver,
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: silentLog,
+    });
+    const env: OperationEnv = {
+      artifacts: new ArtifactWriter(path.join(tmpdir(), 'kage-pending-unused')),
+      defaultArtifactPrefix: 'sidecar/test',
+    };
+    const capture = {
+      dom: true,
+      raw: false,
+      xhr: null,
+      console: false,
+      screenshot: null,
+      pdf: null,
+    };
+    // A request closes what another left before it begins, and its own as it ends.
+    const asks = on.navigate(
+      { url: site('/a?askslate=50'), wait: { until: 'load' }, capture },
+      env,
+    );
+    await sleep(20);
+    when = 'while it runs';
+    opens(true);
+    await sleep(5);
+    when = 'as it ends';
+    expect((await asks).error).toBeNull();
+    // No persona scrolls or clicks into it meanwhile.
+    expect(closed).toEqual(['before', 'while it runs', 'as it ends']);
+    when = 'after it';
+    opens(true);
+    expect(closed.at(-1)).toBe('after it');
+    // One its site answered is closed at once, as ever (F184).
+    when = 'answered';
+    opens();
+    expect(closed.slice(3)).toEqual(['after it', 'answered']);
+    // A flow's is the flow's until it ends: the flow's page stays as it is.
+    closed.length = 0;
+    when = 'flow';
+    await on.flow({ actions: [{ action: 'goto', url: site('/b') }], capture }, env, (event) => {
+      if (event.type === 'step') {
+        opens(true);
+        when = 'flow ends';
+      }
+    });
+    expect([closed[0], new Set(closed.slice(1)), tabs.fronts]).toEqual([
+      'flow',
+      new Set(['flow ends']),
+      0,
+    ]);
   });
 });

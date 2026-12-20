@@ -8,7 +8,6 @@ export {
   ChromiumContext,
   captureWhenDrawn,
   classifyNavigationError,
-  closeTab,
   errorPageCame,
 } from './context.js';
 export {
@@ -30,6 +29,7 @@ export {
 export * from './host.js';
 export * from './launch-plan.js';
 export * from './profile.js';
+export { TabTargets, closeTab } from './tab-targets.js';
 
 /**
  * Creates the Chromium engine: patchright driving the real Chrome of the

@@ -25,6 +25,7 @@ import {
 import { chromium, type BrowserContext, type Page } from 'patchright';
 
 import { ChromiumContext, type ChromiumTab } from './context.js';
+import { handleDriverPromise } from './driver-promise.js';
 import {
   buildInjection,
   chromeUserAgentOf,
@@ -35,6 +36,7 @@ import type { HostFacts } from './host.js';
 import { DRIVER_SWITCHES_LEFT_OUT, cpuListOf, launchPlan } from './launch-plan.js';
 import { PageReader } from './page-reader.js';
 import { prepareProfile } from './profile.js';
+import { TabTargets } from './tab-targets.js';
 
 /** The wrapper that starts Chrome under the persona's CPU affinity mask. */
 export const CHROME_WRAPPER = fileURLToPath(new URL('../bin/chrome-affinity.sh', import.meta.url));
@@ -56,7 +58,9 @@ async function prepareTab(
   page: Page,
   injection: Injection | null,
 ): Promise<ChromiumTab> {
+  handleDriverPromise(page);
   const session = await browser.newCDPSession(page);
+  const { targetInfo } = await session.send('Target.getTargetInfo');
   await session.send('Log.enable');
   await session.send('Network.enable');
   const reader = await PageReader.attach(session);
@@ -65,7 +69,7 @@ async function prepareTab(
     await session.send('Page.enable');
     await session.send('Page.addScriptToEvaluateOnNewDocument', { source: injection.script });
   }
-  return { page, session, reader };
+  return { page, targetId: targetInfo.targetId, session, reader };
 }
 
 /**
@@ -202,6 +206,7 @@ export class ChromiumEngine implements Engine {
         throw new Error('the driver gave no browser for the persistent context');
       }
       const browserSession = await owner.newBrowserCDPSession();
+      const targets = await TabTargets.of(browserSession);
       const version = await browserSession.send('Browser.getVersion');
       // The tab the browser began with, made the persona's before its first
       // navigation; the fresh tab of a later request is made the same way
@@ -225,6 +230,7 @@ export class ChromiumEngine implements Engine {
         tab,
         openTab: async () => makeTab(await persistent.newPage()),
         browserSession,
+        targets,
         browserVersion: version.product.replace(/^[^/]*\//, ''),
         applied,
         personaSeed: document.seed,

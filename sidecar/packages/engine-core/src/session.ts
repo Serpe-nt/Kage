@@ -239,7 +239,14 @@ export interface SessionDriver {
    */
   otherTabs(): readonly DriverTab[];
   /** Closes one of them, and returns once it is gone or was given up. It never throws. */
-  closeTab(tab: DriverTab): Promise<void>;
+  closeTab?(tab: DriverTab): Promise<void>;
+  /**
+   * Closes every tab of the browser besides the open one, those it has not
+   * reported included (F280), and returns once they are gone or were given
+   * up. It never throws. An engine without it closes those it reported, by
+   * {@link SessionDriver.closeTab}.
+   */
+  closeOtherTabs?(): Promise<void>;
   /**
    * Puts the open tab in front of its window again, as a person does who
    * goes back to it; the others stay open behind it (F184).
@@ -247,9 +254,11 @@ export interface SessionDriver {
   front(): Promise<void>;
   /**
    * Calls `listener` whenever the browser reports a tab a page opened
-   * (F184); never for the tab {@link SessionDriver.freshPage} opens.
+   * (F184); never for the tab {@link SessionDriver.freshPage} opens. An
+   * engine that knows of a tab before it can report it calls it then too,
+   * with `pending` (F280).
    */
-  onOpenedTab(listener: () => void): void;
+  onOpenedTab(listener: (pending?: boolean) => void): void;
   /** Turns what the driver threw for a navigation into the contract's error. */
   classifyError(thrown: unknown): NavigationError;
   /** Waits until the browser has settled after a failed navigation. */
@@ -1547,8 +1556,8 @@ export class PageSession {
     this.use = { page: parts.driver.page, document: newDocument() };
     this.listen(parts.driver.page);
     parts.driver.onOpenedTab(
-      heard(() => {
-        this.tabOpened();
+      heard((pending?: boolean) => {
+        this.tabOpened(pending === true);
       }),
     );
   }
@@ -1559,24 +1568,35 @@ export class PageSession {
    * that runs reports it. Outside a flow no request asked for it, and it is
    * closed at once: nothing a page opens outlives the request it opened in,
    * or reaches another.
+   *
+   * @param pending whether its site has not answered yet (F280): the flow
+   *   that runs closes it as it ends, if it does not answer before.
    */
-  private tabOpened(): void {
+  private tabOpened(pending: boolean): void {
     if (this.replacing) {
       // The fresh tab's own report, or one that comes while it opens: the
       // request it is for closes what is not its tab once it has one.
       return;
     }
-    if (this.flowTabs !== null) {
-      this.keepFront().catch(() => undefined);
-    } else {
+    if (this.flowTabs === null) {
       void this.closeOtherTabs();
+    } else if (!pending) {
+      this.keepFront().catch(() => undefined);
     }
   }
 
   /** Closes every tab of the context besides the open one (F184). */
   private async closeOtherTabs(): Promise<void> {
     const { driver } = this.parts;
-    await Promise.all(driver.otherTabs().map((tab) => driver.closeTab(tab)));
+    if (driver.closeOtherTabs !== undefined) {
+      await driver.closeOtherTabs();
+      return;
+    }
+    await Promise.all(
+      driver.otherTabs().map(async (tab) => {
+        await driver.closeTab?.(tab);
+      }),
+    );
   }
 
   /** Whether the open page has the focus: whether the persona's keys reach it. */
@@ -4013,6 +4033,15 @@ export class PageSession {
       return;
     }
     this.idle = true;
+    // The tabs its page opened end with it, answered or not (F280); one the
+    // page opens from now on is closed as it opens. The load is stopped
+    // meanwhile, not after: a tab that does not close is waited for, and
+    // Chrome asks again for a page that failed after a second (F261).
+    await Promise.all([this.closeOtherTabs(), this.leaveLoad(request, use)]);
+  }
+
+  /** Stops the load a request leaves behind, or has it stopped later, as {@link PageSession.leaveTab} says. */
+  private async leaveLoad(request: RequestWork, use: TabUse): Promise<void> {
     const waits = this.awaited();
     if (waits === null) {
       if (this.loadFailed || isBrowserErrorPage(use.page.url())) {

@@ -82,6 +82,11 @@ version's date is the day, in UTC, its tag was made.
   Its `challenge` named the hosts of that page's scripts and frames and
   the vendor it saw; the page's links were kept on the result inside Kage
   too, where nothing read them.
+- **A tab a page opened ends with its request in Chrome, answered or not
+  (F280).** The driver reports a tab only once its site answered. Before,
+  one that was held back was not closed: it went on loading, and a later
+  request, perhaps another API key's, could name its address in a flow's
+  `opened_tabs`. Camoufox follows.
 - **A page that failed or never came is not asked for again once the
   attempt is over (F261).** Chrome's own error page loads its address
   again about 1, 6, 36 and 96 s after a load failed, and on from there,

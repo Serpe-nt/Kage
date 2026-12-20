@@ -669,6 +669,48 @@ setInterval(() => {
   // it loaded (F261).
   '/leaves': (_req, res, url) =>
     html(res, page('Leaves', `<h1>Here for a moment</h1><script>addEventListener('load', () => setTimeout(() => { location.href = ${JSON.stringify(url.searchParams.get('to') ?? '/landing')}; }, ${Number(url.searchParams.get('ms') ?? '300')}));</script>`)),
+  // A page whose button opens a tab of its own on `to`, `after` milliseconds
+  // after the press (F280): by a script (`window`, or `noopener`), by a link
+  // with `target=_blank` (`link`), or from inside a frame (`frame`). Its
+  // other link leads to `next`, and opens the tab too.
+  '/opens': (_req, res, url) => {
+    const asked = (name, other) => url.searchParams.get(name) ?? other;
+    const to = asked('to', '/held');
+    const how = asked('how', 'window');
+    const after = Number(asked('after', '0'));
+    const button = 'display:block;width:420px;height:90px;background:#ddd';
+    const opener =
+      how === 'link'
+        ? `<a id="open" target="_blank" href="${to.replaceAll('&', '&amp;')}" style="${button}">Open</a>`
+        : how === 'frame'
+          ? `<iframe id="open" src="/opens?to=${encodeURIComponent(to)}" style="${button};border:0"></iframe>`
+          : `<button id="open" style="${button}">Open</button>`;
+    html(
+      res,
+      page(
+        'Opens',
+        `${opener}<p><a id="onward" href="${asked('next', '/landing')}">Onward</a></p><p><input id="q" style="width:520px;height:48px"></p>${openerRecorder('opener')}<script>
+const open = () => window.open(${JSON.stringify(to)}, '_blank'${how === 'noopener' ? ", 'noopener'" : ''});
+const opens = () => ${after > 0 ? `setTimeout(open, ${after})` : 'open()'};
+document.querySelector('button')?.addEventListener('click', opens);
+document.querySelector('#onward').addEventListener('click', opens);
+</script>`,
+      ),
+    );
+  },
+  // A page that has its browser render the next one ahead, and a link to it.
+  '/prerenders': (_req, res) =>
+    html(res, page('Prerenders', '<p><a id="next" href="/landing?ahead">Next</a></p><script type="speculationrules">{"prerender":[{"urls":["/landing?ahead"],"eagerness":"immediate"}]}</script>')),
+  // The page such a tab opens, whose answer comes after `ms` milliseconds,
+  // or never. It says when the browser waits for it no more.
+  '/held': (_req, res, url) => {
+    const ms = url.searchParams.get('ms');
+    const timer = ms === null ? undefined : setTimeout(() => html(res, OPENER_NEW_PAGE), Number(ms));
+    res.on('close', () => {
+      clearTimeout(timer);
+      if (!res.writableFinished) reports.push({ page: 'held', what: 'let go', at: Date.now() });
+    });
+  },
   '/slow': (_req, res, url) => {
     setTimeout(() => html(res, page('Slow', '<h1>Slow</h1>')), Number(url.searchParams.get('ms') ?? '1000'));
   },
