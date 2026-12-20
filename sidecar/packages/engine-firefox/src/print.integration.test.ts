@@ -157,6 +157,13 @@ const PAGES: Readonly<Record<string, string>> = {
     4,
     "onclick = () => { open('/withheld', '_blank', new URL(location).searchParams.get('as')); setTimeout(() => { document.body.dataset.opened = ''; }, 300); };",
   ),
+  // A crawl's page: the click on its link opens such a tab beside.
+  '/list': page(
+    2,
+    2,
+    "document.querySelector('a').onclick = () => { open('/withheld', '_blank', new URL(location).searchParams.get('as')); };",
+    '<p><a href="/shop">the shop</a></p>',
+  ),
   // Keeps the keys from the browser and prints itself as it is given them.
   '/on-key': page(
     9,
@@ -338,7 +345,12 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
   const load = async (
     context: EngineContext,
     address: string,
-    { pdf = false, tab, restMs = 0 }: { pdf?: boolean; tab?: string; restMs?: number } = {},
+    {
+      pdf = false,
+      tab,
+      restMs = 0,
+      linkOf,
+    }: { pdf?: boolean; tab?: string; restMs?: number; linkOf?: string } = {},
   ): Promise<number | string | null> => {
     try {
       const result = await context.navigate(
@@ -347,6 +359,18 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
           wait: { until: 'load', extra_ms: restMs },
           capture: capture(pdf),
           ...(tab === undefined ? {} : { tab }),
+          ...(linkOf !== undefined
+            ? {
+                behavior: {
+                  seed: 'cd'.repeat(32),
+                  entry: {
+                    strategy: 'link' as const,
+                    from_url: `http://print.localhost/${linkOf}`,
+                    from_open_page: true,
+                  },
+                },
+              }
+            : {}),
         },
         env(),
       );
@@ -546,6 +570,14 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
   };
   const partsOf = (context: EngineContext) =>
     (context as unknown as { parts: FirefoxContextParts }).parts;
+  /**
+   * Has the session leave the tabs a page opened open, as an engine without
+   * a word for those the driver has not reported did before F280: what a PDF
+   * does about them on its own is what is tested then.
+   */
+  const keepingTabs = (context: EngineContext) => {
+    Object.assign(context, { closeOtherTabs: () => Promise.resolve() });
+  };
 
   it.each([
     ['', 150],
@@ -558,6 +590,7 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
     'is none of a tab of the request before that its driver has not reported (opened as "%s", answered after %i ms)',
     async (as, after) => {
       await withContext(async (context) => {
+        keepingTabs(context);
         withheld = [];
         await click(context, `opens?as=${encodeURIComponent(as)}`, false);
         const { context: browser, otherTabs } = partsOf(context);
@@ -581,6 +614,7 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
 
   it('is the page’s, where a tab of the request before still waits for its answer', async () => {
     await withContext(async (context) => {
+      keepingTabs(context);
       for (const after of [0, 150, null]) {
         await click(context, 'opens?as=noopener', false);
         if (after !== null) {
@@ -593,6 +627,36 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
       }
     });
   });
+
+  it.each([
+    ['', null],
+    ['noopener', null],
+    ['noopener', 204],
+    ['noopener', 200],
+    ['noopener,width=300,height=300', null],
+  ])(
+    'is the page’s in a crawl, where the click before also opened a tab (as "%s") whose site answers: %s',
+    async (as, status) => {
+      await withContext(async (context) => {
+        const { otherTabs } = partsOf(context);
+        for (let turn = 0; turn < 2; turn += 1) {
+          withheld = [];
+          const tab = 'job';
+          expect(await load(context, `list?as=${as}`, { pdf: true, tab })).toBe(2);
+          expect(await load(context, 'shop', { pdf: true, tab, linkOf: `list?as=${as}` })).toBe(4);
+          // Closed as it opened, its site asked or not (F280), and reported as it closed.
+          expect(otherTabs((context as FirefoxContext).page as Page)).toEqual([]);
+          if (status === 204) {
+            withheld[0]?.writeHead(204).end();
+          } else if (status === 200) {
+            setTimeout(answer, 20);
+          }
+          expect(await load(context, 'more', { pdf: true, tab })).toBe(5);
+          expect(context.worn).toBeNull();
+        }
+      });
+    },
+  );
 
   it.each([
     ['none, where the page keeps the keys and prints itself as it is given them', 'on-key', null],

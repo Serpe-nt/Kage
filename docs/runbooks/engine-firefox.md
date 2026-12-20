@@ -536,6 +536,33 @@ its request goes out, and who opened it (`other-tabs.ts`:
 another version of `playwright-core` the integration tests tell whether it
 is still there, and without it no PDF is printed after another request.
 
+Every request closes the tabs its page opened as it ends, those the driver
+has not reported too, from the same list (F280): each is closed whatever
+it waits for (`closePage(false)`, so its page's `beforeunload` is not
+run), within 1 s. Where one stays, or the driver keeps no such list, the
+browser is one to replace (`worn`), and nothing is printed in it any more,
+since such a tab may print. The driver reports a tab it never reported as
+it closes, with its page closed; one the engine closed before Firefox said
+its first document began is no page's then, and costs the next request's
+PDF nothing.
+Before that, a crawl's next page that asked for a PDF found the tab its
+click before had opened, and refused (the review of #121).
+
+The engine hears of such a tab as Firefox opens it: Firefox tells the
+driver (`Browser.attachedToTarget` on its root session, behind the
+context), and the engine listens there too, after the driver's own
+listener, for tabs of its context. A flow then looks at the empty tab and
+goes back as in Chrome (spec §10.5): `bringToFront` puts its page in
+front again. The page is told nothing either way. Measured on 156 with a
+page that reports every `blur`, `focus`, `visibilitychange`,
+`pagehide` and `pageshow` and looks at `document.hasFocus()` and
+`visibilityState` every 50 ms: none comes, and it stays `true` and
+`visible`, while the tab is in front and after, before F280 as now; the
+keys typed after the look went into the empty tab before F280 and reach
+the page now. Like the list, this is not the driver's public interface:
+without it the log says so as the context opens, and a flow does not go
+back from such a tab.
+
 A page's process is told by what the system lists (`/proc`): the
 browser's main process and those below it carry the browser's own
 `TMPDIR`, which no other browser in the sidecar has, and each is known

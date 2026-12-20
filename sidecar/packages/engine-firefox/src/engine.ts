@@ -30,7 +30,7 @@ import { FirefoxContext } from './context.js';
 import { generateFingerprint, upgradeFingerprint } from './fingerprint.js';
 import type { HostFacts } from './host.js';
 import { cpuListOf, launchPlan } from './launch-plan.js';
-import { otherTabs } from './other-tabs.js';
+import { onTabOpened, otherTabs } from './other-tabs.js';
 import { PageProcesses } from './page-processes.js';
 import { PRINTED_FILE, dropPrintDir, makePrintDir, printDirName } from './print-dir.js';
 import { keepBeforeUpgrade } from './upgrade.js';
@@ -243,6 +243,7 @@ export class FirefoxEngine implements Engine {
         printDir,
         processes: new PageProcesses(printDir),
         otherTabs: (page) => otherTabs(tabsOf, page),
+        onTabOpened: (listener) => onTabOpened(tabsOf, listener),
         selftestPages: this.options.selftestPages,
         log: this.options.log,
         release: async () => {

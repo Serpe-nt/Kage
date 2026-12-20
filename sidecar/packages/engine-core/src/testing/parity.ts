@@ -116,6 +116,18 @@ export interface ParitySubject {
    * (Chromium).
    */
   readonly keptHeadsFile?: string;
+  /**
+   * Every tab of a context's browser by the address it shows, those whose
+   * site has not answered included (F280): the tests' own look, which no
+   * page notices.
+   */
+  readonly tabsOf: (context: EngineContext) => Promise<readonly string[]>;
+  /**
+   * Has the open page of a context open one more tab on `url`, as with a
+   * press of its own (F280): the browser opens no tab for a script nobody
+   * pressed a button for.
+   */
+  readonly opensAnother: (context: EngineContext, url: string) => Promise<void>;
 }
 
 /** Values of the probe's window that a fingerprint document fixes; a field left out is not compared. */
@@ -150,6 +162,11 @@ const NO_CAPTURE: CaptureOptions = {
   pdf: null,
 };
 const DOM: CaptureOptions = { ...NO_CAPTURE, dom: true };
+
+/** The engine's context as the tests of the tabs a page opens see it (F280). */
+interface Fronts {
+  front(): Promise<void>;
+}
 
 const headerOf = (request: FixtureRequest | undefined, name: string) =>
   request?.headers.find(([key]) => key.toLowerCase() === name)?.[1] ?? null;
@@ -4799,6 +4816,350 @@ export function defineParitySuite(subject: ParitySubject): void {
         ['assert', null],
       ]);
       expect(run.final.result.error).toBeNull();
+    });
+
+    /** Every tab of the browser by the address it shows: a tab whose site has not answered shows nothing. */
+    const tabsOf = (context: EngineContext) => subject.tabsOf(context);
+    const flowOf = async (context: EngineContext, actions: FlowRequest['actions']) => {
+      const events: FlowEvent[] = [];
+      // With one seed, the looks at the tabs the page opens take the same time.
+      await context.flow(
+        { capture: NO_CAPTURE, timeout_ms: 60_000, actions, behavior: { seed: SEEDS.first } },
+        env,
+        (event) => events.push(event),
+      );
+      const steps = events.filter((event) => event.type === 'step');
+      expect(steps.map((step) => [step.action, step.error])).toEqual(
+        actions.map((action) => [action.action, null]),
+      );
+      return steps.flatMap((step) => step.opened_tabs ?? []);
+    };
+    const opens = (how: string, to: string, after = 0) =>
+      `/opens?how=${how}&after=${String(after)}&to=${encodeURIComponent(to)}`;
+    const press = { action: 'click', selector: '#open', human: false } as const;
+    const rest = (ms: number) => ({ action: 'wait_for', ms }) as const;
+    const nap = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const asked = async (start: string) =>
+      (await site.requests()).filter((request) => request.path.startsWith(start)).length;
+    const letGo = async () =>
+      (await site.reports()).filter((report) => report['page'] === 'held').length;
+
+    it('closes the tabs a flow’s page opened with the flow, though their site has not answered (F280)', async () => {
+      for (const how of ['window', 'noopener', 'link', 'frame']) {
+        await withContext(`pending-${how}`, async (context) => {
+          await site.reset();
+          const page = named(opens(how, '/held?ms=2500'));
+          // A press on a frame is the hand's.
+          const click = how === 'frame' ? { ...press, human: true } : press;
+          expect(await flowOf(context, [{ action: 'goto', url: page }, click, rest(300)])).toEqual(
+            [],
+          );
+          expect([how, await tabsOf(context)]).toEqual([how, [page]]);
+          // The next flow, perhaps another caller's, sees nothing of it.
+          const next = await flowOf(context, [
+            { action: 'goto', url: named('/landing') },
+            rest(3000),
+          ]);
+          expect([how, next, await asked('/held'), await letGo()]).toEqual([how, [], 1, 1]);
+        });
+      }
+    });
+
+    it('closes them with a request that is no flow (F280)', async () => {
+      for (const how of ['window', 'noopener']) {
+        await withContext(`pending-plain-${how}`, async (context) => {
+          await site.reset();
+          // The link to the page opens a tab too, as a pop-under does.
+          const entry = { strategy: 'link' as const, from_url: named(opens(how, '/held')) };
+          const result = await go(context, named('/landing'), {
+            behavior: { seed: SEEDS.first, entry },
+          });
+          expect(result).toMatchObject({ error: null, final_url: named('/landing') });
+          expect([how, await tabsOf(context)]).toEqual([how, [named('/landing')]]);
+          // Closed as it opened: its site may not even have been asked.
+          expect(await letGo()).toBe(await asked('/held'));
+        });
+      }
+    });
+
+    it('scrolls the page of a visit though such a tab opened in front of it (F280)', async () => {
+      for (const how of ['window', 'noopener']) {
+        await withContext(`pending-scroll-${how}`, async (context) => {
+          await site.reset();
+          // A page that counts what reaches it.
+          const tall = named('/input/keys');
+          const from = named(`${opens(how, '/held')}&next=/input/keys`);
+          const result = await go(context, tall, {
+            capture: { ...NO_CAPTURE, dom: true },
+            behavior: {
+              seed: SEEDS.first,
+              scroll_depth: 0.8,
+              entry: { strategy: 'link', from_url: from },
+            },
+          });
+          expect(result).toMatchObject({ error: null, final_url: tall });
+          expect([how, result.behavior?.entry?.outcome]).toEqual([how, 'arrived']);
+          const wheels = /id="mouse">(\d+)</.exec(result.dom_html ?? '')?.[1];
+          expect(Number(wheels)).toBeGreaterThan(5);
+          expect(result.behavior?.scroll_reached).toBeGreaterThan(0.7);
+          expect(await tabsOf(context)).toEqual([tall]);
+        });
+      }
+    });
+
+    it('closes a tab a page opens once its request is over, as it opens (F280)', async () => {
+      await withContext('pending-late', async (context) => {
+        for (const after of [0, 5, 20, 400]) {
+          await site.reset();
+          const page = named(opens('noopener', '/held', after));
+          await flowOf(context, [{ action: 'goto', url: page }, press]);
+          await nap(after + 300);
+          expect([after, await tabsOf(context)]).toEqual([after, [page]]);
+        }
+      });
+    });
+
+    it('closes a tab whose site answers as it is closed (F280)', async () => {
+      await withContext('pending-answers', async (context) => {
+        // The answer follows the close about: a little later after a tab that
+        // was answered before it was closed, a little sooner after one that
+        // was not, so the two come together on a slow machine as on a fast one.
+        let ms = 1000;
+        const gone: number[] = [];
+        for (let turn = 0; turn < 24; turn += 1) {
+          await site.reset();
+          const held = `/held?ms=${String(ms)}&turn=${String(turn)}`;
+          const page = named(opens(turn % 2 === 0 ? 'noopener' : 'window', held));
+          await flowOf(context, [{ action: 'goto', url: page }, press, rest(300)]);
+          expect([held, await tabsOf(context)]).toEqual([held, [page]]);
+          const wasLetGo = await letGo();
+          gone.push(wasLetGo);
+          ms += wasLetGo === 1 ? -14 : gone.includes(1) ? 9 : 150;
+          expect(await flowOf(context, [{ action: 'goto', url: named('/landing') }])).toEqual([]);
+        }
+        expect([...new Set(gone)].sort()).toEqual([0, 1]);
+        expect(context.worn).toBeNull();
+      });
+    });
+
+    it('keeps such a tab while its flow goes on, and reports it once its site answered (F280)', async () => {
+      await withContext('pending-kept', async (context) => {
+        await site.reset();
+        const page = named(opens('noopener', '/held?ms=1200'));
+        const opened = await flowOf(context, [{ action: 'goto', url: page }, press, rest(3000)]);
+        expect(opened).toEqual([named('/held?ms=1200')]);
+        expect([await letGo(), await tabsOf(context)]).toEqual([0, [page]]);
+      });
+    });
+
+    /** Types into the flow's page after its button opened a tab, and says what came of it. */
+    const typesOn = async (context: EngineContext, page: string, seed = SEEDS.first) => {
+      await site.reset();
+      const fronts: number[] = [];
+      const front = (context as unknown as Fronts).front.bind(context);
+      const spy = vi.spyOn(context as unknown as Fronts, 'front').mockImplementation(() => {
+        fronts.push(Date.now());
+        return front();
+      });
+      const events: FlowEvent[] = [];
+      const actions: FlowRequest['actions'] = [
+        { action: 'goto', url: named(page) },
+        { action: 'click', selector: '#open' },
+        { action: 'type', selector: '#q', text: 'hello' },
+      ];
+      await context.flow(
+        { capture: NO_CAPTURE, timeout_ms: 60_000, actions, behavior: { seed } },
+        env,
+        (event) => events.push(event),
+      );
+      spy.mockRestore();
+      const reports = (await site.reports()).filter((report) => report['who'] === 'opener');
+      const opened = (await site.requests()).find((request) => request.path.startsWith('/held'));
+      const steps = events.filter((event) => event.type === 'step');
+      return {
+        errors: steps.map((step) => step.error),
+        keys: reports
+          .filter((report) => report['type'] === 'keydown')
+          .map((report) => String(report['key']))
+          .join(''),
+        presses: reports.filter((report) => report['type'] === 'mousedown').length,
+        // How long the empty tab was in front, from its request to the return.
+        away: (fronts[0] ?? Number.NaN) - (opened?.at ?? 0),
+        fronts: fronts.length,
+        tabs: steps.flatMap((step) => step.opened_tabs ?? []),
+      };
+    };
+    const all = { errors: [null, null, null], keys: 'hello', presses: 2, fronts: 1 };
+
+    it('goes back to the flow’s page after a moment, and clicks and types there (F280)', async () => {
+      const [shortest, longest] = HUMAN_BOUNDS.emptyTabMs;
+      for (const how of ['window', 'noopener', 'link']) {
+        await withContext(`empty-${how}`, async (context) => {
+          const run = await typesOn(context, opens(how, '/held'));
+          expect([how, run]).toEqual([how, expect.objectContaining({ ...all, tabs: [] })]);
+          expect(run.away).toBeGreaterThanOrEqual(shortest - 100);
+          expect(run.away).toBeLessThan(longest + 200);
+        });
+      }
+    });
+
+    it('stays away as long for the same seed (F280)', async () => {
+      const away: number[] = [];
+      for (const [nth, seed] of [SEEDS.first, SEEDS.first, 'c'.repeat(64)].entries()) {
+        await withContext(`empty-seed-${String(nth)}`, async (context) => {
+          const run = await typesOn(context, opens('noopener', '/held'), seed);
+          expect(run).toMatchObject(all);
+          away.push(run.away);
+        });
+      }
+      const [first = 0, again = 0, other = 0] = away;
+      expect(Math.abs(first - again)).toBeLessThan(100);
+      expect(Math.abs(first - other)).toBeGreaterThan(100);
+    });
+
+    /** Has the open page open one more tab, as with a press of its own: a browser opens one for each. */
+    const opensAnother = (context: EngineContext, nth: number) =>
+      subject.opensAnother(context, named(`/held?nth=${String(nth)}`));
+
+    it('looks once at several such tabs (F280)', async () => {
+      await withContext('empty-several', async (context) => {
+        await site.reset();
+        const front = vi.spyOn(context as unknown as Fronts, 'front');
+        const page = named(opens('noopener', '/held'));
+        const flow = flowOf(context, [
+          { action: 'goto', url: page },
+          press,
+          { action: 'type', selector: '#q', text: 'hello' },
+        ]);
+        await vi.waitFor(async () => {
+          expect(await tabsOf(context)).toHaveLength(2);
+        }, 10_000);
+        await opensAnother(context, 1);
+        await opensAnother(context, 2);
+        expect(await tabsOf(context)).toHaveLength(4);
+        await flow;
+        expect(front).toHaveBeenCalledOnce();
+        front.mockRestore();
+        const keys = (await site.reports()).filter((report) => report['type'] === 'keydown');
+        expect(keys.map((report) => report['key']).join('')).toBe('hello');
+        expect(await tabsOf(context)).toEqual([page]);
+      });
+    });
+
+    it('goes back at once where the tab is answered meanwhile, and reports it (F280)', async () => {
+      await withContext('empty-answers', async (context) => {
+        const run = await typesOn(context, opens('noopener', '/held?ms=300'));
+        expect(run).toMatchObject({ ...all, tabs: [named('/held?ms=300')] });
+        expect(run.away).toBeLessThan(HUMAN_BOUNDS.emptyTabMs[0]);
+      });
+    });
+
+    it('types every key though the first one opens a tab (F280)', async () => {
+      await withContext('empty-key', async (context) => {
+        await site.reset();
+        const page = named(`${opens('noopener', '/held')}&on=key`);
+        await flowOf(context, [
+          { action: 'goto', url: page },
+          { action: 'type', selector: '#q', text: 'hello there' },
+        ]);
+        const keys = (await site.reports()).filter((report) => report['type'] === 'keydown');
+        expect(keys.map((report) => report['key']).join('')).toBe('hello there');
+      });
+    });
+
+    it('gives up where the next tab opens each time the page is back, and where the browser does not bring it back (F280)', async () => {
+      for (const again of [true, false]) {
+        await withContext(`empty-again-${String(again)}`, async (context) => {
+          await site.reset();
+          const own = context as unknown as Fronts;
+          const front = own.front.bind(own);
+          let fronts = 0;
+          // A browser opens no tab for a script nobody pressed a button for:
+          // the press is the test's.
+          const spy = vi.spyOn(own, 'front').mockImplementation(async () => {
+            fronts += 1;
+            if (!again) {
+              throw new Error('the tab was not put in front');
+            }
+            await front();
+            await opensAnother(context, fronts);
+          });
+          const events: FlowEvent[] = [];
+          const actions: FlowRequest['actions'] = [
+            { action: 'goto', url: named(opens('noopener', '/held')) },
+            press,
+            { action: 'type', selector: '#q', text: 'hello' },
+          ];
+          await context.flow({ capture: NO_CAPTURE, timeout_ms: 60_000, actions }, env, (event) =>
+            events.push(event),
+          );
+          spy.mockRestore();
+          const last = events.filter((event) => event.type === 'step').at(-1);
+          expect([again, last?.ok, fronts]).toEqual([again, false, again ? 3 : 1]);
+          expect(last?.error).toContain(again ? 'each of the 3 times' : 'stays in front');
+          const reports = await site.reports();
+          expect(reports.filter((report) => report['type'] === 'keydown')).toEqual([]);
+          expect(await tabsOf(context)).toHaveLength(1);
+        });
+      }
+    });
+
+    it('closes a context cleanly with a pending tab (F280)', async () => {
+      const context = await engine.openContext(openRequest(persona, 'pending-closed'));
+      const page = named(opens('noopener', '/held'));
+      const flow = flowOf(context, [{ action: 'goto', url: page }, press, rest(20_000)]);
+      flow.catch(() => undefined);
+      await vi.waitFor(async () => {
+        expect(await tabsOf(context)).toHaveLength(2);
+      }, 10_000);
+      await context.close();
+      await nap(200);
+    });
+
+    it('tells the flow’s page of the look at an empty tab what a person’s look tells it (F280)', async () => {
+      await withContext('empty-seen', async (context) => {
+        await site.reset();
+        const page = named(opens('noopener', '/held'));
+        const began = Date.now();
+        const run = await flow(context, {
+          behavior: { seed: SEEDS.first },
+          timeout_ms: 60_000,
+          actions: [
+            { action: 'goto', url: page },
+            { action: 'wait_for', ms: 500 },
+            { action: 'click', selector: '#open' },
+            { action: 'wait_for', ms: 3000 },
+            { action: 'type', selector: '#q', text: 'hi' },
+          ],
+        });
+        await sleep(500);
+        const reports = (await site.reports()).filter((report) => report['page'] === 'opener');
+        const opened = (await site.requests()).find((request) => request.path.startsWith('/held'));
+        const seen = reports
+          .filter((report) => report['who'] === 'seen')
+          .map((report) => ({
+            type: report['type'],
+            after_open_ms: Number(report['at']) - (opened?.at ?? began),
+            visible: report['visible'],
+            focus: report['focus'],
+          }));
+        const keys = reports
+          .filter((report) => report['type'] === 'keydown')
+          .map((report) => String(report['key']))
+          .join('');
+        measured('what the flow’s page was told of an empty tab', {
+          steps: run.steps.map((step) => [step.action, step.error]),
+          seen,
+          keys,
+        });
+        expect(run.steps.map((step) => step.error)).toEqual([null, null, null, null, null]);
+        expect(keys).toBe('hi');
+        // Whatever it was told, the page is shown and has the focus at the end.
+        const last = seen.at(-1);
+        expect(last === undefined || (last.visible === 'visible' && last.focus === true)).toBe(
+          true,
+        );
+      });
     });
 
     it('ends a flow without its PDF where the page keeps the print shortcut, and asks for another browser (the third review of #116)', async () => {

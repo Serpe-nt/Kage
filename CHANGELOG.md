@@ -31,6 +31,15 @@ version's date is the day, in UTC, its tag was made.
   another print in the cases `docs/01-spec.md` §10.5 names, all of them
   pages built for it: such as one that keeps the keys from the browser
   and prints itself just after.
+- **A tab whose site has not answered ends with its request in Firefox
+  too, and a flow goes back from it (F280).** Firefox kept such a tab until
+  its site answered or a request asked for a PDF, and a flow's clicks and
+  typed text went into it. Every request now closes it as it ends, and a
+  flow's persona looks at it for 0.7 to 2 s and goes back to its page, as
+  in Chrome. A browser where such a tab does not close prints no PDF any
+  more and is replaced. That also keeps a crawl's PDF where the click that
+  led to a page opened such a tab beside it (review of #121): the next
+  page's PDF was refused and the browser replaced.
 - **A crawl's result says nothing of the page its tab was on before
   (follow-up of #106's reviews).** An address typed into a tab that is
   used again (a crawl's) and that brought no page left the page before in

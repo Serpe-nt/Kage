@@ -672,7 +672,8 @@ setInterval(() => {
   // A page whose button opens a tab of its own on `to`, `after` milliseconds
   // after the press (F280): by a script (`window`, or `noopener`), by a link
   // with `target=_blank` (`link`), or from inside a frame (`frame`).
-  // `on=key` opens it at the first key in the field too. Its other link leads to `next`, and opens the tab too.
+  // `on=key` opens it at the first key in the field too. It reports what it
+  // is told of the focus and of being shown (`who: seen`). Its other link leads to `next`, and opens the tab too.
   '/opens': (_req, res, url) => {
     const asked = (name, other) => url.searchParams.get(name) ?? other;
     const to = asked('to', '/held');
@@ -695,6 +696,10 @@ ${asked('on', '') === 'key' ? "document.querySelector('#q').addEventListener('ke
 const opens = () => ${after > 0 ? `setTimeout(open, ${after})` : 'open()'};
 document.querySelector('button')?.addEventListener('click', opens);
 document.querySelector('#onward').addEventListener('click', opens);
+const seen = (type) => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'opener', who: 'seen', type, at: Date.now(), visible: document.visibilityState, focus: document.hasFocus() }));
+document.addEventListener('visibilitychange', () => seen('visibilitychange'));
+for (const type of ['blur', 'focus', 'pagehide', 'pageshow']) addEventListener(type, () => seen(type));
+let was = ''; setInterval(() => { const now = document.visibilityState + String(document.hasFocus()); if (now !== was) { was = now; seen('state'); } }, 50);
 </script>`,
       ),
     );

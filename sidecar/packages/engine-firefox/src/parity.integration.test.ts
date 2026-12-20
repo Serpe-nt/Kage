@@ -5,10 +5,26 @@
  * (`just setup-camoufox`) and a user that is not root.
  */
 import type { ClaimedOs } from '@kage/contract';
-import type { FingerprintDocument } from '@kage/engine-core';
+import type { EngineContext, FingerprintDocument } from '@kage/engine-core';
 import { defineParitySuite, type DocumentReads } from '@kage/engine-core/testing';
 
+import type { Page } from 'playwright-core';
+
+import type { FirefoxContextParts } from './context.js';
 import { createEngine, firefoxUserAgentOf, generatedOf } from './index.js';
+
+/** The open tab of a context, and what the engine knows of the others (F280). */
+const tabsOfContext = (context: EngineContext) =>
+  context as unknown as { readonly page: Page; readonly parts: FirefoxContextParts };
+
+/** The address the driver's own side of a tab shows; empty where it cannot say. */
+function shown(kept: object): string {
+  try {
+    return (kept as { mainFrame(): { url(): string } }).mainFrame().url();
+  } catch {
+    return '';
+  }
+}
 
 /**
  * The work area Firefox reports in place of the device's: its baseline
@@ -96,4 +112,18 @@ defineParitySuite({
   olderDocument,
   // Firefox's own cookie behaviour (5) partitions it.
   thirdPartyStoragePartitioned: true,
+  // The driver's own list names every tab, those whose site has not answered too (F280).
+  tabsOf: (context) => {
+    const { page, parts } = tabsOfContext(context);
+    const others = parts.otherTabs(page) ?? [];
+    return Promise.resolve([page.url(), ...others.map((tab) => shown(tab.kept))]);
+  },
+  // The driver's own press, which the page takes for a person's.
+  opensAnother: async (context, url) => {
+    const { page } = tabsOfContext(context);
+    await page.evaluate(
+      `addEventListener('click', () => { open(${JSON.stringify(url)}, '_blank', 'noopener'); }, { once: true, capture: true })`,
+    );
+    await page.mouse.click(2, 2);
+  },
 });

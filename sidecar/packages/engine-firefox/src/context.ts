@@ -45,7 +45,7 @@ import {
 import type { BrowserContext, Page, Response } from 'playwright-core';
 
 import { keptBody as readKeptBody } from './cache-entry.js';
-import type { OtherTab } from './other-tabs.js';
+import { keptTab, type OtherTab } from './other-tabs.js';
 import type { PageProcesses } from './page-processes.js';
 import { PdfPrinter, pressPrint } from './pdf-printer.js';
 import { PRINT_DIR_LIMIT_BYTES, dropPrintDir, printDirBytes } from './print-dir.js';
@@ -157,6 +157,8 @@ export interface FirefoxContextParts {
   readonly processes: Pick<PageProcesses, 'now' | 'since' | 'outlive'>;
   /** Every tab of the browser besides that one, those the driver has not reported included; `null` where it cannot tell. */
   readonly otherTabs: (page: Page) => readonly OtherTab[] | null;
+  /** Calls the listener whenever Firefox opens a tab, before the driver reports it; whether it can. */
+  readonly onTabOpened: (listener: () => void) => boolean;
   /**
    * The heads of the pages the persona's browser keeps (F178): read from
    * the profile when the context opened, written back when it closes.
@@ -199,6 +201,8 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   private current: Page;
   private input: Promise<X11Input> | null = null;
   private closed = false;
+  /** The tabs this context closed before their first document began, as the driver keeps them (F280). */
+  private readonly closedTabs = new WeakSet<object>();
   /** Whether this context itself is opening a tab: its report is no page's (F184). */
   private opening = false;
   /** Whether an operation that loads pages came to this browser. */
@@ -385,6 +389,9 @@ export class FirefoxContext implements EngineContext, SessionDriver {
         return others?.length === 0;
       }
       for (const tab of others) {
+        if (!tab.began) {
+          this.closedTabs.add(tab.kept);
+        }
         tab.close().catch(() => undefined);
       }
       await sleep(CLOSE_LOOK_MS);
@@ -470,8 +477,27 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     return this.parts.context.pages().filter((page) => page !== this.current);
   }
 
-  async closeTab(tab: Page): Promise<void> {
-    await tab.close().catch(() => undefined);
+  /**
+   * Closes every tab of the browser besides the open one, those the driver
+   * has not reported included (F280), within 1 s. A tab that stays, or tabs
+   * nobody can tell, make the browser one to replace: nothing is printed in
+   * it any more.
+   */
+  async closeOtherTabs(): Promise<void> {
+    if (this.opening) {
+      // The fresh tab is among them. Who opens it closes the others.
+      return;
+    }
+    if (this.parts.otherTabs(this.current)?.length === 0) {
+      return;
+    }
+    if (!(await this.closeOthers())) {
+      this.wearOut(
+        'a tab a page opened did not close, or nobody can tell the tabs of the browser, and one may still print',
+      );
+    }
+    // As after a fresh tab: the driver may never have reported them.
+    await this.refocus();
   }
 
   /** Selects the open tab in its window and raises the window, as a click on the tab does (F184). */
@@ -479,8 +505,14 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     await this.current.bringToFront();
   }
 
-  onOpenedTab(listener: () => void): void {
+  onOpenedTab(listener: (pending: boolean) => void): void {
     this.parts.context.on('page', (page) => {
+      if (page.isClosed() && this.closedTabs.has(keptTab(page) ?? this)) {
+        // One this context closed before its first document began, which
+        // the driver reports as it closes (F280): it had no page that could
+        // print. One that began is judged as any other.
+        return;
+      }
       if (!this.opening && page !== this.current) {
         if (!this.clicks || this.foreignTab()) {
           this.watch?.estrange();
@@ -488,9 +520,20 @@ export class FirefoxContext implements EngineContext, SessionDriver {
         // A tab or a window a page opened: once it closes (the session
         // closes it outside a flow), the browser's window gets the focus back.
         page.once('close', () => void this.refocus());
-        listener();
+        listener(false);
       }
     });
+    const heard = this.parts.onTabOpened(() => {
+      if (!this.opening) {
+        listener(true);
+      }
+    });
+    if (!heard) {
+      this.parts.log.warn(
+        {},
+        'the driver does not tell of a tab before its site answered: a flow does not go back from one',
+      );
+    }
   }
 
   classifyError(thrown: unknown): NavigationError {
@@ -574,7 +617,8 @@ export class FirefoxContext implements EngineContext, SessionDriver {
    * backgrounds): Firefox takes them from preferences, not per print.
    */
   async pdf(): Promise<{ data: Buffer; sideEffects: SideEffect[] }> {
-    if (this.printer === null) {
+    if (this.printer === null || this.spent !== null) {
+      // A tab that did not close, for one, may print (F280).
       this.spent ??=
         'a PDF is asked for in a tab kept from before, and whose prints this browser runs is not certain';
       throw new PrintUnavailable(this.spent);
