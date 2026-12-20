@@ -257,11 +257,15 @@ of by its event. Chrome opens one tab a script asks for with one press, and
 none without a press.
 
 The engine also gives a promise of the driver's that nobody waits for a
-handler, as it makes a tab its own (`driver-promise.ts`:
-`setRequestInterception(true)`, which patchright-core 1.63.0's `CRPage`
-calls; the driver exports nothing that leads to it before the first tab, so
-it is done with that one). What the driver sends is the same. The method is private: a bump of
-patchright checks that it is there, and whether the handler is still needed.
+handler (`driver-promise.ts`: `setRequestInterception(true)`, which
+patchright-core 1.63.0's `CRPage` constructor calls). It is done before
+the browser's first tab: the bundle's `server.Page` is wrapped once, and
+its `extraHTTPHeaders()`, which the constructor asks after it made the
+network manager and before that call, reaches the manager's class. Each
+tab the engine makes its own checks it again. What the driver sends is the
+same. The names are private: a bump of patchright checks that they are
+there (the engine refuses to start a browser otherwise), and whether the
+handler is still needed.
 
 ## Checking a persona: the self-test
 

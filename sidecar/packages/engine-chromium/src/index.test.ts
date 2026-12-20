@@ -13,7 +13,7 @@ import {
 } from '@kage/engine-core';
 import { describe, expect, it } from 'vitest';
 
-import { handleDriverPromise } from './driver-promise.js';
+import { handleDriverPromise, handleDriverPromiseEarly } from './driver-promise.js';
 import {
   CHROME_SWITCHES,
   DRIVER_SWITCHES_KEPT,
@@ -899,6 +899,47 @@ describe('the driver’s promise (F280)', () => {
     void manager.setRequestInterception();
     await expect(manager.setRequestInterception()).rejects.toThrow('gone');
     expect(called).toBe(2);
+  });
+
+  it('has its handler before the first tab, from the question the tab asks as it is made', async () => {
+    let called = 0;
+    const driver = {
+      setRequestInterception: (): Promise<void> => {
+        called += 1;
+        return Promise.reject(new Error('gone'));
+      },
+    };
+    class Pages {
+      constructor(readonly delegate: object) {}
+      extraHTTPHeaders(): string[] {
+        return ['the page’s own'];
+      }
+    }
+    handleDriverPromiseEarly(Pages);
+    const asks = (): unknown =>
+      (Object.getOwnPropertyDescriptor(Pages.prototype, 'extraHTTPHeaders') as { value: unknown })
+        .value;
+    const wrapped = asks();
+    handleDriverPromiseEarly(Pages);
+    expect(asks()).toBe(wrapped);
+    // As the driver makes a tab: its network manager, the question, the call.
+    const tab = { _networkManager: Object.create(driver) as typeof driver };
+    expect(new Pages(tab).extraHTTPHeaders()).toEqual(['the page’s own']);
+    void tab._networkManager.setRequestInterception();
+    await expect(tab._networkManager.setRequestInterception()).rejects.toThrow('gone');
+    expect(called).toBe(2);
+    // A page of a side without one is asked as before.
+    expect(new Pages({}).extraHTTPHeaders()).toEqual(['the page’s own']);
+    // And the pinned driver has the class and the method.
+    expect(() => {
+      handleDriverPromiseEarly();
+    }).not.toThrow();
+  });
+
+  it('is refused before the first tab where the driver’s page asks no such question', () => {
+    expect(() => {
+      handleDriverPromiseEarly({ prototype: {} });
+    }).toThrow('extraHTTPHeaders');
   });
 
   it('is refused where the driver has no such method', () => {
