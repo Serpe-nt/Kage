@@ -6,6 +6,21 @@ import { defineConfig } from 'vitest/config';
 const source = (relative: string) =>
   fileURLToPath(new URL(`./packages/${relative}`, import.meta.url));
 
+/** The test file of an engine's parity suite: the two take nine tenths of the whole suite's time. */
+const PARITY = (engine: string) => `packages/engine-${engine}/src/parity.integration.test.ts`;
+
+/**
+ * How many projects an engine's parity suite is split over. Each runs the
+ * same file and the tests whose turn it is (`KAGE_PARITY_PART`,
+ * engine-core's `testing/parity.ts`), so together they run every test once.
+ * CI gives each a job of its own; `scripts/ci-workflow.test.mjs` holds its
+ * matrix to this number.
+ */
+const PARITY_PARTS = 2;
+
+/** Whether this run is one part of the suite (`just test-node-part`), whose coverage is merged later. */
+const isPart = process.env['KAGE_TEST_PART'] !== undefined;
+
 export default defineConfig({
   resolve: {
     // Tests run the packages from their sources, whichever package imports
@@ -24,7 +39,27 @@ export default defineConfig({
     ],
   },
   test: {
-    include: ['packages/*/src/**/*.test.ts'],
+    projects: [
+      {
+        extends: true,
+        test: {
+          // Every test file but the two below: a new one is here by itself.
+          name: 'rest',
+          include: ['packages/*/src/**/*.test.ts'],
+          exclude: ['**/node_modules/**', PARITY('chromium'), PARITY('firefox')],
+        },
+      },
+      ...['firefox', 'chromium'].flatMap((engine) =>
+        Array.from({ length: PARITY_PARTS }, (_, index) => ({
+          extends: true as const,
+          test: {
+            name: `parity-${engine}-${String(index + 1)}`,
+            include: [PARITY(engine)],
+            env: { KAGE_PARITY_PART: `${String(index + 1)}/${String(PARITY_PARTS)}` },
+          },
+        })),
+      ),
+    ],
     environment: 'node',
     // The integration tests start real browsers, one per context, each on
     // its own virtual display: files run one after another so that a CI
@@ -48,17 +83,20 @@ export default defineConfig({
       ],
       reporter: ['text', 'lcov', 'json-summary'],
       reportsDirectory: 'coverage',
-      thresholds: {
-        // Spec §21 asks for at least 80 % line coverage on engine-core. The
-        // other packages are held to the same line: the contract, the
-        // server, and both engines, whose integration tests run against
-        // their real browsers.
-        'packages/engine-core/src/**': { lines: 80 },
-        'packages/contract/src/**': { lines: 80 },
-        'packages/server/src/**': { lines: 80 },
-        'packages/engine-chromium/src/**': { lines: 80 },
-        'packages/engine-firefox/src/**': { lines: 80 },
-      },
+      // Spec §21 asks for at least 80 % line coverage on engine-core. The
+      // other packages are held to the same line: the contract, the
+      // server, and both engines, whose integration tests run against
+      // their real browsers. One part of the suite covers no package by
+      // itself: the gates judge the parts together (`just cov-node-merge`).
+      thresholds: isPart
+        ? {}
+        : {
+            'packages/engine-core/src/**': { lines: 80 },
+            'packages/contract/src/**': { lines: 80 },
+            'packages/server/src/**': { lines: 80 },
+            'packages/engine-chromium/src/**': { lines: 80 },
+            'packages/engine-firefox/src/**': { lines: 80 },
+          },
     },
   },
 });

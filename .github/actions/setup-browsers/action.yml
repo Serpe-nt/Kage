@@ -1,0 +1,35 @@
+name: Set up the browsers
+description: Installs the pinned Chrome and Camoufox with what they need (Xvfb, Mesa, libraries), for the tests that start them. Needs setup-node.
+
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned Chrome, Xvfb and Mesa
+      shell: bash
+      run: just setup-chrome
+
+    # The Camoufox archive is 1.29 GB: kept between runs under its pinned
+    # checksum, so that it is downloaded once per build. setup-camoufox.sh
+    # verifies a kept copy against that checksum like a download.
+    - name: The pinned Camoufox archive's checksum
+      id: camoufox
+      shell: bash
+      run: echo "sha256=$(sed -n 's/^ARG CAMOUFOX_SHA256=//p' deploy/docker/sidecar.Dockerfile)" >> "${GITHUB_OUTPUT}"
+
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/camoufox.zip
+        key: camoufox-${{ steps.camoufox.outputs.sha256 }}
+
+    - name: Install the pinned Camoufox build and the libraries it needs
+      shell: bash
+      run: just setup-camoufox
+      env:
+        KAGE_CAMOUFOX_ARCHIVE: ${{ runner.temp }}/camoufox.zip
+
+    # Ubuntu 24.04 restricts unprivileged user namespaces to programs with
+    # an AppArmor profile. Chrome's sandbox needs them, and the tests run
+    # Chrome sandboxed, as production does.
+    - name: Let Chrome's sandbox create user namespaces
+      shell: bash
+      run: sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0

@@ -25,6 +25,10 @@ rust_tools := "cargo-deny@" + cargo_deny_version + ",cargo-audit@" + cargo_audit
 # (run 41752925582 on 2026-11-04).
 e2e_bound := "20m"
 
+# The end-to-end scripts (tests/e2e/<name>.sh), in the order `test-e2e` runs
+# them. CI splits them over the legs of its `e2e` job.
+e2e_scripts := "smoke fetch direct guard declared pool api jobs crawl extract field observability load"
+
 # Scanners run from images pinned by digest, so no host install is needed.
 gitleaks_image := "ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f"
 trivy_image := "ghcr.io/aquasecurity/trivy:0.75.0@sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa"
@@ -231,8 +235,11 @@ sqlx-prepare:
 # The engines' integration tests start the pinned browsers on Xvfb: Chrome
 # (`just setup-chrome`) and Camoufox (`just setup-camoufox`). Not as root:
 # Chrome refuses to sandbox itself there.
-test-node:
+test-node: && test-api-client
     cd sidecar && pnpm run build && pnpm run test
+
+# The API test client's own tests.
+test-api-client:
     cd tests/api-client && pnpm run build && pnpm run test
 
 # Compose-based end-to-end suite: the stack smoke test, which also opens a
@@ -245,11 +252,12 @@ test-node:
 # `e2e_bound`: one that waits for something that never comes fails and
 # takes its stack down (`timeout` signals the script and everything it
 # started, and the script's own trap cleans up) instead of holding the job
-# until CI cancels it.
-test-e2e: setup-env
+# until CI cancels it. Each has a stack of its own and needs none of the
+# others: `just test-e2e crawl load` runs those two.
+test-e2e *names: setup-env
     #!/usr/bin/env bash
     set -euo pipefail
-    for name in smoke fetch direct guard declared pool api jobs crawl extract field observability load; do
+    for name in {{ if names == "" { e2e_scripts } else { names } }}; do
         status=0
         timeout --kill-after=2m {{ e2e_bound }} "tests/e2e/${name}.sh" || status=$?
         if [ "${status}" -eq 124 ] || [ "${status}" -eq 137 ]; then
@@ -305,6 +313,26 @@ mutants jobs="1":
     cargo mutants --package kage-core --output target/mutants ${flags[@]+"${flags[@]}"} || true
     node scripts/check-mutation-score.mjs target/mutants/mutants.out 70
 
+# The mutants of the lines that changed in kage-core since the base branch:
+# what CI reports on a pull request. Every mutant no test catches is named;
+# none fails the recipe, a baseline whose tests fail does.
+mutants-diff:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p target
+    git diff "{{ base_ref }}...HEAD" -- crates/kage-core > target/mutants.diff
+    if [ ! -s target/mutants.diff ]; then
+        echo "nothing in crates/kage-core changed since {{ base_ref }}: no mutants"
+        exit 0
+    fi
+    status=0
+    cargo mutants --package kage-core --in-diff target/mutants.diff --output target/mutants || status=$?
+    # cargo-mutants: 2 is a mutant no test catches, 3 one that timed out.
+    case "${status}" in
+        0 | 2 | 3) ;;
+        *) exit "${status}" ;;
+    esac
+
 # --- Coverage ----------------------------------------------------------------
 
 # Coverage reports with thresholds.
@@ -323,6 +351,28 @@ cov-rust:
 
 cov-node:
     cd sidecar && pnpm run build && pnpm run test:coverage
+
+# What CI runs in place of `test-node` and `cov-node`: the sidecar's suite
+# once, instrumented, each project of sidecar/vitest.config.ts in a job of
+# its own (`rest`, `parity-firefox-1`, ...). A part's tests and coverage go to
+# sidecar/parts/; `cov-node-merge` judges the parts together.
+test-node-part part:
+    cd sidecar && pnpm run build && KAGE_TEST_PART="{{ part }}" pnpm exec vitest run --coverage --project "{{ part }}" --reporter=default --reporter=blob --outputFile.blob="parts/{{ part }}.json"
+
+# The whole suite's report and the per-package coverage gates, from the
+# parts in sidecar/parts/. Every project must have left one: without this
+# check a part that is not there would only lower the coverage.
+cov-node-merge:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd sidecar
+    projects="$(pnpm exec vitest list --no-static-parse --json | node -e '
+        const tests = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        console.log([...new Set(tests.map((test) => test.projectName))].join("\n"));')"
+    for project in ${projects}; do
+        [ -s "parts/${project}.json" ] || { echo "no results of the part ${project}" >&2; exit 1; }
+    done
+    pnpm exec vitest run --merge-reports=parts --coverage
 
 # --- Supply chain ------------------------------------------------------------
 
@@ -373,6 +423,15 @@ sbom:
 # Docker images for kage and both sidecar variants.
 build-images: setup-env
     {{ compose }} build
+
+# The built images as one file, and back: CI builds them in one job and
+# tests them in others.
+save-images:
+    mkdir -p target
+    docker save {{ images }} | zstd -T0 --force -o target/images.tar.zst
+
+load-images:
+    zstd --decompress --stdout target/images.tar.zst | docker load
 
 # The container hardening checklist (spec §19, §22) on both Dockerfiles and
 # every compose file as Compose resolves it: digests, a non-root user,
