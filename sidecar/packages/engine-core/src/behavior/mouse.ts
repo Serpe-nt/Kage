@@ -247,8 +247,11 @@ export interface PathStatistics {
   readonly peakSpeed: number;
   /** When the highest speed was reached, as a share of the duration. */
   readonly peakAt: number;
-  /** Ratio of the largest to the smallest time between two positions. */
-  readonly intervalSpread: number;
+  /**
+   * Ratio of the largest to the smallest time between two positions, of
+   * those at different times; `null` with fewer than two such times.
+   */
+  readonly intervalSpread: number | null;
   /** How many positions. */
   readonly count: number;
 }
@@ -265,6 +268,7 @@ export function pathStatistics(samples: readonly PointerSample[]): PathStatistic
   let maxDeviation = 0;
   let peakSpeed = 0;
   let peakAt = 0;
+  let intervals = 0;
   let shortest = Number.POSITIVE_INFINITY;
   let longest = 0;
   // Speed over a window of a few positions: single positions are whole
@@ -279,6 +283,7 @@ export function pathStatistics(samples: readonly PointerSample[]): PathStatistic
     travelled += distance(previous, current);
     const interval = current.t - previous.t;
     if (interval > 0) {
+      intervals += 1;
       shortest = Math.min(shortest, interval);
       longest = Math.max(longest, interval);
     }
@@ -304,7 +309,7 @@ export function pathStatistics(samples: readonly PointerSample[]): PathStatistic
     duration: last.t - first.t,
     peakSpeed,
     peakAt,
-    intervalSpread: shortest === Number.POSITIVE_INFINITY ? 1 : longest / shortest,
+    intervalSpread: intervals < 2 ? null : longest / shortest,
     count: samples.length,
   };
 }

@@ -121,14 +121,15 @@
           document.getElementById('kage-input-report').setAttribute('data-count', String(events.length));
           return report;
         };
-        // `?stall=<key>`: the page's main thread is busy for 300 ms at that
+        // `?stall=<key>`: the page's main thread is busy for a second at that
         // key's keydown, after it is recorded, as a slow page's is; what
-        // comes meanwhile is handled late, together.
+        // comes meanwhile is handled late, together. A second holds the
+        // whole press of the next key at any pace of a hand.
         const stall = new URLSearchParams(location.search).get('stall');
         if (stall !== null) {
           addEventListener('keydown', (event) => {
             if (event.key === stall) {
-              const until = performance.now() + 300;
+              const until = performance.now() + 1000;
               while (performance.now() < until);
             }
           }, { capture: true });

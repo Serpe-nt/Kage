@@ -3943,7 +3943,8 @@ export function defineParitySuite(subject: ParitySubject): void {
         stamp: byStamp.map(([key, , held]) => `${key}:${held}`),
         handler: byHandler.map(([key, , held]) => `${key}:${held}`),
       });
-      // The stall bunched the handler's clock, not the browser's stamps.
+      // The stall bunched the handler's clock, not the browser's stamps: it
+      // outlasts the press of the key after `c`, whatever the hand's pace.
       expect(byHandler.filter(([, , held]) => held < 25).length).toBeGreaterThan(0);
       expect(byStamp.filter(([, , held]) => held < 25)).toEqual([]);
     });
@@ -4437,8 +4438,13 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(move.straightness).toBeGreaterThan(1);
         expect(move.duration).toBeGreaterThan(120);
         expect(move.duration).toBeLessThan(3200);
-        expect(move.intervalSpread).toBeGreaterThan(1);
+        // One interval has nothing to differ from: a page that drew late
+        // hears a move as two or three events, some at one time (F274).
+        if (move.intervalSpread !== null) {
+          expect(move.intervalSpread).toBeGreaterThan(1);
+        }
       }
+      expect(statistics.moves.some((move) => move.intervalSpread !== null)).toBe(true);
       // Typing and clicking keep a person's times: the spec's 60 to 220 ms
       // between keys (with the slack of a busy machine), a rest before each
       // click, a button that stays down for a moment.
@@ -5487,11 +5493,12 @@ export function defineParitySuite(subject: ParitySubject): void {
       }
     });
 
-    it('starts every request in a fresh tab of the same window, and a crawl goes on in the tab it names (F96)', async () => {
+    it('starts every request in a fresh tab that shows the page the same window, and a crawl goes on in the tab it names (F96)', async () => {
       await withContext('fresh-tab', async (context) => {
         await site.reset();
-        // The window is the same window: what a page reads of it does not
-        // change with the tab, so a fresh tab shows a site timing only.
+        // What a page reads of the window does not change with the tab
+        // (Firefox's fresh tab is a window of its own), so a fresh tab
+        // shows a site timing only.
         const first = await probe(context);
         await flow(context, { actions: [{ action: 'goto', url: named('/landing') }] });
         const began = Date.now();

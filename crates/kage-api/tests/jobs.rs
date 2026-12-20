@@ -2029,7 +2029,10 @@ async fn a_job_waits_where_it_must_and_ends_when_it_may_wait_no_longer() {
     assert_eq!(items[2]["error"], "expired: budget_exhausted");
     assert_eq!(asked(&api, "/d/").await.len(), 2);
 
-    // A job whose key was disabled meanwhile fetches nothing.
+    // A job whose key was disabled meanwhile fetches nothing. The worker
+    // stops before the job is there: it would take it now and then, find
+    // the day's budget spent and park it until midnight (F223).
+    work.stop().await;
     let reply = api
         .post(
             &token,
@@ -2039,7 +2042,6 @@ async fn a_job_waits_where_it_must_and_ends_when_it_may_wait_no_longer() {
         .await;
     assert_eq!(reply.status, StatusCode::CREATED);
     let orphan = reply.json()["id"].as_str().unwrap().to_owned();
-    work.stop().await;
     sqlx::query("UPDATE api_keys SET disabled_at = now() WHERE id = $1")
         .bind(key.as_uuid())
         .execute(api.lab.store().pool())
