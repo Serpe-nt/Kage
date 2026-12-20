@@ -397,17 +397,15 @@ personas:
     # Each persona takes its own selection in its own order. {language}
     # is the language of the persona's locale. A site with countries is
     # for personas of those countries only, and likelier for them than a
-    # site for everyone.
+    # site for everyone. A visit loads the whole page through the
+    # persona's proxy: the list names no page of more than 10 MB (the
+    # weather services of Austria and Italy are left out for that).
     sites:
       - url: https://{language}.wikipedia.org/
-        countries: []
-      - url: https://{language}.wikipedia.org/wiki/Special:Random
         countries: []
       - url: https://www.openstreetmap.org/
         countries: []
       - url: https://orf.at/
-        countries: [AT]
-      - url: https://www.geosphere.at/
         countries: [AT]
       - url: https://www.tagesschau.de/
         countries: [DE]
@@ -422,8 +420,6 @@ personas:
       - url: https://www.metoffice.gov.uk/
         countries: [GB]
       - url: https://www.rainews.it/
-        countries: [IT]
-      - url: https://www.meteoam.it/
         countries: [IT]
 
 # Sessions (spec §5): handles that pin a caller's requests to one persona.

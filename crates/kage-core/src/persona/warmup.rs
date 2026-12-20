@@ -254,17 +254,12 @@ mod tests {
             }
         }
         assert_eq!(counts.into_iter().collect::<Vec<_>>(), [6, 7, 8, 9, 10]);
-        // An Austrian reads the German Wikipedia, Austrian news and
-        // weather, and the map; nothing of another country.
+        // An Austrian reads the German Wikipedia, Austrian news and the
+        // map; nothing of another country.
         let visited: Vec<&str> = hosts.keys().map(String::as_str).collect();
         assert_eq!(
             visited,
-            [
-                "de.wikipedia.org",
-                "orf.at",
-                "www.geosphere.at",
-                "www.openstreetmap.org"
-            ]
+            ["de.wikipedia.org", "orf.at", "www.openstreetmap.org"]
         );
         // Its own country's sites are the likelier ones.
         assert!(hosts["orf.at"] > hosts["www.openstreetmap.org"]);
@@ -372,11 +367,13 @@ mod tests {
             ..british
         };
         let visits = plan(&elsewhere, &WarmupConfig::default());
+        assert!((6..=10).contains(&visits.len()), "{}", visits.len());
         assert!(
             visits.iter().all(
                 |visit| ["sv.wikipedia.org", "www.openstreetmap.org"].contains(&visit.domain())
             )
         );
+        assert!(visits.windows(2).all(|pair| pair[0].url != pair[1].url));
         let nowhere = WarmupSubject {
             country: None,
             ..british

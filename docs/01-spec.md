@@ -388,7 +388,11 @@ persona has it ask for a site's files itself (it is its own scout).
    recorded, cools that site for that persona and is never repeated. The
    persona is ready for real work (`warmed_at`) after
    `personas.warmup.min_visits` (3) visits or `personas.warmup.max_wait`
-   (12 h), whichever is first; with warm-up off, at once.
+   (12 h), whichever is first; with warm-up off, at once. The shipped list
+   names the Wikipedia of the persona's language, OpenStreetMap, and for
+   AT, DE, FR, GB and IT the public broadcaster and, where a visit costs
+   less than 10 MB, the weather service (DE, FR, GB); and not Wikipedia's
+   `Special:Random`, which its `robots.txt` disallows (F83).
 
 ### 6.2 Coherence rules (tested by the self-test suite)
 

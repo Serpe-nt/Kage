@@ -234,7 +234,14 @@ fn default_active_hours() -> ActiveHoursConfig {
 /// each of the pool's countries, are no scraping targets, and tolerate a
 /// reader who looks and leaves: the Wikipedia of the persona's language,
 /// OpenStreetMap, and per country the public broadcaster's news front page
-/// and the national weather service.
+/// and the national weather service, where that costs less than 10 MB a
+/// visit.
+///
+/// Measured on the first field round's warm-up (2026-10-25): Italy's weather
+/// service took about 40 MB a visit and Austria's about 14 MB, every page
+/// below at most 7 MB. Wikipedia's `Special:Random` is left out because its
+/// `robots.txt` disallows it. An operator who wants one of them lists it in
+/// `personas.warmup.sites` (follow-up F83).
 fn default_sites() -> Vec<WarmupSite> {
     let everyone = |url: &str| WarmupSite {
         url: url.to_owned(),
@@ -246,10 +253,8 @@ fn default_sites() -> Vec<WarmupSite> {
     };
     vec![
         everyone("https://{language}.wikipedia.org/"),
-        everyone("https://{language}.wikipedia.org/wiki/Special:Random"),
         everyone("https://www.openstreetmap.org/"),
         of("AT", "https://orf.at/"),
-        of("AT", "https://www.geosphere.at/"),
         of("DE", "https://www.tagesschau.de/"),
         of("DE", "https://www.dwd.de/"),
         of("FR", "https://www.franceinfo.fr/"),
@@ -257,7 +262,6 @@ fn default_sites() -> Vec<WarmupSite> {
         of("GB", "https://www.bbc.co.uk/news"),
         of("GB", "https://www.metoffice.gov.uk/"),
         of("IT", "https://www.rainews.it/"),
-        of("IT", "https://www.meteoam.it/"),
     ]
 }
 
@@ -572,24 +576,46 @@ mod tests {
         assert_eq!((warmup.visits.min, warmup.visits.max), (6, 10));
         assert_eq!(warmup.active_hours.from.to_string(), "07:00");
         assert_eq!(warmup.active_hours.until.to_string(), "23:30");
-        // Every country of the pool has its broadcaster and its weather
-        // service, and everyone has the reference sites.
-        for country in ["AT", "DE", "FR", "GB", "IT"] {
-            let own = warmup
-                .sites
-                .iter()
-                .filter(|site| site.countries.iter().any(|code| code.as_str() == country))
-                .count();
-            assert_eq!(own, 2, "{country}");
-        }
-        assert_eq!(
+        // Every country of the pool has its broadcaster and, where a visit
+        // there is no heavy one, its weather service; everyone has the
+        // reference sites. No random article, which Wikipedia's robots.txt
+        // disallows, and neither of the two services that cost 14 and 40 MB
+        // a visit (F83).
+        let of = |country: Option<&str>| -> Vec<&str> {
             warmup
                 .sites
                 .iter()
-                .filter(|site| site.countries.is_empty())
-                .count(),
-            3
+                .filter(|site| match country {
+                    None => site.countries.is_empty(),
+                    Some(country) => site.countries.iter().any(|code| code.as_str() == country),
+                })
+                .map(|site| site.url.as_str())
+                .collect()
+        };
+        assert_eq!(
+            of(None),
+            [
+                "https://{language}.wikipedia.org/",
+                "https://www.openstreetmap.org/"
+            ]
         );
+        assert_eq!(of(Some("AT")), ["https://orf.at/"]);
+        assert_eq!(
+            of(Some("DE")),
+            ["https://www.tagesschau.de/", "https://www.dwd.de/"]
+        );
+        assert_eq!(
+            of(Some("FR")),
+            ["https://www.franceinfo.fr/", "https://meteofrance.com/"]
+        );
+        assert_eq!(
+            of(Some("GB")),
+            [
+                "https://www.bbc.co.uk/news",
+                "https://www.metoffice.gov.uk/"
+            ]
+        );
+        assert_eq!(of(Some("IT")), ["https://www.rainews.it/"]);
         assert_eq!(sessions.limits(), SessionLimits::default());
     }
 
