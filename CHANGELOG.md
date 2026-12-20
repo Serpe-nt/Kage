@@ -61,6 +61,22 @@ version's date is the day, in UTC, its tag was made.
   one: take out `https://{language}.wikipedia.org/wiki/Special:Random`,
   `https://www.geosphere.at/` and `https://www.meteoam.it/`, or the whole
   `sites` key to have the shipped list.
+- **A persona no longer leaves a page it fetched sooner than the site's
+  `min_dwell` (F59).** The floor (2 s unless a policy says otherwise) bounded
+  the dwell a request asked for, level 2's and a flow's, but not the one a
+  persona draws for itself on a fetched page: 19 of the first field round's
+  439 dwells were under it, the shortest 0.6 s. Kage now draws that dwell,
+  around the same habit the persona has had since it was made, and draws again
+  what is below the floor or above the cap of 45 s, so nothing piles up at
+  either (until now what went over the cap was exactly 45 s). Under a floor
+  above 3 s every persona's median moves up by as much as one and a half times
+  the floor is more than 4.5 s, the shortest a persona has, so each keeps a
+  median of its own (7.5 to 11.1 s at a floor of 5 s, 22.5 to 26.1 s at 15 s);
+  the cap is then three times the floor. A floor of up to 3 s, the default
+  among them, leaves the habit as it is. The sidecar is asked for a `fixed`
+  dwell of the drawn length; nothing in its contract changes, and a result
+  says what was dwelt as before. Warm-up visits still dwell as the engine
+  draws, with no floor.
 
 ### Fixed
 

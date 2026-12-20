@@ -72,7 +72,7 @@ use kage_core::domain::{Exit, Header, Level, Persona, Render, Timing};
 use kage_core::ids::{PersonaId, ProxyId, RequestId};
 use kage_core::outcome::Outcome;
 use kage_core::pacing::Lognormal;
-use kage_core::persona::pacing_factor;
+use kage_core::persona::{dwell, pacing_factor};
 use kage_core::policy::{EffectivePolicy, RefererStrategy};
 use kage_core::schedule::politeness::Courtesy;
 use kage_core::seed::Seed;
@@ -277,8 +277,9 @@ pub struct BehaviorApplied {
     pub request_ignored: bool,
     /// How far the page is scrolled; `None` for no scrolling.
     pub scroll_depth: Option<f64>,
-    /// The dwell drawn for this attempt; `None` for the persona's own
-    /// human dwell, which the sidecar draws.
+    /// The dwell drawn for this attempt around a request's median or, at
+    /// level 2, above the policy's floor; `None` for the persona's own
+    /// (a page's is drawn by [`navigation_for`], a flow's by the sidecar).
     pub dwell: Option<Duration>,
     /// How long the persona goes on scrolling this page at most: drawn for
     /// this attempt from its seed, at the persona's pace (follow-up F44).
@@ -819,7 +820,8 @@ pub fn draw_dwell(median: Duration, floor: Duration, seed: &Seed) -> Duration {
 /// The behavior of a browser on a page (spec §10.4), as the sidecar is
 /// asked for it and as the result reports it.
 ///
-/// Without a request's wish it is the domain policy's: a human dwell, a
+/// Without a request's wish it is the domain policy's: the persona's own
+/// human dwell ([`navigation_for`] draws it above the policy's floor), a
 /// scroll depth drawn from the attempt's seed inside the configured range,
 /// a wandering pointer, and the policy's entry. A wish changes the scroll
 /// depth, the dwell ([`draw_dwell`]) and the entry, unless the policy
@@ -945,9 +947,13 @@ fn reached_of(page: &PageResult) -> Reached {
 /// The navigation of one browser attempt, and the behavior it asks for.
 ///
 /// `timeout_ms` is what the attempt has to reach its page; how long it
-/// stays there is the patience and the dwell of [`behavior_for`]. An
-/// attempt with an [`Arrival`] clicks its way there, unless the entry in
-/// force is `none`.
+/// stays there is the patience and the dwell of [`behavior_for`]. A dwell
+/// nobody asked for is the persona's own, drawn here around its habit and
+/// above the policy's `min_dwell` ([`dwell::draw`]): the sidecar's human
+/// dwell knows no floor, and 19 of the first field round's 439 were
+/// shorter than the policy's two seconds (follow-up F59). An attempt with
+/// an [`Arrival`] clicks its way there, unless the entry in force is
+/// `none`.
 pub fn navigation_for(
     job: &AttemptJob,
     browser: &BrowserConfig,
@@ -956,7 +962,7 @@ pub fn navigation_for(
         Some(Arrival::Link { from, max_backs }) => Some((from, *max_backs)),
         Some(Arrival::Typed) | None => None,
     };
-    let (behavior, applied) = if job.level == Level::Fast {
+    let (mut behavior, applied) = if job.level == Level::Fast {
         still_behavior(&job.policy, &job.seed, link)
     } else {
         let (mut behavior, applied) = behavior_for(
@@ -973,6 +979,10 @@ pub fn navigation_for(
         }
         (behavior, applied)
     };
+    let stays = applied.dwell.unwrap_or_else(|| {
+        behavior.dwell = Some(DwellMode::Fixed);
+        dwell::draw(&job.persona.seed, job.policy.min_dwell.get(), &job.seed)
+    });
     let request = NavigateRequest {
         artifact_prefix: None,
         behavior: Some(behavior),
@@ -982,9 +992,7 @@ pub fn navigation_for(
             ..job.capture.clone()
         },
         challenge_wait_ms: Some(browser.challenge_wait_ms),
-        dwell_ms: applied
-            .dwell
-            .and_then(|dwell| u64::try_from(dwell.as_millis()).ok()),
+        dwell_ms: u64::try_from(stays.as_millis()).ok(),
         max_body_bytes: job.max_body_bytes,
         tab: job.tab.clone(),
         timeout_ms: u64::try_from(job.timeout.as_millis()).ok(),

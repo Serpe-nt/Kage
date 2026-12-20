@@ -13,12 +13,14 @@
 //!   real panels and that the engines' generators hold a real device for;
 //! - [`place`]: its time zone and the position it would report;
 //! - [`warmup`]: the visits of its first hours;
+//! - [`dwell`]: how long it stays on a page when nobody asks for a time;
 //! - [`pacing_factor`]: how much slower or faster than the profile it paces
 //!   itself.
 //!
 //! Nothing here talks to a sidecar, a proxy or the store: the persona
 //! manager (`kage-persona`) does, with what these functions return.
 
+pub mod dwell;
 pub mod locale;
 pub mod mix;
 pub mod place;
