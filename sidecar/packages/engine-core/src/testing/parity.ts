@@ -1985,6 +1985,27 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('ends a click whose script saves a file and asks for no document at once, as a download (the third review of #119)', async () => {
+      await withContext('saving-by-script', async (context) => {
+        for (const path of ['/archive.zip?frame', '/archive.zip?blob']) {
+          const began = Date.now();
+          const saved = await go(context, named(path), {
+            behavior: {
+              seed: SEEDS.other,
+              entry: { strategy: 'link', from_url: named('/downloading/from'), fallback: 'none' },
+            },
+          });
+          expect(saved, path).toMatchObject({
+            error: { code: 'aborted' },
+            status: null,
+            title: null,
+            behavior: { clicks: 1, entry: null },
+          });
+          expect(Date.now() - began, path).toBeLessThan(12_000);
+        }
+      });
+    });
+
     it('gives a page the way back brought back what it asks and logs as it is shown, and the page left nothing of it (the review of #119)', async () => {
       const wanted: CaptureOptions = {
         ...NO_CAPTURE,

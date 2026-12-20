@@ -1453,6 +1453,8 @@ export class PageSession {
   private stayed: DocumentState | null = null;
   /** The address of a file the browser began to save before the driver named its answer. */
   private savedEarly: string | null = null;
+  /** How many files the browser began to save in this tab. */
+  private downloads = 0;
   /** What was asked since the open document's state took over, in order. */
   private askers: Asker[] = [];
   /**
@@ -1812,6 +1814,7 @@ export class PageSession {
       'download',
       heard((download: DriverDownload) => {
         if (live()) {
+          this.downloads += 1;
           this.saves(withoutFragment(download.url()));
           // The answer to the navigation is a file the browser saves: no
           // document comes (flow-01). Another download (a link's, a frame's)
@@ -1898,7 +1901,9 @@ export class PageSession {
       return;
     }
     const answered = state.response === null ? null : withoutFragment(state.response.url());
-    if (answered === address) {
+    // Chrome's debugger may name a file before the driver names its answer: a
+    // page the tab came to is not the file of its own address.
+    if (answered === address && state.settled === null) {
       if (state.before === null) {
         state.file = address;
         if (this.left !== null) {
@@ -2510,8 +2515,8 @@ export class PageSession {
   /** Keeps the state of a document a flow leaves, for the day the browser brings the page back. */
   private leave(state: DocumentState): void {
     // Work that is over keeps nothing for the flow that runs now (the
-    // review of #116).
-    if (this.stale() !== null) {
+    // review of #116), and a file is no page the browser brings back.
+    if (this.stale() !== null || state.file !== null) {
       return;
     }
     const from = loadedFrom(state);
@@ -2615,9 +2620,7 @@ export class PageSession {
     if (from === loadedFrom(state) && state.file === null) {
       return;
     }
-    if (state.file === null) {
-      this.leave(state);
-    }
+    this.leave(state);
     if (isBrowserErrorPage(from) || isBrowserErrorPage(this.page.url())) {
       // The browser's own error page in place of the page a click or the
       // way back sent the tab to: no document of the site, and where the
@@ -3219,6 +3222,7 @@ export class PageSession {
     }
     this.savedEarly = null;
     this.stayed = null;
+    const { downloads } = this;
     await human.pressButton();
     const clicked = Date.now();
     // A click is watched for a moment whatever the budget says: whether it
@@ -3228,10 +3232,13 @@ export class PageSession {
     const limit = Math.max(deadline, clicked + SOFT_NAVIGATION_MS);
     // The driver does not always report the response of such a file: the
     // download itself says it. A download of the page that came (a frame's,
-    // or a file it sends the tab to) is no answer (the review of #119).
+    // or a file it sends the tab to) is no answer (the review of #119). One
+    // the page's script saved in place of asking for a document is.
     const saving = () =>
       this.document.file !== null ||
-      (this.savedEarly !== null && this.document.response === previous);
+      (this.document.response === previous &&
+        (this.savedEarly !== null ||
+          (this.downloads !== downloads && this.documentsAsked === asked)));
     const idle = () =>
       saving() ||
       (Date.now() > clicked + SOFT_NAVIGATION_MS &&
@@ -3567,13 +3574,7 @@ export class PageSession {
     const unansweredUrl =
       failedThere ||
       refusedTo !== null ||
-      (sentOn !== null && withoutFragment(sentOn) === unshownAt) ||
-      // A file the browser saved did answer, and what failed since is the
-      // page's: it is not booked to the file's site (the review of #119).
-      ((extra.error !== null || extra.failed === true) &&
-        savedAt !== null &&
-        sentOn !== null &&
-        withoutFragment(sentOn) === savedAt)
+      (sentOn !== null && withoutFragment(sentOn) === unshownAt)
         ? null
         : sentOn;
     // A step of the flow was reported as a timeout of an address, whose
@@ -3735,6 +3736,13 @@ export class PageSession {
     // meanwhile does not make what was never read a page read (review of
     // #112).
     const unread = unanswering ?? this.unreadable();
+    // A file the browser saved did answer, and what failed since is the
+    // page's: it is not booked to the file's site (the review of #119).
+    const answeredByFile =
+      (extra.error !== null || extra.failed === true || unread !== null) &&
+      savedAt !== null &&
+      unansweredUrl !== null &&
+      withoutFragment(unansweredUrl) === savedAt;
     return {
       url,
       final_url:
@@ -3804,7 +3812,7 @@ export class PageSession {
       behavior: extra.behavior,
       links: unread === null ? (links?.links ?? null) : null,
       links_truncated: unread === null && (links?.truncated ?? false),
-      unanswered_url: unansweredUrl ?? namedStill,
+      unanswered_url: (answeredByFile ? null : unansweredUrl) ?? namedStill,
     };
   }
 
