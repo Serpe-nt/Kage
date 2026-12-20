@@ -124,9 +124,13 @@ The scheduled runs are unchanged: an inconclusive run cools nobody down.
   once `warmed_at` is set, after three visits or twelve hours; until then
   `kage persona list` shows `active (warming up)`. A blocked visit is
   recorded, cools that site for that persona and is never repeated. The
-  default sites are the language edition of Wikipedia, OpenStreetMap and
-  the national public broadcaster and weather service of AT, DE, FR, GB
-  and IT; change `personas.warmup.sites` for other countries.
+  default sites are the language edition of Wikipedia, OpenStreetMap, the
+  national public broadcaster of AT, DE, FR, GB and IT, and the weather
+  service of DE, FR and GB (those of AT and IT cost 14 and 40 MB of proxy
+  traffic a visit; the pages on the list cost 1 to 7 MB). A persona of any
+  other country has the first two only and visits them by turns: name a
+  few sites of its country in `personas.warmup.sites`. A list of your own
+  replaces the default whole and is never changed by an upgrade.
 - **Scheduled self-tests.** Each path of each persona every 24 hours, give
   or take a quarter, the first a few minutes after generation. Only the
   operator's own echo and pages are ever used on a timer. **With the

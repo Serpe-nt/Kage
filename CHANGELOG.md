@@ -48,6 +48,19 @@ version's date is the day, in UTC, its tag was made.
   What the server answers and what a request may leave out are unchanged. A
   client generated from the new document may need its own test data
   completed.
+- **The shipped warm-up list is lighter (F83).** A new persona no longer
+  visits Wikipedia's `Special:Random`, which Wikipedia's `robots.txt`
+  disallows, nor the weather services of Italy (about 40 MB a visit in the
+  first field round) and Austria (about 14 MB); every page left costs 7 MB
+  at most. A persona still makes 6 to 10 visits at the same times: Italian
+  and Austrian ones now choose among three sites, ones of a country with no
+  entry of its own go by turns between Wikipedia and OpenStreetMap. A
+  persona whose warm-up is under way goes on with the new list. A list set
+  in `personas.warmup.sites` is used as it is. Upgrading: a configuration
+  copied from an earlier `deploy/kage.example.yaml` sets that list, the old
+  one: take out `https://{language}.wikipedia.org/wiki/Special:Random`,
+  `https://www.geosphere.at/` and `https://www.meteoam.it/`, or the whole
+  `sites` key to have the shipped list.
 
 ### Fixed
 
