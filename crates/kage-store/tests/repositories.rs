@@ -1189,13 +1189,12 @@ async fn the_personas_of_a_sites_open_sessions_are_known() {
     );
     assert_eq!(shop.domain.as_deref(), Some("shop.example.org"));
 
-    // All of one key, which has two sessions for this site.
-    let held = |persona: usize, most, keys| HeldPersona {
+    // All of one key, which is not counted: it has the most.
+    let held = |persona: usize, others| HeldPersona {
         persona: personas[persona],
-        most,
-        keys,
+        others,
     };
-    let mut expected = [held(0, 2, 1), held(1, 2, 1)];
+    let mut expected = [held(0, 0), held(1, 0)];
     expected.sort_by_key(|held| held.persona);
     assert_eq!(
         sessions
@@ -1209,7 +1208,7 @@ async fn the_personas_of_a_sites_open_sessions_are_known() {
             .personas_for_site("badexample.org", start)
             .await
             .unwrap(),
-        [held(2, 1, 1)]
+        [held(2, 0)]
     );
     assert_eq!(
         sessions
@@ -1220,13 +1219,15 @@ async fn the_personas_of_a_sites_open_sessions_are_known() {
     );
     assert_eq!(
         sessions.personas_for_site("::1", start).await.unwrap(),
-        [held(3, 1, 1)]
+        [held(3, 0)]
     );
-    // The key with the most sessions for the site comes first, and of its
-    // personas those no other key holds (F264).
+    // The fewest other keys first, the key with the most sessions for the
+    // site not counted, nor two that have as many (F264).
     let other_key = common::api_key("other", &[Scope::Sessions]);
     db.store.api_keys().insert(&other_key).await.unwrap();
-    for (name, persona) in [("a", 0), ("b", 2), ("c", 2)] {
+    let first = [held(0, 0), held(1, 0), held(2, 0)];
+    let last = [held(2, 0), held(0, 1), held(1, 1)];
+    for (name, persona, expected) in [("a", 0, None), ("b", 2, Some(first)), ("c", 2, Some(last))] {
         let session = Session::open(
             name.parse().unwrap(),
             other_key.id,
@@ -1236,14 +1237,12 @@ async fn the_personas_of_a_sites_open_sessions_are_known() {
         )
         .for_domain(Some("example.org".to_owned()));
         sessions.insert(&session, 100).await.unwrap();
+        if let Some(mut expected) = expected {
+            expected.sort_by_key(|held| (held.others, held.persona));
+            let found = sessions.personas_for_site("example.org", start).await;
+            assert_eq!(found.unwrap(), expected, "after {name}");
+        }
     }
-    assert_eq!(
-        sessions
-            .personas_for_site("example.org", start)
-            .await
-            .unwrap(),
-        [held(2, 3, 1), held(0, 3, 2), held(1, 2, 1)]
-    );
     // Ten idle minutes later every session has ended.
     assert_eq!(
         sessions

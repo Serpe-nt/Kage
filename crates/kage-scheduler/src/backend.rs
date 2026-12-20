@@ -188,8 +188,8 @@ pub trait Backend: Send + Sync + fmt::Debug {
 
     /// The personas of the sessions opened for a host of a site that are
     /// open at `now`: none of them may become its scout while anybody else
-    /// can ask (spec §14). Those of the key with the most such sessions
-    /// first, and of them those the fewest keys hold.
+    /// can ask (spec §14). Those the fewest keys hold first, the key with
+    /// the most such sessions not counted.
     async fn session_personas(
         &self,
         site: &str,

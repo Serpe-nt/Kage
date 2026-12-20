@@ -183,19 +183,22 @@ impl Candidates {
     /// The scout when [`Self::pick`] finds nobody and the site cannot be
     /// read without one: a persona that holds a session for the site and
     /// has not read it. Else the sessions of one key would close the site
-    /// for every key (F264). That session meets `robots.scout` from then
-    /// on, so it is one of the key that holds the most sessions for the
-    /// site, of a persona the fewest other keys share, and the draw is as
-    /// ever among those that are alike.
+    /// for every key (F264). Its sessions meet `robots.scout` from then on,
+    /// so it is one the fewest keys hold, and the draw is as ever among
+    /// those that are alike. The key with the most sessions for the site is
+    /// not counted: a persona it alone holds goes first, and where it puts
+    /// its sessions does not move the draw. Other keys can still raise the
+    /// odds against one persona by opening sessions on all the others: any
+    /// rule of fewest keys can be moved so, and the harm is one `409` for
+    /// that persona's session (review of #122).
     fn pick_from_sessions(
         &self,
         site: &str,
         besides: &[PersonaId],
         readers_needed: usize,
     ) -> Option<PersonaId> {
-        let rank = |held: &HeldPersona| (held.most, held.keys);
         self.in_sessions
-            .chunk_by(|one, next| rank(one) == rank(next))
+            .chunk_by(|one, next| one.others == next.others)
             .find_map(|alike| {
                 self.pick_beside(|held| !alike.contains(held), site, besides, readers_needed)
             })
@@ -301,7 +304,8 @@ impl Pipeline {
     /// An order for the file names it as `pin` and says `scout`. `level` is
     /// that of the work that needs it: level 0 leaves by the scout's proxy
     /// where the pool has no plain exit of its own, so it needs a scout
-    /// whatever the site's policy says of the file (F264).
+    /// whatever the site's policy says of the file (F264), and where
+    /// [`Pipeline::needs_scout`] says it needs none, none is chosen.
     ///
     /// # Errors
     ///
@@ -317,11 +321,26 @@ impl Pipeline {
             return Ok(None);
         };
         let site = kage_crawl::site::of_host(&host);
-        let exit = level == Level::Plain
-            && self.settings.plain_exit != Exit::Host
-            && self.own_plain_exit(&site).await?.is_none();
+        if !self.needs_scout(&site, level).await? {
+            return Ok(None);
+        }
+        let exit = level == Level::Plain;
         self.choose_scout(&site, &host, (readers, readers_needed), exit)
             .await
+    }
+
+    /// Whether a file no reader asks for is asked for by the site's scout
+    /// at `level`: in its browser, or at level 0 from its proxy. Not where
+    /// a plain client leaves from the host or from a plain exit of the
+    /// pool's own (ADR 0013): then it asks by itself.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the backend fails.
+    pub async fn needs_scout(&self, site: &str, level: Level) -> Result<bool, SchedulerError> {
+        Ok(level != Level::Plain
+            || (self.settings.plain_exit != Exit::Host
+                && self.own_plain_exit(site).await?.is_none()))
     }
 
     /// Until when a site's scout is kept from a host because the site
@@ -566,12 +585,7 @@ impl Pipeline {
         // A plain client from the host's connection, or from a plain exit
         // of the pool's own, needs nobody; any other asks through the
         // site's scout: its browser, or its proxy as the site's plain exit.
-        let scout = if plain
-            && (self.settings.plain_exit == Exit::Host
-                || self.own_plain_exit(&call.site).await?.is_some())
-        {
-            None
-        } else {
+        let scout = if self.needs_scout(&call.site, call.need.level).await? {
             let Some(scout) = self
                 .choose_scout(
                     &call.site,
@@ -585,6 +599,8 @@ impl Pipeline {
                 return Ok(Asked::NoScout);
             };
             Some(scout)
+        } else {
+            None
         };
 
         let mut order = FetchOrder::get(call.file.clone(), call.need.priority);

@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT persona_id,\n                      count(DISTINCT api_key_id) FILTER (WHERE of_key < most) AS \"others!\"\n               FROM (SELECT *, max(of_key) OVER () AS most\n                     FROM (SELECT persona_id, api_key_id,\n                                  count(*) OVER (PARTITION BY api_key_id) AS of_key\n                           FROM sessions\n                           WHERE expires_at > $2\n                             AND (btrim(domain, '[]') = $1\n                                  OR right(domain, length($1) + 1) = '.' || $1)) counted) held\n               GROUP BY persona_id\n               ORDER BY 2, 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "persona_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "persona_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "others!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "47dc6a3c26511fda3ee902642cbb7df72fd017a5f46959eee778719e5a9aa5b8"
+}

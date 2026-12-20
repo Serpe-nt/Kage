@@ -1919,3 +1919,60 @@ async fn a_link_answered_with_no_content_is_ok_with_its_status_and_the_tab_stays
     work.stop().await;
     api.shut_down().await;
 }
+
+/// The second review of #122: a crawl at level 0 asks for a sitemap from
+/// the site's plain exit. That is its scout's proxy, taken from a session
+/// when nobody else is left, or the pool's own plain exit, for which
+/// nobody needs to be a scout.
+#[tokio::test]
+async fn a_level_0_crawl_reads_the_sitemap_whoever_holds_sessions() {
+    for own_exit in [false, true] {
+        let mut api = Api::start_with(3, 149, BROWSER_FAST, quick).await;
+        serve(&api, &[leaf("/", &[]), leaf("/only", &[])], Duration::ZERO).await;
+        let map = format!(
+            "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\
+             <url><loc>{}</loc></url></urlset>",
+            Api::url("/only")
+        );
+        Mock::given(method("GET"))
+            .and(path("/sitemap.xml"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(map, "application/xml"))
+            .mount(&api.lab.site)
+            .await;
+        if own_exit {
+            let exit = api.lab.personas[0].proxy_id;
+            let exits = api.lab.store().site_exits();
+            exits
+                .set("kage.test", exit, chrono::Utc::now())
+                .await
+                .unwrap();
+        }
+        let token = api.key(&[Scope::Jobs, Scope::Crawl, Scope::Sessions]).await;
+        for _ in 0..3 {
+            let session = json!({ "domain": "kage.test" });
+            let opened = api.post(&token, "/v1/sessions", &session).await;
+            assert_eq!(opened.status, StatusCode::CREATED, "{:?}", opened.json());
+        }
+        let body = json!({
+            "type": "crawl", "seeds": [Api::url("/")], "use_sitemaps": true, "max_depth": 0,
+            "defaults": { "level": 0 },
+        });
+        let reply = api.post(&token, "/v1/jobs", &body).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        let id = reply.json()["id"].as_str().unwrap().to_owned();
+        let work = api.work();
+        let done = api.job_until(&token, &id, ended).await;
+        assert_eq!(
+            done["crawl"]["sitemaps"],
+            json!([{ "site": "kage.test", "url": Api::url("/sitemap.xml"), "state": "read", "urls": 1 }]),
+            "own exit: {own_exit}"
+        );
+        assert_eq!(
+            count(&api, "site_scouts").await,
+            i64::from(!own_exit),
+            "own exit: {own_exit}"
+        );
+        work.stop().await;
+        api.shut_down().await;
+    }
+}

@@ -380,7 +380,11 @@ domains:
   can. One of them is taken when nobody else is left and the site needs a
   scout: under `enforce`, for level 0 without plain exits of the pool's
   own, and when you ask for another scout while the site's is not ready.
-  It is one of the key with the most sessions for the site (F264).
+  It is one the fewest keys hold, the key with the most sessions for the
+  site not counted (F264): where that key puts its sessions does not move
+  the draw, though other keys can raise the odds against one persona by
+  opening sessions on all the others. The session whose persona is taken
+  meets one `409` and opens another.
   For a request at level 0 the file is asked for
   by the plain client from the site's plain exit, which under the pool is
   the scout's proxy; under `egress.mode: direct` from the host, where a
@@ -932,11 +936,14 @@ persona's, so a fetch at level 0 cannot name one
   `robots.txt` scout, which reads nothing of the site (`robots.scout`),
   unless the site cannot do without a scout (its policy enforces the
   file, or level 0 leaves by the scout's proxy) and nobody else is left.
-  It is then taken from the key with the most sessions for the site, and
-  the session is `409 session_persona_conflict` there: open another. A
-  session opened without a `domain` can find its persona made the scout at
-  any time. When that happens while a fetch waits for its turn, the fetch
-  is the same `409` and a job's item ends with the error
+  It is then one the fewest keys hold (the key with the most sessions for
+  the site is not counted: it gives one it has to itself, and where it
+  puts its sessions does not move the draw; other keys can still raise the
+  odds against one persona by opening sessions on all the others), and the
+  session is `409 session_persona_conflict` there: open another. A session opened
+  without a `domain` can find its persona made the scout at any time. When
+  that happens while a fetch waits for its turn, the fetch is the same
+  `409` and a job's item ends with the error
   `session_persona_conflict`; nothing was asked of the site, though the
   page counts for the key's daily budget.
 - A key has at most `sessions.max_open_per_key` (100) sessions open; one
