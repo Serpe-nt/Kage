@@ -222,7 +222,7 @@ jobs:
           path: target/sbom/
 
   # The images a release publishes, built once: the jobs below load them.
-  # They build the Firefox image themselves, in about two minutes: it holds
+  # They build the Firefox image themselves, each its own: it holds
   # fonts nobody may pass on (ADR 0008), and an artifact of a public
   # repository is there for anyone to download.
   images:
@@ -274,7 +274,7 @@ jobs:
           path: target/sbom/
 
   # The end-to-end scripts, each with a stack of its own, over four runners
-  # in legs of about eight and a half minutes (their times on 2026-12-20).
+  # in legs of about equal length by their times of 2026-12-20.
   # scripts/ci-workflow.test.mjs fails when a script of `just test-e2e` is in
   # no leg or in two.
   e2e:
