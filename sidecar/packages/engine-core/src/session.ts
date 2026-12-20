@@ -1427,6 +1427,14 @@ export class PageSession {
    */
   private unanswering: Unanswering | null = null;
   /**
+   * The navigation that was answered and whose document the tab neither
+   * shows nor has to its end (F261): Firefox names an answer before it has
+   * enough of it to show, and goes on showing the page before, which
+   * answers its reads. Not the document's: a flow's last look gives that of
+   * the page the tab shows.
+   */
+  private unshown: Sending | null = null;
+  /**
    * The navigation of the main frame the tab waits for (QA round four,
    * flow-01): a request for a new document was asked, and neither it nor a
    * redirect's next hop of it has been answered, failed, finished, or
@@ -1854,6 +1862,9 @@ export class PageSession {
     page.on(
       'requestfailed',
       heard((failed: DriverRequest) => {
+        if (live()) {
+          this.received(failed);
+        }
         // The document the tab waited for will not come (flow-01).
         if (live() && this.sending?.request === failed) {
           this.sending = null;
@@ -1875,6 +1886,9 @@ export class PageSession {
         // reported for it: the tab waits for it no more (review of #112).
         // A redirect's hop is reported finished too, before its next hop is
         // asked: the chain goes on (the second review of #112).
+        if (live()) {
+          this.received(finished);
+        }
         if (live() && this.sending?.request === finished && !this.sending.redirected) {
           this.sending = null;
         }
@@ -1901,6 +1915,7 @@ export class PageSession {
         if (live() && frame === page.mainFrame()) {
           const address = withoutFragment(page.url());
           const { document } = this;
+          this.arrived(address);
           if (document.response !== null && withoutFragment(document.response.url()) === address) {
             // The page is there: what was shown before it does not come back.
             document.settled ??= this.documentsAsked;
@@ -1964,6 +1979,7 @@ export class PageSession {
    * stays named as where the tab was sent.
    */
   private saves(address: string): void {
+    this.arrived(address);
     const state = this.document;
     if (state.settled === this.documentsAsked) {
       // The tab was sent nowhere since it shows the page: a frame's file,
@@ -2016,6 +2032,29 @@ export class PageSession {
     }
   }
 
+  /**
+   * Notes that a request gets nothing more: its document is there to its
+   * end, and shown a moment later (10 ms, measured on Firefox 156), or
+   * never comes, broken off by a stop, a file or another navigation (F261).
+   */
+  private received(asked: DriverRequest): void {
+    if (this.unshown?.request === asked) {
+      this.unshown = null;
+    }
+  }
+
+  /** Notes that the tab shows the document of `address`, or saves it as a file (F261). */
+  private arrived(address: string): void {
+    if (withoutFragment(this.unshown?.request.url() ?? '') === address) {
+      this.unshown = null;
+    }
+  }
+
+  /** The navigation whose document the tab waits for, answered or not (F261). */
+  private awaited(): Sending | null {
+    return this.sending ?? this.unshown;
+  }
+
   /** Notes that the tab still shows the page of `state`, which sent it to the file at `address`. */
   private stays(state: DocumentState, address: string): void {
     state.savedAt = address;
@@ -2040,8 +2079,9 @@ export class PageSession {
       return;
     }
     if (error.code === 'timeout') {
-      if (this.sending?.chain === state.loadAsked) {
-        this.overdue = this.sending?.chain ?? null;
+      const awaited = this.awaited();
+      if (awaited?.chain === state.loadAsked) {
+        this.overdue = awaited?.chain ?? null;
       }
       return;
     }
@@ -2281,6 +2321,7 @@ export class PageSession {
       }
       this.unanswering = null;
       this.sending = null;
+      this.unshown = null;
       this.waitedFor = null;
       this.loadFailed = false;
       this.tabSpent = false;
@@ -2383,10 +2424,12 @@ export class PageSession {
       this.document.response = response;
       this.document.settled = null;
       this.document.brokenOff = null;
-      if (!isFollowed(response) && noContentStatus(response) === null) {
+      const brings = !isFollowed(response) && noContentStatus(response) === null;
+      if (brings) {
         this.document.held = true;
         this.document.shownBy = response;
       }
+      this.unshown = brings && this.sending?.request === asked ? this.sending : null;
       if (this.savedEarly === withoutFragment(response.url())) {
         this.savedEarly = null;
         this.saves(withoutFragment(response.url()));
@@ -3947,10 +3990,7 @@ export class PageSession {
    * - at once, a load that failed, the request's own typed load that ran
    *   out of its time, a load whose time is over
    *   ({@link PageSession.timeOver}), Chrome's own next try of one that
-   *   failed, whatever is under way when a flow's caller went away, and
-   *   one that was answered but whose document did not come while a read
-   *   waited for it: Firefox names an answer before it has enough of it to
-   *   show, and answers no read of the tab from then on;
+   *   failed, and whatever is under way when a flow's caller went away;
    * - once its time is over, anything younger that the tab still waits for
    *   then, and what the page left there begins by itself afterwards: the
    *   form a last step submitted is let arrive, with the cookies of its
@@ -3958,9 +3998,9 @@ export class PageSession {
    * - as it fails, any load of the tab until the next request is given it.
    *
    * A page that arrived is left alone, though it was still loading when
-   * the request's time ran out: what it goes on asking for is its own. Where
-   * the read was answered a page came, though the driver may report it only
-   * a moment later (7 to 61 ms, measured on Firefox 156).
+   * the request's time ran out: what it goes on asking for is its own. One
+   * that was answered is waited for until the tab shows it or has it to its
+   * end ({@link PageSession.unshown}).
    *
    * A stop at once comes when all of the request was read, and before it
    * returns; one that comes later is taken back by the next request
@@ -3973,13 +4013,10 @@ export class PageSession {
       return;
     }
     this.idle = true;
-    const waits = this.sending;
+    const waits = this.awaited();
     if (waits === null) {
-      const { response, settled } = use.document;
       if (this.loadFailed || isBrowserErrorPage(use.page.url())) {
         await this.stopLoad(true);
-      } else if (response !== null && settled === null && this.unanswering !== null) {
-        await this.stopLoad(false);
       }
       return;
     }
@@ -4004,7 +4041,7 @@ export class PageSession {
     }
     this.lateStop = setTimeout(
       () => {
-        if (this.sending?.chain === waits.chain) {
+        if (this.awaited()?.chain === waits.chain) {
           void this.stopLoad(false);
         }
       },
@@ -4031,7 +4068,7 @@ export class PageSession {
    */
   private stopLoad(failed: boolean): Promise<void> {
     const { driver, log } = this.parts;
-    const url = this.sending?.request.url() ?? this.document.sentTo;
+    const url = this.awaited()?.request.url() ?? this.document.sentTo;
     if (this.pending() !== null) {
       // Chrome's tab that waited for a document is replaced, as ever.
       this.tabSpent = true;

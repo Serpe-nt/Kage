@@ -73,8 +73,8 @@ version's date is the day, in UTC, its tag was made.
   browser's Stop button does, once everything of the result was read:
   with the navigation, flow or self-test where the load failed, where the
   request's own load ran out of its time, where 10 s have passed since it
-  was asked for, where it was answered and its page did not come within
-  those (Camoufox), and where a flow's caller went away. Anything younger,
+  was asked for, and where a flow's caller went away. That holds for one
+  that was answered but not shown too (Camoufox). Anything younger,
   such as a form a flow's last step submitted, is let arrive with its
   cookies, and is stopped if it has not come 10 s after it was asked for,
   or as it fails. Results are what they were, no request waits for such a load,

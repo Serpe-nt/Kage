@@ -25,6 +25,7 @@ import {
   WEBRTC_POLICY,
   allowedCpus,
   buildInjection,
+  ChromiumContext,
   captureWhenDrawn,
   chromeBrands,
   classifyNavigationError,
@@ -706,8 +707,32 @@ describe('closeTab (F261)', () => {
       return never();
     };
     await expect(closeTab(never, again, () => Promise.resolve())).resolves.toBe(false);
-    expect(told).toBe(10);
+    expect(told).toBe(5);
   });
+
+  it('leaves such a tab out of the next requests, and has the browser replaced', async () => {
+    const never = () => new Promise<never>(() => undefined);
+    const tabOf = (url: string) => ({ url: () => url, on: () => undefined, close: never });
+    const session = { on: () => undefined, send: never, detach: () => Promise.resolve() };
+    const [first, next, popup] = ['/first', '/next', '/popup'].map((url) => tabOf(url));
+    const warned: string[] = [];
+    const context = new ChromiumContext({
+      context: { pages: () => [first, next, popup], on: () => undefined, newCDPSession: never },
+      tab: { page: first, session, reader: {} },
+      openTab: () => Promise.resolve({ page: next, session, reader: {} }),
+      browserSession: session,
+      personaSeed: SEED,
+      selftestPages: [],
+      log: { warn: (_fields: unknown, message: string) => warned.push(message) },
+    } as never);
+    expect(context.worn).toBeNull();
+    await context.freshPage();
+    expect(context.otherTabs()).toEqual([popup]);
+    expect(context.worn).toBe('a tab did not close');
+    expect(warned).toEqual(['a tab did not close']);
+    await context.closeTab(popup as never);
+    expect(context.otherTabs()).toEqual([]);
+  }, 30_000);
 });
 
 describe('errorPageCame (F261)', () => {

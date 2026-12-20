@@ -188,7 +188,11 @@ interface Tabs {
    */
   sendOn: (to: string, fails?: boolean) => void;
   /** Has the page go to an address that answers at once (the fourth review of #112). */
-  goes: (to: string) => void;
+  goes: (to: string, shownAs?: string) => void;
+  /** Has the page answer no read again. */
+  hang: () => void;
+  /** Has the page go to an address that is answered, its document still to come (F261). */
+  stalls: (url: string, status?: number) => DriverRequest;
   /** Reports an answer of another navigation of the tab, which goes on waiting (the fourth review of #112). */
   /** With `status` as that one: a `204` leaves the tab where it is. */
   answers: (url: string, status?: number) => void;
@@ -274,7 +278,9 @@ const sleep = (ms: number) =>
  * One with `stays=<what>` leaves the tab on the page before, which fetches,
  * logs a line and asks for a challenge vendor's script before and after the
  * answer: a `204`, a `file` the browser saves, a `body` that does not come
- * after its head or is `broken` off, a redirect (`hop`) whose
+ * after its head or is `broken` off, one that `stalls`, whose
+ * protocol Firefox's driver tells only once the whole is there (with
+ * `wholeafter=<ms>` it is then, and shown after that), a redirect (`hop`) whose
  * target never answers, or `never`; `came` is a page that did come, gave
  * itself another address and loaded no further; with `stuck` in it too, the
  * tab answers no read from then on. One with `logs=<line>` logs it once it
@@ -296,6 +302,8 @@ const sleep = (ms: number) =>
  */
 function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs } {
   const driven: Driven = { loaded: [], input: [], opened: 0 };
+  // When the whole of an answer that stalls is there (F261).
+  const wholes = new WeakMap<DriverResponse, Promise<void>>();
   let reportTab: () => void = () => undefined;
   const tabs: Tabs = {
     fresh: 0,
@@ -308,6 +316,10 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     breakOff: () => undefined,
     sendOn: () => undefined,
     goes: () => undefined,
+    hang: () => undefined,
+    stalls: (url) => {
+      throw new Error(`no tab to go to ${url}`);
+    },
     answers: () => undefined,
     asks: () => () => undefined,
     fetches: () => undefined,
@@ -387,16 +399,25 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
         committing = never;
       }
     };
-    tabs.goes = (to) => {
+    tabs.hang = () => {
+      stuck = true;
+    };
+    tabs.goes = (to, shownAs = to) => {
       const there = answer(to);
       emit('request', there.request());
       committing = null;
-      address = to;
+      address = shownAs;
       emit('response', there);
       moved();
     };
     tabs.answers = (url, status = 200) => {
       emit('response', answer(url, status));
+    };
+    tabs.stalls = (url, status = 200) => {
+      const there = answer(url, status);
+      emit('request', there.request());
+      emit('response', there);
+      return there.request();
     };
     tabs.asks = (url) => {
       const there = fetched(url);
@@ -641,10 +662,28 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
             stays === 'hop'
               ? answer(url, 302, site('/silent'))
               : answer(url, stays === '204' ? 204 : 200);
+          let whole: () => void = () => undefined;
+          if (stays === 'stalls') {
+            const ended = new Promise<void>((resolve) => {
+              whole = resolve;
+            });
+            wholes.set(there, ended);
+          }
           emit('request', there.request());
           polled();
           if (stays !== 'never') {
             emit('response', there);
+          }
+          const wholeAfter = sent('wholeafter');
+          if (wholeAfter !== null) {
+            setTimeout(() => {
+              emit('requestfinished', there.request());
+              whole();
+              setTimeout(() => {
+                address = url;
+                moved();
+              }, 30);
+            }, Number(wholeAfter));
           }
           if (stays === 'came') {
             address = url;
@@ -1187,7 +1226,10 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     },
     screenshot: () => Promise.reject(new Error('no screenshot in this test')),
     pdf: () => Promise.reject(new Error('no PDF in this test')),
-    protocolOf: () => Promise.resolve('http/1.1'),
+    protocolOf: async (response) => {
+      await wholes.get(response);
+      return 'http/1.1';
+    },
     console: consoleLog,
     cookies: () => Promise.resolve([]),
     setCookie: () => Promise.resolve(true),
@@ -3874,19 +3916,18 @@ describe('the load a request leaves behind in its tab (F261)', () => {
   });
 
   it('is stopped so where it was answered, and nothing of the page came to the tab', async () => {
-    // Firefox names the answer, and answers no read until more comes.
     const { on, tabs } = session(100);
     tabs.readsWait = false;
     await navigate(on, site('/a'));
-    const result = await navigate(on, site('/b?stays=body&stuck'));
+    const result = await navigate(on, site('/b?stays=stalls'));
     expect(result).toMatchObject({ status: 200, error: { code: 'timeout' } });
     expect(tabs.stops).toEqual([false]);
   });
 
-  it('is left alone where its page answered a read, though it is reported only after the request', async () => {
-    const { on, tabs } = session(100);
+  it('is left alone where all of its page is there, though it is shown only after the request', async () => {
+    const { on, tabs } = session(2000);
     tabs.readsWait = false;
-    const result = await navigate(on, site('/b?stays=body'));
+    const result = await navigate(on, site('/b?stays=stalls&wholeafter=50'));
     expect(result).toMatchObject({ status: 200, error: { code: 'timeout' } });
     expect(tabs.stops).toEqual([]);
   });
@@ -3899,6 +3940,130 @@ describe('the load a request leaves behind in its tab (F261)', () => {
     expect((await navigate(on, site('/b?stays=came&stuck'))).error?.code).toBe('timeout');
     expect(tabs.stops).toEqual([]);
   });
+
+  /** Runs a flow, and has the tab do something as each of its steps is reported. */
+  const flow = async (
+    on: PageSession,
+    steps: readonly (readonly [FlowRequest['actions'][number], (() => void)?])[],
+    signal?: AbortSignal,
+  ) => {
+    const actions = steps.map(([action]) => action);
+    let step = 0;
+    await on.flow({ actions, capture }, { ...env, ...(signal && { signal }) }, (event) => {
+      if (event.type === 'step') {
+        steps[step]?.[1]?.();
+        step += 1;
+      }
+    });
+  };
+  const rest = { action: 'wait_for', ms: 5 } as const;
+  const toPage = { action: 'goto', url: site('/a') } as const;
+  const firefox = () => {
+    const given = session(100);
+    given.tabs.readsWait = false;
+    return given;
+  };
+
+  it('is stopped so in a flow, whose final look finds the page before it or a blank tab', async () => {
+    const stalled = { action: 'goto', url: site('/b?stays=stalls') } as const;
+    for (const steps of [[[toPage], [stalled]], [[stalled]]] as const) {
+      const { on, tabs } = firefox();
+      await flow(on, steps);
+      expect([steps.length, tabs.stops]).toEqual([steps.length, [false]]);
+    }
+  });
+
+  it('is stopped so where the flow’s caller left before anything was read of it', async () => {
+    const { on, tabs } = firefox();
+    const left = new AbortController();
+    const leaves = () => {
+      tabs.stalls(site('/b'));
+      left.abort();
+    };
+    await flow(on, [[toPage, leaves], [rest]], left.signal);
+    expect(tabs.stops).toEqual([false]);
+    // The next flow's caller leaves before it goes anywhere.
+    const gone = new AbortController();
+    const goes = () => {
+      gone.abort();
+    };
+    await flow(on, [[rest, goes], [rest]], gone.signal);
+    expect([tabs.fresh, tabs.stops]).toEqual([1, [false]]);
+  });
+
+  it('is told from a page that came, or that comes no more, however the page hangs later', async () => {
+    const ended: Record<string, (tabs: Tabs) => void> = {
+      'under another fragment': (tabs) => {
+        tabs.goes(site('/b'), site('/b#part'));
+      },
+      'a file': (tabs) => {
+        tabs.stalls(site('/file.zip'));
+        tabs.reports('download', { url: () => site('/file.zip') });
+      },
+      'to its end': (tabs) => {
+        tabs.reports('requestfinished', tabs.stalls(site('/b')));
+      },
+      'broken off': (tabs) => {
+        tabs.failure = 'NS_BINDING_ABORTED';
+        tabs.reports('requestfailed', tabs.stalls(site('/b')));
+      },
+      'an answer with no page': (tabs) => {
+        tabs.stalls(site('/b'));
+        tabs.stalls(site('/nothing'), 204);
+      },
+    };
+    for (const [how, ends] of Object.entries(ended)) {
+      const { on, tabs } = firefox();
+      const hangs = () => {
+        ends(tabs);
+        tabs.hang();
+      };
+      await flow(on, [[toPage, hangs]]);
+      expect([how, tabs.stops]).toEqual([how, []]);
+    }
+    // A typed page that hangs as it loads, and went to such an answer.
+    const { on, tabs } = firefox();
+    setTimeout(() => {
+      tabs.stalls(site('/nothing'), 204);
+    }, 20);
+    await navigate(on, site('/b?stuck'));
+    expect(tabs.stops).toEqual([]);
+  });
+
+  it('is stopped so where its address was loaded before in the flow', async () => {
+    const { on, tabs } = firefox();
+    const url = site('/b?stays=stalls');
+    const shows = () => {
+      tabs.goes(url);
+    };
+    await flow(on, [[toPage, shows], [{ action: 'goto', url }]]);
+    expect(tabs.stops).toEqual([false]);
+  });
+
+  it('is let arrive while it is young, answered or not, though a page before it hung', async () => {
+    const limit = 1000;
+    const { on, tabs } = session(limit);
+    tabs.readsWait = false;
+    const submits = () => {
+      // A form that posts to its own address.
+      tabs.stalls(site('/a'));
+    };
+    await flow(on, [
+      [toPage, tabs.hang],
+      [{ action: 'screenshot', options: { full_page: false, format: 'png' } }, submits],
+    ]);
+    expect(tabs.stops).toEqual([]);
+    await sleep(limit + 500);
+    expect(tabs.stops).toEqual([false]);
+  });
+
+  it('is stopped so where it is a self-test’s page that was answered', async () => {
+    const { on, tabs } = session(2000);
+    tabs.readsWait = false;
+    const pages = [{ id: 'stalls', url: site('/b?stays=stalls'), kind: 'probe' }];
+    await on.selftest({ pages, settle_ms: 0, timeout_ms: 20 } as never, env);
+    expect(tabs.stops).toEqual([false]);
+  }, 20_000);
 
   it('is stopped so where Firefox asked again after its proxy’s challenge, on a self-test’s later page too', async () => {
     const { on, tabs } = session(2000);

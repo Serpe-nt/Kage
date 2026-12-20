@@ -469,8 +469,11 @@ though Chrome answers it with success, and the driver's `page.close()` then
 never ends. So the engine tells Chrome again every second, for the tab a
 fresh one replaced and for those a page opened alike, with the command the
 driver itself uses (`Target.closeTarget`; `Page.close` would run the page's
-`beforeunload`). After ten times the request goes on without it, and the
-sidecar logs `a tab did not close`. A stop that fails or takes
+`beforeunload`). After five times, 6 s in all, the request goes on without
+it, and the sidecar logs `a tab did not close`. Such a tab stays open, with
+its page, until the browser is replaced: no later request counts it among
+its own, and the browser is replaced, as a warning says with that reason,
+before the next operation that loads pages. A stop that fails or takes
 longer than 1 s is a warning in the sidecar's log (`the load a request left
 behind could not be stopped`), and the tab is replaced at the next request.
 

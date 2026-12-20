@@ -2268,7 +2268,7 @@ An operator's self-test counts as a synchronous request. All of them close
 a context only when they opened it. A browser process is recycled after
 `SIDECAR_MAX_PAGES_PER_BROWSER` (default 500) navigations, and so is one
 its engine can no longer trust: Firefox, while a print's file has not come
-(§10.5). It is replaced as its context is opened next, from the same
+(§10.5), and Chrome, once a tab did not close (F261, below). It is replaced as its context is opened next, from the same
 request, on the same profile and under the same id, before anything is
 handed to it: the cookies of the persona's http path (§6.4) go into the
 browser that loads the page. The open answers `reused: false`, for the
@@ -2369,16 +2369,19 @@ Firefox, which asks for nothing again once it shows its own page):
   failed, also where it is Chrome's own next try of one that did, where it
   is the request's own typed load (the page a navigation starts from
   included) and ran out of the request's time, where its document's time is
-  over (the read limit, 10 s, from when it was asked), where it was
-  answered but the tab showed nothing of it and answered no read for that
-  limit (Firefox, whose driver names an answer before its page), and where
-  the flow's caller went away;
+  over (the read limit, 10 s, from when it was asked), and where the
+  flow's caller went away;
 - when its time is over, where it was younger than that and the tab still
   waits for it: a form the last step submitted or a page's own redirect is
   let arrive, and its cookies are kept, since a person who clicked would
   see it arrive too;
 - as it fails, where no request has the tab then. A navigation the page
   left there begins by itself later is held to the same two rules.
+
+The tab waits for a page until it shows it, until the whole of it is
+there, or until the load fails or brings none. An answer alone ends no
+wait: Firefox's driver names it before the browser has enough to show, and
+the tab shows the page before until then.
 
 A stop with the request comes after everything of the result was read and
 before the context is free again, so that the result is what it was; one
@@ -2401,7 +2404,9 @@ load was asked for is an earlier failure's, and is not it); one that fails or
 takes longer is a warning in the sidecar's log, never a failure of the
 request, and the next request takes a fresh tab whatever it names.
 A tab that is closed while its load fails may stay open in Chrome: it is
-told again, ten times at most, a second apart.
+told again, five times at most, a second apart. One that stays all the same
+is no tab of any later request, and the browser is replaced before the
+next one.
 
 **A page that moves under the hand (F192).** A page may send the tab on by
 itself (a meta refresh, a script) while the persona's hand reads where it

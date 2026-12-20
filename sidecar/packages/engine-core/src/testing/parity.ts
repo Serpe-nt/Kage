@@ -1252,8 +1252,8 @@ export function defineParitySuite(subject: ParitySubject): void {
       await withContext('answered', async (context) => {
         for (const shown of [false, true]) {
           await site.reset();
-          // Firefox answers some read of the tab only once the whole page is
-          // there: its request waits the 10 s of a read for that.
+          // Firefox's driver tells the protocol of an answer only once the
+          // whole page is there: its request waits the 10 s of a read for that.
           const rest = Date.now() + 17_000;
           const address = named(`/slow/body?ms=17000${shown ? '&shown' : ''}`);
           const load = await go(context, address, { timeout_ms: 1000 });
@@ -1262,6 +1262,32 @@ export function defineParitySuite(subject: ParitySubject): void {
           await sleep(rest + 3000 - Date.now());
           // What the page asks for at its end.
           expect(await askedFor('/api/time'), String(shown)).toHaveLength(shown ? 1 : 0);
+        }
+      });
+    });
+
+    it('lets no page come after its flow that was answered and never shown (F261)', async () => {
+      await withContext('answered-flow', async (context) => {
+        // The flow's last look finds the page before in the tab, or none.
+        const slow = '/slow/body?ms=19000';
+        const cases = [
+          { before: ['/landing'], last: slow },
+          { before: [], last: `/guard/redirect?to=${encodeURIComponent(`${slow}#part`)}` },
+        ];
+        for (const { before, last } of cases) {
+          await site.reset();
+          const rest = Date.now() + 20_000;
+          const run = await flow(context, {
+            timeout_ms: 18_000,
+            actions: [
+              ...before.map((path) => ({ action: 'goto' as const, url: named(path) })),
+              { action: 'goto', url: named(last), timeout_ms: 1000 },
+            ],
+          });
+          expect(run.final.ok).toBe(false);
+          expect(Date.now()).toBeLessThan(rest);
+          await sleep(rest + 3000 - Date.now());
+          expect(await askedFor('/api/time'), last).toEqual([]);
         }
       });
     });
