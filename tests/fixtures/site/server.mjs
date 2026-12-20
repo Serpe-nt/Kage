@@ -356,6 +356,21 @@ document.getElementById('soft').addEventListener('click', (event) => {
 ${LEAVE_RECORDER}`,
 );
 
+// Answers a click on a link with a file of a frame's, or of its own making.
+const SAVING_LINKS = `document.querySelector('[href$="?frame"]').addEventListener('click', (event) => {
+  event.preventDefault();
+  const frame = document.body.appendChild(document.createElement('iframe'));
+  frame.hidden = true;
+  frame.src = '/download?in-frame';
+});
+document.querySelector('[href$="?blob"]').addEventListener('click', (event) => {
+  event.preventDefault();
+  const made = document.createElement('a');
+  made.href = URL.createObjectURL(new Blob(['file body']));
+  made.download = 'file.bin';
+  made.click();
+});`;
+
 // A page for whoever lists the links of a document (spec §13): every way
 // a link can be in a document and not before a reader's eyes, and what a
 // link carries besides its address. `?many=N` adds N links more.
@@ -650,19 +665,20 @@ setInterval(() => {
       ),
     );
   },
-  // Links to such pages, and with `go` the first of its own accord before its
+  // Links to such pages, two whose script saves the file and asks for no
+  // document (the third review of #119), and with `go` the first of its own accord before its
   // load (the second review of #119).
   '/downloading/from': (_req, res, url) =>
     html(
       res,
       page(
         'Downloads',
-        `<h1>Downloads</h1>${['', '?self=300', '?self=1500'].map((how) => `<p><a href="/downloading${how}">download ${how}</a></p>`).join('')}<p><a href="/archive.zip">archive</a></p>${url.searchParams.has('go') ? "<script>location.href = '/downloading?self=100';</script>" : ''}`,
+        `<h1>Downloads</h1>${['', '?self=300', '?self=1500'].map((how) => `<p><a href="/downloading${how}">download ${how}</a></p>`).join('')}<p><a href="/archive.zip">archive</a></p><p><a href="/archive.zip?frame">in a frame</a></p><p><a href="/archive.zip?blob">of a script</a></p><script>${SAVING_LINKS}</script>${url.searchParams.has('go') ? "<script>location.href = '/downloading?self=100';</script>" : ''}`,
       ),
     ),
   // A file a browser saves for its type alone, with no `Content-Disposition`.
   '/archive.zip': (_req, res) => send(res, 200, 'application/zip', 'PK file body'),
-  // A page whose form is answered with a file at the page's own address.
+  // A page whose form is answered with a file at the page's own address, twice.
   '/export': (req, res) =>
     req.method === 'POST'
       ? send(res, 200, 'application/octet-stream', 'file body', { 'content-disposition': 'attachment; filename="export.bin"' })
@@ -670,7 +686,7 @@ setInterval(() => {
           res,
           page(
             'Export',
-            `<h1>Export</h1><form method="post" action="/export"></form><script>fetch('/api/time?export'); setTimeout(() => document.forms[0].submit(), 300);</script>`,
+            `<h1>Export</h1><form method="post" action="/export"></form><script>fetch('/api/time?export'); for (const ms of [300, 600]) setTimeout(() => document.forms[0].submit(), ms);</script>`,
           ),
         ),
   // A page that fetches and logs at once as the browser brings it back, out

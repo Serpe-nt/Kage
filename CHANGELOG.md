@@ -37,7 +37,7 @@ version's date is the day, in UTC, its tag was made.
   began to save before its `load`: a frame's, or one the page sent the tab
   to. The load, or the click on a link to it, ended as a download and
   nothing of the page was reported. Only a file at the address asked for or
-  clicked ends it now. Sent on to a file
+  clicked, or one a click brings with no page asked for, ends it now. Sent on to a file
   after its `load`, the page came with the file's status and headers, on
   Camoufox with the file's bytes as its `raw_body`, and nothing named the
   file. The result is now the page's own, and the sidecar's
