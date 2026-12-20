@@ -5493,7 +5493,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       }
     });
 
-    it('starts every request in a fresh tab that shows the page the same window, and a crawl goes on in the tab it names (F96)', async () => {
+    it('starts every request in a fresh tab whose window reads the same, and a crawl goes on in the tab it names (F96)', async () => {
       await withContext('fresh-tab', async (context) => {
         await site.reset();
         // What a page reads of the window does not change with the tab
