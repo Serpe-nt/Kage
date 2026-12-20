@@ -93,7 +93,7 @@ export async function errorPageCame(
 
 /** How long a tab has to close before Chrome is told again, and how often it is. */
 const CLOSE_AGAIN_MS = 1000;
-const CLOSE_TRIES = 10;
+const CLOSE_TRIES = 5;
 
 /**
  * Closes a tab. Chrome says yes to a close that comes in the moment its own
@@ -248,6 +248,9 @@ export class ChromiumContext implements EngineContext, SessionDriver {
   /** The open tab's latest document request, as its debugger saw it (F167). */
   private requests = new DocumentRequests();
   private closed = false;
+  /** The tabs that did not close, and were given up (F261). */
+  private readonly givenUp = new WeakSet<Page>();
+  private wornBy: string | null = null;
   /** Whether {@link ChromiumContext.freshPage} is opening a tab: its report is no page's (F184). */
   private opening = false;
 
@@ -360,9 +363,14 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     await previous.session.detach().catch(() => undefined);
   }
 
-  /** The context's tabs besides the open one: tabs a page opened (F184). */
+  /**
+   * The context's tabs besides the open one: tabs a page opened (F184). One
+   * that was given up is of no request any more.
+   */
   otherTabs(): readonly DriverTab[] {
-    return this.parts.context.pages().filter((page) => page !== this.tab.page);
+    return this.parts.context
+      .pages()
+      .filter((page) => page !== this.tab.page && !this.givenUp.has(page));
   }
 
   async closeTab(tab: Page): Promise<void> {
@@ -378,8 +386,15 @@ export class ChromiumContext implements EngineContext, SessionDriver {
       },
     );
     if (!gone) {
-      log.warn({ url: tab.url() }, 'a tab did not close');
+      this.givenUp.add(tab);
+      this.wornBy = 'a tab did not close';
+      log.warn({ url: tab.url() }, this.wornBy);
     }
+  }
+
+  /** A tab that did not close stays open, with its page, until the browser is replaced (F261). */
+  get worn(): string | null {
+    return this.wornBy;
   }
 
   /** Activates the open tab in its window, as a click on the tab does (F184). */
