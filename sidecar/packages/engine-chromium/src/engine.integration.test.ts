@@ -17,6 +17,7 @@ import path from 'node:path';
 import type {
   CaptureOptions,
   FlowEvent,
+  FlowRequest,
   NavigateRequest,
   OpenContextRequest,
   PageResult,
@@ -32,7 +33,7 @@ import {
   type OperationEnv,
   type ProbeReport,
 } from '@kage/engine-core';
-import type { Page } from 'patchright';
+import type { CDPSession, Page } from 'patchright';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -1278,17 +1279,181 @@ describe('the browser stays inside its limits', () => {
       for (const lost of [false, true]) {
         await site.reset();
         await go(context, named('/leave/'));
-        const { page } = (context as unknown as { tab: { page: Page } }).tab;
-        // As where Chrome says yes and keeps the tab: the driver waits on.
-        const close = vi.spyOn(page, 'close');
+        const { tab, parts } = context as unknown as {
+          tab: { page: Page };
+          parts: { browserSession: CDPSession };
+        };
+        // As where Chrome says yes and keeps the tab.
+        const send = vi.spyOn(parts.browserSession, 'send');
         if (lost) {
-          close.mockImplementation(() => page.waitForEvent('close').then(() => undefined));
+          send.mockImplementationOnce(() => Promise.resolve({ success: true } as never));
         }
         expect((await go(context, named('/landing'))).error).toBeNull();
-        expect(close).toHaveBeenCalledOnce();
-        expect(page.isClosed()).toBe(true);
+        const told = send.mock.calls.filter(([method]) => method === 'Target.closeTarget');
+        send.mockRestore();
+        expect(told).toHaveLength(lost ? 2 : 1);
+        expect(tab.page.isClosed()).toBe(true);
         expect(JSON.stringify(await site.reports())).not.toContain('beforeunload');
       }
+    });
+  });
+
+  /** The tabs Chrome has, by what each shows; a tab whose site has not answered shows nothing. */
+  const tabsOf = async (context: EngineContext) => {
+    const { browserSession } = (context as unknown as { parts: { browserSession: CDPSession } })
+      .parts;
+    const { targetInfos } = await browserSession.send('Target.getTargets');
+    return targetInfos.filter((target) => target.type === 'page').map((target) => target.url);
+  };
+  const flowOf = async (context: EngineContext, actions: FlowRequest['actions']) => {
+    const events: FlowEvent[] = [];
+    await context.flow({ capture: NO_CAPTURE, timeout_ms: 60_000, actions }, env, (event) =>
+      events.push(event),
+    );
+    const steps = events.filter((event) => event.type === 'step');
+    expect(steps.map((step) => [step.action, step.error])).toEqual(
+      actions.map((action) => [action.action, null]),
+    );
+    return steps.flatMap((step) => step.opened_tabs ?? []);
+  };
+  const opens = (how: string, to: string, after = 0) =>
+    `/opens?how=${how}&after=${String(after)}&to=${encodeURIComponent(to)}`;
+  const press = { action: 'click', selector: '#open', human: false } as const;
+  const rest = (ms: number) => ({ action: 'wait_for', ms }) as const;
+  const nap = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const asked = async (start: string) =>
+    (await site.requests()).filter((request) => request.path.startsWith(start)).length;
+  const letGo = async () =>
+    (await site.reports()).filter((report) => report['page'] === 'held').length;
+
+  it('closes the tabs a flow’s page opened with the flow, though their site has not answered (F280)', async () => {
+    for (const how of ['window', 'noopener', 'link', 'frame']) {
+      await withContext(`pending-${how}`, async (context) => {
+        await site.reset();
+        const page = named(opens(how, '/held?ms=2500'));
+        // A press on a frame is the hand's.
+        const click = how === 'frame' ? { ...press, human: true } : press;
+        expect(await flowOf(context, [{ action: 'goto', url: page }, click, rest(300)])).toEqual(
+          [],
+        );
+        expect([how, await tabsOf(context)]).toEqual([how, [page]]);
+        // The next flow, perhaps another caller's, sees nothing of it.
+        const next = await flowOf(context, [
+          { action: 'goto', url: named('/landing') },
+          rest(3000),
+        ]);
+        expect([how, next, await asked('/held'), await letGo()]).toEqual([how, [], 1, 1]);
+      });
+    }
+  });
+
+  it('closes them with a request that is no flow (F280)', async () => {
+    for (const how of ['window', 'noopener']) {
+      await withContext(`pending-plain-${how}`, async (context) => {
+        await site.reset();
+        // The link to the page opens a tab too, as a pop-under does.
+        const entry = { strategy: 'link' as const, from_url: named(opens(how, '/held')) };
+        const result = await go(context, named('/landing'), { behavior: { seed: SEED, entry } });
+        expect(result).toMatchObject({ error: null, final_url: named('/landing') });
+        expect([how, await tabsOf(context)]).toEqual([how, [named('/landing')]]);
+        // Closed as it opened: its site may not even have been asked.
+        expect(await letGo()).toBe(await asked('/held'));
+      });
+    }
+  });
+
+  it('scrolls the page of a visit though such a tab opened in front of it (F280)', async () => {
+    for (const how of ['window', 'noopener']) {
+      await withContext(`pending-scroll-${how}`, async (context) => {
+        await site.reset();
+        // A page that counts what reaches it.
+        const tall = named('/input/keys');
+        const from = named(`${opens(how, '/held')}&next=/input/keys`);
+        const result = await go(context, tall, {
+          capture: { ...NO_CAPTURE, dom: true },
+          behavior: { seed: SEED, scroll_depth: 0.8, entry: { strategy: 'link', from_url: from } },
+        });
+        expect(result).toMatchObject({ error: null, final_url: tall });
+        expect([how, result.behavior?.entry?.outcome]).toEqual([how, 'arrived']);
+        const wheels = /id="mouse">(\d+)</.exec(result.dom_html ?? '')?.[1];
+        expect(Number(wheels)).toBeGreaterThan(5);
+        expect(result.behavior?.scroll_reached).toBeGreaterThan(0.7);
+        expect(await tabsOf(context)).toEqual([tall]);
+      });
+    }
+  });
+
+  it('closes a tab a page opens once its request is over, as it opens (F280)', async () => {
+    await withContext('pending-late', async (context) => {
+      for (const after of [0, 5, 20, 400]) {
+        await site.reset();
+        const page = named(opens('noopener', '/held', after));
+        await flowOf(context, [{ action: 'goto', url: page }, press]);
+        await nap(after + 300);
+        expect([after, await tabsOf(context)]).toEqual([after, [page]]);
+      }
+    });
+  });
+
+  it('closes a tab whose site answers as it is closed (F280)', async () => {
+    await withContext('pending-answers', async (context) => {
+      // The answer follows the close about: a little later after a tab that
+      // was answered before it was closed, a little sooner after one that
+      // was not, so the two come together on a slow machine as on a fast one.
+      let ms = 320;
+      const gone: number[] = [];
+      for (let turn = 0; turn < 24; turn += 1) {
+        await site.reset();
+        const held = `/held?ms=${String(ms)}&turn=${String(turn)}`;
+        const page = named(opens(turn % 2 === 0 ? 'noopener' : 'window', held));
+        await flowOf(context, [{ action: 'goto', url: page }, press, rest(300)]);
+        expect([held, await tabsOf(context)]).toEqual([held, [page]]);
+        const wasLetGo = await letGo();
+        gone.push(wasLetGo);
+        ms = Math.max(0, ms + (wasLetGo === 0 ? 9 : -14));
+        expect(await flowOf(context, [{ action: 'goto', url: named('/landing') }])).toEqual([]);
+      }
+      expect([...new Set(gone)].sort()).toEqual([0, 1]);
+      expect(context.worn).toBeNull();
+    });
+  });
+
+  it('keeps such a tab while its flow goes on, and reports it once its site answered (F280)', async () => {
+    await withContext('pending-kept', async (context) => {
+      await site.reset();
+      const page = named(opens('noopener', '/held?ms=1200'));
+      const opened = await flowOf(context, [{ action: 'goto', url: page }, press, rest(3000)]);
+      expect(opened).toEqual([named('/held?ms=1200')]);
+      expect([await letGo(), await tabsOf(context)]).toEqual([0, [page]]);
+    });
+  });
+
+  it('closes a context cleanly with a pending tab (F280)', async () => {
+    const context = await engine.openContext(openRequest(linux, 'pending-closed'));
+    const page = named(opens('noopener', '/held'));
+    const flow = flowOf(context, [{ action: 'goto', url: page }, press, rest(20_000)]);
+    flow.catch(() => undefined);
+    await vi.waitFor(async () => {
+      expect(await tabsOf(context)).toHaveLength(2);
+    }, 10_000);
+    await context.close();
+    await nap(200);
+  });
+
+  it('closes no page Chrome rendered ahead, nor the open tab once it shows one (F280)', async () => {
+    await withContext('ahead', async (context) => {
+      await site.reset();
+      const start = { action: 'goto', url: secure('/prerenders') } as const;
+      await flowOf(context, [start, rest(1000)]);
+      expect(await asked('/landing?ahead')).toBe(1);
+      const next = { action: 'click', selector: '#next', human: false } as const;
+      await flowOf(context, [start, rest(1000), next, rest(300)]);
+      expect(await tabsOf(context)).toEqual([secure('/landing?ahead')]);
+      // Once for each load of the page before it: the click showed the page
+      // that was there. Its tab is still the one the next request replaces.
+      expect(await asked('/landing?ahead')).toBe(2);
+      expect((await go(context, named('/landing'))).error).toBeNull();
+      expect(await tabsOf(context)).toEqual([named('/landing')]);
     });
   });
 

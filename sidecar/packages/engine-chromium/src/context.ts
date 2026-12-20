@@ -31,7 +31,6 @@ import {
   type DriverDownload,
   type DriverPage,
   type DriverResponse,
-  type DriverTab,
   type EngineContext,
   type EngineLog,
   type OperationEnv,
@@ -43,6 +42,7 @@ import type { BrowserContext, CDPSession, Page } from 'patchright';
 
 import { DocumentRequests } from './document-requests.js';
 import { pageWithReader, type PageReader } from './page-reader.js';
+import { closeTab, type TabTargets } from './tab-targets.js';
 
 /** Paper sizes in inches, as the print command takes them. */
 const PAPER = { a4: { width: 8.27, height: 11.69 }, letter: { width: 8.5, height: 11 } } as const;
@@ -89,40 +89,6 @@ export async function errorPageCame(
     await wait(ERROR_PAGE_LOOK_MS);
   }
   return false;
-}
-
-/** How long a tab has to close before Chrome is told again, and how often it is. */
-const CLOSE_AGAIN_MS = 1000;
-const CLOSE_TRIES = 5;
-
-/**
- * Closes a tab. Chrome says yes to a close that comes in the moment its own
- * page replaces the document of a load that failed, and keeps the tab
- * (measured on 155), and the driver waits for the end of it for ever: so it
- * is told again until the tab is gone (the third review of #118), or was
- * told {@link CLOSE_TRIES} times: a tab that stays holds nobody for good.
- *
- * @param close the driver's close, which settles once the tab is gone.
- * @param again tells Chrome once more.
- * @returns whether the tab is gone.
- */
-export async function closeTab(
-  close: () => Promise<unknown>,
-  again: () => Promise<unknown>,
-  wait: (ms: number) => Promise<unknown> = (ms) => pause(ms, undefined, { ref: false }),
-): Promise<boolean> {
-  const gone = close().then(
-    () => true,
-    () => true,
-  );
-  for (let told = 0; told < CLOSE_TRIES; told += 1) {
-    if (await Promise.race([gone, wait(CLOSE_AGAIN_MS).then(() => false)])) {
-      return true;
-    }
-    // Not waited for: a tab that hangs may answer nothing.
-    again().catch(() => undefined);
-  }
-  return Promise.race([gone, wait(CLOSE_AGAIN_MS).then(() => false)]);
 }
 
 /** What Chrome answers for a screenshot of a page that has no frame to give. */
@@ -194,6 +160,8 @@ async function entryBefore(session: CDPSession): Promise<string | null> {
  */
 export interface ChromiumTab {
   readonly page: Page;
+  /** Its name in the browser process. */
+  readonly targetId: string;
   readonly session: CDPSession;
   /** Reads the page over that session, so that no read is the driver's. */
   readonly reader: PageReader;
@@ -208,6 +176,8 @@ export interface ChromiumContextParts {
   readonly openTab: () => Promise<ChromiumTab>;
   /** A debugger session on the browser: the whole cookie jar. */
   readonly browserSession: CDPSession;
+  /** Every tab of the browser, those the driver has not reported included. */
+  readonly targets: TabTargets;
   readonly browserVersion: string;
   readonly applied: AppliedIdentity;
   /** The persona's seed: its motor profile derives from it. */
@@ -359,7 +329,7 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     const previous = this.tab;
     this.tab = next;
     this.driverPage = this.adopt(next);
-    await this.closeTab(previous.page);
+    await this.closeTabs([previous.targetId], [previous.page]);
     await previous.session.detach().catch(() => undefined);
   }
 
@@ -367,29 +337,60 @@ export class ChromiumContext implements EngineContext, SessionDriver {
    * The context's tabs besides the open one: tabs a page opened (F184). One
    * that was given up is of no request any more.
    */
-  otherTabs(): readonly DriverTab[] {
+  otherTabs(): readonly Page[] {
     return this.parts.context
       .pages()
       .filter((page) => page !== this.tab.page && !this.givenUp.has(page));
   }
 
-  async closeTab(tab: Page): Promise<void> {
-    const { context, browserSession, log } = this.parts;
-    const gone = await closeTab(
-      () => tab.close(),
-      async () => {
-        // As the driver closes it. `Page.close` would run the page's
-        // `beforeunload`, which the driver's close does not.
-        const session = await context.newCDPSession(tab);
-        const { targetInfo } = await session.send('Target.getTargetInfo');
-        await browserSession.send('Target.closeTarget', { targetId: targetInfo.targetId });
-      },
-    );
-    if (!gone) {
-      this.givenUp.add(tab);
-      this.wornBy = 'a tab did not close';
-      log.warn({ url: tab.url() }, this.wornBy);
+  /** Closes them, and those the driver has not reported (F280): all the browser has besides the open one. */
+  async closeOtherTabs(): Promise<void> {
+    if (this.opening) {
+      // The fresh tab is among them, and not known yet. Who opens it closes
+      // the others once it is there.
+      return;
     }
+    await this.closeTabs(this.parts.targets.besides(this.tab.targetId), this.otherTabs());
+  }
+
+  /**
+   * Closes tabs, and gives up those that stay: the browser is replaced then
+   * (F261).
+   *
+   * @param ids the tabs, as the browser process names them.
+   * @param pages those of them the driver has reported.
+   */
+  private async closeTabs(ids: readonly string[], pages: readonly Page[]): Promise<void> {
+    const { targets, log } = this.parts;
+    const stays = (url: string) => {
+      this.wornBy = 'a tab did not close';
+      log.warn({ url }, this.wornBy);
+    };
+    const gone = await Promise.all(
+      ids.map(async (id) => {
+        const url = targets.urlOf(id);
+        const closed = await targets.close(id);
+        if (!closed) {
+          stays(url);
+        }
+        return closed;
+      }),
+    );
+    await Promise.all(
+      pages.map(async (page) => {
+        // Every tab the browser process told of is gone, and this one is
+        // open all the same: one it did not tell of. The driver closes it.
+        if (gone.every(Boolean) && !page.isClosed()) {
+          const close = () => page.close();
+          if (!(await closeTab(close, close))) {
+            stays(page.url());
+          }
+        }
+        if (!page.isClosed()) {
+          this.givenUp.add(page);
+        }
+      }),
+    );
   }
 
   /** A tab that did not close stays open, with its page, until the browser is replaced (F261). */
@@ -402,10 +403,15 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     await this.tab.page.bringToFront();
   }
 
-  onOpenedTab(listener: () => void): void {
+  onOpenedTab(listener: (pending: boolean) => void): void {
     this.parts.context.on('page', (page) => {
       if (!this.opening && page !== this.tab.page) {
-        listener();
+        listener(false);
+      }
+    });
+    this.parts.targets.onOpened(() => {
+      if (!this.opening) {
+        listener(true);
       }
     });
   }

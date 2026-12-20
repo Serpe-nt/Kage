@@ -13,6 +13,7 @@ import {
 } from '@kage/engine-core';
 import { describe, expect, it } from 'vitest';
 
+import { handleDriverPromise } from './driver-promise.js';
 import {
   CHROME_SWITCHES,
   DRIVER_SWITCHES_KEPT,
@@ -26,6 +27,7 @@ import {
   allowedCpus,
   buildInjection,
   ChromiumContext,
+  TabTargets,
   captureWhenDrawn,
   chromeBrands,
   classifyNavigationError,
@@ -709,18 +711,84 @@ describe('closeTab (F261)', () => {
     await expect(closeTab(never, again, () => Promise.resolve())).resolves.toBe(false);
     expect(told).toBe(5);
   });
+});
 
-  it('leaves such a tab out of the next requests, and has the browser replaced', async () => {
-    const never = () => new Promise<never>(() => undefined);
-    const tabOf = (url: string) => ({ url: () => url, on: () => undefined, close: never });
-    const session = { on: () => undefined, send: never, detach: () => Promise.resolve() };
+describe('the tabs of a browser besides the open one (F280)', () => {
+  /** A browser that opens tabs and closes them, all but those of `stay`. */
+  const browser = (stay: readonly string[] = []) => {
+    const heard = new Map<string, (event: unknown) => void>();
+    const told: string[] = [];
+    const opens = (targetId: string, type = 'page') =>
+      heard.get('Target.targetCreated')?.({ targetInfo: { targetId, type, url: '' } });
+    const session = {
+      on: (event: string, listener: (event: unknown) => void) => heard.set(event, listener),
+      send: (method: string, asked: { targetId: string }) => {
+        if (method === 'Target.setDiscoverTargets') {
+          // Chrome tells of the tabs there are before it answers.
+          opens('first');
+        }
+        if (method === 'Target.closeTarget') {
+          told.push(asked.targetId);
+          if (!stay.includes(asked.targetId)) {
+            // It says so before the tab is gone.
+            setTimeout(() => heard.get('Target.targetDestroyed')?.({ targetId: asked.targetId }));
+          }
+        }
+        return Promise.resolve({ success: true });
+      },
+      detach: () => Promise.resolve(),
+    };
+    const shows = (targetId: string, url: string) =>
+      heard.get('Target.targetInfoChanged')?.({ targetInfo: { targetId, type: 'page', url } });
+    return { session, told, opens, shows };
+  };
+
+  it('are known as Chrome opens them, and each is told to close once', async () => {
+    const { session, told, opens, shows } = browser();
+    const tabs = await TabTargets.of(session as never);
+    let opened = 0;
+    tabs.onOpened(() => {
+      opened += 1;
+    });
+    opens('popup');
+    // Only what Chrome creates as a `page` is a tab.
+    opens('ahead', 'other');
+    expect([opened, tabs.besides('first'), tabs.besides('popup')]).toEqual([
+      1,
+      ['popup'],
+      ['first'],
+    ]);
+    expect(tabs.urlOf('popup')).toBe('');
+    shows('popup', 'http://a.test/');
+    shows('ahead', 'http://a.test/ahead');
+    expect([tabs.urlOf('popup'), tabs.urlOf('ahead')]).toEqual(['http://a.test/', '']);
+    expect(await Promise.all([tabs.close('popup'), tabs.close('popup')])).toEqual([true, true]);
+    expect([told, tabs.besides('first')]).toEqual([['popup'], []]);
+    // One that is gone already.
+    expect([await tabs.close('popup'), told]).toEqual([true, ['popup']]);
+  });
+
+  it('are none of a later request where they do not close, and the browser is replaced', async () => {
+    const { session, told, opens } = browser(['first', 'popup', 'pending']);
+    const tabOf = (url: string, closed = false) => ({
+      url: () => url,
+      on: () => undefined,
+      isClosed: () => closed,
+    });
     const [first, next, popup] = ['/first', '/next', '/popup'].map((url) => tabOf(url));
     const warned: string[] = [];
+    const targets = await TabTargets.of(session as never);
+    opens('popup');
+    opens('pending');
     const context = new ChromiumContext({
-      context: { pages: () => [first, next, popup], on: () => undefined, newCDPSession: never },
-      tab: { page: first, session, reader: {} },
-      openTab: () => Promise.resolve({ page: next, session, reader: {} }),
+      context: { pages: () => [first, next, popup], on: () => undefined },
+      tab: { page: first, targetId: 'first', session, reader: {} },
+      openTab: () => {
+        opens('next');
+        return Promise.resolve({ page: next, targetId: 'next', session, reader: {} });
+      },
       browserSession: session,
+      targets,
       personaSeed: SEED,
       selftestPages: [],
       log: { warn: (_fields: unknown, message: string) => warned.push(message) },
@@ -730,9 +798,114 @@ describe('closeTab (F261)', () => {
     expect(context.otherTabs()).toEqual([popup]);
     expect(context.worn).toBe('a tab did not close');
     expect(warned).toEqual(['a tab did not close']);
-    await context.closeTab(popup as never);
+    await context.closeOtherTabs();
     expect(context.otherTabs()).toEqual([]);
+    expect(warned).toHaveLength(3);
+    // Nor are they told again, and the open tab never was.
+    const before = told.length;
+    await context.closeOtherTabs();
+    expect([told.length, told.includes('next')]).toEqual([before, false]);
   }, 30_000);
+
+  it('are closed by the driver where the browser process did not tell of them, and replace the browser where they stay', async () => {
+    for (const closes of [true, false]) {
+      const { session, told } = browser();
+      let open = true;
+      let asked = 0;
+      const unknown = {
+        url: () => '/unknown',
+        on: () => undefined,
+        isClosed: () => !open,
+        close: () => {
+          asked += 1;
+          open = !closes;
+          return closes ? Promise.resolve() : new Promise(() => undefined);
+        },
+      };
+      const first = { url: () => '/first', on: () => undefined, isClosed: () => false };
+      const warned: unknown[] = [];
+      const context = new ChromiumContext({
+        context: { pages: () => (open ? [first, unknown] : [first]), on: () => undefined },
+        tab: { page: first, targetId: 'first', session, reader: {} },
+        browserSession: session,
+        targets: await TabTargets.of(session as never),
+        personaSeed: SEED,
+        selftestPages: [],
+        log: { warn: (fields: unknown, message: string) => warned.push([fields, message]) },
+      } as never);
+      await context.closeOtherTabs();
+      expect([told, asked, context.otherTabs()]).toEqual([[], closes ? 1 : 6, []]);
+      expect([context.worn, warned]).toEqual(
+        closes
+          ? [null, []]
+          : ['a tab did not close', [[{ url: '/unknown' }, 'a tab did not close']]],
+      );
+    }
+  }, 30_000);
+
+  it('leave the fresh tab alone while it opens', async () => {
+    const { session, told, opens } = browser();
+    const first = { url: () => '/first', on: () => undefined, isClosed: () => true };
+    let there: () => void = () => undefined;
+    const heard: boolean[] = [];
+    const context = new ChromiumContext({
+      context: { pages: () => [first], on: () => undefined },
+      tab: { page: first, targetId: 'first', session, reader: {} },
+      openTab: () =>
+        new Promise((resolve) => {
+          opens('next');
+          there = () => {
+            resolve({ page: first, targetId: 'next', session, reader: {} });
+          };
+        }),
+      browserSession: session,
+      targets: await TabTargets.of(session as never),
+      personaSeed: SEED,
+      selftestPages: [],
+      log: { warn: () => undefined },
+    } as never);
+    context.onOpenedTab((pending) => {
+      heard.push(pending);
+    });
+    const fresh = context.freshPage();
+    await context.closeOtherTabs();
+    expect([told, heard]).toEqual([[], []]);
+    there();
+    await fresh;
+    expect(told).toEqual(['first']);
+    opens('popup');
+    expect(heard).toEqual([true]);
+  });
+});
+
+describe('the driver’s promise (F280)', () => {
+  const pageOf = (manager: object) =>
+    ({ _connection: { toImpl: () => ({ delegate: { _networkManager: manager } }) } }) as never;
+
+  it('has a handler, once, and is still the caller’s to wait for', async () => {
+    let called = 0;
+    const driver = {
+      setRequestInterception: (): Promise<void> => {
+        called += 1;
+        return Promise.reject(new Error('gone'));
+      },
+    };
+    const manager = Object.create(driver) as typeof driver;
+    handleDriverPromise(pageOf(manager));
+    const wrapped = driver.setRequestInterception;
+    handleDriverPromise(pageOf(manager));
+    expect(driver.setRequestInterception).toBe(wrapped);
+    // The first is waited for by nobody.
+    void manager.setRequestInterception();
+    await expect(manager.setRequestInterception()).rejects.toThrow('gone');
+    expect(called).toBe(2);
+  });
+
+  it('is refused where the driver has no such method', () => {
+    expect(() => {
+      handleDriverPromise(pageOf(Object.create({}) as object));
+    }).toThrow('setRequestInterception');
+  });
 });
 
 describe('errorPageCame (F261)', () => {

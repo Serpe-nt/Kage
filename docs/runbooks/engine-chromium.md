@@ -230,6 +230,27 @@ an unhandled rejection ends the sidecar process. (A page's own
 `window.open()` and `close()` does not trip it.) A `pnpm patch` of the
 driver, or a fix upstream, would make the second way possible.
 
+### A tab whose site has not answered
+
+The driver reports a tab a page opened once its first document came. Until
+then it is in no list of the driver's, for as long as the site holds its
+answer back (measured on 155: after 2 s, 20 s and never, by
+`window.open` with and without `noopener`, a `target=_blank` link and from
+a frame). So the engine keeps its own list: the debugger session it has on
+the browser tells of every target as Chrome opens it
+(`Target.setDiscoverTargets`; nothing is attached to a page), and
+`Target.closeTarget` closes one there whatever it waits for (5 to 8 ms, and
+the site sees its connection let go). Only targets created as a `page`
+count. A page Chrome renders ahead for the same tab is no target it tells
+of, and one for a new tab an `other` that goes within the millisecond.
+
+The engine also gives a promise of the driver's that nobody waits for a
+handler, as it makes a tab its own (`driver-promise.ts`:
+`setRequestInterception(true)`, which patchright-core 1.63.0's `CRPage`
+calls; the driver exports nothing that leads to it before the first tab, so
+it is done with that one). What the driver sends is the same. The method is private: a bump of
+patchright checks that it is there, and whether the handler is still needed.
+
 ## Checking a persona: the self-test
 
 `POST /v1/contexts/{id}/selftest` loads pages in the persona's own context
@@ -465,11 +486,10 @@ starts late, and Chrome had asked the site again by then. Where Chrome's own
 next try fails as the load did, Chrome gives that try up
 (`Network.loadingFailed` with `canceled`) and keeps the page it shows: that
 page is stopped then. A close of the tab as the page comes is lost too,
-though Chrome answers it with success, and the driver's `page.close()` then
-never ends. So the engine tells Chrome again every second, for the tab a
-fresh one replaced and for those a page opened alike, with the command the
-driver itself uses (`Target.closeTarget`; `Page.close` would run the page's
-`beforeunload`). After five times, 6 s in all, the request goes on without
+though Chrome answers it with success. So the engine tells Chrome again
+every second, for the tab a fresh one replaced and for those a page opened
+alike, with the command the driver itself uses (`Target.closeTarget`;
+`Page.close` would run the page's `beforeunload`). After five times, 6 s in all, the request goes on without
 it, and the sidecar logs `a tab did not close`. Such a tab stays open, with
 its page, until the browser is replaced: no later request counts it among
 its own, and the browser is replaced, as a warning says with that reason,

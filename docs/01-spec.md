@@ -2190,7 +2190,21 @@ reported done, whether it succeeded or not. A tab a page opens while no
 flow runs belongs to no request and is closed at once, and every request
 closes any tab of another before it begins: nothing a page opened outlives
 the request it opened in or reaches another request, another key's least
-of all (§16.5). Before 2.0.3 the tab stayed in front and open: the
+of all (§16.5).
+
+That holds for a tab whose site has not answered too (F280, Chrome): the
+driver reports a tab only with its first document, which a site may hold
+back for as long as it likes, while the browser process tells of it as it
+opens. One that opens while no flow runs is closed at once, during a request
+or after it. A flow keeps it as its own, reports it once its site answers,
+and closes it as it ends. Nothing is attached to a page for this, and a site
+sees a tab close, as when a person closes it. Two gaps are known. Firefox
+still keeps such a tab until its site answers or a request asks for a PDF
+(F262). And the tab stays in front of the flow's page until it is reported
+(measured in Chrome): what a flow clicks and types meanwhile goes to the
+tab, which shows nothing, and the step says `ok`.
+
+Before 2.0.3 the tab stayed in front and open: the
 persona's later clicks and typed text went into it while every step said
 `ok` on the flow's page, the text reached another site where the link
 pointed there, and the tab ran on across other keys' requests until the
