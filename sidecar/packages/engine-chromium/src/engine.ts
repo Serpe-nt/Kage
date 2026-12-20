@@ -25,6 +25,7 @@ import {
 import { chromium, type BrowserContext, type Page } from 'patchright';
 
 import { ChromiumContext, type ChromiumTab } from './context.js';
+import { endCrashedFrames, endWithBrowser, endWithCrash, orBrowserEnd } from './driver-crash.js';
 import { handleDriverPromise, handleDriverPromiseEarly } from './driver-promise.js';
 import {
   buildInjection,
@@ -60,6 +61,7 @@ async function prepareTab(
 ): Promise<ChromiumTab> {
   handleDriverPromise(page);
   const session = await browser.newCDPSession(page);
+  endWithCrash(session, page);
   const { targetInfo } = await session.send('Target.getTargetInfo');
   await session.send('Log.enable');
   await session.send('Network.enable');
@@ -208,6 +210,7 @@ export class ChromiumEngine implements Engine {
         throw new Error('the driver gave no browser for the persistent context');
       }
       const browserSession = await owner.newBrowserCDPSession();
+      endWithBrowser(browserSession, browser);
       const targets = await TabTargets.of(browserSession);
       const version = await browserSession.send('Browser.getVersion');
       // The tab the browser began with, made the persona's before its first
@@ -215,7 +218,9 @@ export class ChromiumEngine implements Engine {
       // (F96).
       const persistent = browser;
       const makeTab = (page: Page) => prepareTab(persistent, page, injection);
-      const tab = await makeTab(browser.pages()[0] ?? (await browser.newPage()));
+      const first = browser.pages()[0] ?? (await browser.newPage());
+      endCrashedFrames(first);
+      const tab = await makeTab(first);
       const applied: AppliedIdentity = {
         claimed_os: document.claimed_os,
         user_agent: injection === null ? version.userAgent : injection.userAgentOverride.userAgent,
@@ -230,7 +235,7 @@ export class ChromiumEngine implements Engine {
       const context: EngineContext = new ChromiumContext({
         context: browser,
         tab,
-        openTab: async () => makeTab(await persistent.newPage()),
+        openTab: () => orBrowserEnd(persistent, persistent.newPage().then(makeTab)),
         browserSession,
         targets,
         browserVersion: version.product.replace(/^[^/]*\//, ''),
