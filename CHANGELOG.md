@@ -184,6 +184,18 @@ version's date is the day, in UTC, its tag was made.
   Chrome ended with the page, the request ends then and the next one gets
   a fresh browser. The driver's package is unchanged: the engine wraps two
   of its private methods while it runs (ADR 0016).
+- **A key pressed again waits for its own release, modifiers too (F270).**
+  `A`, `b`, `C` pressed `Shift` again 5 to 15 ms after it came up, and two
+  separate presses of `A` and `B` as it came up; `a` then `A` counted as
+  two keys (a key interval, no wait for the key's release). `Shift` and
+  `AltGr` now go down again no sooner than 15 ms after their release, a
+  key is the same with or without its modifiers (a finger's repeat, 140 to
+  300 ms), and any key two presses share waits for its own release. The
+  key interval is drawn inside its 60 to 220 ms rather than clamped onto
+  them, as the repeat and the hand's way to the keyboard are since the
+  review of #115. The plan of a text and the later draws of a flow moved
+  for a hand whose draws reach a bound or whose text has such a modifier;
+  the motor profile and its id are unchanged (spec §10.4).
 
 ## [2.1.0] - 2026-12-21
 

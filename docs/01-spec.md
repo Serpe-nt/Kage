@@ -1795,7 +1795,11 @@ of a stream and keep the profile and its id (the review of #115 did, with
   2 s). A flow's dwells are the engine's draws above the same
   floor (§10.5). A warm-up visit (§6.1) still dwells as the engine draws,
   with no site's floor.
-- Typing: per-key delay 60–220 ms, occasional typo plus backspace when
+- Typing: per-key delay 60–220 ms (log-normal around the persona's
+  median, drawn again while it falls outside its bounds, at most eight
+  times, then the median: none piles up on a bound; F270, up to which it
+  was clamped and a share of a fast or a slow hand's intervals were
+  exactly 60 or 220 ms), occasional typo plus backspace when
   `behavior.typos` is on. A key is up before it goes down again: where the
   next character is on the key still held, on any of its levels (a doubled
   letter, a capital after its small letter, `%` after `5`, `@` after `q`
@@ -1817,7 +1821,11 @@ of a stream and keep the profile and its id (the review of #115 did, with
   (below) is lent its small letter's key, which carries both, and typed
   with `Shift`, as a hand types it (F244), also where the small letter has
   a key of its own (`Ç` on AZERTY: `ç` keeps its key, `Ç` is typed with
-  Shift on a key lent both). An accent the layout has only as a dead key
+  Shift on a key lent both). `Shift` and `AltGr` are keys too: one that
+  came up goes down again for a later character no sooner than 15 ms
+  after its release (then 15 to 45 ms after it, and the character's key
+  as long after the modifier as it would have been; F270: `A`, `b`, `C`
+  pressed `Shift` again 5 to 15 ms after it came up). An accent the layout has only as a dead key
   (`^` and `` ` `` on the German layout, `~` on Portugal's) is that dead key
   and the space bar, as a typist there types it. A key pressed right
   after another of the hand's keys, with nothing between (a `select`'s
@@ -1826,7 +1834,12 @@ of a stream and keep the profile and its id (the review of #115 did, with
   after the last press (log-normal around the persona's median key
   interval plus 70 ms, σ 0.15: one finger taps 3 to 7 times a second) and
   15 to 45 ms after the release; they followed one another with no gap up
-  to F244. A key after the mouse (a click, the wheel) comes 250 to 700 ms
+  to F244. A key is the same with or without the modifiers either is
+  pressed with (`Tab`, then `Shift+Tab`; `a`, then `A`), and any key two
+  presses share, a modifier too (`Shift` of `A` and of `B`), goes down 15
+  to 45 ms after it last came up, also from a text's last keys to a key
+  after it (F270: they were two keys, and `Shift` went down again as it
+  came up). A key after the mouse (a click, the wheel) comes 250 to 700 ms
   after it (log-normal around 330 to 560 ms by the persona's Fitts
   intercept, σ 0.25): the hand goes from the mouse to the keyboard; the
   first arrow of a `select` followed its click within milliseconds up to
@@ -1836,7 +1849,11 @@ of a stream and keep the profile and its id (the review of #115 did, with
   the release's wait, after the mouse the way to the keyboard (a text's
   after its plan, so the plan of a text is the one it was), so a flow's
   later draws moved with them; the profile (`motor-profile-v1`) is
-  unchanged.
+  unchanged. Since F270 a key interval is drawn as many times as it takes
+  to fall inside its bounds, and a modifier that would go down too soon
+  after its release draws its wait: the plan of a text, and the draws of a
+  flow after it, moved for a hand whose draws reach a bound or whose text
+  has such a modifier; the profile and its id are unchanged.
 - A letter the persona's layout has no key for but makes with a dead key
   (`é`, `è`, `ç`, `û` on the German layout) is typed as a person types it,
   the dead key and then the letter, two keystrokes with an interval between

@@ -2585,10 +2585,17 @@ What the round's fixes, reviews and runs found:
 - **F269 (low):** an index is created without `CONCURRENTLY` and holds the
   table's writes while the server starts, which matters on a large `jobs`
   (#109's review).
-- **F270 (low):** typing: two presses that both need Shift get no wait for
+- **F270 (low, fixed after 2.1.0 by the typing lane):** typing: two presses that both need Shift get no wait for
   Shift's own release; the same key with and without Shift counts as two
   keys; the key intervals are clamped at their bounds and not drawn inside
-  them (#115's reviews).
+  them (#115's reviews). Fixed: `Shift` and `AltGr` go down again no
+  sooner than 15 ms after they came up, in a text and from one key or
+  chord to the next; a key is the same with or without its modifiers, and
+  any key two presses share waits for its own release; the key interval
+  is drawn inside its bounds as the repeat and the hand's travel are
+  (spec §10.4). Unit tests, red without the fix; a parity case in both
+  engines, red without the fix in Chrome (Firefox's page heard no Shift
+  again under 14 ms for the same persona).
 - **F271 (low, fixed by the Firefox windows and focus lane):** Firefox's focus is given once, to the largest window: one
   that is just going takes it along, and a second popup can get it in the
   middle of a step; the half second bounds the search, not the connection

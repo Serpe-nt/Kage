@@ -31,6 +31,7 @@ import { afterAll, beforeAll, describe, expect, it as everyIt, vi } from 'vitest
 
 import { ArtifactWriter } from '../artifacts.js';
 import { HUMAN_BOUNDS, motorProfile } from '../behavior/profile.js';
+import { REPRESS_MS } from '../behavior/typing.js';
 import { allowedCpus } from '../cpus.js';
 import {
   silentLog,
@@ -4086,6 +4087,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       profile: string,
       text: string,
       change: Partial<OpenContextRequest> = {},
+      document?: FingerprintDocument,
     ) => {
       const run = await withContext(
         profile,
@@ -4097,12 +4099,12 @@ export function defineParitySuite(subject: ParitySubject): void {
               { action: 'goto', url: named('/input/') },
               { action: 'wait_for', selector: 'body[data-ready]' },
               { action: 'click', selector: '#field' },
-              { action: 'type', selector: '#field', text },
+              { action: 'type', selector: '#field', text, timeout_ms: 90_000 },
               { action: 'wait_for', ms: 300 },
               { action: 'extract', capture: DOM },
             ],
           }),
-        { change },
+        document === undefined ? { change } : { change, document },
       );
       expect(run.steps.every((step) => step.ok)).toBe(true);
       return inputReportOf(run.steps.at(-1)?.capture?.dom_html ?? null);
@@ -4271,6 +4273,40 @@ export function defineParitySuite(subject: ParitySubject): void {
         const each = subject.name === 'firefox' ? 1 : 2;
         expect(dead).toHaveLength(each * (locale === 'pt-PT' ? 3 : 1));
       }
+    });
+
+    it('presses Shift again only a moment after it came up (F270)', async () => {
+      // `A`, `b`, `C`: Shift came up for `b` and went down again for `C`
+      // within a few milliseconds of its release, which no finger does. A
+      // fast typist's persona (key interval median 106 ms), whose plans
+      // did so about once in a text of 72 keys up to F270: Chrome's page
+      // heard Shift again 7 to 10 ms after its release; Firefox's, typed
+      // by the same persona, no sooner than 14 ms. So this case fails
+      // without the fix in Chrome only; the unit tests cover the plan.
+      const fast = await generate(
+        '62dcafe44b23c056fbed9af8530148e49ea8c58ff9c3d14c2552ed4029e8ca6c',
+      );
+      const text = 'AbCdEfGhIjKlMnOpQrStUvWx'.repeat(9);
+      const report = await typeIntoField('shift-again', text, {}, fast);
+      expect(report.field).toBe(text);
+      const shifts = report.events.filter(
+        (event) => (event.type === 'keydown' || event.type === 'keyup') && event.key === 'Shift',
+      );
+      const gaps: number[] = [];
+      let up: number | null = null;
+      for (const event of shifts) {
+        const at = event.stamp ?? event.t;
+        if (event.type === 'keyup') {
+          up = at;
+        } else if (up !== null) {
+          gaps.push(Math.round((at - up) * 10) / 10);
+        }
+      }
+      measured('Shift pressed again', { gaps });
+      expect(gaps.length).toBeGreaterThanOrEqual(100);
+      // The browser's stamps of two keys can be a millisecond or two
+      // closer than the display had them.
+      expect(gaps.filter((gap) => gap < REPRESS_MS[0] - 3)).toEqual([]);
     });
 
     it('types a capital past the spare keys with Shift on the key lent at the press (F244)', async () => {
