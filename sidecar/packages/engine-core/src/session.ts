@@ -2367,13 +2367,7 @@ export class PageSession {
     if (this.loadFailed || isBrowserErrorPage(page.url())) {
       return true;
     }
-    // A step that is over, or a page that answers no read, is asked nothing.
-    if (
-      this.sending !== null ||
-      this.stale() !== null ||
-      this.unanswering !== null ||
-      !this.mayShowErrorPage()
-    ) {
+    if (this.sending !== null || !this.mayShowErrorPage()) {
       return false;
     }
     const looked = page.evaluate<string>(READ_DOCUMENT_URI);

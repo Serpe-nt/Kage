@@ -454,6 +454,34 @@ describe('operations on a context', () => {
     expect(engine.contexts[0]?.navigated.at(-1)?.env.signal?.aborted).toBe(false);
   });
 
+  it('tells a navigation whose caller hung up while its body was read (F277, review)', async () => {
+    const { app, engine } = await start();
+    let early = false;
+    // The caller is gone before the handler runs: its close was heard already.
+    app.server.addHook('preHandler', (request, reply, done) => {
+      if (!early || !request.url.endsWith('/navigate')) {
+        done();
+        return;
+      }
+      reply.raw.once('close', () => {
+        done();
+      });
+      reply.raw.destroy();
+    });
+    const id = await open(app);
+    const address = await app.server.listen({ port: 0, host: '127.0.0.1' });
+    early = true;
+    void fetch(`${address}/v1/contexts/${id}/navigate`, {
+      method: 'POST',
+      headers: { ...AUTH, 'content-type': 'application/json' },
+      body: JSON.stringify(exampleOf('NavigateRequest')),
+    }).catch(() => null);
+    await vi.waitFor(() => {
+      expect(engine.contexts[0]?.navigated.at(-1)?.env.signal).toBeDefined();
+    });
+    expect(engine.contexts[0]?.navigated.at(-1)?.env.signal?.aborted).toBe(true);
+  });
+
   it('streams a flow as one line of JSON per event, after validating it', async () => {
     const { app, engine } = await start();
     const id = await open(app);
