@@ -520,6 +520,13 @@ impl SidecarResponder {
             .pop_front()
             .or_else(|| state.pages.get(&url).cloned());
         Self::lay(&mut page, over);
+        // The tab shows a page at the address it ended on.
+        if let (Some(shown), Some(at)) = (
+            state.tabs.get_mut(context).and_then(|tab| tab.last_mut()),
+            page["final_url"].as_str(),
+        ) {
+            at.clone_into(shown);
+        }
         let mut asked = body;
         asked["context_id"] = json!(context);
         asked["in_browser"] = json!(state.in_browser.get(context).cloned().unwrap_or_default());

@@ -25,7 +25,8 @@
 #   - rules.kage.test was asked for its robots.txt once, by one address
 #     that asked for no page of the site, before the first page there;
 #   - a page the file disallows is `robots_denied` with the rule, and was
-#     never asked for, by a fetch or by a crawl;
+#     never asked for, by a fetch or by a crawl, nor where a reader would
+#     have gone back to a page whose script wrote that address (F53);
 #   - a crawl there reads the sitemap the file names, not the guess
 #     /sitemap.xml, by the same scout, and counts what it left out;
 #   - the series of /metrics;
@@ -249,6 +250,8 @@ echo "    robots.txt: asked once, by ${scout}, which made $(value "${both}" "d.s
 # What the file disallows was never asked for.
 check "the page the file disallows was never asked for, by a fetch or by a crawl" "${both}" \
     "!d.seen.some((r) => r.host === '${rules_host}' && r.path.startsWith('/site/private'))"
+check "nor by going back to a page whose script had written it into the address bar, in either engine" "${both}" \
+    "d.run.views.length === 2 && d.run.views.every((v) => v.reached['/site/views/two'] === 'typed') && d.seen.filter((r) => r.host === '${rules_host}' && r.path === '/site/views').length === 2"
 check "a page the file allows was read by a persona of each engine" "${both}" \
     "d.run.enforced.length === 2 && d.run.enforced.every((p) => d.seen.filter((r) => r.host === '${rules_host}' && r.path === '/site/a?reader=' + p.engine).length === 1)"
 echo "    the first fetch under the enforced name waited for the file: $(value "${summary}" "d.enforced.map((p) => p.engine + ' ' + p.allowed_ms + ' ms').join(', ')")"

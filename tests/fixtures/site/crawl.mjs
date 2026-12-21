@@ -212,6 +212,9 @@ ${links([`http://${sibling(host)}/site/annex`, 'The annex, on its own host'], ['
   '/site/private': () => article('private', 'The back office'),
   '/site/only-1': () => article('only-1', 'A page only the sitemap knows'),
   '/site/only-2': () => article('only-2', 'Another page only the sitemap knows'),
+  // Read from /site/views alone; neither leads to the other.
+  '/site/views/one': () => article('view-one', 'The first view'),
+  '/site/views/two': () => article('view-two', 'The second view'),
   '/site/trap': () => article('trap', 'A page no reader can reach'),
 };
 
@@ -308,6 +311,22 @@ export function crawlRoute(req, res, url) {
           ['/site/c', '2026-09-30'],
         ]),
       ),
+    );
+    return true;
+  }
+  if (path === '/site/views') {
+    // One view of an app: its script writes an address into the bar that
+    // the site's robots.txt disallows, and the browser keeps nothing of the
+    // page once it is left, so that going back to it asks for that address.
+    html(
+      layout(
+        'The views',
+        `${text('views', 3)}
+${links(['/site/views/one', 'The first view'], ['/site/views/two', 'The second view'])}
+<script>history.pushState({}, '', '/site/private/view'); addEventListener('unload', () => {});</script>`,
+      ),
+      200,
+      { 'cache-control': 'no-store' },
     );
     return true;
   }

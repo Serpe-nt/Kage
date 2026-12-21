@@ -419,6 +419,33 @@ async function crawl(client: KageClient, rules: string, engine: EngineName) {
   };
 }
 
+/**
+ * A crawl whose first page writes an address into the address bar that the
+ * site's robots.txt disallows (F53): the link of the open page is clicked,
+ * and the next one is typed, since going back would ask for that address.
+ */
+async function views(client: KageClient, rules: string, engine: EngineName) {
+  const { job } = await createCrawl(client, {
+    seeds: [`${rules}/site/views`],
+    use_sitemaps: false,
+    max_depth: 1,
+    allow: ['/site/views(/one|/two)?$'],
+    defaults: { ...QUICK, persona: { engines: [engine] } },
+  });
+  const done = await waitForJob(client, job.id, { timeoutMs: 600_000, everyMs: 2000 });
+  assert.equal(done.state, 'succeeded', JSON.stringify(done));
+  const pages = await readCrawlPages(client, job.id, { results: true, pageSize: 200 });
+  const reached = Object.fromEntries(
+    pages.map(({ url, page }) => [new URL(url).pathname, page.reached]),
+  );
+  assert.deepEqual(
+    reached,
+    { '/site/views': 'typed', '/site/views/one': 'click', '/site/views/two': 'typed' },
+    `${engine}: ${JSON.stringify(pages.map(({ page }) => page))}`,
+  );
+  return { engine, reached };
+}
+
 async function main(): Promise<unknown> {
   const client = createKageClient({ baseUrl: env('KAGE_API_URL'), token: env('KAGE_API_KEY') });
   const site = env('KAGE_E2E_SITE');
@@ -452,6 +479,10 @@ async function main(): Promise<unknown> {
   for (const engine of ENGINES) {
     crawls.push(await crawl(client, rules, engine));
   }
+  const wrote = [];
+  for (const engine of ENGINES) {
+    wrote.push(await views(client, rules, engine));
+  }
   // Asked last, when the site has its scout: until then exactly one
   // persona of each engine has read the site, and the third is left to
   // ask for what no reader asks for.
@@ -473,7 +504,7 @@ async function main(): Promise<unknown> {
     assert.equal(reads[index]?.reader, essays[index]?.reader, `${engine}: another reader`);
   }
 
-  return { essays, deep: deeps, refusals, enforced: pages, crawls, visits, reads };
+  return { essays, deep: deeps, refusals, enforced: pages, crawls, views: wrote, visits, reads };
 }
 
 try {
