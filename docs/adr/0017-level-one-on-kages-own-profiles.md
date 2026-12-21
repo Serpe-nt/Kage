@@ -73,10 +73,22 @@ What the pinned crates can express (wreq 0.16.1, wreq-util 0.2.0, btls
    the fingerprint gate compares that capture with what the http path
    sends: the JA4; the cipher suites, groups, signature algorithms, key
    share groups and ALPN protocols in order (and the extensions in order
-   for a browser that does not shuffle them); the Akamai string; and the
-   typed navigation's headers with their names, order and values. The
-   payloads of the other extensions are not compared: the echo records
-   their presence and order only.
+   for a browser that does not shuffle them); the bodies of the
+   extensions whose content does not change between connections
+   (`status_request`, `ec_point_formats`, `extended_master_secret`,
+   `compress_certificate`, `record_size_limit`, `delegated_credentials`,
+   `supported_versions`, `psk_key_exchange_modes`,
+   `renegotiation_info`); the key derivation function and lengths of the
+   GREASE `encrypted_client_hello`; the Akamai string and the priority
+   fields of the navigation's `HEADERS` frame; the typed navigation's
+   headers with their names, order and values, over HTTP/2 and over
+   HTTP/1.1 (names as spelled there). The `ClientHello` is also compared
+   on 24 fresh connections, half of them to a second name: what
+   BoringSSL draws per connection (the AEAD of the GREASE
+   `encrypted_client_hello` and its payload length) must move nothing
+   else. The AEAD is drawn per connection by Firefox too (AES-128-GCM or
+   ChaCha20-Poly1305, 14 and 10 of 24 Camoufox connections), and
+   wreq-util's `random_aes_hw_override` does the same.
 3. **Firefox 156 now.** `firefox_156` is `firefox_151` with Firefox
    156's fifteen cipher suites and five groups, in the order Camoufox
    156.0.1 sends them. `Accept-Language` is written by the rule of the
@@ -100,16 +112,28 @@ What the pinned crates can express (wreq 0.16.1, wreq-util 0.2.0, btls
    wreq-util and btls stay as `docs/versions.md` records them.
 6. **Stored personas gain the profile.** A persona stored without a
    profile gets its major's profile when `kage serve` starts
-   (`PersonaManager::load`), with no migration. Otherwise a Firefox 156
+   (`PersonaManager::load`), with no migration, and the event
+   `persona_http_profile_gained` records it. Otherwise a Firefox 156
    persona generated while 156 was browser-only would keep a null profile
    for life: only an engine upgrade resolves the profile again, and its
-   major does not move.
+   major does not move. A persona the store cannot update then is loaded
+   as it was read, with a warning, and the next start tries again; it
+   never keeps the other personas out of the directory.
+7. **The persona's name is its profile's major.** The http path refuses a
+   persona whose `User-Agent` does not name the major its profile
+   presents (`rv:156.0)` and `Firefox/156.0`; `Chrome/155.`), so a
+   handshake of one version never goes out under the name of another.
+   Level 1 that only browser-only personas may serve, because it is
+   pinned to a Chrome persona or because every persona of the engines and
+   countries it allows is Chrome's, ends with the reason
+   `level_unavailable` and is not asked again, where it would otherwise
+   wait for nobody and end with `no_persona`.
 
 ## Consequences
 
 - A Firefox persona of this release has an http path: its `wreq_profile`
   is `firefox_156`, set at generation, at a browser upgrade, or for one
-  stored before, at the next start (a log line says so). Level 1 traffic
+  stored before, at the next start (an event says so). Level 1 traffic
   is site-visible: a site sees a Firefox 156 `ClientHello` and HTTP/2
   preface from the persona's address, without the page's subresources
   and scripts a browser would load.
@@ -119,8 +143,15 @@ What the pinned crates can express (wreq 0.16.1, wreq-util 0.2.0, btls
   `firefox_147` to `firefox_151` moves to Firefox's own rule too; no
   engine runs those majors, and the fixtures (header names only) do not
   move.
-- The capture format gains `tls`; the Chrome 155 capture, recorded
-  before, has none, and a verified major must have it.
+- The capture format gains `tls` (with `extension_bodies` and `ech`) and
+  `headers_priority`; the Chrome 155 capture, recorded before, has none,
+  and a verified major must have them.
+- Not compared, as a known limit: a resumed `ClientHello`
+  (`pre_shared_key`, `early_data`). The capture opens one connection per
+  name and the echo never ends one, so neither Camoufox nor the http
+  path is seen resuming; what wreq sends on a resumed connection is
+  unverified. A site that issues tickets sees it on a persona's second
+  connection.
 - Rejected: git pins on unreleased wreq and btls (an unreviewed
   BoringSSL under every profile, a supply-chain policy change, and still
   no record of Chrome's trust anchor list); waiting for releases for

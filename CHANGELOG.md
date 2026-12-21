@@ -44,9 +44,16 @@ version's date is the day, in UTC, its tag was made.
   level 1 under `egress.level_one_engines`, `http.level_one_engines` and
   `http.engines.<engine>.level_one`. Firefox personas stored without a
   profile get `firefox_156` when `kage serve` next starts, with no
-  migration. A persona of an older build therefore starts sending level-1
-  traffic with the Firefox 156 wire fingerprint once a caller asks for
-  level 1.
+  migration, and the event `persona_http_profile_gained` records it. A
+  persona of an older build therefore starts sending level-1 traffic with
+  the Firefox 156 wire fingerprint once a caller asks for level 1, and the
+  health probes of its proxy use that profile from then on, with no
+  caller at all. A level-1 request that only browser-only personas could
+  serve (one pinned to a Chrome persona, or where every persona of the
+  engines it allows is Chrome's) ends with the reason `level_unavailable`
+  rather than `no_persona`, and is not retried. The http path refuses a
+  persona whose `User-Agent` names another major than its profile
+  presents.
 - **The fingerprint echo records key shares, and a browser capture the
   `ClientHello`'s lists.** The echo's `tls.key_shares` holds the groups
   of the client's key shares, in order. `just capture-browser-fingerprint`
