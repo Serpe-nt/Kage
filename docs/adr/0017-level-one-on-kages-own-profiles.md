@@ -91,7 +91,9 @@ What the pinned crates can express (wreq 0.16.1, wreq-util 0.2.0, btls
    wreq-util's `random_aes_hw_override` does the same.
 3. **Firefox 156 now.** `firefox_156` is `firefox_151` with Firefox
    156's fifteen cipher suites and five groups, in the order Camoufox
-   156.0.1 sends them. `Accept-Language` is written by the rule of the
+   156.0.1 sends them, and the weight of its requests' `HEADERS` frames
+   (42; `firefox_151` sends 22), which the gate found once it compared
+   the priority. `Accept-Language` is written by the rule of the
    profile's major: Firefox before 147 spreads the weights evenly,
    Firefox 147 and later and Chrome lower them by 0.1. A one-off capture
    with four languages confirmed the rule on the shipped Camoufox. Level 1
