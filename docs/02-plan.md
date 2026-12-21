@@ -2638,9 +2638,13 @@ What the round's fixes, reviews and runs found:
   Kage") and `first-start.md` say so, and not to make the index
   beforehand. `kage-store` `migrations.rs`
   (`an_index_on_a_table_in_use_is_built_concurrently`) fails for a
-  migration after 0022 that builds an index without `CONCURRENTLY` on a
-  table it did not create, or uses `CONCURRENTLY` without
-  `-- no-transaction`; 0001 to 0022 are its recorded exceptions.
+  migration after 0022 that, on a table it did not create (`IF NOT
+  EXISTS` does not count), builds an index without `CONCURRENTLY`,
+  reindexes without it, or adds a `UNIQUE`, `PRIMARY KEY` or `EXCLUDE`
+  constraint without `USING INDEX`; and for one that builds concurrently
+  without `-- no-transaction` or next to other statements. 0008, 0010,
+  0012, 0013, 0014, 0017 and 0021 are its recorded exceptions, checked to
+  be exactly those (an independent review found 0017's constraint).
 - **F270 (low, fixed after 2.1.0 by the typing lane):** typing: two presses that both need Shift get no wait for
   Shift's own release; the same key with and without Shift counts as two
   keys; the key intervals are clamped at their bounds and not drawn inside
