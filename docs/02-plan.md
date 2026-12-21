@@ -350,9 +350,12 @@ approval when merged. Follow-ups:
   a regression. Also fix F11 for good (the flaky reputation test fails
   about four gate runs in nine): fixed ids in the test rig or a window
   longer than the spread.
-- **F18 (M3 owner, small):** `Accept-Language` weights for Firefox http
+- **F18 (M3 owner, small; fixed by [Serpe-nt/Kage#131](https://github.com/Serpe-nt/Kage/pull/131)):** `Accept-Language` weights for Firefox http
   profiles: Firefox 152 sends `en-US,en;q=0.9`, kage-http builds `q=0.5`;
-  measure 144 to 151 before changing the table.
+  measure 144 to 151 before changing the table. Fixed: the weights follow
+  the rule of the profile's major (Firefox 147 and later lower them by
+  0.1, as Chrome does; before 147 they spread evenly), confirmed with a
+  four-language capture of Camoufox 156 (ADR 0017).
 - **F19 (M6):** the Firefox generator's screen data is narrow (six sizes,
   38 % on one) and one persona in ten has no taskbar; constrain per persona
   when generating twenty.
@@ -474,7 +477,11 @@ own tables).
 - **F26 (with the first engine major that has an http path):** persist the
   asset freshness cache of the http path per persona. It is per persona
   in memory already (one client per persona); both engines of this
-  release are browser-only, so nothing uses it yet.
+  release are browser-only, so nothing uses it yet. Still open after
+  [Serpe-nt/Kage#131](https://github.com/Serpe-nt/Kage/pull/131), which gives Firefox 156 personas the http path: the cache is used
+  now and lost at each restart. Left: a table (a migration) keyed by
+  persona and URL with the validators and freshness, loaded with the
+  persona's client and pruned with its retention.
 - **F27 (M7):** one owner per persona context. The manager's own browser
   work (warm-up visits, scheduled self-tests) and the scheduler's real
   work open the same context of a persona; M7 must route both through one
@@ -557,7 +564,11 @@ with M12).
   browser path only, because no persona of this release has an http
   profile. Add the http path, the http to browser escalation and the cookie
   handoff with real personas to it; until then they are proven one layer
-  down (`crates/kage-scheduler/tests/paths.rs`).
+  down (`crates/kage-scheduler/tests/paths.rs`). Fixed by [Serpe-nt/Kage#131](https://github.com/Serpe-nt/Kage/pull/131): the
+  compose test fetches at level 1 by a Firefox 156 persona, compares its
+  navigation's headers with the browser's, follows the cookie from the
+  browser to the http client and back, and checks that level 1 only
+  Chrome personas may serve is refused (`level_unavailable`).
 - **Question for M13:** should a persona forget a site after a hard block
   (clear that site's cookies and storage from its profile before it comes
   back after the cooldown)? M7 closes the browser and takes nothing of the
@@ -622,7 +633,10 @@ real work has open).
   (`X-Requested-With`, `Authorization`, an `Accept` of its own) to another
   origin, so that more caller headers get a place in a script's request
   (`header_not_placeable` today for everything but `Referer`, `Accept` and
-  `Content-Type`).
+  `Content-Type`). Still open after [Serpe-nt/Kage#131](https://github.com/Serpe-nt/Kage/pull/131), which captures and
+  compares the typed navigation only: both parts are left as written, and
+  the `fetch()` capture is now of Camoufox 156 alone, since Chrome 155
+  has no http path yet.
 - **F33 (M9, with the retention work):** the admin purge endpoint spec §19
   names (delete a key's results and artifacts before their retention
   ends). M8 has retention only.
