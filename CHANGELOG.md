@@ -49,13 +49,6 @@ version's date is the day, in UTC, its tag was made.
   client generated from the new document may need its own test data
   completed.
 
-## [2.1.0] - 2026-12-21
-
-2.1.0 has the fixes of QA rounds two to four (rounds E to G) since 2.0.4.
-The store gains migrations 0020 to 0022. What a caller or an operator can
-newly set or meet is under Changed and Added: among them
-`sessions.max_open_per_key` and the code `sessions_limited`.
-
 ### Fixed
 
 - **A window a page opens at a size of its own no longer takes a Firefox
@@ -75,6 +68,16 @@ newly set or meet is under Changed and Added: among them
   profile's second start, and the page was 50 pixels lower then. The bar
   is never shown now, and the page area is a stock Firefox's at the
   window's size on every start.
+
+## [2.1.0] - 2026-12-21
+
+2.1.0 has the fixes of QA rounds two to four (rounds E to G) since 2.0.4.
+The store gains migrations 0020 to 0022. What a caller or an operator can
+newly set or meet is under Changed and Added: among them
+`sessions.max_open_per_key` and the code `sessions_limited`.
+
+### Fixed
+
 - **A PDF on Firefox is never another request's print (F262).** Every
   print of a Firefox browser ends in one file, a page's own
   `window.print()` too, and the first file that stopped growing was
