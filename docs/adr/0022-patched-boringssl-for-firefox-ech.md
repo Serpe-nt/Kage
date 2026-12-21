@@ -55,13 +55,16 @@ lengths from one client show it as well. No option of BoringSSL, btls
 4. **Fails closed.** `.cargo/config.toml` names the tree for every cargo
    command. Without it btls-sys has no source and its build fails.
    btls-sys looks at the variable only, not at the files, so the tree's
-   directory is named after the hash of Kage's patches: a changed patch
-   is a changed path and a rebuild. The build script of `kage-http`
-   refuses a tree that is missing, was derived from another btls-sys or
-   other patches, or that btls-sys would patch again. Every recipe that
+   directory is named after the hash of the script and Kage's patches: a
+   change to either is a changed path and a rebuild. The build script of
+   `kage-http` refuses a tree that is missing, was derived from another
+   btls-sys, script or patches, or that btls-sys would patch again, and
+   every variable that would make btls-sys take another BoringSSL (a
+   prebuilt library, or a name it reads before this one). Every recipe that
    compiles Rust derives the tree first, as does the image build, and
    `scripts/boringssl-source.test.mjs` holds them to it. `just deny`
-   derives it afresh and compares the tree in use file by file.
+   derives it afresh and compares it, file by file, with a tree already
+   derived in that checkout.
 5. **The gate holds it.** The fingerprint gate requires the capture's
    payload length, 240, of `firefox_156` on 24 fresh connections, and
    that `chrome_149` still varies among BoringSSL's four.
@@ -83,8 +86,9 @@ lengths from one client show it as well. No option of BoringSSL, btls
   an advisory on BoringSSL or btls-sys is checked against the patched
   code by hand.
 - The licences travel with the tree (BoringSSL's Apache-2.0 `LICENSE`,
-  btls-sys's MIT as `LICENSE-btls-sys`), and `just sbom` records BoringSSL
-  as a component of btls-sys with the patch as its pedigree.
+  btls-sys's MIT as `LICENSE-btls-sys`), and the SBOMs of the crates and
+  of the released kage image record BoringSSL as a component of btls-sys
+  with the patch as its pedigree.
 - A crate that uses wreq without `kage-http` (`kage-browser`, which talks
   to the sidecar) is not checked for a stale tree when built alone. The
   `kage` binary always contains `kage-http` and always is.

@@ -400,8 +400,8 @@ deny: audit
     cargo deny --all-features --locked check
     # cargo-deny and cargo-audit see btls-sys as crates.io ships it; the
     # BoringSSL Kage builds is that plus patches/boringssl/ (ADR 0022). The
-    # tree derives afresh from the pinned tarball, and the one in use must
-    # be it to the byte.
+    # tree must derive afresh from the pinned tarball, and one already
+    # derived here must be the same to the byte.
     scripts/boringssl-source.sh --verify
     scripts/check-no-openssl.sh
     node scripts/check-workspace-pins.mjs
@@ -499,6 +499,8 @@ sbom-images:
             --volume "$PWD/$out:/out" \
             "{{ syft_image }}" scan "docker:${image}" --output "cyclonedx-json=/out/image-${name}.cdx.json"
     done
+    # As in `sbom`: BoringSSL with Kage's patch, inside the kage binary.
+    node scripts/sbom-boringssl.mjs "$out/image-kage.cdx.json"
     ls -1 "$out"
 
 # --- Run ---------------------------------------------------------------------

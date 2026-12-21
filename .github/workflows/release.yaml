@@ -219,6 +219,12 @@ jobs:
           output-file: release/${{ matrix.name }}.cdx.json
           upload-artifact: false
 
+      # BoringSSL inside btls-sys and Kage's patch to it, which syft cannot
+      # see (ADR 0022). The browser image has neither.
+      - name: BoringSSL and its patch in the SBOM
+        if: matrix.name == 'kage'
+        run: node scripts/sbom-boringssl.mjs release/kage.cdx.json
+
       - name: The SBOM, bound to the digest
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:

@@ -173,6 +173,7 @@ a new profile, or with a change of the header tables that a browser capture
 justifies.
 
 ```bash
+just boringssl    # the BoringSSL tree every build needs (ADR 0022)
 KAGE_RECORD_FINGERPRINTS=1 cargo test -p kage-http --test fingerprints
 ```
 
@@ -283,8 +284,11 @@ moves btls-sys:
    new `ssl/encrypted_client_hello.cc`. If wreq has gained an option for
    the length of the GREASE ECH payload, use that and drop the patch.
 3. Put the path `scripts/boringssl-source.sh --path` prints into
-   `.cargo/config.toml`, and the version and hashes into
-   `docs/versions.md`.
+   `.cargo/config.toml` (any change to the script or a patch moves it),
+   and the version, the tarball's and the patch's sha256 into
+   `docs/versions.md`. Check that the variables btls-sys reads
+   (`build/config.rs`) are those `crates/kage-http/build/boringssl.rs`
+   refuses.
 4. Run `just deny` and the fingerprint gate. `firefox_156` must send 240
    on every connection and `chrome_149` must still vary, and
    `only_firefox_profiles_send_ech_grease_without_grease` must hold.
