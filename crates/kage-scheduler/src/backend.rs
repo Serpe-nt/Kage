@@ -25,7 +25,7 @@ use kage_core::persona::place;
 use kage_core::schedule::breaker::{Admission, BreakerChange, BreakerRules};
 use kage_core::schedule::planner::{DomainFacts, PersonaView};
 use kage_core::schedule::selection::Network;
-use kage_persona::identity::http_spec;
+use kage_persona::identity::{http_spec, profile_for};
 use kage_proxy::{Pool, machine};
 use kage_store::Store;
 use kage_store::repo::{HeldPersona, Lease, ResponseCacheEntry, RobotsCacheEntry};
@@ -263,6 +263,7 @@ pub fn view_of(persona: &Persona, proxy: Option<&Proxy>, outage: bool) -> Person
             .filter(|proxy| proxy.state == ProxyState::Backoff)
             .and_then(|proxy| proxy.backoff_until),
         http: http_spec(persona).is_ok(),
+        level_one: profile_for(persona.engine, persona.browser_major, persona.claimed_os).is_some(),
         network: Network::of(proxy.and_then(exit_address), asn),
     }
 }
