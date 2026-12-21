@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce(j.spec -> 'seeds', '[]'::jsonb) AS \"seeds!\",\n                      greatest(coalesce((j.crawl #>> '{progress,max_pages}')::bigint,\n                                        (j.spec ->> 'max_pages')::bigint, $3)\n                               - (SELECT count(*) FROM job_items i WHERE i.job_id = j.id),\n                               0)::bigint AS \"left!\"\n               FROM jobs j\n               WHERE j.api_key_id = $1 AND j.kind = 'crawl'\n                 AND j.state IN ('queued', 'running', 'paused')\n                 AND ($2::text IS NULL OR j.spec ->> 'session_id' = $2)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "seeds!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "left!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "a8542ffc4a91df6522a38d187348c532c74c60d1640f866f37769adb42b29f0c"
+}

@@ -983,9 +983,11 @@ export interface components {
              * Format: int32
              * @description How many personas read one site for the batch at a time; 1 unless
              *     said, at most the `domain_concurrency` of the pacing in force for
-             *     the site (3 under `human`). More is refused, not reduced. Each
-             *     reads from an address of its own, so more visitors read more in a
-             *     day without one address reading more than a person does.
+             *     the site (3 under `human`). More is refused, not reduced. Under
+             *     the pool each reads from an address of its own, so more visitors
+             *     read more in a day without one address reading more than a person
+             *     does. Under `egress.mode: direct` every persona has the host's one
+             *     address: more visitors are more pages from it.
              * @example 1
              */
             visitors?: number | null;
@@ -1447,6 +1449,33 @@ export interface components {
              * @example job.completed
              */
             type: string;
+        };
+        /**
+         * @description What ends a request before all its pages can be read.
+         * @enum {string}
+         */
+        EndsBy: "session" | "deadline";
+        /**
+         * @description The end of a request that comes before its pages of a site can all be
+         *     read, whatever the order they are read in.
+         */
+        EndsFirst: {
+            /**
+             * Format: date-time
+             * @description When, at the latest. A session ends sooner when it is not used for
+             *     `sessions.idle_ttl`, which a job waiting for its persona's next day
+             *     does not do.
+             */
+            at: string;
+            /** @description What ends it. */
+            by: components["schemas"]["EndsBy"];
+            /**
+             * Format: int64
+             * @description The fewest of the pages of the site, those of this request and those
+             *     counted before it, that are not read by then.
+             * @example 600
+             */
+            unread: number;
         };
         /**
          * @description A browser engine.
@@ -3068,35 +3097,39 @@ export interface components {
             changed_by: components["schemas"]["ChangedBy"][];
             /**
              * Format: int64
-             * @description How many days those visitors need for `pages` and `pages_today`
-             *     together; at least 2.
+             * @description How many days of those visitors' reading `pages`, `read_today` and
+             *     `waiting` are at their daily caps: at least 2. It is not how long
+             *     they take: other keys' pages count against the same caps.
              * @example 3
              */
             days: number;
+            ends_first: components["schemas"]["EndsFirst"] | null;
             /**
              * Format: int64
              * @description The pages this request asks of it: 1 for a fetch, the items of a
-             *     batch, the `goto` steps of a flow, the `max_pages` of a crawl (the
-             *     most it may ask of any one of its sites).
+             *     batch, 1 for a flow that goes to it (a flow is one request of each
+             *     of its sites to the daily cap, however many pages it opens there),
+             *     the `max_pages` of a crawl.
              * @example 900
              */
             pages: number;
             /**
              * Format: int32
-             * @description The most pages one of them reads there in a day at the pacing in
-             *     force: its daily cap, or fewer where its gaps and breaks leave no
-             *     room for that many.
+             * @description The most pages one of them reads there in a day at the pacing that
+             *     decides `days`: its daily cap, or fewer where its gaps and breaks
+             *     leave no room for that many.
              * @example 300
              */
             pages_per_visitor_per_day: number;
             /**
              * Format: int64
-             * @description The pages this key had begun there before, since midnight UTC, as
-             *     far as the server remembers: it counts them in memory, and forgets
-             *     them when it restarts.
+             * @description The requests of the same key there that counted against a daily cap
+             *     today: since midnight UTC, or in a session since the local midnight
+             *     of its persona, and only those its persona made. Counted in memory,
+             *     as attempts are made; a server that starts again begins at nothing.
              * @example 0
              */
-            pages_today: number;
+            read_today: number;
             /**
              * @description The site: a host, as the pacing and the daily cap count it.
              * @example example.org
@@ -3110,6 +3143,15 @@ export interface components {
              * @example 1
              */
             visitors: number;
+            /**
+             * Format: int64
+             * @description The pages of the same key there that wait to be read: the items of
+             *     its jobs that have not ended (a flow once, a crawl the pages it may
+             *     still ask for) and its fetches under way; in a session, only those
+             *     of the session.
+             * @example 0
+             */
+            waiting: number;
         };
         /** @description How reading one sitemap file went. */
         SitemapView: {

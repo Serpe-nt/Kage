@@ -49,6 +49,7 @@ use kage_core::domain::{
 };
 use kage_core::ids::{JobId, JobItemId};
 use kage_core::policy::{PacingRequest, PolicySet};
+use kage_persona::sessions::Pinned;
 use kage_store::repo::Created;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -62,7 +63,7 @@ use self::request::{
     plan_flow, plan_webhook, stored_spec,
 };
 use self::view::{DeliveryView, JobItemView, JobItemsPage, JobView};
-use crate::advisory::{Advisory, Readers, Volumes, site_of};
+use crate::advisory::{Advisory, Counting, Horizon, Readers, Volumes, before_on, site_of};
 use crate::auth::Caller;
 use crate::error::{ApiError, ApiResult, ErrorCode, Problem};
 use crate::extract::{Body, Params};
@@ -270,24 +271,25 @@ async fn check_session(
     caller: &Caller,
     session: Option<&SessionId>,
     planned: &[&Planned],
-) -> ApiResult<()> {
+) -> ApiResult<Option<Pinned>> {
     let Some(session) = session else {
-        return Ok(());
+        return Ok(None);
     };
     let (Some(engine), Some(first)) = (state.engine(), planned.first()) else {
-        return Ok(());
+        return Ok(None);
     };
     // The same rules as a fetch: the scope, 404 when it is not open, 409
     // when its persona is not one the item may use. The session is looked
     // up once; every other item is held against its persona.
-    let persona = pinned(state, engine, caller, session, first).await?;
+    let found = pinned(state, engine, caller, session, first).await?;
+    let persona = &found.persona;
     let policies = state.policies().current();
     for (index, one) in planned.iter().enumerate().skip(1) {
         let host = one.order.url.host_str().unwrap_or_default();
         let policy = policies.domains.resolve(host);
-        let constraint = match conflict_of(&persona, one, &policy) {
+        let constraint = match conflict_of(persona, one, &policy) {
             Some(constraint) => Some(constraint),
-            None => scout_conflict(engine, &persona, one)
+            None => scout_conflict(engine, persona, one)
                 .await
                 .map_err(|error| crate::fetch::failed_before_asking(&error))?,
         };
@@ -304,7 +306,7 @@ async fn check_session(
             .with("item", u64::try_from(index).unwrap_or(u64::MAX)));
         }
     }
-    Ok(())
+    Ok(Some(found))
 }
 
 /// Accept a job.
@@ -420,22 +422,24 @@ pub(crate) async fn create(
         }
     };
     let told =
-        |readers, asked: Vec<Asked<'_>>| advisories_of(&state, &caller, &policies, readers, asked);
+        |readers, found, asked| advisories_of(&state, &caller, &policies, (readers, found), asked);
     let (kind, items, level, advisories) = match &request {
         JobRequest::Batch(batch) => {
             let planned = plan_batch(batch, checks).await?;
             let orders: Vec<&Planned> = planned.iter().map(|item| &item.planned).collect();
-            check_session(&state, &caller, session.as_ref(), &orders).await?;
+            let found = check_session(&state, &caller, session.as_ref(), &orders).await?;
             let level = shared_level(orders.iter().map(|order| order.level));
             // A page of level 0 is read by nobody.
             let advisories = told(
                 readers(batch.visitors),
+                found.as_ref(),
                 orders
                     .iter()
                     .filter(|order| order.level != Level::Plain)
                     .map(|order| (order.order.url.clone(), 1, order.order.pacing.as_ref()))
                     .collect(),
-            );
+            )
+            .await;
             let items = planned
                 .into_iter()
                 .zip(0_u64..)
@@ -446,13 +450,21 @@ pub(crate) async fn create(
         JobRequest::Flow(flow) => {
             let planned = plan_flow(flow, checks).await?;
             let level = planned.planned.level.label();
-            check_session(&state, &caller, session.as_ref(), &[&planned.planned]).await?;
+            let found =
+                check_session(&state, &caller, session.as_ref(), &[&planned.planned]).await?;
+            // A flow is one request of each of its sites to their daily
+            // caps, however many of its pages are there (the scheduler
+            // counts it so).
+            let mut seen = HashSet::new();
             let advisories = told(
                 Readers::One,
+                found.as_ref(),
                 gotos_of(&planned.planned)
+                    .filter(|url| seen.insert(site_of(url)))
                     .map(|url| (url, 1, planned.planned.order.pacing.as_ref()))
                     .collect(),
-            );
+            )
+            .await;
             // One item per step, and one for the page the flow ends on.
             let mut items = Vec::with_capacity(flow.actions.len() + 1);
             for (step, seq) in flow.actions.iter().zip(0_u64..) {
@@ -467,13 +479,14 @@ pub(crate) async fn create(
         JobRequest::Crawl(crawl) => {
             let planned = plan_crawl(crawl, checks).await?;
             let seeds: Vec<&Planned> = planned.seeds.iter().collect();
-            check_session(&state, &caller, session.as_ref(), &seeds).await?;
+            let found = check_session(&state, &caller, session.as_ref(), &seeds).await?;
             let level = shared_level(seeds.iter().map(|seed| seed.level));
             // `max_pages` is the crawl's, over all its sites: each is asked
             // for at most that many, however many seeds it has.
             let mut seen = HashSet::new();
             let advisories = told(
                 readers(crawl.visitors),
+                found.as_ref(),
                 seeds
                     .iter()
                     .filter(|seed| seed.level != Level::Plain)
@@ -488,7 +501,8 @@ pub(crate) async fn create(
                         (url, pages, seed.order.pacing.as_ref())
                     })
                     .collect(),
-            );
+            )
+            .await;
             // A crawl has no items yet: one is added for every page it
             // asks a site for. Its `max_pages` counts against the key's
             // waiting items from now on (L2).
@@ -603,23 +617,36 @@ pub(crate) async fn create(
 type Asked<'a> = (Url, u64, Option<&'a PacingRequest>);
 
 /// What the caller should know of a job's volume: the pages each of its
-/// sites is asked for, against what the visitors it asked for read there
-/// in a day. Pages of level 0 are nobody's to read.
-fn advisories_of(
+/// sites is asked for, with what the key has there already, against what
+/// the visitors it asked for read there in a day, and whether its session
+/// or its deadline ends it first. Pages of level 0 are nobody's to read.
+async fn advisories_of(
     state: &ApiState,
     caller: &Caller,
     policies: &PolicySet,
-    readers: Readers,
+    (readers, found): (Readers, Option<&Pinned>),
     asked: Vec<Asked<'_>>,
 ) -> Vec<Advisory> {
     let mut volumes = Volumes::new(state.config(), policies);
     for (url, pages, pacing) in asked {
         volumes.ask(&url, pages, pacing);
     }
-    let now = state.clock().now();
-    Vec::from_iter(volumes.advisory(readers, |site| {
-        state.limits().begun_on_site(caller.key.id, site, now)
-    }))
+    let sites: Vec<String> = volumes.sites().map(str::to_owned).collect();
+    let counting = found.map_or(Counting::Key, Counting::Session);
+    let before = before_on(state, caller.key.id, &sites, counting).await;
+    let now = crate::stored(state.clock().now());
+    let deadline = chrono::Duration::from_std(state.config().jobs.max_age.get())
+        .ok()
+        .and_then(|age| now.checked_add_signed(age));
+    let mut horizons = Vec::from_iter(deadline.map(|deadline| Horizon::deadline(now, deadline)));
+    if let Some(pinned) = found {
+        horizons.push(crate::fetch::session_end(state, pinned, now));
+    }
+    Vec::from_iter(volumes.advisory(
+        readers,
+        |site| before.get(site).copied().unwrap_or_default(),
+        &horizons,
+    ))
 }
 
 /// The job this key made with this `Idempotency-Key` while the key still

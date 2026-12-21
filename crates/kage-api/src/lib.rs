@@ -52,6 +52,7 @@ pub mod serve;
 mod sessions;
 mod shared;
 mod state;
+mod tally;
 #[cfg(test)]
 mod test_support;
 
@@ -155,9 +156,11 @@ impl Modify for Security {
                        (`min_level`) is the operator's. How much is asked of a site is the \
                        caller's decision too. A person who spends a whole day on one site \
                        reads some 300 pages of it, with breaks, from one address, and more \
-                       from one address looks like a bot. A request that asks for more than \
-                       the site's visitors read there in a day is fetched all the same, and \
-                       its answer says so in `advisories`. See docs/01-spec.md §16 and §25, \
+                       from one address looks like a bot. A request that, with what the key \
+                       has there already, asks a site for more than its visitors read there \
+                       in a day at the daily cap in force is fetched all the same, and its \
+                       answer says so in `advisories`; under a faster pacing that is more \
+                       than a person reads, and no notice says so. See docs/01-spec.md §16 and §25, \
                        docs/runbooks/api.md and docs/runbooks/levels-and-egress.md.",
         license(name = "MIT OR Apache-2.0")
     ),

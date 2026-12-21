@@ -87,6 +87,16 @@ fn crawl(max_pages: u64, defaults: &Value) -> Value {
     })
 }
 
+/// What a site's entry says when the request alone is past the line:
+/// nothing read or waiting before it, and no end that comes first.
+fn alone(pages: u64, visitors: u32, a_day: u32, days: u64, changed_by: &[&str]) -> Value {
+    json!({
+        "site": site(), "pages": pages, "read_today": 0, "waiting": 0,
+        "visitors": visitors, "pages_per_visitor_per_day": a_day, "days": days,
+        "changed_by": changed_by, "ends_first": null,
+    })
+}
+
 /// The one advisory of an accepted request, with its one site.
 #[track_caller]
 fn told(reply: &Reply, status: StatusCode) -> Value {
@@ -113,8 +123,11 @@ fn silent(reply: &Reply, status: StatusCode) {
 #[tokio::test]
 async fn a_job_over_a_days_reading_is_accepted_and_says_so() {
     let mut api = Api::start(2, 149, HUMAN).await;
-    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
-    let jobs = async |body: &Value| api.post(&token, "/v1/jobs", body).await;
+    // Every request of its own key: a key's open jobs count with its next.
+    let jobs = async |body: &Value| {
+        let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+        api.post(&token, "/v1/jobs", body).await
+    };
     let human = json!({ "level": 3 });
     let five = json!({ "level": 3, "pacing": custom(5) });
 
@@ -122,10 +135,7 @@ async fn a_job_over_a_days_reading_is_accepted_and_says_so() {
     silent(&jobs(&batch(299, &human)).await, StatusCode::CREATED);
     silent(&jobs(&batch(300, &human)).await, StatusCode::CREATED);
     let reply = jobs(&batch(301, &human)).await;
-    let over = json!({
-        "site": site(), "pages": 301, "pages_today": 0, "visitors": 1,
-        "pages_per_visitor_per_day": 300, "days": 2, "changed_by": ["visitors", "pacing"],
-    });
+    let over = alone(301, 1, 300, 2, &["visitors", "pacing"]);
     assert_eq!(told(&reply, StatusCode::CREATED), over);
     assert_eq!(reply.json()["state"], "queued");
     assert_eq!(reply.json()["items"]["total"], 301);
@@ -143,18 +153,6 @@ async fn a_job_over_a_days_reading_is_accepted_and_says_so() {
     let plain = jobs(&batch(301, &json!({ "level": 0 }))).await;
     silent(&plain, StatusCode::CREATED);
 
-    // A flow: its `goto` steps, read by one persona. A hundred steps are
-    // never a day under `human`.
-    silent(&jobs(&flow(100, None)).await, StatusCode::CREATED);
-    silent(&jobs(&flow(4, Some(&custom(5)))).await, StatusCode::CREATED);
-    silent(&jobs(&flow(5, Some(&custom(5)))).await, StatusCode::CREATED);
-    let steps = told(&jobs(&flow(6, Some(&custom(5)))).await, StatusCode::CREATED);
-    assert_eq!(
-        (&steps["pages"], &steps["visitors"]),
-        (&json!(6), &json!(1))
-    );
-    assert_eq!(steps["changed_by"], json!(["pacing"]));
-
     // A crawl: its page limit, once for a site however many seeds are there.
     silent(&jobs(&crawl(299, &human)).await, StatusCode::CREATED);
     silent(&jobs(&crawl(300, &human)).await, StatusCode::CREATED);
@@ -167,8 +165,107 @@ async fn a_job_over_a_days_reading_is_accepted_and_says_so() {
     api.shut_down().await;
 }
 
+/// The review of #123, point 4: the scheduler counts a flow once against
+/// each of its sites' daily caps, however many pages it opens there.
+#[tokio::test]
+async fn a_flow_counts_once_on_each_of_its_sites() {
+    let mut api = Api::start(2, 149, HUMAN).await;
+    for pacing in [None, Some(custom(5)), Some(custom(1))] {
+        let token = api.key(&[Scope::Jobs]).await;
+        let reply = api
+            .post(&token, "/v1/jobs", &flow(6, pacing.as_ref()))
+            .await;
+        silent(&reply, StatusCode::CREATED);
+    }
+    // A key's open flows wait, each once: a third is past a cap of 2.
+    let token = api.key(&[Scope::Jobs]).await;
+    let two = || flow(6, Some(&custom(2)));
+    for _ in 0..2 {
+        silent(
+            &api.post(&token, "/v1/jobs", &two()).await,
+            StatusCode::CREATED,
+        );
+    }
+    let over = told(
+        &api.post(&token, "/v1/jobs", &two()).await,
+        StatusCode::CREATED,
+    );
+    assert_eq!(
+        (&over["pages"], &over["waiting"], &over["days"]),
+        (&json!(1), &json!(2), &json!(2))
+    );
+    api.shut_down().await;
+}
+
+/// The review of #123, point 2: what a key's open jobs ask of a site counts
+/// with its next request there until it is read or ends unread.
+#[tokio::test]
+async fn the_pages_of_a_keys_open_jobs_count_until_they_end() {
+    let mut api = Api::start_with(2, 149, HUMAN, |config| {
+        config.jobs.poll_interval = HumanDuration::new(Duration::from_millis(50));
+    })
+    .await;
+    let token = api.key(&[Scope::Jobs]).await;
+    let human = json!({ "level": 3 });
+
+    let first = api.post(&token, "/v1/jobs", &batch(300, &human)).await;
+    silent(&first, StatusCode::CREATED);
+    let second = api.post(&token, "/v1/jobs", &batch(300, &human)).await;
+    let over = told(&second, StatusCode::CREATED);
+    assert_eq!(
+        (&over["pages"], &over["waiting"], &over["days"]),
+        (&json!(300), &json!(300), &json!(2))
+    );
+    // Ten of them are ten days of one visitor.
+    let mut last = None;
+    for _ in 2..10 {
+        last = Some(api.post(&token, "/v1/jobs", &batch(300, &human)).await);
+    }
+    let tenth = told(&last.unwrap(), StatusCode::CREATED);
+    assert_eq!(
+        (&tenth["waiting"], &tenth["days"]),
+        (&json!(2700), &json!(10))
+    );
+    // Another key is told nothing of them.
+    let other = api.key(&[Scope::Jobs]).await;
+    silent(
+        &api.post(&other, "/v1/jobs", &batch(300, &human)).await,
+        StatusCode::CREATED,
+    );
+
+    // Pages that end unread count no more: the key's jobs are cancelled.
+    let open: Vec<String> = sqlx::query_scalar(
+        "SELECT id::text FROM jobs WHERE state = 'queued' AND api_key_id = (
+             SELECT api_key_id FROM jobs WHERE id = $1::uuid)",
+    )
+    .bind(first.json()["id"].as_str().unwrap())
+    .fetch_all(api.lab.store().pool())
+    .await
+    .unwrap();
+    assert_eq!(open.len(), 10);
+    for id in &open {
+        let path = format!("/v1/jobs/{id}/cancel");
+        assert_eq!(
+            api.post(&token, &path, &json!({})).await.status,
+            StatusCode::OK
+        );
+    }
+    let work = api.work();
+    for id in &open {
+        api.job_until(&token, id, |job| job["state"] == "cancelled")
+            .await;
+    }
+    work.stop().await;
+    silent(
+        &api.post(&token, "/v1/jobs", &batch(300, &human)).await,
+        StatusCode::CREATED,
+    );
+    api.shut_down().await;
+}
+
 #[tokio::test]
 async fn a_job_keeps_what_its_caller_was_told_and_runs_all_the_same() {
+    clear_of_midnight().await;
     let mut api = Api::start_with(2, 149, FAST, |config| {
         config.jobs.poll_interval = HumanDuration::new(Duration::from_millis(50));
     })
@@ -202,8 +299,8 @@ async fn a_job_keeps_what_its_caller_was_told_and_runs_all_the_same() {
     assert_eq!(ended["advisories"][0]["sites"][0], over);
     work.stop().await;
 
-    // Its three pages are pages of the key's day there: two more make five,
-    // a page more than two visitors read.
+    // Its three pages were read today: two more make five, a page more than
+    // two visitors read.
     let mut next = batch(2, &json!({ "level": 1, "pacing": custom(2) }));
     next["visitors"] = json!(2);
     let next = told(
@@ -211,8 +308,13 @@ async fn a_job_keeps_what_its_caller_was_told_and_runs_all_the_same() {
         StatusCode::CREATED,
     );
     assert_eq!(
-        (&next["pages"], &next["pages_today"], &next["days"]),
-        (&json!(2), &json!(3), &json!(2))
+        (
+            &next["pages"],
+            &next["read_today"],
+            &next["waiting"],
+            &next["days"]
+        ),
+        (&json!(2), &json!(3), &json!(0), &json!(2))
     );
     api.shut_down().await;
 }
@@ -249,13 +351,9 @@ async fn a_fetch_past_a_days_reading_of_its_site_says_so() {
     let third = fetch(&token, 3, one_a_day.clone()).await;
 
     assert_eq!(third.json()["outcome"], "ok", "{}", third.json());
-    assert_eq!(
-        told(&third, StatusCode::OK),
-        json!({
-            "site": site(), "pages": 1, "pages_today": 2, "visitors": 2,
-            "pages_per_visitor_per_day": 1, "days": 2, "changed_by": ["pacing"],
-        })
-    );
+    let mut over = alone(1, 2, 1, 2, &["pacing"]);
+    over["read_today"] = json!(2);
+    assert_eq!(told(&third, StatusCode::OK), over);
     // The stored result is the page's, not the day's.
     let id = third.json()["id"].as_str().unwrap().to_owned();
     silent(
@@ -287,7 +385,169 @@ async fn a_fetch_that_is_carried_on_says_so_in_its_202() {
         last = Some(api.post(&token, "/v1/fetch", &body).await);
     }
 
-    let last = last.unwrap();
-    assert_eq!(told(&last, StatusCode::ACCEPTED)["pages_today"], 2);
+    // The two before it were carried on as jobs: they wait, or were read.
+    let over = told(&last.unwrap(), StatusCode::ACCEPTED);
+    let before = over["read_today"].as_u64().unwrap() + over["waiting"].as_u64().unwrap();
+    assert_eq!(before, 2, "{over}");
+    api.shut_down().await;
+}
+
+/// The review of #123, point 3: a page that no persona attempted is
+/// nobody's day.
+#[tokio::test]
+async fn a_page_refused_before_any_attempt_counts_for_nothing() {
+    clear_of_midnight().await;
+    let mut api = Api::start(0, 149, FAST).await;
+    let token = api.key(&[Scope::Fetch]).await;
+    for number in 1..=4 {
+        let body = json!({ "url": url(number), "level": 1, "pacing": custom(1) });
+        let reply = api.post(&token, "/v1/fetch", &body).await;
+        assert_eq!(reply.json()["reason"], "no_persona", "{}", reply.json());
+        assert_eq!(reply.json()["attempts"], json!([]));
+        silent(&reply, StatusCode::OK);
+    }
+    api.shut_down().await;
+}
+
+/// The review of #123, point 3: in a session what counts is what its
+/// persona read for the key, and what waits in the session.
+#[tokio::test]
+async fn a_session_counts_the_pages_of_its_persona() {
+    clear_of_midnight().await;
+    let mut api = Api::start(3, 149, FAST).await;
+    pages(&api, Duration::ZERO).await;
+    let token = api.key(&[Scope::Fetch, Scope::Jobs, Scope::Sessions]).await;
+    for id in ["read", "fresh"] {
+        let opened = api.post(&token, "/v1/sessions", &json!({ "id": id })).await;
+        assert_eq!(opened.status, StatusCode::CREATED, "{}", opened.json());
+    }
+    // Three pages in one session, under `fast`.
+    for number in 1..=3 {
+        let body = json!({ "url": url(number), "level": 1, "session_id": "read" });
+        let read = api.post(&token, "/v1/fetch", &body).await;
+        assert_eq!(read.json()["outcome"], "ok", "{}", read.json());
+    }
+    let one = |session: &str| {
+        let mut body = batch(1, &json!({ "level": 1, "pacing": custom(2) }));
+        body["session_id"] = json!(session);
+        body
+    };
+
+    // The other session's persona read nothing of the site.
+    silent(
+        &api.post(&token, "/v1/jobs", &one("fresh")).await,
+        StatusCode::CREATED,
+    );
+    // This one's read three, and a page more is past a cap of 2.
+    let over = told(
+        &api.post(&token, "/v1/jobs", &one("read")).await,
+        StatusCode::CREATED,
+    );
+    assert_eq!(
+        (&over["read_today"], &over["waiting"], &over["visitors"]),
+        (&json!(3), &json!(0), &json!(1))
+    );
+    // A batch that waits in the session counts there, and only there.
+    let mut five = batch(5, &json!({ "level": 1, "pacing": custom(10) }));
+    five["session_id"] = json!("fresh");
+    silent(
+        &api.post(&token, "/v1/jobs", &five).await,
+        StatusCode::CREATED,
+    );
+    let waits = told(
+        &api.post(&token, "/v1/jobs", &one("fresh")).await,
+        StatusCode::CREATED,
+    );
+    assert_eq!(
+        (&waits["read_today"], &waits["waiting"]),
+        (&json!(0), &json!(6))
+    );
+    api.shut_down().await;
+}
+
+/// The review of #123, point 5: pages of several pacings are over a day
+/// only when no order of reading fits them in one.
+#[tokio::test]
+async fn pages_of_several_pacings_are_over_a_day_only_when_no_order_fits_one() {
+    let mut api = Api::start(2, 149, HUMAN).await;
+    let items = |many: u64, few: u64| {
+        let mut items: Vec<Value> = (1..=many)
+            .map(|number| json!({ "url": url(number), "pacing": custom(10) }))
+            .collect();
+        items.extend(
+            (1..=few).map(|number| json!({ "url": url(100 + number), "pacing": custom(2) })),
+        );
+        json!({ "type": "batch", "items": items, "defaults": { "level": 3 } })
+    };
+    let jobs = async |body: &Value| {
+        let token = api.key(&[Scope::Jobs]).await;
+        api.post(&token, "/v1/jobs", body).await
+    };
+
+    // The two pages under a cap of 2 first, then the eight: one day.
+    silent(&jobs(&items(8, 2)).await, StatusCode::CREATED);
+    let over = told(&jobs(&items(9, 2)).await, StatusCode::CREATED);
+    assert_eq!(
+        (
+            &over["pages"],
+            &over["days"],
+            &over["pages_per_visitor_per_day"]
+        ),
+        (&json!(11), &json!(2), &json!(10))
+    );
+    let few = told(&jobs(&items(1, 3)).await, StatusCode::CREATED);
+    assert_eq!(
+        (&few["days"], &few["pages_per_visitor_per_day"]),
+        (&json!(2), &json!(2))
+    );
+    api.shut_down().await;
+}
+
+/// The review of #123, point 1: a job whose session or deadline ends before
+/// its pages can be read is told when, and how many are left.
+#[tokio::test]
+async fn a_job_is_told_when_its_session_or_its_deadline_ends_it_first() {
+    let mut api = Api::start(2, 149, HUMAN).await;
+    let token = api.key(&[Scope::Jobs, Scope::Sessions]).await;
+
+    // Eight days of one visitor until the deadline of seven: 2400 pages.
+    let late = told(
+        &api.post(&token, "/v1/jobs", &batch(3000, &json!({ "level": 3 })))
+            .await,
+        StatusCode::CREATED,
+    );
+    assert_eq!(late["days"], 10);
+    let ends = &late["ends_first"];
+    assert_eq!(
+        (&ends["by"], &ends["unread"]),
+        (&json!("deadline"), &json!(600))
+    );
+
+    // A session of six hours has a day of its persona's, or two: never
+    // three, which five pages at a cap of 2 need.
+    let opened = api
+        .post(&token, "/v1/sessions", &json!({ "id": "short" }))
+        .await;
+    assert_eq!(opened.status, StatusCode::CREATED, "{}", opened.json());
+    let mut body = batch(5, &json!({ "level": 3, "pacing": custom(2) }));
+    body["session_id"] = json!("short");
+    let reply = api.post(&token, "/v1/jobs", &body).await;
+    let short = told(&reply, StatusCode::CREATED);
+    assert_eq!(short["days"], 3);
+    let ends = &short["ends_first"];
+    assert_eq!(ends["by"], "session");
+    assert!(ends["unread"] == 1 || ends["unread"] == 3, "{short}");
+    let detail = reply.json()["advisories"][0]["detail"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for said in [
+        "its own midnight",
+        "sessions.idle_ttl",
+        "session_not_found",
+        "expired",
+    ] {
+        assert!(detail.contains(said), "{detail}");
+    }
     api.shut_down().await;
 }

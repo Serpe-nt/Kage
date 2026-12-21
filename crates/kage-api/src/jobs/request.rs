@@ -164,9 +164,11 @@ pub(crate) struct BatchJob {
     pub(crate) defaults: Option<Map<String, Value>>,
     /// How many personas read one site for the batch at a time; 1 unless
     /// said, at most the `domain_concurrency` of the pacing in force for
-    /// the site (3 under `human`). More is refused, not reduced. Each
-    /// reads from an address of its own, so more visitors read more in a
-    /// day without one address reading more than a person does.
+    /// the site (3 under `human`). More is refused, not reduced. Under
+    /// the pool each reads from an address of its own, so more visitors
+    /// read more in a day without one address reading more than a person
+    /// does. Under `egress.mode: direct` every persona has the host's one
+    /// address: more visitors are more pages from it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(minimum = 1, example = 1)]
     pub(crate) visitors: Option<u32>,
@@ -2525,8 +2527,9 @@ mod tests {
         let request = job(json!({ "type": "crawl", "seeds": ["https://shop.example/"] }));
         let told: Vec<Advisory> = serde_json::from_value(json!([{
             "code": "volume_over_a_day", "detail": "much", "sites_total": 1,
-            "sites": [{ "site": "shop.example", "pages": 900, "pages_today": 0, "visitors": 1,
-                        "pages_per_visitor_per_day": 300, "days": 3, "changed_by": ["pacing"] }],
+            "sites": [{ "site": "shop.example", "pages": 900, "read_today": 0, "waiting": 0,
+                        "visitors": 1, "pages_per_visitor_per_day": 300, "days": 3,
+                        "changed_by": ["pacing"], "ends_first": null }],
         }]))
         .unwrap();
 

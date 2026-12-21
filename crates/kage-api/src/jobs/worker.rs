@@ -45,7 +45,7 @@
 //! long as it may (`jobs.max_age`) ends with what it has; the items left
 //! fail with what they were waiting for.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
@@ -69,7 +69,6 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::JoinSet;
 use tracing::Instrument;
-use url::Url;
 use uuid::Uuid;
 
 use super::request::{
@@ -816,16 +815,6 @@ impl Work {
         self.state.store().attempts().list_for_request(id).await
     }
 
-    /// Counts a page a persona begins on its site among those of the key's
-    /// day there: what the next advisory on that site goes by.
-    fn begins_on(&self, page: &Url) {
-        if let Some(site) = site_of(page) {
-            self.state
-                .limits()
-                .begin_on_site(self.key.id, &site, 1, self.now());
-        }
-    }
-
     /// Counts a page against the key's daily budget; `Err` with the time
     /// to come back when it is used up.
     async fn spend_page(&self) -> Result<(), ItemEnd> {
@@ -881,6 +870,7 @@ impl Work {
         order: FetchOrder,
         earlier: Option<Vec<kage_core::domain::Attempt>>,
         (stop, cancel): (Stop, Option<Stop>),
+        counts_on: &[String],
     ) -> ItemEnd {
         // A job's page is a trace of its own (spec §20).
         let span = tracing::info_span!(
@@ -906,7 +896,15 @@ impl Work {
             }
         };
         match fetched {
-            Ok(JobFetch::Finished(report)) => ItemEnd::Finished(report),
+            Ok(JobFetch::Finished(report)) => {
+                // Its attempts are requests of the key's to the sites'
+                // daily caps: what the next advisory on them goes by.
+                self.state
+                    .limits()
+                    .tally()
+                    .attempts(self.key.id, counts_on, &report.attempts);
+                ItemEnd::Finished(report)
+            }
             Ok(JobFetch::Deferred(deferred)) => ItemEnd::Deferred {
                 reason: deferred.reason.as_str().to_owned(),
                 until: deferred.retry_at,
@@ -1030,13 +1028,8 @@ impl Work {
                 .has_cached(&planned.order)
                 .await
                 .unwrap_or(false);
-            if !held {
-                if let Err(end) = self.spend_page().await {
-                    return end;
-                }
-                if planned.level != Level::Plain {
-                    self.begins_on(&planned.order.url);
-                }
+            if !held && let Err(end) = self.spend_page().await {
+                return end;
             }
         }
         let request = item.request_id.unwrap_or_default();
@@ -1072,8 +1065,16 @@ impl Work {
         if tune.links {
             order.capture.links = Some(true);
         }
-        self.fetch((request, taken_up), order, earlier, (stop, None))
-            .await
+        // A plain client's requests are nobody's day.
+        let counts_on = Vec::from_iter(site_of(&order.url).filter(|_| order.level != Level::Plain));
+        self.fetch(
+            (request, taken_up),
+            order,
+            earlier,
+            (stop, None),
+            &counts_on,
+        )
+        .await
     }
 
     /// Ends the request of an item nobody will attempt any more, so that
@@ -1935,11 +1936,10 @@ impl Runner {
         {
             return (id, keeps, end);
         }
-        if earlier.is_none() {
-            for page in gotos_of(&planned.planned) {
-                work.begins_on(&page);
-            }
-        }
+        // A flow is one request of each of its sites to their daily caps.
+        let counts_on: BTreeSet<String> = gotos_of(&planned.planned)
+            .filter_map(|page| site_of(&page))
+            .collect();
         // The flow's request is written on its first open item, so that it
         // is found again when the job changes hands.
         if let Err(error) = work
@@ -1965,6 +1965,7 @@ impl Runner {
                 order,
                 earlier,
                 (stop, Some(cancel)),
+                &Vec::from_iter(counts_on),
             )
             .await;
         (id, keeps, end)

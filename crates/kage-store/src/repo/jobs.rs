@@ -184,6 +184,15 @@ pub struct OpenOfKey {
     pub queued_items: u64,
 }
 
+/// An open crawl of a key ([`JobRepo::open_crawls_of_key`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenCrawl {
+    /// The seeds it was asked with.
+    pub seeds: Vec<String>,
+    /// How many pages it may still ask for beyond its items.
+    pub left: u64,
+}
+
 /// The lease a worker holds a job under: the job, and the token its claim
 /// wrote into the job's `worker` (QA round four, F249). A write that names
 /// a lease the job no longer carries (another claim took the job, it was
@@ -922,6 +931,89 @@ impl JobRepo<'_> {
             jobs: to_u64(("jobs", "count"), row.jobs)?,
             queued_items: to_u64(("job_items", "count"), row.items)?,
         })
+    }
+
+    /// The pages one key's open jobs have yet to read on each of `sites`
+    /// (hosts): the items that have not ended, a flow once however many of
+    /// its steps are left; in the session `session` only, when it is named.
+    /// A crawl's pages that are not items yet are [`Self::open_crawls_of_key`]'s.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the query fails.
+    pub async fn waiting_on_sites(
+        &self,
+        api_key_id: ApiKeyId,
+        sites: &[String],
+        session: Option<&str>,
+    ) -> Result<Vec<(String, u64)>, StoreError> {
+        let rows = sqlx::query!(
+            r#"SELECT i.site AS "site!",
+                      (count(*) FILTER (WHERE j.kind <> 'flow')
+                       + count(DISTINCT j.id) FILTER (WHERE j.kind = 'flow'))::bigint AS "pages!"
+               FROM jobs j
+               JOIN job_items i ON i.job_id = j.id
+               WHERE j.api_key_id = $1
+                 AND j.state IN ('queued', 'running', 'paused')
+                 AND i.state IN ('queued', 'running')
+                 AND i.site = ANY($2)
+                 AND ($3::text IS NULL OR j.spec ->> 'session_id' = $3)
+               GROUP BY i.site"#,
+            api_key_id.as_uuid(),
+            sites,
+            session,
+        )
+        .fetch_all(self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|row| Ok((row.site, to_u64(("job_items", "count"), row.pages)?)))
+            .collect()
+    }
+
+    /// One key's open crawls, in the session `session` only when it is
+    /// named: the seeds each was asked with, and how many pages it may still
+    /// ask for beyond its items: its `max_pages` (`most_pages` when it has
+    /// none stored) less its items.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the query fails.
+    pub async fn open_crawls_of_key(
+        &self,
+        api_key_id: ApiKeyId,
+        session: Option<&str>,
+        most_pages: u32,
+    ) -> Result<Vec<OpenCrawl>, StoreError> {
+        let rows = sqlx::query!(
+            r#"SELECT coalesce(j.spec -> 'seeds', '[]'::jsonb) AS "seeds!",
+                      greatest(coalesce((j.crawl #>> '{progress,max_pages}')::bigint,
+                                        (j.spec ->> 'max_pages')::bigint, $3)
+                               - (SELECT count(*) FROM job_items i WHERE i.job_id = j.id),
+                               0)::bigint AS "left!"
+               FROM jobs j
+               WHERE j.api_key_id = $1 AND j.kind = 'crawl'
+                 AND j.state IN ('queued', 'running', 'paused')
+                 AND ($2::text IS NULL OR j.spec ->> 'session_id' = $2)"#,
+            api_key_id.as_uuid(),
+            session,
+            i64::from(most_pages),
+        )
+        .fetch_all(self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(OpenCrawl {
+                    seeds: row
+                        .seeds
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|seed| seed.as_str().map(str::to_owned))
+                        .collect(),
+                    left: to_u64(("jobs", "max_pages"), row.left)?,
+                })
+            })
+            .collect()
     }
 
     /// How many fetches carried on as jobs (`origin` `sync_overflow`) one key

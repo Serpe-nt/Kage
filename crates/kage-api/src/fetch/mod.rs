@@ -30,21 +30,24 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::http::header::{HeaderValue, LOCATION, RETRY_AFTER};
 use axum::response::{IntoResponse, Response};
+use chrono::{DateTime, Utc};
 use kage_browser::contract::FlowAction;
 use kage_core::domain::{Level, Persona, Scope, SessionId};
 use kage_core::policy::{EffectivePolicy, PolicySet};
 use kage_persona::identity::http_spec;
+use kage_persona::sessions::Pinned;
 use kage_scheduler::{SESSION_PERSONA_CONFLICT, SchedulerError, Synchronous};
 
 use self::request::{FetchRequest, Planned, kept_spec, plan, url_refused};
 use self::result::{FetchAccepted, FetchResult, Viewer, from_report, from_stored};
 use self::terms::{CacheUse, settle};
-use crate::advisory::{Advisory, Readers, Volumes, site_of};
+use crate::advisory::{Advisory, Counting, Horizon, Readers, Volumes, before_on, site_of};
 use crate::auth::Caller;
 use crate::error::{ApiError, ApiResult, ErrorCode, Problem};
 use crate::extract::Body;
 use crate::resolve::guard;
 use crate::state::{ApiState, EngineParts};
+use crate::tally::UnderWay;
 
 /// How long a client that got a `202` is told to wait before it asks for
 /// the result.
@@ -121,7 +124,7 @@ pub(crate) async fn pinned(
     caller: &Caller,
     session: &SessionId,
     planned: &Planned,
-) -> ApiResult<Persona> {
+) -> ApiResult<Pinned> {
     caller.require(Scope::Sessions)?;
     let found = engine
         .personas
@@ -154,7 +157,7 @@ pub(crate) async fn pinned(
         };
         return Err(excluded(session, &found.persona, constraint, &viewer));
     }
-    Ok(found.persona)
+    Ok(found)
 }
 
 /// `409 session_persona_conflict`: the persona of `session` fails
@@ -224,31 +227,54 @@ pub(crate) fn failed_before_asking(error: &SchedulerError) -> ApiError {
     }
 }
 
-/// Counts the page as one the key begins on its site, and returns what the
-/// caller should know of that: nothing but when the site's visitors have
-/// more than a day's pages from this key today. A plain client (level 0)
-/// reads as nobody.
-fn begin(
+/// What the caller should know of the page's volume on its site:
+/// nothing but when the visitors in force have more than a day's pages of
+/// the key there with it. The page counts as one under way until the
+/// returned guard is dropped. A plain client (level 0) reads as nobody.
+async fn begin(
     state: &ApiState,
     policies: &PolicySet,
     caller: &Caller,
     planned: &Planned,
-) -> Vec<Advisory> {
+    pinned: Option<&Pinned>,
+) -> (Vec<Advisory>, Option<UnderWay>) {
     let url = &planned.order.url;
     let Some(site) = site_of(url).filter(|_| planned.level != Level::Plain) else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
-    let before = state
-        .limits()
-        .begin_on_site(caller.key.id, &site, 1, state.clock().now());
+    let counting = pinned.map_or(Counting::Key, Counting::Session);
+    let before = before_on(state, caller.key.id, std::slice::from_ref(&site), counting).await;
     let mut volumes = Volumes::new(state.config(), policies);
     volumes.ask(url, 1, planned.order.pacing.as_ref());
-    let readers = if planned.session.is_some() {
-        Readers::One
-    } else {
-        Readers::SitesOwn
+    let now = state.clock().now();
+    let (readers, horizons) = match pinned {
+        Some(pinned) => (Readers::One, vec![session_end(state, pinned, now)]),
+        None => (Readers::SitesOwn, Vec::new()),
     };
-    Vec::from_iter(volumes.advisory(readers, |_| before))
+    let advisories = Vec::from_iter(volumes.advisory(
+        readers,
+        |site| before.get(site).copied().unwrap_or_default(),
+        &horizons,
+    ));
+    let persona = pinned.map(|pinned| pinned.persona.id);
+    let under_way = state
+        .limits()
+        .tally()
+        .under_way(caller.key.id, &site, persona, now);
+    (advisories, Some(under_way))
+}
+
+/// When a session reads no more at the latest, as an advisory counts it:
+/// `sessions.max_lifetime` after it was opened.
+pub(crate) fn session_end(state: &ApiState, pinned: &Pinned, now: DateTime<Utc>) -> Horizon {
+    let lifetime = chrono::Duration::from_std(state.config().sessions.max_lifetime.get())
+        .unwrap_or(chrono::Duration::MAX);
+    let last = pinned
+        .session
+        .created_at
+        .checked_add_signed(lifetime)
+        .unwrap_or(DateTime::<Utc>::MAX_UTC);
+    Horizon::session(now, last, &pinned.persona.timezone)
 }
 
 /// Fetch one page.
@@ -329,11 +355,11 @@ pub(crate) async fn fetch(
     .map_err(|denial| url_refused(&denial))?;
 
     let session = planned.session.clone();
-    let mut held_by = None;
+    let mut found = None;
     if let Some(session) = &session {
-        let persona = pinned(&state, engine, &caller, session, &planned).await?;
-        planned.order.pin = Some(persona.id);
-        held_by = Some((session, persona));
+        let pinned = pinned(&state, engine, &caller, session, &planned).await?;
+        planned.order.pin = Some(pinned.persona.id);
+        found = Some(pinned);
     }
 
     // A page the cache holds is no visit and no page of the budget.
@@ -343,6 +369,9 @@ pub(crate) async fn fetch(
         .await
         .map_err(|error| failed_before_asking(&error))?;
     let mut advisories = Vec::new();
+    // The page counts as one of the key's under way on its site until the
+    // answer is made.
+    let mut _under_way = None;
     if !held {
         // A key's fetches carried on as jobs are bounded where a fetch is
         // accepted (QA round four, api-05; L2).
@@ -366,9 +395,13 @@ pub(crate) async fn fetch(
                     crate::metrics::refusal(error.code().as_str());
                 }
             })?;
-        advisories = begin(&state, &policies, &caller, &planned);
+        (advisories, _under_way) =
+            begin(&state, &policies, &caller, &planned, found.as_ref()).await;
     }
 
+    // A plain client's requests are nobody's day.
+    let counts_on =
+        Vec::from_iter(site_of(&planned.order.url).filter(|_| planned.level != Level::Plain));
     let mut order = planned.order;
     order.api_key = Some(caller.key.id);
     // The request as it was accepted, for the record. It holds no secret:
@@ -397,29 +430,34 @@ pub(crate) async fn fetch(
             // fetch waited for its turn (F264): refused as it is when it
             // is the scout from the start.
             if report.reason.as_deref() == Some(SESSION_PERSONA_CONFLICT)
-                && let Some((session, persona)) = &held_by
+                && let (Some(session), Some(found)) = (&session, &found)
             {
-                return Err(excluded(session, persona, "robots.scout", &viewer));
+                return Err(excluded(session, &found.persona, "robots.scout", &viewer));
             }
             let session = session.as_ref().map(SessionId::as_str);
-            let result = match report.cached.as_deref() {
-                // Served from the cache: the stored result of the visit
-                // that filled it, with the bodies it kept.
-                Some(record) => {
-                    let bodies = crate::results::bodies(&state, record, &planned.include).await?;
-                    from_stored(
-                        (record, Some(planned.level)),
-                        &[],
-                        bodies,
-                        &planned.include,
-                        session,
-                        &viewer,
-                    )
-                }
-                None => FetchResult {
+            // Served from the cache: the stored result of the visit that
+            // filled it, with the bodies it kept.
+            let result = if let Some(record) = report.cached.as_deref() {
+                let bodies = crate::results::bodies(&state, record, &planned.include).await?;
+                from_stored(
+                    (record, Some(planned.level)),
+                    &[],
+                    bodies,
+                    &planned.include,
+                    session,
+                    &viewer,
+                )
+            } else {
+                // Its attempts are the key's requests to the site's daily
+                // caps: what the next advisory on it goes by.
+                state
+                    .limits()
+                    .tally()
+                    .attempts(caller.key.id, &counts_on, &report.attempts);
+                FetchResult {
                     advisories,
                     ..from_report(&report, planned.level, &planned.include, session, &viewer)
-                },
+                }
             };
             Ok(Json(result).into_response())
         }
