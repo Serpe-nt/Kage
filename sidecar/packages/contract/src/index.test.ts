@@ -72,7 +72,9 @@ describe('contract basics', () => {
     // `max_body_bytes` (extract-07) and the address a page's tab was sent to that never
     // answered (`unanswered_url` of a page result, flows-04). All of it is optional in a
     // request and additional in an answer.
-    expect(CONTRACT_SEMVER).toBe('1.9.0');
+    // 1.10.0 adds the answer to a consent dialog (`behavior.consent` of a navigation and
+    // of its report, F89, ADR 0018), optional in a request and additional in an answer.
+    expect(CONTRACT_SEMVER).toBe('1.10.0');
     expect(HEALTH_PATH).toBe('/v1/health');
     expect(METRICS_PATH).toBe('/v1/metrics');
     for (const endpoint of Object.values<Endpoint>(ENDPOINTS)) {
@@ -462,6 +464,7 @@ describe('requests are strict', () => {
       [{ entry: link }, 'behavior.entry.strategy'],
       [{ entry: { ...link, strategy: 'search_engine' } }, 'behavior.entry.strategy'],
       [{ entry: { strategy: 'direct', from_open_page: true } }, 'behavior.entry.from_open_page'],
+      [{ consent: { answer: 'reject', platforms: [] } }, 'behavior.consent'],
     ] as const) {
       expect(issues({ seed, mode: 'still', ...behavior }), path).toEqual([path]);
       // The same fields in a human visit are what they were.

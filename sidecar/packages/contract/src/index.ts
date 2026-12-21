@@ -9,6 +9,7 @@
 export * from './breaking.js';
 export * from './cli.js';
 export * from './common.js';
+export * from './consent.js';
 export * from './contexts.js';
 export * from './endpoints.js';
 export * from './examples.js';

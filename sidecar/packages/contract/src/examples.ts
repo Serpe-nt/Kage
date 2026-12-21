@@ -119,6 +119,13 @@ const pageResult = {
     patience_ms: 41_200,
     scroll_reached: 0.62,
     scroll_ended_by: 'depth',
+    consent: {
+      outcome: 'answered',
+      platform: 'onetrust',
+      asked: 'reject',
+      answered: 'reject',
+      layer: 1,
+    },
   },
   links: [
     {
@@ -304,6 +311,34 @@ export const EXAMPLES: Readonly<Record<string, readonly unknown[]>> = {
         scroll_depth: 0.8,
         dwell: 'human',
         wander: true,
+        // A consent dialog (1.10.0): the recognisers of policies/consent-dialogs.yaml.
+        consent: {
+          answer: 'reject',
+          platforms: [
+            {
+              id: 'onetrust',
+              marker: ['#onetrust-consent-sdk'],
+              dialog: ['#onetrust-banner-sdk'],
+              reject: ['#onetrust-reject-all-handler'],
+              accept: ['#onetrust-accept-btn-handler'],
+              // The settings layer, for a first layer with no refusal.
+              settings: ['#onetrust-pc-btn-handler'],
+              panel: ['#onetrust-pc-sdk'],
+              panel_reject: ['.ot-pc-refuse-all-handler'],
+              panel_save: ['.save-preference-btn-handler'],
+              choices: ['#onetrust-pc-sdk input.category-switch-handler'],
+            },
+          ],
+          text: {
+            container: ['cookie', 'consent'],
+            reject: ['reject all'],
+            accept: ['accept all'],
+            settings: ['cookie settings'],
+            panel_reject: ['reject all', 'alle ablehnen'],
+            save: ['save my choices'],
+          },
+          look_ms: 0,
+        },
       },
     },
     {
