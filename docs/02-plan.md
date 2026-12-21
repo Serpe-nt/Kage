@@ -2332,13 +2332,18 @@ Rounds D to F and their reviews found these:
   shown was tried: it holds a capture while the page it describes fetches
   its data (the review of #119) and stops a young answered load F261 lets
   arrive, so it waits for F278.
-- **F236 (low):** #89's review: a page that is itself a 5xx and moves on to
+- **F236 (low, fixed by the server-store lane):** #89's review: a page that is itself a 5xx and moves on to
   an address that never answers books the error to that address, not the
   site (`shown_by`, `pipeline.rs`; guard with the page's own status);
   `fetching.md` names a `kage domain` command that does not exist; `api.md`
   ("A job that waits") and spec §8.3 do not name `server_errors`; the
   request's `max_body_bytes` description does not say the operator's limit
-  caps it.
+  caps it. `shown_by` takes the address that never answered only when the
+  shown page is not itself a 5xx (test
+  `a_page_that_is_itself_a_server_error_is_its_own_sites_though_its_click_went_on`);
+  `fetching.md` names `policies/domains.yaml` instead; `api.md` and §8.3
+  name `server_errors`; the fetch's and a flow job's `max_body_bytes` say
+  that `http.max_body_bytes` caps them (OpenAPI regenerated).
 
 
 ## QA round four (2026-11-09)

@@ -1004,7 +1004,11 @@ Cooldown = `Cooldowns::resolve(outcome, class)` × confidence, at least
 5 min, ±10 % seeded per persona. Non-retryable: `ssrf_denied`,
 `robots_denied`, 4xx other than 403/429 (returned as `ok` with the
 status). Three 5xx or timeouts in a row from one domain pause it for 30 s,
-doubling to 10 min, with no cooldown and no breaker count. An attempt that
+doubling to 10 min (`scheduler.server_errors`), with no cooldown and no
+breaker count; a fetch the pause holds is refused, and a job's item waits,
+with the reason `server_errors` (§16.6). A page that is itself a 5xx is
+its own site's, even when its tab was then sent on to an address that
+never answered (F236). An attempt that
 failed before the site had a say counts nothing toward that row and ends
 none: a proxy that could not be reached, did not answer, refused the
 provider's credential (`407` with the `Proxy-Authenticate` a proxy that

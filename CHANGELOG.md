@@ -1564,6 +1564,12 @@ newly set or meet is under Changed and Added: among them
   session whose site's scout, could not be looked up because the database
   was out of reach answers `503 unavailable` instead of `500 internal`.
 
+- **A page that is itself a server error is its own site's (F236).** When
+  such a page's tab was then sent on to an address that never answered,
+  the server error was booked to that address and could pause it instead
+  of the site that failed. The OpenAPI document now says that the
+  operator's `http.max_body_bytes` caps a request's `max_body_bytes`.
+
 ### Changed
 
 - **A key may have 100 sessions open (F264).**

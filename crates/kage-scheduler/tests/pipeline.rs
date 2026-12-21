@@ -1570,6 +1570,28 @@ async fn a_later_site_a_click_led_to_is_booked_its_own_timeouts() {
     world.shut_down().await;
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_page_that_is_itself_a_server_error_is_its_own_sites_though_its_click_went_on() {
+    // #89's review (F236): the shop's page answered 503 itself, and its
+    // click sent the tab on to the later site, which never answered. The
+    // server errors are the shop's, whatever came of the click: the shop
+    // is paused and the later site is not.
+    let mut world = World::with(4, false, DEFAULT_DOMAINS, &[]);
+    for _ in 0..3 {
+        let mut output = click_to_a_later_site_timed_out();
+        output.status = Some(503);
+        world.script.then(output);
+        let report = world.pipeline.fetch(clicked_across()).await.unwrap();
+        assert_eq!(report.outcome, Outcome::Timeout, "{:?}", report.reason);
+    }
+    let paused_at = world.now();
+    let later = next_page_waited(&mut world, "pay.example", paused_at).await;
+    assert!(later < Span::seconds(30), "the later site waited: {later}");
+    let shop = next_page_waited(&mut world, "shop.example", paused_at).await;
+    assert!(shop >= Span::seconds(29), "the shop did not wait: {shop}");
+    world.shut_down().await;
+}
+
 /// A flow whose `goto` asked a site that redirected at once to `pay.example`
 /// (QA round four, sched-01).
 fn redirected_across() -> FetchOrder {
