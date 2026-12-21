@@ -843,9 +843,9 @@ async fn verified_as_recorded(bench: &Bench, engine: Engine, major: u32, capture
         panic!("{engine}-{major}: a verified major's capture records the ClientHello's lists")
     });
     assert!(
-        !tls.extension_bodies.is_empty() && tls.ech.is_some(),
-        "{engine}-{major}: a verified major's capture records the stable extension bodies and \
-         the shape of the GREASE encrypted_client_hello"
+        !tls.extension_bodies.is_empty() && tls.ech.is_some() && capture.headers_priority.is_some(),
+        "{engine}-{major}: a verified major's capture records the stable extension bodies, \
+         the shape of the GREASE encrypted_client_hello and the HEADERS priority"
     );
     let spec = served(engine, major, capture);
     let (differing, detail) = differences(bench, &spec, capture).await;
