@@ -773,7 +773,10 @@ async fn the_audit_trail_is_swept_past_its_retention() {
     let admin = api.key(&[Scope::Admin]).await;
     // Calls that leave events on the trail, a refusal among them.
     let fetch_only = api.key(&[Scope::Fetch]).await;
-    assert_eq!(api.get(&admin, "/v1/admin/keys").await.status, StatusCode::OK);
+    assert_eq!(
+        api.get(&admin, "/v1/admin/keys").await.status,
+        StatusCode::OK
+    );
     api.get(&fetch_only, "/v1/admin/keys")
         .await
         .problem(StatusCode::FORBIDDEN, "scope_missing");
