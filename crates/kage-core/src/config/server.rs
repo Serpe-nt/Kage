@@ -85,6 +85,12 @@ pub struct ServerConfig {
     /// Serve Swagger UI at `/docs` to keys with the `admin` scope.
     #[serde(default = "default_true")]
     pub docs: bool,
+    /// Days an event of the audit trail (`audit_events`) is kept; the
+    /// retention job deletes older ones every `artifacts.sweep_interval`
+    /// (F227). Between 1 and 3650; 400 unless set, a year and a month to
+    /// spare for a yearly review.
+    #[serde(default = "default_audit_retention_days")]
+    pub audit_retention_days: u32,
 }
 
 /// The most `server.metrics_max_domains` may be: beyond it the series of one
@@ -147,6 +153,10 @@ const fn default_true() -> bool {
     true
 }
 
+const fn default_audit_retention_days() -> u32 {
+    400
+}
+
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
@@ -166,7 +176,15 @@ impl Default for ServerConfig {
             requests_per_minute: default_requests_per_minute(),
             cors_allowed_origins: Vec::new(),
             docs: true,
+            audit_retention_days: default_audit_retention_days(),
         }
+    }
+}
+
+impl ServerConfig {
+    /// How long an event of the audit trail is kept.
+    pub fn audit_retention(&self) -> Duration {
+        Duration::from_secs(u64::from(self.audit_retention_days) * 24 * 60 * 60)
     }
 }
 
@@ -247,6 +265,15 @@ pub(super) fn validate(server: &ServerConfig) -> Result<(), String> {
     }
     if server.max_connections == 0 {
         return Err("server.max_connections must be at least 1".to_owned());
+    }
+    // A bound a date can be counted with, as for every retention (api-08).
+    if server.audit_retention_days == 0
+        || u64::from(server.audit_retention_days) > crate::duration::MAX_DAYS
+    {
+        return Err(format!(
+            "server.audit_retention_days must be between 1 and {}",
+            crate::duration::MAX_DAYS
+        ));
     }
     if server.metrics_max_domains > MAX_METRICS_DOMAINS {
         return Err(format!(
@@ -338,6 +365,8 @@ mod tests {
         assert_eq!(server.requests_per_minute, 600);
         assert_eq!(server.cors_allowed_origins, Vec::<String>::new());
         assert!(server.docs);
+        assert_eq!(server.audit_retention_days, 400);
+        assert_eq!(server.audit_retention(), Duration::from_hours(400 * 24));
         assert_eq!(validate(&server), Ok(()));
     }
 
@@ -350,6 +379,16 @@ mod tests {
         };
 
         assert!(broken(|server| server.max_body_bytes = 0).starts_with("server.max_body_bytes"));
+        // The trail's retention is a number of days a date can be counted
+        // with (F227).
+        assert!(
+            broken(|server| server.audit_retention_days = 0)
+                .starts_with("server.audit_retention_days")
+        );
+        assert!(
+            broken(|server| server.audit_retention_days = 3651)
+                .starts_with("server.audit_retention_days")
+        );
         assert!(
             broken(|server| server.metrics_max_domains = super::MAX_METRICS_DOMAINS + 1)
                 .starts_with("server.metrics_max_domains")

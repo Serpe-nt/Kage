@@ -1671,6 +1671,11 @@ reputation:
             ("KAGE__DATABASE__MAX_CONNECTIONS", "0", "max_connections"),
             ("KAGE__DATABASE__CONNECT_TIMEOUT", "0s", "connect_timeout"),
             ("KAGE__ARTIFACTS__RETENTION_DAYS", "0", "retention_days"),
+            (
+                "KAGE__SERVER__AUDIT_RETENTION_DAYS",
+                "0",
+                "audit_retention_days",
+            ),
             ("KAGE__ARTIFACTS__SWEEP_INTERVAL", "10ms", "sweep_interval"),
             ("KAGE__POLICIES__DIR", "\"\"", "policies.dir"),
             ("KAGE__ARTIFACTS__DIR", "\"\"", "artifacts.dir"),

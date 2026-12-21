@@ -2243,9 +2243,13 @@ Rounds D to F and their reviews found these:
   every form has a test with the key and file name Camoufox wrote. A body
   under a compression dictionary stays null, a documented limit: its
   decoding needs the dictionary, and Node's Brotli decoder takes none.
-- **F227 (low):** `audit_events` has no sweep, and since api-04 every
-  limiter refusal of an admin call writes a row; the API runbook says how to
-  prune it.
+- **F227 (low, fixed by the server-store lane):** `audit_events` has no
+  sweep, and since api-04 every limiter refusal of an admin call writes a
+  row; the API runbook says how to prune it. `server.audit_retention_days`
+  (400, 1 to 3650) is the trail's retention now: the retention job of jobs
+  and results deletes older events at start and every
+  `artifacts.sweep_interval`, 10 000 rows a statement, and a stop does not
+  wait for the rest (spec §17, §19; the API runbook).
 - **F228 (medium, fingerprint-critical, fixed by the review of [Serpe-nt/Kage#115](https://github.com/Serpe-nt/Kage/pull/115), measured after 2.1.0):** Camoufox does not compose dead
   keys on the display (it hears `Dead`, then a plain letter), so Firefox
   lends é, ç and the like a key of their own, which a page sees with an

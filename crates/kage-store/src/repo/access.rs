@@ -588,6 +588,39 @@ impl AuditRepo<'_> {
         Ok(())
     }
 
+    /// Deletes every event older than `before`, the retention of the trail
+    /// (`server.audit_retention_days`, F227), in batches of at most
+    /// `batch` rows, each a statement of its own: a trail of millions of
+    /// rows (an abused key's refusals) is never one long transaction that
+    /// holds the writes of the events being added. Returns how many went.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a query fails; what earlier batches deleted stays deleted.
+    pub async fn delete_before(
+        &self,
+        before: DateTime<Utc>,
+        batch: u32,
+    ) -> Result<u64, StoreError> {
+        let batch = i64::from(batch.max(1));
+        let mut deleted = 0;
+        loop {
+            let done = sqlx::query!(
+                "DELETE FROM audit_events WHERE id IN (
+                     SELECT id FROM audit_events WHERE at < $1 LIMIT $2
+                 )",
+                before,
+                batch,
+            )
+            .execute(self.pool)
+            .await?;
+            deleted += done.rows_affected();
+            if done.rows_affected() < u64::try_from(batch).unwrap_or(u64::MAX) {
+                return Ok(deleted);
+            }
+        }
+    }
+
     /// A page of events, newest first. Pass the id of the last event of the
     /// previous page as `before` to continue.
     ///

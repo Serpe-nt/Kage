@@ -1276,9 +1276,10 @@ async fn run_retention(artifacts: ArtifactStore, interval: Duration) {
     }
 }
 
-/// The retention of jobs and results (spec §16.6, §18): one sweep at
-/// startup, then one per interval, until the server stops. What it deletes
-/// leaves its artifacts' blobs to the orphan sweep.
+/// The retention of jobs and results (spec §16.6, §18) and of the audit
+/// trail (§19): one sweep at startup, then one per interval, until the
+/// server stops. What it deletes leaves its artifacts' blobs to the orphan
+/// sweep.
 async fn run_job_retention(state: ApiState, interval: Duration, stopped: watch::Receiver<bool>) {
     let mut ticker = tokio::time::interval(interval);
     ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -1299,6 +1300,19 @@ async fn run_job_retention(state: ApiState, interval: Duration, stopped: watch::
                 );
             }
             Err(error) => tracing::error!(%error, "the retention sweep of jobs failed"),
+        }
+        // The audit trail's own retention (F227): a backlog is deleted in
+        // batches, and a stop does not wait for the rest of them.
+        let swept = tokio::select! {
+            () = &mut stop => break,
+            swept = kage_api::sweep_audit(&state, Utc::now()) => swept,
+        };
+        match swept {
+            Ok(0) => {}
+            Ok(events) => {
+                tracing::info!(events, "audit events past their retention are deleted");
+            }
+            Err(error) => tracing::error!(%error, "the retention sweep of the audit trail failed"),
         }
     }
 }

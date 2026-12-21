@@ -1637,6 +1637,14 @@ newly set or meet is under Changed and Added: among them
 
 ### Added
 
+- **The audit trail has a retention (F227).** `server.audit_retention_days`
+  (400 unless set, 1 to 3650) says how long an event of `audit_events` is
+  kept; the retention job deletes older ones at start and every
+  `artifacts.sweep_interval`, 10 000 rows a statement. Since every
+  limiter refusal of an admin call is on the trail, an abused key's
+  refusals grew it without end; the API runbook said to prune it by hand.
+  A trail older than the retention goes at the first sweep after the
+  upgrade: export it first if it must be kept (`docs/runbooks/api.md`).
 - **Two reasons: `server_errors` and `crawl_delay`.** A synchronous
   fetch's `reason`, a job's `paused.reason` and
   `kage_scheduler_refusals_total{reason}` name the site's own pause after

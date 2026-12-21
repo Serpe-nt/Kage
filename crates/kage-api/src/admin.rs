@@ -1555,6 +1555,32 @@ pub(crate) async fn list_audit(
     }))
 }
 
+/// How many events of the trail one statement of its sweep deletes.
+const AUDIT_SWEEP_BATCH: u32 = 10_000;
+
+/// The retention of the audit trail (F227): deletes every event older than
+/// `server.audit_retention_days` at `now`, in batches, and returns how many
+/// went. The server runs it with the retention of jobs and results.
+///
+/// # Errors
+///
+/// Fails when the store fails.
+pub async fn sweep_audit(
+    state: &ApiState,
+    now: DateTime<Utc>,
+) -> Result<u64, kage_store::StoreError> {
+    let kept = state.config().server.audit_retention();
+    let before = chrono::Duration::from_std(kept)
+        .ok()
+        .and_then(|kept| now.checked_sub_signed(kept))
+        .unwrap_or(DateTime::<Utc>::MIN_UTC);
+    state
+        .store()
+        .audit_events()
+        .delete_before(before, AUDIT_SWEEP_BATCH)
+        .await
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;

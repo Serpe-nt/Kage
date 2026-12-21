@@ -74,6 +74,9 @@ server:
   cors_allowed_origins: []
   # Serve Swagger UI at /docs to keys with the admin scope.
   docs: true
+  # Days an event of the audit trail is kept, 1 to 3650. Older events are
+  # deleted by the retention job every artifacts.sweep_interval.
+  audit_retention_days: 400
 
 database:
   max_connections: 10

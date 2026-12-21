@@ -1303,6 +1303,49 @@ async fn audit_events_page_newest_first_and_outlive_their_key() {
     assert_eq!(orphaned[0].action, "persona.retire");
 }
 
+#[tokio::test]
+async fn audit_events_older_than_the_retention_are_swept_in_batches() {
+    let db = TestDb::migrated().await;
+    let audit = db.store.audit_events();
+    let cutoff = now() - Duration::days(400);
+    let event = |at: chrono::DateTime<chrono::Utc>| AuditEvent {
+        id: AuditEventId::new(),
+        at,
+        actor: AuditActor::Cli,
+        action: "admin.key.list".to_owned(),
+        target: None,
+        outcome: AuditOutcome::Denied,
+        details: serde_json::json!({}),
+    };
+    // Seven past the retention, one at its very edge, two inside it.
+    let mut kept = Vec::new();
+    for days in 0..7 {
+        audit
+            .insert(&event(cutoff - Duration::days(days + 1)))
+            .await
+            .unwrap();
+    }
+    for at in [cutoff, cutoff + Duration::days(1), now()] {
+        let inside = event(at);
+        audit.insert(&inside).await.unwrap();
+        kept.push(inside.id);
+    }
+
+    // Batches of three: three full ones and a last of one.
+    assert_eq!(audit.delete_before(cutoff, 3).await.unwrap(), 7);
+    let left: Vec<_> = audit
+        .list(None, 50)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|event| event.id)
+        .collect();
+    assert_eq!(left.len(), 3);
+    assert!(kept.iter().all(|id| left.contains(id)));
+    // Nothing more to sweep, and a batch of 0 is a batch of 1.
+    assert_eq!(audit.delete_before(cutoff, 0).await.unwrap(), 0);
+}
+
 fn block() -> Block {
     Block {
         vendor: Vendor::new("cloudflare").unwrap(),
