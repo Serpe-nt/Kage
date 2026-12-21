@@ -1099,9 +1099,12 @@ async fn without_an_http_path_level_one_is_refused_and_the_browser_is_not() {
     assert_eq!(lab.chromium.with(|sidecar| sidecar.exported.len()), 0);
     assert_eq!(lab.received("/page").await.len(), 0);
 
+    // Every persona is browser-only: level 1 is unavailable, not waiting
+    // for a persona (ADR 0017).
     let refused = lab.pipeline.fetch(http("/page")).await.unwrap();
     assert_eq!(refused.outcome, Outcome::ProviderError);
-    assert_eq!(refused.reason.as_deref(), Some("no_persona"));
+    assert_eq!(refused.reason.as_deref(), Some("level_unavailable"));
+    assert_eq!(refused.retry_at, None);
     assert_eq!(refused.attempts, []);
     lab.shut_down().await;
 }

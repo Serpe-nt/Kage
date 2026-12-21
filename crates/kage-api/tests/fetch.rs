@@ -1721,14 +1721,36 @@ async fn level_one_is_refused_where_only_engines_without_an_http_profile_may_ser
     assert!(api.lab.site.received_requests().await.unwrap().is_empty());
     assert_eq!(count_requests(&api).await, 0);
 
-    // A Firefox persona may serve it: the level is had, and this lab's one
-    // persona, a Chrome one, cannot (`no_persona`).
+    // A Firefox persona may serve it, so it is accepted; but this lab's one
+    // persona is a Chrome one, without an http path: it ends with
+    // `level_unavailable`, not `no_persona`, and is not asked again.
     let result = api
         .post(&token, "/v1/fetch", &json!({ "url": page, "level": 1 }))
         .await
         .json();
     assert_eq!(result["level"], 1, "{result}");
-    assert_eq!(result["reason"], "no_persona", "{result}");
+    assert_eq!(result["outcome"], "provider_error", "{result}");
+    assert_eq!(result["reason"], "level_unavailable", "{result}");
+    assert_eq!(result["retry_at"], Value::Null, "{result}");
+    assert!(api.lab.site.received_requests().await.unwrap().is_empty());
+
+    // In a session whose persona is that Chrome one, the level is a
+    // constraint the persona fails, as anywhere else in a session.
+    let token = api.key(&[Scope::Fetch, Scope::Sessions]).await;
+    let opened = api
+        .post(&token, "/v1/sessions", &json!({ "id": "chrome-visit" }))
+        .await;
+    assert_eq!(opened.status, StatusCode::CREATED, "{:?}", opened.json());
+    let result = api
+        .post(
+            &token,
+            "/v1/fetch",
+            &json!({ "url": page, "level": 1, "session_id": "chrome-visit" }),
+        )
+        .await
+        .json();
+    assert_eq!(result["code"], "session_persona_conflict", "{result}");
+    assert_eq!(result["constraint"], "level", "{result}");
     assert!(api.lab.site.received_requests().await.unwrap().is_empty());
     api.shut_down().await;
 }

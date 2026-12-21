@@ -149,8 +149,9 @@ impl Modify for Security {
                        fetch names its camouflage `level`, and it costs what it says: 0 is a \
                        plain HTTP client that says it is Kage, for pages that can be read \
                        with curl; 1 is a persona's http client with its browser's wire \
-                       fingerprint and no page behaviour (refused while no browser version \
-                       has a verified profile); 2 is a persona's browser that loads the page \
+                       fingerprint and no page behaviour, served by Firefox personas and \
+                       refused with `level_unavailable` where only Chrome personas may serve \
+                       (ADR 0017); 2 is a persona's browser that loads the page \
                        and leaves, for sites that need a browser but not a reader; 3 is a \
                        person. Below 3 Kage is not pretending to be a person; a request's \
                        level is the caller's responsibility, and a site's floor \
