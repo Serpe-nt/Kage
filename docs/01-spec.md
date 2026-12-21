@@ -2576,6 +2576,13 @@ Firefox, which asks for nothing again once it shows its own page):
 - as it fails, where no request has the tab then. A navigation the page
   left there begins by itself later is held to the same two rules.
 
+Firefox asks a site that closes the connection without an answer again
+by itself, within one request (8 times in the 10 s a young load has, at
+a site that does so after 0.7 s). Those tries are left as a real Firefox
+makes them: the driver reports none of them, and only a stop of the load
+at once or fewer tries of the browser's own would end them, which a site
+could see (the owner's decision of 2026-12-21, F277).
+
 The tab waits for a page until it shows it, until the whole of it is
 there, or until the load fails or brings none. An answer alone ends no
 wait: Firefox's driver names it before the browser has enough to show, and

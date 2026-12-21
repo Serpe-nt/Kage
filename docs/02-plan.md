@@ -2636,6 +2636,21 @@ What the round's fixes, reviews and runs found:
   within its own flow until then; two tabs of one request that both refuse
   to close take about 12 s, more than the 10 s a flow has for its end;
   Firefox's close of a tab has no bound of its own.
+  Firefox's own tries are decided (the owner, 2026-12-21): they stay as a
+  real Firefox makes them. The driver reports none of them (they are
+  Firefox's restarts of one request), so only a stop of the young load at
+  once or a lower retry preference could end them, and either changes
+  what a site sees; spec §10.6 says so. Still open, with what the page
+  loads lane found: the `back` from Chrome's error page is cut because the
+  stop of a load left behind takes any load while the tab shows Chrome's
+  page for Chrome's own retry; Chrome's retry asks again for the address
+  that failed, so the address of the awaited load would tell the two
+  apart. The fragment change ends the wait for an answered page because
+  the driver reports a fragment change of the page before as it reports
+  the new document's arrival at the same address (`framenavigated`);
+  telling them apart needs a look at the document itself (when it was
+  made) or a signal the driver does not give. The three points of a tab
+  that does not close were not looked at.
 - **F278 (low):** of what a result says of other pages (#119's reviews): a
   flow over three pages carries the middle one's requests and console to
   the last; what comes between an answer and its commit needs a signal the
@@ -2648,7 +2663,14 @@ What the round's fixes, reviews and runs found:
   page that fails there still names the file's site; requests and console
   between a file's answer and a second file or a fragment change; a flow's
   click onto a page that goes to a file before its `load` waits 4 s beyond
-  its watch time.
+  its watch time. Still open: the page loads lane of round G's fix wave
+  took none of these points (its scope ended with F235, F265, F273, F276
+  and part of F277), and found nothing of them beyond the entry. A point of
+  the same kind it left: a navigation's capture (`/navigate`) on Firefox
+  is of the page before where that page sent the tab on by itself after
+  its `load` (F235's entry): holding that capture as a flow's is held
+  would also hold every Firefox navigation until a load its page left
+  young is out of time, which F261's stops rest on.
 - **F279 (low, fixed by the Firefox windows and focus lane):** Camoufox's window has an inner height of 963 at a
   profile's first start and 913 or 914 after every later one (F262's
   lane). A site that knows the persona could see it once. It was Firefox's
