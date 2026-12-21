@@ -73,9 +73,10 @@ version's date is the day, in UTC, its tag was made.
   Firefox's flow `ok` with the page from before the click, and the dead
   site was never paused for Firefox personas. A flow's reads for its
   result (`assert`, `wait_for` an element or a loaded address, `extract`,
-  `screenshot`, `pdf` and the final page) now wait for that page in
-  Firefox as Chrome's do, and fail as its address's timeout. What acts on
-  the page is not held: what the site sees does not change.
+  `screenshot`, `pdf` and the final page) now wait in Firefox until that
+  address answers, as Chrome's do, and fail as its address's timeout.
+  What acts on the page is not held: what the site sees does not change,
+  though a step after such a read acts as late as it does in Chrome.
 - **A `wait_for` on the browser's error page fails at once (F273),** as
   `navigation_failed` naming the address it could not load, in place of
   waiting out its time; and a read that waits for the tab's next document
@@ -85,6 +86,7 @@ version's date is the day, in UTC, its tag was made.
   own time (F276).** Camoufox tells an answer's protocol, and gives its
   body, only once the whole body is there; that wait ran up to the read
   limit, 10 s, past the request's time, and the page could then load.
+  The raw body of a page whose time ran out waits 0.25 s in Chrome too.
 - **A caller who hangs up on a navigation or a self-test is seen
   (F277).** What such an operation leaves loading is stopped as it ends,
   as for a flow whose caller went away, not let run for up to 10 s.

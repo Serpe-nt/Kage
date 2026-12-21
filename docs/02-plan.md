@@ -2277,15 +2277,21 @@ Rounds D to F and their reviews found these:
   #89 checks the addresses only; it should check the click step's outcome
   in both engines. Now a flow's reads for its result (`assert`, `wait_for`
   an element, the look at whether a matched address loaded, `extract`,
-  `screenshot`, `pdf`, the final page) wait on Firefox for the document the
-  tab was sent to as Chrome's do, and fail as that address's timeout where
-  its time is over; a step that failed otherwise is named that timeout by
-  the same rule as on Chrome. What acts on the page is not held, so what
-  the site sees does not change. The parity cases of flows-04, flow-01 and
+  `screenshot`, `pdf`, the final page) wait on Firefox until the address
+  the tab was sent to answers, as Chrome's do, and fail as that address's
+  timeout where its time is over; a step that failed otherwise is named
+  that timeout by the same rule as on Chrome. What acts on the page is not
+  held, so what the site sees does not change; a step after such a read
+  acts as late as on Chrome. The parity cases of flows-04, flow-01 and
   sched-01 (#89's two) check the steps' outcomes and the final error in
   both engines. Left: a navigation's capture (`/navigate`) on Firefox is
   still of the page before where that page sent the tab on by itself
-  after its `load`, and Chrome's hand still waits where Firefox's acts.
+  after its `load`; Chrome's hand still waits where Firefox's acts; and
+  between an answer and the page Firefox shows (a body that comes slowly)
+  a read is still of the page before (F278). Holding until that page is
+  shown was tried: it holds a capture while the page it describes fetches
+  its data (the review of #119) and stops a young answered load F261 lets
+  arrive, so it waits for F278.
 - **F236 (low):** #89's review: a page that is itself a 5xx and moves on to
   an address that never answers books the error to that address, not the
   site (`shown_by`, `pipeline.rs`; guard with the page's own status);
@@ -2654,7 +2660,9 @@ What the round's fixes, reviews and runs found:
 - **F278 (low):** of what a result says of other pages (#119's reviews): a
   flow over three pages carries the middle one's requests and console to
   the last; what comes between an answer and its commit needs a signal the
-  driver does not give (`timing`'s late `load` on Camoufox too); a step's
+  driver does not give (`timing`'s late `load` on Camoufox too; on
+  Firefox a flow's reads for its result are of the page before in that
+  while, F235's hold ending at the answer); a step's
   outcome and error text on a page the result does not name; the same
   address typed twice; on Camoufox a page half loaded at its timeout makes
   a request for a PDF throw; the title of a page that moves during the last

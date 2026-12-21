@@ -2375,7 +2375,8 @@ timeout for it, though its final page names the address once that
 page's time is over. A flow whose
 remaining steps succeed ends with that timeout as the final page's error.
 Firefox, whose reads the page before answers meanwhile, holds a flow's
-reads for its result as Chrome's reads wait, and ends the same way
+reads for its result until that address answers, as Chrome's reads wait,
+and ends the same way
 (F235; §10.6); what acts on the page is not held (QA round four, flow-01;
 the review of #112). Behind a
 redirect, after a `goto` or a
@@ -2511,12 +2512,18 @@ outlasts the limit is a stuck renderer's as ever (QA round four,
 flow-01; the review of #112). A flow's reads for its result (an `assert`,
 a `wait_for` an element, the look at whether the page at an address has
 loaded, an `extract`, a `screenshot`, a `pdf` and the final page) are not
-asked of Firefox's page before: they wait for that document as Chrome's
-do, and fail as Chrome's do where its time is over (F235). What acts on
-the page (a click, a key, a hover, typing, a `select`, a scroll, and the
-hand's own looks at where it acts) is asked of the page the tab shows at
-once, as ever, so that what the site sees does not change; Chrome's hand
-waits for the document as its reads do. A navigation's capture
+asked of Firefox's page before while its address goes unanswered: they
+wait until it answers, as Chrome's do, and fail as Chrome's do where its
+time is over (F235). Firefox may show the page before a while after the
+answer came, until enough of its body did; a read then is of that page,
+where Chrome's is of the new document (F278). A `wait_for` that meets the
+browser's own error page fails at once (F273); a wait for the element a
+step acts on is not looked at so. What acts on the page (a click, a key,
+a hover, typing, a `select`, a scroll, and the hand's own looks at where
+it acts) is asked of the page the tab shows at once, as ever, so that
+what the site sees does not change; Chrome's hand waits for the document
+as its reads do. A step after such a read acts later on Firefox than it
+did before: as late as on Chrome. A navigation's capture
 (`/navigate`) on Firefox is still of the page the tab shows when that
 page sent the tab on by itself (a follow-up). What the driver tells only
 once the whole body of an answer is there (Camoufox's `http_version`, and

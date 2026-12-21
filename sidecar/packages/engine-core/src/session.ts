@@ -1543,9 +1543,11 @@ export class PageSession {
     readonly why: Unanswering;
   } | null = null;
   /**
-   * While a flow runs, its deadline: a read that waits for the tab's next
-   * document waits no longer, so that the flow's steps and its last page are
-   * reported within its time (review of #112). `null` outside a flow.
+   * While a request runs, until when it may read: a read that waits for
+   * the tab's next document waits no longer, so that a flow's steps and its
+   * last page are reported within its time (review of #112), and a
+   * navigation's or a self-test's within theirs (F273). `null` between
+   * requests.
    */
   private waitEndsBy: number | null = null;
   /**
@@ -2322,7 +2324,9 @@ export class PageSession {
    * The navigation a read waits for the document of: on an engine whose
    * reads wait for it (Chrome) any read's, on one whose reads the page
    * before answers (Firefox) only one that holds for it (F235); `null`
-   * while the tab waits for no document.
+   * while the tab waits for no document. On Firefox the hold ends when the
+   * address answers: Firefox may show the page before a while longer,
+   * until enough of the body came, and a read then is of that page (F278).
    *
    * @param hold whether the read holds for it: it reads the page for a result.
    */
@@ -2340,7 +2344,7 @@ export class PageSession {
    *   and a step's own failure where the step's time ends first.
    */
   private async heldFor(deadline: number, what: string): Promise<void> {
-    const sending = this.sending;
+    const sending = this.waitsFor(true);
     if (!(await this.holdForDocument(deadline))) {
       throw new FlowStepError(
         `${what} did not come within the step's time: the tab still waited for ${sending?.request.url() ?? 'its next page'}`,
@@ -2363,7 +2367,13 @@ export class PageSession {
     if (this.loadFailed || isBrowserErrorPage(page.url())) {
       return true;
     }
-    if (this.sending !== null || !this.mayShowErrorPage()) {
+    // A step that is over, or a page that answers no read, is asked nothing.
+    if (
+      this.sending !== null ||
+      this.stale() !== null ||
+      this.unanswering !== null ||
+      !this.mayShowErrorPage()
+    ) {
       return false;
     }
     const looked = page.evaluate<string>(READ_DOCUMENT_URI);
@@ -2480,7 +2490,7 @@ export class PageSession {
       return true;
     }
     for (;;) {
-      const sending = this.sending;
+      const sending = this.waitsFor(true);
       if (sending === null || this.stale() !== null || this.waitingOn(true) !== null) {
         return true;
       }
@@ -2623,6 +2633,8 @@ export class PageSession {
     let began = Date.now();
     // Whether the read is over: answered, failed or cut.
     let over = false;
+    // Whether the page was asked: a read that holds is asked only later.
+    let asking = false;
     // A read waits the read limit; one while the tab waits for its next
     // document, until that document's time is over. Which one holds is
     // looked at again when the time is up: the navigation may have ended,
@@ -2657,6 +2669,12 @@ export class PageSession {
           this.stopWaiting(pending);
           return;
         }
+        if (!asking) {
+          // Held, and not asked yet: the page has had no read to answer.
+          began = Date.now();
+          rearm();
+          return;
+        }
         this.stopAnswering({
           code: 'timeout',
           message: `the page did not answer a read within ${String(limit)} ms: its renderer is stuck`,
@@ -2666,11 +2684,12 @@ export class PageSession {
       this.reading.set(cut, native || hold);
       this.rearming.add(rearm);
       const committed = async () => {
-        while (this.sending !== null && !over) {
+        while (this.waitsFor(true) !== null && !over) {
           await sleep(HOLD_LOOK_MS);
         }
       };
       const asked = (): Promise<T> => {
+        asking = true;
         try {
           return ask();
         } catch (error) {
@@ -2678,11 +2697,17 @@ export class PageSession {
         }
       };
       const work =
-        native || !hold || this.sending === null
+        native || !hold || this.waitsFor(true) === null
           ? asked()
           : committed().then(() => {
               if (over) {
                 throw new PageUnanswering('the read was cut before it was asked');
+              }
+              // Refused now, it sends the browser nothing: its step may be
+              // over, or the page may answer no read any more (F252, F103).
+              const refused = this.refusal(hold);
+              if (refused !== null) {
+                throw refused;
               }
               // The read is asked now: its own limit counts from here.
               began = Date.now();
@@ -4445,6 +4470,9 @@ export class PageSession {
     } finally {
       // A caller who went away waits for nothing it left loading (F277).
       request.callerLeft = env.signal?.aborted === true;
+      // Its time bounds no read once it is over (F273): a read between
+      // requests (a state export) waits as it did.
+      this.waitEndsBy = null;
       await grant.revoke();
       await outsideRequest(() => this.leaveTab(request));
     }
@@ -5058,11 +5086,14 @@ export class PageSession {
       },
       waitForSelector: async (selector, timeout, forPage = false) => {
         const deadline = Date.now() + timeout;
-        if (forPage) {
-          await this.heldFor(deadline, `the element ${selector}`);
+        if (!forPage) {
+          // The element a step acts on: waited for as ever.
+          await page.waitForSelector(selector, { state: 'attached', timeout });
+          return;
         }
-        // The browser's own error page has no element of the site's: the
-        // step fails at once, as a `goto` that met it does (F273).
+        await this.heldFor(deadline, `the element ${selector}`);
+        // The browser's own error page has no element of the site's: a wait
+        // for the page fails at once, as a `goto` that met it does (F273).
         const appeared = page.waitForSelector(selector, {
           state: 'attached',
           timeout: Math.max(1, deadline - Date.now()),

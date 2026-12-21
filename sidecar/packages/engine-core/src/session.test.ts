@@ -184,6 +184,8 @@ interface Tabs {
   readsWait: boolean;
   /** Whether the page has no element at all: the driver's wait for one runs out its time (F273). */
   bare: boolean;
+  /** How long an element the driver waits for takes to appear, in ms. */
+  appears: number;
   /** How often a page was asked anything: an expression, its title or its content. */
   evaluated: number;
   /**
@@ -195,15 +197,22 @@ interface Tabs {
   /**
    * Has the page send the tab to an address that does not answer: Chrome
    * answers no read from then on, Firefox's page before does. With `fails` the request fails at once
-   * and the browser shows its own error page (the third review of #112).
+   * and the browser shows its own error page (the third review of #112);
+   * with `stays` too it fails and the tab keeps its page, as one whose
+   * answer the browser did not show does.
    */
-  sendOn: (to: string, fails?: boolean) => void;
+  sendOn: (to: string, fails?: boolean, stays?: boolean) => void;
   /** Has the page go to an address that answers at once (the fourth review of #112). */
   goes: (to: string, shownAs?: string) => void;
   /** Has the page answer no read again. */
   hang: () => void;
   /** Has the page go to an address that is answered, its document still to come (F261). */
   stalls: (url: string, status?: number) => DriverRequest;
+  /**
+   * Has the page send the tab to an address that answers `403` with an
+   * empty body: Firefox shows its own page under that address (F189, F273).
+   */
+  refuses: (url: string) => void;
   /** Reports an answer of another navigation of the tab, which goes on waiting (the fourth review of #112). */
   /** With `status` as that one: a `204` leaves the tab where it is. */
   answers: (url: string, status?: number) => void;
@@ -324,6 +333,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     frontable: true,
     readsWait: true,
     bare: false,
+    appears: 0,
     evaluated: 0,
     breakOff: () => undefined,
     sendOn: () => undefined,
@@ -333,6 +343,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
       throw new Error(`no tab to go to ${url}`);
     },
     answers: () => undefined,
+    refuses: () => undefined,
     asks: () => () => undefined,
     fetches: () => undefined,
     brings: () => undefined,
@@ -400,13 +411,15 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     let loads: Promise<void> = Promise.resolve();
     let rests: Promise<void> = Promise.resolve();
     let complete = true;
-    tabs.sendOn = (to, fails = false) => {
+    tabs.sendOn = (to, fails = false, stays = false) => {
       const asked = answer(to).request();
       emit('request', asked);
       if (fails) {
         emit('requestfailed', asked);
         committing = null;
-        address = 'chrome-error://chromewebdata/';
+        if (!stays) {
+          address = 'chrome-error://chromewebdata/';
+        }
       } else {
         // Firefox's page before answers its reads meanwhile (F235).
         committing = tabs.readsWait ? never : null;
@@ -425,6 +438,15 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     };
     tabs.answers = (url, status = 200) => {
       emit('response', answer(url, status));
+    };
+    tabs.refuses = (url) => {
+      const refusal = answer(url, 403);
+      emit('request', refusal.request());
+      emit('response', refusal);
+      address = url;
+      history.push(url);
+      documentUri = `about:neterror?e=httpErrorPage&u=${encodeURIComponent(url)}&c=UTF-8`;
+      moved();
     };
     tabs.stalls = (url, status = 200) => {
       const there = answer(url, status);
@@ -1110,7 +1132,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
                 Object.assign(new Error(`Timeout ${timeout}ms exceeded`), { name: 'TimeoutError' }),
               ),
             )
-          : Promise.resolve(null),
+          : sleep(tabs.appears).then(() => null),
       waitForLoadState: (state, { timeout }) =>
         Promise.race([
           state === 'networkidle' ? rests : loads,
@@ -3476,6 +3498,95 @@ describe('a page that stops answering (F103)', () => {
     expect(run.steps[1]?.duration_ms ?? Infinity).toBeLessThan(250);
   });
 
+  it('asks nothing of the page for a held read whose step was given up, when the page it held for comes (F235, F252, review)', async () => {
+    const dead = site('/dead');
+    const { session: on, tabs } = session(5000);
+    tabs.readsWait = false;
+    await on.flow(
+      {
+        actions: [
+          { action: 'goto', url: site('/a') },
+          { action: 'assert', selector: '#given-up', timeout_ms: 200 },
+        ],
+        capture,
+      },
+      env,
+      (event) => {
+        if (event.type === 'step' && event.index === 0) {
+          tabs.sendOn(dead);
+        }
+        if (event.type === 'step' && event.index === 1) {
+          // The page the step held for comes after the flow gave it up.
+          setTimeout(() => {
+            tabs.goes(dead);
+          }, 100);
+        }
+      },
+    );
+    await sleep(200);
+    expect(tabs.reads.filter((read) => read.what.includes('#given-up'))).toEqual([]);
+  });
+
+  it('fails no step that acts where a load the tab waited for failed and the tab still shows its page (F273, review)', async () => {
+    const { session: on, tabs } = session(300);
+    tabs.readsWait = false;
+    tabs.appears = 300;
+    tabs.failure = 'NS_ERROR_FAILURE';
+    const events: FlowEvent[] = [];
+    await on.flow(
+      {
+        actions: [
+          { action: 'goto', url: site('/a') },
+          {
+            action: 'click',
+            selector: `a[href="${site('/elsewhere')}"]`,
+            human: false,
+            timeout_ms: 2000,
+          },
+        ],
+        capture,
+      },
+      env,
+      (event) => {
+        events.push(event);
+        if (event.type === 'step' && event.index === 0) {
+          tabs.sendOn(site('/file'), true, true);
+        }
+      },
+    );
+    const clicked = events.flatMap((event) => (event.type === 'step' ? [event] : []))[1];
+    expect(clicked, clicked?.error ?? '').toMatchObject({ ok: true });
+  });
+
+  it('fails a wait at once where Firefox shows its own page under the address that answered an error with nothing (F273, review)', async () => {
+    const refused = site('/refused');
+    for (const wait of [
+      { action: 'wait_for', url: '**/refused', timeout_ms: 3000 },
+      { action: 'wait_for', selector: '#never', timeout_ms: 3000 },
+    ] as const) {
+      const { session: on, tabs } = session(300);
+      tabs.readsWait = false;
+      tabs.bare = true;
+      const events: FlowEvent[] = [];
+      await on.flow(
+        { actions: [{ action: 'goto', url: site('/a') }, wait], capture },
+        env,
+        (event) => {
+          events.push(event);
+          if (event.type === 'step' && event.index === 0) {
+            tabs.refuses(refused);
+          }
+        },
+      );
+      const failed = events.flatMap((event) => (event.type === 'step' ? [event] : []))[1];
+      const which = JSON.stringify(wait);
+      expect(failed?.ok, which).toBe(false);
+      expect(failed?.error ?? '', which).toMatch(/^navigation_failed: the browser could not load /);
+      expect(failed?.error, which).toContain(refused);
+      expect(failed?.duration_ms ?? Infinity, which).toBeLessThan(1000);
+    }
+  });
+
   it('fails a wait for an element or an address at once where the tab shows the browser’s own error page (F273)', async () => {
     for (const wait of [
       { action: 'wait_for', selector: '#never', timeout_ms: 3000 },
@@ -4030,8 +4141,8 @@ describe('a page that stops answering (F103)', () => {
       { action: 'assert', text_contains: 'A page' },
     ]);
     // A read that holds for the page the tab was sent to is not asked
-    // while the tab waits for it (F235); the capture's look at the page it
-    // shows is, and the page before never answers it.
+    // while the tab waits for it (F235); a read of the session's own that
+    // does not hold is asked of the page before, which never answers it.
     expect(run.final?.result.error?.message).toContain('renderer is stuck');
   });
 });
