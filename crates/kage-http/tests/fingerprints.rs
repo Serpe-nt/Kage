@@ -30,7 +30,7 @@ use kage_http::headers::{DEFAULT_LANGUAGES, IdentityOverride, accept_language};
 use kage_http::profile::{
     self, BROWSER_ONLY_MAJORS, Family, OWN_PROFILES, VERIFIED_MAJORS, mapping_table,
 };
-use kage_http::selftest::{self, BrowserCapture, CapturedEch, CapturedTls, Expected, Observed};
+use kage_http::selftest::{self, BrowserCapture, CapturedTls, Expected, Observed};
 use kage_http::{ClientFactory, ClientSpec, FetchSpec, ProfileChoice};
 
 fn fixture_dir() -> PathBuf {
@@ -518,8 +518,9 @@ fn derived(engine: Engine, major: u32, capture: &BrowserCapture) -> ClientSpec {
 /// cipher suites, groups, signature algorithms, key share groups and ALPN
 /// protocols in the order sent, and the extensions too for a browser that
 /// does not shuffle them), `tls_bodies` (the extensions whose content does
-/// not change between connections), `ech` (the key derivation function and
-/// key length of the GREASE `encrypted_client_hello`) and
+/// not change between connections), `ech` (the key derivation function,
+/// key length and payload length of the GREASE `encrypted_client_hello`)
+/// and
 /// `headers_priority` (the priority fields of the navigation's `HEADERS`
 /// frame); and what differs.
 async fn differences(
@@ -577,12 +578,11 @@ async fn differences(
             .unwrap();
             differing.push("tls_bodies");
         }
-        if let Some(ech) = &captured.ech {
-            let shape = |ech: &CapturedEch| (ech.kdf.clone(), ech.enc_len);
-            if sent.ech.as_ref().map(shape) != Some(shape(ech)) {
-                write!(detail, "ech sent {:?}, captured {ech:?}; ", sent.ech).unwrap();
-                differing.push("ech");
-            }
+        if let Some(ech) = &captured.ech
+            && sent.ech.as_ref() != Some(ech)
+        {
+            write!(detail, "ech sent {:?}, captured {ech:?}; ", sent.ech).unwrap();
+            differing.push("ech");
         }
     }
     if let Some(priority) = &capture.headers_priority {
@@ -641,20 +641,13 @@ fn without_port(headers: &[(String, String)]) -> Vec<(String, String)> {
 const CONNECTIONS: usize = 24;
 
 /// A verified major's `ClientHello` on many fresh connections, half of them
-/// to another name: every list and every stable body as the capture's,
-/// the GREASE `encrypted_client_hello` of the capture's shape, its AEAD one
-/// of the two that Firefox and BoringSSL both draw from, and its payload
-/// length one of those listed. What varies per connection in BoringSSL
-/// (its AEAD and its payload length, `random_aes_hw_override`) must not
-/// move anything else.
-async fn same_on_every_connection(
-    bench: &Bench,
-    spec: &ClientSpec,
-    capture: &BrowserCapture,
-    payload_lengths: &[usize],
-) -> BTreeSet<usize> {
+/// to another name: every list and every stable body as the capture's, the
+/// GREASE `encrypted_client_hello` of the capture's shape and payload
+/// length, and its AEAD one of the two that Firefox and BoringSSL both draw
+/// from. What varies per connection (the AEAD, `random_aes_hw_override`)
+/// must not move anything else.
+async fn same_on_every_connection(bench: &Bench, spec: &ClientSpec, capture: &BrowserCapture) {
     let captured = capture.tls.as_ref().unwrap();
-    let mut payloads = BTreeSet::new();
     for round in 0..CONNECTIONS {
         let url = if round % 2 == 0 {
             TestEcho::url("/")
@@ -675,26 +668,12 @@ async fn same_on_every_connection(
             spec.profile,
             ech.aead
         );
-        payloads.insert(ech.payload_len);
-        let mut sent = sent;
-        // The payload length is held to the list given, below.
-        if let (Some(sent), Some(captured)) = (sent.ech.as_mut(), captured.ech.as_ref()) {
-            sent.payload_len = captured.payload_len;
-        }
         assert_eq!(
             &sent, captured,
             "{}: connection {round} sent another ClientHello",
             spec.profile
         );
     }
-    assert!(
-        payloads
-            .iter()
-            .all(|length| payload_lengths.contains(length)),
-        "{}: ECH payload lengths {payloads:?}, allowed {payload_lengths:?}",
-        spec.profile
-    );
-    payloads
 }
 
 /// The first value of a header of a captured navigation.
@@ -870,7 +849,7 @@ async fn verified_as_recorded(bench: &Bench, engine: Engine, major: u32, capture
             "{detail}"
         );
         firefox_156_is_what_kage_builds(capture);
-        same_on_every_connection(bench, &spec, capture, &BORINGSSL_ECH_PAYLOADS).await;
+        same_on_every_connection(bench, &spec, capture).await;
     }
 }
 
@@ -878,6 +857,46 @@ async fn verified_as_recorded(bench: &Bench, engine: Engine, major: u32, capture
 /// `32 · rand{4..7} + 16`, drawn per connection
 /// (`ssl/encrypted_client_hello.cc`, `setup_ech_grease`).
 const BORINGSSL_ECH_PAYLOADS: [usize; 4] = [144, 176, 208, 240];
+
+/// ADR 0022: Kage's BoringSSL pads the GREASE `encrypted_client_hello` of
+/// a context without GREASE, as NSS does, to 240 bytes on every
+/// connection, and leaves the random length of one with GREASE, as Chrome
+/// sends it. Each profile over many fresh connections.
+#[tokio::test(flavor = "multi_thread")]
+async fn firefox_pads_its_grease_ech_and_chrome_draws_its_length() {
+    let bench = Bench::start().await;
+    let lengths = |profile: &'static str| {
+        let bench = &bench;
+        async move {
+            let spec = spec(profile, ClaimedOs::Windows);
+            let mut lengths = BTreeSet::new();
+            for round in 0..CONNECTIONS {
+                let url = if round % 2 == 0 {
+                    TestEcho::url("/")
+                } else {
+                    TestEcho::h1_url("/")
+                };
+                let tls = bench.at(&spec, url).await.tls;
+                let ech = tls
+                    .ech
+                    .unwrap_or_else(|| panic!("{profile}: no ECH GREASE"));
+                lengths.insert(ech.payload_len);
+            }
+            lengths
+        }
+    };
+    for profile in ["firefox_156", "firefox_151"] {
+        assert_eq!(lengths(profile).await, BTreeSet::from([240]), "{profile}");
+    }
+    let chrome = lengths("chrome_149").await;
+    assert!(
+        chrome.len() > 1
+            && chrome
+                .iter()
+                .all(|length| BORINGSSL_ECH_PAYLOADS.contains(length)),
+        "chrome_149 over {CONNECTIONS} connections: {chrome:?}"
+    );
+}
 
 /// Consult 4 of M3, follow-up F5 and ADR 0017: a major beyond wreq-util's
 /// profiles is served only by Kage's own profile, and only when a capture

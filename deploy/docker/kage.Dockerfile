@@ -47,12 +47,21 @@ COPY sidecar/packages/contract/openapi.json ./sidecar/packages/contract/openapi.
 # build needs no database.
 COPY .sqlx ./.sqlx
 ENV SQLX_OFFLINE=true
+# BoringSSL is built from the tree scripts/boringssl-source.sh derives: the
+# btls-sys tarball Cargo.lock pins, checked against its sha256, its own
+# patches and Kage's (ADR 0022). `.cargo/config.toml` points btls-sys at it,
+# and kage-http's build script refuses a build without it.
+COPY .cargo/config.toml ./.cargo/config.toml
+COPY patches ./patches
+COPY scripts/boringssl-source.sh ./scripts/boringssl-source.sh
 
 # Build outputs live in a cache mount, so the binary is copied out in the
 # same step.
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/build/target,sharing=locked \
-    cargo auditable build --release --locked --package kage \
+    cargo fetch --locked \
+    && scripts/boringssl-source.sh \
+    && cargo auditable build --release --locked --package kage \
     && install -D --mode 0755 target/release/kage /out/usr/local/bin/kage \
     && install --directory --mode 0750 /out/var/lib/kage/artifacts \
     && install --directory --mode 0750 /out/var/lib/kage/artifacts/sidecar \

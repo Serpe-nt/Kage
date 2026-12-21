@@ -12,6 +12,10 @@
 !sidecar/
 # The fingerprint fixtures are compiled into the kage binary (kage-http).
 !tests/fixtures/fingerprints/
+# The BoringSSL patches and the script that derives the tree (ADR 0022).
+!.cargo/config.toml
+!patches/
+!scripts/boringssl-source.sh
 
 **/target
 **/node_modules

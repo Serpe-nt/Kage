@@ -36,3 +36,6 @@ bot-detection-landscape.md
 
 # The fingerprint echo's certificate and key (docs/runbooks/fingerprint-echo.md)
 deploy/echo-tls/
+
+# BoringSSL derived by scripts/boringssl-source.sh (ADR 0022)
+/.boringssl/
