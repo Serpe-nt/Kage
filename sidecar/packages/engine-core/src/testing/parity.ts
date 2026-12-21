@@ -175,6 +175,57 @@ const headerOf = (request: FixtureRequest | undefined, name: string) =>
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * A letter composed with a dead key: the dead key's `code`, the letter, its
+ * `code` and `keyCode`, the accent shown while composing, the letter made.
+ */
+type Composed = readonly [string, string, string, number, string, string];
+
+/**
+ * The key presses, composition and input events of a composed letter as
+ * each browser gives them on a Linux display with GTK's simple input
+ * method (F228; spec §10.4), as `compositionsOf` writes them.
+ */
+function compositionEvents(
+  engine: string,
+  [deadCode, letter, code, keyCode, accent, made]: Composed,
+): string[] {
+  return engine === 'firefox'
+    ? [
+        // GTK's input method: the dead key opens a composition that shows
+        // the accent; the letter's key, named as the plain letter and with
+        // no `keypress`, empties and ends it, and the letter it made is
+        // inserted as text.
+        `keydown Dead ${deadCode} 0`,
+        'compositionstart ""',
+        `compositionupdate "${accent}"`,
+        `beforeinput insertCompositionText "${accent}" composing`,
+        `input insertCompositionText "${accent}" composing`,
+        `keydown ${letter} ${code} ${keyCode} composing`,
+        'compositionupdate ""',
+        'beforeinput insertCompositionText "" composing',
+        'input insertCompositionText "" composing',
+        'compositionend ""',
+        'input insertCompositionText ""',
+        `beforeinput insertText "${made}"`,
+        `input insertText "${made}"`,
+      ]
+    : [
+        // Chrome names both keys `Process` and ends the composition with
+        // the letter it made.
+        `keydown Process ${deadCode} 229`,
+        'compositionstart ""',
+        `compositionupdate "${accent}"`,
+        `beforeinput insertCompositionText "${accent}" composing`,
+        `input insertCompositionText "${accent}" composing`,
+        `keydown Process ${code} 229 composing`,
+        `compositionupdate "${made}"`,
+        `beforeinput insertCompositionText "${made}" composing`,
+        `input insertCompositionText "${made}" composing`,
+        `compositionend "${made}"`,
+      ];
+}
+
 /** Defines the parity suite for one engine. Call it from that engine's test file. */
 export function defineParitySuite(subject: ParitySubject): void {
   vi.setConfig({ testTimeout: 240_000, hookTimeout: 240_000 });
@@ -3906,7 +3957,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       // the image; a desktop that sets one (IBus) can give other events.
       // [dead key's code, letter, its code and keyCode, the accent shown
       // while composing, the letter made]
-      const composed: [string, string, string, number, string, string][] = [
+      const composed: Composed[] = [
         ['Equal', 'e', 'KeyE', 69, '´', 'é'],
         ['Equal', 'i', 'KeyI', 73, '´', 'í'],
         ['Equal', 'c', 'KeyC', 67, '¸', 'ç'],
@@ -3915,42 +3966,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         ['Equal', 'e', 'KeyE', 69, '´', 'é'],
       ];
       expect(compositionsOf(report)).toEqual(
-        composed.map(([deadCode, letter, code, keyCode, accent, made]) =>
-          subject.name === 'firefox'
-            ? [
-                // GTK's input method: the dead key opens a composition
-                // that shows the accent; the letter's key, named as the
-                // plain letter and with no `keypress`, empties and ends
-                // it, and the letter it made is inserted as text.
-                `keydown Dead ${deadCode} 0`,
-                'compositionstart ""',
-                `compositionupdate "${accent}"`,
-                `beforeinput insertCompositionText "${accent}" composing`,
-                `input insertCompositionText "${accent}" composing`,
-                `keydown ${letter} ${code} ${keyCode} composing`,
-                'compositionupdate ""',
-                'beforeinput insertCompositionText "" composing',
-                'input insertCompositionText "" composing',
-                'compositionend ""',
-                'input insertCompositionText ""',
-                `beforeinput insertText "${made}"`,
-                `input insertText "${made}"`,
-              ]
-            : [
-                // Chrome names both keys `Process` and ends the
-                // composition with the letter it made.
-                `keydown Process ${deadCode} 229`,
-                'compositionstart ""',
-                `compositionupdate "${accent}"`,
-                `beforeinput insertCompositionText "${accent}" composing`,
-                `input insertCompositionText "${accent}" composing`,
-                `keydown Process ${code} 229 composing`,
-                `compositionupdate "${made}"`,
-                `beforeinput insertCompositionText "${made}" composing`,
-                `input insertCompositionText "${made}" composing`,
-                `compositionend "${made}"`,
-              ],
-        ),
+        composed.map((letter) => compositionEvents(subject.name, letter)),
       );
     });
 
@@ -4275,6 +4291,74 @@ export function defineParitySuite(subject: ParitySubject): void {
       }
     });
 
+    it('types more letters its layout lacks than it has spare keys, each named and held as a hand holds it (F229)', async () => {
+      // Twenty-five letters no key or dead key of the German layout makes,
+      // twelve spare keys: up to F229 the rest were lent the one key at
+      // the press, which took the keyboard's change out of their holds
+      // and, before #105, was named "\u0000" in Chrome. Now the twelve are
+      // lent again as the text goes, each before it is needed.
+      const text = 'абвгд ежзийкл мнопр стуфх цчш абв мнс тух ца';
+      const report = await typeIntoField('lent-past-spares', text);
+      const { keys, holds } = keysAndHolds(report);
+      const presses = keys.filter((event) => event.type === 'keydown');
+      const intervals = presses
+        .slice(1)
+        .map((event, index) =>
+          Math.round((event.stamp ?? event.t) - (presses[index]?.stamp ?? presses[index]?.t ?? 0)),
+        );
+      measured('letters past the spare keys', {
+        holds: holds.map(([key, code, held]) => `${key}/${code}:${held}`),
+        intervals,
+        names: presses.map((event) => `${event.key ?? ''}/${event.code ?? ''}`),
+      });
+      expect(report.field).toBe(text);
+      expect(presses.filter((event) => event.key === '\u0000')).toEqual([]);
+      const letters = presses.filter((event) => event.key !== ' ');
+      expect(
+        letters.filter((event) => event.code !== '' || !/^[а-ш]$/.test(event.key ?? '')),
+      ).toEqual([]);
+      // The plan holds a key 35 ms at the least, and keeps 60 to 220 ms
+      // between presses (the slack of a busy machine as elsewhere). Up to
+      // F229, since #105, the letters past the spare keys were held 0 to 1
+      // ms and came 0 to 13 ms after the key before them, in both engines.
+      expect(holds.filter(([, , held]) => held < 30)).toEqual([]);
+      const [low, high] = HUMAN_BOUNDS.keyIntervalMs;
+      expect(intervals.filter((interval) => interval < low - 25 || interval > high + 90)).toEqual(
+        [],
+      );
+      const lent = holds.filter(([, code]) => code === '').map(([, , held]) => held);
+      const spaces = holds.filter(([, code]) => code === 'Space').map(([, , held]) => held);
+      expect(median(lent)).toBeGreaterThan(0.75 * median(spaces));
+    });
+
+    it('composes letters with dead keys while the keys lent for a text are lent again (F229)', async () => {
+      // Sixteen letters the German layout lacks, each followed by one its
+      // dead keys make: a key is lent again just after a lent letter came
+      // up, while the dead key after it is composing.
+      const pairs: [string, Composed][] = [
+        ['а', ['Equal', 'e', 'KeyE', 69, '´', 'é']],
+        ['б', ['Equal', 'i', 'KeyI', 73, '´', 'í']],
+        ['в', ['Equal', 'e', 'KeyE', 69, '`', 'è']],
+        ['г', ['Backquote', 'u', 'KeyU', 85, '^', 'û']],
+      ];
+      const letters = Array.from('абвгдежзийклмноп');
+      const sequence = letters.map((letter, index) => {
+        const pair = pairs[index % pairs.length] ?? never();
+        return [letter, pair[1]] as const;
+      });
+      const text = sequence.map(([letter, composed]) => `${letter}${composed[5]}`).join(' ');
+      const report = await typeIntoField('relent-composing', text);
+      measured('composing while keys are lent again', {
+        compositions: compositionsOf(report).map((events) => events.join(' | ')),
+      });
+      expect(report.field).toBe(text);
+      expect(compositionsOf(report)).toEqual(
+        sequence.map(([, composed]) => compositionEvents(subject.name, composed)),
+      );
+      const presses = report.events.filter((event) => event.type === 'keydown');
+      expect(presses.filter((event) => event.key === '\u0000')).toEqual([]);
+    });
+
     it('presses Shift again only a moment after it came up (F270)', async () => {
       // `A`, `b`, `C`: Shift came up for `b` and went down again for `C`
       // within a few milliseconds of its release, which no finger does. A
@@ -4309,10 +4393,11 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(gaps.filter((gap) => gap < REPRESS_MS[0] - 3)).toEqual([]);
     });
 
-    it('types a capital past the spare keys with Shift on the key lent at the press (F244)', async () => {
+    it('types a capital past the spare keys with Shift on its small letter’s key (F244)', async () => {
       // Twelve letters take the twelve spare keys of the German layout;
-      // `Ж`'s small letter is not among them: it is lent the key at the
-      // press, with `ж` and `Ж` on it, and typed with Shift.
+      // `Ж`'s small letter is not among them: a key is lent it again while
+      // the text is typed (the key at the press up to F229), with `ж` and
+      // `Ж` on it, and it is typed with Shift.
       const text = 'абвгдеёзийкл Ж';
       const report = await typeIntoField('spare-capital', text);
       expect(report.field).toBe(text);

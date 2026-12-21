@@ -2258,9 +2258,17 @@ Rounds D to F and their reviews found these:
   nothing drives). The fixture records composition events, and the parity
   suite asserts every key press, composition and input event of each
   composition on the German layout in both engines. Firefox on Windows and macOS stays F272's.
-- **F229 (low):** a text with more than twelve distinct characters the
-  layout lacks falls back for the rest to lending at the press: `"\u0000"`
-  on Chrome and holds of a few milliseconds (spec §10.4 says so).
+- **F229 (low, fixed after 2.1.0 by the typing lane):** a text with more
+  than twelve distinct characters the layout lacks falls back for the rest
+  to lending at the press: `"\u0000"` on Chrome and holds of a few
+  milliseconds (spec §10.4 says so). Measured before the fix, since #105:
+  named in Chrome, but held 0 to 1 ms and 0 to 13 ms after the key before,
+  in both engines. Fixed: the text's own keys are lent again while it is
+  typed, each to the character needed soonest, from one not needed soon,
+  once up for 60 ms, and 60 ms or more before the press; lending at the
+  press stays for a text that gets few keys (another typing holds them).
+  X11 tests and parity cases in both engines, one with dead keys composing
+  while keys are lent again.
 - **F230 (low):** L2's acceptance takes one lock for every key and checks
   the key's limits after the planning and its DNS lookups; a per-key lock
   and a cheap check first would refuse a key at its limit sooner.

@@ -254,7 +254,7 @@ describe('the input of a display', () => {
     await input.close();
   });
 
-  it('lends twelve keys before typing, and types the rest on the key lent at the press (browser-07)', async () => {
+  it('lends twelve keys before typing, and types a character with none of its own yet on the key lent at the press (browser-07)', async () => {
     const input = await X11Input.open(display.name);
     const connection = await X11Connection.connect(display.name);
     const free = async () =>
@@ -277,6 +277,102 @@ describe('the input of a display', () => {
     await input.keyDown('а');
     await input.keyUp('а');
     expect(await free()).toBe(before - 12);
+    await input.unprepare(lending);
+    expect(await free()).toBe(before);
+    await input.flush();
+    connection.close();
+    await input.close();
+  });
+
+  it('lends the keys again while a text is typed: each character it lacks has a key of its own when pressed (F229)', async () => {
+    const input = await X11Input.open(display.name);
+    const connection = await X11Connection.connect(display.name);
+    const { minKeycode } = connection.setup;
+    const free = async () =>
+      (await connection.keyboardMapping()).filter((row) => row.every((keysym) => keysym === 0))
+        .length;
+    const before = await free();
+    // Twenty-five letters the German layout lacks, typed at a hand's pace.
+    const text = 'абвгд ежзийкл мнопр стуфх цчш абв мнс тух ца';
+    const lending = await input.prepare(text);
+    let fewest = before;
+    let slowest = 0;
+    for (const character of text) {
+      // A press takes no time: nothing is lent at the press (that took 60 ms and more).
+      const pressed = performance.now();
+      await input.keyDown(character);
+      slowest = Math.max(slowest, performance.now() - pressed);
+      await input.flush();
+      if (character !== ' ') {
+        // The key it went down on carries it, and the one spare key is not lent.
+        const keycode = input.levelsOf(character).keycode ?? 0;
+        const row = (await connection.keyboardMapping())[keycode - minKeycode];
+        expect(row?.[0]).toBe(unicodeKeysym(character));
+        fewest = Math.min(fewest, await free());
+      }
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      await input.keyUp(character);
+      await new Promise((resolve) => setTimeout(resolve, 70));
+    }
+    expect(fewest).toBe(before - 12);
+    expect(slowest).toBeLessThan(30);
+    await input.unprepare(lending);
+    expect(await free()).toBe(before);
+    await input.flush();
+    connection.close();
+    await input.close();
+  }, 30_000);
+
+  it('lends again only the keys its own text was lent, and gives back what they carry (F229)', async () => {
+    const input = await X11Input.open(display.name);
+    const connection = await X11Connection.connect(display.name);
+    const free = async () =>
+      (await connection.keyboardMapping()).filter((row) => row.every((keysym) => keysym === 0))
+        .length;
+    const before = await free();
+    // Another typing holds ж; this one's text has thirteen letters more.
+    const other = await input.prepare('ж');
+    const zhe = input.levelsOf('ж').keycode;
+    const text = 'жабвгдезийклмн';
+    const lending = await input.prepare(text);
+    expect(await free()).toBe(before - 12);
+    for (const character of Array.from(text + text)) {
+      await input.keyDown(character);
+      await input.keyUp(character);
+      await new Promise((resolve) => setTimeout(resolve, 70));
+    }
+    expect(input.levelsOf('ж').keycode).toBe(zhe);
+    // Given back half way through a lending again: nothing stays lent.
+    await input.keyDown('а');
+    await input.keyUp('а');
+    await input.unprepare(lending);
+    expect(await free()).toBe(before - 1);
+    expect(input.levelsOf('ж').keycode).toBe(zhe);
+    await input.unprepare(other);
+    expect(await free()).toBe(before);
+    await input.flush();
+    connection.close();
+    await input.close();
+  }, 30_000);
+
+  it('fails the press of a character whose key the display refused to lend again, and gives every key back (F229)', async () => {
+    const input = await X11Input.open(display.name);
+    const connection = await X11Connection.connect(display.name);
+    const free = async () =>
+      (await connection.keyboardMapping()).filter((row) => row.every((keysym) => keysym === 0))
+        .length;
+    const before = await free();
+    const lending = await input.prepare('абвгдежзийклм');
+    const remap = vi
+      .spyOn(input as unknown as { remap(changes: unknown): Promise<void> }, 'remap')
+      .mockRejectedValueOnce(new X11Error('the display refused the mapping'));
+    // `а` comes up; its key goes to `м` once applications read the release.
+    await input.keyDown('а');
+    await input.keyUp('а');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(remap).toHaveBeenCalledTimes(1);
+    await expect(input.keyDown('м')).rejects.toThrow(/refused the mapping/);
+    remap.mockRestore();
     await input.unprepare(lending);
     expect(await free()).toBe(before);
     await input.flush();

@@ -1904,17 +1904,34 @@ of a stream and keep the profile and its id (the review of #115 did, with
   (#105) a key lent after its first key on the display (a `select`'s
   arrows before, any text before) was named `"\u0000"` (QA round four
   typing-01). A text with more such characters than spare keys (twelve
-  on the German layout) types the rest on the one key lent at the press,
-  as before; lending that key announces a new keyboard too since #105,
-  giving it back at the release does not, and it is lent again only once
-  it has no symbol (the review of #115, as F252 for the text's keys). The
-  plan of a text treats each lent character as a key of its own, whichever
-  key it gets: how many spare keys are free depends on another typing's
-  on their way back, and the plan's draws do not (the review of #115). Measured before #105, when that
-  press announced nothing, Chrome named such a key `"\u0000"`, and it and
-  its neighbours were held 1 to 51 ms (in Camoufox, which names the
-  character, 4 to 44 ms); what Chrome names it, and how long they are
-  held, since #105 is not measured.
+  on the German layout) has the keys lent for it lent again while it is
+  typed (F229). A key goes to the character needed soonest that has
+  none, from a character that is not among the next ones needed (as
+  many as the text has keys), once that key is up and has been up at
+  least 60 ms, so that applications read its release with the symbol
+  it had. A key another typing holds is never lent again. Lending a
+  key again announces a new keyboard, and the character it went to is
+  pressed no sooner than 60 ms after that: a key is lent again as soon
+  as a key's release allows, about eleven such characters ahead of its
+  press, so the press waits for nothing. A character that finds no key
+  of its own at its press is lent the one key at the press, as up to
+  F229; that takes up to 60 ms out of its hold. This happens only when
+  the text has few keys of its own (another typing holds the spare keys)
+  or the keys are pressed out of the text's order. Lending that key
+  announces a new keyboard too since #105; giving it back at the release
+  does not, and it is lent again only once it has no symbol (the review
+  of #115, as F252 for the text's keys). A display that refuses to lend
+  a key again fails the press of the character it was for, rather than
+  typing the key's old one. The plan of a text treats each lent
+  character as a key of its own, whichever key it gets: how many spare
+  keys are free depends on another typing's on their way back, and the
+  plan's draws do not (the review of #115). Measured on the parity
+  suite's text of twenty-five such letters (F229): up to F229, since
+  #105, Chrome named the letters past the spare keys (no `"\u0000"`),
+  but they were held 0 to 1 ms and came 0 to 13 ms after the key before
+  them in both engines (before #105 Chrome named them `"\u0000"`, held
+  1 to 51 ms, Camoufox 4 to 44 ms); since F229 every letter was held 67
+  ms or more and came 61 to 180 ms after the key before it.
 - Entry: the first navigation in a context for a new origin SHOULD arrive
   with a plausible `Referer` strategy from policy: `direct`, `search_engine`
   (visit the engine results page first, then click), or `none`. `none`

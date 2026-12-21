@@ -196,6 +196,14 @@ version's date is the day, in UTC, its tag was made.
   review of #115. The plan of a text and the later draws of a flow moved
   for a hand whose draws reach a bound or whose text has such a modifier;
   the motor profile and its id are unchanged (spec §10.4).
+- **A text with more letters its layout lacks than spare keys is typed
+  with whole holds (F229).** Past the twelve spare keys, each further
+  letter (Cyrillic on the German layout, say) was lent a key at its
+  press, which took the keyboard's change out of its hold: held 0 to
+  1 ms, 0 to 13 ms after the key before it. The text's own keys are now
+  lent again while it is typed, each to the letter needed next, well
+  before its press; every letter was held 67 ms or more, 61 to 180 ms
+  after the key before (spec §10.4).
 
 ## [2.1.0] - 2026-12-21
 
