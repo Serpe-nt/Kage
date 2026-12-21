@@ -376,12 +376,17 @@ export function buildApp(options: AppOptions): App {
    */
   const hangUpOf = (reply: FastifyReply): AbortSignal => {
     const hungUp = new AbortController();
+    const gone = () => !reply.raw.headersSent && !reply.raw.writableFinished;
     reply.raw.on('close', () => {
       // An answer under way is one the caller waited for.
-      if (!reply.raw.headersSent && !reply.raw.writableFinished) {
+      if (gone()) {
         hungUp.abort();
       }
     });
+    // One who hung up while the request's body was read is gone already.
+    if (reply.raw.destroyed && gone()) {
+      hungUp.abort();
+    }
     return hungUp.signal;
   };
 
