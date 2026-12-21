@@ -5250,7 +5250,8 @@ export function defineParitySuite(subject: ParitySubject): void {
           // moves to type. A stock Firefox 156 that nothing drives, a person's hand
           // going back by the keyboard, told it in 8 of 10 looks (measured); the
           // suite's runs on Camoufox in about one in two (F287).
-          const maybe = subject.name === 'firefox' ? ['mouseenter', 'mouseover', 'pointerenter'] : [];
+          const maybe =
+            subject.name === 'firefox' ? ['mouseenter', 'mouseover', 'pointerenter'] : [];
           const pointer = kinds(back).filter((type) => maybe.includes(type));
           expect([
             how,
