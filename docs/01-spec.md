@@ -1569,7 +1569,7 @@ with NDJSON: one `step` line per finished step as it finishes, then one
 before its first step is an ordinary error answer; a flow that breaks
 after lines were sent ends without its final line.
 
-The contract is at 1.9.0: everything M5 added (1.1.0) is optional in
+The contract is at 1.10.0: everything M5 added (1.1.0) is optional in
 requests and additional in responses, and so is what M9 added (1.2.0: a
 flow's `behavior.pace` and the `paced_ms` of a step, §10.5) and what M10
 added: `behavior.patience_ms` and what the scrolling came to
@@ -1600,7 +1600,11 @@ three's extract-07 added a flow's bound on what it keeps of each page it
 captures (`max_body_bytes` of a flow request, as a navigation has it),
 with no version of its own: it is part of 1.9.0's document, which
 flows-04 made for where a page sent the tab and nothing answered
-(`unanswered_url` of a page result). The request schemas are strict: a
+(`unanswered_url` of a page result). F89 added the answer to a consent
+dialog (1.10.0: `behavior.consent` of a navigation, the recognisers and
+the answer, refused on a still visit; `behavior.consent` of the page's
+report, what was seen and answered, absent when nothing was asked and
+from an older sidecar, §10.4). The request schemas are strict: a
 sidecar of before 1.9.0 answers `400` to a flow, since Kage always names
 `max_body_bytes` (the job's, else the operator's), so sidecars and Kage
 are upgraded together.
@@ -1805,6 +1809,59 @@ of a stream and keep the profile and its id (the review of #115 did, with
   only and the dwell follows in full. Nobody's request sets it (F44): a
   consumer that needs the bottom of a tall page uses a flow's `scroll`
   step.
+- Consent dialog (F89, D56, [ADR 0018](adr/0018-consent-dialogs-answered-by-hand.md)):
+  where a navigation names `behavior.consent` (Kage does for a human
+  visit at level 3 and a warm-up visit whose site's policy does not say
+  `consent: leave`),
+  the persona looks for a consent dialog after the page loaded and any
+  challenge was waited out, before its first scroll, and answers it by
+  hand: a thinking pause, the pointer's travel to the control and a press,
+  through the same input and pacing as every click, from a stream of its
+  own (`consent:<seed>`) so that the request's stream is not moved by it
+  (the pointer's next path starts where the click left it). Never a
+  script click, never a change to the document: the page
+  is read from the isolated world only. The recognisers come with the
+  request (`policies/consent-dialogs.yaml`, §17): per platform a marker,
+  the dialog, an open shadow root's host, the refusing and the accepting
+  controls and the settings layer; then a fallback by the words of the dialog's container and
+  buttons (a button counts only if it submits no form and leads nowhere;
+  a `dialog` element counts as a container only where its text says
+  "cookie"; words that two buttons of one dialog say are neither's; a
+  settings button alone is no dialog). A dialog and its controls are
+  clicked only in the viewport, where the hand reaches them without a
+  scroll: a notice further down the page is answered once the persona has
+  scrolled to it, one that shows before its controls is looked at again
+  between flicks, and the persona looks once more after its last turn of
+  the wheel.
+  A dialog a marker announces is looked for every 200 ms for a bound drawn
+  between half and all of `look_ms` (0 shipped: no wait); one that shows
+  only on scrolling is answered between two flicks. The look and the
+  answer come out of the patience (its deadline starts before them);
+  both bounds of a navigation add the look and 30 s for the answer. The
+  control is the one for `answer` (`reject`, the default, or
+  `accept`). Where the answer is `reject` and the first layer has no
+  refusal, the persona opens the settings layer by hand and clicks its
+  plain refusal (for the fallback, only words that refuse everything: a
+  bare "Reject" there is often one purpose's), else its save where every
+  choice the layer draws that is not disabled reads off (read again once
+  the pointer rests on it); a refusal further down the first layer is
+  waited for, not gone round by the settings;
+  it never turns a choice, and with neither (or a layer that does not
+  open within about two seconds) it leaves the dialog (`no_control`,
+  `layer` 2; owner, 2026-12-21). No step of the answer starts after
+  15 s of it; the report says what was done up to a page that goes on to
+  another document mid-answer, and a look that cannot read the page after
+  the click counts neither as gone nor as shown. A dialog with no control for the answer
+  and no settings to open is left (`no_control`, `layer` 1); a hand that
+  cannot come to rest on the control (something covers it) presses
+  nothing (`not_on_control`); a dialog still shown after the press is
+  reported `still_shown` and not pressed again. The result's
+  `behavior.consent` says the outcome (`not_seen`, `answered` and those
+  three), the platform (`text` for the fallback), the answer asked and
+  pressed (a save with every choice off is `reject`) and the `layer` it
+  ended on (1, 2, null when nothing showed). The site keeps the answer in the persona's profile, so the
+  next visit sees no dialog. Not seen: dialogs in frames and in closed
+  shadow roots.
 - Dwell: `behavior.dwell_ms` drawn from a log-normal (median 6 s, cap 45 s)
   unless the caller fixes it. The median (4.5 to 8.1 s) and the spread
   (sigma 0.45 to 0.85) are the persona's own for life: traits of its motor
@@ -3602,7 +3659,8 @@ minute like any call.
   `/docs` (admin scope; `server.docs: false` removes it).
 - The document marks every member of an answer as required that is always
   sent, `null` when there is nothing (F76). Optional are the few that are
-  left out: `advisories`, a `seed` a key may not see, a persona's
+  left out: `advisories`, a `behavior`'s `consent` where no dialog was
+  looked for, a `seed` a key may not see, a persona's
   `fingerprint` that was not asked for, a problem's `request_id`. A member
   of a request is optional unless the request is refused without it.
 - Liveness `/healthz` (no dependency), readiness `/readyz` (the database
@@ -3996,8 +4054,15 @@ As built (the OpenAPI document is the contract):
 - `pacing` (`applied`, `request_ignored`, `waited_ms`) and `behavior`
   (`applied`: `policy` or `request`, `request_ignored`, `scroll_depth`,
   `scroll_reached`, `scroll_ended_by`: `depth`, `patience` or `page`,
-  `patience_ms`, `dwell_ms`, `referer_strategy`, `moves`, `notches`) say
-  what applied.
+  `patience_ms`, `dwell_ms`, `referer_strategy`, `moves`, `notches`, and
+  `consent` where the persona was asked to answer a consent dialog: its
+  `outcome` (`not_seen`, `answered`, `no_control`, `not_on_control`,
+  `still_shown`), `platform` (`text` for the fallback by visible text,
+  null when none showed), `asked` and `answered` (`reject` or `accept`,
+  null when nothing was pressed) and `layer` (1, 2 where the persona
+  opened the dialog's settings, null when none showed); left out for a still visit, a flow, a
+  site whose policy says `consent: leave` and a result of before 2.2,
+  §10.4, F89) say what applied.
   They, `console` and `side_effects` are kept with the result (F36): the
   answer of `POST /v1/fetch`, `GET /v1/results/{id}` and an item's result
   in a job say the same. A result keeps at most the first 1000 entries of
@@ -4635,6 +4700,7 @@ domains:
     robots: enforce
     cache: { shared: false, max_ttl: 6h, ttl: 10m }
     referer_strategy: search_engine
+    consent: reject
     min_dwell: 2s
     behavior_locked: false
     cooldowns: { rate_limited: 2h, forbidden: 24h }
@@ -4679,6 +4745,30 @@ one). `cache.shared` (false) says that the site shows every key the same
 and one key's page may serve another's; `cache.max_ttl` bounds how long
 its results are served, inside the configuration's; `cache.ttl` is what a
 request gets that does not name `cache_ttl_s` (nothing unless set).
+`consent` is what a persona at level 3 and on a warm-up visit answers the
+site's consent dialog (§10.4, F89, D56): `reject` unless set (everything
+not essential refused, on the settings layer where the first shows no
+refusal), `accept`, or `leave` (no dialog looked for, as before 2.2).
+
+Consent dialogs (`policies/consent-dialogs.yaml`, F89, [ADR
+0018](adr/0018-consent-dialogs-answered-by-hand.md)): the recognisers
+Kage sends with every navigation that answers a dialog. `look` (0 s, at
+most 10 s: no wait unless an operator sets one) is the longest a persona waits for a dialog a platform's
+marker announces; `platforms` (at most 64, looked for in order) each
+have an `id` (lower case, digits, `_` and `-`, at most 40, unique, not
+`text`), `marker`, `dialog` (at least one), `reject` and `accept` (CSS
+selectors, at most 8 each, at most 300 characters), an optional
+`shadow_host` (the element whose open shadow root holds the dialog) and
+an optional settings layer: `settings` (the control that opens it),
+`panel` (the layer), `panel_reject`, `panel_save` and `choices` (the
+checkboxes or switches of the purposes that are not essential; a save
+needs `panel` and `choices`), CSS selectors bounded the same way; `text` is the fallback by visible text:
+`container` words that mark a dialog, `reject`, `accept`, `settings`,
+`panel_reject` and `save` what its buttons say (at most 256 each,
+lower case, compared after the page's text is folded the same way). The
+file is optional: a directory without it recognises no dialog. It is
+validated and reloaded with the other policy files, and `kage config
+check` reports how many platforms it names.
 Reloaded on file change with typed validation (unknown keys rejected,
 semantic checks, every named pacing profile must exist, a duration at
 most ten years, `3650d`, as everywhere a duration is read: QA round three
@@ -5110,7 +5200,11 @@ are gzip-compressed on disk.
   `robots_no_scout`, `robots_enforced`, `robots_ignored`) and
   `kage_cache_requests_total{result}` (`hit`, `miss`, `stored`,
   `bypass` for a result the cache does not keep, and `joined` for a
-  request that waited for an identical one under way). The scheduler's `kage_queue_depth{kind}` and
+  request that waited for an identical one under way). A persona's answer
+  to a consent dialog adds `kage_consent_dialogs_total{engine,platform,outcome,layer}`
+  (one per page that asked, §10.4: the outcome of the report, the platform
+  an id the navigation named, `text`, `none` when no dialog showed, or
+  `other`, so that a sidecar cannot grow the series; F89). The scheduler's `kage_queue_depth{kind}` and
   `kage_scheduler_wait_seconds{kind}` have a `job` kind for what jobs have
   in the queue.
   `/metrics` is one exposition: the process's recorder (histograms of

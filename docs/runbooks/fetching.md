@@ -370,6 +370,61 @@ Three in a row from one domain, across personas, leave it alone for
 30 s, twice as long with every further one, up to 10 min
 (`scheduler.server_errors`); any other answer ends the row.
 
+## Consent dialogs
+
+A persona at level 3 answers a site's cookie or consent dialog before it
+starts reading, by hand: a short pause, the pointer to the control and a
+click, like every other click it makes (spec §10.4, [ADR
+0018](../adr/0018-consent-dialogs-answered-by-hand.md)). It refuses
+everything that is not essential unless the site's policy says otherwise
+(`policies/domains.yaml`):
+
+```yaml
+domains:
+  "news.example":
+    consent: accept   # reject (the default), accept, or leave
+```
+
+`leave` looks for no dialog, as before 2.2. Warm-up visits answer as
+their site's policy says; a still visit (level 2) and a flow answer
+nothing. Where a dialog's first layer has no refusal, the persona opens
+its settings and clicks a plain "Reject all" there, else a "Save" whose
+choices all read off; it never turns a choice, and leaves the dialog
+otherwise. The site keeps the answer in the
+persona's profile, so its next visit sees no dialog; there is nothing in
+Kage's database to clear. To have a persona asked again, the site's own
+cookie has to go, which only a new profile does (`kage persona retire`).
+
+What a page came to is in its result, `behavior.consent`; its `layer`
+is 1 for the dialog's first layer, 2 where the persona opened its
+settings:
+
+| `outcome` | What happened | What to do |
+|---|---|---|
+| `not_seen` | No dialog the recognisers know showed | Nothing, unless the page shows one: then add its platform to `consent-dialogs.yaml` |
+| `answered` | Clicked, and the dialog went away (on layer 2: its settings refused or saved with everything off) | Nothing |
+| `no_control` | Layer 1: no control for the answer came into the window, and no settings the file names; left as it was. Layer 2: the settings opened, and they had no plain refusal and no save with every choice off (or never opened); left there | Name the platform's settings layer in `consent-dialogs.yaml` if it is missing; or accept for that site if the page behind the dialog is what you need, or leave it |
+| `not_on_control` | Something covered the control; nothing was clicked | Look at a screenshot of the page; usually a second overlay |
+| `still_shown` | Clicked, and the dialog stayed | The selectors in the file likely name the wrong control: fix them |
+
+`kage_consent_dialogs_total{engine,platform,outcome,layer}` counts them, warm-up visits included; a rise
+of `not_on_control` or `still_shown` for one platform usually means the
+platform changed its markup.
+
+The recognisers are `policies/consent-dialogs.yaml`: per platform a
+marker, the dialog, the shadow root's host where there is one, the
+refusing and accepting controls, and the settings layer (`settings`,
+`panel`, `panel_reject`, `panel_save`, `choices`) as CSS selectors; a
+`choices` selector that matches nothing, or a platform with no `panel`,
+means no save is ever clicked; then words in six languages for dialogs no
+platform's selectors find (`panel_reject` holds only words that refuse
+everything: a bare "Reject" on a settings layer is often one purpose's). Edit it like the other
+policy files: it is checked and reloaded on save, an invalid version keeps
+the last good one and raises an alert, and `kage config check` reports
+how many platforms it names. A directory without the file recognises no
+dialog and raises no alert, also when the file is deleted while Kage
+runs; to turn answers off, set `consent: leave`. Dialogs inside frames and in closed shadow roots are not seen.
+
 ## The forwarder
 
 Every persona's browser and http client is given kage's own forwarder as
