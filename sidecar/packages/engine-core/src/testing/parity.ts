@@ -4359,6 +4359,28 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(presses.filter((event) => event.key === '\u0000')).toEqual([]);
     });
 
+    it('types capitals its layout lacks, more than it has spare keys, with Shift held while keys are lent again (the review of F229)', async () => {
+      // Capitals are typed with Shift on their small letter's key (F244);
+      // a key lent again while Shift is down announces a new keyboard
+      // under the held modifier.
+      const text = 'АБВГД ЕЖЗИЙ КЛМНО ПРСТУ ФХЦЧШ';
+      const report = await typeIntoField('lent-capitals', text);
+      const { holds } = keysAndHolds(report);
+      const presses = report.events.filter((event) => event.type === 'keydown');
+      const letters = presses.filter((event) => /^[А-Ш]$/.test(event.key ?? ''));
+      measured('capitals past the spare keys', {
+        letters: letters.map(
+          (event) => `${event.key ?? ''}/${event.code ?? ''}/${String(event.shift)}`,
+        ),
+        holds: holds.map(([key, code, held]) => `${key}/${code}:${held}`),
+      });
+      expect(report.field).toBe(text);
+      expect(letters).toHaveLength(25);
+      expect(letters.filter((event) => event.code !== '' || event.shift !== true)).toEqual([]);
+      expect(presses.filter((event) => event.key === '\u0000')).toEqual([]);
+      expect(holds.filter(([, , held]) => held < 30)).toEqual([]);
+    });
+
     it('presses Shift again only a moment after it came up (F270)', async () => {
       // `A`, `b`, `C`: Shift came up for `b` and went down again for `C`
       // within a few milliseconds of its release, which no finger does. A

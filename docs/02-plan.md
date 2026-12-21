@@ -2265,8 +2265,9 @@ Rounds D to F and their reviews found these:
   named in Chrome, but held 0 to 1 ms and 0 to 13 ms after the key before,
   in both engines. Fixed: the text's own keys are lent again while it is
   typed, each to the character needed soonest, from one not needed soon,
-  once up for 60 ms, and 60 ms or more before the press; lending at the
-  press stays for a text that gets few keys (another typing holds them).
+  once up for 60 ms, and 60 ms or more before the press; a text that gets
+  few keys (another typing holds them) can still wait up to 60 ms out of
+  a hold, as lending at the press does where it is left.
   X11 tests and parity cases in both engines, one with dead keys composing
   while keys are lent again.
 - **F230 (low):** L2's acceptance takes one lock for every key and checks
