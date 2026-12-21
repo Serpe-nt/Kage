@@ -626,12 +626,23 @@ fn only_a_persona_that_fits_the_request_serves_it() {
     assert_eq!(served_by(|work| work.pin = Some(id(4))), Ok(id(4)));
     assert_eq!(served_by(|work| work.pin = Some(id(0))), later);
     assert_eq!(served_by(|work| work.pin = Some(id(77))), nobody);
+    // On the http path (level 1), where every persona that may serve has
+    // no http path: it never will be served, and it is told so, not that
+    // nobody is there (ADR 0017).
+    let browser_only = Err((Refusal::LevelUnavailable, None));
     assert_eq!(
         served_by(|work| {
             work.pin = Some(id(1));
             work.render = Render::Http;
         }),
-        nobody
+        browser_only
+    );
+    assert_eq!(
+        served_by(|work| {
+            work.engines = vec![Engine::Firefox];
+            work.render = Render::Http;
+        }),
+        browser_only
     );
     assert_eq!(
         served_by(|work| {
@@ -1734,6 +1745,7 @@ fn refusal_names_are_the_reasons_callers_get() {
             "plain_exit_unavailable",
             "server_errors",
             "crawl_delay",
+            "level_unavailable",
         ],
     );
 }
