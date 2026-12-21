@@ -29,6 +29,7 @@ use std::fmt;
 
 use kage_core::domain::{ClaimedOs, Engine};
 use wreq::header::{ACCEPT, ACCEPT_ENCODING, HeaderValue, USER_AGENT};
+use wreq::http2::{StreamDependency, StreamId};
 use wreq_util::{Emulation, Platform, Profile};
 
 /// The browser family a profile belongs to. It decides the header order.
@@ -134,6 +135,10 @@ pub struct OwnProfile {
     /// its order, in the names wreq's `TlsOptions::curves_list` takes;
     /// `None` keeps the base's.
     pub curves_list: Option<&'static str>,
+    /// The weight field of the priority in a request's HTTP/2 `HEADERS`
+    /// frame, as sent (one less than the weight it means), on no stream
+    /// and not exclusive; `None` keeps the base's.
+    pub headers_weight: Option<u8>,
 }
 
 impl OwnProfile {
@@ -176,18 +181,19 @@ pub const FIREFOX_156_GROUPS: &str = "X25519MLKEM768:X25519:P-256:P-384:P-521";
 ///
 /// - **`firefox_156`** (2026-12-21): Firefox 156, which the Camoufox
 ///   156.0.1 build of the Firefox engine is. `firefox_151` with Firefox
-///   156's 15 cipher suites and its five key exchange groups (no finite
-///   field groups); its extensions and their order, signature algorithms,
-///   key shares, HTTP/2 settings and navigation headers are the base's, and
-///   its
-///   `Accept-Language` follows the rule of Firefox 147 and later
-///   ([`crate::headers::accept_language`]).
+///   156's 15 cipher suites, its five key exchange groups (no finite
+///   field groups) and the weight 42 (sent as 41) of a request's `HEADERS`
+///   frame, where `firefox_151` sends 22; its extensions and their order
+///   and content, signature algorithms, key shares, HTTP/2 settings and
+///   navigation headers are the base's, and its `Accept-Language` follows
+///   the rule of Firefox 147 and later ([`crate::headers::accept_language`]).
 pub const OWN_PROFILES: &[OwnProfile] = &[OwnProfile {
     family: Family::Firefox,
     major: 156,
     base: "firefox_151",
     cipher_list: Some(FIREFOX_156_CIPHERS),
     curves_list: Some(FIREFOX_156_GROUPS),
+    headers_weight: Some(41),
 }];
 
 /// Kage's own profile with this name, if there is one.
@@ -408,6 +414,11 @@ impl ProfileChoice {
             if let Some(groups) = own.curves_list {
                 tls.curves_list = Some(Cow::Borrowed(groups));
             }
+        }
+        if let (Some(weight), Some(http2)) = (own.headers_weight, emulation.http2_options.as_mut())
+        {
+            http2.headers_stream_dependency =
+                Some(StreamDependency::new(StreamId::zero(), weight, false));
         }
         let Some((_, base_major)) = family_and_major(own.base) else {
             return;
@@ -780,9 +791,9 @@ mod tests {
     use super::{
         BROWSER_ONLY_MAJORS, CHROME_155_NEEDS, CLAIMED_OSES, FIREFOX_156_CIPHERS,
         FIREFOX_156_GROUPS, Family, MAPPED_MAJORS, OWN_PROFILES, ProfileChoice, ProfileError,
-        VERIFIED_MAJORS, check_engine_majors, chrome_brands, derive, family_and_major, majors,
-        mapped_majors, mapping_table, newest_major, os_named, own_majors, own_profile,
-        own_profile_named, present_major, profile_names, resolve,
+        StreamDependency, StreamId, VERIFIED_MAJORS, check_engine_majors, chrome_brands, derive,
+        family_and_major, majors, mapped_majors, mapping_table, newest_major, os_named, own_majors,
+        own_profile, own_profile_named, present_major, profile_names, resolve,
     };
 
     /// The newest profiles of wreq-util 0.2.0, as `docs/versions.md` records
@@ -1005,6 +1016,72 @@ mod tests {
 
     /// Kage's own profiles (ADR 0017): what each one changes of its base,
     /// and that the rest is the base's.
+    /// The IANA code point of a cipher suite or group as BoringSSL names
+    /// it, in the capture's hex.
+    fn code_point(name: &str) -> &'static str {
+        match name {
+            "TLS_AES_128_GCM_SHA256" => "1301",
+            "TLS_AES_256_GCM_SHA384" => "1302",
+            "TLS_CHACHA20_POLY1305_SHA256" => "1303",
+            "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256" => "c02b",
+            "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256" => "c02f",
+            "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256" => "cca9",
+            "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256" => "cca8",
+            "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384" => "c02c",
+            "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384" => "c030",
+            "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA" => "c009",
+            "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA" => "c00a",
+            "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA" => "c013",
+            "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA" => "c014",
+            "TLS_RSA_WITH_AES_128_GCM_SHA256" => "009c",
+            "TLS_RSA_WITH_AES_256_GCM_SHA384" => "009d",
+            "TLS_RSA_WITH_AES_128_CBC_SHA" => "002f",
+            "TLS_RSA_WITH_AES_256_CBC_SHA" => "0035",
+            "X25519MLKEM768" => "11ec",
+            "X25519" => "001d",
+            "P-256" => "0017",
+            "P-384" => "0018",
+            "P-521" => "0019",
+            "ffdhe2048" => "0100",
+            "ffdhe3072" => "0101",
+            other => panic!("no code point known for {other}"),
+        }
+    }
+
+    #[test]
+    fn the_lists_kage_builds_are_the_captures_code_points() {
+        for own in OWN_PROFILES {
+            let capture = crate::selftest::browser_capture(own.family.engine().as_str(), own.major)
+                .and_then(|capture| capture.tls)
+                .unwrap_or_else(|| panic!("{}: no capture with its lists", own.name()));
+            for os in CLAIMED_OSES {
+                let tls = ProfileChoice::named(&own.name(), os)
+                    .unwrap()
+                    .transport()
+                    .tls_options
+                    .unwrap();
+                let codes = |list: Option<&str>| -> Vec<&str> {
+                    list.unwrap_or_default()
+                        .split(':')
+                        .map(code_point)
+                        .collect()
+                };
+                assert_eq!(
+                    codes(tls.cipher_list.as_deref()),
+                    capture.ciphers,
+                    "{} {os}",
+                    own.name()
+                );
+                assert_eq!(
+                    codes(tls.curves_list.as_deref()),
+                    capture.groups,
+                    "{} {os}",
+                    own.name()
+                );
+            }
+        }
+    }
+
     #[test]
     fn kages_own_profiles_are_their_base_with_what_the_capture_showed() {
         assert_eq!(OWN_PROFILES.len(), 1);
@@ -1069,10 +1146,20 @@ mod tests {
         );
         theirs.curves_list.clone_from(&mine.curves_list);
         assert_eq!(format!("{theirs:?}"), format!("{mine:?}"));
+        // HTTP/2: the base's options, but the weight of a request's
+        // HEADERS frame, which Camoufox 156 sends as 41 (42 meant).
+        let http2 = |choice: &ProfileChoice| choice.transport().http2_options.unwrap();
+        let (mut theirs, mine) = (http2(&base), http2(&ours));
         assert_eq!(
-            format!("{:?}", base.transport().http2_options),
-            format!("{:?}", ours.transport().http2_options)
+            mine.headers_stream_dependency,
+            Some(StreamDependency::new(StreamId::zero(), 41, false))
         );
+        assert_eq!(
+            theirs.headers_stream_dependency,
+            Some(StreamDependency::new(StreamId::zero(), 21, false))
+        );
+        theirs.headers_stream_dependency = mine.headers_stream_dependency;
+        assert_eq!(format!("{theirs:?}"), format!("{mine:?}"));
 
         // Identity: the base's values with the version moved.
         for os in CLAIMED_OSES {
@@ -1141,14 +1228,34 @@ mod tests {
         // it, D29) and Chrome stable 155/156. wreq-util 0.2.0 has neither;
         // Firefox 156 has Kage's own profile (ADR 0017), and nothing has
         // Chrome 155 or the majors below (spec §6.1 step 4, risk R7).
-        assert_eq!(VERIFIED_MAJORS, [(Engine::Firefox, 156)]);
-        assert_eq!(own_majors(Family::Firefox), [156]);
-        assert_eq!(own_majors(Family::Chrome), Vec::<u32>::new());
+        // A verified major resolves, on every system, to Kage's own profile
+        // of that major; a browser-only one resolves to nothing.
+        for &(engine, major) in VERIFIED_MAJORS {
+            for os in CLAIMED_OSES {
+                let resolved = resolve(engine, major, os).unwrap();
+                assert_eq!(resolved.browser_major, major);
+                assert!(resolved.choice.own().is_some(), "{engine} {major} {os}");
+            }
+        }
+        // Kage's own majors of a family are its own profiles' majors.
+        for family in [Family::Firefox, Family::Chrome] {
+            let own: Vec<u32> = OWN_PROFILES
+                .iter()
+                .filter(|own| own.family == family)
+                .map(|own| own.major)
+                .collect();
+            assert_eq!(own_majors(family), own, "{family:?}");
+        }
+        for &(engine, major) in BROWSER_ONLY_MAJORS {
+            for os in CLAIMED_OSES {
+                assert_eq!(resolve(engine, major, os), None, "{engine} {major} {os}");
+            }
+        }
         for (engine, major) in [
             (Engine::Firefox, 152),
             (Engine::Firefox, 155),
             (Engine::Firefox, 157),
-            (Engine::Chromium, 156),
+            (Engine::Chromium, 157),
             (Engine::Chromium, 150),
             (Engine::Chromium, 155),
             (Engine::Chromium, 156),
