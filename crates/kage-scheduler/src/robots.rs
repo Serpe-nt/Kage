@@ -1000,6 +1000,7 @@ mod tests {
             ready,
             ready_at: None,
             http: false,
+            level_one: false,
             network: Network::of(None, None),
         }
     }

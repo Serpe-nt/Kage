@@ -139,6 +139,7 @@ fn persona(number: u8) -> PersonaView {
         ready: true,
         ready_at: None,
         http: true,
+        level_one: true,
         network: Network::of(
             Some(IpAddr::V4(Ipv4Addr::new(198, 51, number, 10))),
             Some(&format!("AS{}", 64_500 + u32::from(number))),
@@ -562,6 +563,7 @@ fn only_a_persona_that_fits_the_request_serves_it() {
     not_ready.ready = false;
     let mut browser_only = persona(1);
     browser_only.http = false;
+    browser_only.level_one = false;
     let mut french = persona(2);
     french.country = "FR".parse().ok();
     let mut nowhere = persona(4);
@@ -643,6 +645,15 @@ fn only_a_persona_that_fits_the_request_serves_it() {
             work.render = Render::Http;
         }),
         browser_only
+    );
+    // One whose major has a profile but that has no http path for now (it
+    // could not gain it at the last start): nobody, not unavailable.
+    assert_eq!(
+        served_by(|work| {
+            work.pin = Some(id(4));
+            work.render = Render::Http;
+        }),
+        nobody
     );
     assert_eq!(
         served_by(|work| {
