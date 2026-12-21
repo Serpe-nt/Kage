@@ -143,13 +143,21 @@ export class Human {
   /** Whether the wheel turned since the page was last seen at rest. */
   private mayGlide = false;
   /**
-   * What the hand did last: a key (its physical key, or a chord's keys
-   * joined with `+`; when it went down and up), or the mouse (when it was last used). The next key keeps a
-   * typist's gap to the last key (F244), or the time the hand takes from
-   * the mouse to the keyboard (the review of #115). `null` before any.
+   * What the hand did last: a key (its physical key, with or without the
+   * modifiers it was pressed with; when it went down, and when it and
+   * each of the modifiers that came up with it last came up), or the mouse
+   * (when it was last used). The next key keeps a typist's gap to the last
+   * key (F244), or the time the hand takes from the mouse to the keyboard
+   * (the review of #115), and no key of it goes down before a moment after
+   * it last came up (F270). `null` before any.
    */
   private lastInput:
-    | { readonly kind: 'key'; readonly key: string; readonly downAt: number; readonly upAt: number }
+    | {
+        readonly kind: 'key';
+        readonly key: string;
+        readonly downAt: number;
+        readonly ups: ReadonlyMap<string, number>;
+      }
     | { readonly kind: 'pointer'; readonly at: number }
     | null = null;
   /**
@@ -545,6 +553,9 @@ export class Human {
     // The last key of the text that went down (not a modifier), and when
     // it went down and up: what the next key keeps its gap to.
     let last: { key: string; downAt: number; upAt: number } | null = null;
+    // When `Shift` and `AltGraph` last came up: the next key that needs
+    // one waits for it too (F270).
+    const modifierUps = new Map<string, number>();
     // A dead key waits for its letter: a stop between the two would leave
     // the browser composing, so the letter still comes, on its own time.
     let composing = false;
@@ -556,9 +567,20 @@ export class Human {
       const plan = planTyping(text, (key) => device.levelsOf(key), profile, random, options);
       // The first key keeps its gap to what the hand did last, drawn after
       // the plan: the plan of a text is the same whatever came before.
-      const first = plan.actions.find((action) => action.action === 'down');
-      if (first !== undefined) {
-        await this.beforeKey(this.physicalOf(first.key), signal);
+      // The text's first key, and the modifiers that go down before it.
+      const firstKeys: string[] = [];
+      for (const action of plan.actions) {
+        if (action.action !== 'down') {
+          continue;
+        }
+        firstKeys.push(action.key);
+        if (action.key !== 'Shift' && action.key !== 'AltGraph') {
+          break;
+        }
+      }
+      const firstKey = firstKeys.at(-1);
+      if (firstKey !== undefined) {
+        await this.beforeKey(this.physicalOf(firstKey), firstKeys.slice(0, -1), signal);
       }
       this.lastInput = null;
       let started = this.clock.now();
@@ -599,8 +621,11 @@ export class Human {
           }
         } else if (down.includes(action.key)) {
           await device.keyUp(action.key);
-          if (last?.key === action.key) {
+          if (last !== null && last.key === action.key) {
             last.upAt = this.clock.now();
+          }
+          if (action.key === 'Shift' || action.key === 'AltGraph') {
+            modifierUps.set(action.key, this.clock.now());
           }
           const at = down.lastIndexOf(action.key);
           if (at >= 0) {
@@ -611,11 +636,12 @@ export class Human {
       await device.flush();
       this.counts.typos += plan.typos;
       if (last !== null) {
+        const key = this.physicalOf(last.key);
         this.lastInput = {
           kind: 'key',
-          key: this.physicalOf(last.key),
+          key,
           downAt: last.downAt,
-          upAt: last.upAt,
+          ups: new Map([...modifierUps, [key, last.upAt]]),
         };
       }
     } finally {
@@ -690,10 +716,21 @@ export class Human {
    * key that follows either, so the stream does not depend on the clock:
    * after a key its gap and its release's wait, after the mouse the way to
    * the keyboard, each drawn again while outside its bounds; a key the hand
-   * did nothing before draws nothing. A chord is the same key as the last
-   * when its modifiers and its key are (`Shift+Tab` again).
+   * did nothing before draws nothing. A key is the same as the last with
+   * or without the modifiers either was pressed with (`Tab`, then
+   * `Shift+Tab`: one finger on one key; F270, where the two were two
+   * keys), and any key the two share, a modifier too (`Shift` of `A` and
+   * of `B`), goes down a moment after it last came up (F270: `Shift` went
+   * down again as it came up).
+   *
+   * @param physical the key, as {@link physicalKey} names it.
+   * @param modifiers the modifiers that go down before it, by name.
    */
-  private async beforeKey(physical: string, signal?: AbortSignal): Promise<void> {
+  private async beforeKey(
+    physical: string,
+    modifiers: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<void> {
     const last = this.lastInput;
     const { profile, random } = this.parts;
     let at = Number.NEGATIVE_INFINITY;
@@ -703,7 +740,13 @@ export class Human {
       const same = physical === last.key;
       const gap = same ? drawKeyRepeat(profile, random) : drawKeyInterval(profile, random);
       const repress = random.uniform(REPRESS_MS[0], REPRESS_MS[1]);
-      at = Math.max(last.downAt + gap, same ? last.upAt + repress : 0);
+      at = last.downAt + gap;
+      for (const key of [physical, ...modifiers]) {
+        const up = last.ups.get(key);
+        if (up !== undefined) {
+          at = Math.max(at, up + repress);
+        }
+      }
     }
     const { away } = this;
     if (away !== null) {
@@ -723,10 +766,12 @@ export class Human {
   /** Presses a key while holding others, as for a keyboard shortcut. */
   async chord(modifiers: readonly string[], key: string): Promise<void> {
     const { device, profile, random } = this.parts;
-    const physical = [...modifiers, physicalKey(key, device.levelsOf(key))].join('+');
+    const physical = physicalKey(key, device.levelsOf(key));
     await this.uncovered();
-    await this.beforeKey(physical);
+    await this.beforeKey(physical, modifiers);
     this.lastInput = null;
+    // When the key and each modifier came up (F270).
+    const ups = new Map<string, number>();
     // Keys down, in the order they went down: a display that refuses a
     // key half way leaves none of the others down.
     const down: string[] = [];
@@ -742,17 +787,16 @@ export class Human {
       await this.clock.sleep(Math.max(35, random.normal(profile.typing.hold, 14)));
       await device.keyUp(key);
       down.pop();
+      ups.set(physical, this.clock.now());
       for (const modifier of [...modifiers].reverse()) {
         await this.clock.sleep(random.uniform(10, 60));
         await device.keyUp(modifier);
         down.pop();
+        ups.set(modifier, this.clock.now());
       }
-      // The chord is up once its last key is: the same chord again waits
-      // for that one (its first modifier goes down first).
-      const upAt = this.clock.now();
       await device.flush();
       this.counts.keys += 1 + modifiers.length;
-      this.lastInput = { kind: 'key', key: physical, downAt, upAt };
+      this.lastInput = { kind: 'key', key: physical, downAt, ups };
     } finally {
       for (const held of down.reverse()) {
         await device.keyUp(held).catch(() => undefined);

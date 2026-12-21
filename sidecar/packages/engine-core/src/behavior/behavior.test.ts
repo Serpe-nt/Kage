@@ -34,7 +34,14 @@ import {
 } from './pace.js';
 import { HUMAN_BOUNDS, MOTOR_PROFILE_LABEL, motorProfile, profileVector } from './profile.js';
 import { drawDwell, planFlick, readingPause, scrollsBack } from './scroll.js';
-import { REPRESS_MS, drawHandTravel, drawKeyRepeat, keyIntervals, planTyping } from './typing.js';
+import {
+  REPRESS_MS,
+  drawHandTravel,
+  drawKeyInterval,
+  drawKeyRepeat,
+  keyIntervals,
+  planTyping,
+} from './typing.js';
 
 /** Twenty personas, as many as the pool has proxies. */
 const SEEDS = Array.from({ length: 20 }, (_unused, index) =>
@@ -1632,7 +1639,7 @@ describe('a persona at its mouse and keyboard', () => {
     expect(20_000 / gaps.slice(0, 19).reduce((sum, gap) => sum + gap, 0)).toBeLessThan(7);
   });
 
-  it('presses a chord again as the same keys again, and another chord as other keys (the review of #115)', async () => {
+  it('presses a chord again as the same keys again, its key with another modifier as the same key, and another key as another (the review of #115, F270)', async () => {
     // The chord's first modifier was compared with the last chord's key:
     // Shift+Tab again got a key interval, and no wait for Shift to come up.
     const keys: [string, string, number][] = [];
@@ -1646,6 +1653,7 @@ describe('a persona at its mouse and keyboard', () => {
       await parts.human.chord(['Shift'], 'Tab');
     }
     await parts.human.chord(['Alt'], 'Tab');
+    await parts.human.chord(['Control'], 'Home');
     const at = (action: string, key: string) =>
       keys.filter(([what, which]) => what === action && which === key).map(([, , when]) => when);
     const shiftDowns = at('down', 'Shift');
@@ -1661,15 +1669,20 @@ describe('a persona at its mouse and keyboard', () => {
         REPRESS_MS[0] - 0.11,
       );
     }
-    // Another chord: a key interval from the last chord's key.
-    const other = (at('down', 'Alt')[0] ?? 0) - (tabDowns[19] ?? 0);
+    // Tab with another modifier: the same key tapped again (F270: it was
+    // another key, a key interval from the last).
+    const altTab = (at('down', 'Alt')[0] ?? 0) - (tabDowns[19] ?? 0);
+    expect(altTab).toBeGreaterThanOrEqual(HUMAN_BOUNDS.keyRepeatMs[0] - 0.11);
+    // A chord on another key: a key interval from the last chord's key.
+    const other = (at('down', 'Control')[0] ?? 0) - (tabDowns[20] ?? 0);
     expect(other).toBeGreaterThanOrEqual(HUMAN_BOUNDS.keyIntervalMs[0] - 0.11);
   });
 
-  it('draws a key tapped again and the hand’s way to the keyboard inside their bounds, none piled on a bound (the review of #115)', () => {
+  it('draws a key interval, a key tapped again and the hand’s way to the keyboard inside their bounds, none piled on a bound (the review of #115, F270)', () => {
     // Clamped, a fast hand's draws sat on 140 ms (a third of them) and on
     // 250 ms (two in five): a select's arrows at one fixed pace.
     for (const [draw, [min, max], label] of [
+      [drawKeyInterval, HUMAN_BOUNDS.keyIntervalMs, 'interval'],
       [drawKeyRepeat, HUMAN_BOUNDS.keyRepeatMs, 'repeat'],
       [drawHandTravel, HUMAN_BOUNDS.handTravelMs, 'travel'],
     ] as const) {
@@ -1688,6 +1701,76 @@ describe('a persona at its mouse and keyboard', () => {
     const hand = motorProfile(seed);
     expect(drawKeyRepeat(hand, stream('again'))).toBe(drawKeyRepeat(hand, stream('again')));
     expect(drawHandTravel(hand, stream('again'))).toBe(drawHandTravel(hand, stream('again')));
+  });
+
+  it('presses Shift again in a text only a moment after it came up (F270)', () => {
+    // `A`, `b`, `C`: Shift came up for `b` and went down for `C` 5 to 30
+    // ms later, or as it came up; a finger lifts a key before it presses
+    // it again, as for any key (F202).
+    const text = 'AbCdEfGhIjKlMnOpQrSt UvWxYz'.repeat(3);
+    for (let index = 0; index < 160; index += 1) {
+      const each = index.toString(16).padStart(64, '0');
+      const plan = planTyping(text, usLayout, motorProfile(each), stream('shift-again', each), {
+        typos: false,
+      });
+      let up: number | null = null;
+      for (const action of plan.actions.filter((entry) => entry.key === 'Shift')) {
+        if (action.action === 'up') {
+          up = action.t;
+        } else if (up !== null) {
+          expect(action.t - up).toBeGreaterThanOrEqual(REPRESS_MS[0] - 0.11);
+        }
+      }
+      // And the text's intervals stay inside the spec.
+      for (const interval of keyIntervals(plan.actions)) {
+        expect(interval).toBeGreaterThanOrEqual(HUMAN_BOUNDS.keyIntervalMs[0] - 0.11);
+        expect(interval).toBeLessThanOrEqual(HUMAN_BOUNDS.keyIntervalMs[1] + 0.11);
+      }
+    }
+  });
+
+  it('presses a key with and without Shift as one key, and a modifier two presses share only after it came up (F270)', async () => {
+    // `a` then `A` were two keys: a key interval and no wait for the key's
+    // release. `A` then `B` waited for neither key, and Shift went down
+    // again as it came up.
+    for (const each of SEEDS.slice(0, 8)) {
+      const keys: [string, string, number][] = [];
+      let now = () => 0;
+      const parts = rig({
+        hand: each,
+        onKey: (key) => keys.push(['down', key, now()]),
+        onKeyUp: (key) => keys.push(['up', key, now()]),
+      });
+      now = parts.elapsed;
+      for (const key of ['a', 'A', 'B', 'b', 'C']) {
+        await parts.human.press(key);
+      }
+      await parts.human.type('Dx', { typos: false });
+      await parts.human.press('E');
+      const at = (action: string, key: string) =>
+        keys.filter(([what, which]) => what === action && which === key).map(([, , when]) => when);
+      const [aDown = 0] = at('down', 'a');
+      const [aUp = 0] = at('up', 'a');
+      const shiftDowns = at('down', 'Shift');
+      const shiftUps = at('up', 'Shift');
+      // `A` after `a`: the same key tapped again, a moment after it came up.
+      expect((shiftDowns[0] ?? 0) - aDown).toBeGreaterThanOrEqual(
+        HUMAN_BOUNDS.keyRepeatMs[0] - 0.11,
+      );
+      expect((shiftDowns[0] ?? 0) - aUp).toBeGreaterThanOrEqual(REPRESS_MS[0] - 0.11);
+      // Every Shift goes down a moment after the last one came up: `B`
+      // after `A`, `C` after `b`, the text's `D`, and `E` after the text.
+      expect(shiftDowns).toHaveLength(5);
+      for (let index = 1; index < shiftDowns.length; index += 1) {
+        expect((shiftDowns[index] ?? 0) - (shiftUps[index - 1] ?? 0)).toBeGreaterThanOrEqual(
+          REPRESS_MS[0] - 0.11,
+        );
+      }
+      // `b` after `B`: one key again, as for `A` after `a`.
+      const [bDown = 0] = at('down', 'b');
+      const [capitalBDown = 0] = at('down', 'B');
+      expect(bDown - capitalBDown).toBeGreaterThanOrEqual(HUMAN_BOUNDS.keyRepeatMs[0] - 0.11);
+    }
   });
 
   it('takes the time a hand takes from the mouse to the keyboard, and keeps a typist’s gap after typing (the review of #115)', async () => {

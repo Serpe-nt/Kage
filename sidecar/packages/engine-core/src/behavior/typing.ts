@@ -36,14 +36,16 @@ export const REPRESS_MS: readonly [number, number] = [15, 45];
 
 /**
  * Milliseconds from one key press to the next, drawn around the persona's
- * own median and kept inside the spec's 60 to 220 ms.
+ * own median inside the spec's 60 to 220 ms: drawn again outside them, so
+ * that none piles up on a bound (F270: clamped, a share of a fast or a
+ * slow hand's intervals were exactly 60 or 220 ms).
  */
 export function drawKeyInterval(profile: MotorProfile, random: SeededRandom): number {
-  const [minInterval, maxInterval] = HUMAN_BOUNDS.keyIntervalMs;
-  return clamp(
-    random.logNormal(profile.typing.interval, profile.typing.sigma),
-    minInterval,
-    maxInterval,
+  return drawInside(
+    random,
+    profile.typing.interval,
+    profile.typing.sigma,
+    HUMAN_BOUNDS.keyIntervalMs,
   );
 }
 
@@ -159,9 +161,20 @@ export function planTyping(
     }
     if (wanted) {
       // The modifier goes down a little before the key it is for.
-      emit(Math.max(lastPress, now - random.uniform(35, 95)), 'down', key);
+      const lead = random.uniform(35, 95);
+      let at = Math.max(lastPress, now - lead);
+      // Not before a moment after it last came up (F270): the key it is
+      // for comes as long after it as it would have.
+      const up = upAt.get(key);
+      if (up !== undefined && at < up + REPRESS_MS[0]) {
+        at = up + random.uniform(REPRESS_MS[0], REPRESS_MS[1]);
+        now = Math.max(now, at + lead);
+      }
+      emit(at, 'down', key);
     } else {
-      emit(Math.max(lastPress, now - random.uniform(5, 30)), 'up', key);
+      const at = Math.max(lastPress, now - random.uniform(5, 30));
+      emit(at, 'up', key);
+      upAt.set(key, at);
     }
     held[name] = wanted;
   };
