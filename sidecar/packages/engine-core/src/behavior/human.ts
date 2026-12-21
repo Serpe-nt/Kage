@@ -556,6 +556,10 @@ export class Human {
     // When `Shift` and `AltGraph` last came up: the next key that needs
     // one waits for it too (F270).
     const modifierUps = new Map<string, number>();
+    // When each of the text's keys last came up, by its physical key: a
+    // key after the text that shares one waits for its release (the
+    // review of F270: only the last key's was kept).
+    const keyUps = new Map<string, number>();
     // A dead key waits for its letter: a stop between the two would leave
     // the browser composing, so the letter still comes, on its own time.
     let composing = false;
@@ -611,6 +615,12 @@ export class Human {
           started += this.clock.now() - came;
         }
         if (action.action === 'down') {
+          // The plan keeps `Shift` and `AltGraph` up a moment before they go
+          // down again; a release the machine sent late keeps it too.
+          const up = modifierUps.get(action.key);
+          if (up !== undefined && this.clock.now() < up + REPRESS_MS[0]) {
+            await this.clock.sleep(up + REPRESS_MS[0] - this.clock.now());
+          }
           await device.keyDown(action.key);
           down.push(action.key);
           this.counts.keys += 1;
@@ -626,6 +636,8 @@ export class Human {
           }
           if (action.key === 'Shift' || action.key === 'AltGraph') {
             modifierUps.set(action.key, this.clock.now());
+          } else {
+            keyUps.set(this.physicalOf(action.key), this.clock.now());
           }
           const at = down.lastIndexOf(action.key);
           if (at >= 0) {
@@ -641,7 +653,7 @@ export class Human {
           kind: 'key',
           key,
           downAt: last.downAt,
-          ups: new Map([...modifierUps, [key, last.upAt]]),
+          ups: new Map([...modifierUps, ...keyUps, [key, last.upAt]]),
         };
       }
     } finally {

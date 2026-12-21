@@ -980,6 +980,8 @@ function rig(
     onKey?: (key: string) => void;
     /** Told of every key let up, after the release. */
     onKeyUp?: (key: string) => void;
+    /** How long a key's release takes to reach the display, in ms (a busy machine). */
+    keyUpTakes?: (key: string) => number;
     /** The persona whose hand it is. */
     hand?: string;
     /** What is in front of the page (F280). */
@@ -1064,6 +1066,7 @@ function rig(
       return Promise.resolve();
     },
     keyUp: (key) => {
+      now += options.keyUpTakes?.(key) ?? 0;
       log.push(`keyup ${key}`);
       options.onKeyUp?.(key);
       return Promise.resolve();
@@ -1726,6 +1729,40 @@ describe('a persona at its mouse and keyboard', () => {
         expect(interval).toBeGreaterThanOrEqual(HUMAN_BOUNDS.keyIntervalMs[0] - 0.11);
         expect(interval).toBeLessThanOrEqual(HUMAN_BOUNDS.keyIntervalMs[1] + 0.11);
       }
+    }
+  });
+
+  it('presses Shift again a moment after it came up even where its release came late (the review of F270)', async () => {
+    // The plan keeps Shift up 15 ms and more; a release the machine sent
+    // 12 ms late left less than that between it and the next press.
+    for (const each of SEEDS.slice(0, 8)) {
+      const shifts: [string, number][] = [];
+      let now = () => 0;
+      const parts = rig({
+        hand: each,
+        keyUpTakes: (key) => (key === 'Shift' ? 12 : 0),
+        onKey: (key) => {
+          if (key === 'Shift') {
+            shifts.push(['down', now()]);
+          }
+        },
+        onKeyUp: (key) => {
+          if (key === 'Shift') {
+            shifts.push(['up', now()]);
+          }
+        },
+      });
+      now = parts.elapsed;
+      await parts.human.type('AbCdEfGhIjKlMnOpQrSt', { typos: false });
+      let up: number | null = null;
+      for (const [kind, at] of shifts) {
+        if (kind === 'up') {
+          up = at;
+        } else if (up !== null) {
+          expect(at - up).toBeGreaterThanOrEqual(REPRESS_MS[0] - 0.11);
+        }
+      }
+      expect(shifts.length).toBeGreaterThanOrEqual(18);
     }
   });
 

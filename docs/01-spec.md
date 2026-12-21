@@ -1825,7 +1825,8 @@ of a stream and keep the profile and its id (the review of #115 did, with
   came up goes down again for a later character no sooner than 15 ms
   after its release (then 15 to 45 ms after it, and the character's key
   as long after the modifier as it would have been; F270: `A`, `b`, `C`
-  pressed `Shift` again 5 to 15 ms after it came up). An accent the layout has only as a dead key
+  pressed `Shift` again 5 to 15 ms after it came up), and the hand keeps
+  that wait at the display where a release went out late. An accent the layout has only as a dead key
   (`^` and `` ` `` on the German layout, `~` on Portugal's) is that dead key
   and the space bar, as a typist there types it. A key pressed right
   after another of the hand's keys, with nothing between (a `select`'s
