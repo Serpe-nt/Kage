@@ -26,6 +26,54 @@ const EXT_SIGNATURE_ALGORITHMS: u16 = 0x000d;
 const EXT_ALPN: u16 = 0x0010;
 const EXT_SUPPORTED_VERSIONS: u16 = 0x002b;
 const EXT_KEY_SHARE: u16 = 0x0033;
+const EXT_ECH: u16 = 0xfe0d;
+
+/// The extensions whose content a client writes the same on every
+/// connection, so that a capture can hold their bodies: `status_request`,
+/// `ec_point_formats`, `extended_master_secret`, `compress_certificate`,
+/// `record_size_limit`, `delegated_credentials`, `supported_versions`,
+/// `psk_key_exchange_modes` and `renegotiation_info`.
+pub const STABLE_BODIES: [u16; 9] = [
+    0x0005, 0x000b, 0x0017, 0x001b, 0x001c, 0x0022, 0x002b, 0x002d, 0xff01,
+];
+
+/// The outer `encrypted_client_hello` (draft-ietf-tls-esni): what a client
+/// sends as GREASE when the server published no ECH configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EchOuter {
+    /// The HPKE key derivation function.
+    pub kdf: u16,
+    /// The HPKE AEAD.
+    pub aead: u16,
+    /// The configuration id; random in GREASE.
+    pub config_id: u8,
+    /// The length of the encapsulated key.
+    pub enc_len: usize,
+    /// The length of the encrypted payload.
+    pub payload_len: usize,
+}
+
+impl EchOuter {
+    /// Reads the body of the extension; `None` for the inner form or a
+    /// body that is cut short.
+    fn read(mut body: Reader<'_>) -> Option<Self> {
+        if body.u8().ok()? != 0 {
+            return None;
+        }
+        let kdf = body.u16().ok()?;
+        let aead = body.u16().ok()?;
+        let config_id = body.u8().ok()?;
+        let enc = body.vec16().ok()?;
+        let payload = body.vec16().ok()?;
+        Some(Self {
+            kdf,
+            aead,
+            config_id,
+            enc_len: enc.bytes.len(),
+            payload_len: payload.bytes.len(),
+        })
+    }
+}
 
 /// Why bytes are not a `ClientHello`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -59,6 +107,10 @@ pub struct ClientHello {
     pub signature_algorithms: Vec<u16>,
     /// The groups of the key shares in `key_share`, without the keys.
     pub key_shares: Vec<u16>,
+    /// The bodies of the extensions in [`STABLE_BODIES`], in the order sent.
+    pub bodies: Vec<(u16, Vec<u8>)>,
+    /// The outer `encrypted_client_hello`, when the hello carries one.
+    pub ech: Option<EchOuter>,
 }
 
 /// Whether a value is one of the GREASE placeholders (RFC 8701): `0x0a0a`,
@@ -159,6 +211,9 @@ impl ClientHello {
             let kind = extensions.u16()?;
             let mut data = extensions.vec16()?;
             hello.extensions.push(kind);
+            if STABLE_BODIES.contains(&kind) {
+                hello.bodies.push((kind, data.bytes.to_vec()));
+            }
             // A malformed extension still counts as present; its content
             // is then left empty.
             match kind {
@@ -203,6 +258,7 @@ impl ClientHello {
                         }
                     }
                 }
+                EXT_ECH => hello.ech = EchOuter::read(data),
                 _ => {}
             }
         }
@@ -353,7 +409,7 @@ fn truncated_hash(text: &str) -> String {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{ClientHello, HelloError, hex_list, is_grease, truncated_hash};
+    use super::{ClientHello, EchOuter, HelloError, hex_list, is_grease, truncated_hash};
 
     fn vec16(payload: &[u8]) -> Vec<u8> {
         let mut bytes = u16::try_from(payload.len()).unwrap().to_be_bytes().to_vec();
@@ -457,7 +513,10 @@ pub(crate) mod tests {
             (0x002b, vec8(&u16s(&[0x4a4a, 0x0304, 0x0303]))),
             (0x001b, vec![2, 0, 2]),
             (0x44cd, vec![0, 3, 2, b'h', b'2']),
-            (0xfe0d, vec![0; 8]),
+            (
+                0xfe0d,
+                [vec![0, 0, 1, 0, 1, 0x42], vec16(&[5; 32]), vec16(&[6; 144])].concat(),
+            ),
             (0x8a8a, vec![0]),
         ];
         let ordered: Vec<(u16, Vec<u8>)> = extension_order
@@ -465,6 +524,15 @@ pub(crate) mod tests {
             .map(|index| all[*index].clone())
             .collect();
         hello_bytes(&ciphers, &ordered)
+    }
+
+    #[test]
+    fn an_inner_or_cut_short_encrypted_client_hello_is_present_but_not_read() {
+        for body in [vec![1], vec![0, 0, 1, 0, 1, 7, 0, 32, 5]] {
+            let hello = ClientHello::parse(&hello_bytes(&[0x1301], &[(0xfe0d, body)])).unwrap();
+            assert_eq!(hello.extensions, [0xfe0d]);
+            assert_eq!(hello.ech, None);
+        }
     }
 
     #[test]
@@ -491,6 +559,30 @@ pub(crate) mod tests {
         assert_eq!(hello.groups, [0x3a3a, 0x11ec, 0x001d, 0x0017, 0x0018]);
         // The groups of the key shares, in order, without the keys.
         assert_eq!(hello.key_shares, [0x3a3a, 0x001d]);
+        // The bodies that do not change between connections, in order.
+        assert_eq!(
+            hello.bodies,
+            [
+                (0x0017, vec![]),
+                (0xff01, vec![0]),
+                (0x000b, vec![1, 0]),
+                (0x0005, vec![1, 0, 0, 0, 0]),
+                (0x002d, vec![1, 1]),
+                (0x002b, vec8(&u16s(&[0x4a4a, 0x0304, 0x0303]))),
+                (0x001b, vec![2, 0, 2]),
+            ]
+        );
+        // The outer encrypted_client_hello, without its random content.
+        assert_eq!(
+            hello.ech,
+            Some(EchOuter {
+                kdf: 1,
+                aead: 1,
+                config_id: 0x42,
+                enc_len: 32,
+                payload_len: 144,
+            })
+        );
         assert_eq!(hello.signature_algorithms.len(), 8);
         assert_eq!(hello.version(), "13");
 

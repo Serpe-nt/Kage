@@ -817,6 +817,8 @@ mod tests {
                     groups: Vec::new(),
                     signature_algorithms: Vec::new(),
                     key_shares: Vec::new(),
+                    extension_bodies: std::collections::BTreeMap::new(),
+                    ech: None,
                 },
                 http2: None,
                 http1: None,
