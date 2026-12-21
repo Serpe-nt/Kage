@@ -23,8 +23,9 @@ use base64::Engine as _;
 use chrono::{DateTime, Utc};
 use kage_browser::contract::{BodyEncoding, PageResult, ScrollEnd};
 use kage_core::domain::{
-    ArtifactKind, ArtifactRef, Attempt, BehaviorDone, ClaimedOs, ConsoleEntry, Exit, FetchRecord,
-    Header, Level, PacingApplied, PersonaSummary, Render, RobotsVerdict, Timing, Visit,
+    ArtifactKind, ArtifactRef, Attempt, BehaviorDone, ClaimedOs, ConsentDone, ConsoleEntry, Exit,
+    FetchRecord, Header, Level, PacingApplied, PersonaSummary, Render, RobotsVerdict, Timing,
+    Visit,
 };
 use kage_core::ids::{ApiKeyId, ArtifactId, PersonaId, RequestId};
 use kage_core::outcome::{Block, Outcome};
@@ -394,9 +395,111 @@ pub(crate) struct BehaviorView {
     pub(crate) moves: Option<u64>,
     /// Notches of the wheel.
     pub(crate) notches: Option<u64>,
+    /// What the persona saw of a consent dialog and what it answered (F89);
+    /// left out where none was looked for: the site's policy says
+    /// `consent: leave`, the visit was still (level 2), a flow, or a
+    /// result of before 2.2.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) consent: Option<ConsentView>,
     /// The seed all of it was drawn from. Admin keys only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) seed: Option<String>,
+}
+
+/// How the persona's look for a consent dialog ended (F89).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ConsentOutcomeField {
+    /// No dialog the recognisers know showed.
+    NotSeen,
+    /// The persona clicked the answer and the dialog went away.
+    Answered,
+    /// The dialog was left with no control for the answer asked: none on
+    /// its first layer and no settings to open (`layer` 1), or no plain
+    /// refusal and no save with every choice off on the settings layer the
+    /// persona opened (`layer` 2).
+    NoControl,
+    /// The persona's hand could not come to rest on the control (something
+    /// covered it); nothing was clicked.
+    NotOnControl,
+    /// The persona clicked, and the dialog was still shown after.
+    StillShown,
+}
+
+impl ConsentOutcomeField {
+    /// The outcome a result keeps, by its name.
+    fn named(name: &str) -> Option<Self> {
+        match name {
+            "not_seen" => Some(Self::NotSeen),
+            "answered" => Some(Self::Answered),
+            "no_control" => Some(Self::NoControl),
+            "not_on_control" => Some(Self::NotOnControl),
+            "still_shown" => Some(Self::StillShown),
+            _ => None,
+        }
+    }
+}
+
+/// An answer to a consent dialog (F89).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ConsentAnswerField {
+    /// Everything not essential refused.
+    Reject,
+    /// Everything accepted.
+    Accept,
+}
+
+impl ConsentAnswerField {
+    /// The answer a result keeps, by its name.
+    fn named(name: &str) -> Option<Self> {
+        match name {
+            "reject" => Some(Self::Reject),
+            "accept" => Some(Self::Accept),
+            _ => None,
+        }
+    }
+}
+
+/// What the persona saw of a consent dialog on the page and what it
+/// answered (spec §16.5, F89). The answer is a click of its own hand, and
+/// the site keeps it in the persona's profile: the next visit sees no
+/// dialog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub(crate) struct ConsentView {
+    /// How it ended.
+    #[schema(example = "answered")]
+    pub(crate) outcome: ConsentOutcomeField,
+    /// The platform whose dialog showed (`onetrust`, `didomi`, ...), or
+    /// `text` for one recognised by what its buttons say; null when none
+    /// showed.
+    #[schema(example = "onetrust")]
+    pub(crate) platform: Option<String>,
+    /// The answer the site's policy asked for.
+    pub(crate) asked: ConsentAnswerField,
+    /// The answer the persona clicked; null when it clicked none. A save
+    /// of the settings layer with every choice off is `reject`.
+    pub(crate) answered: Option<ConsentAnswerField>,
+    /// The layer of the dialog the persona answered or left it on: 1 the
+    /// first; 2 the settings layer it opened by hand because the first
+    /// showed no refusal (one click more); null when no dialog showed.
+    #[schema(example = 1, minimum = 1, maximum = 2)]
+    pub(crate) layer: Option<u8>,
+}
+
+/// What a result keeps of a consent dialog, as the API shows it; nothing
+/// for a record it cannot read.
+fn consent_of(kept: &ConsentDone) -> Option<ConsentView> {
+    Some(ConsentView {
+        outcome: ConsentOutcomeField::named(&kept.outcome)?,
+        platform: kept.platform.clone(),
+        asked: ConsentAnswerField::named(&kept.asked)?,
+        answered: match kept.answered.as_deref() {
+            Some(answer) => Some(ConsentAnswerField::named(answer)?),
+            None => None,
+        },
+        layer: kept.layer.filter(|layer| (1..=2).contains(layer)),
+    })
 }
 
 /// One response a script of the page fetched.
@@ -933,6 +1036,7 @@ fn behavior_of(kept: &BehaviorDone, seed: Option<Seed>, viewer: &Viewer<'_>) -> 
         referer_strategy: kept.referer_strategy.into(),
         moves: kept.moves,
         notches: kept.notches,
+        consent: kept.consent.as_ref().and_then(consent_of),
         seed: seed.filter(|_| viewer.admin).map(|seed| seed.to_string()),
     }
 }
@@ -1137,6 +1241,59 @@ mod tests {
         artifacts_of, extract_of, parse_artifact, xhr_of,
     };
     use crate::handle::Handles;
+
+    /// F89: what a result keeps of a consent dialog is shown with its
+    /// names, and a record the API cannot read is left out, never shown
+    /// half.
+    #[test]
+    fn a_consent_dialog_is_shown_as_the_result_kept_it() {
+        use kage_core::domain::ConsentDone;
+
+        use super::{ConsentAnswerField, ConsentOutcomeField, consent_of};
+
+        let kept = |outcome: &str, platform: Option<&str>, asked: &str, answered: Option<&str>| {
+            ConsentDone {
+                outcome: outcome.to_owned(),
+                platform: platform.map(str::to_owned),
+                asked: asked.to_owned(),
+                answered: answered.map(str::to_owned),
+                layer: Some(1),
+            }
+        };
+        let answered =
+            consent_of(&kept("answered", Some("didomi"), "accept", Some("accept"))).unwrap();
+        assert_eq!(
+            serde_json::to_value(&answered).unwrap(),
+            json!({ "outcome": "answered", "platform": "didomi", "asked": "accept", "answered": "accept", "layer": 1 })
+        );
+        // The settings layer is said; a layer no sidecar reports is not.
+        let second = ConsentDone {
+            layer: Some(2),
+            ..kept("answered", Some("onetrust"), "reject", Some("reject"))
+        };
+        assert_eq!(consent_of(&second).unwrap().layer, Some(2));
+        let odd = ConsentDone {
+            layer: Some(7),
+            ..kept("no_control", None, "reject", None)
+        };
+        assert_eq!(consent_of(&odd).unwrap().layer, None);
+        for (outcome, field) in [
+            ("not_seen", ConsentOutcomeField::NotSeen),
+            ("no_control", ConsentOutcomeField::NoControl),
+            ("not_on_control", ConsentOutcomeField::NotOnControl),
+            ("still_shown", ConsentOutcomeField::StillShown),
+        ] {
+            let view = consent_of(&kept(outcome, None, "reject", None)).unwrap();
+            assert_eq!(
+                (view.outcome, view.asked, view.answered),
+                (field, ConsentAnswerField::Reject, None)
+            );
+            assert_eq!(serde_json::to_value(&view).unwrap()["outcome"], outcome);
+        }
+        assert!(consent_of(&kept("maybe", None, "reject", None)).is_none());
+        assert!(consent_of(&kept("answered", None, "later", None)).is_none());
+        assert!(consent_of(&kept("answered", None, "reject", Some("later"))).is_none());
+    }
 
     #[test]
     fn an_artifact_id_is_written_with_a_prefix_and_read_with_or_without_it() {

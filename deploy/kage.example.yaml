@@ -627,7 +627,9 @@ webhooks:
   poll_interval: 1s
 
 policies:
-  # Directory with domains.yaml, block-signatures.yaml, pacing-profiles.yaml.
+  # Directory with domains.yaml, block-signatures.yaml, pacing-profiles.yaml,
+  # and consent-dialogs.yaml (optional: without it no consent dialog is
+  # recognised, F89).
   dir: policies
   # Reload the files when they change. An invalid file keeps the last good
   # policy and raises an alert.

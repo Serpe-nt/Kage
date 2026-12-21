@@ -60,9 +60,9 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use kage_browser::contract::{
-    BehaviorMode, BehaviorOptions, CaptureOptions, DwellMode, Entry, EntryFallback, EntryOutcome,
-    EntryStrategy, FlowAction, FlowBehavior, FlowEvent, FlowPace, FlowRequest, NavigateRequest,
-    PageResult, Wait, WaitUntil,
+    BehaviorMode, BehaviorOptions, CaptureOptions, ConsentAnswer, ConsentOptions, ConsentPlatform,
+    ConsentText, DwellMode, Entry, EntryFallback, EntryOutcome, EntryStrategy, FlowAction,
+    FlowBehavior, FlowEvent, FlowPace, FlowRequest, NavigateRequest, PageResult, Wait, WaitUntil,
 };
 use kage_browser::ssrf::DeniedHop;
 use kage_browser::{BrowserError, Navigation, SidecarClient, navigation_bound, ssrf};
@@ -73,7 +73,9 @@ use kage_core::ids::{PersonaId, ProxyId, RequestId};
 use kage_core::outcome::Outcome;
 use kage_core::pacing::Lognormal;
 use kage_core::persona::{dwell, pacing_factor};
-use kage_core::policy::{EffectivePolicy, RefererStrategy};
+use kage_core::policy::{
+    CONSENT_TEXT_ID, ConsentDialogs, ConsentPolicy, EffectivePolicy, RefererStrategy,
+};
 use kage_core::schedule::politeness::Courtesy;
 use kage_core::seed::Seed;
 use kage_core::ssrf::{SsrfDenial, SsrfPolicy, check_url};
@@ -513,6 +515,12 @@ pub struct AttemptJob {
     /// other request, and the attempt starts in a fresh tab that holds
     /// nothing of what came before it.
     pub tab: Option<String>,
+    /// What a human visit answers a consent dialog, with the recognisers
+    /// in force when the attempt was made ([`consent_options`], F89);
+    /// `None` where the site's policy says `leave` or no recogniser is
+    /// configured. A still visit (level 2) answers none, whatever this
+    /// holds.
+    pub consent: Option<ConsentOptions>,
 }
 
 /// What an attempt came to.
@@ -868,6 +876,9 @@ pub fn still_behavior(
         scroll_depth: None,
         seed: Some(seed.to_string()),
         wander: Some(false),
+        // A still visit answers no consent dialog: it is not reading the
+        // page (F89).
+        consent: None,
     };
     let applied = BehaviorApplied {
         from_request: false,
@@ -972,6 +983,7 @@ pub fn behavior_for(
         scroll_depth,
         seed: Some(seed.to_string()),
         wander: Some(true),
+        consent: None,
     };
     let applied = BehaviorApplied {
         from_request: wish.is_some(),
@@ -983,6 +995,107 @@ pub fn behavior_for(
         seed: *seed,
     };
     (options, applied)
+}
+
+/// What a human visit is asked to answer a consent dialog (spec §10.4,
+/// F89, D56): the answer the site's policy names, with the recognisers of
+/// `consent-dialogs.yaml`. `None` where the policy says `leave` or the
+/// file recognises nothing, and the sidecar then looks for no dialog.
+pub fn consent_options(dialogs: &ConsentDialogs, policy: ConsentPolicy) -> Option<ConsentOptions> {
+    let answer = match policy {
+        ConsentPolicy::Reject => ConsentAnswer::Reject,
+        ConsentPolicy::Accept => ConsentAnswer::Accept,
+        ConsentPolicy::Leave => return None,
+    };
+    if dialogs.is_empty() {
+        return None;
+    }
+    Some(ConsentOptions {
+        answer,
+        look_ms: Some(dialogs.look_ms()),
+        platforms: dialogs
+            .platforms
+            .iter()
+            .map(|platform| ConsentPlatform {
+                id: platform.id.clone(),
+                marker: platform.marker.clone(),
+                shadow_host: platform.shadow_host.clone(),
+                dialog: platform.dialog.clone(),
+                reject: platform.reject.clone(),
+                accept: platform.accept.clone(),
+                settings: named(&platform.settings),
+                panel: named(&platform.panel),
+                panel_reject: named(&platform.panel_reject),
+                panel_save: named(&platform.panel_save),
+                choices: named(&platform.choices),
+            })
+            .collect(),
+        text: dialogs.text.as_ref().map(|text| ConsentText {
+            container: text.container.clone(),
+            reject: text.reject.clone(),
+            accept: text.accept.clone(),
+            settings: named(&text.settings),
+            panel_reject: named(&text.panel_reject),
+            save: named(&text.save),
+        }),
+    })
+}
+
+/// A list of selectors or phrases as the contract takes an optional one:
+/// absent where empty.
+fn named(list: &[String]) -> Option<Vec<String>> {
+    (!list.is_empty()).then(|| list.to_vec())
+}
+
+/// The platform label of `kage_consent_dialogs_total` for a page (F89):
+/// the name a browser reports only when the navigation asked about it, so
+/// a sidecar cannot grow the series; `none` when no dialog showed.
+fn consent_platform<'a>(asked: &ConsentOptions, reported: Option<&'a str>) -> &'a str {
+    match reported {
+        None => "none",
+        Some(name)
+            if name == CONSENT_TEXT_ID
+                || asked.platforms.iter().any(|platform| platform.id == name) =>
+        {
+            name
+        }
+        Some(_) => "other",
+    }
+}
+
+/// Counts what came of a page's look for a consent dialog, where the
+/// navigation asked for one and the browser said.
+fn note_consent(engine: &'static str, request: &NavigateRequest, page: &PageResult) {
+    let asked = request
+        .behavior
+        .as_ref()
+        .and_then(|behavior| behavior.consent.as_ref());
+    note_consent_asked(engine, asked, page);
+}
+
+/// Counts what came of the consent dialog of a page whose navigation asked
+/// `asked` (a warm-up visit's too).
+pub(crate) fn note_consent_asked(
+    engine: &'static str,
+    asked: Option<&ConsentOptions>,
+    page: &PageResult,
+) {
+    let reported = page
+        .behavior
+        .as_ref()
+        .and_then(|behavior| behavior.consent.as_ref());
+    if let (Some(asked), Some(reported)) = (asked, reported) {
+        crate::metrics::consent(
+            engine,
+            consent_platform(asked, reported.platform.as_deref()),
+            reported.outcome.as_str(),
+            match reported.layer {
+                None => "none",
+                Some(1) => "1",
+                Some(_) => "2",
+            },
+        );
+    }
 }
 
 /// How a visit arrives under the strategy a policy or a request names. A
@@ -1071,6 +1184,7 @@ pub fn navigation_for(
         {
             behavior.entry = Some(entry_from(from, max_backs));
         }
+        behavior.consent.clone_from(&job.consent);
         (behavior, applied)
     };
     let stays = applied.dwell.unwrap_or_else(|| {
@@ -2481,6 +2595,7 @@ impl PathExecutor {
         };
         match navigation {
             Navigation::Page(mut page) => {
+                note_consent(job.persona.engine.as_str(), &request, &page);
                 // A page that did not arrive because the forwarder refused
                 // its address is the guard's refusal, not a failed network.
                 let arrived = page.error.is_none() && page.status.is_some();
@@ -3554,6 +3669,81 @@ mod tests {
         DomainPolicies::from_yaml(yaml)
             .unwrap()
             .resolve("example.org")
+    }
+
+    /// F89: the recognisers go to the sidecar as the file says them, with
+    /// the policy's answer; `leave` and an empty file ask nothing.
+    #[test]
+    fn the_consent_options_carry_the_recognisers_and_the_policys_answer() {
+        use kage_browser::contract::ConsentAnswer;
+        use kage_core::policy::{ConsentDialogs, ConsentPolicy};
+
+        let shipped = ConsentDialogs::from_yaml(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../policies/consent-dialogs.yaml"
+        )))
+        .unwrap();
+        let refusing = super::consent_options(&shipped, ConsentPolicy::Reject).unwrap();
+        assert_eq!(refusing.answer, ConsentAnswer::Reject);
+        assert_eq!(refusing.look_ms, Some(0));
+        assert_eq!(refusing.platforms.len(), shipped.platforms.len());
+        let usercentrics = refusing
+            .platforms
+            .iter()
+            .find(|platform| platform.id == "usercentrics")
+            .unwrap();
+        assert_eq!(
+            usercentrics.shadow_host.as_deref(),
+            Some("#usercentrics-root")
+        );
+        assert_eq!(
+            refusing.text.as_ref().unwrap().reject,
+            shipped.text.as_ref().unwrap().reject
+        );
+        let accepting = super::consent_options(&shipped, ConsentPolicy::Accept).unwrap();
+        assert_eq!(accepting.answer, ConsentAnswer::Accept);
+        assert!(super::consent_options(&shipped, ConsentPolicy::Leave).is_none());
+        assert!(
+            super::consent_options(&ConsentDialogs::default(), ConsentPolicy::Reject).is_none()
+        );
+        assert_eq!(policy("").consent, ConsentPolicy::Reject);
+
+        // The metric names only what was asked about.
+        assert_eq!(super::consent_platform(&refusing, None), "none");
+        assert_eq!(super::consent_platform(&refusing, Some("didomi")), "didomi");
+        assert_eq!(super::consent_platform(&refusing, Some("text")), "text");
+        assert_eq!(super::consent_platform(&refusing, Some("made-up")), "other");
+    }
+
+    /// The parity suite's browsers are asked about consent dialogs with
+    /// what Kage sends from the shipped file
+    /// (`tests/fixtures/consent/shipped.json`, the answer left out): the two
+    /// stay equal. `KAGE_WRITE_FIXTURES=1` writes the file anew.
+    #[test]
+    fn the_parity_suites_recognisers_are_the_shipped_ones() {
+        use kage_core::policy::{ConsentDialogs, ConsentPolicy};
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let shipped = ConsentDialogs::from_yaml(
+            &std::fs::read_to_string(root.join("policies/consent-dialogs.yaml")).unwrap(),
+        )
+        .unwrap();
+        let mut sent =
+            serde_json::to_value(super::consent_options(&shipped, ConsentPolicy::Reject).unwrap())
+                .unwrap();
+        sent.as_object_mut().unwrap().remove("answer");
+        let fixture = root.join("tests/fixtures/consent/shipped.json");
+        let written = format!("{}\n", serde_json::to_string_pretty(&sent).unwrap());
+        if std::env::var_os("KAGE_WRITE_FIXTURES").is_some() {
+            std::fs::create_dir_all(fixture.parent().unwrap()).unwrap();
+            std::fs::write(&fixture, &written).unwrap();
+        }
+        let kept: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&fixture).unwrap()).unwrap();
+        assert_eq!(
+            kept, sent,
+            "run with KAGE_WRITE_FIXTURES=1 to write it anew"
+        );
     }
 
     #[test]

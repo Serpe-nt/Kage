@@ -483,6 +483,14 @@ async fn a_result_keeps_what_its_visit_was_like_and_an_answer_from_the_cache_sho
     assert_eq!(behavior.dwell_ms, Some(6840));
     assert_eq!(behavior.referer_strategy, RefererStrategy::Direct);
     assert_eq!((behavior.moves, behavior.notches), (Some(3), Some(9)));
+    // And the consent dialog it refused there (F89), kept with the rest.
+    let consent = behavior.consent.clone().unwrap();
+    assert_eq!(
+        (consent.outcome.as_str(), consent.platform.as_deref()),
+        ("answered", Some("onetrust"))
+    );
+    assert_eq!(consent.answered.as_deref(), Some("reject"));
+    assert_eq!(consent.layer, Some(1));
     // The browser's log, each text bounded, and what the capture fired.
     let console = first.visit.console.clone().unwrap();
     assert_eq!(console.len(), 2);

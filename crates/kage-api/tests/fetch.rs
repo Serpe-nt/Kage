@@ -561,6 +561,38 @@ async fn count_artifacts(api: &Api) -> i64 {
         .unwrap()
 }
 
+/// F89: the result says what the persona saw of a consent dialog and
+/// answered, kept with the result.
+#[tokio::test]
+async fn a_result_says_what_the_persona_answered_a_consent_dialog() {
+    let mut api = Api::start(1, 155, FAST).await;
+    let shipped = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../policies/consent-dialogs.yaml");
+    let dir = api.lab.policies.dir().to_path_buf();
+    std::fs::copy(shipped, dir.join("consent-dialogs.yaml")).unwrap();
+    api.lab.policies.reload().unwrap();
+    let token = api.key(&[Scope::Fetch]).await;
+
+    let result = api
+        .post(
+            &token,
+            "/v1/fetch",
+            &json!({ "url": Api::url("/page"), "level": 3 }),
+        )
+        .await
+        .json();
+
+    assert_eq!(result["outcome"], "ok", "{result}");
+    assert_eq!(
+        result["behavior"]["consent"],
+        json!({ "outcome": "answered", "platform": "onetrust", "asked": "reject", "answered": "reject", "layer": 2 })
+    );
+    let id = result["id"].as_str().unwrap().to_owned();
+    let stored = api.get(&token, &format!("/v1/results/{id}")).await.json();
+    assert_eq!(stored["behavior"]["consent"], result["behavior"]["consent"]);
+    api.shut_down().await;
+}
+
 #[tokio::test]
 async fn a_policy_that_locks_behaviour_ignores_the_requests_and_says_so() {
     let rules = "defaults: { pacing: fast, active_hours: ignore }\n\

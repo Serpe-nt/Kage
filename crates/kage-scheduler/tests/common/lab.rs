@@ -444,6 +444,18 @@ impl SidecarResponder {
             state.tabs.remove(context);
         }
         let tab = state.tabs.entry(context.to_owned()).or_default();
+        // A consent dialog is answered only where the navigation asked
+        // (F89): the lab's pages show one, which the persona refuses or
+        // accepts as asked.
+        if let Some(kept) = page["behavior"].as_object_mut() {
+            kept.remove("consent");
+        }
+        if let Some(answer) = behavior["consent"]["answer"].as_str() {
+            page["behavior"]["consent"] = json!({
+                "outcome": "answered", "platform": "onetrust",
+                "asked": answer, "answered": answer, "layer": 2,
+            });
+        }
         if !behavior.is_object() {
             tab.push(url);
             return;

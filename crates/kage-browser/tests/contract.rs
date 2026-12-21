@@ -215,6 +215,7 @@ fn an_optional_field_is_left_out_and_a_nullable_one_is_written_as_null() {
         dwell: Some(DwellMode::Human),
         wander: None,
         patience_ms: None,
+        consent: None,
     });
     let mut with_behavior = bare;
     with_behavior["behavior"] = json!({

@@ -1046,6 +1046,7 @@ export interface components {
         BehaviorView: {
             /** @description Whose it was. */
             applied: components["schemas"]["BehaviorSource"];
+            consent?: components["schemas"]["ConsentView"] | null;
             /**
              * Format: int64
              * @description The time spent on the page after it loaded, in milliseconds.
@@ -1128,6 +1129,44 @@ export interface components {
          * @enum {string}
          */
         ClaimedOsField: "windows" | "macos" | "linux";
+        /**
+         * @description An answer to a consent dialog (F89).
+         * @enum {string}
+         */
+        ConsentAnswerField: "reject" | "accept";
+        /**
+         * @description How the persona's look for a consent dialog ended (F89).
+         * @enum {string}
+         */
+        ConsentOutcomeField: "not_seen" | "answered" | "no_control" | "not_on_control" | "still_shown";
+        /**
+         * @description What the persona saw of a consent dialog on the page and what it
+         *     answered (spec §16.5, F89). The answer is a click of its own hand, and
+         *     the site keeps it in the persona's profile: the next visit sees no
+         *     dialog.
+         */
+        ConsentView: {
+            answered: components["schemas"]["ConsentAnswerField"] | null;
+            /** @description The answer the site's policy asked for. */
+            asked: components["schemas"]["ConsentAnswerField"];
+            /**
+             * Format: int32
+             * @description The layer of the dialog the persona answered or left it on: 1 the
+             *     first; 2 the settings layer it opened by hand because the first
+             *     showed no refusal (one click more); null when no dialog showed.
+             * @example 1
+             */
+            layer: number | null;
+            /** @description How it ended. */
+            outcome: components["schemas"]["ConsentOutcomeField"];
+            /**
+             * @description The platform whose dialog showed (`onetrust`, `didomi`, ...), or
+             *     `text` for one recognised by what its buttons say; null when none
+             *     showed.
+             * @example onetrust
+             */
+            platform: string | null;
+        };
         /** @description One entry of the browser's log. */
         ConsoleView: {
             /** @description `log`, `info`, `warning`, `error` or `debug`. */
@@ -2640,7 +2679,8 @@ export interface components {
              *     `matched` (the entry that applies), `inherits`, `min_level`,
              *     `countries`, `engines`, `pacing`, `pacing_locked`, `robots`, `cache` (as it
              *     holds under the configuration's `cache.max_ttl`),
-             *     `referer_strategy`, `active_hours`, `min_dwell`, `behavior_locked`,
+             *     `referer_strategy`, `consent` (what a persona answers a consent
+             *     dialog), `active_hours`, `min_dwell`, `behavior_locked`,
              *     `retries`, `breaker_threshold`, `breaker_pause`, `cooldowns`.
              */
             policy: components["schemas"]["FreeForm"];

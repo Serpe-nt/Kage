@@ -3440,6 +3440,17 @@
             "$ref": "#/components/schemas/BehaviorSource",
             "description": "Whose it was."
           },
+          "consent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConsentView",
+                "description": "What the persona saw of a consent dialog and what it answered (F89);\nleft out where none was looked for: the site's policy says\n`consent: leave`, the visit was still (level 2), a flow, or a\nresult of before 2.2."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "dwell_ms": {
             "type": [
               "integer",
@@ -3591,6 +3602,76 @@
           "macos",
           "linux"
         ]
+      },
+      "ConsentAnswerField": {
+        "type": "string",
+        "description": "An answer to a consent dialog (F89).",
+        "enum": [
+          "reject",
+          "accept"
+        ]
+      },
+      "ConsentOutcomeField": {
+        "type": "string",
+        "description": "How the persona's look for a consent dialog ended (F89).",
+        "enum": [
+          "not_seen",
+          "answered",
+          "no_control",
+          "not_on_control",
+          "still_shown"
+        ]
+      },
+      "ConsentView": {
+        "type": "object",
+        "description": "What the persona saw of a consent dialog on the page and what it\nanswered (spec §16.5, F89). The answer is a click of its own hand, and\nthe site keeps it in the persona's profile: the next visit sees no\ndialog.",
+        "required": [
+          "outcome",
+          "asked",
+          "answered",
+          "layer",
+          "platform"
+        ],
+        "properties": {
+          "answered": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConsentAnswerField",
+                "description": "The answer the persona clicked; null when it clicked none. A save\nof the settings layer with every choice off is `reject`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "asked": {
+            "$ref": "#/components/schemas/ConsentAnswerField",
+            "description": "The answer the site's policy asked for."
+          },
+          "layer": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The layer of the dialog the persona answered or left it on: 1 the\nfirst; 2 the settings layer it opened by hand because the first\nshowed no refusal (one click more); null when no dialog showed.",
+            "example": 1,
+            "maximum": 2,
+            "minimum": 1
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ConsentOutcomeField",
+            "description": "How it ended."
+          },
+          "platform": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The platform whose dialog showed (`onetrust`, `didomi`, ...), or\n`text` for one recognised by what its buttons say; null when none\nshowed.",
+            "example": "onetrust"
+          }
+        }
       },
       "ConsoleView": {
         "type": "object",
@@ -6708,7 +6789,7 @@
           },
           "policy": {
             "$ref": "#/components/schemas/FreeForm",
-            "description": "Every field of the policy as it resolves for the host: `host`,\n`matched` (the entry that applies), `inherits`, `min_level`,\n`countries`, `engines`, `pacing`, `pacing_locked`, `robots`, `cache` (as it\nholds under the configuration's `cache.max_ttl`),\n`referer_strategy`, `active_hours`, `min_dwell`, `behavior_locked`,\n`retries`, `breaker_threshold`, `breaker_pause`, `cooldowns`."
+            "description": "Every field of the policy as it resolves for the host: `host`,\n`matched` (the entry that applies), `inherits`, `min_level`,\n`countries`, `engines`, `pacing`, `pacing_locked`, `robots`, `cache` (as it\nholds under the configuration's `cache.max_ttl`),\n`referer_strategy`, `consent` (what a persona answers a consent\ndialog), `active_hours`, `min_dwell`, `behavior_locked`,\n`retries`, `breaker_threshold`, `breaker_pause`, `cooldowns`."
           }
         }
       },
