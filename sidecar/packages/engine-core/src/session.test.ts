@@ -3673,6 +3673,59 @@ describe('a page that stops answering (F103)', () => {
     }
   }, 20_000);
 
+  it('lets a read between requests wait for the next page as ever: a request’s time bounds no read once it is over (F273, review)', async () => {
+    for (const kind of ['navigate', 'flow'] as const) {
+      const { session: on, tabs } = session(1000);
+      if (kind === 'navigate') {
+        await navigate(on, site('/a'), { timeout_ms: 500 });
+      } else {
+        await flowOn(on, [{ action: 'goto', url: site('/a') }], 500);
+      }
+      // Past the request's time, and the capture's reserve after it.
+      await sleep(CAPTURE_RESERVE_MS + 700);
+      tabs.sendOn(site('/b'));
+      const before = tabs.reads.length;
+      await on.exportState({ origin: new URL(site('/a')).origin, include_storage: true });
+      // The storage is asked for: the request over, nothing refuses it.
+      expect(
+        tabs.reads.slice(before).some((read) => read.what.includes('localStorage')),
+        kind,
+      ).toBe(true);
+    }
+  }, 30_000);
+
+  it('marks no stuck renderer for a held read whose page came just as its time was up, before it was asked (F235, review)', async () => {
+    // A read limit shorter than the hold's look: the read's time is up
+    // before the hold sees that the page came.
+    const { session: on, tabs } = session(5);
+    tabs.readsWait = false;
+    const dead = site('/dead');
+    const events: FlowEvent[] = [];
+    await on.flow(
+      {
+        actions: [
+          { action: 'goto', url: site('/a') },
+          { action: 'assert', text_contains: 'A page', timeout_ms: 2000 },
+        ],
+        capture,
+      },
+      env,
+      (event) => {
+        events.push(event);
+        if (event.type === 'step' && event.index === 0) {
+          tabs.sendOn(dead);
+          setTimeout(() => {
+            tabs.goes(dead);
+          }, 1);
+        }
+      },
+    );
+    const final = events.flatMap((event) => (event.type === 'final' ? [event] : []))[0];
+    const asserted = events.flatMap((event) => (event.type === 'step' ? [event] : []))[1];
+    expect(asserted?.error ?? '').not.toContain('stuck');
+    expect(final?.result.error?.message ?? '').not.toContain('stuck');
+  });
+
   it('keeps the words of a step that failed before the document it waited for was out of time (review of #112)', async () => {
     const { session: on } = session(5000);
     const dead = site('/dead');
