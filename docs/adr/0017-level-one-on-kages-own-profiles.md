@@ -78,8 +78,9 @@ What the pinned crates can express (wreq 0.16.1, wreq-util 0.2.0, btls
    (`status_request`, `ec_point_formats`, `extended_master_secret`,
    `compress_certificate`, `record_size_limit`, `delegated_credentials`,
    `supported_versions`, `psk_key_exchange_modes`,
-   `renegotiation_info`); the key derivation function and lengths of the
-   GREASE `encrypted_client_hello`; the Akamai string and the priority
+   `renegotiation_info`, with a GREASE version written as `0x0a0a`); the
+   key derivation function and the key's length of the GREASE
+   `encrypted_client_hello`; the Akamai string and the priority
    fields of the navigation's `HEADERS` frame; the typed navigation's
    headers with their names, order and values, over HTTP/2 and over
    HTTP/1.1 (names as spelled there). The `ClientHello` is also compared
@@ -125,11 +126,14 @@ What the pinned crates can express (wreq 0.16.1, wreq-util 0.2.0, btls
    persona whose `User-Agent` does not name the major its profile
    presents (`rv:156.0)` and `Firefox/156.0`; `Chrome/155.`), so a
    handshake of one version never goes out under the name of another.
-   Level 1 that only browser-only personas may serve, because it is
-   pinned to a Chrome persona or because every persona of the engines and
-   countries it allows is Chrome's, ends with the reason
+   Level 1 that only personas of a major without a profile may serve,
+   because it is pinned to a Chrome persona or because every persona of
+   the engines and countries it allows is Chrome's, ends with the reason
    `level_unavailable` and is not asked again, where it would otherwise
-   wait for nobody and end with `no_persona`.
+   wait for nobody and end with `no_persona`. A persona whose major has a
+   profile but that lacks the http path for now (one it could not gain
+   at the last start) does not make it unavailable: such work waits and
+   ends with `no_persona`, as before.
 
 ## Consequences
 
@@ -148,6 +152,16 @@ What the pinned crates can express (wreq 0.16.1, wreq-util 0.2.0, btls
 - The capture format gains `tls` (with `extension_bodies` and `ech`) and
   `headers_priority`; the Chrome 155 capture, recorded before, has none,
   and a verified major must have them.
+- A known difference: the length of the GREASE `encrypted_client_hello`
+  payload. Camoufox 156 sent 240 bytes on each of 24 connections; the
+  pinned BoringSSL draws 144, 176, 208 or 240 per connection (30
+  connections: 7, 6, 11 and 6), and wreq has no option for it. The gate
+  accepts BoringSSL's four values; whether level 1 ships with this
+  difference is the owner's call (pending at the time of writing).
+- Not compared, as a known limit: the `HEADERS` priority of requests
+  other than the typed navigation. `firefox_156` sends weight 42 on each
+  of its requests, subresources too when `http.fetch_subresources` is
+  on; the capture holds the navigation's only.
 - Not compared, as a known limit: a resumed `ClientHello`
   (`pre_shared_key`, `early_data`). The capture opens one connection per
   name and the echo never ends one, so neither Camoufox nor the http
