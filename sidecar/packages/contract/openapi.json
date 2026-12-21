@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Kage browser sidecar",
-    "version": "1.9.0",
+    "version": "1.10.0",
     "description": "Internal contract between Kage and its browser sidecars (spec §10.2). Generated from the zod schemas in sidecar/packages/contract; do not edit by hand. Regenerate with `just openapi`.",
     "license": {
       "name": "MIT OR Apache-2.0",
@@ -1166,6 +1166,10 @@
             "type": "integer",
             "minimum": 1000,
             "maximum": 600000
+          },
+          "consent": {
+            "description": "What the persona does about a consent dialog: looks for one before its first scroll and answers it by hand. Absent: nothing is looked for and no dialog is answered, as before 1.10.0. Refused in a `still` visit, which sends no input. Since 1.10.0.",
+            "$ref": "#/components/schemas/ConsentOptions"
           }
         },
         "additionalProperties": false,
@@ -1285,6 +1289,17 @@
               }
             ],
             "description": "Why that scrolling ended; null when no scrolling was asked for, and for a flow."
+          },
+          "consent": {
+            "description": "What the persona saw of a consent dialog and what it answered. Absent (or null) when the request asked nothing of it (`behavior.consent` absent), for a flow, and from a sidecar of before 1.10.0. Since 1.10.0.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConsentReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -1511,6 +1526,326 @@
         ],
         "additionalProperties": false,
         "description": "Click an element."
+      },
+      "ConsentAnswer": {
+        "type": "string",
+        "enum": [
+          "reject",
+          "accept"
+        ],
+        "description": "What the persona answers a consent dialog. `reject`: the control that refuses everything not essential (the default of Kage, D56). `accept`: the control that accepts everything, where the policy of the site says so."
+      },
+      "ConsentOptions": {
+        "type": "object",
+        "properties": {
+          "answer": {
+            "description": "What the persona answers a dialog it sees.",
+            "$ref": "#/components/schemas/ConsentAnswer"
+          },
+          "platforms": {
+            "maxItems": 64,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConsentPlatform"
+            },
+            "description": "The platforms the persona recognises, looked for in this order."
+          },
+          "text": {
+            "description": "The fallback by visible text, looked at when no platform shows a dialog; null or absent: none.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConsentText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "look_ms": {
+            "description": "The longest the persona looks for a dialog where a platform's marker is on the page and no dialog shows yet, before its first scroll; drawn for each page between half of it and all of it from the request's seed. Default 0: no wait, and a dialog that shows later is answered between two turns of the wheel. Where no marker is on the page nothing is waited for. The time the look and the answer take comes out of the patience where the page is scrolled; a navigation's bound counts the look and 30 s for the answer on top.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          }
+        },
+        "required": [
+          "answer",
+          "platforms"
+        ],
+        "additionalProperties": false,
+        "description": "What the persona does about a consent dialog (spec §10.4, F89): before its first scroll it looks for one, between two turns of the wheel until it has acted on one, and once after the last; one it sees is answered by a click of the persona's own hand on the control that `answer` names, as on any link: the pointer travels there, rests, and the button goes down only where what the pointer rests on is that control. Where the answer is `reject` and the first layer shows no refusal, the persona opens the settings layer by hand and clicks a plain refusal there, else a save with every choice shown off; it never turns a choice, and with neither it leaves the dialog (owner, 2026-12-21). Nothing is clicked by a script and nothing of the page is changed. What the site keeps of the answer (its cookie, its storage) stays in the persona's profile, so that the next visit sees no dialog. Since 1.10.0."
+      },
+      "ConsentOutcome": {
+        "type": "string",
+        "enum": [
+          "not_seen",
+          "answered",
+          "no_control",
+          "not_on_control",
+          "still_shown"
+        ],
+        "description": "How the answer to a consent dialog ended. `not_seen`: no dialog showed while the persona looked. `answered`: the control was clicked and the dialog went away (or the page went on to another document). `no_control`: the dialog was left with no control for the answer asked: on the first layer (`layer` 1: none came into the window, and no settings to open), or on the settings layer the persona opened (`layer` 2: no plain refusal, and no save with every choice off; or the layer never showed). `not_on_control`: the hand did not come to rest on the control (something lay over it, or it went away), so it did not click. `still_shown`: the control was clicked and the dialog still showed a moment later."
+      },
+      "ConsentPlatform": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$",
+            "description": "The name of the platform, as the result reports it: lower case letters, digits, `_` and `-`, at most 40. `text` is the fallback by visible text and no platform may take it."
+          },
+          "marker": {
+            "minItems": 0,
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "description": "CSS selectors of something that shows the platform is on the page before its dialog is (its script, its root element); attached is enough. Where one matches and no dialog shows yet, the persona looks for up to `look_ms` (by default 0: it waits for none). Empty: none."
+          },
+          "shadow_host": {
+            "description": "A CSS selector of the element whose open shadow root holds the dialog; `dialog`, `reject` and `accept` are looked for inside that root. Null or absent: in the document.",
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dialog": {
+            "minItems": 1,
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "description": "CSS selectors of the dialog itself. The dialog shows when one matches an element of which a person can see some part in the window; its controls are clicked only where they are in the window too, never scrolled to."
+          },
+          "reject": {
+            "minItems": 0,
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "description": "CSS selectors of the control that refuses everything not essential, on the first layer of the dialog. Empty: the platform shows none there."
+          },
+          "accept": {
+            "minItems": 0,
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "description": "CSS selectors of the control that accepts everything."
+          },
+          "settings": {
+            "minItems": 0,
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "description": "CSS selectors of the control on the first layer that opens the settings layer. Where the answer is `reject` and the first layer shows no refusal, the persona opens the settings with it (owner, 2026-12-21). Absent or empty: the platform has none, and such a dialog is left."
+          },
+          "panel": {
+            "minItems": 0,
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "description": "CSS selectors of the settings layer itself, which tell the persona it opened. Absent or empty: `panel_reject` tells it, and `panel_save` is never clicked."
+          },
+          "panel_reject": {
+            "minItems": 0,
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "description": "CSS selectors of a plain control on the settings layer that refuses everything not essential (\"Reject all\")."
+          },
+          "panel_save": {
+            "minItems": 0,
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "description": "CSS selectors of the control on the settings layer that saves the choices as they are shown (\"Save\", \"Confirm my choices\"). The persona clicks it only where no `panel_reject` shows, `panel` and `choices` are named and every choice of the layer is off, read again once the pointer rests on it; it never turns a choice itself."
+          },
+          "choices": {
+            "minItems": 0,
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "description": "CSS selectors of the settings layer's choices for the purposes that are not essential: checkboxes, or elements with the role `switch` or `checkbox`. A disabled one is not counted. `panel_save` is clicked only where at least one is read and every one is off (unchecked, or `aria-checked` and `aria-pressed` `false`), and so is every other choice `panel` draws."
+          }
+        },
+        "required": [
+          "id",
+          "marker",
+          "dialog",
+          "reject",
+          "accept"
+        ],
+        "additionalProperties": false,
+        "description": "How one consent platform's dialog is recognised and answered. Every selector is read in the isolated world of the top document (an open shadow root with `shadow_host`); a dialog inside a frame is not seen."
+      },
+      "ConsentReport": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "description": "How it ended.",
+            "$ref": "#/components/schemas/ConsentOutcome"
+          },
+          "platform": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The platform whose dialog showed, by its `id`, or `text` for the fallback by visible text; null when none showed."
+          },
+          "asked": {
+            "description": "The answer the request asked for.",
+            "$ref": "#/components/schemas/ConsentAnswer"
+          },
+          "answered": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConsentAnswer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The answer the persona clicked; null when it clicked none. A save of the settings layer with every choice off is `reject`."
+          },
+          "layer": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The layer of the dialog the persona answered or left it on: 1 the first; 2 the settings layer it opened by hand because the first showed no refusal (one click more than the answer); null when no dialog showed."
+          }
+        },
+        "required": [
+          "outcome",
+          "platform",
+          "asked",
+          "answered",
+          "layer"
+        ],
+        "additionalProperties": false,
+        "description": "What the persona saw of a consent dialog during a navigation, and what it answered. It names the platform and the answer, never what the dialog said."
+      },
+      "ConsentText": {
+        "type": "object",
+        "properties": {
+          "container": {
+            "maxItems": 256,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "description": "Words that mark a consent dialog: an element whose `id`, `class` or `aria-label` holds one of them (compared in lower case) is one, and so is a `dialog` or an element with the role `dialog` or `alertdialog` whose text says \"cookie\". At least one is needed for the fallback to look at all."
+          },
+          "reject": {
+            "maxItems": 256,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "description": "What the control that refuses everything not essential says, in the languages of the personas: compared with the visible text of a button (white space collapsed, lower case), equal and nothing else."
+          },
+          "accept": {
+            "maxItems": 256,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "description": "What the control that accepts everything says, compared the same way."
+          },
+          "settings": {
+            "maxItems": 256,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "description": "What the control that opens the settings layer says, compared the same way. A dialog of the fallback is a button of `reject` or `accept` in view; one of `settings` alone is none. It is clicked only beside a button of `accept` in the same dialog, and where that dialog has none of `reject`."
+          },
+          "panel_reject": {
+            "maxItems": 256,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "description": "What the control of the settings layer that refuses everything not essential says, compared the same way: only words that say all of it (\"Reject all\"), as a bare \"Reject\" on that layer is often of one purpose. Absent or empty: none."
+          },
+          "save": {
+            "maxItems": 256,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "description": "What the control that saves the settings layer's choices says, compared the same way. It is clicked only where no button of `panel_reject` shows and every checkbox and switch of the outermost consent dialog that holds it is off (a disabled one not counted, at least one read), and it holds no radio or select."
+          }
+        },
+        "required": [
+          "container",
+          "reject",
+          "accept"
+        ],
+        "additionalProperties": false,
+        "description": "The fallback by visible text: a button inside an element that marks a consent dialog, whose whole text is one of the phrases, and that no other button of the same dialog says too. A link that leads elsewhere, a field and a button that submits a form are never answered."
       },
       "ConsoleCapture": {
         "type": "string",
@@ -2303,7 +2638,14 @@
                 "wanders": 1,
                 "patience_ms": 41200,
                 "scroll_reached": 0.62,
-                "scroll_ended_by": "depth"
+                "scroll_ended_by": "depth",
+                "consent": {
+                  "outcome": "answered",
+                  "platform": "onetrust",
+                  "asked": "reject",
+                  "answered": "reject",
+                  "layer": 1
+                }
               },
               "links": [
                 {
@@ -2348,7 +2690,14 @@
               "wanders": 1,
               "patience_ms": 41200,
               "scroll_reached": 0.62,
-              "scroll_ended_by": "depth"
+              "scroll_ended_by": "depth",
+              "consent": {
+                "outcome": "answered",
+                "platform": "onetrust",
+                "asked": "reject",
+                "answered": "reject",
+                "layer": 1
+              }
             }
           },
           {
@@ -3385,7 +3734,65 @@
               },
               "scroll_depth": 0.8,
               "dwell": "human",
-              "wander": true
+              "wander": true,
+              "consent": {
+                "answer": "reject",
+                "platforms": [
+                  {
+                    "id": "onetrust",
+                    "marker": [
+                      "#onetrust-consent-sdk"
+                    ],
+                    "dialog": [
+                      "#onetrust-banner-sdk"
+                    ],
+                    "reject": [
+                      "#onetrust-reject-all-handler"
+                    ],
+                    "accept": [
+                      "#onetrust-accept-btn-handler"
+                    ],
+                    "settings": [
+                      "#onetrust-pc-btn-handler"
+                    ],
+                    "panel": [
+                      "#onetrust-pc-sdk"
+                    ],
+                    "panel_reject": [
+                      ".ot-pc-refuse-all-handler"
+                    ],
+                    "panel_save": [
+                      ".save-preference-btn-handler"
+                    ],
+                    "choices": [
+                      "#onetrust-pc-sdk input.category-switch-handler"
+                    ]
+                  }
+                ],
+                "text": {
+                  "container": [
+                    "cookie",
+                    "consent"
+                  ],
+                  "reject": [
+                    "reject all"
+                  ],
+                  "accept": [
+                    "accept all"
+                  ],
+                  "settings": [
+                    "cookie settings"
+                  ],
+                  "panel_reject": [
+                    "reject all",
+                    "alle ablehnen"
+                  ],
+                  "save": [
+                    "save my choices"
+                  ]
+                },
+                "look_ms": 0
+              }
             }
           },
           {
@@ -4069,7 +4476,14 @@
               "wanders": 1,
               "patience_ms": 41200,
               "scroll_reached": 0.62,
-              "scroll_ended_by": "depth"
+              "scroll_ended_by": "depth",
+              "consent": {
+                "outcome": "answered",
+                "platform": "onetrust",
+                "asked": "reject",
+                "answered": "reject",
+                "layer": 1
+              }
             },
             "links": [
               {

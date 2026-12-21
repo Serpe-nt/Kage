@@ -431,7 +431,7 @@ describe('findBreakingChanges', () => {
     delete schemas['PageLink'];
     delete schemas['ScrollEnd'];
     before.info['version'] = '1.2.0';
-    expect(now.info['version']).toBe('1.9.0');
+    expect(now.info['version']).toBe('1.10.0');
     const current = now.components['schemas'] as Record<string, JsonObject>;
     // Asked for with optional fields only, so that a caller of 1.2.0 is still served.
     for (const [name, fields] of [
@@ -630,6 +630,38 @@ describe('findBreakingChanges', () => {
     expect(removed.some((line) => line.endsWith('unanswered_url: is no longer returned'))).toBe(
       true,
     );
+  });
+
+  it('takes the answer to a consent dialog (1.10.0) as an addition', () => {
+    const now = buildOpenApiDocument();
+    // The document as it was at 1.9.0: a navigation asked nothing of a
+    // consent dialog and its report said nothing of one.
+    const before = structuredClone(now);
+    const schemas = before.components['schemas'] as Record<string, JsonObject>;
+    delete properties(schemas['BehaviorOptions'])['consent'];
+    delete properties(schemas['BehaviorReport'])['consent'];
+    for (const name of [
+      'ConsentOptions',
+      'ConsentPlatform',
+      'ConsentText',
+      'ConsentAnswer',
+      'ConsentReport',
+      'ConsentOutcome',
+    ]) {
+      Reflect.deleteProperty(schemas, name);
+    }
+    before.info['version'] = '1.9.0';
+    const current = now.components['schemas'] as Record<string, JsonObject>;
+    // Optional in a request, so that a Kage of 1.9.0 is still served;
+    // optional in an answer, so that a Kage of 1.10.0 reads a sidecar of 1.9.0.
+    expect(named(current, 'BehaviorOptions')['required'] ?? []).not.toContain('consent');
+    expect(named(current, 'BehaviorReport')['required'] ?? []).not.toContain('consent');
+    expect(checkBreaking(before, now)).toEqual({ changes: [], majorBumped: false, ok: true });
+    // The other way round a report could no longer say what it answered.
+    const removed = findBreakingChanges(now, before).map(
+      (change) => `${change.where}: ${change.what}`,
+    );
+    expect(removed.some((line) => line.endsWith('consent: is no longer returned'))).toBe(true);
   });
 
   it('compares a schema used twice only once per direction', () => {

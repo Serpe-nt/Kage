@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { ArtifactRefSchema, HeaderSchema } from './common.js';
+import { ConsentOptionsSchema, ConsentReportSchema } from './consent.js';
 import { SeedSchema } from './personas.js';
 
 /** Longest URL the sidecar accepts (spec §16.4). */
@@ -259,6 +260,9 @@ const BehaviorOptionsFields = z.strictObject({
     .describe(
       'How long the persona goes on scrolling this page at most. With it, `timeout_ms` of the request bounds reaching the page only (the navigation, its waits, the challenge wait): the scrolling ends at `scroll_depth` or when the patience is used up, whichever comes first, and the dwell follows in full. Whoever asks draws it anew for every page, so that no two long pages are left after the same time. Absent: the scrolling and the dwell share what `timeout_ms` leaves, as before 1.3.0, and every page too long for that is left at the same moment.',
     ),
+  consent: ConsentOptionsSchema.optional().describe(
+    'What the persona does about a consent dialog: looks for one before its first scroll and answers it by hand. Absent: nothing is looked for and no dialog is answered, as before 1.10.0. Refused in a `still` visit, which sends no input. Since 1.10.0.',
+  ),
 });
 
 /** A field of a behavior that a still visit cannot have, and why. */
@@ -302,6 +306,9 @@ export function stillConflicts(behavior: z.infer<typeof BehaviorOptionsFields>):
   }
   if (entry?.from_open_page === true) {
     refuse(['entry', 'from_open_page'], 'a still visit clicks nothing on the open page');
+  }
+  if (behavior.consent !== undefined) {
+    refuse(['consent'], 'a still visit answers no consent dialog: it sends no input');
   }
   return conflicts;
 }
@@ -627,6 +634,11 @@ export const BehaviorReportSchema = z
     scroll_ended_by: ScrollEndSchema.nullable().describe(
       'Why that scrolling ended; null when no scrolling was asked for, and for a flow.',
     ),
+    consent: ConsentReportSchema.nullable()
+      .optional()
+      .describe(
+        'What the persona saw of a consent dialog and what it answered. Absent (or null) when the request asked nothing of it (`behavior.consent` absent), for a flow, and from a sidecar of before 1.10.0. Since 1.10.0.',
+      ),
   })
   .meta({
     id: 'BehaviorReport',
