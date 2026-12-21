@@ -52,6 +52,19 @@
 #                      none           the same on the wire as direct
 #                      search_engine  load a results page first and click
 #                                     the result that leads to the domain
+#   consent            what a persona at level 3 or on a warm-up visit
+#                      answers the site's consent
+#                      dialog (spec §10.4, F89), clicked by its own hand on
+#                      the control that consent-dialogs.yaml recognises; the
+#                      site keeps the answer in the persona's profile:
+#                      reject  refuse everything not essential (the default,
+#                              D56); where the first layer shows no
+#                              refusal, on the dialog's settings layer (a
+#                              plain refusal, else a save with every
+#                              choice off; never a choice turned), and a
+#                              dialog with neither is left
+#                      accept  accept everything
+#                      leave   look for no dialog and answer none
 #   active_hours       what the personas' own days mean for the domain.
 #                      Every persona is awake for a stretch of its day
 #                      (scheduler.active_hours in kage.yaml).
@@ -110,6 +123,7 @@ defaults:
   pacing_locked: false
   robots: ignore
   referer_strategy: direct
+  consent: reject
   active_hours: prefer
   min_dwell: 2s
   behavior_locked: false

@@ -418,6 +418,34 @@ pub struct BehaviorDone {
     /// Notches of the wheel.
     #[serde(default)]
     pub notches: Option<u64>,
+    /// What the persona saw of a consent dialog and answered (F89); `None`
+    /// where nothing was asked of it (the site's policy said `leave`, the
+    /// visit was still, a flow) and for a result of before 2.2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consent: Option<ConsentDone>,
+}
+
+/// What the persona saw of a consent dialog during a visit and what it
+/// answered (spec §10.4, §16.5, F89). Names the platform and the answer,
+/// never what the dialog said.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConsentDone {
+    /// How it ended: `not_seen`, `answered`, `no_control`,
+    /// `not_on_control` or `still_shown`.
+    pub outcome: String,
+    /// The platform whose dialog showed, `text` for the fallback by
+    /// visible text; `None` when none showed.
+    #[serde(default)]
+    pub platform: Option<String>,
+    /// The answer the policy asked for: `reject` or `accept`.
+    pub asked: String,
+    /// The answer the persona clicked; `None` when it clicked none.
+    #[serde(default)]
+    pub answered: Option<String>,
+    /// The layer of the dialog it answered or left it on: 1 the first, 2
+    /// the settings layer it opened by hand; `None` when none showed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer: Option<u8>,
 }
 
 /// One entry of the browser's log (spec §10.2).
@@ -781,6 +809,13 @@ mod tests {
                 referer_strategy: RefererStrategy::Direct,
                 moves: Some(87),
                 notches: Some(12),
+                consent: Some(crate::domain::ConsentDone {
+                    outcome: "answered".to_owned(),
+                    platform: Some("onetrust".to_owned()),
+                    asked: "reject".to_owned(),
+                    answered: Some("reject".to_owned()),
+                    layer: Some(2),
+                }),
             }),
             console: Some(vec![ConsoleEntry::bounded(
                 "error",

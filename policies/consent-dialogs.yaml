@@ -1,0 +1,339 @@
+# Consent dialogs (spec §10.4, §17; F89, ADR 0018, D56). Reloaded when this
+# file changes, like the other policy files; an invalid file keeps the last
+# good policy and raises an alert. A directory without this file recognises
+# no dialog, as before 2.2.
+#
+# A persona at level 3, and on a warm-up visit, looks for a consent dialog
+# in view before its first scroll, between two turns of the wheel until it
+# has acted on one, and once after its last. It never scrolls to a control:
+# one out of the window is looked at again as the page is read. One it sees is
+# answered by its own hand: the pointer travels to the control, rests, and
+# the button goes down only where what the pointer rests on is that control.
+# What it answers is the site's policy (`consent` in domains.yaml): `reject`
+# by default, `accept`, or `leave` (nothing looked for). A refusal the
+# first layer does not show is looked for on the dialog's settings layer,
+# which the persona opens by hand: its plain refusal, else its save where
+# every choice reads off; a choice is never turned, and a dialog with
+# neither is left. The site keeps the answer in the persona's profile, so
+# the next visit sees no dialog.
+#
+# Fields:
+#   look       the longest the persona looks for a dialog where a platform's
+#              marker is on the page and no dialog shows yet, before its
+#              first scroll; each page draws between half of it and all of
+#              it. At most 10s; 0s looks once.
+#   platforms  looked for in this order; the first whose dialog shows is the
+#              one answered:
+#     id           the name the result and the metric give it: lower case
+#                  letters, digits, `_` and `-`, at most 40; not `text`
+#     marker       CSS selectors of something that shows the platform is on
+#                  the page before its dialog is (its root, its script)
+#     shadow_host  a CSS selector of the element whose open shadow root holds
+#                  the dialog and its controls; absent: the document
+#     dialog       CSS selectors of the dialog; it shows when one matches an
+#                  element a person can see. At least one.
+#     reject       CSS selectors of the control that refuses everything not
+#                  essential, on the dialog's first layer; empty where the
+#                  platform shows none there (then the settings layer below
+#                  is opened where it is named; else the dialog is left)
+#     accept       CSS selectors of the control that accepts everything
+#     settings     CSS selectors of the first layer's control that opens
+#                  the settings layer
+#     panel        CSS selectors of the settings layer itself
+#     panel_reject CSS selectors of the settings layer's plain refusal
+#     panel_save   CSS selectors of the settings layer's save, clicked only
+#                  where no refusal shows and every one of `choices` reads
+#                  off (read again once the pointer rests on it)
+#     choices      CSS selectors of the checkboxes or switches of the
+#                  purposes that are not essential; one that matches nothing
+#                  means the save is never clicked
+#   text       the fallback for a dialog no platform recognises:
+#     container    words that mark a consent dialog: an element whose `id`,
+#                  `class` or `aria-label` holds one (in lower case); a
+#                  `dialog` or element with the role `dialog` counts where
+#                  its text says "cookie"
+#     reject       what the refusing button says, whole, in lower case
+#     accept       what the accepting button says
+#     settings     what the button that opens the settings layer says (a
+#                  dialog shows a refusal or an acceptance in view; this
+#                  button alone is none)
+#     save         what the settings layer's save says; clicked only where
+#                  every checkbox and switch of its dialog reads off, and
+#                  none of a kind that cannot be read (a radio, a select)
+#     panel_reject what the settings layer's refusal says: only words that
+#                  refuse everything, never a bare "Reject"
+#              A phrase that two buttons of one dialog say is neither's.
+#              A button of the fallback is a `button` that submits no form,
+#              an `input type=button`, an `a` that leads nowhere, or an
+#              element with the role `button`; a link to another page is
+#              never one.
+#
+# At most 8 selectors of one kind, 256 words or phrases of one kind, and
+# 64 platforms; a selector, word or phrase is at most 300 characters.
+# Without this file (deleted, or renamed for a moment by an editor) no
+# dialog is recognised, and no alert is raised: `consent: leave` is the
+# switch to turn answers off.
+#
+# Not seen: a dialog inside a frame (TrustArc, Sourcepoint and others draw
+# theirs in one) and one in a closed shadow root. The result says
+# `not_seen` there and the persona reads on, as before.
+#
+# The selectors below were written from how each platform's dialog appears
+# in a browser; tests/fixtures/site/consent.mjs mimics the first three and
+# the fallback by hand. A platform changes its markup now and then: a dialog
+# that the result reports as `not_seen`, `no_control` or `still_shown` on a
+# site that shows one is the sign to look here.
+
+# The longest a persona waits, before its first scroll, for a dialog a
+# platform's marker announces and that is not shown yet (at most 10s).
+# 0s, the shipped value: it waits for none, and a dialog that shows later
+# is answered between two turns of the wheel. A wait would also be waited
+# on every later visit of a site whose loader stays on the page after the
+# answer, so it is the owner's to turn on (ADR 0018).
+look: 0s
+
+# A platform may name its settings layer, for a first layer that shows no
+# refusal (owner, 2026-12-21): `settings` opens it, `panel` is the layer,
+# `panel_reject` its plain "Reject all", `panel_save` its save and
+# `choices` the choices of the purposes that are not essential. The
+# persona clicks the refusal, else the save where every choice reads off;
+# it never turns a choice, and a platform without these leaves its dialog.
+# Only OneTrust's layer is written out in full here, from its markup; the
+# others name what is known of theirs and are left where it is not, so a
+# dialog of theirs without a first-layer refusal is left (`no_control`).
+
+platforms:
+  - id: onetrust
+    marker: ["#onetrust-consent-sdk", "script[src*='otSDKStub']"]
+    dialog: ["#onetrust-banner-sdk"]
+    reject: ["#onetrust-reject-all-handler"]
+    accept: ["#onetrust-accept-btn-handler"]
+    settings: ["#onetrust-pc-btn-handler"]
+    panel: ["#onetrust-pc-sdk"]
+    panel_reject: ["#onetrust-pc-sdk .ot-pc-refuse-all-handler"]
+    panel_save: ["#onetrust-pc-sdk .save-preference-btn-handler"]
+    choices: ["#onetrust-pc-sdk input.category-switch-handler"]
+
+  - id: didomi
+    marker: ["#didomi-host", "script[src*='sdk.privacy-center.org']"]
+    dialog: ["#didomi-popup", "#didomi-notice"]
+    reject: ["#didomi-notice-disagree-button", ".didomi-continue-without-agreeing"]
+    accept: ["#didomi-notice-agree-button"]
+
+  - id: usercentrics
+    marker: ["#usercentrics-root", "script[src*='usercentrics.eu']"]
+    shadow_host: "#usercentrics-root"
+    dialog: ["[data-testid='uc-default-banner']", "[data-testid='uc-center-container']"]
+    reject: ["[data-testid='uc-deny-all-button']"]
+    accept: ["[data-testid='uc-accept-all-button']"]
+    # Its settings layer shows the same "Deny" (unverified beyond that).
+    settings: ["[data-testid='uc-more-button']"]
+    panel: ["[data-testid='uc-center-container']"]
+    panel_reject: ["[data-testid='uc-center-container'] [data-testid='uc-deny-all-button']"]
+
+  - id: cookiebot
+    marker: ["script#Cookiebot", "script[src*='consent.cookiebot.com']"]
+    dialog: ["#CybotCookiebotDialog"]
+    reject: ["#CybotCookiebotDialogBodyButtonDecline"]
+    accept:
+      - "#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll"
+      - "#CybotCookiebotDialogBodyButtonAccept"
+
+  - id: cookieyes
+    marker: ["script[src*='cdn-cookieyes.com']"]
+    dialog: [".cky-consent-container"]
+    reject: [".cky-btn-reject"]
+    accept: [".cky-btn-accept"]
+
+  - id: complianz
+    marker: ["#cmplz-cookiebanner-container"]
+    dialog: [".cmplz-cookiebanner"]
+    reject: [".cmplz-btn.cmplz-deny"]
+    accept: [".cmplz-btn.cmplz-accept"]
+
+  - id: iubenda
+    marker: ["script[src*='cdn.iubenda.com']"]
+    dialog: ["#iubenda-cs-banner"]
+    reject: [".iubenda-cs-reject-btn"]
+    accept: [".iubenda-cs-accept-btn"]
+
+  # Quantcast's second button on the first layer is "more options" on many
+  # sites, not a refusal: it names no reject control, and its settings
+  # layer is not written out here, so a site that asks for a refusal
+  # leaves its dialog.
+  - id: quantcast
+    marker: ["#qc-cmp2-ui", "script[src*='quantcast']"]
+    dialog: [".qc-cmp2-container"]
+    reject: []
+    accept: [".qc-cmp2-summary-buttons button[mode='primary']"]
+
+text:
+  container:
+    - cookie
+    - consent
+    - gdpr
+    - dsgvo
+    - rgpd
+    - privacy
+    - datenschutz
+    - einwilligung
+    - consentement
+    - consenso
+  reject:
+    # English
+    - reject all
+    - reject all cookies
+    - reject
+    - decline all
+    - decline
+    - deny all
+    - deny
+    - refuse all
+    - necessary cookies only
+    - use necessary cookies only
+    - only necessary cookies
+    - only essential cookies
+    - continue without accepting
+    # German
+    - alle ablehnen
+    - ablehnen
+    - alle cookies ablehnen
+    - nur notwendige
+    - nur notwendige cookies
+    - nur erforderliche cookies
+    - nur essenzielle cookies
+    - nicht einverstanden
+    - weiter ohne einwilligung
+    # French
+    - tout refuser
+    - refuser
+    - refuser tout
+    - refuser les cookies
+    - continuer sans accepter
+    # Italian
+    - rifiuta tutto
+    - rifiuta tutti
+    - rifiuta
+    - solo necessari
+    - continua senza accettare
+    # Spanish
+    - rechazar todo
+    - rechazar todas
+    - rechazar
+    - solo necesarias
+    # Dutch
+    - alles weigeren
+    - weigeren
+    - alleen noodzakelijke cookies
+  # What opens the settings layer, where the first layer shows no refusal;
+  # on that layer a button of `panel_reject` is the refusal, else one of
+  # `save` with every checkbox and switch of its dialog off.
+  settings:
+    - cookie settings
+    - cookies settings
+    - manage settings
+    - manage options
+    - manage cookies
+    - more options
+    - customize
+    - customise
+    - preferences
+    - settings
+    - cookie-einstellungen
+    - einstellungen
+    - anpassen
+    - paramètres
+    - personnaliser
+    - gérer les cookies
+    - impostazioni
+    - personalizza
+    - configuración
+    - personalizar
+    - instellingen
+    - aanpassen
+  # Only words that refuse everything: a bare "Reject" on a settings layer
+  # is often one purpose's, and clicking it would turn that choice.
+  panel_reject:
+    - reject all
+    - reject all cookies
+    - decline all
+    - deny all
+    - refuse all
+    - necessary cookies only
+    - use necessary cookies only
+    - only necessary cookies
+    - only essential cookies
+    - continue without accepting
+    - alle ablehnen
+    - alle cookies ablehnen
+    - nur notwendige cookies
+    - nur erforderliche cookies
+    - nur essenzielle cookies
+    - tout refuser
+    - refuser tout
+    - refuser les cookies
+    - continuer sans accepter
+    - rifiuta tutto
+    - rifiuta tutti
+    - continua senza accettare
+    - rechazar todo
+    - rechazar todas
+    - alles weigeren
+    - alleen noodzakelijke cookies
+  save:
+    - save
+    - save settings
+    - save preferences
+    - save my choices
+    - confirm my choices
+    - save and close
+    - speichern
+    - auswahl speichern
+    - einstellungen speichern
+    - auswahl bestätigen
+    - enregistrer
+    - enregistrer mes choix
+    - confirmer mes choix
+    - salva
+    - salva le mie scelte
+    - guardar
+    - guardar preferencias
+    - confirmar mis preferencias
+    - opslaan
+    - keuze opslaan
+  accept:
+    # English
+    - accept all
+    - accept all cookies
+    - accept cookies
+    - accept
+    - allow all
+    - allow all cookies
+    - agree
+    - i agree
+    # German
+    - alle akzeptieren
+    - alles akzeptieren
+    - alle cookies akzeptieren
+    - akzeptieren
+    - alle zulassen
+    - zustimmen
+    - einverstanden
+    # French
+    - tout accepter
+    - accepter
+    - accepter tout
+    - "j'accepte"
+    - accepter et fermer
+    # Italian
+    - accetta tutto
+    - accetta tutti
+    - accetta
+    - accetto
+    # Spanish
+    - aceptar todo
+    - aceptar todas
+    - aceptar
+    # Dutch
+    - alles accepteren
+    - accepteren

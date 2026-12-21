@@ -16,6 +16,7 @@
 //! a domain covers every subdomain that does not override it. Cooldowns
 //! cascade per outcome in the same way.
 
+mod consent;
 mod store;
 
 use std::collections::BTreeMap;
@@ -23,6 +24,11 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+pub use consent::{
+    CONSENT_FILE, CONSENT_TEXT_ID, ConsentDialogs, ConsentError, ConsentPlatform, ConsentText,
+    DEFAULT_CONSENT_LOOK, MAX_CONSENT_LOOK, MAX_CONSENT_PHRASES, MAX_CONSENT_PLATFORMS,
+    MAX_CONSENT_SELECTORS, MAX_CONSENT_TEXT,
+};
 pub use store::{
     DOMAINS_FILE, PACING_FILE, PolicyLoadError, PolicySet, PolicyStore, PolicyWatcher, ReloadHook,
     SIGNATURES_FILE, WatchError,
@@ -61,6 +67,21 @@ string_enum! {
         Enforce => "enforce",
         /// Do not ask for it: the default.
         Ignore => "ignore",
+    }
+}
+
+string_enum! {
+    /// What a persona answers a site's consent dialog (spec §10.4, F89,
+    /// D56). The answer is a click of the persona's own hand on the
+    /// control, and the site keeps it in the persona's profile.
+    pub enum ConsentPolicy {
+        /// Refuse everything not essential: the default (the owner's
+        /// decision, D56).
+        Reject => "reject",
+        /// Accept everything.
+        Accept => "accept",
+        /// Look for no dialog and answer none, as before 2.2.
+        Leave => "leave",
     }
 }
 
@@ -380,6 +401,9 @@ pub struct DomainRule {
     /// How the first navigation arrives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub referer_strategy: Option<RefererStrategy>,
+    /// What a persona answers the site's consent dialog (F89).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consent: Option<ConsentPolicy>,
     /// What the personas' own days mean for this domain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_hours: Option<ActiveHoursMode>,
@@ -565,6 +589,9 @@ pub struct EffectivePolicy {
     pub cache: CachePolicy,
     /// How the first navigation arrives.
     pub referer_strategy: RefererStrategy,
+    /// What a persona answers the site's consent dialog (F89); `reject`
+    /// unless set (D56).
+    pub consent: ConsentPolicy,
     /// What the personas' own days mean for this domain.
     pub active_hours: ActiveHoursMode,
     /// The shortest time a persona stays on a page of a browser render.
@@ -849,6 +876,8 @@ impl DomainPolicies {
             },
             referer_strategy: inherited(&rules, defaults, |rule| rule.referer_strategy)
                 .unwrap_or(RefererStrategy::Direct),
+            consent: inherited(&rules, defaults, |rule| rule.consent)
+                .unwrap_or(ConsentPolicy::Reject),
             active_hours: inherited(&rules, defaults, |rule| rule.active_hours)
                 .unwrap_or(ActiveHoursMode::Prefer),
             min_dwell: inherited(&rules, defaults, |rule| rule.min_dwell)
@@ -961,8 +990,9 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        ActiveHoursMode, Cooldowns, DomainPolicies, DomainRule, PacingRequest, PacingSource,
-        PolicyError, PolicyMatch, RefererStrategy, Retired, RobotsMode, normalize_host,
+        ActiveHoursMode, ConsentPolicy, Cooldowns, DomainPolicies, DomainRule, PacingRequest,
+        PacingSource, PolicyError, PolicyMatch, RefererStrategy, Retired, RobotsMode,
+        normalize_host,
     };
     use crate::domain::{Engine, Level};
     use crate::duration::HumanDuration;
@@ -1038,6 +1068,42 @@ fast:
             ActiveHoursMode::as_str,
             &["enforce", "prefer", "ignore"],
         );
+        assert_string_enum(
+            ConsentPolicy::ALL,
+            ConsentPolicy::as_str,
+            &["reject", "accept", "leave"],
+        );
+    }
+
+    /// F89, D56: a persona refuses a consent dialog unless the site's
+    /// policy says otherwise, and the key cascades like every field.
+    #[test]
+    fn consent_defaults_to_reject_and_cascades_like_every_field() {
+        assert_eq!(
+            DomainPolicies::default().resolve("example.org").consent,
+            ConsentPolicy::Reject
+        );
+        let policies = DomainPolicies::from_yaml(
+            "defaults:\n  consent: leave\ndomains:\n  example.org:\n    consent: accept\n  quiet.example.org:\n    consent: reject\n",
+        )
+        .unwrap();
+        assert_eq!(policies.resolve("other.test").consent, ConsentPolicy::Leave);
+        assert_eq!(
+            policies.resolve("shop.example.org").consent,
+            ConsentPolicy::Accept
+        );
+        assert_eq!(
+            policies.resolve("quiet.example.org").consent,
+            ConsentPolicy::Reject
+        );
+        assert!(DomainPolicies::from_yaml("defaults:\n  consent: maybe\n").is_err());
+        // The shipped file says what the default is.
+        let shipped = DomainPolicies::from_yaml(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../policies/domains.yaml"
+        )))
+        .unwrap();
+        assert_eq!(shipped.defaults().consent, Some(ConsentPolicy::Reject));
     }
 
     #[test]
