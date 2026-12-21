@@ -816,6 +816,7 @@ mod tests {
                     extensions: Vec::new(),
                     groups: Vec::new(),
                     signature_algorithms: Vec::new(),
+                    key_shares: Vec::new(),
                 },
                 http2: None,
                 http1: None,

@@ -301,11 +301,21 @@ async fn a_usable_proxy_gets_a_persona_derived_from_its_observed_geo() {
     );
     assert_eq!(harness.reload(&persona).await, persona);
 
-    // Neither engine of this release has an emulation profile: the
-    // persona is browser-only and the alert says so, once.
-    assert_eq!(persona.wreq_profile, None);
-    assert_eq!(harness.alerts.kinds(), [AlertKind::HttpProfileMissing]);
-    assert!(harness.manager.directory().is_empty());
+    // A Firefox 156 persona has Kage's own http profile (ADR 0017): it is
+    // on the http path, and nothing is missing. A Chrome 155 one is
+    // browser-only and the alert says so, once.
+    match persona.engine {
+        Engine::Firefox => {
+            assert_eq!(persona.wreq_profile.as_deref(), Some("firefox_156"));
+            assert!(harness.alerts.kinds().is_empty());
+            assert_eq!(harness.manager.directory().len(), 1);
+        }
+        Engine::Chromium => {
+            assert_eq!(persona.wreq_profile, None);
+            assert_eq!(harness.alerts.kinds(), [AlertKind::HttpProfileMissing]);
+            assert!(harness.manager.directory().is_empty());
+        }
+    }
 
     // The record and the events.
     let stored = harness.events_of(&persona).await;

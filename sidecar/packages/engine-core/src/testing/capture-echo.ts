@@ -39,10 +39,28 @@ export interface EchoCapture {
   readonly recorded: string;
   readonly ja4: string;
   readonly ja4_r: string;
+  /**
+   * The lists of the typed navigation's `ClientHello` in the order sent,
+   * GREASE left out (`kage_http::selftest::CapturedTls`): JA4 sorts the
+   * ciphers and the extensions away.
+   */
+  readonly tls: CapturedTls;
   readonly akamai: string;
   /** Header names of a typed navigation over HTTP/2, in wire order. */
   readonly headers: readonly string[];
   readonly requests: Readonly<Record<string, CapturedRequest>>;
+}
+
+/** Lists of a `ClientHello` in the order sent, in hex, without GREASE. */
+export interface CapturedTls {
+  readonly ciphers: readonly string[];
+  readonly extensions: readonly string[];
+  readonly groups: readonly string[];
+  readonly signature_algorithms: readonly string[];
+  /** The groups of the key shares, without the keys. */
+  readonly key_shares: readonly string[];
+  /** The ALPN protocols. */
+  readonly alpn: readonly string[];
 }
 
 /** The engine whose browser is captured. */
@@ -79,13 +97,38 @@ export interface CaptureOptions {
 interface Observation {
   readonly method: string;
   readonly http_version: string;
-  readonly tls: { readonly ja4: string; readonly ja4_r: string };
+  readonly tls: {
+    readonly ja4: string;
+    readonly ja4_r: string;
+    readonly ciphers: readonly string[];
+    readonly extensions: readonly string[];
+    readonly groups: readonly string[];
+    readonly signature_algorithms: readonly string[];
+    readonly key_shares: readonly string[];
+    readonly alpn: readonly string[];
+  };
   readonly http2?: { readonly akamai: string; readonly headers: [string, string][] } | null;
   readonly http1?: { readonly headers: [string, string][] } | null;
 }
 
 const SEED = 'ca97c2e04f1b3d5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2';
 const DONE = '#kage-echo-capture[data-done]';
+
+/** Whether a hex value is a GREASE placeholder (RFC 8701): `0a0a`, `1a1a`, … `fafa`. */
+export const isGrease = (hex: string): boolean => /^([0-9a-f])a\1a$/i.test(hex);
+
+/** The lists of a `ClientHello` as sent, GREASE left out. */
+export const capturedTls = (tls: CapturedTls): CapturedTls => {
+  const kept = (values: readonly string[]) => values.filter((value) => !isGrease(value));
+  return {
+    ciphers: kept(tls.ciphers),
+    extensions: kept(tls.extensions),
+    groups: kept(tls.groups),
+    signature_algorithms: kept(tls.signature_algorithms),
+    key_shares: kept(tls.key_shares),
+    alpn: [...tls.alpn],
+  };
+};
 
 const request = (observation: Observation): CapturedRequest => ({
   method: observation.method,
@@ -222,6 +265,7 @@ export async function captureEcho(
         recorded: options.recorded ?? new Date().toISOString().slice(0, 10),
         ja4: navigation.tls.ja4,
         ja4_r: navigation.tls.ja4_r,
+        tls: capturedTls(navigation.tls),
         akamai: navigation.http2.akamai,
         headers: navigation.http2.headers.map(([name]) => name),
         requests,

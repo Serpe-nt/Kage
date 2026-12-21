@@ -296,7 +296,8 @@ async fn firefoxs_headers_on_the_wire_over_plain_http() {
     );
     assert_eq!(
         seen.header("Accept-Language").as_deref(),
-        Some("de,en-US;q=0.7,en;q=0.3")
+        // Firefox 151 weights its languages like Chrome (since 147).
+        Some("de,en-US;q=0.9,en;q=0.8")
     );
     assert_eq!(
         seen.header("Accept-Encoding").as_deref(),

@@ -1032,6 +1032,23 @@ async fn scheduled_self_tests_load_only_the_operators_pages_and_cool_a_failing_p
             .await,
         Err(PersonaError::NothingToTest(_))
     ));
+    // A persona with no http profile (as a Firefox 156 one was before Kage
+    // had its own profile, ADR 0017) has no http path to test.
+    assert_eq!(persona.wreq_profile.as_deref(), Some("firefox_156"));
+    let set_profile = |profile: Option<&'static str>| {
+        let store = harness.store().clone();
+        async move {
+            store
+                .personas()
+                .modify(persona.id, |stored| {
+                    stored.wreq_profile = profile.map(str::to_owned);
+                })
+                .await
+                .unwrap()
+                .unwrap();
+        }
+    };
+    set_profile(None).await;
     let echo = "https://echo.kage.test/".parse().unwrap();
     assert!(matches!(
         harness.manager.selftest_http(persona.id, &echo).await,
@@ -1040,6 +1057,7 @@ async fn scheduled_self_tests_load_only_the_operators_pages_and_cool_a_failing_p
             ..
         })
     ));
+    set_profile(Some("firefox_156")).await;
     // While a leak is on record or the proxy is down, nothing is sent.
     harness.fail_into_backoff(proxy.id).await;
     assert!(matches!(
@@ -1245,7 +1263,9 @@ async fn a_persona_moves_with_its_engine_to_a_newer_browser_and_keeps_what_it_ha
     );
     assert_eq!(moved.profile_dir, persona.profile_dir);
     assert_eq!(opened[1]["profile_dir"], json!(persona.profile_dir));
-    assert_eq!(moved.wreq_profile, None);
+    // Firefox 156 has Kage's own profile (ADR 0017): the move gives the
+    // persona the http path that 152 did not have.
+    assert_eq!(moved.wreq_profile.as_deref(), Some("firefox_156"));
     assert_eq!(run.persona.browser_major, 156);
     // It was tested as what it is now.
     assert_eq!(tested[0]["expected"]["browser_major"], json!(156));
@@ -1263,7 +1283,7 @@ async fn a_persona_moves_with_its_engine_to_a_newer_browser_and_keeps_what_it_ha
             "from_major": 152,
             "to_major": 156,
             "browser_version": "156.0.1",
-            "wreq_profile": null,
+            "wreq_profile": "firefox_156",
             // What the persona was: the way back to the previous image.
             "previous": {
                 "fingerprint": persona.fingerprint,
@@ -1364,6 +1384,54 @@ async fn a_persona_moves_with_its_engine_to_a_newer_browser_and_keeps_what_it_ha
             .with(|state| state.opened.last().cloned().unwrap())["fingerprint"],
         persona.fingerprint
     );
+}
+
+#[tokio::test]
+async fn a_persona_of_a_major_that_gained_a_profile_gets_it_at_the_next_start() {
+    // Camoufox 156 has Kage's own profile (ADR 0017); a persona generated
+    // by a build that had none is stored without one.
+    let harness = Harness::with(155, 156, |config| {
+        config.personas.mix = only(Engine::Firefox, ClaimedOs::Windows);
+    })
+    .await;
+    let (proxy, persona) = harness.persona("DE").await;
+    assert_eq!(persona.wreq_profile.as_deref(), Some("firefox_156"));
+    let earlier = harness
+        .store()
+        .personas()
+        .modify(persona.id, |stored| {
+            stored.wreq_profile = None;
+            stored.clone()
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(http_spec(&earlier), Err(HttpPathOff::NoProfile));
+
+    // The next start loads it with the profile of its major.
+    assert_eq!(harness.manager.load().await.unwrap(), 1);
+    let loaded = harness.reload(&persona).await;
+    assert_eq!(loaded.wreq_profile.as_deref(), Some("firefox_156"));
+    assert_eq!(
+        (loaded.browser_major, &loaded.user_agent),
+        (156, &persona.user_agent)
+    );
+    let spec = harness.manager.directory().spec(proxy.id).unwrap();
+    assert_eq!(spec.profile.name(), "firefox_156");
+    assert_eq!(spec.persona, Some(persona.id));
+
+    // A persona of a major that is still browser-only stays as it is.
+    let chrome = Harness::with(155, 156, |config| {
+        config.personas.mix = only(Engine::Chromium, ClaimedOs::Linux);
+    })
+    .await;
+    let (proxy, persona) = chrome.persona("DE").await;
+    assert_eq!(persona.wreq_profile, None);
+    // Browser-only, and the alert says so, once.
+    assert_eq!(chrome.alerts.kinds(), [AlertKind::HttpProfileMissing]);
+    assert_eq!(chrome.manager.load().await.unwrap(), 1);
+    assert_eq!(chrome.reload(&persona).await, persona);
+    assert_eq!(chrome.manager.directory().spec(proxy.id), None);
 }
 
 #[tokio::test]

@@ -1607,8 +1607,12 @@ async fn a_request_names_its_level_and_is_never_raised_to_the_floor_of_its_site(
 
 #[tokio::test]
 async fn level_one_is_refused_where_no_browser_of_the_installation_has_an_http_profile() {
-    // Chromium 155 has no verified wire fingerprint of its own.
-    let mut api = Api::start(1, 155, BROWSER_FAST).await;
+    // Chromium 155 has no verified wire fingerprint of its own, and this
+    // installation runs no Firefox.
+    let mut api = Api::start_with(1, 155, BROWSER_FAST, |config| {
+        config.engines.firefox.browser_major = None;
+    })
+    .await;
     let token = api.key(&[Scope::Fetch]).await;
     let page = Api::url("/page");
 
@@ -1680,6 +1684,48 @@ async fn every_refusal_without_an_attempt_is_counted_whoever_made_it() {
     assert_eq!(denied["outcome"], "robots_denied", "{denied}");
     assert_eq!(denied["reason"], "robots_unavailable", "{denied}");
     assert_eq!(count("robots_unavailable"), once);
+    api.shut_down().await;
+}
+
+/// ADR 0017: Firefox 156 has Kage's own http profile and Chrome 155 none,
+/// so a level-1 request that only Chrome personas may serve is refused
+/// before anything is sent, and says which engines have level 1.
+#[tokio::test]
+async fn level_one_is_refused_where_only_engines_without_an_http_profile_may_serve() {
+    // The lab runs Chromium 155 and Firefox 156.
+    let mut api = Api::start(1, 155, BROWSER_FAST).await;
+    let token = api.key(&[Scope::Fetch]).await;
+    let page = Api::url("/page");
+
+    let problem = api
+        .post(
+            &token,
+            "/v1/fetch",
+            &json!({ "url": page, "level": 1, "persona": { "engines": ["chromium"] } }),
+        )
+        .await
+        .problem(StatusCode::UNPROCESSABLE_ENTITY, "level_unavailable");
+    assert_eq!(problem["field"], "level");
+    assert_eq!(problem["level_one_engines"], json!(["firefox"]), "{problem}");
+    assert!(
+        problem["detail"]
+            .as_str()
+            .unwrap()
+            .contains("only firefox personas"),
+        "{problem}"
+    );
+    assert!(api.lab.site.received_requests().await.unwrap().is_empty());
+    assert_eq!(count_requests(&api).await, 0);
+
+    // A Firefox persona may serve it: the level is had, and this lab's one
+    // persona, a Chrome one, cannot (`no_persona`).
+    let result = api
+        .post(&token, "/v1/fetch", &json!({ "url": page, "level": 1 }))
+        .await
+        .json();
+    assert_eq!(result["level"], 1, "{result}");
+    assert_eq!(result["reason"], "no_persona", "{result}");
+    assert!(api.lab.site.received_requests().await.unwrap().is_empty());
     api.shut_down().await;
 }
 

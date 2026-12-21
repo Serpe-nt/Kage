@@ -1,24 +1,30 @@
 //! Emulation profiles: which browser a client presents as at the TLS and
 //! HTTP/2 layers, and the values it puts into its identity headers.
 //!
-//! A profile comes from wreq-util and is named like `chrome_149`. The http
-//! path supports the desktop Chrome and Firefox profiles only, because those
-//! are the two browsers the sidecar engines run (spec §2).
+//! A profile is named like `chrome_149`. Most come from wreq-util; a few
+//! are Kage's own ([`OWN_PROFILES`], ADR 0017): a wreq-util profile of the
+//! same family with what a capture of the real browser showed to differ
+//! changed, for a browser major wreq-util has no profile for. The http
+//! path supports desktop Chrome and Firefox only, because those are the two
+//! browsers the sidecar engines run (spec §2).
 //!
-//! wreq-util supplies the TLS options, the HTTP/2 options and the *values*
-//! of the identity headers (`User-Agent`, the `sec-ch-ua` triple, `Accept`,
-//! `Accept-Encoding`). Which headers a request carries, and in which order,
-//! is decided in [`crate::headers`], not by the profile.
+//! The profile supplies the TLS options, the HTTP/2 options and the
+//! *values* of the identity headers (`User-Agent`, the `sec-ch-ua` triple,
+//! `Accept`, `Accept-Encoding`). Which headers a request carries, and in
+//! which order, is decided in [`crate::headers`], not by the profile.
 //!
 //! # The mapping from a persona to a profile (spec §6.1 step 4)
 //!
 //! [`resolve`] maps (engine, browser major, claimed OS) to a profile whose
-//! major is exactly the engine's. When this build of wreq-util has no such
-//! profile the answer is `None` and the persona is browser-only (risk R7).
-//! The table is derived from the profiles wreq-util enumerates, so it cannot
-//! drift from the pin; a test fails when the pin moves and the newest
-//! profiles are no longer the ones `docs/versions.md` records.
+//! major is exactly the engine's: a wreq-util profile of the current
+//! generation, or Kage's own profile of a major a capture verified
+//! ([`VERIFIED_MAJORS`]). Otherwise the answer is `None` and the persona is
+//! browser-only (risk R7). The wreq-util part of the table is derived from
+//! the profiles wreq-util enumerates, so it cannot drift from the pin; a
+//! test fails when the pin moves and the newest profiles are no longer the
+//! ones `docs/versions.md` records.
 
+use std::borrow::Cow;
 use std::fmt;
 
 use kage_core::domain::{ClaimedOs, Engine};
@@ -103,7 +109,101 @@ pub enum ProfileError {
     },
 }
 
+/// A profile Kage builds itself (ADR 0017): a wreq-util profile of the same
+/// family, its base, with what the capture of the real browser
+/// (`tests/fixtures/fingerprints/browser/<engine>-<major>.json`) showed to
+/// differ changed, and its identity headers written for its own major.
+///
+/// Only what the public options of the pinned wreq can express is changed.
+/// A difference they cannot express (a TLS extension or a signature
+/// algorithm the pinned BoringSSL cannot send) leaves the major
+/// browser-only ([`BROWSER_ONLY_MAJORS`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OwnProfile {
+    /// The browser family.
+    pub family: Family,
+    /// The browser major it presents.
+    pub major: u32,
+    /// The wreq-util profile it is built on, of the same family: its HTTP/2
+    /// options, its other TLS options and its header values.
+    pub base: &'static str,
+    /// The cipher suites the browser offers, in its order, in the names
+    /// wreq's `TlsOptions::cipher_list` takes; `None` keeps the base's.
+    pub cipher_list: Option<&'static str>,
+    /// The key exchange groups the browser offers (`supported_groups`), in
+    /// its order, in the names wreq's `TlsOptions::curves_list` takes;
+    /// `None` keeps the base's.
+    pub curves_list: Option<&'static str>,
+}
+
+impl OwnProfile {
+    /// The profile's name: `firefox_156`.
+    pub fn name(&self) -> String {
+        format!("{}{}", self.family.prefix(), self.major)
+    }
+}
+
+/// The cipher suites of Firefox 156, in the order it sends them: the list
+/// of wreq-util's `firefox_151` without `TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA`
+/// (`c00a`) and `TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA` (`c009`), which
+/// Firefox no longer offers. The order is the one the capture of Camoufox
+/// 156.0.1 records (`tls.ciphers`), not only the sorted set JA4 hashes.
+pub const FIREFOX_156_CIPHERS: &str = "TLS_AES_128_GCM_SHA256:\
+TLS_CHACHA20_POLY1305_SHA256:\
+TLS_AES_256_GCM_SHA384:\
+TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256:\
+TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256:\
+TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256:\
+TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256:\
+TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:\
+TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384:\
+TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA:\
+TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA:\
+TLS_RSA_WITH_AES_128_GCM_SHA256:\
+TLS_RSA_WITH_AES_256_GCM_SHA384:\
+TLS_RSA_WITH_AES_128_CBC_SHA:\
+TLS_RSA_WITH_AES_256_CBC_SHA";
+
+/// The key exchange groups of Firefox 156 as the Camoufox 156.0.1 build
+/// sends them: the list of wreq-util's `firefox_151` without `ffdhe2048`
+/// (`0100`) and `ffdhe3072` (`0101`). JA4 does not hash the groups; the
+/// capture's `tls.groups` records them.
+pub const FIREFOX_156_GROUPS: &str = "X25519MLKEM768:X25519:P-256:P-384:P-521";
+
+/// The profiles Kage builds itself (ADR 0017, D55). Each one's major is in
+/// [`VERIFIED_MAJORS`], and its fixtures and its capture are compared in
+/// the fingerprint gate.
+///
+/// - **`firefox_156`** (2026-12-21): Firefox 156, which the Camoufox
+///   156.0.1 build of the Firefox engine is. `firefox_151` with Firefox
+///   156's 15 cipher suites and its five key exchange groups (no finite
+///   field groups); its extensions and their order, signature algorithms,
+///   key shares, HTTP/2 settings and navigation headers are the base's, and
+///   its
+///   `Accept-Language` follows the rule of Firefox 147 and later
+///   ([`crate::headers::accept_language`]).
+pub const OWN_PROFILES: &[OwnProfile] = &[OwnProfile {
+    family: Family::Firefox,
+    major: 156,
+    base: "firefox_151",
+    cipher_list: Some(FIREFOX_156_CIPHERS),
+    curves_list: Some(FIREFOX_156_GROUPS),
+}];
+
+/// Kage's own profile with this name, if there is one.
+pub fn own_profile_named(name: &str) -> Option<&'static OwnProfile> {
+    OWN_PROFILES.iter().find(|own| own.name() == name)
+}
+
+/// Kage's own profile of a family's major, if there is one.
+pub fn own_profile(family: Family, major: u32) -> Option<&'static OwnProfile> {
+    OWN_PROFILES
+        .iter()
+        .find(|own| own.family == family && own.major == major)
+}
+
 /// The name of every emulation profile this build of wreq-util ships.
+/// Kage's own profiles ([`OWN_PROFILES`]) are not among them.
 pub fn profile_names() -> Vec<String> {
     Profile::VARIANTS
         .iter()
@@ -169,12 +269,15 @@ const fn platform_of(os: ClaimedOs) -> Platform {
     }
 }
 
-/// A wreq-util profile on one operating system: everything the TLS and
-/// HTTP/2 layers of a client are built from.
+/// A profile on one operating system, wreq-util's or Kage's own:
+/// everything the TLS and HTTP/2 layers of a client are built from.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ProfileChoice {
     name: String,
+    /// The wreq-util profile; for Kage's own, its base.
     profile: Profile,
+    /// Kage's own profile this is, if it is one.
+    own: Option<&'static OwnProfile>,
     family: Family,
     major: u32,
     os: ClaimedOs,
@@ -196,37 +299,50 @@ impl fmt::Display for ProfileChoice {
 }
 
 impl ProfileChoice {
-    /// The profile with this name, for example `chrome_149`, claiming `os`.
+    /// The profile with this name, for example `chrome_149` or Kage's own
+    /// `firefox_156`, claiming `os`.
     ///
     /// # Errors
     ///
-    /// Fails when this build of wreq-util has no such profile (the error
-    /// lists the Chrome and Firefox profiles it has), or when the profile is
-    /// not desktop Chrome or Firefox.
+    /// Fails when neither this build of wreq-util nor Kage has such a
+    /// profile (the error lists the Chrome and Firefox profiles there are),
+    /// or when the profile is not desktop Chrome or Firefox.
     pub fn named(name: &str, os: ClaimedOs) -> Result<Self, ProfileError> {
-        let profile: Profile = serde_json::from_value(serde_json::Value::String(name.to_owned()))
-            .map_err(|_| ProfileError::Unknown {
+        let unknown = || ProfileError::Unknown {
             name: name.to_owned(),
             known: profile_names()
                 .into_iter()
                 .filter(|known| family_and_major(known).is_some())
+                .chain(OWN_PROFILES.iter().map(OwnProfile::name))
                 .collect::<Vec<_>>()
                 .join(", "),
-        })?;
+        };
+        let own = own_profile_named(name);
+        let wreq_name = own.map_or(name, |own| own.base);
+        let profile: Profile =
+            serde_json::from_value(serde_json::Value::String(wreq_name.to_owned()))
+                .map_err(|_| unknown())?;
         let (family, major) =
             family_and_major(name).ok_or_else(|| ProfileError::Unsupported(name.to_owned()))?;
         Ok(Self {
             name: name.to_owned(),
             profile,
+            own,
             family,
             major,
             os,
         })
     }
 
-    /// The wreq-util name, for example `chrome_149`.
+    /// The profile's name, for example `chrome_149`, or `firefox_156` for
+    /// Kage's own.
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Kage's own profile this is; `None` for a wreq-util profile.
+    pub const fn own(&self) -> Option<&'static OwnProfile> {
+        self.own
     }
 
     /// The browser family.
@@ -253,25 +369,61 @@ impl ProfileChoice {
     /// The wreq emulation: TLS options, HTTP/2 options and the profile's own
     /// default headers.
     pub(crate) fn emulation(&self) -> wreq::Emulation {
-        wreq::IntoEmulation::into_emulation(
+        let mut emulation = wreq::IntoEmulation::into_emulation(
             Emulation::builder()
                 .profile(self.profile)
                 .platform(platform_of(self.os))
                 .build(),
-        )
+        );
+        self.adjust(&mut emulation);
+        emulation
     }
 
     /// What a client's transport is built from: the TLS and HTTP/2 options
     /// without the profile's default headers, which `crate::headers`
     /// replaces.
     pub(crate) fn transport(&self) -> wreq::Emulation {
-        wreq::IntoEmulation::into_emulation(
+        let mut emulation = wreq::IntoEmulation::into_emulation(
             Emulation::builder()
                 .profile(self.profile)
                 .platform(platform_of(self.os))
                 .headers(false)
                 .build(),
-        )
+        );
+        self.adjust(&mut emulation);
+        emulation
+    }
+
+    /// Turns the base's emulation into that of Kage's own profile: its TLS
+    /// options, and its identity headers written for its own major. Nothing
+    /// for a wreq-util profile.
+    fn adjust(&self, emulation: &mut wreq::Emulation) {
+        let Some(own) = self.own else {
+            return;
+        };
+        if let Some(tls) = emulation.tls_options.as_mut() {
+            if let Some(ciphers) = own.cipher_list {
+                tls.cipher_list = Some(Cow::Borrowed(ciphers));
+            }
+            if let Some(groups) = own.curves_list {
+                tls.curves_list = Some(Cow::Borrowed(groups));
+            }
+        }
+        let Some((_, base_major)) = family_and_major(own.base) else {
+            return;
+        };
+        let user_agent = emulation
+            .headers
+            .get(USER_AGENT)
+            .and_then(|value| value.to_str().ok())
+            .map(|value| present_major(own.family, base_major, own.major, value))
+            .and_then(|value| HeaderValue::from_str(&value).ok());
+        // Only Firefox has a profile of Kage's own today. One for Chrome
+        // would also write `sec-ch-ua` for its major (`chrome_brands`); the
+        // gate compares every navigation header value with the capture.
+        if let Some(user_agent) = user_agent {
+            emulation.headers.insert(USER_AGENT, user_agent);
+        }
     }
 
     /// The values this profile puts into its identity headers.
@@ -370,13 +522,26 @@ pub fn mapped_majors(family: Family) -> Vec<u32> {
     all[all.len().saturating_sub(MAPPED_MAJORS)..].to_vec()
 }
 
+/// The majors of a family Kage serves with a profile of its own: the
+/// verified majors ([`VERIFIED_MAJORS`]), in ascending order.
+pub fn own_majors(family: Family) -> Vec<u32> {
+    let mut majors: Vec<u32> = VERIFIED_MAJORS
+        .iter()
+        .filter(|(engine, _)| Family::of_engine(*engine) == family)
+        .map(|(_, major)| *major)
+        .collect();
+    majors.sort_unstable();
+    majors
+}
+
 /// The whole table of exact matches (spec §6.1 step 4): every (engine,
-/// major, OS) this build of wreq-util has a profile of the current
-/// generation for. Each row has a fingerprint fixture.
+/// major, OS) this build has a profile of exactly that major for, from
+/// wreq-util ([`mapped_majors`]) or of Kage's own ([`own_majors`]). Each row
+/// has a fingerprint fixture.
 pub fn mapping_table() -> Vec<MappingRow> {
     let mut rows = Vec::new();
     for family in [Family::Chrome, Family::Firefox] {
-        for major in mapped_majors(family) {
+        for major in mapped_majors(family).into_iter().chain(own_majors(family)) {
             for os in CLAIMED_OSES {
                 rows.push(MappingRow {
                     engine: family.engine(),
@@ -390,65 +555,56 @@ pub fn mapping_table() -> Vec<MappingRow> {
     rows
 }
 
-/// Browser majors beyond wreq-util's newest profile for which a capture
-/// from the real browser has proven that its TLS fingerprint, its HTTP/2
-/// fingerprint and its navigation headers are what the newest profile and
-/// the header tables produce. Only for these is a profile derived.
+/// Browser majors beyond wreq-util's newest profile that Kage serves with a
+/// profile of its own ([`OWN_PROFILES`]), because a capture from the real
+/// browser proved that profile equal to it on the wire.
 ///
-/// **Empty today.** Milestones M4 (Chrome) and M5 (Camoufox) add a major
-/// here, each together with the capture that proves it:
+/// Each major here has its capture,
 /// `tests/fixtures/fingerprints/browser/<engine>-<major>.json`, recorded
-/// from the engine against the fingerprint echo. A test compares every
-/// capture named here with the derived profile's own fixture, on JA4, on the
-/// Akamai string and on the header names of a navigation in order, and fails
-/// when a major is listed without an equal capture. If the real browser's
-/// headers differ, the header tables get an entry for that major first.
+/// from the engine against the fingerprint echo, and the fingerprint gate
+/// compares it with what the http path sends for the major: the JA4, the
+/// cipher suites, extensions, groups and signature algorithms in the order
+/// sent (where the capture records them), the Akamai string, and the names,
+/// order and values of a typed navigation's headers. A major listed here
+/// without an equal capture fails the gate.
 ///
-/// **Still empty after M4, M5 and the Camoufox 156 milestone.** The
-/// captures of Chrome 155 and of Firefox 156 (and of Firefox 152 before
-/// it) each differ from the newest profile of their family in the TLS
-/// fingerprint; see [`BROWSER_ONLY_MAJORS`].
-pub const VERIFIED_MAJORS: &[(Engine, u32)] = &[];
+/// - **Firefox 156** (2026-12-21, ADR 0017, D55): `firefox_156`, recorded
+///   from Camoufox 156.0.1-beta.39, which is built from Firefox 156.0.1.
+///   JA4 `t13d1517h2_8daaf6152771_3cbfd9057e0d`.
+pub const VERIFIED_MAJORS: &[(Engine, u32)] = &[(Engine::Firefox, 156)];
 
-/// Browser majors whose capture proved the opposite: the newest profile
-/// does **not** look like that browser on the wire, so no profile is
-/// derived for it and its personas are browser-only (risk R7) until a
-/// wreq-util release carries a matching profile.
+/// The first published releases that would let Kage build a Chrome 155
+/// profile: Chrome 155's signature algorithms and its trust anchors
+/// extension, which nothing on crates.io can send today (ADR 0017).
+pub const CHROME_155_NEEDS: &str = "a btls release after 0.5.6 whose BoringSSL sends the ML-DSA \
+     signature algorithms and binds SSL_set1_requested_trust_anchors, and a wreq release whose \
+     TlsOptions has trust_anchors";
+
+/// Browser majors whose capture proved that no profile this build can make
+/// looks like that browser on the wire, so its personas are browser-only
+/// (risk R7) until one can.
 ///
 /// Listing a major here is a recorded decision, not an oversight:
 /// [`check_engine_majors`] accepts it as the engine's configured major
 /// (the http path is then off for that engine, knowingly), and a test
-/// compares the capture with the derived profile and fails when they have
-/// become equal, which is the moment to move the major to
-/// [`VERIFIED_MAJORS`].
+/// compares the capture with the newest profile presenting that major and
+/// fails when they have become equal.
 ///
-/// - **Chrome 155** (M4, 2026-10-09). Real Chrome 155.0.8059.39 sends JA4
+/// - **Chrome 155** (M4, 2026-10-09; reason restated 2026-12-21, ADR 0017).
+///   Real Chrome 155.0.8059.39 sends JA4
 ///   `t13d1517h2_8daaf6152771_cb7bf5808d99`, the profile `chrome_149` sends
 ///   `t13d1516h2_8daaf6152771_d8a2da3f94cd`: Chrome 155 has one more
 ///   extension (`ca34`, trust anchor identifiers) and three more signature
-///   algorithms (`0904`, `0905`, `0906`, ML-DSA). The HTTP/2 fingerprint
-///   and the names and order of the navigation headers are equal. The
-///   value of `accept` differs too (`image/jxl` is new), which the header
-///   tables would have to learn before the major could be verified.
-/// - **Firefox 156** (the Camoufox 156 milestone, 2026-10-18). Camoufox
-///   156.0.1-beta.39, which is built from Firefox 156.0.1, sends JA4
-///   `t13d1517h2_8daaf6152771_3cbfd9057e0d`, the profile `firefox_151`
-///   sends `t13d1717h2_5b57614c22b0_3cbfd9057e0d`: Firefox 156 offers 15
-///   cipher suites where the profile offers 17, because `c009` and `c00a`
-///   (`TLS_ECDHE_ECDSA_WITH_AES_{128,256}_CBC_SHA`) are gone. The
-///   extensions and the signature algorithms are equal, and so are the
-///   HTTP/2 fingerprint and the names and order of the navigation headers.
-///   A stock Mozilla Firefox 156.0.1 shows the echo the same three values
-///   as the Camoufox build, so the difference is Firefox's own. One header
-///   value differs too, as it did for 152: for the languages `en-US, en`
-///   both browsers send `accept-language: en-US,en;q=0.9`, where
-///   [`crate::headers::accept_language`] writes `en-US,en;q=0.5` for
-///   Firefox. The header code would have to learn that before the major
-///   could be verified. (Firefox 152, which M5 recorded here with JA4
-///   `t13d1617h2_86a278354501_3cbfd9057e0d`, is no engine's major any
-///   more.)
-pub const BROWSER_ONLY_MAJORS: &[(Engine, u32)] =
-    &[(Engine::Chromium, 155), (Engine::Firefox, 156)];
+///   algorithms (`0904`, `0905`, `0906`, ML-DSA). No published BoringSSL
+///   binding can send them: the BoringSSL of btls 0.5.6, the newest on
+///   crates.io, refuses the ML-DSA code points, and neither btls 0.5.6 nor
+///   any published wreq (0.16.5 is the newest) can ask for the trust
+///   anchors extension. Kage's own Chrome profile waits for
+///   [`CHROME_155_NEEDS`]; a richer capture of Chrome 155 that records the
+///   `ca34` payload is needed then too. The HTTP/2 fingerprint and the
+///   names and order of the navigation headers are equal; the value of
+///   `accept` differs (`image/jxl` is new).
+pub const BROWSER_ONLY_MAJORS: &[(Engine, u32)] = &[(Engine::Chromium, 155)];
 
 /// Chrome's `sec-ch-ua` brand list for a major version.
 ///
@@ -507,33 +663,48 @@ impl ResolvedProfile {
 
 /// The profile for a persona (spec §6.1 step 4).
 ///
-/// 1. An exact match: the profile whose major is the engine's, when it is
-///    of the current generation ([`mapping_table`]).
-/// 2. A derived profile, only for a major in [`VERIFIED_MAJORS`]: the
-///    newest profile's TLS and HTTP/2 with `User-Agent` and `sec-ch-ua`
-///    written for the engine's major, so the persona is one browser on both
-///    paths.
+/// 1. An exact match: the wreq-util profile whose major is the engine's,
+///    when it is of the current generation ([`mapped_majors`]).
+/// 2. Kage's own profile of the engine's major, only for a major in
+///    [`VERIFIED_MAJORS`] ([`OWN_PROFILES`], ADR 0017).
 /// 3. Otherwise `None`: the persona is browser-only (risk R7) and the alert
 ///    `http_profile_missing` is raised.
 pub fn resolve(engine: Engine, browser_major: u32, os: ClaimedOs) -> Option<ResolvedProfile> {
     let family = Family::of_engine(engine);
-    if mapped_majors(family).contains(&browser_major) {
-        let name = format!("{}{browser_major}", family.prefix());
-        return Some(ResolvedProfile {
-            choice: ProfileChoice::named(&name, os).ok()?,
-            browser_major,
-            user_agent: None,
-            client_hint_brands: None,
-        });
-    }
-    if !VERIFIED_MAJORS.contains(&(engine, browser_major)) {
+    let served = mapped_majors(family).contains(&browser_major)
+        || (VERIFIED_MAJORS.contains(&(engine, browser_major))
+            && own_profile(family, browser_major).is_some());
+    if !served {
         return None;
     }
-    derive(family, browser_major, os)
+    let name = format!("{}{browser_major}", family.prefix());
+    Some(ResolvedProfile {
+        choice: ProfileChoice::named(&name, os).ok()?,
+        browser_major,
+        user_agent: None,
+        client_hint_brands: None,
+    })
 }
 
-/// The newest profile of a family presenting as a newer major. Not gated:
-/// [`resolve`] decides whether a major may be derived.
+/// A `User-Agent` of a family's browser at major `from` rewritten for major
+/// `to`. Unchanged when it does not name `from` the way that browser does.
+fn present_major(family: Family, from: u32, to: u32, user_agent: &str) -> String {
+    match family {
+        Family::Chrome => user_agent.replace(
+            &format!("Chrome/{from}.0.0.0"),
+            &format!("Chrome/{to}.0.0.0"),
+        ),
+        Family::Firefox => user_agent
+            .replace(&format!("rv:{from}.0"), &format!("rv:{to}.0"))
+            .replace(&format!("Firefox/{from}.0"), &format!("Firefox/{to}.0")),
+    }
+}
+
+/// The newest wreq-util profile of a family presenting as a newer major,
+/// with only `User-Agent` and `sec-ch-ua` written for that major. No
+/// persona is served this way ([`resolve`] serves Kage's own profiles); it
+/// is what the fingerprint gate compares a browser-only major's capture
+/// with, to notice the day the newest profile alone would fit.
 pub fn derive(family: Family, browser_major: u32, os: ClaimedOs) -> Option<ResolvedProfile> {
     let newest = newest_major(family)?;
     if browser_major <= newest {
@@ -542,22 +713,10 @@ pub fn derive(family: Family, browser_major: u32, os: ClaimedOs) -> Option<Resol
     let choice = ProfileChoice::named(&format!("{}{newest}", family.prefix()), os).ok()?;
     let own = choice.base_headers().ok()?.user_agent;
     let own = own.to_str().ok()?;
-    let (user_agent, client_hint_brands) = match family {
-        Family::Chrome => (
-            own.replace(
-                &format!("Chrome/{newest}.0.0.0"),
-                &format!("Chrome/{browser_major}.0.0.0"),
-            ),
-            Some(chrome_brands(browser_major)),
-        ),
-        Family::Firefox => (
-            own.replace(&format!("rv:{newest}.0"), &format!("rv:{browser_major}.0"))
-                .replace(
-                    &format!("Firefox/{newest}.0"),
-                    &format!("Firefox/{browser_major}.0"),
-                ),
-            None,
-        ),
+    let user_agent = present_major(family, newest, browser_major, own);
+    let client_hint_brands = match family {
+        Family::Chrome => Some(chrome_brands(browser_major)),
+        Family::Firefox => None,
     };
     // The profile's own string must have held the version to replace.
     (user_agent != own).then_some(ResolvedProfile {
@@ -619,9 +778,11 @@ mod tests {
     use kage_core::domain::{ClaimedOs, Engine};
 
     use super::{
-        BROWSER_ONLY_MAJORS, CLAIMED_OSES, Family, MAPPED_MAJORS, ProfileChoice, ProfileError,
+        BROWSER_ONLY_MAJORS, CHROME_155_NEEDS, CLAIMED_OSES, FIREFOX_156_CIPHERS,
+        FIREFOX_156_GROUPS, Family, MAPPED_MAJORS, OWN_PROFILES, ProfileChoice, ProfileError,
         VERIFIED_MAJORS, check_engine_majors, chrome_brands, derive, family_and_major, majors,
-        mapped_majors, mapping_table, newest_major, os_named, profile_names, resolve,
+        mapped_majors, mapping_table, newest_major, os_named, own_majors, own_profile,
+        own_profile_named, present_major, profile_names, resolve,
     };
 
     /// The newest profiles of wreq-util 0.2.0, as `docs/versions.md` records
@@ -700,13 +861,13 @@ mod tests {
     #[test]
     fn every_row_of_the_mapping_table_resolves_and_claims_what_it_says() {
         let table = mapping_table();
-        assert_eq!(table.len(), MAPPED_MAJORS * 2 * 3);
+        assert_eq!(table.len(), (MAPPED_MAJORS * 2 + OWN_PROFILES.len()) * 3);
         let shipped = profile_names();
 
         for row in &table {
             assert!(
-                shipped.contains(&row.profile),
-                "{row:?}: wreq-util has no such profile"
+                shipped.contains(&row.profile) || own_profile_named(&row.profile).is_some(),
+                "{row:?}: neither wreq-util nor Kage has such a profile"
             );
             let resolved = resolve(row.engine, row.browser_major, row.os)
                 .unwrap_or_else(|| panic!("{row:?} does not resolve"));
@@ -832,19 +993,162 @@ mod tests {
         // The transport of a client carries none of them.
         assert!(chrome.transport().headers.is_empty());
         assert!(firefox.transport().headers.is_empty());
+
+        // Kage's own profiles carry their base's set, in its order.
+        for own in OWN_PROFILES {
+            let base = ProfileChoice::named(own.base, ClaimedOs::Windows).unwrap();
+            let choice = ProfileChoice::named(&own.name(), ClaimedOs::Windows).unwrap();
+            assert_eq!(names(&choice), names(&base), "{choice}");
+            assert!(choice.transport().headers.is_empty());
+        }
+    }
+
+    /// Kage's own profiles (ADR 0017): what each one changes of its base,
+    /// and that the rest is the base's.
+    #[test]
+    fn kages_own_profiles_are_their_base_with_what_the_capture_showed() {
+        assert_eq!(OWN_PROFILES.len(), 1);
+        let shipped = profile_names();
+        for own in OWN_PROFILES {
+            // A name of its own, never one wreq-util ships: a pin that
+            // brings one fails here and the two must be reconciled.
+            assert!(!shipped.contains(&own.name()), "{}", own.name());
+            assert_eq!(
+                family_and_major(own.base).map(|(family, _)| family),
+                Some(own.family)
+            );
+            assert!(own.major > newest_major(own.family).unwrap());
+            assert_eq!(own_profile(own.family, own.major), Some(own));
+            assert_eq!(own_profile_named(&own.name()), Some(own));
+            // Each one is verified, and each verified major has one.
+            assert!(VERIFIED_MAJORS.contains(&(own.family.engine(), own.major)));
+        }
+        for (engine, major) in VERIFIED_MAJORS {
+            assert!(own_profile(Family::of_engine(*engine), *major).is_some());
+        }
+        assert_eq!(own_profile_named("firefox_151"), None);
+        assert_eq!(own_profile(Family::Chrome, 155), None);
+
+        let base = ProfileChoice::named("firefox_151", ClaimedOs::Windows).unwrap();
+        let ours = ProfileChoice::named("firefox_156", ClaimedOs::Windows).unwrap();
+        assert_eq!(ours.name(), "firefox_156");
+        assert_eq!(ours.family(), Family::Firefox);
+        assert_eq!(ours.major(), 156);
+        assert_eq!(ours.own().map(|own| own.base), Some("firefox_151"));
+        assert_eq!(base.own(), None);
+        assert_eq!(ours.fixture_stem(), "firefox_156-windows");
+
+        // TLS: Firefox 156's cipher list and groups; every other option is
+        // the base's.
+        let tls = |choice: &ProfileChoice| choice.transport().tls_options.unwrap();
+        let (mut theirs, mine) = (tls(&base), tls(&ours));
+        assert_eq!(mine.cipher_list.as_deref(), Some(FIREFOX_156_CIPHERS));
+        assert_ne!(theirs.cipher_list, mine.cipher_list);
+        let suites: Vec<&str> = FIREFOX_156_CIPHERS.split(':').collect();
+        assert_eq!(suites.len(), 15);
+        let their_suites: Vec<String> = theirs
+            .cipher_list
+            .as_deref()
+            .unwrap()
+            .split(':')
+            .filter(|suite| {
+                !suite.starts_with("TLS_ECDHE_ECDSA_WITH_AES_") || !suite.ends_with("_CBC_SHA")
+            })
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(
+            their_suites, suites,
+            "the base's list without c009 and c00a, in its order"
+        );
+        theirs.cipher_list.clone_from(&mine.cipher_list);
+        assert_eq!(mine.curves_list.as_deref(), Some(FIREFOX_156_GROUPS));
+        assert_eq!(
+            theirs.curves_list.as_deref(),
+            Some("X25519MLKEM768:X25519:P-256:P-384:P-521:ffdhe2048:ffdhe3072"),
+            "the base's groups, of which Firefox 156 leaves out the finite field ones"
+        );
+        theirs.curves_list.clone_from(&mine.curves_list);
+        assert_eq!(format!("{theirs:?}"), format!("{mine:?}"));
+        assert_eq!(
+            format!("{:?}", base.transport().http2_options),
+            format!("{:?}", ours.transport().http2_options)
+        );
+
+        // Identity: the base's values with the version moved.
+        for os in CLAIMED_OSES {
+            let base = ProfileChoice::named("firefox_151", os)
+                .unwrap()
+                .base_headers()
+                .unwrap();
+            let ours = ProfileChoice::named("firefox_156", os)
+                .unwrap()
+                .base_headers()
+                .unwrap();
+            let agent = ours.user_agent.to_str().unwrap();
+            assert!(
+                agent.ends_with("rv:156.0) Gecko/20100101 Firefox/156.0"),
+                "{agent}"
+            );
+            assert_eq!(
+                agent,
+                base.user_agent.to_str().unwrap().replace("151.0", "156.0"),
+                "{os}"
+            );
+            assert_eq!(ours.accept_document, base.accept_document);
+            assert_eq!(ours.accept_encoding, base.accept_encoding);
+            assert_eq!(ours.client_hints, None);
+        }
+        let agent = ProfileChoice::named("firefox_156", ClaimedOs::Windows)
+            .unwrap()
+            .base_headers()
+            .unwrap()
+            .user_agent;
+        assert_eq!(
+            agent,
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:156.0) Gecko/20100101 Firefox/156.0"
+        );
+    }
+
+    #[test]
+    fn a_user_agent_is_moved_to_another_major_the_way_each_browser_writes_it() {
+        assert_eq!(
+            present_major(
+                Family::Chrome,
+                149,
+                156,
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) \
+                 Chrome/149.0.0.0 Safari/537.36"
+            ),
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) \
+             Chrome/156.0.0.0 Safari/537.36"
+        );
+        assert_eq!(
+            present_major(
+                Family::Firefox,
+                151,
+                156,
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:151.0) Gecko/20100101 Firefox/151.0"
+            ),
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:156.0) Gecko/20100101 Firefox/156.0"
+        );
+        // A string that does not name the major is left alone.
+        assert_eq!(present_major(Family::Firefox, 151, 156, "curl/8"), "curl/8");
     }
 
     #[test]
     fn a_major_without_a_profile_resolves_to_nothing() {
         // The engines' real majors today: Camoufox 156 (Camoufox 152 before
-        // it, D29) and Chrome stable 155/156. wreq-util 0.2.0 has neither,
-        // and the captures of 152, 156 and 155 differ from the newest
-        // profiles, so no capture has verified them and those personas are
-        // browser-only (spec §6.1 step 4, risk R7).
-        assert_eq!(VERIFIED_MAJORS, []);
+        // it, D29) and Chrome stable 155/156. wreq-util 0.2.0 has neither;
+        // Firefox 156 has Kage's own profile (ADR 0017), and nothing has
+        // Chrome 155 or the majors below (spec §6.1 step 4, risk R7).
+        assert_eq!(VERIFIED_MAJORS, [(Engine::Firefox, 156)]);
+        assert_eq!(own_majors(Family::Firefox), [156]);
+        assert_eq!(own_majors(Family::Chrome), Vec::<u32>::new());
         for (engine, major) in [
             (Engine::Firefox, 152),
-            (Engine::Firefox, 156),
+            (Engine::Firefox, 155),
+            (Engine::Firefox, 157),
+            (Engine::Chromium, 156),
             (Engine::Chromium, 150),
             (Engine::Chromium, 155),
             (Engine::Chromium, 156),
@@ -859,6 +1163,16 @@ mod tests {
             for os in CLAIMED_OSES {
                 assert_eq!(resolve(engine, major, os), None, "{engine} {major} {os}");
             }
+        }
+        // A Firefox major never resolves to a Chrome profile: Kage's own
+        // `firefox_156` is no Chrome 156.
+        for os in CLAIMED_OSES {
+            let firefox = resolve(Engine::Firefox, 156, os).unwrap();
+            assert!(firefox.is_exact());
+            assert_eq!(firefox.choice.name(), "firefox_156");
+            assert_eq!(firefox.choice.os(), os);
+            assert_eq!(firefox.user_agent, None);
+            assert_eq!(firefox.client_hint_brands, None);
         }
         // The neighbours that are mapped resolve.
         assert!(resolve(Engine::Firefox, 151, ClaimedOs::Linux).is_some());
@@ -946,13 +1260,15 @@ mod tests {
         assert_eq!(check_engine_majors(Some(149), Some(151)), Ok(()));
         assert_eq!(check_engine_majors(Some(142), None), Ok(()));
 
-        // Chrome 155 was captured in M4 and Firefox 156 in the Camoufox 156
-        // milestone, and neither equals the newest profile of its family:
-        // each is accepted as its engine's major, and resolves to nothing,
-        // so its personas are browser-only.
-        assert_eq!(
-            BROWSER_ONLY_MAJORS,
-            [(Engine::Chromium, 155), (Engine::Firefox, 156)]
+        // Chrome 155 was captured in M4, and no profile this build can make
+        // equals it: it is accepted as the engine's major and resolves to
+        // nothing, so its personas are browser-only. Firefox 156, captured
+        // in the Camoufox 156 milestone, has Kage's own profile (ADR 0017).
+        assert_eq!(BROWSER_ONLY_MAJORS, [(Engine::Chromium, 155)]);
+        assert!(CHROME_155_NEEDS.contains("ML-DSA"), "{CHROME_155_NEEDS}");
+        assert!(
+            CHROME_155_NEEDS.contains("trust_anchors"),
+            "{CHROME_155_NEEDS}"
         );
         assert_eq!(check_engine_majors(Some(155), None), Ok(()));
         assert_eq!(check_engine_majors(None, Some(156)), Ok(()));
@@ -960,7 +1276,7 @@ mod tests {
         assert_eq!(check_engine_majors(Some(155), Some(156)), Ok(()));
         for os in CLAIMED_OSES {
             assert_eq!(resolve(Engine::Chromium, 155, os), None);
-            assert_eq!(resolve(Engine::Firefox, 156, os), None);
+            assert!(resolve(Engine::Firefox, 156, os).is_some());
         }
         // A major is browser-only for its own engine and no other.
         assert!(check_engine_majors(Some(156), None).is_err());
@@ -1008,6 +1324,7 @@ mod tests {
         assert!(message.contains("chrome_9000"), "{message}");
         assert!(message.contains("chrome_149"), "{message}");
         assert!(message.contains("firefox_151"), "{message}");
+        assert!(message.contains("firefox_156"), "{message}");
         assert!(!message.contains("okhttp"), "{message}");
         assert!(!message.contains("edge_"), "{message}");
 
