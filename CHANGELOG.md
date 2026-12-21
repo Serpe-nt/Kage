@@ -28,6 +28,31 @@ version's date is the day, in UTC, its tag was made.
   running or paused end, or cancel them, or restore the backup taken
   before the upgrade. (2.0.4 and earlier do not start on this schema at
   all: see `fetching.md`, "Upgrading Kage".)
+- **Level 1 for Firefox personas (D55, ADR 0017).** `level: 1` (and
+  `kage fetch --level 1`) is served by a Firefox persona's own http
+  client. It runs on `firefox_156`, a profile Kage builds from wreq-util's
+  `firefox_151`, with the cipher suites and key exchange groups that
+  Camoufox 156 sends, in its order. Its JA4, `ClientHello` lists, HTTP/2
+  fingerprint and navigation headers with their values equal Kage's own
+  capture of the shipped browser. The fingerprint gate proves this on
+  every PR. Chrome 155 personas stay browser-only: no published TLS
+  library sends Chrome's ML-DSA signature algorithms and trust anchors
+  extension. A level-1 request that only Chrome personas may serve
+  (`persona.engines: [chromium]`, `--engine chromium`, or a site policy
+  that allows only Chromium) is refused with `422 level_unavailable` and
+  `level_one_engines`. `kage config check` lists the engines that have
+  level 1 under `egress.level_one_engines`, `http.level_one_engines` and
+  `http.engines.<engine>.level_one`. Firefox personas stored without a
+  profile get `firefox_156` when `kage serve` next starts, with no
+  migration. A persona of an older build therefore starts sending level-1
+  traffic with the Firefox 156 wire fingerprint once a caller asks for
+  level 1.
+- **The fingerprint echo records key shares, and a browser capture the
+  `ClientHello`'s lists.** The echo's `tls.key_shares` holds the groups
+  of the client's key shares, in order. `just capture-browser-fingerprint`
+  writes `tls`: the cipher suites, extensions, groups, signature
+  algorithms, key share groups and ALPN protocols in the order sent,
+  GREASE left out. A verified major's capture must hold it.
 
 - **`kage cookies list|clear` (F8).** The operator lists the http path's
   cookie jars (every jar, one proxy's, a domain and its subdomains, or
@@ -95,6 +120,12 @@ version's date is the day, in UTC, its tag was made.
   dwell of the drawn length; nothing in its contract changes, and a result
   says what was dwelt as before. Warm-up visits still dwell as the engine
   draws, with no floor.
+- **Firefox's `Accept-Language` follows Firefox's own rule from 147 on.**
+  Firefox 147 and later weight a persona's languages as Chrome does
+  (`de,en-US;q=0.9,en;q=0.8`). The http path wrote Firefox's earlier
+  even spread (`q=0.7`, `0.3`). This moves the header of the wreq-util
+  profiles `firefox_147` to `firefox_151` as well; no engine of this
+  release runs those majors.
 
 ### Fixed
 
@@ -1598,13 +1629,6 @@ newly set or meet is under Changed and Added: among them
 
 ### Changed
 
-- **Firefox's `Accept-Language` follows Firefox's own rule from 147 on.**
-  Firefox 147 and later weight a persona's languages as Chrome does
-  (`de,en-US;q=0.9,en;q=0.8`). The http path wrote Firefox's earlier
-  even spread (`q=0.7`, `0.3`). This moves the header of the wreq-util
-  profiles `firefox_147` to `firefox_151` as well; no engine of this
-  release runs those majors.
-
 - **A key may have 100 sessions open (F264).**
   `sessions.max_open_per_key` (new, at least 1): past it `POST
   /v1/sessions` for a new session is `429 sessions_limited` (a new code)
@@ -1687,32 +1711,6 @@ newly set or meet is under Changed and Added: among them
   nothing was wrong with the fingerprint.
 
 ### Added
-
-- **Level 1 for Firefox personas (D55, ADR 0017).** `level: 1` (and
-  `kage fetch --level 1`) is served by a Firefox persona's own http
-  client. It runs on `firefox_156`, a profile Kage builds from wreq-util's
-  `firefox_151`, with the cipher suites and key exchange groups that
-  Camoufox 156 sends, in its order. Its JA4, `ClientHello` lists, HTTP/2
-  fingerprint and navigation headers with their values equal Kage's own
-  capture of the shipped browser. The fingerprint gate proves this on
-  every PR. Chrome 155 personas stay browser-only: no published TLS
-  library sends Chrome's ML-DSA signature algorithms and trust anchors
-  extension. A level-1 request that only Chrome personas may serve
-  (`persona.engines: [chromium]`, `--engine chromium`, or a site policy
-  that allows only Chromium) is refused with `422 level_unavailable` and
-  `level_one_engines`. `kage config check` lists the engines that have
-  level 1 under `egress.level_one_engines`, `http.level_one_engines` and
-  `http.engines.<engine>.level_one`. Firefox personas stored without a
-  profile get `firefox_156` when `kage serve` next starts, with no
-  migration. A persona of an older build therefore starts sending level-1
-  traffic with the Firefox 156 wire fingerprint once a caller asks for
-  level 1.
-- **The fingerprint echo records key shares, and a browser capture the
-  `ClientHello`'s lists.** The echo's `tls.key_shares` holds the groups
-  of the client's key shares, in order. `just capture-browser-fingerprint`
-  writes `tls`: the cipher suites, extensions, groups, signature
-  algorithms, key share groups and ALPN protocols in the order sent,
-  GREASE left out. A verified major's capture must hold it.
 
 - **Two reasons: `server_errors` and `crawl_delay`.** A synchronous
   fetch's `reason`, a job's `paused.reason` and
