@@ -41,10 +41,10 @@
 #     persona selftest`): a run that read no page fails its exit, says so
 #     in its document and its table, and cools nobody down (F185).
 #
-# Level 1 cannot run here: no persona of this release has an http profile
-# for its browser's major (follow-up F30), and it is refused with
-# `level_unavailable`. It is proven one layer down
-# (crates/kage-api/tests/fetch.rs, on personas with a profile).
+# Level 1 is a Firefox persona's http client (D55, ADR 0017): a request
+# that only a Chrome persona may serve is refused with `level_unavailable`
+# before anything is fetched or stored, and one a Firefox persona may
+# serve is read by that persona's http client.
 #
 # Needs what `just setup` installs: docker, curl, and pnpm for the client.
 # It uses its own compose project name and host port.
@@ -437,12 +437,20 @@ call GET '/v1/policies/domains/*.fixture.kage.test' "${client}"
 problem 422 validation_failed "a wildcard is no host name (F136)"
 echo "    validation_failed naming url, robots and url; 415 for +json; 400 for %ff; 422 for a wildcard"
 
-echo "==> level 1 is refused before anything is fetched: no persona of this release has an http profile"
-call POST /v1/fetch "${client}" '{"url":"http://fixture.kage.test:8088/landing","level":1}'
-problem 422 level_unavailable "level 1 while no browser major has a verified http profile"
+echo "==> level 1 where only a Chrome persona may serve is refused before anything is fetched (D55)"
+call POST /v1/fetch "${client}" '{"url":"http://fixture.kage.test:8088/landing","level":1,"persona":{"engines":["chromium"]}}'
+problem 422 level_unavailable "level 1 on a Chrome persona, whose major has no verified http profile"
+check "the refusal names the engines that have level 1" "${body}" "JSON.stringify(d.level_one_engines) === '[\"firefox\"]'"
 after="$(psql "SELECT count(*) FROM requests")"
 [ "${before}" = "${after}" ] || fail "a refused request was stored: ${before} before, ${after} after"
-echo "    level_unavailable; nothing that was refused was fetched or stored"
+echo "    level_unavailable, level_one_engines [firefox]; nothing that was refused was fetched or stored"
+
+echo "==> level 1 is a Firefox persona's http client"
+call POST /v1/fetch "${client}" '{"url":"http://fixture.kage.test:8088/landing","level":1}'
+expect 200 "level 1"
+check "read over http by a Firefox persona, nothing rendered" "${body}" \
+    "d.outcome === 'ok' && d.status === 200 && d.level === 1 && d.persona.engine === 'firefox' && d.dom_html === null && d.attempts.length === 1 && d.attempts[0].render === 'http' && d.attempts[0].engine === 'firefox' && d.raw_body.includes('Landed')"
+echo "    level 1: $(value "${body}" "'persona ' + d.persona.id + ', ' + d.timing.total_ms + ' ms'")"
 
 echo "==> the admin endpoints: personas, proxies, the pool, the policies"
 call GET /v1/admin/personas "${admin}"
