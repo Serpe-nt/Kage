@@ -67,7 +67,10 @@ lengths from one client show it as well. No option of BoringSSL, btls
    derived in that checkout.
 5. **The gate holds it.** The fingerprint gate requires the capture's
    payload length, 240, of `firefox_156` on 24 fresh connections, and
-   that `chrome_149` still varies among BoringSSL's four.
+   that `chrome_149` still varies among BoringSSL's four. A capture is
+   compared by the exact length only for a Firefox profile; for a browser
+   that draws the length, the captured and the sent one must both be among
+   the four.
 
 ## Consequences
 
