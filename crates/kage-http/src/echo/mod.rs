@@ -34,6 +34,8 @@ pub mod hpack;
 mod huffman;
 pub mod server;
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 pub use clienthello::ClientHello;
@@ -69,9 +71,35 @@ pub struct TlsObservation {
     /// The signature algorithms as sent, in hex.
     pub signature_algorithms: Vec<String>,
     /// The groups of the key shares as sent, GREASE included, in hex.
-    /// Absent from an answer of an echo before 2.1.
+    /// Absent from an answer of an echo before 2.2.
     #[serde(default)]
     pub key_shares: Vec<String>,
+    /// The bodies of the extensions whose content does not change between
+    /// connections ([`clienthello::STABLE_BODIES`]), in hex, by type.
+    /// Absent from an answer of an echo before 2.2.
+    #[serde(default)]
+    pub extension_bodies: BTreeMap<String, String>,
+    /// The outer `encrypted_client_hello`: GREASE, since the echo
+    /// publishes no ECH configuration. Absent from an answer of an echo
+    /// before 2.2, and from a hello without the extension.
+    #[serde(default)]
+    pub ech: Option<EchObservation>,
+}
+
+/// The outer `encrypted_client_hello` of a `ClientHello`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EchObservation {
+    /// The HPKE key derivation function, in hex: `0001` is HKDF-SHA256.
+    pub kdf: String,
+    /// The HPKE AEAD, in hex: `0001` is AES-128-GCM, `0003`
+    /// ChaCha20-Poly1305.
+    pub aead: String,
+    /// The configuration id; random in GREASE.
+    pub config_id: u8,
+    /// The length of the encapsulated key.
+    pub enc_len: usize,
+    /// The length of the encrypted payload.
+    pub payload_len: usize,
 }
 
 /// What an HTTP/2 connection and request revealed.

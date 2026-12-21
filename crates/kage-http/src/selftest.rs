@@ -36,6 +36,7 @@
 //! Two answer formats are understood: the in-repo echo's
 //! ([`crate::echo::Observation`]) and that of `tls.peet.ws/api/all`.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use kage_core::domain::Timing;
@@ -108,6 +109,30 @@ pub struct CapturedTls {
     pub key_shares: Vec<String>,
     /// The ALPN protocols.
     pub alpn: Vec<String>,
+    /// The bodies of the extensions whose content does not change between
+    /// connections, in hex, by type
+    /// ([`crate::echo::clienthello::STABLE_BODIES`]). Empty in a capture
+    /// recorded before 2.2.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extension_bodies: BTreeMap<String, String>,
+    /// What of the GREASE `encrypted_client_hello` is not random per
+    /// connection. `None` in a capture recorded before 2.2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ech: Option<CapturedEch>,
+}
+
+/// The shape of a GREASE `encrypted_client_hello`: its key derivation
+/// function and lengths. Its AEAD and configuration id are drawn per
+/// connection by Firefox and by BoringSSL alike, and are not recorded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CapturedEch {
+    /// The HPKE key derivation function, in hex.
+    pub kdf: String,
+    /// The length of the encapsulated key.
+    pub enc_len: usize,
+    /// The length of the encrypted payload.
+    pub payload_len: usize,
 }
 
 impl CapturedTls {
@@ -129,6 +154,12 @@ impl CapturedTls {
             signature_algorithms: kept(&tls.signature_algorithms),
             key_shares: kept(&tls.key_shares),
             alpn: tls.alpn.clone(),
+            extension_bodies: tls.extension_bodies.clone(),
+            ech: tls.ech.as_ref().map(|ech| CapturedEch {
+                kdf: ech.kdf.clone(),
+                enc_len: ech.enc_len,
+                payload_len: ech.payload_len,
+            }),
         }
     }
 }
@@ -180,10 +211,16 @@ pub struct BrowserCapture {
     pub tls: Option<CapturedTls>,
     /// The HTTP/2 fingerprint.
     pub akamai: String,
+    /// The priority fields of the typed navigation's `HEADERS` frame, as
+    /// `stream:exclusive:dependency:weight`, which the Akamai fingerprint
+    /// does not hold. `None` in a capture recorded before 2.2, and for a
+    /// frame without them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headers_priority: Option<String>,
     /// The header names of a typed navigation over HTTP/2, in wire order.
     pub headers: Vec<String>,
     /// Every captured kind of request by name.
-    pub requests: std::collections::BTreeMap<String, CapturedRequest>,
+    pub requests: BTreeMap<String, CapturedRequest>,
 }
 
 /// The capture recorded for an engine's browser major; `None` when this
