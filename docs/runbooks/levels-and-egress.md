@@ -56,12 +56,24 @@ at level 0, which has no persona to count; a flow is level 2 or 3 (a flow
 is a browser), and a flow at level 2 takes no `behavior`. At level 0 a
 crawl types every page and reads its links from the markup.
 
-**Level 1 is not available in a default deployment.** It is refused with
-`level_unavailable` while no browser major the installation runs has a
-verified http profile, and the shipped majors (Chrome 155, Camoufox 156)
-have none (follow-up F30). In a default deployment only 0, 2 and 3 work.
-`kage config check` says which: `egress.level_one` is `false` until a
-configured major resolves to a profile.
+**Level 1 is for Firefox personas.** It needs a persona whose browser
+major has a verified http profile. Of the shipped majors, Camoufox 156 has
+one, `firefox_156`: Kage built it and checked it against its own capture of
+the browser (ADR 0017, `docs/runbooks/fingerprint-echo.md`). Chrome 155
+has none yet, because no published TLS library can send its ML-DSA
+signature algorithms and trust anchors extension, so its personas are
+browser-only. A level-1 request is therefore served by a Firefox persona.
+It is refused with `level_unavailable` when only Chrome personas may serve
+it (`persona.engines: [chromium]`, `--engine chromium`, or a site policy
+whose `engines` names only Chromium), and in an installation whose
+configured majors have no profile at all. `kage config check` shows which
+engines have level 1: `egress.level_one` and `egress.level_one_engines`,
+and `http.engines.<engine>.level_one`.
+
+A Firefox persona generated before this release, while Firefox 156 was
+browser-only, is stored without a profile. It gains `firefox_156` at the
+next start of `kage serve`, with no engine upgrade and no migration (log
+line `persona gained the http path of its browser's major`).
 
 Which level to ask for:
 
@@ -484,8 +496,8 @@ attempts:
 A level-0 attempt names its exit (`exit pool` or `exit host`, never an
 address) where another names its persona. `--persona`, `--engine` and
 `--pacing` are refused at level 0; a level below the site's floor is
-refused with `level_below_policy`, level 1 with `level_unavailable` while
-it is not available. Under `direct`, `kage proxy list` shows the host's
+refused with `level_below_policy`, and level 1 is refused with
+`level_unavailable` when no engine it allows has it. Under `direct`, `kage proxy list` shows the host's
 rows and `kage persona list` their personas.
 
 ## Upgrading from 1.x

@@ -49,6 +49,9 @@ policy is the operator saying how little they will accept for that site.
      persona's verified browser profile, header tables and cookie jar),
      the persona's pacing. Refused with `level_unavailable` while no
      verified major exists (F30), so that nothing is silently downgraded.
+     (Since ADR 0017, 2026-12-21: Firefox 156 is verified on a profile
+     Kage builds itself, and the refusal is for requests only engines
+     without one may serve.)
    - **2, browser-fast**: the persona's real browser, a plain load: no
      scrolling, no wandering pointer, no patience, the dwell at the site
      policy's `min_dwell` only; the persona's pacing, visits and nights

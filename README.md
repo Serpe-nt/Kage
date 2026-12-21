@@ -136,13 +136,17 @@ without building kage or the Chromium sidecar
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/levels-dark.svg">
-  <img alt="What a site sees at each level. 0, plain, no persona: a client that says it is Kage (User-Agent kage/&lt;version&gt;); one request. 1, http-emulated: a browser on the wire (TLS and HTTP/2); not available yet. 2, browser-fast: a real browser that sends no input, stays min_dwell, and leaves; a few seconds. 3, human: the persona&#x27;s browser scrolls, reads, rests and clicks, with breaks and nights; a person; about 35 s a page at the median." src="docs/assets/readme/levels-light.svg">
+  <img alt="What a site sees at each level. 0, plain, no persona: a client that says it is Kage (User-Agent kage/&lt;version&gt;); one request. 1, http-emulated: a browser on the wire (TLS and HTTP/2); Firefox personas, not yet Chrome ones. 2, browser-fast: a real browser that sends no input, stays min_dwell, and leaves; a few seconds. 3, human: the persona&#x27;s browser scrolls, reads, rests and clicks, with breaks and nights; a person; about 35 s a page at the median." src="docs/assets/readme/levels-light.svg">
 </picture>
 
 Use 0 for pages `curl` could read, 2 for sites that need a browser but don't
-watch how it's read, 3 for sites that watch. Level 1 is refused
-(`level_unavailable`) until a browser version Kage runs has a verified
-profile.
+watch how it's read, 3 for sites that watch. Level 1 is a Firefox
+persona's own http client: Camoufox 156's TLS, HTTP/2 and navigation headers
+on a profile Kage built and checked against its own capture of the browser,
+with no page behaviour. Chrome 155 personas have no level 1 yet (no published
+TLS library can send its signature algorithms), so a request only they may
+serve is refused (`level_unavailable`); `kage config check` lists the engines
+that have it.
 
 - A request without a level is refused (`level_required`).
 - The level is a ceiling. A block at level 0 is the answer, never a reason to
