@@ -321,7 +321,7 @@ echo "    level 3 after 1: cookie $(value "${seen}" "(${header})(d[0], 'cookie')
 refused="$(kage fetch "http://fixture.kage.test:8088/" --level 1 --engine chromium 2>&1)" \
     && fail "level 1 on a Chrome persona was not refused: ${refused}"
 case "${refused}" in
-    *level_unavailable*"only firefox personas"*) ;;
+    *"only firefox personas"*level_unavailable*) ;;
     *) fail "level 1 on a Chrome persona was refused for another reason: ${refused}" ;;
 esac
 echo "    level 1 on a Chrome persona: refused, level_unavailable (Chrome 155 has no http profile)"
