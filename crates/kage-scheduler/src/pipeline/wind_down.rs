@@ -49,6 +49,9 @@ pub(super) struct UnderWay {
     cuts: AtomicUsize,
     changed: Notify,
     cut: watch::Sender<bool>,
+    /// Said once the server may no longer hold its database's lock: a
+    /// wind-down under way, or one to come, cuts at once (F267).
+    hurry: watch::Sender<bool>,
 }
 
 impl Default for UnderWay {
@@ -59,6 +62,7 @@ impl Default for UnderWay {
             cuts: AtomicUsize::new(0),
             changed: Notify::new(),
             cut: watch::Sender::new(false),
+            hurry: watch::Sender::new(false),
         }
     }
 }
@@ -129,6 +133,14 @@ impl Pipeline {
         self.under_way.count()
     }
 
+    /// Makes a wind-down that waits for the pages being read, and every
+    /// later one, cut them at once: for a server that stopped at a signal
+    /// and then lost its database's lock, whose wind-down began with the
+    /// whole `jobs.wind_down` to wait (F267). It cannot be taken back.
+    pub fn hurry_wind_down(&self) {
+        self.under_way.hurry.send_replace(true);
+    }
+
     /// Lets the pages that are being read finish, for at most `bound`,
     /// and cuts what is still under way then; returns once every one of
     /// them is written down. For a server that stops: stop the scheduler
@@ -145,10 +157,14 @@ impl Pipeline {
                 "the server stops: the pages that are being read are finished first"
             );
         }
-        if tokio::time::timeout(bound, under_way.settled())
-            .await
-            .is_err()
-        {
+        let mut hurry = under_way.hurry.subscribe();
+        let settled = tokio::select! {
+            biased;
+            settled = tokio::time::timeout(bound, under_way.settled()) => settled.is_ok(),
+            // The sender lives as long as the pipeline.
+            Ok(_) = hurry.wait_for(|hurry| *hurry) => false,
+        };
+        if !settled {
             under_way.cut.send_replace(true);
             if tokio::time::timeout(CUT_GRACE, under_way.settled())
                 .await

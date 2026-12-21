@@ -1552,6 +1552,18 @@ newly set or meet is under Changed and Added: among them
   force stays. At start an empty file is still the built-in defaults;
   `domains: {}` clears every entry.
 
+- **The stop for the lock ends as soon as its work is done, and a lock lost
+  during a stop is heard (F267).** A server that lost its database's lock
+  took the whole 8 s of the stop's first part: sqlx's test of an idle
+  connection did not hear the fence and waited out
+  `database.connect_timeout`. The fence now ends that test at once, and
+  an idle connection is still tested before it is lent. A server that
+  was already stopping at a signal when it lost the lock now stops for
+  the lock: the pages of a wind-down under way are cut at once and the
+  20 s bound and its watchdog hold. A request whose API key, or a new
+  session whose site's scout, could not be looked up because the database
+  was out of reach answers `503 unavailable` instead of `500 internal`.
+
 ### Changed
 
 - **A key may have 100 sessions open (F264).**

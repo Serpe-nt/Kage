@@ -263,8 +263,14 @@ impl ApiState {
     /// server may no longer hold its database's lock, and another server
     /// could claim the same items once their leases run out (QA round
     /// three, lock-02).
+    /// A wind-down that already waits for those pages, because the server
+    /// stopped at a signal before it lost the lock, cuts them at once too
+    /// (F267).
     pub fn stop_at_once(&self) {
         self.0.at_once.store(true, Ordering::Relaxed);
+        if let Some(engine) = self.engine() {
+            engine.pipeline.hurry_wind_down();
+        }
     }
 
     pub(crate) fn stops_at_once(&self) -> bool {

@@ -296,6 +296,23 @@ pub(crate) async fn observe(
     response
 }
 
+/// What a key that could not be looked up is answered with: a database
+/// out of reach is `503 unavailable`, since nothing was done and the same
+/// request may be sent again later, as for the lookups that come before a
+/// site is asked (F258); any other failure is `500 internal` (F267).
+fn key_not_looked_up(error: &kage_store::StoreError) -> ApiError {
+    if error.is_connection() {
+        tracing::warn!(%error, "the database cannot be reached: the request is answered 503");
+        ApiError::new(
+            ErrorCode::Unavailable,
+            "the database cannot be reached now to check the API key; nothing was done, and \
+             the same request may be sent again later",
+        )
+    } else {
+        ApiError::internal(error)
+    }
+}
+
 /// Checks the key a request came with: the value of its `Authorization`
 /// header. (The header and not the request: a request's body cannot be
 /// shared between threads, so nothing here may hold on to one.)
@@ -320,7 +337,7 @@ async fn identify(state: &ApiState, authorization: Option<HeaderValue>) -> ApiRe
         .api_keys()
         .get(presented.id)
         .await
-        .map_err(|error| ApiError::internal(&error))?
+        .map_err(|error| key_not_looked_up(&error))?
         .ok_or_else(invalid)?;
     if !presented.opens(&key) {
         return Err(invalid());

@@ -3557,10 +3557,12 @@ minute like any call.
   persona could not be looked up or checked against the sites' scouts,
   because the database could not be reached, is `503 unavailable`:
   nothing was asked of the site, no job and no result was stored, and
-  the same request may be sent again later (QA round four F258; the key
-  itself looked up when the request comes is still `500 internal`, and
-  so is a database lost while a job itself is written: it may have been
-  stored, and its `Idempotency-Key` sent again says so). A database lost once the site may have been asked
+  the same request may be sent again later (QA round four F258). So is
+  every request whose API key could not be looked up when it came, and a
+  new session whose site's scout could not be looked up or chosen: nothing
+  was done, and no session was opened (F267). A database lost while a job
+  itself is written is still `500 internal`: it may have been stored, and
+  its `Idempotency-Key` sent again says so. A database lost once the site may have been asked
   (an attempt, the result written) is `500 internal`: sending the
   request again would ask the site again (QA round four lock-01, review
   of #98).
@@ -4229,13 +4231,23 @@ another server took the lock, and keeps trying every second while the
 database cannot be reached. It then cuts the pages under way at once
 (`interrupted`; no `jobs.wind_down`; nothing of them is written), and
 exits, with code 75 when no other server was seen, within 20 s of its
-decision: 8 s for what runs to end, 4 s for the browsers, 3 s for its
+decision. A server that was already stopping at a signal when it decided
+so stops for the lock from then on in the same way: a wind-down under way
+cuts its pages at once, the watchdog below is armed and the bounds count
+from the decision (F267; before, nothing watched the lock once a signal
+came). The parts of the 20 s: 8 s for what runs to end, 4 s for the browsers, 3 s for its
 sessions, 2 s for its last traces and 1 s for the runtime's blocking
 threads, which are not waited for past it, leave 2 s for what runs
 between them (QA round four F258: the parts were the whole 20 s, and a
 server that found its lock taken waited for its blocking threads with no
 bound). The browsers' 4 s include the stop of the proxy forwarder, which
-drains nothing when the store is fenced. Past the 20 s a watchdog thread
+drains nothing when the store is fenced. What runs ends within its 8 s
+as soon as its database calls fail: a call that waits for a connection
+fails at the fence, its test of an idle connection included (F267: sqlx's
+own test of a connection waited out the acquire timeout,
+`database.connect_timeout`, in a cut network, and the stop always used
+its whole 8 s); a statement already sent on a connection in use is not
+called back and is what the 8 s bound. Past the 20 s a watchdog thread
 of its own, which no task can hold up, exits the process with the code
 it would have had (review of #113). Postgres gives a silent session's
 lock up about a minute after its last answer, so the server has stopped

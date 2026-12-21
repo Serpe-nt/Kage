@@ -58,6 +58,16 @@ const INTERNAL: Shared = Shared {
     description: "`internal`: something failed inside Kage, the store most likely; the log has \
                   the cause under the request id.",
 };
+const UNAVAILABLE: Shared = Shared {
+    name: "Unavailable",
+    status: "503",
+    description: "`unavailable`: the database could not be reached to check the API key; \
+                  nothing was done, and the same request may be sent again later.",
+};
+/// What an operation that documents a `503` of its own adds to it: the key
+/// is looked up before it, on every operation that takes one (F267).
+const UNAVAILABLE_KEY: &str = " Also when the database could not be reached to check the API \
+                               key: nothing was done.";
 const BAD_REQUEST: Shared = Shared {
     name: "BadRequest",
     status: "400",
@@ -103,11 +113,12 @@ const HEADERS_TOO_LARGE: Shared = Shared {
                   the HTTP layer itself: an empty `431` without `X-Request-Id`.",
 };
 
-const ALL: [&Shared; 11] = [
+const ALL: [&Shared; 12] = [
     &UNAUTHORIZED,
     &FORBIDDEN,
     &TOO_MANY,
     &INTERNAL,
+    &UNAVAILABLE,
     &BAD_REQUEST,
     &TIMEOUT,
     &UNSUPPORTED,
@@ -186,7 +197,13 @@ fn complete_operation(operation: &mut Operation) {
     let deadline =
         !WITHOUT_DEADLINE.contains(&operation.operation_id.as_deref().unwrap_or_default());
     if keyed {
-        for shared in [&UNAUTHORIZED, &FORBIDDEN, &TOO_MANY, &INTERNAL] {
+        // A `503` the operation documents itself says the key's lookup too.
+        if let Some(RefOr::T(own)) = operation.responses.responses.get_mut(UNAVAILABLE.status)
+            && !own.description.ends_with(UNAVAILABLE_KEY)
+        {
+            own.description.push_str(UNAVAILABLE_KEY);
+        }
+        for shared in [&UNAUTHORIZED, &FORBIDDEN, &TOO_MANY, &INTERNAL, &UNAVAILABLE] {
             name(operation, shared);
         }
         if body || deadline {
@@ -294,7 +311,7 @@ mod tests {
                     .is_some_and(|parameters| parameters.iter().any(|one| one["in"] == "query"));
                 let mut wanted = vec!["413", "414", "431"];
                 if keyed {
-                    wanted.extend(["401", "403", "429", "500"]);
+                    wanted.extend(["401", "403", "429", "500", "503"]);
                 }
                 if body {
                     wanted.extend(["400", "408", "415", "422"]);

@@ -114,6 +114,43 @@ async fn a_page_that_is_being_read_when_the_server_stops_is_finished_and_asked_f
     );
 }
 
+/// F267: a server stopped at a signal, and its wind-down waits for a page
+/// with the whole `jobs.wind_down`; then it loses its database's lock. The
+/// wind-down under way cuts at once, and so does any later one.
+#[tokio::test(start_paused = true)]
+async fn a_wind_down_under_way_is_cut_at_once_when_it_is_hurried() {
+    let (mut world, running) = carried(Duration::from_secs(400), "https://shop.example/a").await;
+    let stopped_at = world.now();
+    world.shut_down().await;
+
+    let hurried_after = Duration::from_secs(3);
+    let (wound, ()) = tokio::join!(world.pipeline.wind_down(WAIT), async {
+        tokio::time::sleep(hurried_after).await;
+        world.pipeline.hurry_wind_down();
+    });
+    assert_eq!(
+        wound,
+        WoundDown {
+            finished: 0,
+            cut: 1
+        }
+    );
+    assert_eq!((world.now() - stopped_at).to_std().unwrap(), hurried_after);
+    assert_eq!(world.pipeline.attempts_under_way(), 0);
+    assert!(matches!(
+        running.wait().await.unwrap(),
+        JobFetch::Deferred(_)
+    ));
+    // Nothing under way: nothing is cut, and nothing waits.
+    assert_eq!(
+        world.pipeline.wind_down(WAIT).await,
+        WoundDown {
+            finished: 0,
+            cut: 0
+        }
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_page_that_outlasts_the_wait_is_cut_and_written_down_as_cut() {
     let (mut world, running) = carried(Duration::from_secs(400), "https://shop.example/a").await;

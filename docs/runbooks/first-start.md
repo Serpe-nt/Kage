@@ -98,7 +98,10 @@ its last answer ("this server could not confirm ... that it holds the
 database's server lock"), before Postgres could give the lock to another
 one, cuts the pages it was reading (the jobs it held are taken up again
 once their leases run out), and exits with code 75 within 20 s
-(`EX_TEMPFAIL`; every other failure of `kage serve` exits 1). Its exit
+(`EX_TEMPFAIL`; every other failure of `kage serve` exits 1). So does a
+server that was already stopping (a `SIGTERM`, `docker compose stop`)
+when it lost the lock: it stops waiting for its pages and exits within
+the same 20 s. Its exit
 message says whether it could end its sessions in the database on the way
 out: when it could, the lock is free at once; when the database was still
 out of reach, Postgres lets the lock go about a minute after the last
