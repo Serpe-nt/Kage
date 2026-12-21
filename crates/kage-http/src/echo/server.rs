@@ -2,6 +2,7 @@
 //! is terminated, then speaks HTTP/2 frame by frame, or HTTP/1.1 line by
 //! line, and answers each request with what it saw.
 
+use std::fmt::Write as _;
 use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -21,7 +22,8 @@ use tokio_rustls::TlsAcceptor;
 use super::clienthello::{ClientHello, HelloError, hex_list};
 use super::h2::{self, Connection, H2Error, Step};
 use super::{
-    ECHO_NAME, ECHO_VERSION, Http1Observation, Http2Observation, Observation, TlsObservation,
+    ECHO_NAME, ECHO_VERSION, EchObservation, Http1Observation, Http2Observation, Observation,
+    TlsObservation,
 };
 
 /// Longest a client may take for the TLS handshake.
@@ -217,8 +219,30 @@ impl From<&ClientHello> for TlsObservation {
             groups: hex(&hello.groups),
             signature_algorithms: hex(&hello.signature_algorithms),
             key_shares: hex(&hello.key_shares),
+            extension_bodies: hello
+                .bodies
+                .iter()
+                .map(|(kind, body)| (format!("{kind:04x}"), hex_bytes(body)))
+                .collect(),
+            ech: hello.ech.map(|ech| EchObservation {
+                kdf: format!("{:04x}", ech.kdf),
+                aead: format!("{:04x}", ech.aead),
+                config_id: ech.config_id,
+                enc_len: ech.enc_len,
+                payload_len: ech.payload_len,
+            }),
         }
     }
+}
+
+/// Bytes in lowercase hex.
+fn hex_bytes(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut text, byte| {
+            let _ = write!(text, "{byte:02x}");
+            text
+        })
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -514,6 +538,14 @@ async fn serve_connection(
         .await
         .map_err(|_| ConnectionError::Slow)??;
     let observation = TlsObservation::from(&hello);
+    // One line per connection with the whole handshake: what a repeated
+    // capture compares across connections.
+    tracing::info!(
+        peer = %peer.ip(),
+        ja4 = %observation.ja4,
+        tls = %serde_json::to_string(&observation).unwrap_or_default(),
+        "echo connection"
+    );
     let http2 = stream.get_ref().1.alpn_protocol() == Some(b"h2".as_slice());
     let served = if http2 {
         serve_http2(&mut stream, peer, &observation).await

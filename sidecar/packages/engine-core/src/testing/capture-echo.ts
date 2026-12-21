@@ -46,6 +46,11 @@ export interface EchoCapture {
    */
   readonly tls: CapturedTls;
   readonly akamai: string;
+  /**
+   * The priority fields of the typed navigation's `HEADERS` frame, as
+   * `stream:exclusive:dependency:weight`; absent for a frame without them.
+   */
+  readonly headers_priority?: string;
   /** Header names of a typed navigation over HTTP/2, in wire order. */
   readonly headers: readonly string[];
   readonly requests: Readonly<Record<string, CapturedRequest>>;
@@ -61,6 +66,31 @@ export interface CapturedTls {
   readonly key_shares: readonly string[];
   /** The ALPN protocols. */
   readonly alpn: readonly string[];
+  /**
+   * Bodies of the extensions whose content does not change between
+   * connections, in hex, by type (`kage_http::echo::clienthello::STABLE_BODIES`).
+   */
+  readonly extension_bodies: Readonly<Record<string, string>>;
+  /** What of the GREASE `encrypted_client_hello` is not random per connection. */
+  readonly ech?: CapturedEch;
+}
+
+/** The shape of a GREASE `encrypted_client_hello` (`kage_http::selftest::CapturedEch`). */
+export interface CapturedEch {
+  readonly kdf: string;
+  readonly enc_len: number;
+  readonly payload_len: number;
+}
+
+/** The outer `encrypted_client_hello` as the echo reports it. */
+export interface ObservedEch extends CapturedEch {
+  readonly aead: string;
+  readonly config_id: number;
+}
+
+/** The `ClientHello` as the echo reports it, as far as a capture keeps it. */
+export interface ObservedTls extends Omit<CapturedTls, 'ech'> {
+  readonly ech?: ObservedEch | null;
 }
 
 /** The engine whose browser is captured. */
@@ -97,17 +127,12 @@ export interface CaptureOptions {
 interface Observation {
   readonly method: string;
   readonly http_version: string;
-  readonly tls: {
-    readonly ja4: string;
-    readonly ja4_r: string;
-    readonly ciphers: readonly string[];
-    readonly extensions: readonly string[];
-    readonly groups: readonly string[];
-    readonly signature_algorithms: readonly string[];
-    readonly key_shares: readonly string[];
-    readonly alpn: readonly string[];
-  };
-  readonly http2?: { readonly akamai: string; readonly headers: [string, string][] } | null;
+  readonly tls: ObservedTls & { readonly ja4: string; readonly ja4_r: string };
+  readonly http2?: {
+    readonly akamai: string;
+    readonly headers_priority: string | null;
+    readonly headers: [string, string][];
+  } | null;
   readonly http1?: { readonly headers: [string, string][] } | null;
 }
 
@@ -117,8 +142,12 @@ const DONE = '#kage-echo-capture[data-done]';
 /** Whether a hex value is a GREASE placeholder (RFC 8701): `0a0a`, `1a1a`, … `fafa`. */
 export const isGrease = (hex: string): boolean => /^([0-9a-f])a\1a$/i.test(hex);
 
-/** The lists of a `ClientHello` as sent, GREASE left out. */
-export const capturedTls = (tls: CapturedTls): CapturedTls => {
+/**
+ * The lists of a `ClientHello` as sent, GREASE left out, the bodies that do
+ * not change between connections, and what of its GREASE
+ * `encrypted_client_hello` is not random per connection.
+ */
+export const capturedTls = (tls: ObservedTls): CapturedTls => {
   const kept = (values: readonly string[]) => values.filter((value) => !isGrease(value));
   return {
     ciphers: kept(tls.ciphers),
@@ -127,6 +156,12 @@ export const capturedTls = (tls: CapturedTls): CapturedTls => {
     signature_algorithms: kept(tls.signature_algorithms),
     key_shares: kept(tls.key_shares),
     alpn: [...tls.alpn],
+    extension_bodies: { ...tls.extension_bodies },
+    ...(tls.ech == null
+      ? {}
+      : {
+          ech: { kdf: tls.ech.kdf, enc_len: tls.ech.enc_len, payload_len: tls.ech.payload_len },
+        }),
   };
 };
 
@@ -267,6 +302,9 @@ export async function captureEcho(
         ja4_r: navigation.tls.ja4_r,
         tls: capturedTls(navigation.tls),
         akamai: navigation.http2.akamai,
+        ...(navigation.http2.headers_priority === null
+          ? {}
+          : { headers_priority: navigation.http2.headers_priority }),
         headers: navigation.http2.headers.map(([name]) => name),
         requests,
       };
