@@ -2604,24 +2604,24 @@ What the round's fixes, reviews and runs found:
   the persona's old browser still closes answers `internal` and costs the
   request an attempt, where `context_busy` would cost none; both change the
   contract (#116's reviews).
-- **F267 (low):** the stop for the lock always uses the whole 8 s of its
-  first part, because something still waits for a database connection (not
-  traced); a `SIGTERM` followed by a lost lock is not watched; the lookup
-  of a key and a session's scout lookup still answer `500` when the store
-  is gone (#113's reviews, the run above) Fixed by the server-store lane: what
-  waited was sqlx's test of an idle connection before it is lent, a ping
-  that does not hear the pool's close and, in a cut network, waits out
-  `database.connect_timeout` (10 s, measured); the store tests a connection
-  itself now, and the fence ends that test at once (`kage-store`
-  `fence.rs`). A lock lost while a signal's stop is under way makes it a
-  stop for the lock: the fence, a wind-down cut at once
-  (`Pipeline::hurry_wind_down`) and the watchdog, its bounds counted from
-  the decision (`serve.rs` `finish_the_stop`). The key's and a session's
-  scout lookups answer `503 unavailable` (`auth.rs`, `sessions.rs`, the
-  shared 503 of every keyed operation). Left as it was: a statement
-  already sent on a connection in use, which the 8 s bound, and a TCP
-  connect under way at the fence, which `database.connect_timeout`
-  bounds.
+- **F267 (low, fixed by the server-store lane):** the stop for the lock
+  always uses the whole 8 s of its first part, because something still
+  waits for a database connection (not traced); a `SIGTERM` followed by
+  a lost lock is not watched; the lookup of a key and a session's scout
+  lookup still answer `500` when the store is gone (#113's reviews, the
+  run above). What waited was sqlx's test of an idle connection before
+  it is lent, a ping that does not hear the pool's close and, in a cut
+  network, waits out `database.connect_timeout` (10 s, measured); the
+  store tests a connection itself now, and the fence ends that test at
+  once (`kage-store` `fence.rs`). A lock lost while a signal's stop is
+  under way makes it a stop for the lock: the fence, a wind-down cut at
+  once (`Pipeline::hurry_wind_down`) and the watchdog, its bounds
+  counted from the decision (`serve.rs` `finish_the_stop`). The key's
+  and a session's scout lookups answer `503 unavailable` (`auth.rs`,
+  `sessions.rs`, the shared 503 of every keyed operation). Left as it
+  was: a statement already sent on a connection in use, which the 8 s
+  bound, and a TCP connect under way at the fence, which
+  `database.connect_timeout` bounds.
 - **F268 (low):** of a job's retry that waits by itself: a proxy's failure
   does not end the wait; a crawl whose visitor changes asks once more; a
   counted retry waits with a site whose budget is held; the expired reason
