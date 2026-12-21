@@ -12,8 +12,14 @@
 #   - the same page at every level (spec §25), with what the site saw of
 #     each: a person at 3, a browser that loads the page and does nothing
 #     at 2, a plain client that says it is Kage at 0, from the site's
-#     scout's address; level 1 refused (no persona has an http profile),
-#     a request without a level refused, and a site's floor kept;
+#     scout's address; at 1 a Firefox persona's own http client (Kage's
+#     profile `firefox_156`, ADR 0017): one request with the browser's
+#     identity and no page behaviour, refused where only Chrome personas
+#     may serve (no Chrome 155 profile); a request without a level
+#     refused, and a site's floor kept;
+#   - the cookie handoff with a real persona (F30): the cookie the
+#     persona's browser got is sent by its http client, and the cookie its
+#     http client got is sent by its browser at the next visit;
 #   - a challenge that resolves by itself waited for; one that does not is
 #     a block: the persona cools, another one tries, and the domain's
 #     breaker opens and answers the next request at once;
@@ -32,9 +38,9 @@
 #     carried for it.
 # It also measures what the forwarder adds to a connection.
 #
-# Level 1 and the cookie handoff cannot run here: no persona of this
-# release has an http profile for its browser's major. They are proven one
-# layer down (crates/kage-scheduler/tests/paths.rs).
+# Nothing escalates from level 1 to a browser (D50): a block at level 1
+# is another persona's turn, proven one layer down
+# (crates/kage-api/tests/fetch.rs).
 #
 # It uses its own compose project name and host port.
 set -euo pipefail
@@ -143,7 +149,9 @@ for _ in $(seq 1 60); do
 done
 check "three ready personas" "${personas}" "d.personas.length === 3 && d.personas.every((p) => p.ready && p.state === 'active')"
 check "both engines have a persona" "${personas}" "['chromium', 'firefox'].every((e) => d.personas.some((p) => p.engine === e))"
-check "no persona has an http profile in this release" "${personas}" "d.personas.every((p) => p.wreq_profile === null)"
+# Firefox 156 has Kage's own profile, Chrome 155 none (ADR 0017).
+check "every Firefox persona has the http profile firefox_156, no Chrome persona one" "${personas}" \
+    "d.personas.every((p) => p.wreq_profile === (p.engine === 'firefox' ? 'firefox_156' : null))"
 echo "    $(value "${personas}" "d.personas.map((p) => p.engine + ' ' + p.browser_major + '/' + p.claimed_os).join(', ')")"
 
 for engine in chromium firefox; do
@@ -172,6 +180,12 @@ for engine in chromium firefox; do
     check "the site saw the ${engine} persona load the page and what it loads" "${seen}" \
         "['/', '/app.js', '/api/items?source=fetch'].every((path) => d.some((r) => r.path === path && r.host === 'fixture.kage.test:8088' && r.headers.some(([name, value]) => name.toLowerCase() === 'user-agent' && value.includes('${agent}'))))"
     echo "    $(value "${report}" "'dwelt ' + d.behavior.dwell_ms + ' ms, ' + d.behavior.moves + ' moves, document ' + d.document_bytes + ' B, relayed ' + d.relayed_bytes.up + ' B up and ' + d.relayed_bytes.down + ' B down'")"
+    # The site gave this persona's browser its first visit's cookie.
+    check "the ${engine} persona's browser got the site's cookie" "${seen}" \
+        "d.length > 0 && d[0].path === '/' && !d[0].headers.some(([n]) => n.toLowerCase() === 'cookie')"
+    if [ "${engine}" = firefox ]; then
+        firefox_persona="$(value "${report}" "d.attempts[0].persona_id")"
+    fi
 done
 
 # seen_summary: what the fixture site saw since its last reset, in one
@@ -274,14 +288,39 @@ seen="$(got "http://fixture:8088/__kage/requests")"
 check "level 2: the site saw a browser load the page and run its script" "${seen}" \
     "['/', '/api/items?source=fetch'].every((path) => d.some((r) => r.path === path && r.headers.some(([n, v]) => n.toLowerCase() === 'user-agent' && v.includes('Mozilla/'))))"
 echo "    level 2: $(seen_summary); dwelt $(value "${report}" "d.behavior.dwell_ms") ms, no input"
-# 1: a persona's http client, which no persona of this release has.
-refused="$(kage fetch "http://fixture.kage.test:8088/" --level 1 2>&1)" \
-    && fail "level 1 was not refused: ${refused}"
+# 1: a persona's http client, which Firefox personas have. The persona
+# whose browser read the site above: what its browser was given, its http
+# client sends (the browser-to-http handoff, F30).
+got "http://fixture:8088/__kage/reset" > /dev/null
+fetch_json "http://fixture.kage.test:8088/" --level 1 --persona "${firefox_persona}" --timeout 30s
+[ "${fetch_status}" -eq 0 ] || fail "kage fetch --level 1 failed: ${report}"
+check "level 1: the Firefox persona's own http client" "${report}" \
+    "d.outcome === 'ok' && d.status === 200 && d.behavior === null && d.attempts.length === 1 && d.attempts[0].render === 'http' && d.attempts[0].engine === 'firefox' && d.attempts[0].persona_id === '${firefox_persona}'"
+seen="$(got "http://fixture:8088/__kage/requests")"
+header='(r, name) => (r.headers.find(([n]) => n.toLowerCase() === name) || [, null])[1]'
+check "level 1: the site saw one request with Firefox 156's identity and nothing a page loads" "${seen}" \
+    "d.length === 1 && d[0].path === '/' && (${header})(d[0], 'user-agent').includes('rv:156.0) Gecko/20100101 Firefox/156.0') && (${header})(d[0], 'accept-language') !== null && (${header})(d[0], 'sec-fetch-mode') === 'navigate'"
+check "level 1: the http client sent the cookie the persona's browser got (browser to http)" "${seen}" \
+    "/(^|; )visits=1(;|$)/.test((${header})(d[0], 'cookie') || '')"
+echo "    level 1: $(seen_summary); cookie $(value "${seen}" "(${header})(d[0], 'cookie')")"
+# The persona's browser, at its next visit, sends what the http client got
+# (visits=2): the http-to-browser handoff.
+got "http://fixture:8088/__kage/reset" > /dev/null
+fetch_json "http://fixture.kage.test:8088/" --level 3 --persona "${firefox_persona}" --timeout 30s
+[ "${fetch_status}" -eq 0 ] || fail "kage fetch --level 3 after level 1 failed: ${report}"
+seen="$(got "http://fixture:8088/__kage/requests")"
+check "level 3 after 1: the browser sent the cookie the http client got (http to browser)" "${seen}" \
+    "d.length > 0 && d[0].path === '/' && /(^|; )visits=2(;|$)/.test((${header})(d[0], 'cookie') || '')"
+echo "    level 3 after 1: cookie $(value "${seen}" "(${header})(d[0], 'cookie')")"
+# Chrome 155 has no http profile: a level-1 request only a Chrome persona
+# may serve is refused before anything starts.
+refused="$(kage fetch "http://fixture.kage.test:8088/" --level 1 --engine chromium 2>&1)" \
+    && fail "level 1 on a Chrome persona was not refused: ${refused}"
 case "${refused}" in
-    *level_unavailable*) ;;
-    *) fail "level 1 was refused for another reason: ${refused}" ;;
+    *level_unavailable*"only firefox personas"*) ;;
+    *) fail "level 1 on a Chrome persona was refused for another reason: ${refused}" ;;
 esac
-echo "    level 1: refused, level_unavailable (no browser of this release has an http profile)"
+echo "    level 1 on a Chrome persona: refused, level_unavailable (Chrome 155 has no http profile)"
 # No level: nothing is decided for the caller.
 missing="$(kage fetch "http://fixture.kage.test:8088/" 2>&1)" && fail "a fetch without a level ran: ${missing}"
 case "${missing}" in
