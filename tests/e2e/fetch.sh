@@ -180,11 +180,19 @@ for engine in chromium firefox; do
     check "the site saw the ${engine} persona load the page and what it loads" "${seen}" \
         "['/', '/app.js', '/api/items?source=fetch'].every((path) => d.some((r) => r.path === path && r.host === 'fixture.kage.test:8088' && r.headers.some(([name, value]) => name.toLowerCase() === 'user-agent' && value.includes('${agent}'))))"
     echo "    $(value "${report}" "'dwelt ' + d.behavior.dwell_ms + ' ms, ' + d.behavior.moves + ' moves, document ' + d.document_bytes + ' B, relayed ' + d.relayed_bytes.up + ' B up and ' + d.relayed_bytes.down + ' B down'")"
-    # The site gave this persona's browser its first visit's cookie.
+    # The site gave this persona's browser its first visit's cookie: the
+    # document came without one, and what the page loaded after it sent
+    # the one the document set.
     check "the ${engine} persona's browser got the site's cookie" "${seen}" \
-        "d.length > 0 && d[0].path === '/' && !d[0].headers.some(([n]) => n.toLowerCase() === 'cookie')"
+        "d.length > 1 && d[0].path === '/' && !d[0].headers.some(([n]) => n.toLowerCase() === 'cookie') && d.slice(1).some((r) => r.headers.some(([n, v]) => n.toLowerCase() === 'cookie' && /(^|; )visits=1(;|$)/.test(v)))"
+    if [ "${engine}" = chromium ]; then
+        chromium_persona="$(value "${report}" "d.attempts[0].persona_id")"
+    fi
     if [ "${engine}" = firefox ]; then
         firefox_persona="$(value "${report}" "d.attempts[0].persona_id")"
+        # What this browser sent for the document, to hold its http client
+        # to below.
+        firefox_document="$(value "${seen}" "JSON.stringify(d[0].headers)")"
     fi
 done
 
@@ -300,6 +308,11 @@ seen="$(got "http://fixture:8088/__kage/requests")"
 header='(r, name) => (r.headers.find(([n]) => n.toLowerCase() === name) || [, null])[1]'
 # Over plain http to a site that is not local, Firefox sends no
 # `Sec-Fetch-*`, and neither does its http client.
+# Header for header, in order and with its values, what the same
+# persona's browser sent for the same document over plain http; only the
+# cookie, which the browser had none of then, is left out.
+check "level 1: the http client sent what the persona's browser sent for the document" "${seen}" \
+    "JSON.stringify(d[0].headers.filter(([n]) => n.toLowerCase() !== 'cookie')) === JSON.stringify(${firefox_document})"
 check "level 1: the site saw one request with Firefox 156's identity and nothing a page loads" "${seen}" \
     "d.length === 1 && d[0].path === '/' && (${header})(d[0], 'user-agent').includes('rv:156.0) Gecko/20100101 Firefox/156.0') && (${header})(d[0], 'accept-language') === 'de,en-US;q=0.9,en;q=0.8' && (${header})(d[0], 'upgrade-insecure-requests') === '1' && (${header})(d[0], 'sec-fetch-mode') === null"
 # The site counts a visitor's visits in a cookie: the count the persona's
@@ -324,6 +337,15 @@ case "${refused}" in
     *"only firefox personas"*level_unavailable*) ;;
     *) fail "level 1 on a Chrome persona was refused for another reason: ${refused}" ;;
 esac
+# Named by its id, the Chrome persona is had, and nobody else may serve:
+# the request ends with level_unavailable, not no_persona, and the site
+# sees nothing.
+got "http://fixture:8088/__kage/reset" > /dev/null
+fetch_json "http://fixture.kage.test:8088/" --level 1 --persona "${chromium_persona}" --timeout 30s
+check "level 1 pinned to a Chrome persona ends with level_unavailable" "${report}" \
+    "d.outcome === 'provider_error' && d.reason === 'level_unavailable' && d.attempts.length === 0"
+seen="$(got "http://fixture:8088/__kage/requests")"
+check "level 1 pinned to a Chrome persona: the site saw nothing" "${seen}" "d.length === 0"
 echo "    level 1 on a Chrome persona: refused, level_unavailable (Chrome 155 has no http profile)"
 # No level: nothing is decided for the caller.
 missing="$(kage fetch "http://fixture.kage.test:8088/" 2>&1)" && fail "a fetch without a level ran: ${missing}"
