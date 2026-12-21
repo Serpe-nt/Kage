@@ -173,7 +173,8 @@ counted again, and a scout's own request for a site's `robots.txt` or a
 sitemap is not counted at all (the review of #123). A counter with a
 label that arrives with the event is still born with it: `kage_requests_total`
 and `kage_attempts_total` carry a domain, `kage_api_requests_total` a
-status. The block-rate alert and the block panels therefore read the
+status, `kage_consent_dialogs_total` the platform of the dialog a page
+showed. The block-rate alert and the block panels therefore read the
 counter against its value an hour earlier,
 `clamp_min(counter - (counter offset 1h or counter * 0), 0)`, which counts
 the first block too and counts a restart's reset as zero; a query of your

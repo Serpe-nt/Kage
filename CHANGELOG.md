@@ -88,6 +88,31 @@ version's date is the day, in UTC, its tag was made.
   refusals grew it without end; the API runbook said to prune it by hand.
   A trail older than the retention goes at the first sweep after the
   upgrade: export it first if it must be kept (`docs/runbooks/api.md`).
+- **A persona answers a site's consent dialog, refusing by default
+  (F89).** At level 3 and on its warm-up visits a persona looks for a
+  cookie or consent dialog once
+  the page has loaded, before it starts reading, and answers it by hand:
+  a short pause, the pointer to the control, a click, as every other
+  click it makes; never a script click, never a change to the page. It
+  refuses everything that is not essential unless the site's policy says
+  `consent: accept`; `consent: leave` looks for none, as before. Where a
+  dialog shows no refusal on its first layer, the persona opens its
+  settings and clicks a plain "Reject all" there, or a "Save" whose
+  choices are all off; it never turns a choice, and with neither it
+  leaves the dialog. The site
+  keeps the answer in the persona's profile, so the next visit sees no
+  dialog. The recognisers are a new, optional policy file,
+  `policies/consent-dialogs.yaml` (OneTrust, Didomi, Usercentrics,
+  Cookiebot, CookieYes, Complianz, iubenda and Quantcast, and a fallback
+  by what the buttons say in six languages), reloaded like the others. A
+  result says what was seen and answered, and on which layer, in
+  `behavior.consent`, and
+  `kage_consent_dialogs_total{engine,platform,outcome,layer}` counts it. The
+  sidecar contract is 1.10.0 (an addition); Kage and its sidecars are
+  upgraded together as always. A page without a dialog is visited as
+  before. Still visits (level 2) and flows answer nothing; dialogs in
+  frames are not seen ([ADR
+  0018](docs/adr/0018-consent-dialogs-answered-by-hand.md), D56).
 
 ### Changed
 

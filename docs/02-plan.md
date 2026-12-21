@@ -3008,6 +3008,10 @@ every F number on 2026-12-21 corrected it:
        sees no dialog;
      - the result says what it saw and what it answered;
      - F64's typed address stays the fallback.
+     - built by the consent lane: ADR 0018, D56, contract 1.10.0. Left as
+       follow-ups: dialogs in frames and closed shadow roots, the settings
+       layers of platforms other than OneTrust (Usercentrics' in part), a
+       dialog that reloads its page, level 2's crawl clicks, and flows.
    - **F90's second half:** with nothing stored, a `304` to the robots.txt
      scout is asked once more, bypassing the HTTP cache. Only that failing
      is unreachable.

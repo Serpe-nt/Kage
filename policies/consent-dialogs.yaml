@@ -89,7 +89,7 @@
 # 0s, the shipped value: it waits for none, and a dialog that shows later
 # is answered between two turns of the wheel. A wait would also be waited
 # on every later visit of a site whose loader stays on the page after the
-# answer, so it is the owner's to turn on (ADR 0018).
+# answer; the owner decided on none (2026-12-21, "No pause"; ADR 0018).
 look: 0s
 
 # A platform may name its settings layer, for a first layer that shows no
