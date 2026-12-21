@@ -71,7 +71,14 @@ default:
 # --- Setup -------------------------------------------------------------------
 
 # Install toolchains, pnpm deps, the pinned browsers, git hooks and local dev secrets.
-setup: setup-rust setup-sqlx setup-node setup-chrome setup-camoufox setup-hooks setup-env
+setup: setup-rust setup-sqlx setup-node setup-chrome setup-camoufox setup-hooks setup-env boringssl
+
+# Derive the BoringSSL tree every Rust build uses: the btls-sys tarball
+# Cargo.lock pins, its own patches and Kage's (patches/boringssl/, ADR 0022).
+# `.cargo/config.toml` points btls-sys at it; a build without it fails. A
+# tree already derived from the same tarball and patches is kept.
+boringssl:
+    scripts/boringssl-source.sh > /dev/null
 
 # Install the pinned Rust toolchain and cargo tools.
 setup-rust:
@@ -154,7 +161,7 @@ fmt-check-node:
 # clippy -D warnings, eslint, tsc, the README's badges and figures.
 lint: lint-rust lint-node lint-observability lint-docs lint-scripts
 
-lint-rust:
+lint-rust: boringssl
     cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
 # Builds first: packages type-check against each other's emitted declarations.
@@ -220,7 +227,7 @@ contract-check:
 test: test-rust test-node test-scripts
 
 # The store and CLI tests start Postgres in Docker (testcontainers).
-test-rust:
+test-rust: boringssl
     cargo test --workspace --all-features --locked
 
 # The tests of the gate scripts in scripts/ and of the field campaign's
@@ -230,11 +237,11 @@ test-scripts:
 
 # Migrations apply from empty, are idempotent, `sqlx migrate info` is clean,
 # and .sqlx/ matches the queries. Uses a throwaway Postgres in Docker.
-sqlx-check:
+sqlx-check: boringssl
     scripts/check-migrations.sh
 
 # Regenerate .sqlx/ after a query or a migration changed.
-sqlx-prepare:
+sqlx-prepare: boringssl
     scripts/check-migrations.sh --prepare
 
 # The engines' integration tests start the pinned browsers on Xvfb: Chrome
@@ -279,7 +286,7 @@ test-load: setup-env
     tests/e2e/load.sh load
 
 # Gated live suite: needs KAGE_LIVE=1 and secrets, never runs in PR CI.
-test-live:
+test-live: boringssl
     tests/live/run.sh
 
 # The field campaign's runner: one site's batch of today through the
@@ -303,7 +310,7 @@ field index *args:
 # run it with nothing else on the machine, never beside `just ci`, and with
 # more than one job a test gets six times its usual time, at least two
 # minutes, before it counts as hung.
-mutants jobs="1":
+mutants jobs="1": boringssl
     #!/usr/bin/env bash
     set -euo pipefail
     flags=()
@@ -311,6 +318,9 @@ mutants jobs="1":
         unset CARGO_TARGET_DIR
         flags=(--jobs "{{ jobs }}" --no-shuffle --timeout-multiplier 6 --minimum-test-timeout 120)
     fi
+    # cargo-mutants builds copies of the tree, without the git-ignored
+    # BoringSSL tree: they build the one here (ADR 0022).
+    export BORING_BSSL_SOURCE_PATH="${PWD}/$(scripts/boringssl-source.sh)"
     # cargo-mutants creates its output directory but not the parent of it,
     # which a fresh checkout does not have.
     mkdir -p target
@@ -321,9 +331,11 @@ mutants jobs="1":
 # The mutants of the lines that changed in kage-core since the base branch:
 # what CI reports on a pull request. Every mutant no test catches is named;
 # none fails the recipe, a baseline whose tests fail does.
-mutants-diff:
+mutants-diff: boringssl
     #!/usr/bin/env bash
     set -euo pipefail
+    # As in `mutants`: the copies build the BoringSSL tree here (ADR 0022).
+    export BORING_BSSL_SOURCE_PATH="${PWD}/$(scripts/boringssl-source.sh)"
     mkdir -p target
     git diff "{{ base_ref }}...HEAD" -- crates/kage-core > target/mutants.diff
     if [ ! -s target/mutants.diff ]; then
@@ -344,7 +356,7 @@ mutants-diff:
 cov: cov-rust cov-node
 
 # Runs the Rust tests instrumented, then enforces the per-crate threshold.
-cov-rust:
+cov-rust: boringssl
     mkdir -p target/coverage
     # The instrumented binaries of an older build (a CI cache of another
     # commit) would be counted too, with their own lines of the same files.
@@ -386,6 +398,11 @@ cov-node-merge:
 # workspace is used by a crate.
 deny: audit
     cargo deny --all-features --locked check
+    # cargo-deny and cargo-audit see btls-sys as crates.io ships it; the
+    # BoringSSL Kage builds is that plus patches/boringssl/ (ADR 0022). The
+    # tree derives afresh from the pinned tarball, and the one in use must
+    # be it to the byte.
+    scripts/boringssl-source.sh --verify
     scripts/check-no-openssl.sh
     node scripts/check-workspace-pins.mjs
     node scripts/check-npm-licenses.mjs
@@ -419,6 +436,9 @@ sbom:
     cargo cyclonedx --format json --all-features
     # cargo-cyclonedx writes next to each manifest; collect the files in one place.
     find crates -maxdepth 2 -name '*.cdx.json' -exec mv {} "$out/" \;
+    # BoringSSL, bundled by btls-sys and patched by Kage (ADR 0022), is
+    # invisible to cargo-cyclonedx.
+    node scripts/sbom-boringssl.mjs "$out"/*.cdx.json
     docker run --rm --volume "$PWD:/repo:ro" --volume "$PWD/$out:/out" "{{ syft_image }}" \
         scan dir:/repo/sidecar --source-name kage-sidecar --output cyclonedx-json=/out/sidecar.cdx.json
     ls -1 "$out"
@@ -484,17 +504,17 @@ sbom-images:
 # --- Run ---------------------------------------------------------------------
 
 # Postgres + sidecars in compose, kage serve natively.
-dev: setup-env
+dev: setup-env boringssl
     {{ compose }} --file deploy/compose.dev.yaml up --detach --build --wait postgres browser-chromium browser-firefox
     source scripts/dev-env.sh && cargo run --package kage -- migrate
     source scripts/dev-env.sh && KAGE__SERVER__BIND=127.0.0.1:8080 cargo run --package kage -- serve
 
 # Apply migrations to the development database (the Postgres of `just dev`).
-migrate: setup-env
+migrate: setup-env boringssl
     source scripts/dev-env.sh && cargo run --package kage -- migrate
 
 # Validate the development configuration and print it with secrets redacted.
-config-check: setup-env
+config-check: setup-env boringssl
     source scripts/dev-env.sh && cargo run --quiet --package kage -- config check
 
 # Regenerate the OpenAPI files. The sidecar contract is emitted from its zod
@@ -502,7 +522,7 @@ config-check: setup-env
 # time. The public API's document is what `kage openapi` prints, from the
 # Rust types of kage-api; the types of the API test client are generated
 # from it.
-openapi:
+openapi: boringssl
     #!/usr/bin/env bash
     set -euo pipefail
     (cd sidecar && pnpm --filter @kage/contract run build && pnpm --filter @kage/contract run emit)
@@ -517,14 +537,14 @@ openapi:
 # (tests/fixtures/extract/*/golden.json: everything extraction returns for
 # each page), after a change that is meant to move them. Read the
 # difference before committing it; `just test` compares them byte for byte.
-goldens:
+goldens: boringssl
     KAGE_UPDATE_GOLDENS=1 cargo test --package kage-extract --test fixtures --locked every_page_extracts_to_its_golden_file
 
 # Record what an engine's real browser shows the in-repo fingerprint echo
 # (tests/fixtures/fingerprints/browser/): `just capture-browser-fingerprint
 # firefox`. Run it when the pinned browser of that engine moves; see
 # docs/runbooks/fingerprint-echo.md.
-capture-browser-fingerprint engine="chromium":
+capture-browser-fingerprint engine="chromium": boringssl
     scripts/capture-browser-fingerprint.sh {{ engine }}
 
 # --- CI ----------------------------------------------------------------------
