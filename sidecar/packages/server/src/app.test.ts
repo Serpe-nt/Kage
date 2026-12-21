@@ -9,6 +9,7 @@ import {
   HealthResponseSchema,
   OpenContextResponseSchema,
   PageResultSchema,
+  type NavigateRequest,
   type OpenContextRequest,
   type PageResult,
   type SelftestResponse,
@@ -20,6 +21,7 @@ import {
   FLOW_SLACK_MS,
   buildApp,
   flowBoundMs,
+  navigateBoundMs,
   sameSecret,
   type App,
   type AppOptions,
@@ -128,7 +130,7 @@ describe('GET /v1/health', () => {
       contexts_in_use: 1,
       max_contexts: 2,
       uptime_seconds: 2.5,
-      contract_version: '1.9.0',
+      contract_version: '1.10.0',
     });
   });
 
@@ -922,6 +924,26 @@ describe('an engine that does not answer (F103)', () => {
     expect(bound).toBe(budget + FLOW_SLACK_MS);
     expect(FLOW_SLACK_MS).toBeGreaterThan(0);
     expect(bound + 5_000).toBeLessThanOrEqual(budget + graceMs);
+  });
+
+  it('bounds a navigation that answers a consent dialog by its look and the answer on top (F89)', () => {
+    const asked: NavigateRequest = {
+      ...exampleOf<NavigateRequest>('NavigateRequest'),
+      timeout_ms: 20_000,
+      behavior: { dwell: 'human', patience_ms: 6_000 },
+    };
+    const plain = navigateBoundMs(asked);
+    const consent = { answer: 'reject' as const, platforms: [] };
+    expect(
+      navigateBoundMs({
+        ...asked,
+        behavior: { ...asked.behavior, consent: { ...consent, look_ms: 10_000 } },
+      }),
+    ).toBe(plain + 10_000 + 30_000);
+    // Without a look the default one, as the persona waits it.
+    expect(navigateBoundMs({ ...asked, behavior: { ...asked.behavior, consent } })).toBe(
+      plain + 30_000,
+    );
   });
 
   it('answers a navigation that never ends within its bound and closes its context', async () => {

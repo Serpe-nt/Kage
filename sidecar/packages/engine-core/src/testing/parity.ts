@@ -9,14 +9,17 @@
  * Nothing here leaves the machine: the test proxy refuses every tunnel.
  */
 import dgram from 'node:dgram';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { networkInterfaces, tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import type {
+  BehaviorOptions,
   CaptureOptions,
   ClaimedOs,
+  ConsentOptions,
   EngineName,
   Entry,
   FlowEvent,
@@ -164,6 +167,19 @@ const NO_CAPTURE: CaptureOptions = {
   pdf: null,
 };
 const DOM: CaptureOptions = { ...NO_CAPTURE, dom: true };
+
+/**
+ * The recognisers Kage sends from the shipped `policies/consent-dialogs.yaml`
+ * (F89), as `kage-core` writes them; a Rust test keeps the file equal to
+ * what Kage sends, so that these tests answer the fixture's dialogs with the
+ * shipped recognisers.
+ */
+const SHIPPED_CONSENT = JSON.parse(
+  readFileSync(
+    fileURLToPath(new URL('../../../../../tests/fixtures/consent/shipped.json', import.meta.url)),
+    'utf8',
+  ),
+) as Omit<ConsentOptions, 'answer'>;
 
 /** The engine's context as the tests of the tabs a page opens see it (F280). */
 interface Fronts {
@@ -6415,6 +6431,458 @@ export function defineParitySuite(subject: ParitySubject): void {
       ]);
       expect(result).toMatchObject({ passed: true, complete: false });
       expect(result.score).toBeGreaterThanOrEqual(90);
+    });
+
+    describe('a consent dialog (F89)', () => {
+      /** What a consent page reported, in order, for one run. */
+      const consentReports = async (run: string) =>
+        (await site.reports()).filter(
+          (report) => report['page'] === 'consent' && report['run'] === run,
+        );
+      /** A human visit that asks the persona to answer a consent dialog as `answer`. */
+      const reading = (
+        answer: ConsentOptions['answer'] | null,
+        change: Partial<BehaviorOptions> = {},
+      ): Partial<NavigateRequest> => ({
+        tab: 'reading',
+        dwell_ms: 600,
+        behavior: {
+          seed: SEEDS.first,
+          scroll_depth: 0.35,
+          patience_ms: 20_000,
+          dwell: 'fixed',
+          wander: false,
+          ...(answer === null ? {} : { consent: { ...SHIPPED_CONSENT, answer } }),
+          ...change,
+        },
+      });
+      const answered = (platform: string, answer: ConsentOptions['answer'], layer = 1) => ({
+        outcome: 'answered',
+        platform,
+        asked: answer,
+        answered: answer,
+        layer,
+      });
+      /** What the hand did on a page: what a site can count of it. */
+      const hand = (result: PageResult) => {
+        const done = result.behavior;
+        return [done?.moves, done?.clicks, done?.keys, done?.typos, done?.wanders];
+      };
+      const notSeen = (asked: ConsentOptions['answer']) => ({
+        outcome: 'not_seen',
+        platform: null,
+        asked,
+        answered: null,
+        layer: null,
+      });
+
+      /**
+       * A first visit answers the dialog before the first turn of the wheel
+       * with a click a site takes for a person's, and changes nothing of the
+       * page; a second visit in a new context of the same profile is shown
+       * none, because the site kept the answer there.
+       */
+      const answersAndRemembers = async (name: string, platform: string) => {
+        await site.reset();
+        const first = await withContext(`consent-${name}`, (context) =>
+          go(context, named(`/consent/${name}?run=${name}-1`), reading('reject')),
+        );
+        expect(first.error).toBeNull();
+        expect(first.behavior?.consent).toEqual(answered(platform, 'reject'));
+        const reports = await consentReports(`${name}-1`);
+        expect(reports.filter((report) => 'clicked' in report)).toEqual([
+          {
+            page: 'consent',
+            platform,
+            run: `${name}-1`,
+            clicked: 'reject',
+            trusted: true,
+            pointer: 'mouse',
+            moves: expect.any(Number) as number,
+            // Answered before the first turn of the wheel.
+            wheels: 0,
+            // Nothing of the document changed but what the page did itself.
+            foreign: 0,
+          },
+        ]);
+        const click = reports.find((report) => 'clicked' in report) ?? {};
+        expect(click['moves']).toBeGreaterThan(3);
+        // The persona read on after it answered.
+        expect(first.behavior?.notches).toBeGreaterThan(0);
+        expect(first.behavior?.clicks).toBe(1);
+        expect(first.behavior?.scroll_reached).toBeGreaterThan(0);
+        measured(`the consent dialog of ${name}`, {
+          moves: click['moves'],
+          behavior_moves: first.behavior?.moves,
+        });
+
+        const second = await withContext(`consent-${name}`, (context) =>
+          go(context, named(`/consent/${name}?run=${name}-2`), reading('reject')),
+        );
+        expect(second.error).toBeNull();
+        expect(second.behavior?.consent).toEqual(notSeen('reject'));
+        expect(second.behavior?.clicks).toBe(0);
+        expect(await consentReports(`${name}-2`)).toEqual([
+          { page: 'consent', platform, run: `${name}-2`, shown: false },
+        ]);
+        // The visit after the answer sends what a visit that asks nothing
+        // sends: the platform's loader is still on the page, and the
+        // shipped file waits for no dialog it announces.
+        const third = await withContext(`consent-${name}`, (context) =>
+          go(context, named(`/consent/${name}?run=${name}-3`), reading(null)),
+        );
+        expect(third.behavior?.consent).toBeUndefined();
+        expect(hand(second)).toEqual(hand(third));
+      };
+
+      it('answers a OneTrust banner and the fallback by visible text, and the next visit sees neither', async () => {
+        await answersAndRemembers('onetrust', 'onetrust');
+        // The page's own button that says the same words is no consent's:
+        // only the dialog's was clicked (above, `clicked: reject` once).
+        await answersAndRemembers('text', 'text');
+      });
+
+      it('answers a Didomi modal and a Usercentrics banner in a shadow root, and the next visit sees neither', async () => {
+        await answersAndRemembers('didomi', 'didomi');
+        await answersAndRemembers('usercentrics', 'usercentrics');
+      });
+
+      it('accepts where asked, on the first layer only, and answers a dialog that shows late', async () => {
+        await site.reset();
+        await withContext('consent-other', async (context) => {
+          const accepted = await go(
+            context,
+            named('/consent/didomi?run=accept'),
+            reading('accept'),
+          );
+          expect(accepted.behavior?.consent).toEqual(answered('didomi', 'accept'));
+          expect(
+            (await consentReports('accept')).filter((report) => 'clicked' in report),
+          ).toMatchObject([{ clicked: 'accept', trusted: true }]);
+
+          // A platform whose loader is on the page and whose banner comes
+          // 1.2 s after `load`: with a look of 8 s (the shipped file looks
+          // for none) the persona waits for it, and answers it before the
+          // first turn of the wheel.
+          const late = await go(
+            context,
+            named('/consent/onetrust?run=late&late=1200'),
+            reading('reject', {
+              consent: { ...SHIPPED_CONSENT, answer: 'reject', look_ms: 8000 },
+            }),
+          );
+          expect(late.behavior?.consent).toEqual(answered('onetrust', 'reject'));
+          expect(
+            (await consentReports('late')).filter((report) => 'clicked' in report),
+          ).toMatchObject([{ clicked: 'reject', trusted: true, wheels: 0, foreign: 0 }]);
+        });
+        // A banner whose refusal is on its second layer, asked to accept:
+        // the persona accepts on the first, and opens nothing. (A context
+        // of its own: OneTrust keeps an answer for the whole site.)
+        await withContext('consent-accept-first', async (context) => {
+          const accepting = await go(
+            context,
+            named('/consent/settings-only?run=settings-accept'),
+            reading('accept'),
+          );
+          expect(accepting.behavior?.consent).toEqual(answered('onetrust', 'accept'));
+          expect(
+            (await consentReports('settings-accept')).filter((report) => 'clicked' in report),
+          ).toMatchObject([{ clicked: 'accept' }]);
+
+          // A page read without scrolling is answered all the same, before
+          // the dwell: no turn of the wheel would ask.
+          const unscrolled = await go(
+            context,
+            named('/consent/usercentrics?run=unscrolled'),
+            reading('reject', { scroll_depth: 0 }),
+          );
+          expect(unscrolled.behavior?.consent).toEqual(answered('usercentrics', 'reject'));
+          expect(unscrolled.behavior?.notches).toBe(0);
+          expect(
+            (await consentReports('unscrolled')).filter((report) => 'clicked' in report),
+          ).toMatchObject([{ clicked: 'reject', trusted: true, wheels: 0, foreign: 0 }]);
+        });
+      });
+
+      describe('a first layer with no refusal: the settings layer (owner, 2026-12-21)', () => {
+        /** The clicks a page saw, by what they were on. */
+        const clicks = async (run: string) =>
+          (await consentReports(run))
+            .filter((report) => 'clicked' in report)
+            .map((report) => ({
+              clicked: report['clicked'],
+              trusted: report['trusted'],
+              pointer: report['pointer'],
+              wheels: report['wheels'],
+              foreign: report['foreign'],
+            }));
+        const press = (clicked: string) => ({
+          clicked,
+          trusted: true,
+          pointer: 'mouse',
+          // Before the first turn of the wheel, and nothing of the page changed.
+          wheels: 0,
+          foreign: 0,
+        });
+        const toggled = async (run: string) =>
+          (await consentReports(run)).filter((report) => 'toggled' in report);
+
+        it('opens the settings by hand and clicks their "Reject All", and the next visit sees none', async () => {
+          await site.reset();
+          await withContext('consent-layer-reject', async (context) => {
+            const first = await go(
+              context,
+              named('/consent/settings-only?layer=reject&run=layer-reject'),
+              reading('reject'),
+            );
+            expect(first.error).toBeNull();
+            expect(first.behavior?.consent).toEqual(answered('onetrust', 'reject', 2));
+            expect(first.behavior?.clicks).toBe(2);
+            expect(first.behavior?.notches).toBeGreaterThan(0);
+            expect(await clicks('layer-reject')).toEqual([press('settings'), press('reject')]);
+            expect(await toggled('layer-reject')).toEqual([]);
+            const second = await go(
+              context,
+              named('/consent/settings-only?layer=reject&run=layer-reject-2'),
+              reading('reject'),
+            );
+            expect(second.behavior?.consent).toEqual(notSeen('reject'));
+            expect(second.behavior?.clicks).toBe(0);
+          });
+        });
+
+        it('saves a layer with no refusal whose choices are all off, and turns none', async () => {
+          await site.reset();
+          await withContext('consent-layer-save', async (context) => {
+            const first = await go(
+              context,
+              named('/consent/settings-only?layer=save&run=layer-save'),
+              reading('reject'),
+            );
+            expect(first.behavior?.consent).toEqual(answered('onetrust', 'reject', 2));
+            expect(first.behavior?.clicks).toBe(2);
+            expect(await clicks('layer-save')).toEqual([press('settings'), press('save')]);
+            expect(await toggled('layer-save')).toEqual([]);
+            const second = await go(
+              context,
+              named('/consent/settings-only?layer=save&run=layer-save-2'),
+              reading('reject'),
+            );
+            expect(second.behavior?.consent).toEqual(notSeen('reject'));
+          });
+        });
+
+        it('saves the settings of a dialog of no platform only where every choice of its box reads off', async () => {
+          await site.reset();
+          await withContext('consent-text-save', async (context) => {
+            const saved = await go(
+              context,
+              named('/consent/text-settings?layer=save&run=text-save'),
+              reading('reject'),
+            );
+            expect(saved.behavior?.consent).toEqual(answered('text', 'reject', 2));
+            expect(await clicks('text-save')).toEqual([press('settings'), press('save')]);
+            expect(await toggled('text-save')).toEqual([]);
+          });
+          await withContext('consent-text-on', async (context) => {
+            // A switch that reads on; a choice on with an "Ablehnen" of its
+            // own; two with an "Alle ablehnen" each: one click to open,
+            // none to save, and none on what refuses one purpose only.
+            for (const layer of ['on', 'each', 'twice']) {
+              const run = `text-${layer}`;
+              const left = await go(
+                context,
+                named(`/consent/text-settings?layer=${layer}&run=${run}`),
+                reading('reject'),
+              );
+              expect(left.behavior?.consent, layer).toEqual({
+                outcome: 'no_control',
+                platform: 'text',
+                asked: 'reject',
+                answered: null,
+                layer: 2,
+              });
+              expect(await clicks(run), layer).toEqual([press('settings')]);
+              expect(await toggled(run), layer).toEqual([]);
+            }
+          });
+        });
+
+        it('leaves a layer whose save would keep a choice on, and one with neither control', async () => {
+          await site.reset();
+          await withContext('consent-layer-left', async (context) => {
+            // (`extra`: a switch the recogniser does not name reads on.)
+            for (const layer of ['on', 'extra', 'none']) {
+              const run = `layer-${layer}`;
+              const left = await go(
+                context,
+                named(`/consent/settings-only?layer=${layer}&run=${run}`),
+                reading('reject'),
+              );
+              expect(left.error, layer).toBeNull();
+              expect(left.behavior?.consent, layer).toEqual({
+                outcome: 'no_control',
+                platform: 'onetrust',
+                asked: 'reject',
+                answered: null,
+                layer: 2,
+              });
+              // The click that opened the settings, and none on them; no
+              // choice was turned, and the persona read on.
+              expect(left.behavior?.clicks, layer).toBe(1);
+              expect(await clicks(run), layer).toEqual([press('settings')]);
+              expect(await toggled(run), layer).toEqual([]);
+              expect(left.behavior?.notches, layer).toBeGreaterThan(0);
+            }
+          });
+        });
+      });
+
+      it('answers a cookie notice further down the page once it is in view, after the last turn of the wheel too, and takes no settings link for a dialog', async () => {
+        await site.reset();
+        await withContext('consent-footer', async (context) => {
+          // Never scrolled to, never seen: the persona does not scroll to a
+          // notice further down to answer it.
+          const still = await go(
+            context,
+            named('/consent/footer?run=footer-still'),
+            reading('reject', { scroll_depth: 0 }),
+          );
+          expect(still.behavior?.consent).toEqual(notSeen('reject'));
+          expect(still.behavior?.clicks).toBe(0);
+          expect(
+            (await consentReports('footer-still')).filter((report) => 'clicked' in report),
+          ).toEqual([]);
+          // Seen only once scrolled to: answered between two turns of the
+          // wheel, not by a scroll to it before reading.
+          const footer = await go(
+            context,
+            named('/consent/footer?run=footer'),
+            reading('reject', { scroll_depth: 0.6, patience_ms: 30_000 }),
+          );
+          expect(footer.behavior?.consent).toEqual(answered('text', 'reject'));
+          const click = (await consentReports('footer')).find((report) => 'clicked' in report);
+          expect(click).toMatchObject({ clicked: 'reject', trusted: true, foreign: 0 });
+          expect(click?.['wheels']).toBeGreaterThan(0);
+          // A site's way back to its settings, with no refusal or
+          // acceptance beside it, is no dialog: nothing is clicked.
+          const again = await go(
+            context,
+            named('/consent/footer?settings-only=1&run=footer-again'),
+            reading('reject', { scroll_depth: 0.6, patience_ms: 30_000 }),
+          );
+          expect(again.behavior?.consent).toEqual(notSeen('reject'));
+          expect(again.behavior?.clicks).toBe(0);
+          expect(
+            (await consentReports('footer-again')).filter((report) => 'clicked' in report),
+          ).toEqual([]);
+        });
+        await withContext('consent-footer-last', async (context) => {
+          // A notice that the last turn of the wheel brings: looked at once
+          // more after it, before the persona rests on the page.
+          const last = await go(
+            context,
+            named('/consent/footer?at=0.2&run=footer-last'),
+            reading('reject', { scroll_depth: 0.2, patience_ms: 60_000 }),
+          );
+          expect(last.behavior?.scroll_ended_by).toBe('depth');
+          expect(last.behavior?.consent).toEqual(answered('text', 'reject'));
+          const pressed = (await consentReports('footer-last')).filter(
+            (report) => 'clicked' in report,
+          );
+          expect(pressed).toMatchObject([{ clicked: 'reject', trusted: true, foreign: 0 }]);
+          expect(pressed[0]?.['wheels']).toBeGreaterThan(0);
+        });
+      });
+
+      it("opens no settings that are not the dialog's own, and waits for controls still to be drawn", async () => {
+        await site.reset();
+        await withContext('consent-elsewhere', async (context) => {
+          // The dialog only accepts; a settings link of the page, in a box
+          // with a cookie's name, is not the way to refuse it.
+          const left = await go(
+            context,
+            named('/consent/accept-only?run=elsewhere'),
+            reading('reject'),
+          );
+          expect(left.behavior?.consent).toEqual({
+            outcome: 'no_control',
+            platform: 'text',
+            asked: 'reject',
+            answered: null,
+            layer: 1,
+          });
+          expect(left.behavior?.clicks).toBe(0);
+          expect(left.behavior?.notches).toBeGreaterThan(0);
+          expect(
+            (await consentReports('elsewhere')).filter((report) => 'clicked' in report),
+          ).toEqual([]);
+          // A banner that shows before its buttons do is looked at again.
+          const drawn = await go(
+            context,
+            named('/consent/onetrust?controls=wheel&run=drawn'),
+            reading('reject'),
+          );
+          expect(drawn.behavior?.consent).toEqual(answered('onetrust', 'reject'));
+          const pressed = (await consentReports('drawn')).filter((report) => 'clicked' in report);
+          expect(pressed).toMatchObject([{ clicked: 'reject', trusted: true, foreign: 0 }]);
+          expect(pressed[0]?.['wheels']).toBeGreaterThan(0);
+        });
+      });
+
+      it('answers a dialog of no platform that shows after the scrolling began', async () => {
+        await site.reset();
+        await withContext('consent-later', async (context) => {
+          // No marker tells the persona to wait: it reads, and answers
+          // the box between two turns of the wheel once it shows.
+          const result = await go(
+            context,
+            named('/consent/text?run=later&late=1500'),
+            reading('reject', { scroll_depth: 0.9 }),
+          );
+          expect(result.behavior?.consent).toEqual(answered('text', 'reject'));
+          const click = (await consentReports('later')).find((report) => 'clicked' in report);
+          expect(click).toMatchObject({ clicked: 'reject', trusted: true, foreign: 0 });
+          expect(click?.['wheels']).toBeGreaterThan(0);
+        });
+      });
+
+      it('leaves a page with no dialog as it was: the same hand, and a report that saw none', async () => {
+        await site.reset();
+        const visit = (answer: ConsentOptions['answer'] | null, run: string) =>
+          withContext('consent-none', (context) =>
+            go(context, named(`/consent/none?run=${run}`), reading(answer)),
+          );
+        const without = await visit(null, 'without');
+        const asked = await visit('reject', 'asked');
+        expect(without.behavior?.consent).toBeUndefined();
+        expect(asked.behavior?.consent).toEqual(notSeen('reject'));
+        // The hand did what it does without the question: the same
+        // movements, no click, no key. (Where the pointer starts and how
+        // far a flick moves the page are the browser's, so the replay draw
+        // for draw is the unit tests'.)
+        expect(hand(asked)).toEqual(hand(without));
+        expect(asked.behavior?.clicks).toBe(0);
+        expect(asked.behavior?.notches).toBeGreaterThan(0);
+        expect(await consentReports('asked')).toEqual([
+          { page: 'consent', platform: 'none', run: 'asked', shown: false },
+        ]);
+      });
+
+      it('refuses to answer in a still visit, which sends no input', async () => {
+        await withContext('consent-still', async (context) => {
+          await expect(
+            go(context, named('/consent/onetrust?run=still'), {
+              behavior: {
+                seed: SEEDS.first,
+                mode: 'still',
+                consent: { ...SHIPPED_CONSENT, answer: 'reject' },
+              },
+            }),
+          ).rejects.toMatchObject({ code: 'invalid_request' });
+        });
+      });
     });
 
     it('refuses what is not its own, and closes every context when it closes', async () => {

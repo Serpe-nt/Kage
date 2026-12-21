@@ -14,6 +14,7 @@ export * from './behavior/index.js';
 export * from './capture.js';
 export * from './challenge.js';
 export * from './console-log.js';
+export * from './consent.js';
 export * from './cookies.js';
 export * from './cpus.js';
 export * from './display.js';

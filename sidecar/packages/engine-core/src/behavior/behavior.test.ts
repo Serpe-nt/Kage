@@ -1975,3 +1975,48 @@ describe('a persona at its mouse and keyboard', () => {
     expect(still.human.drawDwell()).toBeGreaterThan(599);
   });
 });
+
+describe('a stretch of input set aside (F89)', () => {
+  it('draws from its own stream, and the request’s stream goes on where it left off', async () => {
+    const box = { x: 700, y: 300, width: 140, height: 40 };
+    // The same page, read with and without a click aside before it.
+    const plain = rig({ boxes: { '#go': box } });
+    const asideRig = rig({ boxes: { '#go': box } });
+    await asideRig.human.aside(stream('consent:other'), () => asideRig.human.click('#go'));
+    expect(plain.human.drawDwell()).toBe(asideRig.human.drawDwell());
+    // A failure aside gives the stream back too.
+    await expect(
+      asideRig.human.aside(stream('consent:failing'), () => Promise.reject(new Error('gone'))),
+    ).rejects.toThrow('gone');
+    expect(plain.human.drawThinking()).toBe(asideRig.human.drawThinking());
+    // What follows starts from where the click left the pointer, so its
+    // paths and flicks are its own; the click aside was input all the same.
+    expect(asideRig.human.counts.clicks).toBe(1);
+  });
+
+  it('asks between two turns of the wheel and looks again after what was done there', async () => {
+    const quiet = rig();
+    const asked: number[] = [];
+    expect(
+      await quiet.human.scrollTo(0.5, Number.POSITIVE_INFINITY, () => {
+        asked.push(quiet.scrollY());
+        return Promise.resolve(false);
+      }),
+    ).toBe('depth');
+    // Asked before every flick; a hook that does nothing changes nothing.
+    const plain = rig();
+    await plain.human.scrollTo(0.5);
+    expect(quiet.log).toEqual(plain.log);
+    expect(asked.length).toBeGreaterThan(1);
+    // One that acted once is asked again before the next turn.
+    const acting = rig();
+    let calls = 0;
+    expect(
+      await acting.human.scrollTo(0.5, Number.POSITIVE_INFINITY, () => {
+        calls += 1;
+        return Promise.resolve(calls === 2);
+      }),
+    ).toBe('depth');
+    expect(calls).toBe(asked.length + 1);
+  });
+});
