@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Kage API",
-    "description": "Self-hosted page fetching API. Every request but `/healthz`, `/readyz` and `/openapi.json` carries an API key as `Authorization: Bearer kage_<keyid>_<secret>`. Errors are RFC 9457 problem documents (`application/problem+json`) with a stable `code`; every answer carries `X-Request-Id`. A fetch that was made answers `200` whatever the site did: a block is the result's `outcome`, not an HTTP error. Every fetch names its camouflage `level`, and it costs what it says: 0 is a plain HTTP client that says it is Kage, for pages that can be read with curl; 1 is a persona's http client with its browser's wire fingerprint and no page behaviour (refused while no browser version has a verified profile); 2 is a persona's browser that loads the page and leaves, for sites that need a browser but not a reader; 3 is a person. Below 3 Kage is not pretending to be a person; a request's level is the caller's responsibility, and a site's floor (`min_level`) is the operator's. How much is asked of a site is the caller's decision too. A person who spends a whole day on one site reads some 300 pages of it, with breaks, from one address, and more from one address looks like a bot. A request that asks for more than the site's visitors read there in a day is fetched all the same, and its answer says so in `advisories`. See docs/01-spec.md §16 and §25, docs/runbooks/api.md and docs/runbooks/levels-and-egress.md.",
+    "description": "Self-hosted page fetching API. Every request but `/healthz`, `/readyz` and `/openapi.json` carries an API key as `Authorization: Bearer kage_<keyid>_<secret>`. Errors are RFC 9457 problem documents (`application/problem+json`) with a stable `code`; every answer carries `X-Request-Id`. A fetch that was made answers `200` whatever the site did: a block is the result's `outcome`, not an HTTP error. Every fetch names its camouflage `level`, and it costs what it says: 0 is a plain HTTP client that says it is Kage, for pages that can be read with curl; 1 is a persona's http client with its browser's wire fingerprint and no page behaviour (refused while no browser version has a verified profile); 2 is a persona's browser that loads the page and leaves, for sites that need a browser but not a reader; 3 is a person. Below 3 Kage is not pretending to be a person; a request's level is the caller's responsibility, and a site's floor (`min_level`) is the operator's. How much is asked of a site is the caller's decision too. A person who spends a whole day on one site reads some 300 pages of it, with breaks, from one address, and more from one address looks like a bot. A request that, with what the key has there already, asks a site for more than its visitors read there in a day at the daily cap in force is fetched all the same, and its answer says so in `advisories`; under a faster pacing that is more than a person reads, and no notice says so. See docs/01-spec.md §16 and §25, docs/runbooks/api.md and docs/runbooks/levels-and-egress.md.",
     "contact": {
       "name": "serpe-nt"
     },
@@ -3274,7 +3274,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "How many personas read one site for the batch at a time; 1 unless\nsaid, at most the `domain_concurrency` of the pacing in force for\nthe site (3 under `human`). More is refused, not reduced. Each\nreads from an address of its own, so more visitors read more in a\nday without one address reading more than a person does.",
+            "description": "How many personas read one site for the batch at a time; 1 unless\nsaid, at most the `domain_concurrency` of the pacing in force for\nthe site (3 under `human`). More is refused, not reduced. Under\nthe pool each reads from an address of its own, so more visitors\nread more in a day without one address reading more than a person\ndoes. Under `egress.mode: direct` every persona has the host's one\naddress: more visitors are more pages from it.",
             "example": 1,
             "minimum": 1
           },
@@ -4049,6 +4049,41 @@
             "type": "string",
             "description": "`job.completed`, `job.failed` or `job.progress`.",
             "example": "job.completed"
+          }
+        }
+      },
+      "EndsBy": {
+        "type": "string",
+        "description": "What ends a request before all its pages can be read.",
+        "enum": [
+          "session",
+          "deadline"
+        ]
+      },
+      "EndsFirst": {
+        "type": "object",
+        "description": "The end of a request that comes before its pages of a site can all be\nread, whatever the order they are read in.",
+        "required": [
+          "by",
+          "at",
+          "unread"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When, at the latest. A session ends sooner when it is not used for\n`sessions.idle_ttl`, which a job waiting for its persona's next day\ndoes not do."
+          },
+          "by": {
+            "$ref": "#/components/schemas/EndsBy",
+            "description": "What ends it."
+          },
+          "unread": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The fewest of the pages of the site, those of this request and those\ncounted before it, that are not read by then.",
+            "example": 600,
+            "minimum": 0
           }
         }
       },
@@ -7508,11 +7543,13 @@
         "required": [
           "site",
           "pages",
-          "pages_today",
+          "read_today",
+          "waiting",
           "visitors",
           "pages_per_visitor_per_day",
           "days",
-          "changed_by"
+          "changed_by",
+          "ends_first"
         ],
         "properties": {
           "changed_by": {
@@ -7525,28 +7562,39 @@
           "days": {
             "type": "integer",
             "format": "int64",
-            "description": "How many days those visitors need for `pages` and `pages_today`\ntogether; at least 2.",
+            "description": "How many days of those visitors' reading `pages`, `read_today` and\n`waiting` are at their daily caps: at least 2. It is not how long\nthey take: other keys' pages count against the same caps.",
             "example": 3,
             "minimum": 0
+          },
+          "ends_first": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EndsFirst",
+                "description": "The end of the request that comes before these pages can be read,\nwhen that is certain: `null` otherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "pages": {
             "type": "integer",
             "format": "int64",
-            "description": "The pages this request asks of it: 1 for a fetch, the items of a\nbatch, the `goto` steps of a flow, the `max_pages` of a crawl (the\nmost it may ask of any one of its sites).",
+            "description": "The pages this request asks of it: 1 for a fetch, the items of a\nbatch, 1 for a flow that goes to it (a flow is one request of each\nof its sites to the daily cap, however many pages it opens there),\nthe `max_pages` of a crawl.",
             "example": 900,
             "minimum": 0
           },
           "pages_per_visitor_per_day": {
             "type": "integer",
             "format": "int32",
-            "description": "The most pages one of them reads there in a day at the pacing in\nforce: its daily cap, or fewer where its gaps and breaks leave no\nroom for that many.",
+            "description": "The most pages one of them reads there in a day at the pacing that\ndecides `days`: its daily cap, or fewer where its gaps and breaks\nleave no room for that many.",
             "example": 300,
             "minimum": 0
           },
-          "pages_today": {
+          "read_today": {
             "type": "integer",
             "format": "int64",
-            "description": "The pages this key had begun there before, since midnight UTC, as\nfar as the server remembers: it counts them in memory, and forgets\nthem when it restarts.",
+            "description": "The requests of the same key there that counted against a daily cap\ntoday: since midnight UTC, or in a session since the local midnight\nof its persona, and only those its persona made. Counted in memory,\nas attempts are made; a server that starts again begins at nothing.",
             "example": 0,
             "minimum": 0
           },
@@ -7560,6 +7608,13 @@
             "format": "int32",
             "description": "The visitors in force: how many personas read the site at a time.\nA job's `visitors`; 1 in a session and for a flow; for a fetch\noutside a session, the `domain_concurrency` of the pacing.",
             "example": 1,
+            "minimum": 0
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The pages of the same key there that wait to be read: the items of\nits jobs that have not ended (a flow once, a crawl the pages it may\nstill ask for) and its fetches under way; in a session, only those\nof the session.",
+            "example": 0,
             "minimum": 0
           }
         }

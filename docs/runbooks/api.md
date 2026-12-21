@@ -580,8 +580,9 @@ persona does under `human`. More than that from one address looks like a
 bot, however well each page is read.
 
 How much you ask for is your decision, and Kage fetches it. It tells you
-when a site is asked for more than its visitors read there in a day: the
-answer to the fetch or the job carries `advisories`.
+when a site is asked for more than its visitors read there in a day at
+their daily caps: the answer to the fetch or the job carries
+`advisories`.
 
 ```json
 {
@@ -591,17 +592,19 @@ answer to the fetch or the job carries `advisories`.
   "advisories": [
     {
       "code": "volume_over_a_day",
-      "detail": "1 site(s) are asked for more pages than the visitors in force read there in a day: up to 3 days of their reading. …",
+      "detail": "1 site(s) are asked for more pages than the visitors in force read there in a day at their daily caps: up to 3 days of it. …",
       "sites_total": 1,
       "sites": [
         {
           "site": "shop.example.org",
           "pages": 900,
-          "pages_today": 0,
+          "read_today": 0,
+          "waiting": 0,
           "visitors": 1,
           "pages_per_visitor_per_day": 300,
           "days": 3,
-          "changed_by": ["visitors", "pacing"]
+          "changed_by": ["visitors", "pacing"],
+          "ends_first": null
         }
       ]
     }
@@ -610,31 +613,69 @@ answer to the fetch or the job carries `advisories`.
 ```
 
 (The job's other members are left out.) 900 pages are three days of one
-visitor's reading. What you can do:
+visitor's reading. What happens, and what you can do:
 
-- **Leave it.** The batch runs: when its visitor has read its 300 pages,
-  another persona takes over, at another address, where one is free.
-  With no persona free, and always in a session, the rest waits for the
-  next day.
+- **Leave it.** The batch runs. A persona that has read its day's pages
+  of the site reads nothing more there until its own midnight; another
+  persona reads on meanwhile, from an address of its own, where one is
+  free. With none free the rest waits. Under `egress.mode: direct` every
+  persona has the host's one address.
 - **Ask for more `visitors`** (`changed_by` has `visitors` while the site
-  takes more). Three visitors read 900 pages in a day, and the site sees
-  three addresses or more.
+  takes more, never under `direct`). Three visitors read 900 pages in a
+  day, and the site sees three addresses or more.
 - **Send a custom `pacing`** with a higher
   `daily_cap_per_persona_per_domain`. Then one address reads more than a
   person does, and a site that counts will see it.
 - **Ask for less**, or spread it over days yourself.
 
-`pages_today` is what your key has begun on the site since midnight UTC, so
-single fetches add up to an advisory too. It is kept in memory: after a
-restart it starts at 0. Level 0 has no visitors and no advisory. A job
+It measures the cap in force and nothing else: under `fast` (5000 pages
+a persona and day) the first advisory comes at the 5001st page, and a
+custom cap of 100 000 is told nothing below that. Whether a pacing reads
+like a person is yours to judge.
+
+`read_today` counts your key's requests there that counted against a cap
+since midnight UTC: each attempt a persona made, a flow's once per site;
+a page that was refused before any attempt is not one. `waiting` counts
+your key's pages there that are not read yet: the items of its open jobs
+(a flow once, a crawl what it may still ask for) and its fetches under
+way. So jobs and single fetches add up to an advisory too. Both are your
+key's alone; `read_today` is kept in memory and starts at 0 after a
+restart. Pages under several pacings are over a day only when no order of
+reading fits them in one. Level 0 has no visitors and no advisory. A job
 keeps what it was told, in `GET /v1/jobs/{id}` and in its webhook; a
-fetch's is in its own answer only. The whole rule is in the spec, §16.7.
+fetch's is in its own answer only.
+
+**When the job ends first.** A job's items not read by its deadline
+(`jobs.max_age`, seven days after it was accepted) fail `expired`. When
+the caps alone leave pages unread by then, `ends_first` says so:
+
+```json
+"ends_first": { "by": "deadline", "at": "2026-12-27T19:53:57Z", "unread": 600 }
+```
+
+`unread` is the fewest pages that are left whatever the order: 3000
+pages at 300 a day are not read in the eight days of a persona that a
+week can touch. The whole rule is in the spec, §16.7.
 
 ### A batch in a session
 
 A job-level `session_id` pins every item to an open session's persona
-(the `sessions` scope and a fetch's session rules apply); the job counts
-as use of the session while it has items left.
+(the `sessions` scope and a fetch's session rules apply). The job counts
+as use of the session while it is worked; a job that is `paused` does
+not.
+In a session the advisory counts what the session's persona read for your
+key since its own midnight, and what waits in the session, against that
+one persona's cap.
+
+A session ends `sessions.max_lifetime` (six hours) after it was opened,
+or `sessions.idle_ttl` (ten minutes) after it was last used, and the
+job's items left then fail `session_not_found`. A persona at its cap
+waits for its own midnight, `paused`, so a session batch past its
+persona's day waits longer than `idle_ttl` and its session ends
+meanwhile. When the
+caps alone leave pages unread before `max_lifetime` ends the session,
+`ends_first` has `"by": "session"`. A page more than a persona's day is a
+job for the pool, not for a session.
 
 ### A job that waits
 

@@ -11,21 +11,36 @@ version's date is the day, in UTC, its tag was made.
 
 - **The API says when you ask a site for more than a day's reading (F87).**
   The answer that accepts a fetch, a batch, a flow or a crawl has
-  `advisories` when a site is asked for more pages than the visitors in
-  force read there in a day at the pacing in force. Each names the site,
-  the pages asked for and begun today, the visitors, the pages one of them
-  reads in a day, the days it takes, and what would change it. Nothing is
-  refused and nothing is fetched differently: the daily cap stays a default
-  the caller may replace. The member is absent when there is nothing to say
-  (spec §16.7).
+  `advisories` when a site is asked for more pages, with those the key
+  read there today and those of its own that still wait, than the visitors
+  in force read there in a day at their daily caps. Each names the site,
+  those pages, the visitors, the pages one of them reads in a day, how many
+  days of their reading the pages are at those caps, what would change it,
+  and whether the job's deadline or its session ends it first, with the
+  pages that are then left. It measures the cap in force, not whether it is
+  a person's: under `fast` the first notice comes at the 5001st page.
+  Nothing is refused and nothing is fetched differently: the daily cap
+  stays a default the caller may replace. The member is absent when there
+  is nothing to say (spec §16.7).
+  **Going back to an earlier release:** a job accepted with an advisory
+  keeps it in its stored request, which an earlier release does not know
+  and fails the job on. Before you go back, let the jobs that are queued,
+  running or paused end, or cancel them, or restore the backup taken
+  before the upgrade. (2.0.4 and earlier do not start on this schema at
+  all: see `fetching.md`, "Upgrading Kage".)
 
 ### Changed
 
 - **Refusals made before the scheduler is asked are counted (F67).**
   `kage_scheduler_refusals_total` now has level 0's
   `plain_exit_unavailable`, an enforced `robots.txt` that cannot be had,
-  `robots_unavailable`, and what a server that stops turns away,
-  `shutting_down`. These series stood at 0 whatever happened.
+  `robots_unavailable`, a session's persona that is the site's scout,
+  `session_persona_conflict`, and what a server that stops turns away,
+  `shutting_down`. These series stood at 0 whatever happened. A
+  caller's request is counted once, with the reason of the first refusal
+  it met: a job's page that is put off again is not counted again, and a
+  scout's own request for a site's `robots.txt` is not counted, only the
+  caller's page it was asked for.
 - **The OpenAPI document says which members of an answer are always there
   (F76).** 119 members that are always sent, `null` when there is nothing,
   were optional in it, so a generated client had to ask whether they were

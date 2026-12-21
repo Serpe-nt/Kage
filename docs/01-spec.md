@@ -2666,10 +2666,11 @@ ignores the hour.
 
 **Nobody's volume is limited.** The daily cap is how much one persona
 reads of one host on its own day, a default of the profile and not a
-limit on the caller: a custom pacing replaces it, and past it another
-persona reads on, where one is free. A caller who asks a site for more
-than its visitors read there in a day is told, and served all the same
-(§16.7).
+limit on the caller: a custom pacing replaces it. Past it, outside a
+session, another persona reads on where one is free; a session's persona
+waits for its own next day. A caller who asks a site for more than its
+visitors read there in a day at their caps is told, and served all the
+same (§16.7).
 
 **Never in lockstep.** Every sampler is seeded from the persona, the domain
 and the visit number and scaled by the persona's factor; nothing dispatches
@@ -4110,13 +4111,19 @@ admin purge (§16.3) does the same for one key before that time.
 ### 16.7 What the caller is told of the volume
 
 How much is asked of a site is the caller's decision: Kage sets no limit
-per persona and request (the owner's ruling of 2026-10-25). It says when
-the decision is one a person could not have made. The answer that accepts
-a fetch (its `200` or `202`) or a job (`201`) carries `advisories` when a
-site is asked for more pages than the visitors in force read there in a
-day at the pacing in force. The member is absent when there is nothing to
-say. It is a notice and never a refusal: the request is fetched the same
-with and without it.
+per persona and request (the owner's ruling of 2026-10-25). The answer
+that accepts a fetch (its `200` or `202`) or a job (`201`) carries
+`advisories` when the pages asked of a site, with those the key has there
+already, are more than the visitors in force read there in a day at their
+daily caps. The member is absent when there is nothing to say. It is a
+notice and never a refusal: the request is fetched the same with and
+without it.
+
+It measures the daily cap in force, not whether that cap is a person's:
+under `fast` (5000 pages a persona and day) the first notice comes at
+the 5001st page, and a custom pacing whose cap is 100 000 is told nothing
+below that. Whether a pacing reads like a person is the caller's to
+judge (§11, and README "Stay polite").
 
 An advisory is `{ code, detail, sites_total, sites }`. `code` is stable,
 and `volume_over_a_day` is the only one; a client ignores one it does not
@@ -4126,30 +4133,59 @@ and then by name, at most 20; `sites_total` counts them all. An entry is
 | Member | Says |
 |---|---|
 | `site` | The host, as the daily cap counts it (`www.example.org` and `example.org` are two). |
-| `pages` | What this request asks of it: 1 for a fetch, the batch's items, the flow's `goto` steps, the crawl's `max_pages` (the most it may ask of any one host, named once for each host of its seeds). |
-| `pages_today` | What the key began there before, since midnight UTC. |
+| `pages` | What this request asks of it: 1 for a fetch, the batch's items, 1 for a flow that goes there (the scheduler counts a flow once against each of its sites' caps, however many pages it opens), the crawl's `max_pages` (the most it may ask of any one host, named once for each host of its seeds). |
+| `read_today` | The key's requests there that counted against a daily cap today: each attempt of its pages that a persona made, a flow's once per site. Since midnight UTC; in a session, only those of the session's persona, since the persona's own midnight. |
+| `waiting` | The key's pages there that wait: the items of its open jobs that have not ended (a flow once, a crawl's `max_pages` less its items on each host of its seeds), and its fetches under way; in a session, only those of the session. |
 | `visitors` | The personas that read at a time: a job's `visitors`; 1 in a session and for a flow; the pacing's `domain_concurrency` for a fetch outside a session. Under `egress.mode: direct` never more than `egress.direct.personas`. |
-| `pages_per_visitor_per_day` | The daily cap of the pacing in force, or fewer where its gaps and breaks leave no room for that many in a persona's usual waking day (16 h with the defaults, 24 h under `active_hours: ignore`). |
-| `days` | `pages` and `pages_today` over what the visitors read in a day, rounded up: at least 2. |
-| `changed_by` | What of the request would change it: `visitors` where a batch or a crawl may have more, `pacing` unless the site's policy locks it. May be empty. |
+| `pages_per_visitor_per_day` | The daily cap of the pacing that decides `days`, or fewer where its gaps and breaks leave no room for that many in a persona's usual waking day (16 h with the defaults, 24 h under `active_hours: ignore`). |
+| `days` | How many days of those visitors' reading `pages`, `read_today` and `waiting` are at their caps: at least 2. Below. |
+| `changed_by` | What of the request would change it: `visitors` where a batch or a crawl may have more, never under `egress.mode: direct`; `pacing` unless the site's policy locks it. May be empty. |
+| `ends_first` | `{ by, at, unread }` when the request certainly ends before those pages can be read, else `null`. Below. |
 
 - **Levels 1 to 3 only.** Level 0 reads as nobody and has no visitors.
-- **Pages spent today count, from memory.** The server counts the pages
-  each key begins on each host, in memory and for at most 10 000 pairs of
-  key and host, so that the advisory costs the store nothing. A restart
-  forgets them, and the advisory then rests on the request alone. A page
-  answered from the cache is no visit: it is not counted, and a fetch it
-  answers has no advisory. A batch is not checked against the cache when
-  it is accepted, so its items count even where the cache holds them.
-- **It is arithmetic, not a forecast.** `days` is days of reading for
-  those visitors. The time on each page and `domain_rpm` are left out, so
-  a visitor may read fewer pages in a day than
-  `pages_per_visitor_per_day`. When one has read its cap another persona
-  takes over where one is free, so a job may end sooner, with the site
-  seeing more addresses; in a session, or with nobody free, the rest
-  waits for the next day. How many personas the pool has is not looked at.
-- **Several pacings on one site.** Where items of a batch name different
-  pacings for one host, the slowest is counted.
+- **What the cap does.** A persona's day on a host is one count, held
+  against the cap of the page in hand; it turns at the persona's own
+  midnight (§11). A persona whose count is at the cap reads nothing more
+  there until then. Outside a session the site's other personas read on
+  meanwhile, each from an address of its own, as many at a time as the
+  visitors in force; under `egress.mode: direct` every persona has the
+  host's one address, and the advisory never offers more visitors. In a
+  session its one persona waits for its next day.
+- **`days` is arithmetic, not a forecast.** Pages under several pacings
+  are over a day only when no order of reading fits them in one: for
+  each cap, the pages under it and under lower ones are held against
+  `days × visitors × cap`, and `days` is the largest of these, rounded up
+  (4999 pages under `fast` and one under `patient` are one day). Pages
+  in `read_today` and `waiting`, whose pacing is not known, are held
+  against the highest cap only. The time on each page, `domain_rpm`,
+  other keys' pages on the same personas and how many personas the pool
+  has are left out.
+- **What ends a request first.** A job fails its items left at its
+  deadline (`jobs.max_age`, seven days, after it was accepted), with
+  `expired`. A session ends `sessions.max_lifetime` (six hours) after it
+  was opened, or `sessions.idle_ttl` (ten minutes) after it was last
+  used, and its job's items left then fail `session_not_found`. A job
+  counts as use of its session while it is worked; one `paused` until its
+  persona's next day does not, so a wait longer than `idle_ttl` ends the
+  session. `ends_first` is set when the caps
+  alone leave pages unread by then, whatever the order: `by` is
+  `session` (counting the persona's days until `max_lifetime` ends the
+  session, from its time zone) or `deadline` (counting a day begun now
+  and one for each midnight until the deadline, for a persona anywhere),
+  `at` is when, and `unread` the fewest pages left. An earlier end by
+  `idle_ttl` is not predicted: the detail says it can come.
+- **Counted cheaply.** `read_today` and the fetches under way are kept in
+  memory: by the quarter hour for 26 hours, at most 2000 hosts a key and
+  50 000 in all. A host past them is counted as nothing and the server
+  logs a warning once a day for the key; a restart forgets them all. The
+  pages of open jobs are read from the store with one query of the key's
+  open jobs (and one of its open crawls) when a request is accepted; a
+  store that cannot be read counts none, with a warning, and the request
+  is accepted all the same. A page answered from the cache is no visit:
+  a fetch the cache answers has no advisory and is not counted. A
+  refusal before any attempt (no persona, a `robots.txt` that cannot be
+  had, a session's persona that is the site's scout) is no request to a
+  cap and is not counted.
 - **What a job was told stays with it.** It is stored with the job's
   request, so the `201`, its replay under an `Idempotency-Key`,
   `GET /v1/jobs/{id}` and the webhook's body say the same. A fetch's
@@ -4680,11 +4716,16 @@ are gzip-compressed on disk.
   `kage_attempt_duration_seconds{level,outcome}`, `kage_persona_state{state}`,
   `kage_proxy_state{state}`, `kage_scheduler_wait_seconds{kind}`,
   `kage_queue_depth{kind}`, `kage_scheduler_in_flight{render}`,
-  `kage_scheduler_refusals_total{reason}` (requests answered, or put off,
-  without an attempt: what the planner refuses, and what the pipeline
-  refuses before it asks the planner, `plain_exit_unavailable` and
+  `kage_scheduler_refusals_total{reason}` (callers' requests answered, or
+  put off, without an attempt, each counted once, with the reason of the
+  first refusal it met: a job's page that waits and is put off again is
+  not counted again. Whoever refused it, the planner, or the pipeline
+  before it asks the planner (`plain_exit_unavailable`,
   `robots_unavailable`, the latter also where nobody can ask for the file,
-  `robots_no_scout`; and `shutting_down`, F67), `kage_breaker_open{domain}` (1
+  `robots_no_scout`, `shutting_down`, and `session_persona_conflict`
+  where a session's persona is the site's scout). A scout's own request, for a
+  site's `robots.txt` or a sitemap, is not counted: the caller's page it
+  was asked for is. F67, the review of #123), `kage_breaker_open{domain}` (1
   while a domain's pause runs, read from the stored breakers at the scrape,
   F126),
   `kage_policy_breaker_threshold{domain}` (the blocks per hour that pause a

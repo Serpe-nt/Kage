@@ -1260,7 +1260,7 @@ impl Crawl {
                     // A sitemap's request is minted here: nobody else
                     // writes it.
                     Ok(()) => {
-                        work.fetch((RequestId::new(), false), order, None, signals)
+                        work.fetch((RequestId::new(), false), order, None, signals, &[])
                             .await
                     }
                     Err(end) => end,
