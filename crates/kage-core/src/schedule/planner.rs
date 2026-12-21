@@ -220,6 +220,12 @@ pub struct PersonaView {
     pub ready_at: Option<DateTime<Utc>>,
     /// Whether it has an http path.
     pub http: bool,
+    /// Whether its browser's major has a verified http profile in this
+    /// build. A persona without one never has an http path; one with one
+    /// may lack it for a while (a profile it could not gain at the last
+    /// start, a `User-Agent` of another major), and work it may serve
+    /// waits for it like for any persona that is not ready (ADR 0017).
+    pub level_one: bool,
     /// Where its address sits.
     pub network: Network,
 }
@@ -1498,9 +1504,10 @@ impl Planner {
     }
 
     /// Whether work on the http path has personas that may serve it, ready
-    /// or not, and none of them has an http path. Personas set aside for
-    /// the work count: one with an http path that is set aside leaves the
-    /// work to wait for another, as any work does.
+    /// or not, and none of their browsers' majors has an http profile
+    /// ([`PersonaView::level_one`]). Personas set aside for the work count:
+    /// one with an http path that is set aside leaves the work to wait for
+    /// another, as any work does.
     fn only_browser_only(&self, work: &Work) -> bool {
         if work.render != Render::Http {
             return false;
@@ -1517,7 +1524,7 @@ impl Planner {
                     })
             })
             .peekable();
-        fitting.peek().is_some() && fitting.all(|view| !view.http)
+        fitting.peek().is_some() && fitting.all(|view| !view.level_one)
     }
 
     /// Waits until `until`, unless the request would rather be refused
