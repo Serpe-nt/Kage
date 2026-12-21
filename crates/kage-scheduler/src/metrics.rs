@@ -40,6 +40,8 @@ use kage_core::outcome::Outcome;
 use kage_core::schedule::planner::Refusal;
 use kage_core::schedule::queue::Priority;
 
+use crate::pipeline::SESSION_PERSONA_CONFLICT;
+
 /// The `domain` label every domain past the bound shares (L3). A domain has
 /// a dot, so no domain is labelled so by itself.
 pub const OTHER_DOMAIN: &str = "other";
@@ -196,9 +198,9 @@ pub const ROBOTS_DENIED_REASONS: [&str; 5] = [
 /// Once per process, after the exporter is installed; without a recorder
 /// it does nothing.
 pub fn register() {
-    for reason in Refusal::ALL.iter().copied() {
-        metrics::counter!("kage_scheduler_refusals_total", "reason" => reason.as_str())
-            .increment(0);
+    let reasons = Refusal::ALL.iter().map(|reason| reason.as_str());
+    for reason in reasons.chain([SESSION_PERSONA_CONFLICT]) {
+        metrics::counter!("kage_scheduler_refusals_total", "reason" => reason).increment(0);
     }
     for egress in Exit::ALL.iter().copied() {
         for direction in ["up", "down"] {
@@ -282,9 +284,12 @@ pub fn in_flight(browser: u32, http: u32) {
     }
 }
 
-/// A request was answered without an attempt.
-pub fn refused(reason: Refusal) {
-    metrics::counter!("kage_scheduler_refusals_total", "reason" => reason.as_str()).increment(1);
+/// A caller's request was answered or put off without an attempt: counted
+/// once per request, where the pipeline meets the refusal (F67).
+/// `reason` is a [`Refusal`]'s, or [`SESSION_PERSONA_CONFLICT`]: a session's
+/// persona that became the site's scout, which only the pipeline refuses.
+pub fn refused(reason: &'static str) {
+    metrics::counter!("kage_scheduler_refusals_total", "reason" => reason).increment(1);
 }
 
 /// The blocks per hour that pause a domain under its policy (spec §11),
@@ -444,7 +449,7 @@ mod tests {
         super::waited(Priority::Sync, Duration::from_secs(3));
         super::queue(2, 40);
         super::in_flight(6, 20);
-        super::refused(Refusal::DomainPaused);
+        super::refused(Refusal::DomainPaused.as_str());
         super::bandwidth(Exit::Pool, 1200, 98_000);
         super::bandwidth(Exit::Host, 0, 0);
         super::budget(0.41);

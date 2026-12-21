@@ -11,6 +11,8 @@
 )]
 
 mod common;
+#[path = "common/counted.rs"]
+mod counted;
 
 use std::time::Duration;
 
@@ -2744,5 +2746,80 @@ async fn every_goto_of_a_flow_meets_the_file_of_its_own_address() {
         .await
         .unwrap();
     assert_eq!(stayed.robots, Some(UNASKED));
+    world.shut_down().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_scouts_own_request_is_no_refusal_of_the_callers() {
+    // F67, the review of #123: the page whose file its scout could not ask
+    // for is one refusal, `robots_unavailable`; the scout's request, which
+    // the planner turned away, is none of the caller's.
+    let counted = counted::Counted::default();
+    let _recording = metrics::set_default_local_recorder(&counted);
+    let mut world = World::new(3, SITES);
+    robots_txt(&world, |url| file(url, 200, RULES));
+    let report = world
+        .pipeline
+        .fetch(get("https://enforced.example/a"))
+        .await
+        .unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    let scout = world.backend.scout_of("enforced.example").unwrap();
+    let number = (0..3).find(|number| id(*number) == scout).unwrap();
+    world.backend.put_persona(
+        common::persona(number, true),
+        false,
+        common::network(number),
+    );
+    assert_eq!(counted.all("kage_scheduler_refusals_total"), 0);
+
+    let closed = world
+        .pipeline
+        .fetch(get("https://www.enforced.example/a"))
+        .await
+        .unwrap();
+
+    assert_eq!(closed.reason.as_deref(), Some(ROBOTS_UNAVAILABLE));
+    assert_eq!(closed.attempts.len(), 0);
+    assert_eq!(
+        counted.of("kage_scheduler_refusals_total{reason=\"robots_unavailable\"}"),
+        1
+    );
+    assert_eq!(counted.all("kage_scheduler_refusals_total"), 1);
+    world.shut_down().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_refused_for_its_persona_being_the_scout_is_counted_once() {
+    // The review of #123, L1: `session_persona_conflict` is a refusal
+    // without an attempt like the others.
+    let counted = counted::Counted::default();
+    let _recording = metrics::set_default_local_recorder(&counted);
+    let mut world = World::new(4, SITES);
+    robots_txt(&world, |url| file(url, 200, RULES));
+    let first = world
+        .pipeline
+        .fetch(get("https://enforced.example/a"))
+        .await
+        .unwrap();
+    assert_eq!(first.outcome, Outcome::Ok);
+    let scout = world.backend.scout_of("enforced.example").unwrap();
+    tokio::time::sleep(Duration::from_secs(31)).await;
+
+    let pinned = world
+        .pipeline
+        .fetch(FetchOrder {
+            pin: Some(scout),
+            ..get("https://enforced.example/b")
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(pinned.reason.as_deref(), Some(SESSION_PERSONA_CONFLICT));
+    assert_eq!(
+        counted.of("kage_scheduler_refusals_total{reason=\"session_persona_conflict\"}"),
+        1
+    );
+    assert_eq!(counted.all("kage_scheduler_refusals_total"), 1);
     world.shut_down().await;
 }

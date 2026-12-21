@@ -923,9 +923,25 @@ struct Course {
     /// holder may write it: a request ended without an answer of the
     /// site's ([`Pipeline::abandon`]; QA round four F249, review of #113).
     fence: Option<Lease>,
+    /// Whether the request was taken up again: a job's item after a wait,
+    /// a pause or a restart. A refusal it meets was counted, if at all,
+    /// when it first met one.
+    resumed: bool,
 }
 
 impl Course {
+    /// Counts a refusal of the caller's request in
+    /// `kage_scheduler_refusals_total` (F67, the review of #123): once for
+    /// a request that is answered or put off without an attempt, in the run
+    /// that first meets it. A request with an attempt, one taken up again,
+    /// and a scout's own request (for a site's `robots.txt` or sitemap,
+    /// asked for the caller) are not counted.
+    fn count_refusal(&self, reason: &'static str) {
+        if self.attempts.is_empty() && !self.resumed && !self.order.scout {
+            metrics::refused(reason);
+        }
+    }
+
     /// Whether the fetch is a job's by now: made for one, or a
     /// synchronous fetch that outlasted its wall time.
     fn waits_like_a_job(&self) -> bool {
@@ -1233,6 +1249,7 @@ impl Pipeline {
             outcome: None,
         };
         // A request that is taken up again was stored when it was accepted.
+        let resumed = earlier.is_some();
         if earlier.is_none() {
             self.backend().save_request(&request).await?;
         }
@@ -1288,6 +1305,7 @@ impl Pipeline {
             flight: None,
             cancel: None,
             fence: None,
+            resumed,
         })
     }
 
@@ -1540,6 +1558,7 @@ impl Pipeline {
             // nobody may serve it (QA round four's pool0-04).
             if self.pinned_to_scout(&course) {
                 let (outcome, reason) = if course.attempts.is_empty() {
+                    course.count_refusal(SESSION_PERSONA_CONFLICT);
                     let reason = SESSION_PERSONA_CONFLICT.to_owned();
                     (Outcome::ProviderError, Some(reason))
                 } else {
@@ -1608,6 +1627,7 @@ impl Pipeline {
         course: Course,
         refused: &crate::scheduler::Refused,
     ) -> Result<Ran, SchedulerError> {
+        course.count_refusal(refused.reason.as_str());
         if course.waits_like_a_job() && waits(refused) {
             return Ok(Ran::Deferred(Deferred {
                 reason: refused.reason,
@@ -1641,9 +1661,6 @@ impl Pipeline {
     ) -> Result<Ran, SchedulerError> {
         loop {
             let Some(route) = self.plain_route(&course).await? else {
-                // The planner never sees this one, so it is counted here
-                // (F67).
-                metrics::refused(Refusal::PlainExitUnavailable);
                 let refused = crate::scheduler::Refused {
                     reason: Refusal::PlainExitUnavailable,
                     retry_at: self.later_by(PLAIN_EXIT_WAIT),
@@ -1839,8 +1856,7 @@ impl Pipeline {
                 (Outcome::RobotsDenied, reason.map(str::to_owned), None)
             }
             Gate::Unavailable { reason, retry_at } => {
-                // Nor this one (F67).
-                metrics::refused(Refusal::RobotsUnavailable);
+                course.count_refusal(Refusal::RobotsUnavailable.as_str());
                 // A job waits until the file can be had; a caller that
                 // waits for its page is told that it is not fetched.
                 if course.waits_like_a_job() {
@@ -1855,6 +1871,7 @@ impl Pipeline {
             }
             // The scout was told what the page would have been told.
             Gate::Refused(refused) => {
+                course.count_refusal(refused.reason.as_str());
                 if course.waits_like_a_job() && waits(&refused) {
                     return Ok(Err(Ran::Deferred(Deferred {
                         reason: refused.reason,

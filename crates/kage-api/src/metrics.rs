@@ -574,8 +574,10 @@ mod tests {
             ("kage_crawl_skipped_total", 9),
             ("kage_crawl_duplicates_total", 2),
             ("kage_api_refusals_total", 12),
-            // Nine reasons; `server_errors` and `crawl_delay` since level0-02.
-            ("kage_scheduler_refusals_total", 9),
+            // Nine reasons of the planner's; `server_errors` and `crawl_delay`
+            // since level0-02; and the pipeline's `session_persona_conflict`
+            // (the review of #123, L1).
+            ("kage_scheduler_refusals_total", 10),
             // Up and down, through the pool and the host.
             ("kage_bandwidth_bytes_total", 4),
             ("kage_cache_requests_total", 5),
@@ -591,6 +593,7 @@ mod tests {
             "kage_scheduler_refusals_total{reason=\"domain_paused\"} 0",
             "kage_scheduler_refusals_total{reason=\"server_errors\"} 0",
             "kage_scheduler_refusals_total{reason=\"crawl_delay\"} 0",
+            "kage_scheduler_refusals_total{reason=\"session_persona_conflict\"} 0",
             "kage_bandwidth_bytes_total{direction=\"down\",egress=\"pool\"} 0",
             "kage_api_refusals_total{code=\"rate_limited\"} 0",
             "kage_api_refusals_total{code=\"jobs_limited\"} 0",

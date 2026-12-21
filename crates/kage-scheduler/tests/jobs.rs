@@ -12,6 +12,8 @@
 )]
 
 mod common;
+#[path = "common/counted.rs"]
+mod counted;
 
 use std::time::Duration;
 
@@ -974,5 +976,68 @@ async fn a_pinned_retry_that_finds_no_persona_waits_with_its_site() {
     assert_eq!(waiting.reason, Refusal::NoPersona);
     assert!(!waiting.alone);
     assert_eq!(world.script.personas(), [common::id(0)]);
+    world.shut_down().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refusal_of_a_jobs_page_is_counted_once_however_often_it_waits() {
+    // F67, the review of #123: a page put off is counted when it first is,
+    // not each time it is taken up again.
+    let counted = counted::Counted::default();
+    let _recording = metrics::set_default_local_recorder(&counted);
+    let refusals = || counted.all("kage_scheduler_refusals_total");
+    let mut world = World::with(3, false, DEFAULT_DOMAINS, &[]);
+    for number in 0..3 {
+        world.backend.put_persona(
+            common::persona(number, false),
+            false,
+            common::network(number),
+        );
+    }
+    let (_keep, stop) = never();
+    let request = RequestId::new();
+    let first = deferred(
+        world
+            .pipeline
+            .fetch_for_job(request, page("https://shop.example/1"), None, stop.clone())
+            .await
+            .unwrap(),
+    );
+    assert_eq!(first.reason, Refusal::NoPersona);
+    assert_eq!(
+        counted.of("kage_scheduler_refusals_total{reason=\"no_persona\"}"),
+        1
+    );
+    for _ in 0..3 {
+        tokio::time::sleep(Duration::from_mins(1)).await;
+        let again = deferred(
+            world
+                .pipeline
+                .fetch_for_job(
+                    request,
+                    page("https://shop.example/1"),
+                    Some(Vec::new()),
+                    stop.clone(),
+                )
+                .await
+                .unwrap(),
+        );
+        assert_eq!(again.reason, Refusal::NoPersona);
+    }
+    assert_eq!(refusals(), 1);
+    // Another request is another refusal.
+    let answered = world
+        .pipeline
+        .fetch(FetchOrder {
+            level: Level::Human,
+            ..FetchOrder::get(
+                Url::parse("https://shop.example/2").unwrap(),
+                Priority::Sync,
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(answered.reason.as_deref(), Some("no_persona"));
+    assert_eq!(refusals(), 2);
     world.shut_down().await;
 }

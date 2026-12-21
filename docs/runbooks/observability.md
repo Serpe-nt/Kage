@@ -161,11 +161,16 @@ state and level, the crawl's pages, skips and duplicates, the API's
 refusals by code (`scope_missing` included, counted where the handler asks
 for the scope, F182), the scheduler's refusals by reason (those the
 pipeline makes before the scheduler is asked, `plain_exit_unavailable` and
-`robots_unavailable`, and `shutting_down` included, F67), the bytes by
+`robots_unavailable`, `session_persona_conflict` and `shutting_down`
+included, F67), the bytes by
 direction and exit, the cache, the `robots.txt` asked for and the robots
 denials by result, the replacements by reason, and the sidecars' own
 counters by result and reason (F150). So the first event of each
-is a change from zero, which `increase()` sees (F110). A counter with a
+is a change from zero, which `increase()` sees (F110). `kage_scheduler_refusals_total`
+counts a caller's request once, with the reason of the first refusal it
+met, whoever made it; a job's page that waits and is put off again is not
+counted again, and a scout's own request for a site's `robots.txt` or a
+sitemap is not counted at all (the review of #123). A counter with a
 label that arrives with the event is still born with it: `kage_requests_total`
 and `kage_attempts_total` carry a domain, `kage_api_requests_total` a
 status. The block-rate alert and the block panels therefore read the
