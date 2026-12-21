@@ -270,6 +270,25 @@ A persona stored without a profile gains its major's profile at the next
 start of `kage serve` once a build verifies one. No upgrade or migration is
 needed.
 
+### Moving btls-sys, btls or wreq: the BoringSSL patch
+
+Kage builds BoringSSL with a patch of its own (ADR 0022). When a bump
+moves btls-sys:
+
+1. Read `ensure_patches_applied` in the new crate's `build/main.rs`. The
+   patches it applies with its default features, in their order, must be
+   `UPSTREAM_PATCHES` in `scripts/boringssl-source.sh`.
+2. Run `scripts/boringssl-source.sh`. If Kage's patch no longer applies,
+   it fails: rebase `patches/boringssl/ech-grease-firefox.patch` on the
+   new `ssl/encrypted_client_hello.cc`. If wreq has gained an option for
+   the length of the GREASE ECH payload, use that and drop the patch.
+3. Put the path `scripts/boringssl-source.sh --path` prints into
+   `.cargo/config.toml`, and the version and hashes into
+   `docs/versions.md`.
+4. Run `just deny` and the fingerprint gate. `firefox_156` must send 240
+   on every connection and `chrome_149` must still vary, and
+   `only_firefox_profiles_send_ech_grease_without_grease` must hold.
+
 ### Chrome 155: browser-only
 
 Recorded 2026-10-09 from Chrome 155.0.8059.39 on Linux
