@@ -1706,7 +1706,11 @@ async fn level_one_is_refused_where_only_engines_without_an_http_profile_may_ser
         .await
         .problem(StatusCode::UNPROCESSABLE_ENTITY, "level_unavailable");
     assert_eq!(problem["field"], "level");
-    assert_eq!(problem["level_one_engines"], json!(["firefox"]), "{problem}");
+    assert_eq!(
+        problem["level_one_engines"],
+        json!(["firefox"]),
+        "{problem}"
+    );
     assert!(
         problem["detail"]
             .as_str()
