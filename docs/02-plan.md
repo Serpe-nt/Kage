@@ -2547,11 +2547,17 @@ What the round's fixes, reviews and runs found:
   Shift's own release; the same key with and without Shift counts as two
   keys; the key intervals are clamped at their bounds and not drawn inside
   them (#115's reviews).
-- **F271 (low):** Firefox's focus is given once, to the largest window: one
+- **F271 (low, fixed by the Firefox windows and focus lane):** Firefox's focus is given once, to the largest window: one
   that is just going takes it along, and a second popup can get it in the
   middle of a step; the half second bounds the search, not the connection
   to the display; the function that must never fail a launch has no test of
-  its own (#115's review).
+  its own (#115's review). The context now knows its open tab's window (the
+  one shown at the launch, and the one Juggler opens for each fresh tab) and
+  raises it and gives it the focus, not the largest; the largest takes its
+  place only where it went, which is logged. Each call is bounded, the
+  connection included (`WindowFocus`, engine-core); its tests cover no
+  display, no window shown, a window that went and a display that stops
+  answering.
 - **F272 (low, needs machines we lack):** keyboards not measured on the
   system claimed: the events of composed letters in Firefox on Windows
   (the shape measured is GTK's), Canadian French on a Mac (Microsoft's
@@ -2603,9 +2609,14 @@ What the round's fixes, reviews and runs found:
   between a file's answer and a second file or a fragment change; a flow's
   click onto a page that goes to a file before its `load` waits 4 s beyond
   its watch time.
-- **F279 (low):** Camoufox's window has an inner height of 963 at a
+- **F279 (low, fixed by the Firefox windows and focus lane):** Camoufox's window has an inner height of 963 at a
   profile's first start and 913 or 914 after every later one (F262's
-  lane). A site that knows the persona could see it once.
+  lane). A site that knows the persona could see it once. It was Firefox's
+  bar that offers the session before, 50 px above the page, which Firefox
+  shows once, on a profile's second start; it is never shown now
+  (`browser.startup.couldRestoreSession.count` -1, as Firefox's remote
+  agent sets it), and the page area is a stock Firefox's at the window's
+  size (85 px of bars) on every start.
 - **F280 (medium, fixed by [Serpe-nt/Kage#125](https://github.com/Serpe-nt/Kage/pull/125), [Serpe-nt/Kage#126](https://github.com/Serpe-nt/Kage/pull/126) and [Serpe-nt/Kage#127](https://github.com/Serpe-nt/Kage/pull/127)):** a tab a page opens is known to the driver only once
   its site answers. One whose answer was held back was counted by nothing,
   and it outlived its request in both engines: what F184's fix promises,
@@ -2615,7 +2626,7 @@ What the round's fixes, reviews and runs found:
   with its request, and a flow looks at it for 0.7 to 2 s and goes back to
   its page (the owner's decision of 2026-12-20). What a page can notice of
   the look is in §10.5; a window of its own size is F281.
-- **F281 (medium):** a window of its own size (`window.open` with a `width`
+- **F281 (medium, fixed by the Firefox windows and focus lane):** a window of its own size (`window.open` with a `width`
   or a `height`) is not covered by F280's look in Firefox: where its site
   has not answered it keeps the flow's typed text while every step says
   `ok` (0 of 4 and 2 of 6 reached the page), and where it answered it
@@ -2623,7 +2634,11 @@ What the round's fixes, reviews and runs found:
   `main` before F280 as well. Chrome puts the page in front again and the
   text arrives (11 of 11). A `refocus()` after `bringToFront()` did not help
   (0 of 10). The parity suite holds it as a known gap on Firefox (#127's
-  review).
+  review). The window opens at the screen's corner above the page's field,
+  and with no window manager nothing lowered it: the X focus stayed on the
+  page's window, but the click landed in the window above. The context now
+  raises the page's window as the persona goes back (F271's `WindowFocus`),
+  and the parity case passes in both browsers.
 - **F282 (low, what a site sees, the owner's to decide):** on Firefox the
   flow's page hears one `focus` at the document, with no `blur` before it,
   when the persona comes back from an empty tab; behind an answered tab the
