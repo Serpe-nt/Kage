@@ -1,6 +1,8 @@
 # ADR 0007: wreq on its stable 0.16 line, exact pins for fingerprint-critical dependencies, no OpenSSL anywhere
 
-Status: accepted, 2026-10-08
+Status: accepted, 2026-10-08; amended for `btls-sys` by
+[ADR 0022](0022-patched-boringssl-for-firefox-ech.md), 2026-12-21: the pin
+stays exact, and the BoringSSL inside it is built with one patch of Kage's
 
 ## Context
 
