@@ -9,6 +9,7 @@ use kage_core::config::DatabaseConfig;
 use sqlx::migrate::Migrator;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{Connection, PgConnection, PgPool};
+use tokio::sync::watch;
 
 use crate::StoreError;
 use crate::repo::{
@@ -83,6 +84,9 @@ impl MigrationStatus {
 pub struct Store {
     pool: PgPool,
     fenced: Arc<AtomicBool>,
+    /// Tells what waits on a connection that the store is fenced, once the
+    /// pool is closed ([`Store::fence`], F267).
+    fence_heard: Arc<watch::Sender<bool>>,
     /// How the store's sessions connect, kept apart from the pool's: the
     /// fence points the pool elsewhere, and the store still ends its own
     /// sessions with these (review of #98).
@@ -124,6 +128,23 @@ fn refuse_when_fenced(fenced: &AtomicBool) -> Result<(), sqlx::Error> {
     }
 }
 
+/// Tests an idle connection before the pool lends it, as sqlx's own
+/// `test_before_acquire` does, and gives the test up as soon as the store
+/// is fenced, or at once if it was: the connection is closed, and the
+/// acquire fails with `PoolClosed` (F267).
+async fn ping_unless_fenced(
+    connection: &mut PgConnection,
+    mut fence: watch::Receiver<bool>,
+) -> Result<bool, sqlx::Error> {
+    if *fence.borrow_and_update() {
+        return Err(sqlx::Error::PoolClosed);
+    }
+    tokio::select! {
+        pinged = connection.ping() => pinged.map(|()| true),
+        _ = fence.wait_for(|fenced| *fenced) => Err(sqlx::Error::PoolClosed),
+    }
+}
+
 impl Store {
     /// Connects with the configured pool size and timeout.
     ///
@@ -154,6 +175,8 @@ impl Store {
             ]);
         let fenced = Arc::new(AtomicBool::new(false));
         let hook = Arc::clone(&fenced);
+        let fence_heard = Arc::new(watch::channel(false).0);
+        let heard = Arc::clone(&fence_heard);
         let pool = PgPoolOptions::new()
             .max_connections(config.max_connections)
             .acquire_timeout(config.connect_timeout.get())
@@ -163,12 +186,23 @@ impl Store {
                 let opened = refuse_when_fenced(&hook);
                 Box::pin(async move { opened })
             })
+            // An idle connection is tested before it is lent, as sqlx
+            // does by itself, but the test gives up at the fence: sqlx's
+            // own ping hears nothing of the pool's close, and into a cut
+            // network it waited out the whole acquire timeout
+            // (`database.connect_timeout`, 10 s), longer than the stop
+            // for the lock gives what runs to end (F267).
+            .test_before_acquire(false)
+            .before_acquire(move |connection, _| {
+                Box::pin(ping_unless_fenced(connection, heard.subscribe()))
+            })
             .connect_with(options)
             .await?;
         let options = pool.connect_options();
         Ok(Self {
             pool,
             fenced,
+            fence_heard,
             options,
         })
     }
@@ -179,6 +213,7 @@ impl Store {
         Self {
             pool,
             fenced: Arc::new(AtomicBool::new(false)),
+            fence_heard: Arc::new(watch::channel(false).0),
             options,
         }
     }
@@ -218,6 +253,10 @@ impl Store {
             // it reads these options, and nothing answers there.
             self.pool
                 .set_connect_options((*self.options).clone().socket(FENCED_SOCKET));
+            // Last, once the pool is closed and points nowhere: an idle
+            // connection's test under way gives up, and the acquire it
+            // served fails at once, with no connect tried (F267).
+            self.fence_heard.send_replace(true);
         }
     }
 
@@ -476,6 +515,7 @@ mod tests {
         let store = Store {
             pool: PgPoolOptions::new().connect_lazy_with(options.clone()),
             fenced: Arc::new(AtomicBool::new(false)),
+            fence_heard: Arc::new(tokio::sync::watch::channel(false).0),
             options: Arc::new(options),
         };
         let shown = format!("{store:?}");

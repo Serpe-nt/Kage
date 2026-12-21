@@ -1868,6 +1868,41 @@ async fn heal(api: &Api, table: &str) {
     }
 }
 
+/// F267: the key looked up when a request comes, and the scout of a
+/// session's site looked up when the session is opened, answer `503
+/// unavailable` when the database cannot be reached, as F258's lookups
+/// do: nothing was done, and the same request may be sent again later.
+/// Before, both were `500 internal`. The cut is [`cut`]'s stand-in.
+#[tokio::test]
+async fn the_key_and_a_sessions_scout_without_the_database_are_unavailable() {
+    let mut api = Api::start(2, 149, FAST).await;
+    let token = api.key(&[Scope::Fetch, Scope::Sessions]).await;
+    let session = json!({ "id": "visit", "domain": "scouted.example" });
+
+    cut(&api, "api_keys").await;
+    for reply in [
+        api.get(&token, "/v1/sessions/visit").await,
+        api.post(&token, "/v1/sessions", &session).await,
+    ] {
+        let problem = reply.problem(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+        let detail = problem["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains("check the API key"), "{problem}");
+    }
+    heal(&api, "api_keys").await;
+
+    cut(&api, "site_scouts").await;
+    let reply = api.post(&token, "/v1/sessions", &session).await;
+    let problem = reply.problem(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+    let detail = problem["detail"].as_str().unwrap_or_default();
+    assert!(detail.contains("no session was opened"), "{problem}");
+    heal(&api, "site_scouts").await;
+
+    // Once the database answers, the same request does what it asks.
+    let reply = api.post(&token, "/v1/sessions", &session).await;
+    assert!(reply.status.is_success(), "{:?}", reply.json());
+    api.shut_down().await;
+}
+
 /// F258: everything the API looks up in the database before a site is
 /// asked, or anything is stored, answers `503 unavailable` when the
 /// database cannot be reached, as #98 made the scheduler's own lookups

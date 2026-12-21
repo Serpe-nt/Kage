@@ -3508,6 +3508,15 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description `unavailable`: the database could not be reached to check the API key; nothing was done, and the same request may be sent again later. */
+        Unavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description `validation_failed`, or another code of a request that cannot be made as asked: `field` names the member (a member given twice and a NUL character in a string included); a query parameter that cannot be read is `validation_failed` with `in: query`. */
         UnprocessableEntity: {
             headers: {
@@ -3608,6 +3617,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
         };
     };
     readyz: {
@@ -3674,6 +3684,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
         };
     };
     list_keys: {
@@ -3702,6 +3713,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
         };
     };
     create_key: {
@@ -3745,6 +3757,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
         };
     };
     revoke_key: {
@@ -3786,6 +3799,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
         };
     };
     rotate_key: {
@@ -3836,6 +3850,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
         };
     };
     list_personas: {
@@ -3873,6 +3888,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
         };
     };
     get_persona: {
@@ -3918,6 +3934,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
         };
     };
     regenerate_persona: {
@@ -3968,7 +3985,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
-            /** @description `unavailable`: no proxy pool is configured, or the persona's sidecar does not answer. */
+            /** @description `unavailable`: no proxy pool is configured, or the persona's sidecar does not answer. Also when the database could not be reached to check the API key: nothing was done. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -4018,7 +4035,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
-            /** @description `unavailable`: no proxy pool is configured. */
+            /** @description `unavailable`: no proxy pool is configured. Also when the database could not be reached to check the API key: nothing was done. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -4084,7 +4101,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
-            /** @description `unavailable`: no proxy pool is configured, or the persona's sidecar does not answer. */
+            /** @description `unavailable`: no proxy pool is configured, or the persona's sidecar does not answer. Also when the database could not be reached to check the API key: nothing was done. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -4130,6 +4147,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
         };
     };
     get_pool: {
@@ -4158,7 +4176,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
-            /** @description `unavailable`: no proxy pool is configured. */
+            /** @description `unavailable`: no proxy pool is configured. Also when the database could not be reached to check the API key: nothing was done. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -4199,6 +4217,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
         };
     };
     check_proxy: {
@@ -4248,7 +4267,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
-            /** @description `unavailable`: no proxy pool is configured. */
+            /** @description `unavailable`: no proxy pool is configured. Also when the database could not be reached to check the API key: nothing was done. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -4307,7 +4326,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
-            /** @description `unavailable`: no proxy pool is configured. */
+            /** @description `unavailable`: no proxy pool is configured. Also when the database could not be reached to check the API key: nothing was done. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -4368,6 +4387,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
         };
     };
     replace_site_scout: {
@@ -4418,7 +4438,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
-            /** @description `unavailable`: no proxy pool is configured. */
+            /** @description `unavailable`: no proxy pool is configured. Also when the database could not be reached to check the API key: nothing was done. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -4468,6 +4488,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
         };
     };
     fetch: {
@@ -4576,7 +4597,7 @@ export interface operations {
             };
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
-            /** @description Nothing was fetched, and the same request may be sent again later: no proxy pool, the server stops, or the database could not be reached before the site was asked (`unavailable`). */
+            /** @description Nothing was fetched, and the same request may be sent again later: no proxy pool, the server stops, or the database could not be reached before the site was asked (`unavailable`). Also when the database could not be reached to check the API key: nothing was done. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -4696,7 +4717,7 @@ export interface operations {
             };
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
-            /** @description No job was accepted, and the same request may be sent again later: no proxy pool, the server stops, or the database could not be reached before the job was written: its `Idempotency-Key` or the key's open jobs looked up, a session's persona checked against the sites' scouts (`unavailable`). A database lost while the job itself is written is `500 internal`: it may have been stored, and the same `Idempotency-Key` sent again says so. */
+            /** @description No job was accepted, and the same request may be sent again later: no proxy pool, the server stops, or the database could not be reached before the job was written: its `Idempotency-Key` or the key's open jobs looked up, a session's persona checked against the sites' scouts (`unavailable`). A database lost while the job itself is written is `500 internal`: it may have been stored, and the same `Idempotency-Key` sent again says so. Also when the database could not be reached to check the API key: nothing was done. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -4746,6 +4767,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
         };
     };
     cancel_job: {
@@ -4787,6 +4809,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
         };
     };
     list_job_items: {
@@ -4844,6 +4867,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
         };
     };
     preview_policy: {
@@ -4885,6 +4909,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
         };
     };
     get_result: {
@@ -4937,6 +4962,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
         };
     };
     open_session: {
@@ -5008,7 +5034,7 @@ export interface operations {
             };
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
-            /** @description `unavailable`: no proxy pool is configured, so there is no persona to pin a session to. */
+            /** @description `unavailable`: no proxy pool is configured, so there is no persona to pin a session to, or the database could not be reached to look up the site's scout; no session was opened. Also when the database could not be reached to check the API key: nothing was done. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -5067,6 +5093,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
         };
     };
     end_session: {
@@ -5115,6 +5142,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
         };
     };
 }

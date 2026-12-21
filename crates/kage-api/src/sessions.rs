@@ -116,7 +116,24 @@ async fn scout_of(engine: &EngineParts, page: &url::Url) -> ApiResult<Option<Per
         .pipeline
         .scout_at(page)
         .await
-        .map_err(|error| ApiError::internal(&error))
+        .map_err(|error| scout_not_looked_up(&error))
+}
+
+/// What a site's scout that could not be looked up (or chosen) for a new
+/// session is answered with: a database out of reach is `503
+/// unavailable`, since no session was opened and nothing was asked of the
+/// site; any other failure is `500 internal` (F267).
+fn scout_not_looked_up(error: &kage_scheduler::SchedulerError) -> ApiError {
+    if error.is_store_unreachable() {
+        tracing::warn!(%error, "the database cannot be reached: the request is answered 503");
+        ApiError::new(
+            ErrorCode::Unavailable,
+            "the database cannot be reached now; no session was opened and nothing was asked \
+             of the site",
+        )
+    } else {
+        ApiError::internal(error)
+    }
 }
 
 /// What a session's persona must be.
@@ -256,7 +273,7 @@ fn too_many(open: u64, most: u32) -> ApiError {
         (status = 409, description = "`no_matching_persona`, or `session_persona_conflict` for an open session whose persona the request excludes.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "The id or a hint is not well formed.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "A limit of the key or of the API; `sessions_limited`: the key has as many open sessions as it may have (`sessions.max_open_per_key`); `open_sessions` and `max_open_sessions` say how many.", body = Problem, content_type = "application/problem+json"),
-        (status = 503, description = "`unavailable`: no proxy pool is configured, so there is no persona to pin a session to.", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`unavailable`: no proxy pool is configured, so there is no persona to pin a session to, or the database could not be reached to look up the site's scout; no session was opened.", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = ["sessions"]))
 )]
@@ -300,7 +317,7 @@ pub(crate) async fn open(
                     .pipeline
                     .scout_for_session(&choosing, host, reader)
                     .await
-                    .map_err(|error| ApiError::internal(&error))?,
+                    .map_err(|error| scout_not_looked_up(&error))?,
                 None => None,
             };
             sessions

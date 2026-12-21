@@ -354,11 +354,13 @@ async fn an_unnamed_pools_own_silent_session_is_taken_back_by_its_backend() {
 }
 
 /// A relay in front of the database that holds new connections back while
-/// it is held, and counts them.
+/// it is held, and counts them; cut, it passes nothing more on the
+/// connections it carries, as a network cut between the two would.
 struct Relay {
     /// The database's URL through the relay.
     url: String,
     open: tokio::sync::watch::Sender<bool>,
+    flowing: tokio::sync::watch::Sender<bool>,
     accepted: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -372,27 +374,35 @@ impl Relay {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let (open, gate) = tokio::sync::watch::channel(true);
+        let (flowing, flow) = tokio::sync::watch::channel(true);
         let accepted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counted = std::sync::Arc::clone(&accepted);
         let task = tokio::spawn(async move {
-            while let Ok((mut client, _)) = listener.accept().await {
+            while let Ok((client, _)) = listener.accept().await {
                 counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 let mut gate = gate.clone();
+                let flow = flow.clone();
                 let target = target.clone();
                 tokio::spawn(async move {
                     if gate.wait_for(|open| *open).await.is_err() {
                         return;
                     }
-                    let Ok(mut server) = tokio::net::TcpStream::connect(&target).await else {
+                    let Ok(server) = tokio::net::TcpStream::connect(&target).await else {
                         return;
                     };
-                    let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+                    let (from_client, to_client) = client.into_split();
+                    let (from_server, to_server) = server.into_split();
+                    tokio::join!(
+                        pass(from_client, to_server, flow.clone()),
+                        pass(from_server, to_client, flow),
+                    );
                 });
             }
         });
         Self {
             url: format!("{user}@127.0.0.1:{port}/{database}"),
             open,
+            flowing,
             accepted,
             task,
         }
@@ -403,9 +413,36 @@ impl Relay {
         self.open.send_replace(open);
     }
 
+    /// Cuts the connections it carries, or lets them flow again.
+    fn set_flowing(&self, flowing: bool) {
+        self.flowing.send_replace(flowing);
+    }
+
     /// How many connections it took.
     fn accepted(&self) -> usize {
         self.accepted.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// Passes what one side sends on to the other while the relay flows;
+/// while it is cut, what was read is held, as a cut network holds it.
+async fn pass(
+    mut from: tokio::net::tcp::OwnedReadHalf,
+    mut to: tokio::net::tcp::OwnedWriteHalf,
+    mut flow: tokio::sync::watch::Receiver<bool>,
+) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut buffer = vec![0; 16 * 1024];
+    loop {
+        let read = match from.read(&mut buffer).await {
+            Ok(0) | Err(_) => return,
+            Ok(read) => read,
+        };
+        if flow.wait_for(|flowing| *flowing).await.is_err()
+            || to.write_all(&buffer[..read]).await.is_err()
+        {
+            return;
+        }
     }
 }
 
@@ -453,4 +490,74 @@ async fn a_connect_under_way_at_the_fence_fails_at_once_and_is_not_tried_again()
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(relay.accepted(), before + 1);
     drop(busy);
+}
+
+/// F267: a server that stopped for its lock gave what ran 8 s to end, and
+/// always used all of it. Into a cut network, a call that took an idle
+/// connection tests it first (sqlx's ping), and that test heard nothing of
+/// the fence: it waited out the whole acquire timeout
+/// (`database.connect_timeout`, 10 s). It fails at the fence now, with no
+/// connect tried.
+#[tokio::test]
+async fn a_call_that_tests_an_idle_connection_into_a_cut_network_ends_at_the_fence() {
+    let db = TestDb::migrated().await;
+    let relay = Relay::start(&db.url).await;
+    let store = server_store(&relay.url, 2).await;
+    // One idle connection, and a call of the server's that is lent it.
+    drop(store.pool().acquire().await.unwrap());
+    store.proxies().insert(&proxy("before")).await.unwrap();
+    let opened = relay.accepted();
+    relay.set_flowing(false);
+    let waiting = {
+        let store = store.clone();
+        tokio::spawn(async move { store.proxies().insert(&proxy("cut")).await })
+    };
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!waiting.is_finished(), "its test is under way");
+
+    let fenced = Instant::now();
+    store.fence();
+    let ended = tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .expect("the call ends at the fence, not at the acquire timeout");
+    assert!(ended.unwrap().is_err());
+    assert!(
+        fenced.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        fenced.elapsed()
+    );
+    // It connected to nothing on its way out.
+    assert_eq!(relay.accepted(), opened);
+    relay.set_flowing(true);
+    assert_eq!(proxies(&db.url).await, 1);
+}
+
+/// F267: an idle connection is still tested before it is lent: one that
+/// the database ended is not given to a call, which gets a new one.
+#[tokio::test]
+async fn an_idle_connection_the_database_ended_is_not_lent() {
+    let db = TestDb::migrated().await;
+    let store = server_store(&db.url, 1).await;
+    let name = store.application_name().unwrap();
+    store.proxies().insert(&proxy("first")).await.unwrap();
+    // The database ends the pool's idle session behind its back.
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&db.url)
+        .await
+        .unwrap();
+    let ended: i64 = sqlx::query_scalar(
+        "SELECT count(*) FILTER (WHERE pg_terminate_backend(pid)) FROM pg_stat_activity \
+         WHERE application_name = $1",
+    )
+    .bind(&name)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(ended, 1);
+    pool.close().await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    store.proxies().insert(&proxy("second")).await.unwrap();
+    assert_eq!(proxies(&db.url).await, 2);
 }

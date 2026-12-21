@@ -831,6 +831,9 @@ async fn serve_api(
     ));
 
     let mut stopped_for = None;
+    // The lock is watched on after a signal too: a stop that began at one
+    // becomes a stop for the lock when the lock is lost meanwhile (F267).
+    let later_loss = lock_lost.clone();
     tokio::select! {
         () = shutdown_signal() => {}
         // Another server holds the database now, or may soon: this one
@@ -860,13 +863,13 @@ async fn serve_api(
     // `jobs.wind_down` could still run when Postgres gives the lock to
     // another server, which claims the same items once their leases run
     // out (lock-02, QA round four lock-01).
-    if let Some(loss) = stopped_for {
+    let stop_for_the_lock = |loss: LockLoss| {
         store.fence();
         state.stop_at_once();
         // The bound holds whatever hangs: past it the process exits from a
         // thread of its own (review of #113).
         arm_the_watchdog(LOCK_STOP_WITHIN, lock_exit_code(loss));
-    }
+    };
     // Whatever runs on when a fenced stop runs out of time is cut.
     let mut cut = vec![api.abort_handle(), upkeep.abort_handle()];
     cut.extend(background.iter().map(tokio::task::JoinHandle::abort_handle));
@@ -905,13 +908,52 @@ async fn serve_api(
         upkeep.abort();
         served
     };
-    if stopped_for.is_none() {
-        stopping.await?;
-        return Ok(None);
-    }
-    // A fenced server's work fails at its first write: what is left of it
-    // ends at once, and the server exits within a bound (lock-01).
-    if tokio::time::timeout(FENCED_STOP_WITHIN, stopping)
+    finish_the_stop(
+        stopping,
+        stopped_for,
+        lost_lock(later_loss),
+        stop_for_the_lock,
+        move || {
+            for handle in cut {
+                handle.abort();
+            }
+        },
+    )
+    .await
+}
+
+/// Finishes the stop of a server: `stopping` is what it waits for. A stop
+/// for the lock (`began_for`) is told to `for_the_lock` and given
+/// [`FENCED_STOP_WITHIN`], after which what is left is `cut`: a fenced
+/// server's work fails at its first write, and the server exits within a
+/// bound (lock-01). A stop that began at a signal waits for `stopping`
+/// as long as it takes, unless the lock is lost meanwhile (`lock_lost`): it
+/// becomes a stop for the lock from then on, bound and all (F267; before,
+/// nothing watched the lock once a signal came).
+async fn finish_the_stop(
+    stopping: impl Future<Output = anyhow::Result<()>>,
+    began_for: Option<LockLoss>,
+    lock_lost: impl Future<Output = LockLoss>,
+    for_the_lock: impl FnOnce(LockLoss),
+    cut: impl FnOnce(),
+) -> anyhow::Result<Option<LockLoss>> {
+    tokio::pin!(stopping);
+    let why = if let Some(why) = began_for {
+        why
+    } else {
+        tokio::select! {
+            ended = &mut stopping => return ended.map(|()| None),
+            why = lock_lost => {
+                tracing::warn!(
+                    ?why,
+                    "the server lost its database's lock while it stopped: it stops for the lock"
+                );
+                why
+            }
+        }
+    };
+    for_the_lock(why);
+    if tokio::time::timeout(FENCED_STOP_WITHIN, &mut stopping)
         .await
         .is_err()
     {
@@ -919,11 +961,9 @@ async fn serve_api(
             within_s = FENCED_STOP_WITHIN.as_secs(),
             "what ran when the server stopped for its lock had not ended in time: it is cut"
         );
-        for handle in cut {
-            handle.abort();
-        }
+        cut();
     }
-    Ok(stopped_for)
+    Ok(Some(why))
 }
 
 /// Resolves with why the lock was lost, once the keeper says so; a keeper
@@ -1893,5 +1933,101 @@ mod lock_tests {
         tokio::time::sleep(Duration::from_millis(2500)).await;
         assert_eq!(accepted.load(Ordering::SeqCst), connected);
         silent.abort();
+    }
+
+    /// F267: a server that stopped at a signal, and whose lock is lost
+    /// while it waits for what runs to end (a wind-down of minutes), stops
+    /// for the lock from then on: it is fenced and arms its watchdog, gives
+    /// what runs [`super::FENCED_STOP_WITHIN`], cuts the rest, and says
+    /// why it stopped. Before, nothing watched the lock after the signal.
+    #[tokio::test(start_paused = true)]
+    async fn a_lock_lost_after_a_signal_makes_the_stop_one_for_the_lock() {
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let cut = Arc::new(Mutex::new(0));
+        let lost_after = Duration::from_secs(5);
+        let loss = LockLoss::Taken;
+        let started = tokio::time::Instant::now();
+
+        let stopped = super::finish_the_stop(
+            std::future::pending(),
+            None,
+            async move {
+                tokio::time::sleep(lost_after).await;
+                loss
+            },
+            {
+                let told = Arc::clone(&told);
+                move |loss| told.lock().unwrap().push(loss)
+            },
+            {
+                let cut = Arc::clone(&cut);
+                move || *cut.lock().unwrap() += 1
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(stopped, Some(loss));
+        assert_eq!(*told.lock().unwrap(), [loss]);
+        assert_eq!(*cut.lock().unwrap(), 1);
+        assert_eq!(started.elapsed(), lost_after + super::FENCED_STOP_WITHIN);
+    }
+
+    /// A stop at a signal that ends before the lock is lost is no stop for
+    /// the lock; one that began for the lock and ends in time cuts nothing.
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_that_ends_in_time_is_what_it_began_as() {
+        let ended_after = Duration::from_secs(40);
+        let stopping = async move {
+            tokio::time::sleep(ended_after).await;
+            Ok(())
+        };
+        let started = tokio::time::Instant::now();
+        let stopped = super::finish_the_stop(
+            stopping,
+            None,
+            std::future::pending(),
+            |_| panic!("no stop for the lock"),
+            || panic!("nothing is cut"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(stopped, None);
+        assert_eq!(started.elapsed(), ended_after);
+
+        // A stop at a signal whose work failed says so.
+        let failed = super::finish_the_stop(
+            async { Err(anyhow::anyhow!("the listener failed")) },
+            None,
+            std::future::pending(),
+            |_| panic!("no stop for the lock"),
+            || panic!("nothing is cut"),
+        )
+        .await;
+        assert!(failed.is_err());
+
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let loss = LockLoss::Unconfirmed {
+            after: LOCK_UNCONFIRMED_LIMIT,
+        };
+        let started = tokio::time::Instant::now();
+        let stopped = super::finish_the_stop(
+            async {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                Ok(())
+            },
+            Some(loss),
+            std::future::pending(),
+            {
+                let told = Arc::clone(&told);
+                move |loss| told.lock().unwrap().push(loss)
+            },
+            || panic!("nothing is cut"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(stopped, Some(loss));
+        assert_eq!(*told.lock().unwrap(), [loss]);
+        assert_eq!(started.elapsed(), Duration::from_secs(1));
     }
 }

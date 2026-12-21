@@ -97,6 +97,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
         "security": [
@@ -214,6 +217,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
         "security": [
@@ -266,6 +272,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
         "security": [
@@ -342,6 +351,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
         "security": [
@@ -419,6 +431,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
         "security": [
@@ -506,6 +521,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
         "security": [
@@ -581,6 +599,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
         "security": [
@@ -670,6 +691,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
         "security": [
@@ -759,7 +783,7 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "description": "`unavailable`: no proxy pool is configured, or the persona's sidecar does not answer.",
+            "description": "`unavailable`: no proxy pool is configured, or the persona's sidecar does not answer. Also when the database could not be reached to check the API key: nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -846,7 +870,7 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "description": "`unavailable`: no proxy pool is configured.",
+            "description": "`unavailable`: no proxy pool is configured. Also when the database could not be reached to check the API key: nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -961,7 +985,7 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "description": "`unavailable`: no proxy pool is configured, or the persona's sidecar does not answer.",
+            "description": "`unavailable`: no proxy pool is configured, or the persona's sidecar does not answer. Also when the database could not be reached to check the API key: nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1031,6 +1055,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
         "security": [
@@ -1085,7 +1112,7 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "description": "`unavailable`: no proxy pool is configured.",
+            "description": "`unavailable`: no proxy pool is configured. Also when the database could not be reached to check the API key: nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1159,6 +1186,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
         "security": [
@@ -1245,7 +1275,7 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "description": "`unavailable`: no proxy pool is configured.",
+            "description": "`unavailable`: no proxy pool is configured. Also when the database could not be reached to check the API key: nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1342,7 +1372,7 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "description": "`unavailable`: no proxy pool is configured.",
+            "description": "`unavailable`: no proxy pool is configured. Also when the database could not be reached to check the API key: nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1438,6 +1468,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
         "security": [
@@ -1526,7 +1559,7 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "description": "`unavailable`: no proxy pool is configured.",
+            "description": "`unavailable`: no proxy pool is configured. Also when the database could not be reached to check the API key: nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1613,6 +1646,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
         "security": [
@@ -1777,7 +1813,7 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "description": "Nothing was fetched, and the same request may be sent again later: no proxy pool, the server stops, or the database could not be reached before the site was asked (`unavailable`).",
+            "description": "Nothing was fetched, and the same request may be sent again later: no proxy pool, the server stops, or the database could not be reached before the site was asked (`unavailable`). Also when the database could not be reached to check the API key: nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1963,7 +1999,7 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "description": "No job was accepted, and the same request may be sent again later: no proxy pool, the server stops, or the database could not be reached before the job was written: its `Idempotency-Key` or the key's open jobs looked up, a session's persona checked against the sites' scouts (`unavailable`). A database lost while the job itself is written is `500 internal`: it may have been stored, and the same `Idempotency-Key` sent again says so.",
+            "description": "No job was accepted, and the same request may be sent again later: no proxy pool, the server stops, or the database could not be reached before the job was written: its `Idempotency-Key` or the key's open jobs looked up, a session's persona checked against the sites' scouts (`unavailable`). A database lost while the job itself is written is `500 internal`: it may have been stored, and the same `Idempotency-Key` sent again says so. Also when the database could not be reached to check the API key: nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2048,6 +2084,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
         "security": [
@@ -2126,6 +2165,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
         "security": [
@@ -2244,6 +2286,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
         "security": [
@@ -2321,6 +2366,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
         "security": [
@@ -2419,6 +2467,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
         "security": [
@@ -2536,7 +2587,7 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "description": "`unavailable`: no proxy pool is configured, so there is no persona to pin a session to.",
+            "description": "`unavailable`: no proxy pool is configured, so there is no persona to pin a session to, or the database could not be reached to look up the site's scout; no session was opened. Also when the database could not be reached to check the API key: nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2630,6 +2681,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
         "security": [
@@ -2707,6 +2761,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
         "security": [
@@ -8158,6 +8215,16 @@
             "description": "`Bearer realm=\"kage\"`."
           }
         },
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "`unavailable`: the database could not be reached to check the API key; nothing was done, and the same request may be sent again later.",
         "content": {
           "application/problem+json": {
             "schema": {
