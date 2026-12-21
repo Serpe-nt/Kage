@@ -16,7 +16,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { Worker } from 'node:worker_threads';
+import { isMainThread, Worker } from 'node:worker_threads';
 
 import type { CaptureOptions, PageResult, Wait } from '@kage/contract';
 import {
@@ -43,16 +43,22 @@ const page = (script: string, body = '') =>
   `<!doctype html><title>Page</title><body><p>text</p><script>${script}</script>${body}`;
 const PAGES: Readonly<Record<string, string>> = {
   '/plain': page(''),
-  // Its renderer ends while the page loads.
+  // The test ends its renderer while the page loads.
   '/loading': page('', '<img src="/crash">'),
   // Once the page loaded, its renderer waits for an answer that never comes,
-  // so that what is asked of the page then waits too; and it ends.
+  // so that what is asked of the page then waits too; the test ends the
+  // renderer then.
   '/loaded': page(
     `addEventListener('load', () => setTimeout(() => { const asked = new XMLHttpRequest(); asked.open('GET', '/crash', false); asked.send(); }));`,
   ),
 };
-/** How long after a page asked for `/crash` its renderer ends. */
-const CRASH_AFTER_MS = 1_000;
+/**
+ * How long after a page asked for `/crash` the test ends its renderer: well
+ * after the request began to read the page, so that the read waits on it.
+ */
+const CRASH_AFTER_MS = 3_000;
+/** How soon a request ends once its renderer ended: well within the read limit. */
+const ENDS_WITHIN_MS = 5_000;
 /** How long a request waits after its page loaded, before it reads the page. */
 const READ_AFTER_MS = 500;
 /** How long the test waits for what it reads of the processes. */
@@ -78,8 +84,12 @@ let persona: EngineContext;
 let other: EngineContext;
 /** Ends the renderers of the browser whose page asks for `/crash`; how many. */
 let crash: () => Promise<number>;
-/** How many renderers the page that asked for it last ended. */
+/** How many renderers the test ended for the page that asked for `/crash` last. */
 let crashing: Promise<number> = Promise.resolve(0);
+/** When the test ended them. */
+let crashedAt = 0;
+/** The test's ends of renderers that are still to come. */
+const crashes = new Set<NodeJS.Timeout>();
 
 const open = async (name: string): Promise<EngineContext> => {
   const { fingerprint } = await engine.generatePersona({
@@ -149,26 +159,36 @@ async function browserIn(userData: string): Promise<number> {
   return Number(lock.slice(lock.lastIndexOf('-') + 1));
 }
 
-/** The processes under `pid`, as the kernel lists each one's children. */
-async function under(pid: number): Promise<number[]> {
+/**
+ * The processes under `pid`, as the kernel lists each one's children. The
+ * list of `pid` itself must be there; one of a process that ended
+ * meanwhile is empty.
+ */
+async function under(pid: number, top = true): Promise<number[]> {
   const found: number[] = [];
-  for (const task of await readdir(`/proc/${String(pid)}/task`).catch(() => [])) {
-    const children = await readFile(`/proc/${String(pid)}/task/${task}/children`, 'utf8').catch(
-      () => '',
-    );
+  const tasks = readdir(`/proc/${String(pid)}/task`);
+  for (const task of top ? await tasks : await tasks.catch(() => [])) {
+    const list = readFile(`/proc/${String(pid)}/task/${task}/children`, 'utf8');
+    const children = top ? await list : await list.catch(() => '');
     for (const child of children.split(' ').filter(Boolean).map(Number)) {
-      found.push(child, ...(await under(child)));
+      found.push(child, ...(await under(child, false)));
     }
   }
   return found;
 }
 
-/** Ends a process at once, where it is still there. */
+/** Ends a process at once, where it is still there; never this one or a group. */
 function kill(pid: number): void {
+  if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) {
+    throw new Error(`not a process to end: ${String(pid)}`);
+  }
   try {
     process.kill(pid, 'SIGKILL');
-  } catch {
+  } catch (error) {
     // It ended already.
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
+      throw error;
+    }
   }
 }
 
@@ -187,6 +207,9 @@ async function crashRenderers(name: string): Promise<number> {
     if (args.includes('--type=renderer')) {
       renderers.push(pid);
     }
+  }
+  if (renderers.length === 0) {
+    throw new Error(`the browser of ${name} has no renderer to end`);
   }
   renderers.forEach(kill);
   return renderers.length;
@@ -226,6 +249,10 @@ async function expectBothGoOn(): Promise<void> {
  * from outside, or a host that sleeps, is not taken for it.
  */
 function watch(beat: Int32Array, folder: string): Worker {
+  // In a thread of a pool, this process would be the pool's, and its own.
+  if (!isMainThread) {
+    throw new Error('the watcher ends its process: the test must run in a process of its own');
+  }
   return new Worker(
     `const { workerData: [beat, folder] } = process.getBuiltinModule('node:worker_threads');
      const { readdirSync, readFileSync, rmSync, writeSync } = process.getBuiltinModule('node:fs');
@@ -240,17 +267,28 @@ function watch(beat: Int32Array, folder: string): Worker {
        seen = at;
        looked = now;
        if (stalled <= ${String(STALL_MS)}) return;
-       writeSync(2, 'the driver stopped the process: a crashed page ended more than its own request\\n');
-       // Its browsers and displays, and their files, go with it.
-       for (const pid of under(process.pid)) try { process.kill(pid, 'SIGKILL'); } catch {}
-       rmSync(folder, { recursive: true, force: true });
-       process.kill(process.pid, 'SIGKILL');
+       try {
+         try { writeSync(2, 'the driver stopped the process: a crashed page ended more than its own request\\n'); } catch {}
+         // Its browsers and displays, and their files, go with it.
+         for (const pid of under(process.pid)) try { process.kill(pid, 'SIGKILL'); } catch {}
+         rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+       } finally {
+         process.kill(process.pid, 'SIGKILL');
+       }
      }, ${String(LOOK_MS)});`,
     { eval: true, workerData: [beat, folder] },
   );
 }
 
 beforeAll(async () => {
+  // The test and its watcher find processes by these lists alone.
+  await readFile(`/proc/${String(process.pid)}/task/${String(process.pid)}/children`).catch(
+    (error: unknown) => {
+      throw new Error('the kernel lists no process’s children here (CONFIG_PROC_CHILDREN)', {
+        cause: error,
+      });
+    },
+  );
   root = await mkdtemp(path.join(tmpdir(), 'kage-crash-'));
   const beat = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
   beats = setInterval(() => {
@@ -265,11 +303,21 @@ beforeAll(async () => {
   site = http.createServer((request, response) => {
     if (request.url === '/crash') {
       // Never answered: the renderer that asked ends first.
-      crashing = new Promise((resolve) => {
-        setTimeout(() => {
-          resolve(crash());
+      const crashed = new Promise<number>((resolve) => {
+        const timer = setTimeout(() => {
+          crashes.delete(timer);
+          resolve(
+            crash().then((renderers) => {
+              crashedAt = Date.now();
+              return renderers;
+            }),
+          );
         }, CRASH_AFTER_MS);
+        crashes.add(timer);
       });
+      // Its failure is the test's that awaits it.
+      crashed.catch(() => undefined);
+      crashing = crashed;
       return;
     }
     response.setHeader('content-type', 'text/html');
@@ -290,14 +338,40 @@ beforeAll(async () => {
   [persona, other] = await Promise.all([open('crashes'), open('goes-on')]);
 });
 
+/** Runs every step, though one fails; then fails as the first did. */
+async function everyStep(...steps: (() => unknown)[]): Promise<void> {
+  const failed: unknown[] = [];
+  for (const step of steps) {
+    try {
+      await step();
+    } catch (error) {
+      failed.push(error);
+    }
+  }
+  if (failed.length > 0) {
+    throw failed[0];
+  }
+}
+
 afterAll(async () => {
-  await engine.close();
-  await proxy.stop();
-  site.closeAllConnections();
-  site.close();
-  clearInterval(beats);
-  await watcher.terminate();
-  await rm(root, { recursive: true, force: true });
+  await everyStep(
+    () => (engine as ChromiumEngine | undefined)?.close(),
+    () => (proxy as TestProxy | undefined)?.stop(),
+    () => {
+      const server = site as http.Server | undefined;
+      server?.closeAllConnections();
+      server?.close();
+    },
+    () => {
+      clearInterval(beats);
+      crashes.forEach(clearTimeout);
+    },
+    () => (watcher as Worker | undefined)?.terminate(),
+    () =>
+      (root as string | undefined) === undefined
+        ? undefined
+        : rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
+  );
 });
 
 describe('a page whose renderer crashes ends its own request only (F146)', () => {
@@ -307,14 +381,17 @@ describe('a page whose renderer crashes ends its own request only (F146)', () =>
     ['as it waits for an element', '/loaded', { until: 'load', selector: '#later' }],
   ] satisfies [string, string, Wait][])('%s', async (_when, pathname, wait) => {
     crashing = Promise.resolve(0);
-    const began = Date.now();
+    let endedAt = 0;
     const [crashed, meanwhile] = await Promise.all([
-      go(persona, pathname, wait),
+      go(persona, pathname, wait).then((result) => {
+        endedAt = Date.now();
+        return result;
+      }),
       go(other, '/plain'),
     ]);
     expect(await crashing).toBeGreaterThan(0);
     // The crash ends it, not a time limit.
-    expect(Date.now() - began).toBeLessThan(15_000);
+    expect(endedAt - crashedAt).toBeLessThan(ENDS_WITHIN_MS);
     expect(crashed).toMatchObject({
       error: { code: 'navigation_failed', message: expect.stringContaining('crashed') as string },
       dom_html: null,
@@ -324,7 +401,7 @@ describe('a page whose renderer crashes ends its own request only (F146)', () =>
   });
 
   describe('and what the driver is asked of it after', () => {
-    let browser: Browser;
+    let browser: Browser | undefined;
     let crashed: Page;
 
     beforeAll(async () => {
@@ -335,6 +412,9 @@ describe('a page whose renderer crashes ends its own request only (F146)', () =>
       crash = async () => {
         const { processInfo } = await session.send('SystemInfo.getProcessInfo');
         const renderers = processInfo.filter(({ type }) => type === 'renderer');
+        if (renderers.length === 0) {
+          throw new Error('the browser has no renderer to end');
+        }
         renderers.forEach(({ id }) => {
           kill(id);
         });
@@ -353,32 +433,44 @@ describe('a page whose renderer crashes ends its own request only (F146)', () =>
 
     afterAll(async () => {
       crash = () => crashRenderers('crashes');
-      await browser.close();
+      await browser?.close();
     });
 
+    // What the driver answers of a page that crashed; `null` where it fails:
+    // a title it answers empty, with no document to read it from.
     it.each([
-      ['a wait for an element, short', (tab: Page) => tab.waitForSelector('p', { timeout: 50 })],
+      [
+        'a wait for an element, short',
+        (tab: Page) => tab.waitForSelector('p', { timeout: 50 }),
+        null,
+      ],
       [
         'a wait for an element, shorter than its pause',
         (tab: Page) => tab.waitForSelector('p', { timeout: 99 }),
+        null,
       ],
-      ['a count of elements', (tab: Page) => tab.locator('p').count()],
-      ['its document', (tab: Page) => tab.content()],
-      ['a script', (tab: Page) => tab.evaluate('1')],
-      ['its title', (tab: Page) => tab.title()],
-      ['whether an element shows', (tab: Page) => tab.locator('p').isVisible()],
-    ])('ends at once: %s', async (_what, ask) => {
-      const began = Date.now();
-      const ended = await ask(crashed).then(
-        () => null,
-        (error: unknown) => (error instanceof Error ? error.message : String(error)),
-      );
-      expect(Date.now() - began).toBeLessThan(1_000);
-      // A failure is the driver's own, of a page that crashed.
-      if (ended !== null) {
-        expect(ended).toMatch(/crashed|closed/);
-      }
-    });
+      ['a count of elements', (tab: Page) => tab.locator('p').count(), null],
+      ['its document', (tab: Page) => tab.content(), null],
+      ['a script', (tab: Page) => tab.evaluate('1'), null],
+      ['its title', (tab: Page) => tab.title(), ''],
+      ['whether an element shows', (tab: Page) => tab.locator('p').isVisible(), null],
+    ] satisfies [string, (tab: Page) => Promise<unknown>, string | null][])(
+      'ends at once: %s',
+      async (_what, ask, answer) => {
+        const began = Date.now();
+        const ended = await ask(crashed).then(
+          (value: unknown) => ({ value }),
+          (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }),
+        );
+        expect(Date.now() - began).toBeLessThan(1_000);
+        // A failure is the driver's own, of a page that crashed.
+        expect(ended).toEqual(
+          answer === null
+            ? { error: expect.stringMatching(/crashed|closed/) as string }
+            : { value: answer },
+        );
+      },
+    );
   });
 
   it('a browser that ended of itself is replaced', async () => {
@@ -396,9 +488,11 @@ describe('a page whose renderer crashes ends its own request only (F146)', () =>
   });
 
   it('the cookies it is given after it still go in', async () => {
-    expect(
-      (await go(persona, '/loaded', { until: 'load', extra_ms: READ_AFTER_MS })).error?.code,
-    ).toBe('navigation_failed');
+    crashing = Promise.resolve(0);
+    expect(await go(persona, '/loaded', { until: 'load', extra_ms: READ_AFTER_MS })).toMatchObject({
+      error: { code: 'navigation_failed', message: expect.stringContaining('crashed') as string },
+    });
+    expect(await crashing).toBeGreaterThan(0);
     const cookie = {
       domain: 'site.kage.test',
       host_only: true,
@@ -423,21 +517,27 @@ describe('a page whose renderer crashes ends its own request only (F146)', () =>
       executablePath: chrome,
       headless: true,
     });
-    const tab = browser.pages()[0] ?? (await browser.newPage());
-    endCrashedFrames(tab);
-    const session = await browser.newCDPSession(tab);
-    endWithCrash(session, tab);
-    // Never answered while the browser lives.
-    const settled = session
-      .send('Runtime.evaluate', { expression: 'new Promise(() => {})', awaitPromise: true })
-      .then(
-        () => 'answered',
-        (error: unknown) => (error instanceof Error ? error.message : String(error)),
-      );
-    await killBrowser(path.join(root, 'direct'));
-    expect(await within(settled, 10_000)).toBe('Target closed');
-    // Gone with its browser already.
-    expect(browser.pages()).toEqual([]);
+    try {
+      const tab = browser.pages()[0] ?? (await browser.newPage());
+      endCrashedFrames(tab);
+      const session = await browser.newCDPSession(tab);
+      endWithCrash(session, tab);
+      // Never answered while the browser lives.
+      const settled = session
+        .send('Runtime.evaluate', { expression: 'new Promise(() => {})', awaitPromise: true })
+        .then(
+          () => 'answered',
+          (error: unknown) => (error instanceof Error ? error.message : String(error)),
+        );
+      // Headless Chrome takes the profile's lock as a headed one does.
+      await killBrowser(path.join(root, 'direct'));
+      expect(await within(settled, 10_000)).toBe('Target closed');
+      // Gone with its browser already.
+      expect(browser.pages()).toEqual([]);
+    } finally {
+      // A browser that ended closes as nothing.
+      await browser.close().catch(() => undefined);
+    }
   });
 
   it('a browser that ends at any moment of a request ends that request', async () => {
@@ -446,9 +546,9 @@ describe('a page whose renderer crashes ends its own request only (F146)', () =>
       const ends = await open('ends');
       // The request after the first takes a fresh tab.
       expect(await go(ends, '/plain')).toMatchObject({ error: null });
-      const ending = setTimeout(() => {
-        void killBrowser(profileOf('ends'));
-      }, after);
+      const ending = new Promise((resolve) => setTimeout(resolve, after)).then(() =>
+        killBrowser(profileOf('ends')),
+      );
       const outcome = await within(
         go(ends, '/plain').then(
           (result) => result.error?.code ?? 'ok',
@@ -456,12 +556,21 @@ describe('a page whose renderer crashes ends its own request only (F146)', () =>
         ),
         15_000,
       );
-      clearTimeout(ending);
-      ended.push(`${String(after)} ms: ${outcome}`);
+      await ending;
+      await vi.waitFor(
+        () => {
+          expect(ends.worn).not.toBeNull();
+        },
+        { timeout: 10_000 },
+      );
+      ended.push(`${String(after)} ms: ${outcome}, ${String(ends.worn)}`);
       if (outcome !== 'still waiting') {
         await ends.close();
       }
     }
-    expect(ended.filter((line) => line.endsWith('still waiting'))).toEqual([]);
+    expect(ended.filter((line) => line.includes('still waiting'))).toEqual([]);
+    // The browser ended under a request, not only after it.
+    expect(ended.filter((line) => !line.includes(': ok,'))).not.toEqual([]);
+    expect(ended.filter((line) => line.endsWith('the browser ended'))).not.toEqual([]);
   }, 300_000);
 });
