@@ -248,6 +248,22 @@ upgrade (QA round three, ops-03).
    the stack as at the first start: `migrate` applies what is new (a
    second or so), then `kage` starts.
 
+**A migration holds writes while it builds an index.** `docker compose up`
+of a new release without step 2 runs `migrate` while the old `kage` still
+serves: Compose replaces `kage` only once `migrate` has ended. A migration
+that builds an index on a table holds every write to that table until the
+index is built; reads go on. In 2.1.0, `0021_jobs_open_carried_idx` builds
+one on `jobs` (F269): it reads the whole table once, which took 0.1 s with
+the table in memory and 0.35 s from an SSD for one million jobs (a 780 MB
+table) in Postgres 17.11, so about 8 s per million jobs on a disk that
+reads 100 MB/s. Meanwhile a request that writes a job (`POST /v1/jobs`, a
+fetch carried on as a job, a job's progress) waits that long (Kage sets
+no statement or lock timeout; a caller's own timeout still counts). On a large `jobs` table, stop `kage` before the upgrade (step 2) or
+expect that wait. Do not make the index beforehand: 0021 has no
+`IF NOT EXISTS`, and the migration would then fail. Later migrations build
+their indexes with `CONCURRENTLY`, which holds no writes (a test of the
+store checks every migration after 0022).
+
 Going back. The older release's `migrate` refuses the newer schema and
 the stack does not start:
 

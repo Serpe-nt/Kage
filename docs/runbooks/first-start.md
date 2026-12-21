@@ -82,7 +82,11 @@ curl http://127.0.0.1:8080/healthz
 curl http://127.0.0.1:8080/readyz
 ```
 
-`migrate` applies the schema and exits; `kage` starts after it. The API
+`migrate` applies the schema and exits; `kage` starts after it. On an
+upgrade it runs while the old `kage` still serves, and a migration that
+builds an index holds the writes to its table for that time: 2.1.0's
+0021 on `jobs`, about 0.35 s per million jobs on an SSD
+([fetching.md](fetching.md#upgrading-kage), F269). The API
 is published on `127.0.0.1:8080` only; to serve other machines, put a
 reverse proxy that terminates TLS in front of it
 ([api.md](api.md#where-it-listens)). `/readyz` says `ready` once the
