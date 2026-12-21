@@ -307,7 +307,7 @@ async fn a_usable_proxy_gets_a_persona_derived_from_its_observed_geo() {
     match persona.engine {
         Engine::Firefox => {
             assert_eq!(persona.wreq_profile.as_deref(), Some("firefox_156"));
-            assert!(harness.alerts.kinds().is_empty());
+            assert_eq!(harness.alerts.kinds(), Vec::<AlertKind>::new());
             assert_eq!(harness.manager.directory().len(), 1);
         }
         Engine::Chromium => {
