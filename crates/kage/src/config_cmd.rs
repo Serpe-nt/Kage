@@ -185,6 +185,12 @@ fn egress(config: &Config) -> serde_json::Value {
         "plain_user_agent": egress.plain_user_agent(),
         "host_personas": if direct { egress.direct.personas } else { 0 },
         "level_one": kage_http::level_one_available(config),
+        // Which engines' personas have it (ADR 0017): a request that only
+        // others may serve is refused with `level_unavailable`.
+        "level_one_engines": kage_http::level_one_engines(config)
+            .iter()
+            .map(|engine| engine.as_str())
+            .collect::<Vec<_>>(),
         "warnings": warnings,
     })
 }
@@ -434,6 +440,7 @@ mod tests {
         assert_eq!(pooled["egress"]["plain"], "pool");
         assert_eq!(pooled["egress"]["host_personas"], 0);
         assert_eq!(pooled["egress"]["level_one"], false);
+        assert_eq!(pooled["egress"]["level_one_engines"], serde_json::json!([]));
         assert_eq!(pooled["egress"]["warnings"], serde_json::json!([]));
         assert!(
             pooled["egress"]["plain_user_agent"]
@@ -461,6 +468,10 @@ mod tests {
         assert_eq!(direct["egress"]["plain"], "host");
         assert_eq!(direct["egress"]["host_personas"], 2);
         assert_eq!(direct["egress"]["level_one"], true);
+        assert_eq!(
+            direct["egress"]["level_one_engines"],
+            serde_json::json!(["chromium"])
+        );
         let warnings = direct["egress"]["warnings"].as_array().unwrap();
         assert_eq!(warnings.len(), 2, "{warnings:?}");
         assert!(warnings[0].as_str().unwrap().contains("the pool is idle"));
@@ -551,9 +562,10 @@ mod tests {
         let http = &report["http"];
         assert_eq!(http["exact_profiles"]["chromium"][7], 149);
         assert_eq!(http["exact_profiles"]["firefox"][7], 151);
-        assert_eq!(http["verified_majors"], serde_json::json!([]));
+        assert_eq!(http["verified_majors"], serde_json::json!(["firefox-156"]));
+        assert_eq!(http["own_profiles"], serde_json::json!(["firefox_156"]));
         assert!(http["engines"]["chromium"]["browser_major"].is_null());
-        assert_eq!(http["fingerprint_fixtures"], 48);
+        assert_eq!(http["fingerprint_fixtures"], 51);
         // The defaults of the new sections are part of the effective
         // configuration.
         assert_eq!(report["config"]["http"]["max_redirects"], 10);
@@ -580,9 +592,11 @@ mod tests {
             "chrome_149"
         );
 
-        // The engines of this release, Chrome 155 and Camoufox 156: a
-        // capture of each proved that no profile fits, so the check accepts
-        // them and says that their personas are browser-only.
+        // The engines of this release, Chrome 155 and Camoufox 156: Kage's
+        // own profile fits Camoufox's capture, so its personas have level
+        // 1; Chrome's capture proved that no profile this build can make
+        // fits, so the check accepts it and says that its personas are
+        // browser-only (ADR 0017).
         let released: serde_json::Value = serde_json::from_str(
             &run(
                 None,
@@ -599,11 +613,19 @@ mod tests {
         .unwrap();
         let http = &released["http"];
         assert_eq!(http["engines"]["firefox"]["browser_major"], 156);
-        assert!(http["engines"]["firefox"]["profile"].is_null());
+        assert_eq!(http["engines"]["firefox"]["profile"], "firefox_156");
+        assert_eq!(http["engines"]["firefox"]["level_one"], true);
         assert!(http["engines"]["chromium"]["profile"].is_null());
+        assert_eq!(http["engines"]["chromium"]["level_one"], false);
         assert_eq!(
             http["browser_only_majors"],
-            serde_json::json!(["chromium-155", "firefox-156"])
+            serde_json::json!(["chromium-155"])
+        );
+        assert_eq!(http["level_one_engines"], serde_json::json!(["firefox"]));
+        assert_eq!(released["egress"]["level_one"], true);
+        assert_eq!(
+            released["egress"]["level_one_engines"],
+            serde_json::json!(["firefox"])
         );
         assert_eq!(http["browser_captures"], 2);
 

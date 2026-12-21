@@ -68,6 +68,10 @@ pub struct TlsObservation {
     pub groups: Vec<String>,
     /// The signature algorithms as sent, in hex.
     pub signature_algorithms: Vec<String>,
+    /// The groups of the key shares as sent, GREASE included, in hex.
+    /// Absent from an answer of an echo before 2.1.
+    #[serde(default)]
+    pub key_shares: Vec<String>,
 }
 
 /// What an HTTP/2 connection and request revealed.

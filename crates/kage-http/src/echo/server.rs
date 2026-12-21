@@ -216,6 +216,7 @@ impl From<&ClientHello> for TlsObservation {
             extensions: hex(&hello.extensions),
             groups: hex(&hello.groups),
             signature_algorithms: hex(&hello.signature_algorithms),
+            key_shares: hex(&hello.key_shares),
         }
     }
 }

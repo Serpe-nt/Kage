@@ -1522,8 +1522,10 @@ fn sites_allow(flow: &FlowJob, level: Level, site: &str, checks: Checks<'_>) -> 
             {
                 here = host;
             }
+            // A flow runs in a browser: no level 1, so no engine to narrow.
             check_level(
                 level,
+                &[],
                 &checks.domains().resolve(&here),
                 checks.config,
                 &here,

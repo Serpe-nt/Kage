@@ -860,8 +860,9 @@ export interface components {
              *     that says it is Kage (`User-Agent: kage/<version>` unless the
              *     request names its own), with no persona and no cookie jar; 1, a
              *     persona's http client, a browser's wire fingerprint with no page
-             *     behaviour (refused with `level_unavailable` while no browser
-             *     version of this installation has a verified profile); 2, a
+             *     behaviour (Firefox personas in this release; refused with
+             *     `level_unavailable` where no persona the request and the site's
+             *     policy allow has a verified profile for its browser version); 2, a
              *     persona's browser that loads the page, sends no input and leaves; 3,
              *     a persona's browser as a person. Below 3 Kage is not pretending to
              *     be a person. A site's policy may set a floor (`level_below_policy`);
@@ -1714,8 +1715,9 @@ export interface components {
              *     that says it is Kage (`User-Agent: kage/<version>` unless the
              *     request names its own), with no persona and no cookie jar; 1, a
              *     persona's http client, a browser's wire fingerprint with no page
-             *     behaviour (refused with `level_unavailable` while no browser
-             *     version of this installation has a verified profile); 2, a
+             *     behaviour (Firefox personas in this release; refused with
+             *     `level_unavailable` where no persona the request and the site's
+             *     policy allow has a verified profile for its browser version); 2, a
              *     persona's browser that loads the page, sends no input and leaves; 3,
              *     a persona's browser as a person. Below 3 Kage is not pretending to
              *     be a person. A site's policy may set a floor (`level_below_policy`);

@@ -3125,7 +3125,7 @@
           "level": {
             "type": "integer",
             "format": "int32",
-            "description": "The camouflage level (spec §25), required: 0, a plain HTTP client\nthat says it is Kage (`User-Agent: kage/<version>` unless the\nrequest names its own), with no persona and no cookie jar; 1, a\npersona's http client, a browser's wire fingerprint with no page\nbehaviour (refused with `level_unavailable` while no browser\nversion of this installation has a verified profile); 2, a\npersona's browser that loads the page, sends no input and leaves; 3,\na persona's browser as a person. Below 3 Kage is not pretending to\nbe a person. A site's policy may set a floor (`level_below_policy`);\na request is never raised and never escalated.",
+            "description": "The camouflage level (spec §25), required: 0, a plain HTTP client\nthat says it is Kage (`User-Agent: kage/<version>` unless the\nrequest names its own), with no persona and no cookie jar; 1, a\npersona's http client, a browser's wire fingerprint with no page\nbehaviour (Firefox personas in this release; refused with\n`level_unavailable` where no persona the request and the site's\npolicy allow has a verified profile for its browser version); 2, a\npersona's browser that loads the page, sends no input and leaves; 3,\na persona's browser as a person. Below 3 Kage is not pretending to\nbe a person. A site's policy may set a floor (`level_below_policy`);\na request is never raised and never escalated.",
             "example": 3,
             "maximum": 3,
             "minimum": 0
@@ -4569,7 +4569,7 @@
           "level": {
             "type": "integer",
             "format": "int32",
-            "description": "The camouflage level (spec §25), required: 0, a plain HTTP client\nthat says it is Kage (`User-Agent: kage/<version>` unless the\nrequest names its own), with no persona and no cookie jar; 1, a\npersona's http client, a browser's wire fingerprint with no page\nbehaviour (refused with `level_unavailable` while no browser\nversion of this installation has a verified profile); 2, a\npersona's browser that loads the page, sends no input and leaves; 3,\na persona's browser as a person. Below 3 Kage is not pretending to\nbe a person. A site's policy may set a floor (`level_below_policy`);\na request is never raised and never escalated.",
+            "description": "The camouflage level (spec §25), required: 0, a plain HTTP client\nthat says it is Kage (`User-Agent: kage/<version>` unless the\nrequest names its own), with no persona and no cookie jar; 1, a\npersona's http client, a browser's wire fingerprint with no page\nbehaviour (Firefox personas in this release; refused with\n`level_unavailable` where no persona the request and the site's\npolicy allow has a verified profile for its browser version); 2, a\npersona's browser that loads the page, sends no input and leaves; 3,\na persona's browser as a person. Below 3 Kage is not pretending to\nbe a person. A site's policy may set a floor (`level_below_policy`);\na request is never raised and never escalated.",
             "example": 3,
             "maximum": 3,
             "minimum": 0

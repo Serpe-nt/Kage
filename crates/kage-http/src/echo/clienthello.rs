@@ -25,6 +25,7 @@ const EXT_SUPPORTED_GROUPS: u16 = 0x000a;
 const EXT_SIGNATURE_ALGORITHMS: u16 = 0x000d;
 const EXT_ALPN: u16 = 0x0010;
 const EXT_SUPPORTED_VERSIONS: u16 = 0x002b;
+const EXT_KEY_SHARE: u16 = 0x0033;
 
 /// Why bytes are not a `ClientHello`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -56,6 +57,8 @@ pub struct ClientHello {
     pub groups: Vec<u16>,
     /// The signature algorithms.
     pub signature_algorithms: Vec<u16>,
+    /// The groups of the key shares in `key_share`, without the keys.
+    pub key_shares: Vec<u16>,
 }
 
 /// Whether a value is one of the GREASE placeholders (RFC 8701): `0x0a0a`,
@@ -191,6 +194,13 @@ impl ClientHello {
                 EXT_SIGNATURE_ALGORITHMS => {
                     if let Ok(algorithms) = data.vec16() {
                         hello.signature_algorithms = algorithms.u16_list();
+                    }
+                }
+                EXT_KEY_SHARE => {
+                    if let Ok(mut shares) = data.vec16() {
+                        while let (Ok(group), Ok(_key)) = (shares.u16(), shares.vec16()) {
+                            hello.key_shares.push(group);
+                        }
                     }
                 }
                 _ => {}
@@ -431,7 +441,18 @@ pub(crate) mod tests {
                 ])),
             ),
             (0x0012, Vec::new()),
-            (0x0033, vec![0, 1, 0]),
+            (
+                0x0033,
+                vec16(
+                    &[
+                        u16s(&[0x3a3a]),
+                        vec16(&[0]),
+                        u16s(&[0x001d]),
+                        vec16(&[7; 32]),
+                    ]
+                    .concat(),
+                ),
+            ),
             (0x002d, vec![1, 1]),
             (0x002b, vec8(&u16s(&[0x4a4a, 0x0304, 0x0303]))),
             (0x001b, vec![2, 0, 2]),
@@ -468,6 +489,8 @@ pub(crate) mod tests {
         assert_eq!(hello.alpn, ["h2", "http/1.1"]);
         assert_eq!(hello.supported_versions, [0x4a4a, 0x0304, 0x0303]);
         assert_eq!(hello.groups, [0x3a3a, 0x11ec, 0x001d, 0x0017, 0x0018]);
+        // The groups of the key shares, in order, without the keys.
+        assert_eq!(hello.key_shares, [0x3a3a, 0x001d]);
         assert_eq!(hello.signature_algorithms.len(), 8);
         assert_eq!(hello.version(), "13");
 

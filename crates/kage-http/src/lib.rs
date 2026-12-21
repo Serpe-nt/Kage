@@ -122,12 +122,13 @@ pub fn check_config(config: &kage_core::config::Config) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether level 1 can be had with this configuration (spec §25): an
-/// engine major the configuration names resolves to an http profile.
-/// While none does, level 1 is refused (`level_unavailable`): a persona's
-/// http client is a browser's wire fingerprint, and a version without a
+/// The engines whose personas can be had at level 1 with this
+/// configuration (spec §25): those whose configured browser major resolves
+/// to an http profile. A request at level 1 that only an engine outside
+/// this list may serve is refused (`level_unavailable`): a persona's http
+/// client is a browser's wire fingerprint, and a version without a
 /// verified profile has none.
-pub fn level_one_available(config: &kage_core::config::Config) -> bool {
+pub fn level_one_engines(config: &kage_core::config::Config) -> Vec<kage_core::domain::Engine> {
     use kage_core::domain::{ClaimedOs, Engine};
 
     [
@@ -135,9 +136,17 @@ pub fn level_one_available(config: &kage_core::config::Config) -> bool {
         (Engine::Firefox, config.engines.firefox.browser_major),
     ]
     .into_iter()
-    .any(|(engine, major)| {
-        major.is_some_and(|major| profile::resolve(engine, major, ClaimedOs::Windows).is_some())
+    .filter(|(engine, major)| {
+        major.is_some_and(|major| profile::resolve(*engine, major, ClaimedOs::Windows).is_some())
     })
+    .map(|(engine, _)| engine)
+    .collect()
+}
+
+/// Whether level 1 can be had with this configuration at all: some engine
+/// is in [`level_one_engines`].
+pub fn level_one_available(config: &kage_core::config::Config) -> bool {
+    !level_one_engines(config).is_empty()
 }
 
 /// What the http path can present as in this build and with this
@@ -146,12 +155,15 @@ pub fn describe(config: &kage_core::config::Config) -> serde_json::Value {
     use kage_core::domain::{ClaimedOs, Engine};
 
     let engine = |engine: Engine, major: Option<u32>| {
+        let profile = major
+            .and_then(|major| profile::resolve(engine, major, ClaimedOs::Windows))
+            .map(|resolved| resolved.choice.name().to_owned());
         serde_json::json!({
             "browser_major": major,
+            // Whether its personas can be had at level 1.
+            "level_one": profile.is_some(),
             // The profile its personas would get; null means browser-only.
-            "profile": major
-                .and_then(|major| profile::resolve(engine, major, ClaimedOs::Windows))
-                .map(|resolved| resolved.choice.name().to_owned()),
+            "profile": profile,
         })
     };
     serde_json::json!({
@@ -159,6 +171,11 @@ pub fn describe(config: &kage_core::config::Config) -> serde_json::Value {
             "chromium": profile::mapped_majors(Family::Chrome),
             "firefox": profile::mapped_majors(Family::Firefox),
         },
+        // Profiles Kage builds itself for verified majors (ADR 0017).
+        "own_profiles": profile::OWN_PROFILES
+            .iter()
+            .map(profile::OwnProfile::name)
+            .collect::<Vec<_>>(),
         "verified_majors": profile::VERIFIED_MAJORS
             .iter()
             .map(|(engine, major)| format!("{engine}-{major}"))
@@ -175,8 +192,10 @@ pub fn describe(config: &kage_core::config::Config) -> serde_json::Value {
             "firefox": engine(Engine::Firefox, config.engines.firefox.browser_major),
         },
         "fingerprint_fixtures": selftest::fixtures().len(),
-        // Whether a request may name level 1 (spec §25).
+        // Whether a request may name level 1 (spec §25), and for which
+        // engines' personas.
         "level_one": level_one_available(config),
+        "level_one_engines": level_one_engines(config),
         // Whose echo a scheduled self-test would ask; none without the
         // operator's own.
         "scheduled_selftest": config.selftest.http.echo_url.is_some(),
@@ -186,8 +205,11 @@ pub fn describe(config: &kage_core::config::Config) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use kage_core::config::Config;
+    use kage_core::domain::Engine;
 
-    use super::{CRATE_NAME, check_config, describe, level_one_available, trust_anchor};
+    use super::{
+        CRATE_NAME, check_config, describe, level_one_available, level_one_engines, trust_anchor,
+    };
 
     fn config(extra: &[(&str, &str)]) -> Config {
         let mut pairs = vec![
@@ -224,32 +246,82 @@ mod tests {
             serde_json::json!([142, 143, 144, 145, 146, 147, 148, 149])
         );
         assert_eq!(described["exact_profiles"]["firefox"][7], 151);
-        assert_eq!(described["verified_majors"], serde_json::json!([]));
+        assert_eq!(
+            described["own_profiles"],
+            serde_json::json!(["firefox_156"])
+        );
+        assert_eq!(
+            described["verified_majors"],
+            serde_json::json!(["firefox-156"])
+        );
         assert!(described["engines"]["chromium"]["browser_major"].is_null());
         assert!(described["engines"]["chromium"]["profile"].is_null());
-        assert_eq!(described["fingerprint_fixtures"], 48);
+        assert_eq!(described["engines"]["chromium"]["level_one"], false);
+        // 48 wreq-util profiles and Kage's own on three systems.
+        assert_eq!(described["fingerprint_fixtures"], 51);
         assert_eq!(described["scheduled_selftest"], false);
         // No major named: no level 1.
         assert_eq!(described["level_one"], false);
+        assert_eq!(described["level_one_engines"], serde_json::json!([]));
     }
 
     #[test]
     fn level_one_needs_a_named_major_with_a_profile() {
         assert!(!level_one_available(&config(&[])));
-        // The shipped majors have no profile.
-        assert!(!level_one_available(&config(&[
+        assert_eq!(level_one_engines(&config(&[])), []);
+        // The shipped majors: Firefox 156 has Kage's own profile, Chrome
+        // 155 none (ADR 0017).
+        let shipped = config(&[
             ("KAGE__ENGINES__CHROMIUM__BROWSER_MAJOR", "155"),
             ("KAGE__ENGINES__FIREFOX__BROWSER_MAJOR", "156"),
-        ])));
+        ]);
+        assert!(level_one_available(&shipped));
+        assert_eq!(level_one_engines(&shipped), [Engine::Firefox]);
+        let described = describe(&shipped);
+        assert_eq!(described["level_one"], true);
+        assert_eq!(
+            described["level_one_engines"],
+            serde_json::json!(["firefox"])
+        );
+        assert_eq!(described["engines"]["firefox"]["level_one"], true);
+        assert_eq!(described["engines"]["firefox"]["profile"], "firefox_156");
+        assert_eq!(described["engines"]["chromium"]["level_one"], false);
+        assert!(described["engines"]["chromium"]["profile"].is_null());
+        // Chrome 155 alone: no level 1.
+        let chrome = config(&[("KAGE__ENGINES__CHROMIUM__BROWSER_MAJOR", "155")]);
+        assert!(!level_one_available(&chrome));
         // One engine with one is enough.
-        for (key, major) in [
-            ("KAGE__ENGINES__CHROMIUM__BROWSER_MAJOR", "149"),
-            ("KAGE__ENGINES__FIREFOX__BROWSER_MAJOR", "151"),
+        for (key, major, engine) in [
+            (
+                "KAGE__ENGINES__CHROMIUM__BROWSER_MAJOR",
+                "149",
+                Engine::Chromium,
+            ),
+            (
+                "KAGE__ENGINES__FIREFOX__BROWSER_MAJOR",
+                "151",
+                Engine::Firefox,
+            ),
+            (
+                "KAGE__ENGINES__FIREFOX__BROWSER_MAJOR",
+                "156",
+                Engine::Firefox,
+            ),
         ] {
             let config = config(&[(key, major)]);
             assert!(level_one_available(&config), "{key}");
+            assert_eq!(level_one_engines(&config), [engine]);
             assert_eq!(describe(&config)["level_one"], true);
         }
+        // Both.
+        let both = config(&[
+            ("KAGE__ENGINES__CHROMIUM__BROWSER_MAJOR", "149"),
+            ("KAGE__ENGINES__FIREFOX__BROWSER_MAJOR", "156"),
+        ]);
+        assert_eq!(
+            level_one_engines(&both),
+            [Engine::Chromium, Engine::Firefox]
+        );
     }
 
     #[test]
@@ -269,9 +341,9 @@ mod tests {
         assert_eq!(described["scheduled_selftest"], true);
 
         // The engines of this release: Chrome 155 (M4) and Camoufox 156
-        // (the Camoufox 156 milestone). A capture of each proved that no
-        // profile fits, so both are accepted, and their personas have no
-        // http path.
+        // (the Camoufox 156 milestone). Chrome 155's capture proved that no
+        // profile this build can make fits, so it is accepted and its
+        // personas have no http path; Firefox 156 has Kage's own profile.
         let released = config(&[
             ("KAGE__ENGINES__CHROMIUM__BROWSER_MAJOR", "155"),
             ("KAGE__ENGINES__FIREFOX__BROWSER_MAJOR", "156"),
@@ -280,12 +352,11 @@ mod tests {
         let described = describe(&released);
         assert_eq!(
             described["browser_only_majors"],
-            serde_json::json!(["chromium-155", "firefox-156"])
+            serde_json::json!(["chromium-155"])
         );
         assert_eq!(described["browser_captures"], 2);
-        for engine in ["chromium", "firefox"] {
-            assert!(described["engines"][engine]["profile"].is_null());
-        }
+        assert!(described["engines"]["chromium"]["profile"].is_null());
+        assert_eq!(described["engines"]["firefox"]["profile"], "firefox_156");
         assert_eq!(described["engines"]["firefox"]["browser_major"], 156);
 
         // The next majors: the check that makes a milestone record a

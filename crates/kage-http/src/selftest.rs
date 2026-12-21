@@ -88,6 +88,51 @@ impl Expected {
     }
 }
 
+/// The lists of a captured `ClientHello` in the order sent, in hex as the
+/// echo writes them ([`crate::echo::TlsObservation`]), with the GREASE
+/// placeholders left out (they are random per connection). Chrome also
+/// shuffles its extensions per connection, so only a browser that does not
+/// (Firefox) is compared on their order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CapturedTls {
+    /// The cipher suites.
+    pub ciphers: Vec<String>,
+    /// The extension types.
+    pub extensions: Vec<String>,
+    /// The key exchange groups.
+    pub groups: Vec<String>,
+    /// The signature algorithms.
+    pub signature_algorithms: Vec<String>,
+    /// The groups of the key shares.
+    pub key_shares: Vec<String>,
+    /// The ALPN protocols.
+    pub alpn: Vec<String>,
+}
+
+impl CapturedTls {
+    /// The lists of an echo's observation, GREASE left out.
+    pub fn of(tls: &crate::echo::TlsObservation) -> Self {
+        let kept = |values: &[String]| -> Vec<String> {
+            values
+                .iter()
+                .filter(|value| {
+                    !u16::from_str_radix(value, 16).is_ok_and(crate::echo::clienthello::is_grease)
+                })
+                .cloned()
+                .collect()
+        };
+        Self {
+            ciphers: kept(&tls.ciphers),
+            extensions: kept(&tls.extensions),
+            groups: kept(&tls.groups),
+            signature_algorithms: kept(&tls.signature_algorithms),
+            key_shares: kept(&tls.key_shares),
+            alpn: tls.alpn.clone(),
+        }
+    }
+}
+
 /// One request of a browser capture.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -104,12 +149,12 @@ pub struct CapturedRequest {
 /// milestone records for its engine (follow-up F5), kept in
 /// `tests/fixtures/fingerprints/browser/<engine>-<major>.json`.
 ///
-/// `ja4`, `akamai` and `headers` are what the http path must equal before
-/// a profile is derived for the major ([`crate::profile::VERIFIED_MAJORS`]),
-/// and what the sidecar's self-test expects the browser to show an echo.
-/// `requests` keeps every kind of request that was captured, header by
-/// header: the typed navigation, `fetch()`, a JSON POST, `XMLHttpRequest`,
-/// and a navigation over HTTP/1.1.
+/// `ja4`, `akamai`, `tls` and `headers` are what the http path must equal
+/// before Kage serves the major with a profile of its own
+/// ([`crate::profile::VERIFIED_MAJORS`]), and what the sidecar's self-test
+/// expects the browser to show an echo. `requests` keeps every kind of
+/// request that was captured, header by header: the typed navigation,
+/// `fetch()`, a JSON POST, `XMLHttpRequest`, and a navigation over HTTP/1.1.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BrowserCapture {
@@ -128,6 +173,11 @@ pub struct BrowserCapture {
     pub ja4: String,
     /// The lists the JA4 is computed from, written out.
     pub ja4_r: String,
+    /// The lists of the typed navigation's `ClientHello` in the order they
+    /// were sent, which JA4 partly sorts away. `None` in a capture recorded
+    /// before 2026-12-21 (Chrome 155's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls: Option<CapturedTls>,
     /// The HTTP/2 fingerprint.
     pub akamai: String,
     /// The header names of a typed navigation over HTTP/2, in wire order.
@@ -455,7 +505,7 @@ mod tests {
         "ja4": "t13d1516h2_8daaf6152771_d8a2da3f94cd", "ja4_r": "t13d1516h2_x_y",
         "version": "13", "sni": "echo.kage.test", "alpn": ["h2", "http/1.1"],
         "ciphers": ["1301"], "extensions": ["0000"], "groups": ["001d"],
-        "signature_algorithms": ["0403"]
+        "signature_algorithms": ["0403"], "key_shares": ["001d"]
       },
       "http2": {
         "akamai": "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p",
