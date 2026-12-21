@@ -257,12 +257,18 @@ one on `jobs` (F269): it reads the whole table once, which took 0.1 s with
 the table in memory and 0.35 s from an SSD for one million jobs (a 780 MB
 table) in Postgres 17.11, so about 8 s per million jobs on a disk that
 reads 100 MB/s. Meanwhile a request that writes a job (`POST /v1/jobs`, a
-fetch carried on as a job, a job's progress) waits that long (Kage sets
-no statement or lock timeout; a caller's own timeout still counts). On a large `jobs` table, stop `kage` before the upgrade (step 2) or
+fetch carried on as a job, a job's progress) waits that long, and longer
+when a transaction that writes `jobs` was open as the build began: the
+build waits for it first, and the writes after it queue behind the
+build (Kage sets no statement or lock timeout; a caller's own timeout
+still counts). On a large `jobs` table, stop `kage` before the upgrade (step 2) or
 expect that wait. Do not make the index beforehand: 0021 has no
 `IF NOT EXISTS`, and the migration would then fail. Later migrations build
 their indexes with `CONCURRENTLY`, which holds no writes (a test of the
-store checks every migration after 0022).
+store checks every migration after 0022). An upgrade from 1.x also runs
+0014 and 0017, which add a unique constraint to `crawl_frontier` and
+`bandwidth_usage`: those hold reads of the table as well while the index
+is built, one more reason to stop `kage` first.
 
 Going back. The older release's `migrate` refuses the newer schema and
 the stack does not start:
