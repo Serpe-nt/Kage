@@ -253,6 +253,52 @@ being replaced, or, in a pool of four or more under a suspected outage
 `no_persona` until the proxy answers a probe. `kage persona list` shows the
 persona's own readiness (active and warmed up), not its proxy's.
 
+## Cookie jars
+
+The http path keeps one cookie jar per proxy, written by the persona
+behind it (`http_cookies`, spec §6.4). `kage cookies` lists and clears
+those jars (F8). A browser's cookies are in the persona's profile, not
+in a jar: these commands neither show nor clear them, and the next
+handoff from the browser to the http path brings back what the profile
+holds for that origin. To be rid of a persona's browser cookies too,
+regenerate the persona.
+
+```bash
+kage cookies list                           # every jar; values hidden
+kage cookies list --proxy <id> --domain example.org --json
+kage cookies list --domain example.org --show-values
+kage cookies clear --proxy <id>             # one proxy's whole jar
+kage cookies clear --domain example.org     # the site in every jar
+kage cookies clear --proxy <id> --domain example.org
+```
+
+- **Values.** `list` never prints a cookie's value: the table shows its
+  length, the JSON `value_bytes`. `--show-values` prints them. They are
+  what the sites gave the personas (sessions, consent, bot-management
+  tokens), so keep them out of tickets and logs. Showing them writes the
+  audit event `cookies.show_values`, which names the filter and how many
+  were shown, never a value.
+- **A domain** is the domain and its subdomains (`example.org` takes
+  `shop.example.org`), in any case and with or without a leading dot; an
+  internationalised name is written in its ASCII form (`xn--...`).
+- **Clear while no server runs.** A running server holds each jar it
+  used in memory, keeps sending its cookies and writes the whole jar
+  back at its next save, so `clear` refuses while a server holds the
+  database's lock ("a kage server is running on this database"; nothing
+  is cleared). Stop the server (`docker compose stop kage`), clear, and
+  start it again. While the clear runs it holds the lock itself, so a
+  server started at that moment is refused as if another ran; start it
+  again. `list` may run next to a server and shows the jars as it last
+  saved them.
+- Each clear writes the audit event `cookies.clear` (its proxy as the
+  target, the domain and how many cookies were deleted). A clear whose
+  event cannot be written is done and shown, and the command exits 1
+  (spec §19).
+- A persona cleared of a site's cookies comes back to it as a browser
+  whose cookies were deleted, which a site may notice; clear for a
+  reason (a jar that keeps a block alive, a site's request), not as
+  routine.
+
 ## The live check
 
 `tests/live/personas.sh` is part of the gated live suite but not of the

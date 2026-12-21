@@ -20,7 +20,7 @@ pub use caches::{
     ResponseCacheEntry, ResponseCacheRepo, RobotsCacheEntry, RobotsCacheRepo, SiteExitRepo,
     SiteScoutRepo,
 };
-pub use cookies::HttpCookieRepo;
+pub use cookies::{HttpCookieRepo, JarCookie};
 pub use events::{BreakerRepo, HealthEventRepo, SelftestRepo};
 pub use fetch::{AttemptRepo, RequestRepo, ResultRepo};
 pub use jobs::{

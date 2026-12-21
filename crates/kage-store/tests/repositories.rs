@@ -2827,6 +2827,134 @@ fn http_cookie(domain: &str, name: &str) -> HttpCookie {
     }
 }
 
+/// The operator's view of the jars (`kage cookies`, F8): every jar, of
+/// whichever persona or none, narrowed to a proxy, a domain or both; the
+/// value never read unless asked for; and a delete by the same narrowing.
+#[allow(clippy::too_many_lines)]
+#[tokio::test]
+async fn the_operator_lists_and_clears_jars_by_proxy_and_domain() {
+    let db = TestDb::migrated().await;
+    let cookies = db.store.http_cookies();
+    let first = common::proxy("ref-1");
+    let second = common::proxy("ref-2");
+    db.store.proxies().insert(&first).await.unwrap();
+    db.store.proxies().insert(&second).await.unwrap();
+    let owner = common::persona(first.id);
+    db.store.personas().insert(&owner).await.unwrap();
+    let mut secret = http_cookie("www.example.org", "sid");
+    secret.value = "s3cr3t-value".to_owned();
+    secret.same_site = Some(CookieSameSite::Lax);
+    cookies
+        .replace(
+            first.id,
+            Some(owner.id),
+            &[secret.clone(), http_cookie("example.net", "b")],
+        )
+        .await
+        .unwrap();
+    cookies
+        .replace(
+            second.id,
+            None,
+            &[
+                http_cookie("example.org", "c"),
+                http_cookie("notexample.org", "d"),
+            ],
+        )
+        .await
+        .unwrap();
+
+    let all = cookies.list_jars(None, None, false).await.unwrap();
+    assert_eq!(all.len(), 4);
+    assert!(all.iter().all(|cookie| cookie.value.is_none()));
+    let sid = all.iter().find(|cookie| cookie.name == "sid").unwrap();
+    assert_eq!(sid.proxy, first.id);
+    assert_eq!(sid.persona, Some(owner.id));
+    assert_eq!(sid.value_bytes, 12);
+    assert_eq!(sid.same_site, Some(CookieSameSite::Lax));
+    // A jar in its own order.
+    let of_first: Vec<String> = cookies
+        .list_jars(Some(first.id), None, false)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|cookie| cookie.name)
+        .collect();
+    assert_eq!(of_first, ["sid", "b"]);
+    // A domain is the domain and its subdomains, in every jar, whatever
+    // its case and a leading dot.
+    let site = cookies
+        .list_jars(None, Some(".Example.ORG"), true)
+        .await
+        .unwrap();
+    let names: Vec<&str> = site.iter().map(|cookie| cookie.name.as_str()).collect();
+    assert_eq!(names.len(), 2);
+    assert!(names.contains(&"sid") && names.contains(&"c"), "{names:?}");
+    assert_eq!(
+        site.iter()
+            .find(|cookie| cookie.name == "sid")
+            .unwrap()
+            .value
+            .as_deref(),
+        Some("s3cr3t-value")
+    );
+    assert_eq!(
+        cookies
+            .list_jars(Some(second.id), Some("example.net"), false)
+            .await
+            .unwrap(),
+        []
+    );
+
+    // Both: one domain in one jar.
+    assert_eq!(
+        cookies
+            .delete_matching(Some(second.id), Some("www.example.org"))
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        cookies
+            .delete_matching(Some(first.id), Some("example.org"))
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(cookies.count(second.id).await.unwrap(), 2);
+    // A domain in every jar.
+    cookies
+        .replace(first.id, Some(owner.id), &[secret.clone()])
+        .await
+        .unwrap();
+    assert_eq!(
+        cookies
+            .delete_matching(None, Some("example.org"))
+            .await
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        cookies
+            .list_jars(None, None, false)
+            .await
+            .unwrap()
+            .iter()
+            .map(|cookie| cookie.domain.as_str())
+            .collect::<Vec<_>>(),
+        ["notexample.org"]
+    );
+    // One proxy's whole jar.
+    assert_eq!(
+        cookies
+            .delete_matching(Some(second.id), None)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(cookies.list_jars(None, None, false).await.unwrap(), []);
+}
+
 // One jar followed through its whole life: each step needs the one before.
 #[allow(clippy::too_many_lines)]
 #[tokio::test]
