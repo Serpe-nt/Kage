@@ -1,0 +1,95 @@
+# ADR 0022: Kage builds BoringSSL with one patch of its own, for Firefox's ECH GREASE
+
+Status: accepted on 2026-12-21 by the owner: "Patch the TLS library
+in-repo". It amends [ADR 0007](0007-wreq-stable-line-exact-pins.md) for
+one crate, `btls-sys`, and closes the known difference
+[ADR 0017](0017-level-one-on-kages-own-profiles.md) had recorded.
+
+## Context
+
+A browser without an ECH configuration for a site sends a GREASE
+`encrypted_client_hello` (`fe0d`): random bytes in the shape of a real
+one. Measured against Kage's echo on loopback, 2026-12-21:
+
+| | connections | payload length |
+|---|---|---|
+| Camoufox 156.0.1 (NSS) | 24, to two names | 240 on every one |
+| `firefox_156` on stock btls-sys 0.5.6 (BoringSSL) | 30 | 144, 176, 208 and 240 (7, 6, 11 and 6) |
+
+The key derivation function (HKDF-SHA256), the key's length (32) and the
+random choice of the AEAD are the same on both. BoringSSL draws the
+length per connection in `setup_ech_grease`
+(`ssl/encrypted_client_hello.cc`):
+`32 * random_size(4, 7) + aead_overhead(aead)`. That is right for Chrome,
+which is BoringSSL, and wrong for Firefox: about three connections in
+four carried a length Firefox was never seen to send, and different
+lengths from one client show it as well. No option of BoringSSL, btls
+0.5.6 or wreq 0.16.1 sets it.
+
+## Decision
+
+1. **One patch.** `patches/boringssl/ech-grease-firefox.patch` pads the
+   payload to 240 bytes on every connection of a context whose GREASE
+   (RFC 8701) is off, and keeps the random length of one whose GREASE is
+   on. Nothing else of BoringSSL changes.
+2. **The coupling to GREASE, and why.** An option of its own would need
+   the setter bound in btls and exposed in wreq, three patched crates
+   instead of none. "ECH GREASE on, GREASE off" describes NSS: Firefox
+   sends the first and never the second, and Chrome sends both. Among wreq-util 0.2.0's profiles it holds for 18, all of them
+   Firefox's: Chrome, Opera and Safari turn GREASE on, and `OkHttp` sends
+   no ECH GREASE. `random_aes_hw_override`, which only Firefox's profiles
+   set too, cannot carry it: wreq turns it into a plain AES override per
+   connection, which Chrome's profiles set as well. A test lists the
+   profiles the patch pads and requires exactly those 18
+   (`only_firefox_profiles_send_ech_grease_without_grease`): a wreq-util
+   in which another browser's profile sends ECH GREASE without GREASE
+   fails it, and this decision is taken again.
+3. **Derived at build time, not vendored.** The crate is 30 MB unpacked
+   (5.2 MB packed), nearly all of it BoringSSL. `btls-sys` can build a
+   tree given from outside (`BORING_BSSL_SOURCE_PATH`,
+   `BORING_BSSL_ASSUME_PATCHED`), so `scripts/boringssl-source.sh` derives
+   one: the crates.io tarball of the version `Cargo.lock` pins, checked
+   against the lockfile's sha256; the four patches btls-sys applies
+   itself, in its order; then Kage's. `Cargo.lock` and `deny.toml` do not
+   change, and there is no `[patch.crates-io]`, fork or git dependency.
+4. **Fails closed.** `.cargo/config.toml` names the tree for every cargo
+   command. Without it btls-sys has no source and its build fails.
+   btls-sys looks at the variable only, not at the files, so the tree's
+   directory is named after the hash of Kage's patches: a changed patch
+   is a changed path and a rebuild. The build script of `kage-http`
+   refuses a tree that is missing, was derived from another btls-sys or
+   other patches, or that btls-sys would patch again. Every recipe that
+   compiles Rust derives the tree first, as does the image build, and
+   `scripts/boringssl-source.test.mjs` holds them to it. `just deny`
+   derives it afresh and compares the tree in use file by file.
+5. **The gate holds it.** The fingerprint gate requires the capture's
+   payload length, 240, of `firefox_156` on 24 fresh connections, and
+   that `chrome_149` still varies among BoringSSL's four.
+
+## Consequences
+
+- **A bump of btls-sys, or of wreq or btls that moves it, is a re-patch.**
+  Check the list of patches its `build/main.rs` applies against
+  `UPSTREAM_PATCHES` in the script, rebase Kage's patch if it no longer
+  applies (the script fails), put the new path
+  (`scripts/boringssl-source.sh --path`) into `.cargo/config.toml`, and
+  run the gate. `docs/runbooks/fingerprint-echo.md` has the steps.
+- **The tree without Kage's patch is what stock btls-sys builds.**
+  Compared on 2026-12-21 with the source btls-sys had patched itself in a
+  stock build: 1435 files, none different. The fixtures of the 48 mapped
+  profiles pass unchanged on the patched build.
+- `cargo-deny` and `cargo-audit` judge btls-sys 0.5.6 as crates.io ships
+  it and cannot see the patch. `docs/versions.md` records its hash, and
+  an advisory on BoringSSL or btls-sys is checked against the patched
+  code by hand.
+- The licences travel with the tree (BoringSSL's Apache-2.0 `LICENSE`,
+  btls-sys's MIT as `LICENSE-btls-sys`), and `just sbom` records BoringSSL
+  as a component of btls-sys with the patch as its pedigree.
+- A crate that uses wreq without `kage-http` (`kage-browser`, which talks
+  to the sidecar) is not checked for a stale tree when built alone. The
+  `kage` binary always contains `kage-http` and always is.
+- The patch goes once a published wreq has an option for the length. An
+  issue asking for one is drafted; posting it is the owner's decision.
+- Rejected: turning ECH GREASE off (no `fe0d` at all is a larger
+  difference); level 1 off; accepting the difference; vendoring the crate
+  (30 MB for one line).

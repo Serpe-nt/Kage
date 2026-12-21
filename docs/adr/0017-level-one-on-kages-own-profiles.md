@@ -79,15 +79,14 @@ What the pinned crates can express (wreq 0.16.1, wreq-util 0.2.0, btls
    `compress_certificate`, `record_size_limit`, `delegated_credentials`,
    `supported_versions`, `psk_key_exchange_modes`,
    `renegotiation_info`, with a GREASE version written as `0x0a0a`); the
-   key derivation function and the key's length of the GREASE
-   `encrypted_client_hello`; the Akamai string and the priority
+   key derivation function and the lengths of the key and the payload of
+   the GREASE `encrypted_client_hello`; the Akamai string and the priority
    fields of the navigation's `HEADERS` frame; the typed navigation's
    headers with their names, order and values, over HTTP/2 and over
    HTTP/1.1 (names as spelled there). The `ClientHello` is also compared
    on 24 fresh connections, half of them to a second name: what
    BoringSSL draws per connection (the AEAD of the GREASE
-   `encrypted_client_hello` and its payload length) must move nothing
-   else. The AEAD is drawn per connection by Firefox too (AES-128-GCM or
+   `encrypted_client_hello`) must move nothing else. The AEAD is drawn per connection by Firefox too (AES-128-GCM or
    ChaCha20-Poly1305, 14 and 10 of 24 Camoufox connections), and
    wreq-util's `random_aes_hw_override` does the same.
 3. **Firefox 156 now.** `firefox_156` is `firefox_151` with Firefox
@@ -152,12 +151,10 @@ What the pinned crates can express (wreq 0.16.1, wreq-util 0.2.0, btls
 - The capture format gains `tls` (with `extension_bodies` and `ech`) and
   `headers_priority`; the Chrome 155 capture, recorded before, has none,
   and a verified major must have them.
-- A known difference: the length of the GREASE `encrypted_client_hello`
-  payload. Camoufox 156 sent 240 bytes on each of 24 connections; the
-  pinned BoringSSL draws 144, 176, 208 or 240 per connection (30
-  connections: 7, 6, 11 and 6), and wreq has no option for it. The gate
-  accepts BoringSSL's four values; whether level 1 ships with this
-  difference is the owner's call (pending at the time of writing).
+- The length of the GREASE `encrypted_client_hello` payload needed a
+  patch to BoringSSL: Firefox sends 240 bytes on every connection, stock
+  BoringSSL one of four lengths, and wreq has no option for it
+  ([ADR 0022](0022-patched-boringssl-for-firefox-ech.md)).
 - Not compared, as a known limit: the `HEADERS` priority of requests
   other than the typed navigation. `firefox_156` sends weight 42 on each
   of its requests, subresources too when `http.fetch_subresources` is

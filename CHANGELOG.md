@@ -54,6 +54,16 @@ version's date is the day, in UTC, its tag was made.
   rather than `no_persona`, and is not retried. The http path refuses a
   persona whose `User-Agent` names another major than its profile
   presents.
+- **BoringSSL is built with one patch of Kage's (ADR 0022).** Firefox pads
+  its GREASE `encrypted_client_hello` to 240 bytes on every connection;
+  BoringSSL draws one of four lengths, and wreq has no option for it. The
+  patch pads it for the Firefox profiles and leaves Chrome's random.
+  Building Kage from source now needs the tree that
+  `scripts/boringssl-source.sh` derives from the pinned btls-sys tarball:
+  `just` recipes and the image build derive it, and a plain `cargo build`
+  without it fails and says what to run. `cargo-deny` and `cargo-audit`
+  cannot see the patch; `docs/versions.md` records its hash and the SBOM
+  lists it.
 - **The fingerprint echo records key shares, and a browser capture the
   `ClientHello`'s lists.** The echo's `tls.key_shares` holds the groups
   of the client's key shares, in order. `just capture-browser-fingerprint`
