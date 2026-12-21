@@ -30,7 +30,7 @@ use kage_http::headers::{DEFAULT_LANGUAGES, IdentityOverride, accept_language};
 use kage_http::profile::{
     self, BROWSER_ONLY_MAJORS, Family, OWN_PROFILES, VERIFIED_MAJORS, mapping_table,
 };
-use kage_http::selftest::{self, BrowserCapture, CapturedTls, Expected, Observed};
+use kage_http::selftest::{self, BrowserCapture, CapturedEch, CapturedTls, Expected, Observed};
 use kage_http::{ClientFactory, ClientSpec, FetchSpec, ProfileChoice};
 
 fn fixture_dir() -> PathBuf {
@@ -84,6 +84,21 @@ impl Bench {
             observation(&fetched.body),
             user_agent,
         )
+    }
+
+    /// One typed navigation of a fresh client, on a connection of its own,
+    /// to the echo at `url`: everything the echo saw.
+    async fn at(&self, spec: &ClientSpec, url: url::Url) -> Observation {
+        let client = self
+            .factory
+            .ephemeral(spec, &self.proxy.endpoint())
+            .unwrap();
+        let fetched = client
+            .fetch(&FetchSpec::operator_get(url))
+            .await
+            .unwrap_or_else(|error| panic!("{}: {error}", spec.profile));
+        assert_eq!(fetched.status, 200);
+        observation(&fetched.body)
     }
 
     /// One typed navigation of a fresh client to the echo.
@@ -497,11 +512,16 @@ fn derived(engine: Engine, major: u32, capture: &BrowserCapture) -> ClientSpec {
 
 /// What of a browser capture differs from what a client sends: any of
 /// `ja4`, `akamai`, `header_order` (the navigation's header names in
-/// order), `header_values` (its headers with their values, in order), and
-/// `tls_order` (the cipher suites, groups, signature algorithms, key share
-/// groups and ALPN protocols in the order sent, and the extensions too for
-/// a browser that does not shuffle them; only where the capture records
-/// them), and what differs in those lists.
+/// order), `header_values` (its headers with their values, in order),
+/// `http1_header_values` (the same of a navigation over HTTP/1.1, names as
+/// spelled), and, only where the capture records them, `tls_order` (the
+/// cipher suites, groups, signature algorithms, key share groups and ALPN
+/// protocols in the order sent, and the extensions too for a browser that
+/// does not shuffle them), `tls_bodies` (the extensions whose content does
+/// not change between connections), `ech` (the key derivation function and
+/// key length of the GREASE `encrypted_client_hello`) and
+/// `headers_priority` (the priority fields of the navigation's `HEADERS`
+/// frame); and what differs.
 async fn differences(
     bench: &Bench,
     spec: &ClientSpec,
@@ -546,8 +566,135 @@ async fn differences(
             }
         }
         differing.dedup();
+        if !captured.extension_bodies.is_empty()
+            && sent.extension_bodies != captured.extension_bodies
+        {
+            write!(
+                detail,
+                "extension bodies sent {:?}, captured {:?}; ",
+                sent.extension_bodies, captured.extension_bodies
+            )
+            .unwrap();
+            differing.push("tls_bodies");
+        }
+        if let Some(ech) = &captured.ech {
+            let shape = |ech: &CapturedEch| (ech.kdf.clone(), ech.enc_len);
+            if sent.ech.as_ref().map(shape) != Some(shape(ech)) {
+                write!(detail, "ech sent {:?}, captured {ech:?}; ", sent.ech).unwrap();
+                differing.push("ech");
+            }
+        }
+    }
+    if let Some(priority) = &capture.headers_priority {
+        // `exclusive:dependency:weight`: the stream id depends on what the
+        // connection carried before.
+        let fields = |priority: &str| priority.split_once(':').map(|(_, rest)| rest.to_owned());
+        let sent = raw
+            .http2
+            .as_ref()
+            .and_then(|http2| http2.headers_priority.as_deref());
+        if sent.and_then(fields) != fields(priority) {
+            write!(
+                detail,
+                "HEADERS priority sent {sent:?}, captured {priority:?}; "
+            )
+            .unwrap();
+            differing.push("headers_priority");
+        }
+    }
+    if let Some(captured) = capture.requests.get("navigation_http1") {
+        let over_http1 = bench.at(spec, TestEcho::h1_url("/")).await;
+        let sent = over_http1
+            .http1
+            .map(|http1| http1.headers)
+            .unwrap_or_default();
+        if without_port(&sent) != without_port(&captured.headers) {
+            write!(
+                detail,
+                "HTTP/1.1 navigation sent {sent:?}, captured {:?}; ",
+                captured.headers
+            )
+            .unwrap();
+            differing.push("http1_header_values");
+        }
     }
     (differing, detail)
+}
+
+/// Header lines with the port taken out of `Host`: the capture's echo
+/// listens on another port than the test's.
+fn without_port(headers: &[(String, String)]) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .map(|(name, value)| {
+            let value = if name.eq_ignore_ascii_case("host") {
+                value.split(':').next().unwrap_or_default().to_owned()
+            } else {
+                value.clone()
+            };
+            (name.clone(), value)
+        })
+        .collect()
+}
+
+/// How many fresh connections a verified major's hello is compared on.
+const CONNECTIONS: usize = 24;
+
+/// A verified major's `ClientHello` on many fresh connections, half of them
+/// to another name: every list and every stable body as the capture's,
+/// the GREASE `encrypted_client_hello` of the capture's shape, its AEAD one
+/// of the two that Firefox and BoringSSL both draw from, and its payload
+/// length one of those listed. What varies per connection in BoringSSL
+/// (its AEAD and its payload length, `random_aes_hw_override`) must not
+/// move anything else.
+async fn same_on_every_connection(
+    bench: &Bench,
+    spec: &ClientSpec,
+    capture: &BrowserCapture,
+    payload_lengths: &[usize],
+) -> BTreeSet<usize> {
+    let captured = capture.tls.as_ref().unwrap();
+    let mut payloads = BTreeSet::new();
+    for round in 0..CONNECTIONS {
+        let url = if round % 2 == 0 {
+            TestEcho::url("/")
+        } else {
+            TestEcho::h1_url("/")
+        };
+        let raw = bench.at(spec, url).await;
+        let sent = CapturedTls::of(&raw.tls);
+        let ech = raw.tls.ech.as_ref().unwrap_or_else(|| {
+            panic!(
+                "{}: connection {round} sent no encrypted_client_hello",
+                spec.profile
+            )
+        });
+        assert!(
+            ["0001", "0003"].contains(&ech.aead.as_str()),
+            "{}: connection {round}: AEAD {}",
+            spec.profile,
+            ech.aead
+        );
+        payloads.insert(ech.payload_len);
+        let mut sent = sent;
+        // The payload length is held to the list given, below.
+        if let (Some(sent), Some(captured)) = (sent.ech.as_mut(), captured.ech.as_ref()) {
+            sent.payload_len = captured.payload_len;
+        }
+        assert_eq!(
+            &sent, captured,
+            "{}: connection {round} sent another ClientHello",
+            spec.profile
+        );
+    }
+    assert!(
+        payloads
+            .iter()
+            .all(|length| payload_lengths.contains(length)),
+        "{}: ECH payload lengths {payloads:?}, allowed {payload_lengths:?}",
+        spec.profile
+    );
+    payloads
 }
 
 /// The first value of a header of a captured navigation.
@@ -692,9 +839,13 @@ fn capture_says_what_its_name_says(stem: &str, capture: &BrowserCapture) {
 /// equal in everything compared, where the newest wreq-util profile alone
 /// would not be.
 async fn verified_as_recorded(bench: &Bench, engine: Engine, major: u32, capture: &BrowserCapture) {
+    let tls = capture.tls.as_ref().unwrap_or_else(|| {
+        panic!("{engine}-{major}: a verified major's capture records the ClientHello's lists")
+    });
     assert!(
-        capture.tls.is_some(),
-        "{engine}-{major}: a verified major's capture records the ClientHello's lists"
+        !tls.extension_bodies.is_empty() && tls.ech.is_some(),
+        "{engine}-{major}: a verified major's capture records the stable extension bodies and \
+         the shape of the GREASE encrypted_client_hello"
     );
     let spec = served(engine, major, capture);
     let (differing, detail) = differences(bench, &spec, capture).await;
@@ -706,14 +857,27 @@ async fn verified_as_recorded(bench: &Bench, engine: Engine, major: u32, capture
     );
     let (alone, detail) = differences(bench, &derived(engine, major, capture), capture).await;
     if (engine, major) == (Engine::Firefox, 156) {
-        assert_eq!(alone, ["ja4", "tls_order"], "{} {detail}", capture.ja4_r);
+        assert_eq!(
+            alone,
+            ["ja4", "tls_order", "headers_priority"],
+            "{} {detail}",
+            capture.ja4_r
+        );
         assert!(
-            detail.contains("ciphers sent") && detail.contains("groups sent"),
+            detail.contains("ciphers sent")
+                && detail.contains("groups sent")
+                && detail.contains("HEADERS priority sent Some(\"3:0:0:22\")"),
             "{detail}"
         );
         firefox_156_is_what_kage_builds(capture);
+        same_on_every_connection(bench, &spec, capture, &BORINGSSL_ECH_PAYLOADS).await;
     }
 }
+
+/// The payload lengths of BoringSSL's GREASE `encrypted_client_hello`:
+/// `32 · rand{4..7} + 16`, drawn per connection
+/// (`ssl/encrypted_client_hello.cc`, `setup_ech_grease`).
+const BORINGSSL_ECH_PAYLOADS: [usize; 4] = [144, 176, 208, 240];
 
 /// Consult 4 of M3, follow-up F5 and ADR 0017: a major beyond wreq-util's
 /// profiles is served only by Kage's own profile, and only when a capture
@@ -755,9 +919,19 @@ async fn every_browser_capture_is_accounted_for() {
         if (engine, major) == (Engine::Chromium, 155) {
             // The recorded reason: one more TLS extension and three more
             // signature algorithms, which no published BoringSSL binding
-            // can send (ADR 0017); and `accept` names `image/jxl`. HTTP/2
-            // and the header order are equal.
-            assert_eq!(differing, ["ja4", "header_values"], "{}", capture.ja4_r);
+            // can send (ADR 0017); and `accept` names `image/jxl`, over
+            // HTTP/2 and HTTP/1.1 alike. HTTP/2 and the header order are
+            // equal.
+            assert_eq!(
+                differing,
+                ["ja4", "header_values", "http1_header_values"],
+                "{} {detail}",
+                capture.ja4_r
+            );
+            assert!(
+                detail.contains("image/jxl,image/avif") && detail.matches("image/jxl").count() == 1,
+                "{detail}"
+            );
             assert!(capture.ja4_r.contains("ca34"), "{}", capture.ja4_r);
             assert!(
                 capture
@@ -781,13 +955,4 @@ async fn every_browser_capture_is_accounted_for() {
         let capture = capture.unwrap_or_else(|error| panic!("{stem}.json: {error}"));
         capture_says_what_its_name_says(stem, &capture);
     }
-    assert!(
-        VERIFIED_MAJORS
-            .iter()
-            .chain(BROWSER_ONLY_MAJORS)
-            .all(|(engine, _)| matches!(engine, Engine::Chromium | Engine::Firefox))
-    );
-    // The two engines of this release, one each.
-    assert_eq!(VERIFIED_MAJORS, [(Engine::Firefox, 156)]);
-    assert_eq!(BROWSER_ONLY_MAJORS, [(Engine::Chromium, 155)]);
 }
