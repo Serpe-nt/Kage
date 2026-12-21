@@ -13,6 +13,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::Duration as Span;
 use common::Harness;
+use kage_browser::contract::{ConsentAnswer, ConsentOptions};
 use kage_browser::{BrowserError, Navigation};
 use kage_core::config::{
     DelayRange, GapConfig, SelftestPageConfig, SelftestPageKind, VisitRange, WarmupSite,
@@ -341,6 +342,10 @@ struct FakeGate {
     verdict: Mutex<Option<Outcome>>,
     asked: Mutex<Vec<String>>,
     judged: Mutex<Vec<(PersonaId, String, bool)>>,
+    /// The consent options handed out for each visit, told apart by their
+    /// `look_ms`, and the ones each visit's count was noted under.
+    consent_given: Mutex<Vec<Option<u64>>>,
+    consent_noted: Mutex<Vec<Option<u64>>>,
     /// Permits that are out.
     live: Arc<AtomicUsize>,
 }
@@ -391,6 +396,32 @@ impl BrowserGate for FakeGate {
             outcome: self.verdict.lock().unwrap().unwrap_or(Outcome::Ok),
             status: Some(200),
         })
+    }
+
+    fn consent(&self, _domain: &str) -> Option<ConsentOptions> {
+        // Each call answers differently, as a policy reloaded between the
+        // visit and its count would.
+        let mut given = self.consent_given.lock().unwrap();
+        let look = Some(u64::try_from(given.len()).unwrap() + 1);
+        given.push(look);
+        Some(ConsentOptions {
+            answer: ConsentAnswer::Reject,
+            look_ms: look,
+            platforms: Vec::new(),
+            text: None,
+        })
+    }
+
+    fn note_consent(
+        &self,
+        _persona: &Persona,
+        asked: Option<&ConsentOptions>,
+        _navigation: Result<&Navigation, &BrowserError>,
+    ) {
+        self.consent_noted
+            .lock()
+            .unwrap()
+            .push(asked.and_then(|asked| asked.look_ms));
     }
 }
 
@@ -507,6 +538,20 @@ async fn warm_up_visits_ask_the_gate_first_and_are_judged_by_it() {
     let again = contexts.acquire(&persona, &endpoint).await.unwrap();
     assert_eq!(again.context(), working);
     again.close().await;
+
+    // Each visit asked the gate which consent answer to give, and what came
+    // of it is counted under the options that visit sent (F89).
+    let given = gate.consent_given.lock().unwrap().clone();
+    assert_eq!(given, [Some(1), Some(2)]);
+    assert_eq!(*gate.consent_noted.lock().unwrap(), given);
+    let sent: Vec<Option<u64>> = harness.chromium.with(|sidecar| {
+        sidecar
+            .navigated
+            .iter()
+            .map(|request| request["behavior"]["consent"]["look_ms"].as_u64())
+            .collect()
+    });
+    assert_eq!(sent, given);
 }
 
 #[tokio::test]

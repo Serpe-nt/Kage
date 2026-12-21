@@ -2637,6 +2637,12 @@ impl Pipeline {
             flow: course.order.flow.clone(),
             arrival: course.order.arrival.clone(),
             tab: course.order.tab.clone(),
+            // The recognisers in force now: a reload reaches the next
+            // attempt (F89).
+            consent: crate::executor::consent_options(
+                &self.verdicts.policies().current().consent,
+                course.policy.consent,
+            ),
         }
     }
 

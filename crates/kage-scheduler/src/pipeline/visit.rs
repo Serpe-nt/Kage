@@ -9,8 +9,8 @@
 
 use std::time::Duration;
 
-use kage_browser::contract::{PageResult, ScrollEnd};
-use kage_core::domain::{BehaviorDone, ConsoleEntry, PacingApplied, Visit};
+use kage_browser::contract::{ConsentReport, PageResult, ScrollEnd};
+use kage_core::domain::{BehaviorDone, ConsentDone, ConsoleEntry, PacingApplied, Visit};
 use kage_core::outcome::Outcome;
 
 use super::PacingReport;
@@ -65,6 +65,34 @@ fn behavior(applied: &BehaviorApplied, page: Option<&PageResult>) -> BehaviorDon
         referer_strategy: applied.referer_strategy,
         moves: done.map(|done| done.moves),
         notches: done.map(|done| done.notches),
+        consent: done.and_then(|done| done.consent.as_ref()).map(consent),
+    }
+}
+
+/// A platform's name as a result keeps it: an id of the shape
+/// `consent-dialogs.yaml` allows, else `other`, so that a sidecar cannot
+/// put text of its own into a result (F89).
+fn platform_kept(name: &str) -> String {
+    let mut chars = name.chars();
+    let shaped = chars
+        .next()
+        .is_some_and(|first| first.is_ascii_lowercase() || first.is_ascii_digit())
+        && name.len() <= 40
+        && chars.all(|char| {
+            char.is_ascii_lowercase() || char.is_ascii_digit() || char == '_' || char == '-'
+        });
+    if shaped { name } else { "other" }.to_owned()
+}
+
+/// What the persona saw of a consent dialog and answered (F89), as a
+/// result keeps it.
+fn consent(report: &ConsentReport) -> ConsentDone {
+    ConsentDone {
+        outcome: report.outcome.as_str().to_owned(),
+        platform: report.platform.as_deref().map(platform_kept),
+        asked: report.asked.as_str().to_owned(),
+        answered: report.answered.map(|answer| answer.as_str().to_owned()),
+        layer: report.layer.and_then(|layer| u8::try_from(layer).ok()),
     }
 }
 
@@ -112,5 +140,20 @@ pub(super) fn of_cached(stored: Visit, pacing: PacingApplied) -> Visit {
     Visit {
         pacing: Some(pacing),
         ..stored
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::platform_kept;
+
+    #[test]
+    fn a_platform_is_kept_only_in_the_shape_of_an_id() {
+        for name in ["onetrust", "text", "my_cmp-2"] {
+            assert_eq!(platform_kept(name), name);
+        }
+        for name in ["", "OneTrust", "<b>x</b>", "-a", &"a".repeat(41)] {
+            assert_eq!(platform_kept(name), "other", "{name}");
+        }
     }
 }

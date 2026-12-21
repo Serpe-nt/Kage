@@ -304,6 +304,7 @@ domains:
             domains: DomainPolicies::from_yaml(DOMAINS).unwrap(),
             pacing: PacingProfiles::from_yaml(HUMAN).unwrap(),
             signatures: kage_core::classifier::SignatureSet::from_yaml(SIGNATURES).unwrap(),
+            consent: kage_core::policy::ConsentDialogs::default(),
         }
     }
 

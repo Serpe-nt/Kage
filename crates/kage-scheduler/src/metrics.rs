@@ -17,6 +17,7 @@
 //! | `kage_robots_requests_total` | `result` | what came of asking for a `robots.txt`: `file`, `missing`, `unreachable`, `not_asked`, `no_scout` |
 //! | `kage_robots_denied_total` | `reason` | fetches that ended `robots_denied`: `rule`, `robots_unavailable`, `robots_no_scout`, `robots_enforced`, `robots_ignored` |
 //! | `kage_extract_duration_seconds` | | how long reading a page's document took |
+//! | `kage_consent_dialogs_total` | `engine`, `platform`, `outcome`, `layer` | what came of a persona's look for a consent dialog at level 3 (F89): `not_seen`, `answered`, `no_control`, `not_on_control`, `still_shown`; the platform is one `consent-dialogs.yaml` names, `text`, `none` when no dialog showed, `other` for a name it does not; `layer` is `1`, `2` where the persona opened the settings layer, `none` where no dialog showed |
 //!
 //! A domain is a label of unbounded cardinality in principle; in practice
 //! it is the set of sites the owner's projects fetch. Its values are
@@ -229,6 +230,20 @@ fn vendor_label(vendor: &str) -> String {
     } else {
         vendor.to_owned()
     }
+}
+
+/// A persona looked for a consent dialog on a page (F89). `platform` is
+/// already bounded by the caller: a name the navigation asked about,
+/// `text`, `none` or `other`; `layer` is `1`, `2` or `none`.
+pub fn consent(engine: &'static str, platform: &str, outcome: &'static str, layer: &'static str) {
+    metrics::counter!(
+        "kage_consent_dialogs_total",
+        "engine" => engine,
+        "platform" => platform.to_owned(),
+        "outcome" => outcome,
+        "layer" => layer,
+    )
+    .increment(1);
 }
 
 /// A fetch ended.

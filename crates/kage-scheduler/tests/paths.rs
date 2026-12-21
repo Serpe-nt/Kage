@@ -25,7 +25,7 @@ use kage_core::persona::{dwell, pacing_factor};
 use kage_core::schedule::budget::{BudgetLevel, BudgetRules};
 use kage_core::schedule::planner::Refusal;
 use kage_core::schedule::queue::Priority;
-use kage_persona::Via;
+use kage_persona::{BrowserGate, Via};
 use kage_proxy::machine::{ExitObservation, ProbeReport};
 use kage_scheduler::pipeline::JobFetch;
 use kage_scheduler::pipeline::attempt_seed;
@@ -2037,5 +2037,98 @@ async fn an_error_answer_the_browser_replaced_with_its_own_page_is_nobodys_block
         None
     );
     assert_eq!(facts.breaker, None);
+    lab.shut_down().await;
+}
+
+/// F89, D56: a human visit asks the browser to answer a consent dialog
+/// with the recognisers of `consent-dialogs.yaml` in force, refusing
+/// unless the site's policy says otherwise; a still visit asks nothing, a
+/// policy of `leave` asks nothing, and what the browser reports is kept
+/// with the result. A reload of the recognisers reaches the next page.
+#[tokio::test]
+async fn a_human_visit_answers_a_consent_dialog_as_the_sites_policy_says() {
+    let mut lab = Lab::start(3, 149, FAST).await;
+    let dir = lab.policies.dir().to_path_buf();
+    let consent_asked = |index: usize| {
+        lab.chromium
+            .with(|sidecar| sidecar.navigated[index]["behavior"]["consent"].clone())
+    };
+
+    // No recogniser configured: nothing is asked and nothing is reported.
+    let before = lab.pipeline.fetch(get("/before")).await.unwrap();
+    assert_eq!(before.outcome, Outcome::Ok, "{:?}", before.reason);
+    assert_eq!(consent_asked(0), serde_json::Value::Null);
+    assert_eq!(before.visit.behavior.clone().unwrap().consent, None);
+
+    // The shipped recognisers, reloaded: the next page refuses.
+    let shipped = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../policies/consent-dialogs.yaml");
+    std::fs::copy(&shipped, dir.join("consent-dialogs.yaml")).unwrap();
+    lab.policies.reload().unwrap();
+    let refused = lab.pipeline.fetch(get("/refused")).await.unwrap();
+    let asked = consent_asked(1);
+    assert_eq!(asked["answer"], "reject", "{asked}");
+    assert_eq!(asked["look_ms"], 0);
+    assert_eq!(asked["platforms"][0]["id"], "onetrust");
+    assert!(asked["text"]["reject"].as_array().unwrap().len() > 10);
+    let kept = refused.visit.behavior.clone().unwrap().consent.unwrap();
+    assert_eq!(
+        (
+            kept.outcome.as_str(),
+            kept.platform.as_deref(),
+            kept.asked.as_str()
+        ),
+        ("answered", Some("onetrust"), "reject")
+    );
+    assert_eq!(kept.answered.as_deref(), Some("reject"));
+    assert_eq!(kept.layer, Some(2));
+    // A warm-up visit of the site asks the same (owner, 2026-12-21).
+    let warm = lab.gate.consent(SITE).unwrap();
+    assert_eq!(serde_json::to_value(&warm).unwrap(), asked);
+
+    // A site whose policy accepts, and one whose policy leaves the dialog.
+    std::fs::write(
+        dir.join("domains.yaml"),
+        FAST.replace(
+            "domains: {}",
+            &format!("domains:\n  {SITE}:\n    consent: accept\n"),
+        ),
+    )
+    .unwrap();
+    lab.policies.reload().unwrap();
+    lab.pipeline.fetch(get("/accepted")).await.unwrap();
+    assert_eq!(consent_asked(2)["answer"], "accept");
+    assert_eq!(
+        lab.gate
+            .consent(SITE)
+            .map(|options| options.answer.as_str()),
+        Some("accept")
+    );
+    std::fs::write(
+        dir.join("domains.yaml"),
+        FAST.replace(
+            "domains: {}",
+            &format!("domains:\n  {SITE}:\n    consent: leave\n"),
+        ),
+    )
+    .unwrap();
+    lab.policies.reload().unwrap();
+    let left = lab.pipeline.fetch(get("/left")).await.unwrap();
+    assert_eq!(consent_asked(3), serde_json::Value::Null);
+    assert_eq!(left.visit.behavior.clone().unwrap().consent, None);
+    assert_eq!(lab.gate.consent(SITE), None);
+
+    // A still visit (level 2) sends no input, so it answers nothing.
+    std::fs::write(dir.join("domains.yaml"), FAST).unwrap();
+    lab.policies.reload().unwrap();
+    let still = lab.pipeline.fetch(at(Level::Fast, "/still")).await.unwrap();
+    assert_eq!(still.outcome, Outcome::Ok, "{:?}", still.reason);
+    let last = lab.chromium.with(|sidecar| sidecar.navigated.len()) - 1;
+    assert_eq!(consent_asked(last), serde_json::Value::Null);
+    assert_eq!(
+        lab.chromium
+            .with(|sidecar| sidecar.navigated[last]["behavior"]["mode"].clone()),
+        "still"
+    );
     lab.shut_down().await;
 }

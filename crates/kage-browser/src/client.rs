@@ -61,6 +61,15 @@ const DEFAULT_NAVIGATE_TIMEOUT: Duration = Duration::from_secs(60);
 /// (spec §10.4).
 const HUMAN_DWELL_CAP: Duration = Duration::from_secs(45);
 
+/// What a navigation that asks for an answer to a consent dialog may take
+/// beyond its look (F89): the sidecar contract's
+/// `CONSENT_ANSWER_ALLOWANCE_MS`, which the sidecar's own bound adds too.
+const CONSENT_ANSWER_ALLOWANCE: Duration = Duration::from_secs(30);
+
+/// The look for a consent dialog where the request does not say: the
+/// contract's default.
+const DEFAULT_CONSENT_LOOK: Duration = Duration::ZERO;
+
 /// What a navigation may take beyond its own times: the flick that is
 /// under way when the patience ends, the captures, and the way there and
 /// back.
@@ -114,7 +123,8 @@ pub fn selftest_bound(request: &SelftestRequest) -> Duration {
 
 /// The longest a navigation takes when everything in it takes as long as
 /// it may: reaching the page (`timeout_ms`), the scrolling (the patience
-/// the request gives it, when it gives one) and the dwell, and a margin.
+/// the request gives it, when it gives one), the dwell, the answer to a
+/// consent dialog where one is asked for, and a margin.
 ///
 /// It is derived from the request and from nothing else. A visit of a page
 /// is never ended by a time that is the same for every page (follow-up
@@ -131,7 +141,13 @@ pub fn navigation_bound(request: &NavigateRequest) -> Duration {
             Some(DwellMode::Human) => HUMAN_DWELL_CAP,
             Some(DwellMode::Fixed) | None => fixed_dwell,
         };
-        patience + dwell
+        let consent = behavior.consent.as_ref().map_or(Duration::ZERO, |consent| {
+            consent
+                .look_ms
+                .map_or(DEFAULT_CONSENT_LOOK, Duration::from_millis)
+                + CONSENT_ANSWER_ALLOWANCE
+        });
+        patience + dwell + consent
     });
     reach + on_the_page + NAVIGATION_MARGIN
 }

@@ -670,6 +670,23 @@ impl BrowserGate for SchedulerGate {
         }
     }
 
+    fn consent(&self, domain: &str) -> Option<kage_browser::contract::ConsentOptions> {
+        self.verdicts.consent(domain)
+    }
+
+    fn note_consent(
+        &self,
+        persona: &Persona,
+        asked: Option<&kage_browser::contract::ConsentOptions>,
+        navigation: Result<&Navigation, &BrowserError>,
+    ) {
+        // What came of a consent dialog the visit asked about is counted as
+        // for a human visit of a request (F89).
+        if let Ok(Navigation::Page(page)) = navigation {
+            crate::executor::note_consent_asked(persona.engine.as_str(), asked, page);
+        }
+    }
+
     async fn judge(
         &self,
         persona: &Persona,

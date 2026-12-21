@@ -773,6 +773,27 @@ fn a_navigation_may_take_what_reaching_the_page_the_patience_and_the_dwell_take(
         with(&|request| request["behavior"] = json!({ "dwell": "human" })),
         secs(60 + 45 + 30)
     );
+    // An answer to a consent dialog: its look and what the hand takes
+    // after it, the same as the sidecar's own bound adds (F89).
+    let consenting = |look: Option<u64>| {
+        with(&|request| {
+            let mut consent = json!({ "answer": "reject", "platforms": [] });
+            if let Some(look) = look {
+                consent["look_ms"] = json!(look);
+            }
+            request["behavior"] =
+                json!({ "dwell": "human", "patience_ms": 6_000, "consent": consent });
+        })
+    };
+    assert_eq!(consenting(Some(10_000)), secs(60 + 6 + 45 + 10 + 30 + 30));
+    assert_eq!(consenting(None), secs(60 + 6 + 45 + 30 + 30));
+    let contract = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../sidecar/packages/contract/src/consent.ts"),
+    )
+    .unwrap();
+    assert!(contract.contains("export const CONSENT_ANSWER_ALLOWANCE_MS = 30_000;"));
+    assert!(contract.contains("export const DEFAULT_CONSENT_LOOK_MS = 0;"));
 }
 
 #[test]

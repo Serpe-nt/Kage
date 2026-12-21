@@ -513,6 +513,7 @@ mod tests {
             domains: DomainPolicies::from_yaml(domains).unwrap(),
             pacing: PacingProfiles::from_yaml(PACING).unwrap(),
             signatures: kage_core::classifier::SignatureSet::from_yaml(SIGNATURES).unwrap(),
+            consent: kage_core::policy::ConsentDialogs::default(),
         }
     }
 

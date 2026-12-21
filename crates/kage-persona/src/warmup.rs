@@ -30,7 +30,7 @@
 
 use kage_browser::Navigation;
 use kage_browser::contract::{
-    BehaviorMode, BehaviorOptions, CaptureOptions, DwellMode, Entry, EntryStrategy,
+    BehaviorMode, BehaviorOptions, CaptureOptions, ConsentOptions, DwellMode, Entry, EntryStrategy,
     NavigateRequest, NavigationErrorCode, Wait, WaitUntil,
 };
 use kage_core::alert::AlertSeverity;
@@ -91,6 +91,7 @@ fn visit_request(
     visit: &PlannedVisit,
     timeout_ms: Option<u64>,
     patience: &PatienceConfig,
+    consent: Option<ConsentOptions>,
 ) -> NavigateRequest {
     let seed = Seed::derive(
         "warmup-visit",
@@ -115,6 +116,9 @@ fn visit_request(
             scroll_depth: Some(seed.child("scroll").rng().uniform(shallow, deep)),
             seed: Some(seed.to_string()),
             wander: Some(true),
+            // A warm-up visit answers a consent dialog as a human visit
+            // does, as the site's policy says (F89; owner, 2026-12-21).
+            consent,
         }),
         capture: CaptureOptions {
             console: false,
@@ -295,10 +299,17 @@ impl PersonaManager {
         domains.record_request(persona, &domain).await?;
         let timeout_ms =
             u64::try_from(self.config.selftest.browser.page_timeout.get().as_millis()).ok();
+        let consent = self.gate().and_then(|gate| gate.consent(&domain));
         let navigation = sidecar
             .navigate_checked(
                 context,
-                &visit_request(persona, visit, timeout_ms, &self.config.browser.patience),
+                &visit_request(
+                    persona,
+                    visit,
+                    timeout_ms,
+                    &self.config.browser.patience,
+                    consent.clone(),
+                ),
                 self.config.security.ssrf(),
                 usize::try_from(self.config.http.max_redirects).unwrap_or(usize::MAX),
             )
@@ -315,6 +326,7 @@ impl PersonaManager {
         }
         // The request went out, or may have: the visit is done either way.
         let (outcome, status) = if let Some(gate) = self.gate() {
+            gate.note_consent(persona, consent.as_ref(), navigation.as_ref());
             let judged = gate.judge(persona, &domain, navigation.as_ref()).await?;
             (judged.outcome, judged.status.map(i64::from))
         } else {
@@ -475,11 +487,28 @@ mod tests {
         };
 
         let patience = PatienceConfig::default();
-        let request = visit_request(&persona, &visit(2), Some(45_000), &patience);
+        let request = visit_request(&persona, &visit(2), Some(45_000), &patience, None);
 
         assert_eq!(request.url, "https://de.wikipedia.org/wiki/Special:Random");
         assert_eq!(request.timeout_ms, Some(45_000));
         let behavior = request.behavior.clone().unwrap();
+        // Without a gate to ask, no consent dialog is looked for; with the
+        // site's options, the visit asks for them as they are (F89).
+        assert_eq!(behavior.consent, None);
+        let options = kage_browser::contract::ConsentOptions {
+            answer: kage_browser::contract::ConsentAnswer::Reject,
+            look_ms: Some(0),
+            platforms: Vec::new(),
+            text: None,
+        };
+        let consenting = visit_request(
+            &persona,
+            &visit(2),
+            Some(45_000),
+            &patience,
+            Some(options.clone()),
+        );
+        assert_eq!(consenting.behavior.unwrap().consent, Some(options));
         // A warm-up page is read as long as the persona's patience with it
         // lasts, like any page: drawn for this visit, at this persona's
         // pace, and never the same for the next.
@@ -519,15 +548,15 @@ mod tests {
         // another persona, behave differently.
         assert_eq!(
             request,
-            visit_request(&persona, &visit(2), Some(45_000), &patience)
+            visit_request(&persona, &visit(2), Some(45_000), &patience, None)
         );
-        let other_visit = visit_request(&persona, &visit(3), Some(45_000), &patience)
+        let other_visit = visit_request(&persona, &visit(3), Some(45_000), &patience, None)
             .behavior
             .unwrap();
         assert_ne!(other_visit.seed, behavior.seed);
         assert_ne!(other_visit.patience_ms, behavior.patience_ms);
         let other = self::persona(Engine::Firefox, 156);
-        let other_persona = visit_request(&other, &visit(2), Some(45_000), &patience);
+        let other_persona = visit_request(&other, &visit(2), Some(45_000), &patience, None);
         assert_ne!(other_persona.behavior.unwrap().seed, behavior.seed);
     }
 }

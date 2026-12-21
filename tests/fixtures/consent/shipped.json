@@ -1,0 +1,317 @@
+{
+  "look_ms": 0,
+  "platforms": [
+    {
+      "accept": [
+        "#onetrust-accept-btn-handler"
+      ],
+      "choices": [
+        "#onetrust-pc-sdk input.category-switch-handler"
+      ],
+      "dialog": [
+        "#onetrust-banner-sdk"
+      ],
+      "id": "onetrust",
+      "marker": [
+        "#onetrust-consent-sdk",
+        "script[src*='otSDKStub']"
+      ],
+      "panel": [
+        "#onetrust-pc-sdk"
+      ],
+      "panel_reject": [
+        "#onetrust-pc-sdk .ot-pc-refuse-all-handler"
+      ],
+      "panel_save": [
+        "#onetrust-pc-sdk .save-preference-btn-handler"
+      ],
+      "reject": [
+        "#onetrust-reject-all-handler"
+      ],
+      "settings": [
+        "#onetrust-pc-btn-handler"
+      ]
+    },
+    {
+      "accept": [
+        "#didomi-notice-agree-button"
+      ],
+      "dialog": [
+        "#didomi-popup",
+        "#didomi-notice"
+      ],
+      "id": "didomi",
+      "marker": [
+        "#didomi-host",
+        "script[src*='sdk.privacy-center.org']"
+      ],
+      "reject": [
+        "#didomi-notice-disagree-button",
+        ".didomi-continue-without-agreeing"
+      ]
+    },
+    {
+      "accept": [
+        "[data-testid='uc-accept-all-button']"
+      ],
+      "dialog": [
+        "[data-testid='uc-default-banner']",
+        "[data-testid='uc-center-container']"
+      ],
+      "id": "usercentrics",
+      "marker": [
+        "#usercentrics-root",
+        "script[src*='usercentrics.eu']"
+      ],
+      "panel": [
+        "[data-testid='uc-center-container']"
+      ],
+      "panel_reject": [
+        "[data-testid='uc-center-container'] [data-testid='uc-deny-all-button']"
+      ],
+      "reject": [
+        "[data-testid='uc-deny-all-button']"
+      ],
+      "settings": [
+        "[data-testid='uc-more-button']"
+      ],
+      "shadow_host": "#usercentrics-root"
+    },
+    {
+      "accept": [
+        "#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll",
+        "#CybotCookiebotDialogBodyButtonAccept"
+      ],
+      "dialog": [
+        "#CybotCookiebotDialog"
+      ],
+      "id": "cookiebot",
+      "marker": [
+        "script#Cookiebot",
+        "script[src*='consent.cookiebot.com']"
+      ],
+      "reject": [
+        "#CybotCookiebotDialogBodyButtonDecline"
+      ]
+    },
+    {
+      "accept": [
+        ".cky-btn-accept"
+      ],
+      "dialog": [
+        ".cky-consent-container"
+      ],
+      "id": "cookieyes",
+      "marker": [
+        "script[src*='cdn-cookieyes.com']"
+      ],
+      "reject": [
+        ".cky-btn-reject"
+      ]
+    },
+    {
+      "accept": [
+        ".cmplz-btn.cmplz-accept"
+      ],
+      "dialog": [
+        ".cmplz-cookiebanner"
+      ],
+      "id": "complianz",
+      "marker": [
+        "#cmplz-cookiebanner-container"
+      ],
+      "reject": [
+        ".cmplz-btn.cmplz-deny"
+      ]
+    },
+    {
+      "accept": [
+        ".iubenda-cs-accept-btn"
+      ],
+      "dialog": [
+        "#iubenda-cs-banner"
+      ],
+      "id": "iubenda",
+      "marker": [
+        "script[src*='cdn.iubenda.com']"
+      ],
+      "reject": [
+        ".iubenda-cs-reject-btn"
+      ]
+    },
+    {
+      "accept": [
+        ".qc-cmp2-summary-buttons button[mode='primary']"
+      ],
+      "dialog": [
+        ".qc-cmp2-container"
+      ],
+      "id": "quantcast",
+      "marker": [
+        "#qc-cmp2-ui",
+        "script[src*='quantcast']"
+      ],
+      "reject": []
+    }
+  ],
+  "text": {
+    "accept": [
+      "accept all",
+      "accept all cookies",
+      "accept cookies",
+      "accept",
+      "allow all",
+      "allow all cookies",
+      "agree",
+      "i agree",
+      "alle akzeptieren",
+      "alles akzeptieren",
+      "alle cookies akzeptieren",
+      "akzeptieren",
+      "alle zulassen",
+      "zustimmen",
+      "einverstanden",
+      "tout accepter",
+      "accepter",
+      "accepter tout",
+      "j'accepte",
+      "accepter et fermer",
+      "accetta tutto",
+      "accetta tutti",
+      "accetta",
+      "accetto",
+      "aceptar todo",
+      "aceptar todas",
+      "aceptar",
+      "alles accepteren",
+      "accepteren"
+    ],
+    "container": [
+      "cookie",
+      "consent",
+      "gdpr",
+      "dsgvo",
+      "rgpd",
+      "privacy",
+      "datenschutz",
+      "einwilligung",
+      "consentement",
+      "consenso"
+    ],
+    "panel_reject": [
+      "reject all",
+      "reject all cookies",
+      "decline all",
+      "deny all",
+      "refuse all",
+      "necessary cookies only",
+      "use necessary cookies only",
+      "only necessary cookies",
+      "only essential cookies",
+      "continue without accepting",
+      "alle ablehnen",
+      "alle cookies ablehnen",
+      "nur notwendige cookies",
+      "nur erforderliche cookies",
+      "nur essenzielle cookies",
+      "tout refuser",
+      "refuser tout",
+      "refuser les cookies",
+      "continuer sans accepter",
+      "rifiuta tutto",
+      "rifiuta tutti",
+      "continua senza accettare",
+      "rechazar todo",
+      "rechazar todas",
+      "alles weigeren",
+      "alleen noodzakelijke cookies"
+    ],
+    "reject": [
+      "reject all",
+      "reject all cookies",
+      "reject",
+      "decline all",
+      "decline",
+      "deny all",
+      "deny",
+      "refuse all",
+      "necessary cookies only",
+      "use necessary cookies only",
+      "only necessary cookies",
+      "only essential cookies",
+      "continue without accepting",
+      "alle ablehnen",
+      "ablehnen",
+      "alle cookies ablehnen",
+      "nur notwendige",
+      "nur notwendige cookies",
+      "nur erforderliche cookies",
+      "nur essenzielle cookies",
+      "nicht einverstanden",
+      "weiter ohne einwilligung",
+      "tout refuser",
+      "refuser",
+      "refuser tout",
+      "refuser les cookies",
+      "continuer sans accepter",
+      "rifiuta tutto",
+      "rifiuta tutti",
+      "rifiuta",
+      "solo necessari",
+      "continua senza accettare",
+      "rechazar todo",
+      "rechazar todas",
+      "rechazar",
+      "solo necesarias",
+      "alles weigeren",
+      "weigeren",
+      "alleen noodzakelijke cookies"
+    ],
+    "save": [
+      "save",
+      "save settings",
+      "save preferences",
+      "save my choices",
+      "confirm my choices",
+      "save and close",
+      "speichern",
+      "auswahl speichern",
+      "einstellungen speichern",
+      "auswahl bestätigen",
+      "enregistrer",
+      "enregistrer mes choix",
+      "confirmer mes choix",
+      "salva",
+      "salva le mie scelte",
+      "guardar",
+      "guardar preferencias",
+      "confirmar mis preferencias",
+      "opslaan",
+      "keuze opslaan"
+    ],
+    "settings": [
+      "cookie settings",
+      "cookies settings",
+      "manage settings",
+      "manage options",
+      "manage cookies",
+      "more options",
+      "customize",
+      "customise",
+      "preferences",
+      "settings",
+      "cookie-einstellungen",
+      "einstellungen",
+      "anpassen",
+      "paramètres",
+      "personnaliser",
+      "gérer les cookies",
+      "impostazioni",
+      "personalizza",
+      "configuración",
+      "personalizar",
+      "instellingen",
+      "aanpassen"
+    ]
+  }
+}

@@ -35,7 +35,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use kage_browser::contract::ExportStateRequest;
+use kage_browser::contract::{ConsentOptions, ExportStateRequest};
 use kage_browser::{BrowserError, Navigation, SidecarClient};
 use kage_core::domain::{Engine, Persona, ProxyEndpoint};
 use kage_core::ids::PersonaId;
@@ -245,6 +245,24 @@ pub trait BrowserGate: Send + Sync + fmt::Debug {
         domain: &str,
         navigation: Result<&Navigation, &BrowserError>,
     ) -> Result<Judged, PersonaError>;
+
+    /// What a warm-up visit to `domain` asks of the persona about a
+    /// consent dialog: the recognisers in force and the answer the site's
+    /// policy names (F89; owner, 2026-12-21: warm-up visits answer as
+    /// human visits do). `None`: look for none.
+    fn consent(&self, _domain: &str) -> Option<ConsentOptions> {
+        None
+    }
+
+    /// Counts what came of the consent dialog of a warm-up visit that
+    /// asked `asked`, as for a human visit of a request.
+    fn note_consent(
+        &self,
+        _persona: &Persona,
+        _asked: Option<&ConsentOptions>,
+        _navigation: Result<&Navigation, &BrowserError>,
+    ) {
+    }
 }
 
 #[derive(Debug)]

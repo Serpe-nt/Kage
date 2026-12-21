@@ -74,6 +74,8 @@ pub(crate) fn check(
             "pacing_profiles": policies.pacing.names().collect::<Vec<_>>(),
             "signature_rules": policies.signatures.rules().len(),
             "signature_hints": policies.signatures.hint_count(),
+            // The consent platforms recognised; 0 without the file (F89).
+            "consent_platforms": policies.consent.platforms.len(),
         },
         "proxies": proxies(&config, static_proxies),
         // What the http path can present as in this build.
@@ -295,6 +297,7 @@ mod tests {
         );
         assert!(policies["signature_rules"].as_u64().unwrap() >= 25);
         assert!(policies["signature_hints"].as_u64().unwrap() >= 10);
+        assert_eq!(policies["consent_platforms"], 8);
     }
 
     #[test]
@@ -713,6 +716,17 @@ mod tests {
 
         let missing = run(None, env(&dir.path().join("nowhere"), &[])).unwrap_err();
         assert!(format!("{missing:#}").contains("cannot read"));
+
+        // The consent dialogs are checked with the rest (F89).
+        std::fs::copy(
+            shipped_policies().join("domains.yaml"),
+            dir.path().join("domains.yaml"),
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("consent-dialogs.yaml"), "look: 1h\n").unwrap();
+        let error = run(None, env(dir.path(), &[])).unwrap_err();
+        let message = format!("{error:#}");
+        assert!(message.contains("consent-dialogs.yaml"), "{message}");
     }
 
     #[test]
