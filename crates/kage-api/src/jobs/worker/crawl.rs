@@ -793,6 +793,70 @@ impl Crawl {
         excluded
     }
 
+    /// Settles how a page is arrived at before it is sent: a page whose
+    /// link stands some entries back in its reader's tab is arrived at
+    /// another way when one of the entries on the way there may not be
+    /// asked for. Each entry the reader goes back over is loaded anew where
+    /// the browser kept no page for it, at the address it showed last, which
+    /// a script may have written there (F53): the tab's record is dropped,
+    /// and the address is typed. So it is where the record holds the page no
+    /// more.
+    async fn settle_arrival(
+        &mut self,
+        runner: &Runner,
+        site: &str,
+        seq: u64,
+    ) -> Result<(), WorkError> {
+        let Some((slot, from)) = self
+            .kept
+            .flights
+            .get(&seq)
+            .and_then(|flight| Some((flight.slot, flight.from?)))
+        else {
+            return Ok(());
+        };
+        let tab = self.slot(site, slot).tab.clone();
+        let Some(at) = tab.iter().rposition(|held| *held == from) else {
+            self.type_instead(seq);
+            return Ok(());
+        };
+        // The open page itself is not loaded again.
+        let gone_back_over = tab.iter().take(tab.len().saturating_sub(1)).skip(at);
+        let addresses: Vec<Url> = gone_back_over
+            .filter_map(|seq| self.open_at(entry_at(*seq)))
+            .collect();
+        for url in addresses {
+            if !self.may_be_asked(runner, &url).await? {
+                tracing::debug!(
+                    job = %runner.job.id,
+                    "a page of a crawl is not gone back to: its tab would ask for an address that \
+                     deny or robots.txt names"
+                );
+                self.slot(site, slot).tab.clear();
+                self.type_instead(seq);
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Makes a page one whose address is typed.
+    fn type_instead(&mut self, seq: u64) {
+        if let Some(flight) = self.kept.flights.get_mut(&seq) {
+            flight.from = None;
+        }
+    }
+
+    /// Whether nothing known speaks against asking for `url`: the crawl's
+    /// `deny`, and the enforced `robots.txt` of its site.
+    async fn may_be_asked(&self, runner: &Runner, url: &Url) -> Result<bool, WorkError> {
+        if self.deny.as_ref().is_some_and(|deny| deny.names(url)) {
+            return Ok(false);
+        }
+        let pipeline = &runner.work.engine.pipeline;
+        Ok(pipeline.robots_peek(url, self.robots).await? == Peek::Go)
+    }
+
     /// Hands a page to the scheduler.
     fn send(
         &mut self,
@@ -964,6 +1028,7 @@ impl Crawl {
                 .map(position),
         };
         self.kept.flights.insert(seq, Flight { slot, from });
+        self.settle_arrival(runner, site, seq).await?;
         let at = runner
             .store()
             .job_items()
@@ -1022,6 +1087,7 @@ impl Crawl {
                 self.alone.remove(&item.id);
                 self.held.remove(&site);
                 busy.insert(self.slot_of(entry));
+                self.settle_arrival(runner, &site, position(entry)).await?;
                 self.send(runner, set, item, entry, place);
             }
             if self.sitemaps_open(&site) {

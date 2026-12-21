@@ -1834,6 +1834,86 @@ async fn a_redirect_to_what_robots_txt_disallows_is_not_followed_and_its_page_no
     led_to_a_closed_page(ENFORCED, &json!([]), ("robots_denied", Value::Null)).await;
 }
 
+/// Serves the site's `robots.txt`, which disallows `/closed/`.
+async fn closing(api: &Api) {
+    let rules = "User-agent: *\nDisallow: /closed/\n";
+    Mock::given(method("GET"))
+        .and(path("/robots.txt"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(rules, "text/plain"))
+        .mount(&api.lab.site)
+        .await;
+    api.lab.chromium.with(|sidecar| {
+        sidecar.pages.insert(
+            Api::url("/robots.txt"),
+            json!({
+                "dom_html": format!("<html><body><pre>{rules}</pre></body></html>"),
+                "raw_body": {
+                    "data": rules, "encoding": "utf8", "bytes": rules.len(),
+                    "truncated": false,
+                },
+            }),
+        );
+    });
+}
+
+/// F53: an address a page's script only wrote into the address bar is what
+/// the browser asks for when it goes back to that page and kept none of it.
+/// A reader whose way back leads over one that may not be read types the
+/// next address, whether the link stands on that page or on one behind it.
+#[tokio::test]
+async fn a_reader_does_not_go_back_over_an_address_that_may_not_be_read() {
+    let view = "/closed/view";
+    let one_behind = (
+        vec![leaf("/", &["/open"]), leaf("/open", &["/one", "/two"])],
+        "/two",
+    );
+    let two_behind = (
+        vec![leaf("/", &["/open", "/two"]), leaf("/open", &["/one"])],
+        "/two",
+    );
+    for (domains, deny) in [(ENFORCED, json!([])), (BROWSER_FAST, json!(["/closed/"]))] {
+        for (mut site, last) in [one_behind.clone(), two_behind.clone()] {
+            let mut api = Api::start_with(2, 149, domains, quick).await;
+            closing(&api).await;
+            site.extend([leaf("/one", &[]), leaf("/two", &[])]);
+            show(&api, &site);
+            api.lab.chromium.with(|sidecar| {
+                let page = sidecar.pages.get_mut(&Api::url("/open")).unwrap();
+                page["final_url"] = json!(Api::url(view));
+                page["documents"] = json!([Api::url("/open")]);
+            });
+            let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+            let body = json!({
+                "type": "crawl", "seeds": [Api::url("/")], "max_depth": 3,
+                "deny": deny, "defaults": { "level": 3 },
+            });
+            let reply = api.post(&token, "/v1/jobs", &body).await;
+            assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+            let id = reply.json()["id"].as_str().unwrap().to_owned();
+            let work = api.work();
+            let done = api.job_until(&token, &id, ended).await;
+            assert_eq!(done["state"], "succeeded", "{done}");
+
+            let items = api.job_items(&token, &id).await;
+            let reached = by_path(&items, "reached");
+            assert_eq!(reached["/open"], "click");
+            // Its link is clicked while the page is open: nothing is loaded.
+            assert_eq!(reached["/one"], "click");
+            assert_eq!(reached[last], "typed", "{domains}");
+            let navigated = api.lab.chromium.with(|sidecar| sidecar.navigated.clone());
+            let entry = |path: &str| {
+                let at = Api::url(path);
+                let asked = navigated.iter().find(|asked| asked["url"] == at).unwrap();
+                asked["behavior"]["entry"].clone()
+            };
+            assert_eq!(entry("/one")["from_url"], Api::url(view));
+            assert_eq!(entry(last), json!({ "strategy": "direct" }));
+            work.stop().await;
+            api.shut_down().await;
+        }
+    }
+}
+
 /// A crawl of a site whose page `/go` redirects to `/closed/door`, which
 /// may not be read. Levels 0 and 1 do not ask for it; a browser follows by
 /// itself, and its page is dropped. The item fails with `told` (its outcome
@@ -1842,24 +1922,7 @@ async fn a_redirect_to_what_robots_txt_disallows_is_not_followed_and_its_page_no
 async fn led_to_a_closed_page(domains: &str, deny: &Value, told: (&str, Value)) {
     for level in [0, 1, 3] {
         let mut api = Api::start_with(3, 149, domains, quick).await;
-        let rules = "User-agent: *\nDisallow: /closed/\n";
-        Mock::given(method("GET"))
-            .and(path("/robots.txt"))
-            .respond_with(ResponseTemplate::new(200).set_body_raw(rules, "text/plain"))
-            .mount(&api.lab.site)
-            .await;
-        api.lab.chromium.with(|sidecar| {
-            sidecar.pages.insert(
-                Api::url("/robots.txt"),
-                json!({
-                    "dom_html": format!("<html><body><pre>{rules}</pre></body></html>"),
-                    "raw_body": {
-                        "data": rules, "encoding": "utf8", "bytes": rules.len(),
-                        "truncated": false,
-                    },
-                }),
-            );
-        });
+        closing(&api).await;
         let closed = leaf("/closed/door", &["/behind"]);
         let site = vec![
             leaf("/", &["/go", "/after"]),
