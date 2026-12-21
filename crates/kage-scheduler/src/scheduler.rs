@@ -321,7 +321,6 @@ impl Scheduler {
 
     async fn wait_for(self: &Arc<Self>, work: Work) -> Result<Answer, Refused> {
         if self.shutting_down.load(Ordering::Relaxed) {
-            metrics::refused(Refusal::ShuttingDown);
             return Err(Refused {
                 reason: Refusal::ShuttingDown,
                 retry_at: None,
@@ -426,7 +425,6 @@ impl Scheduler {
                     reason,
                     retry_at,
                 } => {
-                    metrics::refused(reason);
                     if let Some(sender) = self.inner().waiting.remove(&work) {
                         // A caller that stopped waiting needs no answer.
                         let _ = sender.send(Answer::Refused(Refused { reason, retry_at }));
@@ -488,7 +486,6 @@ impl Scheduler {
             (Err(error), sender) => {
                 tracing::warn!(%error, "an attempt could not be counted and does not leave");
                 drop(grant);
-                metrics::refused(Refusal::NoPersona);
                 if let Some(sender) = sender {
                     let _ = sender.send(Answer::Refused(Refused {
                         reason: Refusal::NoPersona,
@@ -529,7 +526,6 @@ impl Scheduler {
         let waiting: Vec<_> = self.inner().waiting.drain().collect();
         for (ticket, sender) in waiting {
             self.inner().planner.cancel(ticket);
-            metrics::refused(Refusal::ShuttingDown);
             let _ = sender.send(Answer::Refused(Refused {
                 reason: Refusal::ShuttingDown,
                 retry_at: None,
