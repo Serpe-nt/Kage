@@ -431,7 +431,7 @@ describe('findBreakingChanges', () => {
     delete schemas['PageLink'];
     delete schemas['ScrollEnd'];
     before.info['version'] = '1.2.0';
-    expect(now.info['version']).toBe('1.10.0');
+    expect(now.info['version']).toBe('1.11.0');
     const current = now.components['schemas'] as Record<string, JsonObject>;
     // Asked for with optional fields only, so that a caller of 1.2.0 is still served.
     for (const [name, fields] of [
@@ -662,6 +662,31 @@ describe('findBreakingChanges', () => {
       (change) => `${change.where}: ${change.what}`,
     );
     expect(removed.some((line) => line.endsWith('consent: is no longer returned'))).toBe(true);
+  });
+
+  it('takes the documents a page asked for (1.11.0) as additions', () => {
+    const now = buildOpenApiDocument();
+    // The document as it was before: a page named only the redirects of
+    // its last document, and no document a script or a refresh asked for.
+    const before = structuredClone(now);
+    const schemas = before.components['schemas'] as Record<string, JsonObject>;
+    delete properties(schemas['PageResult'])['documents'];
+    delete properties(schemas['PageResult'])['documents_truncated'];
+    delete properties(schemas['PageResult'])['unanswered_saved'];
+    before.info['version'] = '1.10.0';
+    const current = now.components['schemas'] as Record<string, JsonObject>;
+    // Optional in an answer, so that a Kage of 1.11.0 reads a page of a
+    // sidecar of before: it judges the address shown then (F53).
+    const page = named(current, 'PageResult');
+    expect(page['required'] ?? []).not.toContain('documents');
+    expect(page['required'] ?? []).not.toContain('documents_truncated');
+    expect(page['required'] ?? []).not.toContain('unanswered_saved');
+    expect(properties(page)['documents']).toMatchObject({ type: 'array', maxItems: 64 });
+    expect(checkBreaking(before, now)).toEqual({ changes: [], majorBumped: false, ok: true });
+    const removed = findBreakingChanges(now, before).map(
+      (change) => `${change.where}: ${change.what}`,
+    );
+    expect(removed.some((line) => line.endsWith('documents: is no longer returned'))).toBe(true);
   });
 
   it('compares a schema used twice only once per direction', () => {

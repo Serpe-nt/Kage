@@ -6,6 +6,7 @@ import {
   DEFAULT_CHALLENGE_WAIT_MS,
   DEFAULT_MAX_BODY_BYTES,
   DEFAULT_NAVIGATE_TIMEOUT_MS,
+  MAX_PAGE_DOCUMENTS,
   MAX_PAGE_LINKS,
   MAX_URL_LENGTH,
   stillConflicts,
@@ -1432,6 +1433,26 @@ export class PageSession {
    */
   private documentsAsked = 0;
   /**
+   * The addresses the main frame asked for as documents since the request
+   * began, in order, the same one twice in a row kept once: what a page
+   * result names in `documents`, so that Kage judges every address the
+   * browser asked the site for, and none that only a script wrote into the
+   * address bar (F53).
+   */
+  private documentsSince: string[] = [];
+  /** Whether the tab asked for more documents since the request began than are kept. */
+  private documentsCut = false;
+  /**
+   * How an entry is on its way to the click that asks for the target, and
+   * `null` from the click on (F53). `loads`: the page to start from is
+   * loaded because Kage names it, and nothing until the click is a page the
+   * visit went through. `in the tab`: the visit starts from a page the tab
+   * holds; what the browser asks the site for on the way back to it is
+   * listed, since only the browser knows what an entry of its history asks
+   * for.
+   */
+  private entering: 'loads' | 'in the tab' | null = null;
+  /**
    * The addresses of the documents this tab was answered with, as
    * {@link plainAddress} writes them, the latest last: what the tab can
    * hold at all. Kept short; a page from long ago is out of reach anyway.
@@ -1978,6 +1999,7 @@ export class PageSession {
         try {
           if (asked.isNavigationRequest() && asked.frame() === this.page.mainFrame()) {
             this.documentsAsked += 1;
+            this.askedForDocument(asked.url());
             this.document.sentTo = asked.url();
             // A redirect's next hop goes on with the wait of its chain: the
             // hops of one navigation are one wait (review of #112).
@@ -2756,6 +2778,34 @@ export class PageSession {
     this.tabUsed = true;
     this.waitEndsBy = null;
     this.namedUnanswered = null;
+    this.forgetDocuments();
+  }
+
+  /** Starts the list of the documents the tab asks for anew. */
+  private forgetDocuments(): void {
+    this.entering = null;
+    this.documentsSince = [];
+    this.documentsCut = false;
+  }
+
+  /**
+   * Notes a document the main frame asked for, or the one it shows. One
+   * the result could not name (too many, or too long an address) marks the
+   * list as cut, and Kage judges the address shown as asked for besides.
+   */
+  private askedForDocument(address: string): void {
+    const asked = withoutFragment(address);
+    if (this.entering === 'loads') {
+      return;
+    }
+    if (this.documentsSince.at(-1) === asked) {
+      return;
+    }
+    if (this.documentsSince.length >= MAX_PAGE_DOCUMENTS || asked.length > MAX_URL_LENGTH) {
+      this.documentsCut = true;
+      return;
+    }
+    this.documentsSince.push(asked);
   }
 
   private onResponse(response: DriverResponse): void {
@@ -3851,6 +3901,8 @@ export class PageSession {
     this.savedEarly = null;
     this.stayed = null;
     const { downloads } = this;
+    // What the click asks for is what the visit went through (F53).
+    this.entering = null;
     await human.pressButton();
     const clicked = Date.now();
     // A click is watched for a moment whatever the budget says: whether it
@@ -4270,6 +4322,24 @@ export class PageSession {
     // check of the result sees it either (the reviews of #106).
     const own = held && pageless === null && unshown === null && !empty && !unseen;
     const loaded = own && !failedThere && unanswering === null;
+    // The last document a result names is the one the page shows, whatever
+    // brought it there: Chrome shows a page it had prerendered, and either
+    // browser one it kept, without asking for it, and a tab stays on its
+    // page where the document it asked for was a file. No script can change
+    // where a document was loaded from, so that an address the page shows
+    // besides is one a script only wrote (F53).
+    if (loaded && this.entering === null) {
+      const from = await this.read<{ from: string | null }>(READ_SHOWN, hold).then(
+        (document) => document.from ?? null,
+        () => null,
+      );
+      if (from === null) {
+        this.documentsCut = true;
+      } else {
+        this.askedForDocument(from);
+      }
+    }
+    const documents = [...this.documentsSince];
     let domHtml: string | null = null;
     let domTruncated = false;
     if (options.dom && loaded) {
@@ -4388,11 +4458,10 @@ export class PageSession {
     const unread = unanswering ?? this.unreadable(hold);
     // A file the browser saved did answer, and what failed since is the
     // page's: it is not booked to the file's site (the review of #119).
+    const savedThere =
+      savedAt !== null && unansweredUrl !== null && withoutFragment(unansweredUrl) === savedAt;
     const answeredByFile =
-      (extra.error !== null || extra.failed === true || unread !== null) &&
-      savedAt !== null &&
-      unansweredUrl !== null &&
-      withoutFragment(unansweredUrl) === savedAt;
+      (extra.error !== null || extra.failed === true || unread !== null) && savedThere;
     return {
       url,
       final_url:
@@ -4462,10 +4531,14 @@ export class PageSession {
       behavior: extra.behavior,
       links: unread === null ? (links?.links ?? null) : null,
       links_truncated: unread === null && (links?.truncated ?? false),
+      documents,
+      documents_truncated: this.documentsCut,
       // The address a step was failed for wins over where the page sent the
       // tab since, still unanswered: the timeout is booked to the address
       // that ran out, not to the next (F265).
       unanswered_url: namedStill ?? (answeredByFile ? null : unansweredUrl),
+      // Said of the address above alone: a step's own never answered.
+      unanswered_saved: namedStill === null && savedThere && !answeredByFile,
     };
   }
 
@@ -4673,21 +4746,17 @@ export class PageSession {
           )
         : null;
     this.begin(filters);
+    this.forgetDocuments();
     try {
       let typed = true;
       if (entry !== null) {
         // A still visit never clicks its way in: `stillVisit` refused that.
         if (acting !== null && (entry.strategy === 'link' || entry.strategy === 'search_engine')) {
-          const arrive =
-            entry.strategy === 'link' && entry.from_open_page === true
-              ? this.enterFromOpenPage(
-                  entry,
-                  request.url,
-                  request.wait.until,
-                  acting.human,
-                  deadline,
-                )
-              : this.enter(entry, request.url, request.wait.until, acting.human, deadline);
+          const open = entry.strategy === 'link' && entry.from_open_page === true;
+          this.entering = open ? 'in the tab' : 'loads';
+          const arrive = open
+            ? this.enterFromOpenPage(entry, request.url, request.wait.until, acting.human, deadline)
+            : this.enter(entry, request.url, request.wait.until, acting.human, deadline);
           entryReport = await arrive;
           typed = false;
           if (entryReport.outcome !== 'arrived') {
@@ -4716,6 +4785,7 @@ export class PageSession {
       }
       if (typed) {
         this.begin(filters);
+        this.entering = null;
         const arrived = await this.load(request.url, {
           waitUntil: WAIT_UNTIL[request.wait.until],
           timeout: remaining(),

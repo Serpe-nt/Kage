@@ -972,6 +972,8 @@ describe('how Chrome is started (ADR 0014)', () => {
         location: 'http://upgrade.example.com/landing',
       },
     ]);
+    expect(result.documents?.at(-1)).toBe('http://upgrade.example.com/landing');
+    expect(result.documents_truncated).toBe(false);
     // The names of the test world are never upgraded: Chrome leaves
     // non-unique names alone.
     expect(proxy.log.some((entry) => entry.target === 'fixture.kage.test:443')).toBe(false);
@@ -1336,6 +1338,20 @@ describe('the browser stays inside its limits', () => {
       expect(await asked('/landing?ahead')).toBe(2);
       expect((await go(context, named('/landing'))).error).toBeNull();
       expect(await tabsOf(context)).toEqual([named('/landing')]);
+    });
+  });
+
+  it('names a page it had rendered ahead as the document it shows (F53)', async () => {
+    await withContext('ahead-shown', async (context) => {
+      await site.reset();
+      const shown = await go(context, secure('/prerenders?go'), {
+        wait: { until: 'load', extra_ms: 3000 },
+      });
+      // Asked for once, ahead: showing it asked the site for nothing more.
+      expect(await asked('/landing?ahead')).toBe(1);
+      expect(shown.final_url).toBe(secure('/landing?ahead'));
+      expect(shown.documents).toEqual([secure('/prerenders?go'), secure('/landing?ahead')]);
+      expect(shown.documents_truncated).toBe(false);
     });
   });
 

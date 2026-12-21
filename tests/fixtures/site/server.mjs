@@ -713,8 +713,9 @@ let was = ''; setInterval(() => { const now = document.visibilityState + String(
     );
   },
   // A page that has its browser render the next one ahead, and a link to it.
-  '/prerenders': (_req, res) =>
-    html(res, page('Prerenders', '<p><a id="next" href="/landing?ahead">Next</a></p><script type="speculationrules">{"prerender":[{"urls":["/landing?ahead"],"eagerness":"immediate"}]}</script>')),
+  // With `go`, the page goes there by itself once it is rendered.
+  '/prerenders': (_req, res, url) =>
+    html(res, page('Prerenders', `<p><a id="next" href="/landing?ahead">Next</a></p><script type="speculationrules">{"prerender":[{"urls":["/landing?ahead"],"eagerness":"immediate"}]}</script>${url.searchParams.has('go') ? "<script>setTimeout(() => { location.href = '/landing?ahead'; }, 1500);</script>" : ''}`)),
   // The page such a tab opens, whose answer comes after `ms` milliseconds,
   // or never. It says when the browser waits for it no more.
   '/held': (_req, res, url) => {
@@ -725,8 +726,11 @@ let was = ''; setInterval(() => { const now = document.visibilityState + String(
       if (!res.writableFinished) reports.push({ page: 'held', what: 'let go', at: Date.now() });
     });
   },
+  // With `unkept` the browser keeps no copy of it: going back asks again.
   '/slow': (_req, res, url) => {
-    setTimeout(() => html(res, page('Slow', '<h1>Slow</h1>')), Number(url.searchParams.get('ms') ?? '1000'));
+    const unkept = url.searchParams.has('unkept');
+    const body = `<h1>Slow</h1>${unkept ? "<script>addEventListener('unload', () => {});</script>" : ''}`;
+    setTimeout(() => html(res, page('Slow', body), unkept ? { 'cache-control': 'no-store' } : {}), Number(url.searchParams.get('ms') ?? '1000'));
   },
   // A page whose head and first byte come at once, with no `Content-Type`,
   // and whose rest comes after `ms`: a browser waits for more of it to tell
@@ -1035,6 +1039,20 @@ document.getElementById('f').addEventListener('submit', (event) => {
       'last-modified': 'Tue, 03 Nov 2026 20:00:00 GMT',
       'x-fixture-list': 'one, two, three',
     }),
+  // A page whose script writes another address into the bar as it is read,
+  // with `history.pushState`: no document is asked for of it (F53).
+  '/pushes': (_req, res, url) =>
+    html(
+      res,
+      page('Pushes', `<h1>One view</h1><script>history.pushState({ view: 2 }, '', '/pushes/private?view=2');${url.searchParams.has('unkept') ? "addEventListener('unload', () => {});" : ''}</script>`),
+      url.searchParams.has('unkept') ? { 'cache-control': 'no-store' } : {},
+    ),
+  // What the site answers where the browser asks for that address after all:
+  // it goes back to the page and kept nothing of it.
+  '/pushes/private': (_req, res) => html(res, page('Private', '<p><a href="/landing">On from here</a></p>')),
+  // A page that goes back to the one before it in the tab.
+  '/goes-back': (_req, res) =>
+    html(res, page('Goes back', '<h1>Goes back</h1><script>addEventListener("load", () => setTimeout(() => history.back(), 300));</script>')),
   // A page that moves itself on by a meta refresh after `s` seconds, while
   // the persona still reads it (F201).
   '/moves-later': (_req, res, url) =>
