@@ -235,6 +235,22 @@ export class Keymap {
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
+ * A text with more characters the layout lacks than there are spare keys
+ * (F229): the keys `prepare` lent it are lent again while it is typed, each
+ * to a character the text needs soon, in place of one it does not.
+ */
+interface Rotation {
+  /** The text's characters the layout lacks, by the character lent a key, in the order typed. */
+  readonly queue: readonly string[];
+  /** Where typing has come to in `queue`. */
+  next: number;
+  /** The keys this lending lent, the only ones it lends again. */
+  readonly keys: ReadonlySet<number>;
+  /** The lending's characters (its `Lending`'s own array), kept current as keys are lent again. */
+  readonly characters: string[];
+}
+
+/**
  * Mouse and keyboard of one X display, driven through the XTEST extension.
  *
  * Everything sent here reaches the browser as input from a device does:
@@ -260,6 +276,18 @@ export class X11Input implements InputDevice {
   private readonly holders = new Map<string, number>();
   /** Keys `unprepare` gave back and has not yet reset to no symbol (F252). */
   private readonly returning = new Set<number>();
+  /** The texts being typed whose lent keys are lent again as they go (F229), by their lending. */
+  private readonly rotations = new Map<Lending, Rotation>();
+  /** Keys being lent again now, and when each lent again may be pressed. */
+  private readonly relending = new Set<number>();
+  private readonly readyAt = new Map<number, number>();
+  /** Keys a lending again failed to give their new character: pressing one fails with this. */
+  private readonly unlent = new Map<number, unknown>();
+  /** When each key came up last, on this clock (`performance.now()`). */
+  private readonly releasedAt = new Map<number, number>();
+  /** The lending again in progress, one at a time; and the next one, when a key is not yet free. */
+  private rotating: Promise<void> = Promise.resolve();
+  private rotateTimer: ReturnType<typeof setTimeout> | null = null;
   /** Keys down, by the key code each went down on. */
   private readonly down = new Map<string, number>();
   /** The connection that announces a changed keyboard, once opened; `null` when it cannot be. */
@@ -443,8 +471,14 @@ export class X11Input implements InputDevice {
    * nor a dead key for a spare key of its own, and waits once for the
    * applications to read the changed mapping, all before the text's first
    * key: a press of such a character is then as prompt as any other.
-   * Characters beyond the spare keys there are borrow the one spare key
-   * when they are pressed, as before. A character another call holds a key
+   * Where the text has more such characters than there are spare keys, the
+   * keys it was lent are lent again while it is typed: a key whose
+   * character the text needs none of soon, once it has been up long
+   * enough for applications to read its release, goes to the character
+   * needed next that has none, long enough before that character's press
+   * for applications to read it (F229). A character that still finds no
+   * key of its own when it is pressed borrows the one spare key then, as
+   * before. A character another call holds a key
    * for already is held once more, on the same key. A capital is lent its
    * small letter's key, which carries both, as a keyboard's key does, and
    * is typed on it with Shift (F244).
@@ -482,6 +516,16 @@ export class X11Input implements InputDevice {
       characters.push(character);
     }
     const lending: Lending = { characters };
+    if (characters.length < wanted.size && changes.size > 0) {
+      this.rotations.set(lending, {
+        queue: Array.from(text)
+          .filter((character) => !this.levelsOf(character).onLayout)
+          .map((character) => this.lendingBase(character)),
+        next: 0,
+        keys: new Set(changes.keys()),
+        characters,
+      });
+    }
     if (changes.size > 0) {
       try {
         await this.remap(changes);
@@ -502,6 +546,15 @@ export class X11Input implements InputDevice {
    * key still down on it comes up first.
    */
   async unprepare(lending: Lending): Promise<void> {
+    // No key is lent again from now on, and none is half way: the lending's
+    // characters are the ones its keys carry.
+    if (this.rotations.delete(lending)) {
+      if (this.rotations.size === 0 && this.rotateTimer !== null) {
+        clearTimeout(this.rotateTimer);
+        this.rotateTimer = null;
+      }
+      await this.rotating;
+    }
     const freed = new Map<string, number>();
     for (const character of lending.characters) {
       const holders = this.holders.get(character) ?? 0;
@@ -526,6 +579,9 @@ export class X11Input implements InputDevice {
     }
     for (const character of freed.keys()) {
       this.prepared.delete(character);
+    }
+    for (const keycode of keycodes) {
+      this.unlent.delete(keycode);
     }
     // Held back from `prepare` until the reset is done: a typing that
     // starts meanwhile lends another key (F252).
@@ -698,7 +754,17 @@ export class X11Input implements InputDevice {
       this.fake(FAKE.keyPress, this.modifier(KEYSYM_LEVEL3, 'AltGr'));
       return;
     }
-    const keycode = this.position(key)?.keycode ?? this.prepared.get(this.lendingBase(key));
+    const position = this.position(key);
+    if (position !== null) {
+      this.press(key, position.keycode);
+      return;
+    }
+    const base = this.lendingBase(key);
+    if (this.prepared.has(base)) {
+      await this.settled(base);
+    }
+    const keycode = this.prepared.get(base);
+    this.typed(base);
     if (keycode !== undefined) {
       this.press(key, keycode);
       return;
@@ -765,6 +831,141 @@ export class X11Input implements InputDevice {
       this.down.get(key) ?? this.position(key)?.keycode ?? this.prepared.get(this.lendingBase(key));
     if (keycode !== undefined) {
       this.release(key, keycode);
+      if (this.rotations.size > 0) {
+        this.rotate();
+      }
+    }
+  }
+
+  /**
+   * Waits until a key lent again to a character may be pressed: lent, and
+   * read by applications (F229). Its key was lent long before its press
+   * but where the text gave too little time.
+   */
+  private async settled(base: string): Promise<void> {
+    const keycode = this.prepared.get(base);
+    if (keycode === undefined) {
+      return;
+    }
+    if (this.relending.has(keycode)) {
+      await this.rotating;
+    }
+    // A key whose new symbol the display refused would type the old one.
+    const failed = this.unlent.get(keycode);
+    if (failed !== undefined) {
+      throw failed instanceof X11Error
+        ? failed
+        : new X11Error(
+            `the keyboard of this display could not lend a key to ${JSON.stringify(base)}`,
+          );
+    }
+    const wait = (this.readyAt.get(keycode) ?? 0) - performance.now();
+    if (wait > 0) {
+      await sleep(wait);
+    }
+  }
+
+  /** Notes that a character the layout lacks was pressed, and lends keys again for what comes next. */
+  private typed(base: string): void {
+    for (const rotation of this.rotations.values()) {
+      const at = rotation.queue.indexOf(base, rotation.next);
+      if (at >= 0) {
+        rotation.next = at + 1;
+      }
+    }
+    if (this.rotations.size > 0) {
+      this.rotate();
+    }
+  }
+
+  /** Lends keys again (F229), after what is lending them now; never throws. */
+  private rotate(): void {
+    this.rotating = this.rotating.then(() => this.relend()).catch(() => undefined);
+  }
+
+  /**
+   * Lends each text's keys again: the characters it needs next, as many as
+   * it has keys, each get a key, from those whose character is not among
+   * them, is held by no other lending, is up, and came up at least
+   * `REMAP_SETTLE_MS` ago (applications read its release with its old
+   * symbol). A key not yet free so is looked at again when it is.
+   */
+  private async relend(): Promise<void> {
+    const now = performance.now();
+    const changes = new Map<number, number[]>();
+    let retryAt = Number.POSITIVE_INFINITY;
+    const down = new Set(this.down.values());
+    for (const rotation of this.rotations.values()) {
+      const soon = new Set<string>();
+      for (let at = rotation.next; at < rotation.queue.length; at += 1) {
+        if (soon.size >= rotation.keys.size) {
+          break;
+        }
+        soon.add(rotation.queue[at] ?? '');
+      }
+      const wanted = [...soon].filter((character) => !this.prepared.has(character));
+      if (wanted.length === 0) {
+        continue;
+      }
+      const free: [string, number][] = [];
+      for (const [character, keycode] of this.prepared) {
+        if (
+          !rotation.keys.has(keycode) ||
+          soon.has(character) ||
+          this.holders.get(character) !== 1 ||
+          down.has(keycode) ||
+          this.relending.has(keycode) ||
+          changes.has(keycode)
+        ) {
+          continue;
+        }
+        const read = (this.releasedAt.get(keycode) ?? Number.NEGATIVE_INFINITY) + REMAP_SETTLE_MS;
+        if (read > now) {
+          retryAt = Math.min(retryAt, read);
+          continue;
+        }
+        free.push([character, keycode]);
+      }
+      for (const character of wanted) {
+        const taken = free.shift();
+        if (taken === undefined) {
+          break;
+        }
+        const [old, keycode] = taken;
+        this.prepared.delete(old);
+        this.holders.delete(old);
+        this.prepared.set(character, keycode);
+        this.holders.set(character, 1);
+        rotation.characters.splice(rotation.characters.indexOf(old), 1, character);
+        changes.set(keycode, this.lentRow(character));
+        this.relending.add(keycode);
+      }
+    }
+    if (retryAt !== Number.POSITIVE_INFINITY && this.rotateTimer === null) {
+      this.rotateTimer = setTimeout(
+        () => {
+          this.rotateTimer = null;
+          this.rotate();
+        },
+        Math.max(0, retryAt - now),
+      );
+    }
+    if (changes.size === 0) {
+      return;
+    }
+    try {
+      await this.remap(changes);
+    } catch (error) {
+      for (const keycode of changes.keys()) {
+        this.unlent.set(keycode, error);
+      }
+      throw error;
+    } finally {
+      const ready = performance.now() + REMAP_SETTLE_MS;
+      for (const keycode of changes.keys()) {
+        this.relending.delete(keycode);
+        this.readyAt.set(keycode, ready);
+      }
     }
   }
 
@@ -777,6 +978,7 @@ export class X11Input implements InputDevice {
   private release(key: string, keycode: number): void {
     this.fake(FAKE.keyRelease, keycode);
     this.down.delete(key);
+    this.releasedAt.set(keycode, performance.now());
   }
 
   /** Waits until the server has handled everything sent, and reports a refused request. */
@@ -785,6 +987,11 @@ export class X11Input implements InputDevice {
   }
 
   async close(): Promise<void> {
+    this.rotations.clear();
+    if (this.rotateTimer !== null) {
+      clearTimeout(this.rotateTimer);
+      this.rotateTimer = null;
+    }
     this.connection.close();
     const announcer = await this.announcer?.catch(() => null);
     announcer?.connection.close();
