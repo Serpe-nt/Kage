@@ -5371,11 +5371,10 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(step).toMatchObject({ action: 'wait_for', ok: false });
       expect(step?.error ?? '').toMatch(/^the URL did not match/);
       expect(run.final.result.unanswered_url).toBe(slow);
-      if (subject.name === 'chromium') {
-        // The last page waited for the document until its time was over.
-        expect(run.final.result.error).toMatchObject({ code: 'timeout' });
-        expect(run.final.result.error?.message).toContain(slow);
-      }
+      // The last page waited for the document until its time was over, in
+      // both browsers (F235).
+      expect(run.final.result.error).toMatchObject({ code: 'timeout' });
+      expect(run.final.result.error?.message).toContain(slow);
     });
 
     it.each(['1', 'first'])(
@@ -5399,14 +5398,11 @@ export function defineParitySuite(subject: ParitySubject): void {
           5000,
         );
         expect(run.final.result.error?.message ?? '').not.toContain('renderer is stuck');
-        if (subject.name === 'chromium') {
-          // Still the wait for the page the click sent the tab to.
-          expect(step?.error ?? '').toMatch(/^timeout: /);
-          expect(step?.error).toContain(slow);
-          expect(run.final.result.unanswered_url).toBe(slow);
-        } else {
-          expect(step).toMatchObject({ ok: true, error: null });
-        }
+        // Still the wait for the page the click sent the tab to, in both
+        // browsers: Firefox's page before answers the assert no more (F235).
+        expect(step?.error ?? '').toMatch(/^timeout: /);
+        expect(step?.error).toContain(slow);
+        expect(run.final.result.unanswered_url).toBe(slow);
       },
     );
 
