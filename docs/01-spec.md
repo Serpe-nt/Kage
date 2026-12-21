@@ -4548,7 +4548,9 @@ scheme, a host and an optional port, no credentials, no path and no
 wildcard, which would be compared as it is written and match nothing;
 F136; written as a browser writes it, the scheme and host in lower case
 and the scheme's own port left out, or refused at load with the form to
-write, QA round four api-07) and `docs` (true). `security` holds
+write, QA round four api-07), `docs` (true) and `audit_retention_days`
+(400, 1 to 3650: how long an event of the audit trail is kept, §19,
+F227). `security` holds
 `allow_ip_targets`, `resolve_on_host` and `expose_set_cookie`, all false.
 `jobs` holds `max_items` (10 000), `max_running` (8), `max_items_in_flight`
 (24), `max_open_per_key` (20, at least 1), `max_open_carried_per_key` (20, at least 1; §16.2), `max_queued_items_per_key` (unset: twice `max_items`, at least 20 000; §16.2), `max_age` (7 d), `retention_days` (14), `lease` (1 m),
@@ -4952,7 +4954,10 @@ are gzip-compressed on disk.
   cannot be written is not answered as done, and a CLI mutation whose
   event cannot be written ends non-zero once it has shown what it did
   (F135). Every cancel of a job and an operator's read of another key's
-  job are on the trail too (§16.3, F117).
+  job are on the trail too (§16.3, F117). The trail is kept
+  `server.audit_retention_days` (400): the retention job deletes older
+  events every `artifacts.sweep_interval`, a statement per 10 000 rows
+  (F227).
 
 ---
 

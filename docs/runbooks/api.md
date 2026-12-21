@@ -1119,21 +1119,22 @@ same trail with the actor `cli`. A command whose event cannot be written
 (the store refuses it) shows what it did and ends non-zero saying so: a
 script that reads the exit code learns that the trail misses it.
 
-The trail is never swept: no retention applies to `audit_events`, and
-since the limiter's refusals are written too, a key that keeps calling an
-admin route past its `requests_per_minute` adds a row (a few hundred
-bytes) for every refusal. A busy deployment, or one where a key was
-abused, prunes it by hand in Postgres, keeping as much as its own rules
-ask for (the index on `at` makes this cheap). Export what is deleted
-first if it must be kept elsewhere:
+The trail is kept `server.audit_retention_days` days (400 unless set,
+1 to 3650): the retention job, which runs at start and every
+`artifacts.sweep_interval` (1 h), deletes older events, at most 10 000
+rows a statement so that a large backlog never holds the trail's writes
+for long (F227). Since the limiter's refusals are written too, a key that
+keeps calling an admin route past its `requests_per_minute` adds a row (a
+few hundred bytes) for every refusal; a deployment that must keep less,
+or more, sets the key accordingly. Export what is about to go first if
+it must be kept elsewhere; the sweep keeps no copy:
 
 ```sql
 \copy (SELECT * FROM audit_events WHERE at < now() - interval '400 days') TO 'audit.csv' CSV HEADER
-DELETE FROM audit_events WHERE at < now() - interval '400 days';
 ```
 
-A sweep of the trail by Kage itself, with a configured retention, is a
-candidate for the plan, not a feature yet.
+`kage serve` logs `audit events past their retention are deleted` with
+the count when a sweep removed any.
 
 | Endpoint | What |
 |---|---|

@@ -763,3 +763,44 @@ async fn without_a_pool_the_admin_endpoints_that_need_one_say_so() {
     assert_eq!(refused["reason"], "pool_idle", "{refused}");
     api.shut_down().await;
 }
+
+#[tokio::test]
+async fn the_audit_trail_is_swept_past_its_retention() {
+    let mut api = Api::start_with(0, 149, FAST, |config| {
+        config.server.audit_retention_days = 30;
+    })
+    .await;
+    let admin = api.key(&[Scope::Admin]).await;
+    // Calls that leave events on the trail, a refusal among them.
+    let fetch_only = api.key(&[Scope::Fetch]).await;
+    assert_eq!(api.get(&admin, "/v1/admin/keys").await.status, StatusCode::OK);
+    api.get(&fetch_only, "/v1/admin/keys")
+        .await
+        .problem(StatusCode::FORBIDDEN, "scope_missing");
+    let count = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM audit_events")
+            .fetch_one(api.lab.db.store.pool())
+            .await
+            .unwrap()
+    };
+    let written = count().await;
+    assert!(written >= 2, "{written}");
+    let (oldest, newest): (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>) =
+        sqlx::query_as("SELECT min(at), max(at) FROM audit_events")
+            .fetch_one(api.lab.db.store.pool())
+            .await
+            .unwrap();
+
+    // Within the retention nothing goes: the oldest event is exactly
+    // `server.audit_retention_days` old, which is not older.
+    let edge = oldest + chrono::Duration::days(30);
+    assert_eq!(kage_api::sweep_audit(&api.state, edge).await.unwrap(), 0);
+    assert_eq!(count().await, written);
+
+    // Past it, every event older than the retention goes (F227).
+    let past = newest + chrono::Duration::days(30) + chrono::Duration::milliseconds(1);
+    let swept = kage_api::sweep_audit(&api.state, past).await.unwrap();
+    assert_eq!(swept, u64::try_from(written).unwrap());
+    assert_eq!(count().await, 0);
+    api.shut_down().await;
+}
