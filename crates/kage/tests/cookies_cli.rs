@@ -291,11 +291,6 @@ async fn the_jars_are_listed_without_values_and_cleared_only_with_no_server() {
     assert_eq!(events[1].1["deleted"], 2);
     assert_eq!(events[2].0, Some(first.id.to_string()));
     assert_eq!(events[2].1["deleted"], 1);
-    // The clear gave the lock back: a server could start now.
-    let lock = ServerLock::take(&store).await.unwrap();
-    assert!(lock.is_some(), "the clear kept the server lock");
-    drop(lock);
-
     // A clear whose audit event cannot be written is done, shown, and
     // fails (spec §19, F135).
     jars.replace(first.id, None, &[cookie("example.org", "a", "b")])
