@@ -511,11 +511,23 @@ impl PersonaManager {
     ///
     /// # Errors
     ///
-    /// Fails when the store fails.
+    /// Fails when the store cannot list the personas. A persona the store
+    /// cannot give its http profile is loaded as it was read, and the next
+    /// start tries again.
     pub async fn load(&self) -> Result<usize, PersonaError> {
         let live = self.store.personas().list_live().await?;
         for persona in &live {
-            let persona = self.gain_http_profile(persona).await?;
+            let persona = match self.gain_http_profile(persona).await {
+                Ok(persona) => persona,
+                Err(error) => {
+                    tracing::warn!(
+                        persona = %persona.id,
+                        %error,
+                        "a persona could not gain the http path of its browser's major; it stays as read until the next start"
+                    );
+                    persona.clone()
+                }
+            };
             self.directory.record(&persona);
         }
         Ok(live.len())
@@ -543,23 +555,30 @@ impl PersonaManager {
             .modify(persona.id, |stored| {
                 // Only what was read: a persona another process moved
                 // meanwhile keeps what that process gave it.
-                if stored.wreq_profile.is_none() && stored.browser_major == major {
+                let gained = stored.wreq_profile.is_none() && stored.browser_major == major;
+                if gained {
                     stored.wreq_profile = Some(profile.clone());
                 }
-                stored.clone()
+                (stored.clone(), gained)
             })
             .await?;
-        let Some(stored) = stored else {
+        let Some((stored, gained)) = stored else {
             return Ok(persona.clone());
         };
-        if stored.wreq_profile.as_deref() == Some(profile.as_str()) {
-            tracing::info!(
-                persona = %stored.id,
-                engine = stored.engine.as_str(),
-                browser_major = stored.browser_major,
-                wreq_profile = %profile,
-                "persona gained the http path of its browser's major"
-            );
+        if gained {
+            // Recorded as generation and a move record theirs: from here
+            // on its proxy is probed with this profile too.
+            self.event(
+                stored.id,
+                "persona_http_profile_gained",
+                AlertSeverity::Info,
+                json!({
+                    "engine": stored.engine.as_str(),
+                    "browser_major": stored.browser_major,
+                    "wreq_profile": profile,
+                }),
+            )
+            .await;
         }
         Ok(stored)
     }
