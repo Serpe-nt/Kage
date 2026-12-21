@@ -68,16 +68,6 @@ version's date is the day, in UTC, its tag was made.
   profile's second start, and the page was 50 pixels lower then. The bar
   is never shown now, and the page area is a stock Firefox's at the
   window's size on every start.
-
-## [2.1.0] - 2026-12-21
-
-2.1.0 has the fixes of QA rounds two to four (rounds E to G) since 2.0.4.
-The store gains migrations 0020 to 0022. What a caller or an operator can
-newly set or meet is under Changed and Added: among them
-`sessions.max_open_per_key` and the code `sessions_limited`.
-
-### Fixed
-
 - **A Firefox flow whose page never came ends as a timeout, as in
   Chrome (F235).** A click that sent the tab where nothing answers left
   Firefox's flow `ok` with the page from before the click, and the dead
@@ -101,12 +91,20 @@ newly set or meet is under Changed and Added: among them
 - **The address a flow's step timed out on is the one named (F265),**
   not where the page sent the tab after it, still unanswered: Kage books
   the timeout to the address that ran out.
-
 - **Firefox keeps the body of a revalidated page at an IPv6 address
   too (F226).** The engine reads such a body from the persona's own HTTP
   cache, by the key Firefox writes for it; an IPv6 literal's key was
   spelled otherwise, so its `raw_body` was null. Every other form of
   host was already keyed as Camoufox 156 keys it, as measured.
+
+## [2.1.0] - 2026-12-21
+
+2.1.0 has the fixes of QA rounds two to four (rounds E to G) since 2.0.4.
+The store gains migrations 0020 to 0022. What a caller or an operator can
+newly set or meet is under Changed and Added: among them
+`sessions.max_open_per_key` and the code `sessions_limited`.
+
+### Fixed
 
 - **A PDF on Firefox is never another request's print (F262).** Every
   print of a Firefox browser ends in one file, a page's own
