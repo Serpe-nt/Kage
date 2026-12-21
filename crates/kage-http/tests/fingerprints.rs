@@ -19,6 +19,7 @@
 mod common;
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -147,6 +148,21 @@ async fn every_mapped_profile_looks_on_the_wire_as_recorded() {
     );
 }
 
+/// Kage's own profile looks like its browser's capture, on every system it
+/// can claim.
+fn own_fixture_is_its_capture(
+    choice: &ProfileChoice,
+    engine: Engine,
+    major: u32,
+    fixture: &Expected,
+) {
+    let capture = selftest::browser_capture(engine.as_str(), major)
+        .unwrap_or_else(|| panic!("{choice} has no browser capture"));
+    assert_eq!(fixture.ja4, capture.ja4, "{choice}");
+    assert_eq!(fixture.akamai, capture.akamai, "{choice}");
+    assert_eq!(fixture.headers, capture.headers, "{choice}");
+}
+
 /// The fixtures themselves: one transport fingerprint per browser family
 /// among wreq-util's profiles (its current generation shares it), the
 /// well-known shapes, Kage's own profiles equal to their browser's
@@ -159,7 +175,7 @@ fn the_fixtures_say_what_is_known_about_each_browser() {
     let table = mapping_table();
     let mut stems = BTreeSet::new();
     let mut by_family: [BTreeSet<(String, String, Vec<String>)>; 2] = Default::default();
-    let mut own: BTreeSet<(String, String, String, Vec<String>)> = BTreeSet::new();
+    let mut own = BTreeSet::new();
     for row in &table {
         let choice = ProfileChoice::named(&row.profile, row.os).unwrap();
         let fixture = read_fixture(&choice.fixture_stem())
@@ -168,19 +184,8 @@ fn the_fixtures_say_what_is_known_about_each_browser() {
         assert_eq!(fixture.os, row.os.as_str());
         stems.insert(choice.fixture_stem());
         if choice.own().is_some() {
-            // Kage's own profile looks like its browser's capture, on
-            // every system it can claim.
-            let capture = selftest::browser_capture(row.engine.as_str(), row.browser_major)
-                .unwrap_or_else(|| panic!("{choice} has no browser capture"));
-            assert_eq!(fixture.ja4, capture.ja4, "{choice}");
-            assert_eq!(fixture.akamai, capture.akamai, "{choice}");
-            assert_eq!(fixture.headers, capture.headers, "{choice}");
-            own.insert((
-                row.profile.clone(),
-                fixture.ja4,
-                fixture.akamai,
-                fixture.headers,
-            ));
+            own_fixture_is_its_capture(&choice, row.engine, row.browser_major, &fixture);
+            own.insert(row.profile.clone());
             continue;
         }
         let index = usize::from(choice.family() == Family::Firefox);
@@ -496,14 +501,15 @@ fn derived(engine: Engine, major: u32, capture: &BrowserCapture) -> ClientSpec {
 /// `tls_order` (the cipher suites, groups, signature algorithms, key share
 /// groups and ALPN protocols in the order sent, and the extensions too for
 /// a browser that does not shuffle them; only where the capture records
-/// them).
+/// them), and what differs in those lists.
 async fn differences(
     bench: &Bench,
     spec: &ClientSpec,
     capture: &BrowserCapture,
-) -> Vec<&'static str> {
+) -> (Vec<&'static str>, String) {
     let (observed, raw, _) = bench.wire(spec).await;
     let mut differing = Vec::new();
+    let mut detail = String::new();
     if observed.ja4 != capture.ja4 {
         differing.push("ja4");
     }
@@ -535,16 +541,13 @@ async fn differences(
             ("extensions", &sent.extensions, &captured.extensions),
         ] {
             if sent != captured && !(shuffles && name == "extensions") {
-                eprintln!(
-                    "{}: {name} sent {sent:?}, captured {captured:?}",
-                    spec.profile
-                );
+                write!(detail, "{name} sent {sent:?}, captured {captured:?}; ").unwrap();
                 differing.push("tls_order");
             }
         }
         differing.dedup();
     }
-    differing
+    (differing, detail)
 }
 
 /// The first value of a header of a captured navigation.
@@ -685,6 +688,33 @@ fn capture_says_what_its_name_says(stem: &str, capture: &BrowserCapture) {
     }
 }
 
+/// A verified major's capture against what the http path sends for it:
+/// equal in everything compared, where the newest wreq-util profile alone
+/// would not be.
+async fn verified_as_recorded(bench: &Bench, engine: Engine, major: u32, capture: &BrowserCapture) {
+    assert!(
+        capture.tls.is_some(),
+        "{engine}-{major}: a verified major's capture records the ClientHello's lists"
+    );
+    let spec = served(engine, major, capture);
+    let (differing, detail) = differences(bench, &spec, capture).await;
+    assert_eq!(
+        differing,
+        Vec::<&str>::new(),
+        "{engine}-{major} is in VERIFIED_MAJORS but its capture differs from {}: {detail}",
+        spec.profile
+    );
+    let (alone, detail) = differences(bench, &derived(engine, major, capture), capture).await;
+    if (engine, major) == (Engine::Firefox, 156) {
+        assert_eq!(alone, ["ja4", "tls_order"], "{} {detail}", capture.ja4_r);
+        assert!(
+            detail.contains("ciphers sent") && detail.contains("groups sent"),
+            "{detail}"
+        );
+        firefox_156_is_what_kage_builds(capture);
+    }
+}
+
 /// Consult 4 of M3, follow-up F5 and ADR 0017: a major beyond wreq-util's
 /// profiles is served only by Kage's own profile, and only when a capture
 /// from the real browser proves that its TLS fingerprint (and the order of
@@ -707,36 +737,20 @@ async fn every_browser_capture_is_accounted_for() {
     };
 
     for &(engine, major) in VERIFIED_MAJORS {
-        let capture = load(engine, major);
         listed.insert(format!("{engine}-{major}"));
-        assert!(
-            capture.tls.is_some(),
-            "{engine}-{major}: a verified major's capture records the ClientHello's lists"
-        );
-        let spec = served(engine, major, &capture);
-        assert_eq!(
-            differences(&bench, &spec, &capture).await,
-            Vec::<&str>::new(),
-            "{engine}-{major} is in VERIFIED_MAJORS but its capture differs from {}",
-            spec.profile
-        );
-        // The newest wreq-util profile alone would not have done.
-        let alone = differences(&bench, &derived(engine, major, &capture), &capture).await;
-        if (engine, major) == (Engine::Firefox, 156) {
-            assert_eq!(alone, ["ja4", "tls_order"], "{}", capture.ja4_r);
-            firefox_156_is_what_kage_builds(&capture);
-        }
+        verified_as_recorded(&bench, engine, major, &load(engine, major)).await;
     }
 
     for &(engine, major) in BROWSER_ONLY_MAJORS {
         let capture = load(engine, major);
         listed.insert(format!("{engine}-{major}"));
-        let differing = differences(&bench, &derived(engine, major, &capture), &capture).await;
+        let (differing, detail) =
+            differences(&bench, &derived(engine, major, &capture), &capture).await;
         assert!(
             differing.contains(&"ja4"),
             "the capture of {engine}-{major} now has the newest profile's TLS fingerprint: build \
              Kage's own profile for it and move it from BROWSER_ONLY_MAJORS to VERIFIED_MAJORS \
-             (docs/runbooks/fingerprint-echo.md): {differing:?}"
+             (docs/runbooks/fingerprint-echo.md): {differing:?} {detail}"
         );
         if (engine, major) == (Engine::Chromium, 155) {
             // The recorded reason: one more TLS extension and three more
