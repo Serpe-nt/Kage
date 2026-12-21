@@ -1766,7 +1766,7 @@ order of severity (the report's "Proposed plan items" names the rows):
   the changelog's dates, `docker compose` commands with their file, the
   pacing "that never fetches", D2, D4, D17 and D38 marked as replaced,
   the first-start sizes (docs-01, policy-05, docs-03 to docs-09).
-- **F146 (high, fixed by [Serpe-nt/Kage#128](https://github.com/Serpe-nt/Kage/pull/128)):** a scripted page a few thousand elements deep cannot
+- **F146 (high, open; its cure is [Serpe-nt/Kage#128](https://github.com/Serpe-nt/Kage/pull/128)):** a scripted page a few thousand elements deep cannot
   tie up a Chromium persona: the sidecar hands the document back, or the
   fetch ends with a typed outcome, within a bound; today Chromium's
   sidecar does not answer the navigation of a page whose script nests
@@ -1786,10 +1786,13 @@ order of severity (the report's "Proposed plan items" names the rows):
   The owner keeps the bound (2026-11-03): no change of the renderer's
   stack and no patch of patchright-core, so F146 stays a watch item.
   The owner's decision of 2026-12-20: try a cure at run time, the package
-  unchanged. Fixed by [Serpe-nt/Kage#128](https://github.com/Serpe-nt/Kage/pull/128): a crashed frame fails at once with
+  unchanged. [Serpe-nt/Kage#128](https://github.com/Serpe-nt/Kage/pull/128) is that cure, not in 2.1.0: its tests of a
+  crash in real Chrome did not pass on GitHub's runner. With it a crashed
+  frame fails at once with
   the driver's own error, the engine's own sessions fail what they wait for
   as a tab crashes or closes or the browser ends, and a browser that ended
-  is replaced (ADR 0016). What a crash still costs is in §10.6: one as a
+  is replaced (its ADR 0016); what a crash would still cost is in its
+  §10.6: one as a
   tab opens ends `internal`, a flow's wait for an element runs its step's
   budget, and one while printing gives a raw error.
 - **F147 (medium, fixed by [Serpe-nt/Kage#66](https://github.com/Serpe-nt/Kage/pull/66)):** the parse of a page is bounded in time as it is in
@@ -2466,9 +2469,11 @@ each, every pull request reviewed by a session that had not written it:
   found of a crawl's next PDF. A tab whose site has not answered ends with
   its request, and a flow looks at it and goes back to its page after a
   pause (the owner's decision of 2026-12-20, for both browsers).
-- [Serpe-nt/Kage#128](https://github.com/Serpe-nt/Kage/pull/128): F146. A page whose renderer crashes ends its own request
-  only; the engine wraps two private methods of the pinned driver while it
-  runs, the package unchanged (the owner's decision of 2026-12-20, ADR 0016).
+
+[Serpe-nt/Kage#128](https://github.com/Serpe-nt/Kage/pull/128), F146's cure (a page whose renderer crashes ends its own
+request only; the engine wraps two private methods of the pinned driver
+while it runs, the package unchanged, the owner's decision of 2026-12-20,
+its ADR 0016), was still open as round G ended.
 
 lock-05 (F241) was run again on the compose stack after [Serpe-nt/Kage#114](https://github.com/Serpe-nt/Kage/pull/114) merged,
 with the commit before it as the control. Before, a killed server's browser
