@@ -76,6 +76,73 @@ describe('the HTTP cache of a Firefox persona (browser-05)', () => {
     expect(cacheKeys('not a url')).toEqual([]);
   });
 
+  it('keys a page at a host of every form as Camoufox 156 does (F226)', () => {
+    // Each key and its file as Camoufox 156 wrote them into a persona's
+    // cache2 (pages through the test proxy, the profile read once the
+    // context closed): the port is never part of the site, a host with no
+    // dot or that is a public suffix is its own site, and an IPv6 literal's
+    // colons are written `+`.
+    const seen: readonly (readonly [string, string, string])[] = [
+      [
+        'http://127.0.0.1:40099/ip4port',
+        'O^partitionKey=%28http%2C127.0.0.1%29,:http://127.0.0.1:40099/ip4port',
+        '910A362437BEF7A3945A9C3DF75F39D5D0B1FE58',
+      ],
+      [
+        'http://10.9.8.7/ip4default',
+        'O^partitionKey=%28http%2C10.9.8.7%29,:http://10.9.8.7/ip4default',
+        'E64BC774FA88EDDD3F75641EA4667605B50E1EA9',
+      ],
+      [
+        'http://kagefix:40099/singleport',
+        'O^partitionKey=%28http%2Ckagefix%29,:http://kagefix:40099/singleport',
+        '8A87818DCB9311691002FBAFA368D0B9F431EED1',
+      ],
+      [
+        'http://kagefix/singledefault',
+        'O^partitionKey=%28http%2Ckagefix%29,:http://kagefix/singledefault',
+        '35F80D2FB055938FEFCA874FC781FC4F0B83B405',
+      ],
+      [
+        'http://localhost:40099/localport',
+        'O^partitionKey=%28http%2Clocalhost%29,:http://localhost:40099/localport',
+        'E59D4EB8040D1BE5F8F34BBDF3199DE31F18B5E1',
+      ],
+      [
+        'http://[::1]:40099/ip6port',
+        'O^partitionKey=%28http%2C%5B%2B%2B1%5D%29,:http://[::1]:40099/ip6port',
+        'DDE33714C7E4C9E20F2C108475B35B06266B6617',
+      ],
+      [
+        'http://[fd00::1]/ip6default',
+        'O^partitionKey=%28http%2C%5Bfd00%2B%2B1%5D%29,:http://[fd00::1]/ip6default',
+        '12764E174820E23E26A309BA773E49A7C299667D',
+      ],
+      [
+        'http://co.uk:40099/suffixport',
+        'O^partitionKey=%28http%2Cco.uk%29,:http://co.uk:40099/suffixport',
+        'F9FC36FDA013139014DF533F1E6A8D89BFA4A5A6',
+      ],
+      [
+        'http://www.kagefix.test:40099/normalport',
+        'O^partitionKey=%28http%2Ckagefix.test%29,:http://www.kagefix.test:40099/normalport',
+        '4312EC65F57E21890601B720F035B85A5C0F2400',
+      ],
+    ];
+    for (const [url, key, file] of seen) {
+      expect(cacheKeys(url), url).toContain(key);
+      expect(entryFileName(key), url).toBe(file);
+    }
+  });
+
+  it('gives the kept page of an IPv6 literal (F226)', async () => {
+    const url = 'http://[fd00::1]:40099/kept';
+    const key = 'O^partitionKey=%28http%2C%5Bfd00%2B%2B1%5D%29,:http://[fd00::1]:40099/kept';
+    await put(key, entry(key, html));
+    const lines = head({ 'Content-Length': String(html.length) });
+    expect(await keptBody(dir, url, lines, 10_000)).toEqual(html);
+  });
+
   it('keys an address in Firefox’s own spelling, which a URL parser here would change', () => {
     // Firefox keeps a quote in a query as it is; Node's parser writes %27.
     const quoted = "http://qa.kage.test:8091/kept/q?a='b'&c=d e";
@@ -136,6 +203,9 @@ describe('the HTTP cache of a Firefox persona (browser-05)', () => {
     expect(
       await keptBody(dir, at('short'), head({ 'Content-Length': String(html.length) }), 10_000),
     ).toBeNull();
+    // A body sent with a compression dictionary is not read (F226): its
+    // decoding needs the dictionary the site gave before, and Node's
+    // Brotli decoder takes none.
     await put(keyOf(at('dict')), entry(keyOf(at('dict')), html));
     for (const coding of ['dcb', 'dcz']) {
       expect(await keptBody(dir, at('dict'), head({ 'Content-Encoding': coding }), 10_000)).toBe(

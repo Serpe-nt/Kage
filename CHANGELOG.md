@@ -78,6 +78,12 @@ newly set or meet is under Changed and Added: among them
 
 ### Fixed
 
+- **Firefox keeps the body of a revalidated page at an IPv6 address
+  too (F226).** The engine reads such a body from the persona's own HTTP
+  cache, by the key Firefox writes for it; an IPv6 literal's key was
+  spelled otherwise, so its `raw_body` was null. Every other form of
+  host was already keyed as Camoufox 156 keys it, as measured.
+
 - **A PDF on Firefox is never another request's print (F262).** Every
   print of a Firefox browser ends in one file, a page's own
   `window.print()` too, and the first file that stopped growing was

@@ -724,10 +724,14 @@ address as Firefox gave it to the driver, but for its fragment (the engine
 never respells it: Firefox keeps a quote in a query, which a URL parser
 would encode), and the site is the host's registrable domain. The engine
 tries the host's suffixes, longest first, and the unpartitioned `:<url>`,
-and takes an entry only when the key it holds is the one asked for. Hosts
-whose partition key Firefox writes otherwise find no entry and give
-`raw_body: null`: an IP literal with a port of its own, a host with no dot
-(`localhost`, an intranet name), an IPv6 literal. An entry is the body as
+and takes an entry only when the key it holds is the one asked for. As
+measured on Camoufox 156 (F226, pages of every form through the test
+proxy, the keys read from the profile): the port is never part of the
+site, on a name or an IP literal; a host with no dot (`localhost`, an
+intranet name) and a host that is a public suffix itself are their own
+site; an IP literal is its own site, an IPv6 one in its brackets with its
+colons written `+` before the whole is percent-encoded as the key's suffix
+writes a value (`%28http%2C%5Bfd00%2B%2B1%5D%29`). An entry is the body as
 it came over the wire (still content-encoded), then Firefox's metadata
 (`CacheFileMetadata`, version 4 in Camoufox 156), then the metadata's
 offset, which is the body's length; the engine reads at most 1 MB of
