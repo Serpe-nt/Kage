@@ -363,7 +363,8 @@ in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
   with a fresh profile and nothing driving it on the fixture's `/input/`,
   its window given the focus (`xdotool windowfocus`), the field clicked,
   the keys sent with `xdotool keydown`/`keyup` by key symbol, and `F9` to
-  post the page's report to the fixture server (`/__kage/reports`).
+  post the page's report to the fixture server (`POST /__kage/report`,
+  read back from `GET /__kage/reports`).
   `xdotool` presses AltGr on key code 92, which a page hears with no
   `code`, where a keyboard's right Alt key (108, `AltRight`, Kage's) is;
   and it takes a symbol from the first key that has it (`^` from AltGr

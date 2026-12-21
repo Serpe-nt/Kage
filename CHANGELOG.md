@@ -98,6 +98,18 @@ version's date is the day, in UTC, its tag was made.
   cache, by the key Firefox writes for it; an IPv6 literal's key was
   spelled otherwise, so its `raw_body` was null. Every other form of
   host was already keyed as Camoufox 156 keys it, as measured.
+- **Firefox's composed letters are measured against stock Firefox
+  (F228).** Stock Firefox 156.0.1 and the bare Camoufox build, typed into
+  with `xdotool` on the German, French and Canadian French layouts, on
+  Ubuntu's GTK and the image's Debian one, give a page the same events
+  for a dead key and its letter, composition events included, and Kage's
+  Firefox gives the same: `Dead`, a composition showing the accent, the
+  letter's key as the plain letter ending it, the letter inserted as
+  text. The fixture's input recorder now hears composition events, and
+  the parity suite asserts every key press, composition and input event
+  of each composition on the German layout in both engines (spec §10.4).
+  Nothing a page sees changed; what was fixed is the test, which checked
+  three key presses.
 
 ## [2.1.0] - 2026-12-21
 
@@ -1435,16 +1447,6 @@ newly set or meet is under Changed and Added: among them
   layout's variant reaches `setxkbmap` as `-variant`. The layout is not
   stored (ADR 0015, owner decision 2026-12-19): the personas of these
   locales type on their new keyboard from their next context on.
-- **Firefox's composed letters are measured against stock Firefox
-  (F228).** Stock Firefox 156.0.1 and the bare Camoufox build, typed into
-  with `xdotool` on the German, French and Canadian French layouts, on
-  Ubuntu's GTK and the image's Debian one, give a page the same events
-  for a dead key and its letter, composition events included, and Kage's
-  Firefox gives the same: `Dead`, a composition showing the accent, the
-  letter's key as the plain letter ending it, the letter inserted as
-  text. The fixture's input recorder now hears composition events, and
-  the parity suite asserts every event of each composition in both
-  engines (spec §10.4). Nothing a page sees changed.
 
 ### Changed
 
