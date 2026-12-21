@@ -1570,10 +1570,13 @@ pub async fn sweep_audit(
     now: DateTime<Utc>,
 ) -> Result<u64, kage_store::StoreError> {
     let kept = state.config().server.audit_retention();
-    let before = chrono::Duration::from_std(kept)
+    // A retention that reaches past the calendar keeps everything.
+    let Some(before) = chrono::Duration::from_std(kept)
         .ok()
         .and_then(|kept| now.checked_sub_signed(kept))
-        .unwrap_or(DateTime::<Utc>::MIN_UTC);
+    else {
+        return Ok(0);
+    };
     state
         .store()
         .audit_events()
