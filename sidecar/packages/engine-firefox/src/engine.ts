@@ -13,7 +13,6 @@ import type {
 import {
   DisplayPool,
   EngineError,
-  giveTopWindowFocus,
   KeptHeads,
   majorOfVersion,
   parseFingerprint,
@@ -23,6 +22,7 @@ import {
   type EngineOptions,
   type EngineStatus,
   type VirtualDisplay,
+  WindowFocus,
 } from '@kage/engine-core';
 import { firefox, type BrowserContext } from 'playwright-core';
 
@@ -216,7 +216,10 @@ export class FirefoxEngine implements Engine {
       // keys once `focusmanager.testmode` is off (`basePreferences`); the
       // measured build did so without this too, one earlier trial did not.
       // At its best: a window that went, or none shown, never fails the launch.
-      await giveTopWindowFocus(display.name, this.options.log);
+      // The window is the open tab's from now on: the context raises it and
+      // gives it the focus again as a window manager would (F271, F281).
+      const windows = new WindowFocus(display.name, this.options.log);
+      await windows.activate(2000);
       const applied: AppliedIdentity = {
         claimed_os: document.claimed_os,
         user_agent: document.user_agent,
@@ -240,6 +243,7 @@ export class FirefoxEngine implements Engine {
         applied,
         personaSeed: document.seed,
         display: display.name,
+        windows,
         printDir,
         processes: new PageProcesses(printDir),
         otherTabs: (page) => otherTabs(tabsOf, page),

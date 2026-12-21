@@ -1,13 +1,16 @@
+import net from 'node:net';
+
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { KeyLevels } from '../behavior/device.js';
 import { motorProfile } from '../behavior/profile.js';
 import { planTyping } from '../behavior/typing.js';
 import { DisplayPool, keyboardLayoutOf, startXvfb, type VirtualDisplay } from '../display.js';
+import { silentLog } from '../engine.js';
 import { SeededRandom } from '../seeded-random.js';
 
 import { OPCODE, X11Connection, X11Error, parseSetup, socketPathOf } from './connection.js';
-import { focusTopWindow, focusTopWindowOn } from './focus.js';
+import { WindowFocus, activateWindowOn, focusTopWindow, focusTopWindowOn } from './focus.js';
 import { Keymap, X11Input } from './input.js';
 import { KEYSYM_LEVEL3, KEYSYM_SHIFT, NAMED_KEYSYMS, keysymsOf, unicodeKeysym } from './keysyms.js';
 import { announceWorkArea } from './workarea.js';
@@ -1001,6 +1004,135 @@ describe('the keyboard focus of a display', () => {
     } finally {
       connection.close();
       other.close();
+      await started.display.stop();
+      pool.release(started.number);
+    }
+  });
+
+  /** A log that keeps what was warned of. */
+  const warnedLog = () => {
+    const warned: string[] = [];
+    return {
+      warned,
+      log: { ...silentLog, warn: (_fields: object, message: string) => warned.push(message) },
+    };
+  };
+  const stackOf = async (connection: X11Connection) =>
+    (await connection.queryTree(connection.setup.root)).filter((window) => window !== 0);
+
+  it('raises the window it gives the focus above the others, as a window manager does (F281)', async () => {
+    const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout: 'de' });
+    const connection = await X11Connection.connect(started.display.name);
+    try {
+      const make = windowMaker(connection);
+      const browser = make(800, 600, true);
+      // A window a page opened at its own size, shown above the browser's.
+      const popup = make(500, 400, true);
+      await connection.sync();
+      expect((await stackOf(connection)).at(-1)).toBe(popup);
+      expect(await activateWindowOn(connection, browser)).toBe(true);
+      expect((await stackOf(connection)).at(-1)).toBe(browser);
+      expect(await connection.inputFocus()).toBe(browser);
+      // One that went takes nothing, and says so.
+      const body = Buffer.alloc(4);
+      body.writeUInt32LE(popup, 0);
+      connection.send(4, 0, body);
+      expect(await activateWindowOn(connection, popup)).toBe(false);
+      expect(await connection.inputFocus()).toBe(browser);
+    } finally {
+      connection.close();
+      await started.display.stop();
+      pool.release(started.number);
+    }
+  });
+
+  it('gives the open tab’s window the focus, not the largest, and takes a fresh tab’s window for it (F271)', async () => {
+    const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout: 'de' });
+    const other = await X11Connection.connect(started.display.name);
+    const { warned, log } = warnedLog();
+    try {
+      const make = windowMaker(other);
+      const tab = make(400, 300, true);
+      const large = make(800, 600, true);
+      await other.sync();
+      const windows = new WindowFocus(started.display.name, log, tab);
+      expect(await windows.activate()).toBe(tab);
+      expect(await other.inputFocus()).toBe(tab);
+      expect((await stackOf(other)).at(-1)).toBe(tab);
+      // A fresh tab comes in a window of its own; the one before is going.
+      const before = await windows.shown();
+      // Bottom of the stack first: the tab's window was raised above the larger one.
+      expect(before).toEqual([large, tab]);
+      const fresh = make(600, 500, true);
+      await other.sync();
+      await windows.adopt(before);
+      expect(windows.current).toBe(fresh);
+      expect(await windows.activate()).toBe(fresh);
+      expect(await other.inputFocus()).toBe(fresh);
+      // Nothing new shown: the window known stays.
+      await windows.adopt(await windows.shown(), 0);
+      expect(windows.current).toBe(fresh);
+      expect(warned).toEqual(['no window was shown for the fresh tab']);
+      // Where it went, the largest shown takes its place, and it is said.
+      const body = Buffer.alloc(4);
+      body.writeUInt32LE(fresh, 0);
+      other.send(4, 0, body);
+      await other.sync();
+      expect(await windows.activate()).toBe(large);
+      expect(windows.current).toBe(large);
+      expect(warned.at(-1)).toContain('went');
+    } finally {
+      other.close();
+      await started.display.stop();
+      pool.release(started.number);
+    }
+  });
+
+  it('never fails what it serves: no display, no window shown, a display that stops answering (F271)', async () => {
+    // No display at all.
+    const gone = warnedLog();
+    const nowhere = new WindowFocus(':4321', gone.log);
+    expect(await nowhere.activate(100)).toBeNull();
+    expect(await nowhere.shown(100)).toBeNull();
+    await nowhere.adopt([], 100);
+    expect(gone.warned).toHaveLength(3);
+    // A display with nothing shown.
+    const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout: 'de' });
+    const empty = warnedLog();
+    expect(await new WindowFocus(started.display.name, empty.log).activate(0)).toBeNull();
+    expect(empty.warned).toEqual(['no window was shown to give the keyboard focus']);
+    // A display that answers the connection, then nothing: each call ends in its time.
+    const number = pool.acquire();
+    const listening = net.createServer((client) => {
+      const server = net.createConnection(socketPathOf(started.display.name));
+      let answered = false;
+      client.on('data', (chunk) => server.write(chunk));
+      server.on('data', (chunk) => {
+        // The answer to the setup, and nothing after it.
+        if (!answered) {
+          answered = true;
+          client.write(chunk);
+        }
+      });
+      client.on('close', () => server.destroy());
+      server.on('error', () => client.destroy());
+    });
+    await new Promise<void>((resolve) =>
+      listening.listen(socketPathOf(`:${String(number)}`), resolve),
+    );
+    try {
+      const stuck = warnedLog();
+      const windows = new WindowFocus(`:${String(number)}`, stuck.log, 7);
+      const began = Date.now();
+      expect(await windows.activate(300)).toBeNull();
+      expect(await windows.shown(300)).toBeNull();
+      await windows.adopt([], 300);
+      expect(Date.now() - began).toBeLessThan(2000);
+      expect(stuck.warned).toHaveLength(3);
+      expect(windows.current).toBe(7);
+    } finally {
+      await new Promise((resolve) => listening.close(resolve));
+      pool.release(number);
       await started.display.stop();
       pool.release(started.number);
     }
