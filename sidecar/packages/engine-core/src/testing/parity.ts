@@ -1247,8 +1247,9 @@ export function defineParitySuite(subject: ParitySubject): void {
         await sleep(8000);
         expect(await askedFor('/hangup')).toEqual(['/hangup?ms=8000&as=typed']);
 
-        // Where a click sent the tab has 10 s from when it was asked, over
-        // the flow's end in Firefox, whose flow does not wait for it.
+        // Where a click sent the tab has 10 s from when it was asked: the
+        // flow's last page waits for it in both browsers (F235), and it is
+        // stopped as the flow ends, before the site hangs up.
         const clicked = await flow(context, {
           timeout_ms: 30_000,
           actions: [
@@ -1274,7 +1275,8 @@ export function defineParitySuite(subject: ParitySubject): void {
         for (const shown of [false, true]) {
           await site.reset();
           // Firefox's driver tells the protocol of an answer only once the
-          // whole page is there: its request waits the 10 s of a read for that.
+          // whole page is there: its request waits for that no longer than
+          // its own time (F276).
           const rest = Date.now() + 17_000;
           const address = named(`/slow/body?ms=17000${shown ? '&shown' : ''}`);
           const load = await go(context, address, { timeout_ms: 1000 });
