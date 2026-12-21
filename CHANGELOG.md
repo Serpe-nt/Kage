@@ -1435,6 +1435,16 @@ newly set or meet is under Changed and Added: among them
   layout's variant reaches `setxkbmap` as `-variant`. The layout is not
   stored (ADR 0015, owner decision 2026-12-19): the personas of these
   locales type on their new keyboard from their next context on.
+- **Firefox's composed letters are measured against stock Firefox
+  (F228).** Stock Firefox 156.0.1 and the bare Camoufox build, typed into
+  with `xdotool` on the German, French and Canadian French layouts, on
+  Ubuntu's GTK and the image's Debian one, give a page the same events
+  for a dead key and its letter, composition events included, and Kage's
+  Firefox gives the same: `Dead`, a composition showing the accent, the
+  letter's key as the plain letter ending it, the letter inserted as
+  text. The fixture's input recorder now hears composition events, and
+  the parity suite asserts every event of each composition in both
+  engines (spec §10.4). Nothing a page sees changed.
 
 ### Changed
 

@@ -93,11 +93,19 @@
         for (const type of ['keydown', 'keyup', 'keypress'])
           addEventListener(type, (event) => events.push({
             ...base(event), key: event.key, code: event.code, repeat: event.repeat, location: event.location,
-            shift: event.shiftKey, composing: event.isComposing,
+            shift: event.shiftKey, composing: event.isComposing, key_code: event.keyCode, char_code: event.charCode,
           }), { capture: true });
         for (const type of ['input', 'change', 'focus', 'blur', 'beforeinput'])
           addEventListener(type, (event) => events.push({
             ...base(event), input_type: event.inputType ?? null, data: event.data ?? null,
+            composing: event.isComposing ?? null,
+            value: event.target && 'value' in event.target ? event.target.value : null,
+          }), { capture: true });
+        // A dead key's letter may be composed by the input method: what it
+        // tells the page of that, or nothing (F228).
+        for (const type of ['compositionstart', 'compositionupdate', 'compositionend'])
+          addEventListener(type, (event) => events.push({
+            ...base(event), data: event.data ?? null,
             value: event.target && 'value' in event.target ? event.target.value : null,
           }), { capture: true });
 

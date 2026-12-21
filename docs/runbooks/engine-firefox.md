@@ -353,8 +353,22 @@ in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
   `document.hasFocus()` is `true` on a page nobody touched, after a
   window the page opened, and after one closed outside a flow (parity). The
   events are those of Firefox on Linux with GTK's input method: `Dead`
-  for the dead key, then the letter's key named as the plain letter (`e`
-  on `KeyE`, no `keypress`), and the composed letter in the field. Firefox
+  for the dead key, which opens a composition showing the accent, then
+  the letter's key named as the plain letter (`e` on `KeyE`, no
+  `keypress`), which ends it empty, and the composed letter inserted as
+  text. Stock Firefox 156.0.1 and the bare Camoufox build gave exactly
+  these events when typed into with `xdotool` (F228; spec §10.4). To
+  measure it again: Xvfb started with `-noreset` (without it the server
+  forgets `setxkbmap`'s layout when its last client goes), the browser
+  with a fresh profile and nothing driving it on the fixture's `/input/`,
+  its window given the focus (`xdotool windowfocus`), the field clicked,
+  the keys sent with `xdotool keydown`/`keyup` by key symbol, and `F9` to
+  post the page's report to the fixture server (`/__kage/reports`).
+  `xdotool` presses AltGr on key code 92, which a page hears with no
+  `code`, where a keyboard's right Alt key (108, `AltRight`, Kage's) is;
+  and it takes a symbol from the first key that has it (`^` from AltGr
+  and `ä` on the German layout): compare the composition events, not
+  those keys. Firefox
   on Windows or macOS, which most Camoufox personas claim, would name the
   second key `é` (not measured here, no such host): that difference is
   left, and it is smaller than a key no keyboard has.

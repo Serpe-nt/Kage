@@ -47,6 +47,7 @@ import { testsOfPart } from './part.js';
 import { startFixtureSite, type FixtureRequest, type FixtureSite } from './fixture-site.js';
 import {
   activationReportOf,
+  compositionsOf,
   inputReportOf,
   inputStatistics,
   pressesOf,
@@ -3863,6 +3864,18 @@ export function defineParitySuite(subject: ParitySubject): void {
           .filter((event) => event.type.startsWith('key') || event.type.startsWith('composition'))
           .slice(0, 24)
           .map((event) => [event.type, event.key ?? null, event.code ?? null]),
+        sequence: report.events
+          .filter((event) => /^(key|composition|input|beforeinput)/.test(event.type))
+          .map((event) => [
+            Math.round(event.t),
+            event.type,
+            event.key ?? null,
+            event.code ?? null,
+            event.key_code ?? null,
+            event.data ?? null,
+            event.input_type ?? null,
+            event.composing ?? null,
+          ]),
       });
       expect(report.field).toBe(text);
       // Every key a page hears is held as a hand holds it, and named. A
@@ -3882,16 +3895,58 @@ export function defineParitySuite(subject: ParitySubject): void {
       // composed none up to the review of #115 (its window never had the
       // display's keyboard focus): each such letter was lent a key.
       expect(keys.filter((event) => event.code === '' && event.key !== 'ñ')).toEqual([]);
-      if (subject.name === 'firefox') {
-        // Firefox on Linux (GTK): the dead key, then the letter's key named
-        // as the plain letter, and the composed letter in the field.
-        expect(
-          report.events
-            .filter((event) => event.type === 'keydown')
-            .slice(3, 6)
-            .map((event) => `${event.key ?? ''}:${event.code ?? ''}`),
-        ).toEqual(['f:KeyF', 'Dead:Equal', 'e:KeyE']);
-      }
+      // Each composed letter reaches the page as that browser, nothing
+      // driving it, gives it to a person typing on the display with this
+      // layout (F228). Firefox: measured on stock Firefox 156.0.1 and the
+      // bare Camoufox build typed into with xdotool, event for event alike;
+      // Chrome: as on a Linux desktop. [dead key's code, letter, its code
+      // and keyCode, the accent shown while composing, the letter made]
+      const composed: [string, string, string, number, string, string][] = [
+        ['Equal', 'e', 'KeyE', 69, '´', 'é'],
+        ['Equal', 'i', 'KeyI', 73, '´', 'í'],
+        ['Equal', 'c', 'KeyC', 67, '¸', 'ç'],
+        ['Equal', 'e', 'KeyE', 69, '`', 'è'],
+        ['Backquote', 'u', 'KeyU', 85, '^', 'û'],
+        ['Equal', 'e', 'KeyE', 69, '´', 'é'],
+      ];
+      expect(compositionsOf(report)).toEqual(
+        composed.map(([deadCode, letter, code, keyCode, accent, made]) =>
+          subject.name === 'firefox'
+            ? [
+                // GTK's input method: the dead key opens a composition
+                // that shows the accent; the letter's key, named as the
+                // plain letter and with no `keypress`, empties and ends
+                // it, and the letter it made is inserted as text.
+                `keydown Dead ${deadCode} 0`,
+                'compositionstart ""',
+                `compositionupdate "${accent}"`,
+                `beforeinput insertCompositionText "${accent}" composing`,
+                `input insertCompositionText "${accent}" composing`,
+                `keydown ${letter} ${code} ${keyCode} composing`,
+                'compositionupdate ""',
+                'beforeinput insertCompositionText "" composing',
+                'input insertCompositionText "" composing',
+                'compositionend ""',
+                'input insertCompositionText ""',
+                `beforeinput insertText "${made}"`,
+                `input insertText "${made}"`,
+              ]
+            : [
+                // Chrome names both keys `Process` and ends the
+                // composition with the letter it made.
+                `keydown Process ${deadCode} 229`,
+                'compositionstart ""',
+                `compositionupdate "${accent}"`,
+                `beforeinput insertCompositionText "${accent}" composing`,
+                `input insertCompositionText "${accent}" composing`,
+                `keydown Process ${code} 229 composing`,
+                `compositionupdate "${made}"`,
+                `beforeinput insertCompositionText "${made}" composing`,
+                `input insertCompositionText "${made}" composing`,
+                `compositionend "${made}"`,
+              ],
+        ),
+      );
     });
 
     it('lends each of twelve characters a spare key of its own, each held as a hand holds it (browser-07)', async () => {

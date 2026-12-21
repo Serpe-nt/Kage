@@ -1820,10 +1820,24 @@ of a stream and keep the profile and its id (the review of #115 did, with
   the dead key and then the letter, two keystrokes with an interval between
   them, in both engines (QA round three, browser-07; Camoufox since the
   review of #115, before which it lent such a letter a key). Chrome sends
-  what Chrome on a Linux desktop sends (`Process` for both keys); Firefox
-  sends what Firefox on Linux with GTK's input method sends: `Dead` for
-  the dead key, then the letter's key named as the plain letter (`e` on
-  `KeyE`, no `keypress`), and the composed letter in the field. A persona
+  what Chrome on a Linux desktop sends: both keys are `Process` (`keyCode`
+  229); the dead key opens a composition that shows the accent
+  (`compositionupdate` `´`, inserted as composition text), and the
+  letter's key ends it with the letter (`compositionupdate` and
+  `compositionend` `é`). Firefox sends what Firefox on Linux with GTK's
+  input method sends: `Dead` for the dead key (`keyCode` 0), which opens a
+  composition that shows the accent as Chrome's does; then the letter's
+  key named as the plain letter (`e` on `KeyE`, `keyCode` 69,
+  `isComposing` true, no `keypress`), which empties the composition and
+  ends it (`compositionupdate` and `compositionend` with no data), and the
+  letter inserted as text (`insertText` `é`). That is measured (F228):
+  stock Firefox 156.0.1 and the pinned Camoufox build, each started with
+  nothing driving it and typed into with `xdotool` on the German, French
+  and Canadian French layouts, gave these events alike, event for event,
+  on Ubuntu 24.04's GTK (3.24.41) and on GTK 3.24.49 of the
+  image's Debian 13; Kage's typing gives a page the same in each engine
+  (the parity suite asserts every event of each composition, the fixture's
+  input recorder hears composition events since F228). A persona
   that claims Windows or macOS would send `é` as the second key's `key`
   there (not measured here); that difference is left. A character no dead
   key makes (`ñ` on the German layout, `Ç` and `œ` on AZERTY, Cyrillic,
