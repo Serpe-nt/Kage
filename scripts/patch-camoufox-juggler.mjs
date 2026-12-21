@@ -27,25 +27,25 @@
 // it, or to delete this file and its two checksums
 // (docs/runbooks/engine-firefox.md). With `--check` it changes nothing and
 // says whether the archive is the changed one.
-import { createHash } from "node:crypto";
-import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import path from "node:path";
-import { crc32 } from "node:zlib";
+import { createHash } from 'node:crypto';
+import { chmodSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { crc32 } from 'node:zlib';
 
-const ENTRY = "modules/juggler/content/main.js";
+const ENTRY = 'modules/juggler/content/main.js';
 
 /** What is replaced, how often it occurs, and the statement that takes its place. */
 const EDITS = [
   {
-    needle: "docShell.overrideHasFocus = true;",
-    statement: "void 0;",
-    note: "Kage: real focus",
+    needle: 'docShell.overrideHasFocus = true;',
+    statement: 'void 0;',
+    note: 'Kage: real focus',
     count: 1,
   },
   {
-    needle: "docShell.forceActiveState = true;",
-    statement: "void 0;",
-    note: "Kage: real activity",
+    needle: 'docShell.forceActiveState = true;',
+    statement: 'void 0;',
+    note: 'Kage: real activity',
     count: 1,
   },
 ];
@@ -55,15 +55,15 @@ const fail = (message) => {
   process.exit(1);
 };
 
-const sha256 = (buffer) => createHash("sha256").update(buffer).digest("hex");
+const sha256 = (buffer) => createHash('sha256').update(buffer).digest('hex');
 
 /** The statement and a comment, padded to the length of what they replace. */
 function sameLength(edit) {
-  const room = edit.needle.length - edit.statement.length - " /*  */".length;
+  const room = edit.needle.length - edit.statement.length - ' /*  */'.length;
   if (room < edit.note.length) {
     throw new Error(`no room for the note in place of: ${edit.needle}`);
   }
-  return `${edit.statement} /* ${edit.note.padEnd(room, " ")} */`;
+  return `${edit.statement} /* ${edit.note.padEnd(room, ' ')} */`;
 }
 
 /** Finds a stored entry: where its data and its two checksums are. */
@@ -74,7 +74,7 @@ function locate(archive, name) {
     end -= 1;
   }
   if (end < 0) {
-    throw new Error("the archive has no end-of-central-directory record");
+    throw new Error('the archive has no end-of-central-directory record');
   }
   let at = archive.readUInt32LE(end + 16);
   for (let index = archive.readUInt16LE(end + 10); index > 0; index -= 1) {
@@ -82,35 +82,23 @@ function locate(archive, name) {
       throw new Error(`the central directory is broken at offset ${at}`);
     }
     const nameLength = archive.readUInt16LE(at + 28);
-    if (archive.toString("latin1", at + 46, at + 46 + nameLength) === name) {
+    if (archive.toString('latin1', at + 46, at + 46 + nameLength) === name) {
       const local = archive.readUInt32LE(at + 42);
       const size = archive.readUInt32LE(at + 24);
-      if (
-        archive.readUInt16LE(at + 10) !== 0 ||
-        archive.readUInt32LE(at + 20) !== size
-      ) {
+      if (archive.readUInt16LE(at + 10) !== 0 || archive.readUInt32LE(at + 20) !== size) {
         throw new Error(`${name} is compressed in this archive`);
       }
       if ((archive.readUInt16LE(at + 8) & 0x08) !== 0) {
-        throw new Error(
-          `${name} keeps its checksum behind its data in this archive`,
-        );
+        throw new Error(`${name} keeps its checksum behind its data in this archive`);
       }
       if (archive.readUInt32LE(local) !== 0x04034b50) {
         throw new Error(`${name} has no local header`);
       }
       const data =
-        local +
-        30 +
-        archive.readUInt16LE(local + 26) +
-        archive.readUInt16LE(local + 28);
+        local + 30 + archive.readUInt16LE(local + 26) + archive.readUInt16LE(local + 28);
       return { data, size, centralCrc: at + 16, localCrc: local + 14 };
     }
-    at +=
-      46 +
-      nameLength +
-      archive.readUInt16LE(at + 30) +
-      archive.readUInt16LE(at + 32);
+    at += 46 + nameLength + archive.readUInt16LE(at + 30) + archive.readUInt16LE(at + 32);
   }
   throw new Error(`the archive has no ${name}`);
 }
@@ -120,18 +108,15 @@ function locate(archive, name) {
  *
  * @throws when the entry is not what the pinned build holds.
  */
-export function patch(original) {
+function patch(original) {
   const archive = Buffer.from(original);
   const entry = locate(archive, ENTRY);
   const before = archive.subarray(entry.data, entry.data + entry.size);
   const stored = archive.readUInt32LE(entry.centralCrc);
-  if (
-    crc32(before) !== stored ||
-    archive.readUInt32LE(entry.localCrc) !== stored
-  ) {
+  if (crc32(before) !== stored || archive.readUInt32LE(entry.localCrc) !== stored) {
     throw new Error(`${ENTRY} does not match its checksum`);
   }
-  let text = before.toString("latin1");
+  let text = before.toString('latin1');
   for (const edit of EDITS) {
     const parts = text.split(edit.needle);
     if (parts.length - 1 !== edit.count) {
@@ -141,9 +126,9 @@ export function patch(original) {
     }
     text = parts.join(sameLength(edit));
   }
-  const after = Buffer.from(text, "latin1");
+  const after = Buffer.from(text, 'latin1');
   if (after.length !== entry.size) {
-    throw new Error("the entry changed its size");
+    throw new Error('the entry changed its size');
   }
   after.copy(archive, entry.data);
   const checksum = crc32(after);
@@ -158,19 +143,15 @@ function main(argv) {
     const index = rest.indexOf(`--${name}`);
     return index >= 0 ? rest[index + 1] : undefined;
   };
-  const from = option("from");
-  const to = option("to");
-  const check = rest.includes("--check");
-  if (
-    directory === undefined ||
-    to === undefined ||
-    (!check && from === undefined)
-  ) {
+  const from = option('from');
+  const to = option('to');
+  const check = rest.includes('--check');
+  if (directory === undefined || to === undefined || (!check && from === undefined)) {
     fail(
-      "usage: patch-camoufox-juggler.mjs <camoufox directory> --from <sha256> --to <sha256> [--check]",
+      'usage: patch-camoufox-juggler.mjs <camoufox directory> --from <sha256> --to <sha256> [--check]',
     );
   }
-  const file = path.join(directory, "omni.ja");
+  const file = path.join(directory, 'omni.ja');
   let archive;
   try {
     archive = readFileSync(file);
@@ -183,9 +164,7 @@ function main(argv) {
     return;
   }
   if (check) {
-    fail(
-      `${file} is ${found}, not the build with the driver's focus change (${to})`,
-    );
+    fail(`${file} is ${found}, not the build with the driver's focus change (${to})`);
   }
   if (found !== from) {
     fail(
@@ -204,15 +183,15 @@ function main(argv) {
   }
   // Written beside the archive and moved over it, so that a browser never
   // finds half an archive.
+  // It keeps the archive's mode whatever the umask (a root's under sudo).
   const beside = `${file}.kage-${process.pid}`;
-  writeFileSync(beside, patched, { mode: statSync(file).mode });
+  const { mode } = statSync(file);
+  writeFileSync(beside, patched, { mode });
+  chmodSync(beside, mode);
   renameSync(beside, file);
   console.log(`${file}: the driver's focus change applied (${from} -> ${to})`);
 }
 
-if (
-  process.argv[1] !== undefined &&
-  path.resolve(process.argv[1]) === import.meta.filename
-) {
-  main(process.argv.slice(2));
-}
+// Always the command: a guard on the script's own path would let a symbolic
+// link to it end without a word and without the change.
+main(process.argv.slice(2));

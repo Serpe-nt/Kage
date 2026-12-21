@@ -132,8 +132,6 @@ describe('engine-firefox pins (fingerprint-critical, see docs/versions.md)', () 
     expect(/^ARG CAMOUFOX_VERSION=(.+)$/m.exec(dockerfile)?.[1]).toBe(CAMOUFOX_VERSION);
     expect(/^ARG CAMOUFOX_RELEASE=(.+)$/m.exec(dockerfile)?.[1]).toBe(CAMOUFOX_RELEASE);
     expect(/^ARG CAMOUFOX_SHA256=(.+)$/m.exec(dockerfile)?.[1]).toMatch(/^[0-9a-f]{64}$/);
-    // Nothing is patched into the build any more (ADR 0010 is superseded).
-    expect(dockerfile).not.toMatch(/CAMOUFOX_OMNI|patch-camoufox/);
 
     const empty = await mkdtemp(path.join(tmpdir(), 'kage-nocamoufox-'));
     await expect(detectHost(empty)).rejects.toMatchObject({ code: 'browser_launch_failed' });
@@ -865,7 +863,6 @@ describe('the engine before it launches anything', () => {
       keptHeads: '/var/lib/kage/personas/p1/kept-heads.json',
     });
   });
-
 
   it('generates through the engine, and refuses to open what is not its own', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'kage-firefox-unit-'));
