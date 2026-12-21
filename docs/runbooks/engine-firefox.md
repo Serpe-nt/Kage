@@ -243,9 +243,12 @@ build and in `just setup-camoufox`, as ADR 0010's tool did for 152.
 - **The engine runs the changed archive only.** At start it hashes
   `omni.ja` against `CAMOUFOX_OMNI_SHA256`, the changed archive's;
   anything else, the build as released included, answers
-  `browser_launch_failed`, "is not the pinned build's". Run
-  `just setup-camoufox` (it changes an installed build in place), or
-  rebuild the image.
+  `browser_launch_failed`, "is not the pinned build's". Every machine and
+  every development container that had the build at `/opt/camoufox` before
+  ADR 0021 therefore runs `just setup-camoufox` once (it changes an
+  installed build in place; it needs `node`, and `sudo` where the folder
+  is root's). A container made anew from an image that holds the released
+  archive needs it again. The Firefox sidecar's image is rebuilt instead.
 - **A profile's startup cache needs nothing from Kage.** Measured: a
   profile first started under the released archive runs the changed
   driver at its next start under the changed one, its `startupCache`

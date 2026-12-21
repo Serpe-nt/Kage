@@ -1,6 +1,6 @@
 # ADR 0021: The pinned Camoufox runs without its driver's forced focus
 
-Status: accepted on 2026-12-21 by the owner (F282: "Patch it, own PR";
+Status: accepted on 2026-12-21 by the owner (D59; F282: "Patch it, own PR";
 the option read "Remove the two lines at install (setup script, Firefox
 Dockerfile, new pinned omni.ja SHA in host.ts and versions.md), with ADR
 0021 citing ADR 0010's earlier Juggler patch"). It does not change the

@@ -134,8 +134,11 @@ version's date is the day, in UTC, its tag was made.
   read `document.hasFocus()` true behind another tab. The two statements
   are taken out of the pinned build at install; the page now hears what a
   stock Firefox 156 tells it, and has the focus from its first script.
-  Run `just setup-camoufox` again where the build was installed before:
-  the engine refuses the released archive.
+  **After the update, run `just setup-camoufox` once on every machine and
+  in every development container that has the build at `/opt/camoufox`,
+  and rebuild the Firefox image:** the engine refuses the released archive
+  and answers `browser_launch_failed`. The script changes an installed
+  build in place and downloads nothing again.
 
 ## [2.2.0] - 2026-12-23
 
