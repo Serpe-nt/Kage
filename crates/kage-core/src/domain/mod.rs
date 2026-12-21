@@ -23,8 +23,8 @@ pub use access::{ApiKey, AuditActor, AuditEvent, AuditOutcome, KeyLimits, Scope}
 pub use bandwidth::{BandwidthUsage, IDLE_DOMAIN, hour_of};
 pub use cookie::{CookieSameSite, HttpCookie};
 pub use fetch::{
-    Artifact, ArtifactEncoding, ArtifactKind, ArtifactRef, Attempt, BehaviorDone, ConsoleEntry,
-    ContentHash, Exit, FetchRecord, Header, InvalidContentHash, MAX_CONSOLE_ENTRIES,
+    Artifact, ArtifactEncoding, ArtifactKind, ArtifactRef, Attempt, BehaviorDone, ConsentDone,
+    ConsoleEntry, ContentHash, Exit, FetchRecord, Header, InvalidContentHash, MAX_CONSOLE_ENTRIES,
     MAX_CONSOLE_TEXT_BYTES, PacingApplied, PersonaSummary, REDACTED_COOKIE, RequestRecord,
     RobotsVerdict, Timing, Visit, redact_set_cookie,
 };

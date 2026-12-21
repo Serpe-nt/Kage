@@ -1659,6 +1659,7 @@ async fn requests_attempts_and_results_round_trip() {
                 referer_strategy: kage_core::policy::RefererStrategy::Direct,
                 moves: Some(87),
                 notches: Some(12),
+                consent: None,
             }),
             console: Some(vec![ConsoleEntry::bounded(
                 "error",

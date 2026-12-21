@@ -1,6 +1,7 @@
-//! Loading the three policy files and keeping them current (spec §17).
+//! Loading the policy files and keeping them current (spec §17).
 //!
-//! The files are validated together: a domain entry that names a pacing
+//! The three required files and the optional `consent-dialogs.yaml` (F89)
+//! are validated together: a domain entry that names a pacing
 //! profile missing from `pacing-profiles.yaml` makes the whole set invalid.
 //! A set that fails to load never replaces the one in use: the store keeps
 //! the last good policy and raises an alert.
@@ -13,6 +14,7 @@ use std::time::Duration;
 
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
+use super::consent::{CONSENT_FILE, ConsentDialogs, ConsentError};
 use super::{DomainPolicies, PolicyError};
 use crate::alert::{Alert, AlertKind, AlertSeverity, AlertSink};
 use crate::classifier::{SignatureError, SignatureSet};
@@ -64,6 +66,14 @@ pub enum PolicyLoadError {
         /// What is wrong with it.
         source: PacingError,
     },
+    /// `consent-dialogs.yaml` is invalid.
+    #[error("{}: {source}", path.display())]
+    Consent {
+        /// The file.
+        path: PathBuf,
+        /// What is wrong with it.
+        source: ConsentError,
+    },
 }
 
 impl PolicyLoadError {
@@ -73,12 +83,13 @@ impl PolicyLoadError {
             Self::Read { path, .. }
             | Self::Domains { path, .. }
             | Self::Signatures { path, .. }
-            | Self::Pacing { path, .. } => path,
+            | Self::Pacing { path, .. }
+            | Self::Consent { path, .. } => path,
         }
     }
 }
 
-/// The three policy files, validated together.
+/// The policy files, validated together.
 #[derive(Debug, Clone)]
 pub struct PolicySet {
     /// `domains.yaml`.
@@ -87,6 +98,9 @@ pub struct PolicySet {
     pub pacing: PacingProfiles,
     /// `block-signatures.yaml`.
     pub signatures: SignatureSet,
+    /// `consent-dialogs.yaml` (F89); none where the directory has no such
+    /// file.
+    pub consent: ConsentDialogs,
 }
 
 impl PolicySet {
@@ -123,7 +137,24 @@ impl PolicySet {
             domains,
             pacing,
             signatures,
+            consent: ConsentDialogs::default(),
         })
+    }
+
+    /// The same set with the consent dialogs of `text`, the content of
+    /// `consent-dialogs.yaml`. `dir` is only used to name the file in the
+    /// error.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file does not parse or validate.
+    pub fn with_consent_yaml(mut self, dir: &Path, text: &str) -> Result<Self, PolicyLoadError> {
+        self.consent =
+            ConsentDialogs::from_yaml(text).map_err(|source| PolicyLoadError::Consent {
+                path: dir.join(CONSENT_FILE),
+                source,
+            })?;
+        Ok(self)
     }
 
     /// Checks the set against the configuration's `cache.max_ttl`
@@ -142,7 +173,9 @@ impl PolicySet {
             })
     }
 
-    /// Reads and validates the three files in `dir`.
+    /// Reads and validates the files in `dir`: the three required ones,
+    /// and `consent-dialogs.yaml` where it is there. A directory without it
+    /// (one an operator kept from before 2.2) recognises no consent dialog.
     ///
     /// # Errors
     ///
@@ -172,7 +205,16 @@ impl PolicySet {
         }
         let pacing = read(PACING_FILE)?;
         let signatures = read(SIGNATURES_FILE)?;
-        Self::from_yaml(dir, &domains, &pacing, &signatures)
+        let set = Self::from_yaml(dir, &domains, &pacing, &signatures)?;
+        match read(CONSENT_FILE) {
+            Ok(consent) => set.with_consent_yaml(dir, &consent),
+            Err(PolicyLoadError::Read { source, .. })
+                if source.kind() == std::io::ErrorKind::NotFound =>
+            {
+                Ok(set)
+            }
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -281,6 +323,7 @@ impl PolicyStore {
                     domains = set.domains.domains().len(),
                     pacing_profiles = set.pacing.as_map().len(),
                     signature_rules = set.signatures.rules().len(),
+                    consent_platforms = set.consent.platforms.len(),
                     "policies reloaded"
                 );
                 if let Some(hook) = &self.on_reload {
@@ -366,7 +409,9 @@ fn is_policy_change(event: &notify::Event) -> bool {
     let policy_file = |path: &PathBuf| {
         path.file_name()
             .and_then(|name| name.to_str())
-            .is_some_and(|name| [DOMAINS_FILE, SIGNATURES_FILE, PACING_FILE].contains(&name))
+            .is_some_and(|name| {
+                [DOMAINS_FILE, SIGNATURES_FILE, PACING_FILE, CONSENT_FILE].contains(&name)
+            })
     };
     // Events without paths (rescans, overflows) may hide a change.
     event.paths.is_empty() || event.paths.iter().any(policy_file)
@@ -429,6 +474,7 @@ mod tests {
     use crate::domain::Level;
     use crate::pacing::PacingError;
     use crate::policy::PolicyError;
+    use crate::policy::consent::{CONSENT_FILE, ConsentError};
 
     const DOMAINS: &str =
         "defaults:\n  pacing: human\ndomains:\n  example.org:\n    min_level: 3\n";
@@ -777,6 +823,68 @@ rules:
         assert_eq!(alerts.alerts().len(), 3);
         assert_eq!(floor_of(&store, "example.org"), Level::Human);
         assert_eq!(store.current().signatures.rules().len(), 1);
+    }
+
+    /// F89: the consent dialogs are a policy file of their own, which a
+    /// directory of before 2.2 does not have.
+    #[test]
+    fn the_consent_dialogs_are_optional_and_reloaded_with_the_rest() {
+        let dir = policy_dir();
+        // Without the file, no dialog is recognised and nothing fails.
+        let (store, alerts) = open(dir.path());
+        assert!(store.current().consent.is_empty());
+
+        std::fs::write(
+            dir.path().join(CONSENT_FILE),
+            "platforms:\n  - { id: onetrust, dialog: ['#onetrust-banner-sdk'], reject: ['#r'] }\n",
+        )
+        .unwrap();
+        let reloaded = store.reload().unwrap();
+        assert_eq!(reloaded.consent.platforms[0].id, "onetrust");
+
+        // An invalid file keeps the recognisers in force and raises the alert.
+        std::fs::write(
+            dir.path().join(CONSENT_FILE),
+            "platforms:\n  - { id: text, dialog: ['#d'] }\n",
+        )
+        .unwrap();
+        let error = store.reload().unwrap_err();
+        assert!(matches!(
+            error,
+            PolicyLoadError::Consent {
+                source: ConsentError::Invalid { .. },
+                ..
+            }
+        ));
+        assert_eq!(error.path(), dir.path().join(CONSENT_FILE));
+        assert_eq!(store.current().consent.platforms[0].id, "onetrust");
+        assert_eq!(alerts.alerts().len(), 1);
+
+        // A file that cannot be read is no missing file.
+        std::fs::remove_file(dir.path().join(CONSENT_FILE)).unwrap();
+        std::fs::create_dir(dir.path().join(CONSENT_FILE)).unwrap();
+        assert!(matches!(store.reload(), Err(PolicyLoadError::Read { .. })));
+        std::fs::remove_dir(dir.path().join(CONSENT_FILE)).unwrap();
+        assert!(store.reload().unwrap().consent.is_empty());
+    }
+
+    #[test]
+    fn the_watcher_reloads_the_consent_dialogs() {
+        let dir = policy_dir();
+        let (store, alerts) = open(dir.path());
+        let _watcher = store.watch().unwrap();
+
+        std::fs::write(
+            dir.path().join(CONSENT_FILE),
+            "look: 1s\nplatforms:\n  - { id: didomi, dialog: ['#didomi-popup'] }\n",
+        )
+        .unwrap();
+
+        eventually("the new recognisers are in force", || {
+            store.current().consent.platforms.len() == 1
+        });
+        assert_eq!(store.current().consent.look_ms(), 1000);
+        assert_eq!(alerts.alerts(), []);
     }
 
     #[test]
