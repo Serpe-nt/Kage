@@ -2195,7 +2195,7 @@ Rounds D to F and their reviews found these:
   `kage` binary never loads `libz.so.1`); move `RUNTIME_IMAGE` to the first
   `cc-debian13` build with Debian's `+deb13u1` and drop both lines, or every
   image scan fails on that day.
-- **F218 (low, the owner's decision of 2026-11-08: left documented):** patchright-core
+- **F218 (low, the owner's decision of 2026-11-08: left documented; since 2.1.0 the engine handles the rejection, F286):** patchright-core
   1.63.0's `CRPage` calls `setRequestInterception(true)` unawaited, so a tab
   closed before its renderer answers rejects unhandled; the cause of F203.
   No `pnpm patch`.
@@ -2663,103 +2663,217 @@ What the round's fixes, reviews and runs found:
   `retry_at`; the first level 0 fetch under the pool costs a small pool one
   reader; `a_key_is_shown_without_its_secret` fails when the key's random
   id contains `abab` (#123's and #125's lanes).
+- **F286 (high, security; fixed in 2.1.0 by [Serpe-nt/Kage#125](https://github.com/Serpe-nt/Kage/pull/125), [Serpe-nt/Kage#126](https://github.com/Serpe-nt/Kage/pull/126) and [Serpe-nt/Kage#127](https://github.com/Serpe-nt/Kage/pull/127)):**
+  a page could stop the Chromium sidecar, from v1.0.0 to v2.0.4. The page
+  opened a tab to an address that never answered. As Kage closed the
+  request's context, patchright 1.63.0 rejected a promise it never awaits
+  (F218), and Node ended the process. Every request that sidecar held
+  failed, and Docker restarted it. The engine now gives that promise a
+  handler before the browser opens its first tab, and closes such a tab
+  with its request (F280). The finding was kept out of the change list
+  until 2.1.0 was out; its release notes describe it.
+- **F287 (low):** the parity test of F280, "tells the flow's page of the
+  look at an empty tab", is flaky on Firefox. Twice on 2026-12-21 it saw
+  only the `focus` when the persona came back, without `mouseenter`,
+  `mouseover` or `pointerenter`, once for `window` and once for
+  `noopener`. Main had passed it four times that day on the same runner
+  image. Firefox sometimes tells the page that the pointer is back only
+  when the hand moves to type. A stock Firefox 156, driven like a person,
+  left it out in 2 of 10 looks too. The Firefox windows lane makes the test
+  collect up to the type step, and accept on Firefox the pointer's events
+  either all present or all absent.
 
 ---
 
 ## After 2.0.0
 
-2.1.0 (2026-12-21) is the version to run; the field campaign's first
-round is done (M13 above) and QA round one is reported (above). What
-remains, in the order the planner would take it, each a pull request of
-its own on the PR workflow, with the owner's word for every merge:
+2.1.0 (2026-12-21) is the version to run. The field campaign's first round
+is done (M13 above), and QA rounds one to four are reported and fixed
+(their sections above) but for what is listed below.
 
-1. **The gates:** none is open (F91 is fixed, 2026-12-17; F82, F93 and F55 by
-   [Serpe-nt/Kage#31](https://github.com/Serpe-nt/Kage/pull/31) and
-   [Serpe-nt/Kage#32](https://github.com/Serpe-nt/Kage/pull/32); F92,
-   the CI badge, by
-   [Serpe-nt/Kage#25](https://github.com/Serpe-nt/Kage/pull/25); F149, the
-   minimatch and glob alerts, by [Serpe-nt/Kage#40](https://github.com/Serpe-nt/Kage/pull/40)).
-2. **What QA round one found, the critical and the high first:** F96,
-   F97 and F98 are fixed by [Serpe-nt/Kage#37](https://github.com/Serpe-nt/Kage/pull/37), [Serpe-nt/Kage#36](https://github.com/Serpe-nt/Kage/pull/36) and [Serpe-nt/Kage#35](https://github.com/Serpe-nt/Kage/pull/35)
-   (2026-10-31), F110 and F111 by [Serpe-nt/Kage#39](https://github.com/Serpe-nt/Kage/pull/39) (2026-11-02), and F99
-   to F109 by three sessions by area, each a pull request of its own,
-   started 2026-11-02 and merged 2026-11-03 after a review of each: the
-   scheduler (F106 to F109, [Serpe-nt/Kage#42](https://github.com/Serpe-nt/Kage/pull/42)), the http path at level 0 (F99,
-   F100 and F104, [Serpe-nt/Kage#43](https://github.com/Serpe-nt/Kage/pull/43)), the browsers and the sidecar (F101 to F103
-   and F105, [Serpe-nt/Kage#44](https://github.com/Serpe-nt/Kage/pull/44)); every fix keeps the report's reproduction as its
-   regression test, and the OpenAPI document and the runbooks move with
-   it. F146 to F165, what the fix sessions, their reviews, the nightly
-   and the merges found, go with the area they belong to. QA round two
-   (2026-11-03, [Serpe-nt/Kage#46](https://github.com/Serpe-nt/Kage/pull/46)) added F166 to F191 and raised F57 to critical:
-   F57 first, then the nine high items by area (the forwarder and the
-   guard F167, F166; the scheduler and the pool F168, F169, F188; the
-   browsers and the sidecar F184, F185, F189), then the medium and low
-   ones, each a pull request of its own. Round C (2026-11-05 and 06):
-   the nine high items by [Serpe-nt/Kage#50](https://github.com/Serpe-nt/Kage/pull/50), [Serpe-nt/Kage#51](https://github.com/Serpe-nt/Kage/pull/51) and [Serpe-nt/Kage#55](https://github.com/Serpe-nt/Kage/pull/55) (with F165 and F192);
-   two upstream advisories of the day by [Serpe-nt/Kage#53](https://github.com/Serpe-nt/Kage/pull/53) (Trivy's CVE-2026-109518 in
-   `apt`, the engine images take Debian's security updates at build) and
-   [Serpe-nt/Kage#54](https://github.com/Serpe-nt/Kage/pull/54) (RUSTSEC-2026-0440 accepted, F91); the suite that passes at any
-   hour by [Serpe-nt/Kage#56](https://github.com/Serpe-nt/Kage/pull/56) (F154, F81), [Serpe-nt/Kage#57](https://github.com/Serpe-nt/Kage/pull/57) (F164) and [Serpe-nt/Kage#61](https://github.com/Serpe-nt/Kage/pull/61) (F80 and three
-   load-sensitive tests); round one's API, keys, CLI and config items by
-   [Serpe-nt/Kage#58](https://github.com/Serpe-nt/Kage/pull/58), the pool's and observability's by [Serpe-nt/Kage#59](https://github.com/Serpe-nt/Kage/pull/59) (with F193), level 0's
-   by [Serpe-nt/Kage#60](https://github.com/Serpe-nt/Kage/pull/60). Round D (2026-11-06 and 07) fixed round one's
-   scheduler and jobs items ([Serpe-nt/Kage#65](https://github.com/Serpe-nt/Kage/pull/65)), extraction ([Serpe-nt/Kage#66](https://github.com/Serpe-nt/Kage/pull/66)), the crawl and
-   the classifier ([Serpe-nt/Kage#72](https://github.com/Serpe-nt/Kage/pull/72)), the browsers' follow-ups ([Serpe-nt/Kage#64](https://github.com/Serpe-nt/Kage/pull/64), [Serpe-nt/Kage#69](https://github.com/Serpe-nt/Kage/pull/69));
-   2.0.4 shipped on 2026-11-07 ([Serpe-nt/Kage#67](https://github.com/Serpe-nt/Kage/pull/67), [Serpe-nt/Kage#68](https://github.com/Serpe-nt/Kage/pull/68), [Serpe-nt/Kage#71](https://github.com/Serpe-nt/Kage/pull/71); F216 by [Serpe-nt/Kage#70](https://github.com/Serpe-nt/Kage/pull/70)).
-   Round E closed F57 ([Serpe-nt/Kage#74](https://github.com/Serpe-nt/Kage/pull/74), [Serpe-nt/Kage#77](https://github.com/Serpe-nt/Kage/pull/77)) and the small items and the
-   document sweep ([Serpe-nt/Kage#73](https://github.com/Serpe-nt/Kage/pull/73), [Serpe-nt/Kage#80](https://github.com/Serpe-nt/Kage/pull/80), [Serpe-nt/Kage#81](https://github.com/Serpe-nt/Kage/pull/81)); rounds E and F fixed QA
-   round three's 47 findings (its section above). Left: F222, F225 to F231, F199 and F205; then
-   QA round four (2026-11-09), fixed by rounds F and G (their sections
-   above); what is open of them is F260, F265 to F279 and F281 to F285. The
-   owner's decision of 2026-12-20: 2.1.0 is tagged once F262, F264 and F280
-   are fixed and this plan is in.
-3. **What the field campaign found, the stealth items first:** F89 (the
-   behaviour engine answers a consent dialog by hand before its first
-   scroll, reject non-essential by default or accept where a site's policy
-   says so, the answer kept in the persona's profile so the next visit
-   sees no dialog, the result saying what it saw and answered; F64's
-   typed address stays the fallback); F90 (a 304 to the robots.txt scout
-   keeps the stored file and refreshes its TTL; with no stored file the
-   scout asks once more bypassing the HTTP cache; only that failing is
-   unreachable); F88 (rules that count visible text or body bytes abstain
-   on a body that was cut, the sidecar's rendered-text measure
-   preferred, `max_body_bytes` bounding the regex scan only; until then
-   every body rule scans up to the 16 MiB the shipped signatures read,
-   and the classifier test
-   `a_page_whose_head_outgrows_a_mebibyte_is_judged_by_its_body` pins
-   the 1 MiB soft-block verdict F88 replaces); F86 (with F116, its QA
-   cases); F59 (the dwell floor bounds the persona's own draw); F53 (a
-   redirect's target checked by robots.txt and by `deny`); F83 (the
-   shipped warm-up list without `Special:Random` and without the pages
-   that cost tens of megabytes a visit; the round spent 400 MB of 851 on
-   warm-up).
-4. **What the caller is told (the owner's ruling of 2026-10-25: no limits
-   per persona per query, the caller decides, and is told):** F87, an
-   advisory in the accept response of a fetch, job or crawl whose asked
-   volume exceeds what its visitors read in a day at the pacing in
-   force (how many days it will take, or that `visitors` or a custom
-   pacing changes that), and the README and the OpenAPI document saying
-   in plain words what a person's day on one site looks like and that
-   more from one address looks like a bot; the daily cap of the pacing
-   profile stays a default the caller may replace (D9), never a wall.
-5. **QA round one's medium and low items:** F112 to F140 and F142 to
-   F145, the document sweep F145 first since it corrects what the next
-   sessions read; F141 is the owner's question, an ADR or a sentence.
-6. **The rest of the phase's list:** F84, F70 (the `list_url` provider
-   written from the guide), F76, F67, F77, F57 (the security review's
-   six), F58 (the mutants job on a larger runner or the diff only), F72
-   to F74, F78, F79, F80, F81, the Camoufox and Chrome majors as upstream
-   publishes them.
+### What was done after 2.0.0
 
-A second field round runs whenever the owner wants it, on the released
-images, by a session the owner starts, with F94 (the runner's review)
-fixed first: return visits for the clean sites, a second pass for the
-three refused at page 1, and the consent answer once F89 is built; F31,
-F41, F56, F61 and F62 still wait for data. The owner's items of 2.0.1
-are done (2026-10-30): the repository settings of `docs/runbooks/repo.md`,
-the two Actions secrets and the nightly live suite, whose first scheduled
-run passed on 2026-10-31, and the sentence in `SECURITY.md` that promises
-an answer within two weeks.
+No gate is open (F91 is fixed, 2026-12-17; F82, F93 and F55 by
+[Serpe-nt/Kage#31](https://github.com/Serpe-nt/Kage/pull/31) and
+[Serpe-nt/Kage#32](https://github.com/Serpe-nt/Kage/pull/32); F92,
+the CI badge, by
+[Serpe-nt/Kage#25](https://github.com/Serpe-nt/Kage/pull/25); F149, the
+minimatch and glob alerts, by [Serpe-nt/Kage#40](https://github.com/Serpe-nt/Kage/pull/40)).
+
+QA round one's critical and high items: F96,
+F97 and F98 are fixed by [Serpe-nt/Kage#37](https://github.com/Serpe-nt/Kage/pull/37), [Serpe-nt/Kage#36](https://github.com/Serpe-nt/Kage/pull/36) and [Serpe-nt/Kage#35](https://github.com/Serpe-nt/Kage/pull/35)
+(2026-10-31), F110 and F111 by [Serpe-nt/Kage#39](https://github.com/Serpe-nt/Kage/pull/39) (2026-11-02), and F99
+to F109 by three sessions by area, each a pull request of its own,
+started 2026-11-02 and merged 2026-11-03 after a review of each: the
+scheduler (F106 to F109, [Serpe-nt/Kage#42](https://github.com/Serpe-nt/Kage/pull/42)), the http path at level 0 (F99,
+F100 and F104, [Serpe-nt/Kage#43](https://github.com/Serpe-nt/Kage/pull/43)), the browsers and the sidecar (F101 to F103
+and F105, [Serpe-nt/Kage#44](https://github.com/Serpe-nt/Kage/pull/44)); every fix keeps the report's reproduction as its
+regression test, and the OpenAPI document and the runbooks move with
+it. F146 to F165, what the fix sessions, their reviews, the nightly
+and the merges found, go with the area they belong to. QA round two
+(2026-11-03, [Serpe-nt/Kage#46](https://github.com/Serpe-nt/Kage/pull/46)) added F166 to F191 and raised F57 to critical:
+F57 first, then the nine high items by area (the forwarder and the
+guard F167, F166; the scheduler and the pool F168, F169, F188; the
+browsers and the sidecar F184, F185, F189), then the medium and low
+ones, each a pull request of its own. Round C (2026-11-05 and 06):
+the nine high items by [Serpe-nt/Kage#50](https://github.com/Serpe-nt/Kage/pull/50), [Serpe-nt/Kage#51](https://github.com/Serpe-nt/Kage/pull/51) and [Serpe-nt/Kage#55](https://github.com/Serpe-nt/Kage/pull/55) (with F165 and F192);
+two upstream advisories of the day by [Serpe-nt/Kage#53](https://github.com/Serpe-nt/Kage/pull/53) (Trivy's CVE-2026-109518 in
+`apt`, the engine images take Debian's security updates at build) and
+[Serpe-nt/Kage#54](https://github.com/Serpe-nt/Kage/pull/54) (RUSTSEC-2026-0440 accepted, F91); the suite that passes at any
+hour by [Serpe-nt/Kage#56](https://github.com/Serpe-nt/Kage/pull/56) (F154, F81), [Serpe-nt/Kage#57](https://github.com/Serpe-nt/Kage/pull/57) (F164) and [Serpe-nt/Kage#61](https://github.com/Serpe-nt/Kage/pull/61) (F80 and three
+load-sensitive tests); round one's API, keys, CLI and config items by
+[Serpe-nt/Kage#58](https://github.com/Serpe-nt/Kage/pull/58), the pool's and observability's by [Serpe-nt/Kage#59](https://github.com/Serpe-nt/Kage/pull/59) (with F193), level 0's
+by [Serpe-nt/Kage#60](https://github.com/Serpe-nt/Kage/pull/60). Round D (2026-11-06 and 07) fixed round one's
+scheduler and jobs items ([Serpe-nt/Kage#65](https://github.com/Serpe-nt/Kage/pull/65)), extraction ([Serpe-nt/Kage#66](https://github.com/Serpe-nt/Kage/pull/66)), the crawl and
+the classifier ([Serpe-nt/Kage#72](https://github.com/Serpe-nt/Kage/pull/72)), the browsers' follow-ups ([Serpe-nt/Kage#64](https://github.com/Serpe-nt/Kage/pull/64), [Serpe-nt/Kage#69](https://github.com/Serpe-nt/Kage/pull/69));
+2.0.4 shipped on 2026-11-07 ([Serpe-nt/Kage#67](https://github.com/Serpe-nt/Kage/pull/67), [Serpe-nt/Kage#68](https://github.com/Serpe-nt/Kage/pull/68), [Serpe-nt/Kage#71](https://github.com/Serpe-nt/Kage/pull/71); F216 by [Serpe-nt/Kage#70](https://github.com/Serpe-nt/Kage/pull/70)).
+Round E closed F57 ([Serpe-nt/Kage#74](https://github.com/Serpe-nt/Kage/pull/74), [Serpe-nt/Kage#77](https://github.com/Serpe-nt/Kage/pull/77)) and the small items and the
+document sweep ([Serpe-nt/Kage#73](https://github.com/Serpe-nt/Kage/pull/73), [Serpe-nt/Kage#80](https://github.com/Serpe-nt/Kage/pull/80), [Serpe-nt/Kage#81](https://github.com/Serpe-nt/Kage/pull/81)); rounds E and F fixed QA
+round three's 47 findings (its section above). Rounds F and G fixed QA round four
+(2026-11-09; their sections above). 2.1.0 shipped on 2026-12-21, once
+F262, F264 and F280 were fixed (the owner's condition of 2026-12-20).
+
+The list that stood here before 2.1.0 was out of date, and an audit of
+every F number on 2026-12-21 corrected it:
+- **Fixed, though listed as open:** F57, F58, F80, F81, F86 and F274.
+- **Closed in substance, though never marked:**
+  - F2 (M3);
+  - F5 (both engines are browser-only for level 1, with the reason);
+  - F12 (M5);
+  - F22 (the Camoufox 156 line);
+  - F223 (its last test, by [Serpe-nt/Kage#120](https://github.com/Serpe-nt/Kage/pull/120));
+  - F7, but for its persisted asset cache, which is F26.
+- **Open, though no list named them:** F127 (medium), F235 (medium), F236,
+  F90's second half, and the backlog F8, F14, F18, F23, F24, F26, F30, F32,
+  F40, F63 and F64.
+
+### The owner's decisions of 2026-12-21
+
+- **Level 1 (F30, and with it F18, F26 and F32):** Kage measures its own
+  profiles.
+  - Firefox 156 is built now on the current pins.
+  - Chrome 155 stays browser-only until a published wreq and btls send
+    its ML-DSA signature algorithms and its `trust_anchors` extension.
+  - ADR 0017 and D55 record it.
+- **F282:** match real Firefox. A flow's page hears what a page in a
+  person's Firefox hears when another tab was in front.
+- **F89:** answer a consent dialog, rejecting non-essential by default
+  (item 3 below). ADR 0018 and D56 record it.
+- **F228:** type dead keys as a person does, measured, in a pull request
+  of its own.
+- **F89, three more answers once the lane asked:**
+  - Where a dialog shows no reject control on its first layer, the persona
+    opens its settings by hand. There it clicks a plain "Reject all", or a
+    "Save" with every non-essential choice off, and never toggles one
+    itself. With neither control, it leaves the dialog.
+  - Only level 3 answers, warm-up visits included.
+  - No pause waits for a late dialog. One that shows up later is answered
+    between scrolls.
+- **F282's means:** stock Firefox's events come from removing the two lines
+  of Camoufox's Juggler that keep every page focused and visible. They are
+  removed from the pinned `omni.ja` at install, in a pull request of its
+  own with ADR 0021, as ADR 0010 patched Juggler before.
+- **F277's retries:** Firefox's own retries at a site that hangs up stay as
+  a real Firefox makes them, and are documented. Nothing a site sees
+  changes.
+- **F225:** a download at levels 2 and 3 returns the file. It is capped by
+  `max_body_bytes` and marked truncated past it.
+- **F40:** build it now:
+  - `GET /v1/jobs`, paged, listing only the key's own jobs;
+  - `kage job list`;
+  - the job's items read in one query.
+- **F205:** plain `http://` keeps leaving as it does. Closed as decided.
+- **F14:** a milestone of its own, written now with ADR 0020 and D58 and
+  built when a Windows host exists.
+- **F63:** the official `camoufox` launcher as a second generator, behind a
+  setting (ADR 0019, D57).
+- **F25:** the spread of processor counts is documented, not sized away.
+  Closed once the runbook says it.
+- **The fix waves** start at once and merge only after 2.1.0 is out.
+
+### What remains
+
+1. **In flight, held until 2.1.0 was out:**
+   - [Serpe-nt/Kage#123](https://github.com/Serpe-nt/Kage/pull/123): F87,
+     F67, F76 and F79. F87 follows the owner's ruling of 2026-10-25: no
+     limits per persona per query; the caller decides, and is told. The
+     accept response says when the asked volume is more than its visitors
+     read in a day at the pacing in force.
+   - [Serpe-nt/Kage#124](https://github.com/Serpe-nt/Kage/pull/124): F53's
+     redirect check, F59's floor and F83. The owner's decisions of
+     2026-12-20 on it:
+     - F59: "Yes, put it in";
+     - F83: "Yes, and note it in D35".
+   - [Serpe-nt/Kage#128](https://github.com/Serpe-nt/Kage/pull/128):
+     F146's cure (ADR 0016).
+   - Level 1 for Firefox (F30).
+2. **Wave 1, each lane a pull request of its own:**
+   - Firefox windows and focus: F281 (medium), F282, F271, F279 and F287.
+   - Loads and results: F235 (medium), F276, F277, F273, F265, F278 and
+     F226.
+   - Typing:
+     - F228 (medium, fingerprint-critical) alone;
+     - then F229 and F270.
+   - The store and the server: F127 (medium), F227, F267, F269, F8 and
+     F236.
+   - Consent: F89.
+3. **What the field campaign found:**
+   - **F89:** the behaviour engine answers a consent dialog by hand before
+     its first scroll:
+     - it rejects non-essential by default, or accepts where a site's
+       policy says so;
+     - the answer is kept in the persona's profile, so the next visit
+       sees no dialog;
+     - the result says what it saw and what it answered;
+     - F64's typed address stays the fallback.
+   - **F90's second half:** with nothing stored, a `304` to the robots.txt
+     scout is asked once more, bypassing the HTTP cache. Only that failing
+     is unreachable.
+   - **F88:**
+     - Rules that count visible text or body bytes abstain on a body that
+       was cut. The sidecar's rendered-text measure is preferred.
+     - `max_body_bytes` bounds the regex scan only.
+     - Until then every body rule scans up to the 16 MiB the shipped
+       signatures read. The classifier test
+       `a_page_whose_head_outgrows_a_mebibyte_is_judged_by_its_body`
+       pins the 1 MiB soft-block verdict that F88 replaces.
+4. **Wave 2, after wave 1's lanes free the machine:**
+   - Chromium downloads and results: F225, F260, F231, F266, and F285's
+     `Tab` into the address bar.
+   - The self-test and the generator: F23, F77 and F63.
+   - Jobs and the scheduler: F268, F283, F40, F88, F230, and F285's parts
+     in Rust. Then F90's second half, once #124 is in.
+   - Proxies: F70, F72, F73 and F74.
+   - CI, the harness and the documents:
+     - F284, F78, F84, F275 and F94;
+     - F13's end-to-end run of the compose `echo` profile;
+     - F199's check of the Jaeger pin;
+     - F25's documented spread.
+   - F14's milestone and its ADR.
+   - F64, after consent.
+   - F285's Chrome that dies about 190 ms after it started, after #128.
+   - The Camoufox and Chrome majors, as upstream publishes them.
+5. **Waiting for what Kage cannot make itself:**
+   - **Real-site data:** F31, F41, F56, F61, F62 and F222.
+   - **A live run on the owner's pool:** F24.
+   - **Machines we lack:** F272.
+   - **Upstream releases:** F199, and Chrome's level 1.
+   - **The owner's `deploy/.env`:** F3, with no code to write.
+
+A second field round runs whenever the owner wants it. It runs on the
+released images, by a session the owner starts, with F94 (the runner's
+review) fixed first:
+- return visits for the clean sites;
+- a second pass for the three sites refused at page 1;
+- the consent answer, once F89 is built.
+
+F31, F41, F56, F61 and F62 still wait for its data.
+
+The owner's items of 2.0.1 were done on 2026-10-30:
+- the repository settings of `docs/runbooks/repo.md`;
+- the two Actions secrets;
+- the nightly live suite, whose first scheduled run passed on 2026-10-31;
+- the sentence in `SECURITY.md` that promises an answer within two weeks.
 
 ---
 

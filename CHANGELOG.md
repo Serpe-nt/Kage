@@ -1454,6 +1454,21 @@ newly set or meet is under Changed and Added: among them
 
 ### Security
 
+- **A page could stop the Chromium sidecar (F286; v1.0.0 to v2.0.4).** A
+  page opened a tab to an address that never answered. When the request
+  ended and Kage closed its browser context, the pinned driver (patchright
+  1.63.0) rejected a promise it never awaits (F218), and Node ended the
+  sidecar's process, logging `ProtocolError: Protocol error
+  (Network.setCacheDisabled): Internal server error, session closed`. The
+  page could open the tab by a link with `target="_blank"`, a link with
+  `rel="noopener"`, or `window.open`. Docker restarted the container, and
+  every request that sidecar held failed. Any site a persona visited could
+  do it. No data of another request, key or persona was exposed, and the
+  Firefox sidecar was not affected. The engine now gives that promise a
+  handler before the browser opens its first tab, and closes such a tab
+  with its request (#125, #126, #127; F280). The driver package is
+  unchanged. This entry was added after the release, whose notes said it
+  first.
 - **The ports the browsers refuse (F57, the security review's G3).** The
   SSRF guard refuses the 82 ports Chromium and Firefox refuse to connect
   to (the Fetch standard's bad ports: 21, 22, 25, 110, 143, 6000, 6667, …)
