@@ -2212,20 +2212,20 @@ one to replace, and on Firefox no PDF is printed in it any more.
 While such a tab is in front of a flow's page, it shows nothing, and the
 persona goes back as a person does who looked at an empty tab for a moment
 (F280; the owner's decision, for both browsers): the flow's page is put in
-front again
-0.7 to 2 s after the tab opened. The time is log-normal, its median 1.8
-times the persona's own thinking time (0.76 to 1.62 s), drawn anew while it
-is out of those bounds, from a stream of its own of the flow's seed, so that
-the same seed gives the same time and the hand's other draws stay what they
-were; what the hand draws because it was away (its rest before the next
-press, its way back to the keyboard) comes from that stream too. Tabs that open during the look are part of it; one that is answered
-meanwhile is put behind the page at once, as above. No step that acts
-begins before the page is in front again, and the hand waits too where the
-tab opens in the middle of its step: no key stays down meanwhile, and the
-next press comes after the time a hand takes to the keyboard. A step that
-only reads does not wait. The look counts against the time of the step it
-falls in and of the flow, in `duration_ms` and not in `paced_ms`: after a
-step that acted it is waited for in what is left of that step's time, and
+front again 0.7 to 2 s after the tab opened. The time is log-normal, its
+median 1.8 times the persona's own thinking time (0.76 to 1.62 s), drawn
+anew while it is out of those bounds, from a stream of its own of the flow's
+seed, so that the same seed gives the same time and the hand's other draws
+stay what they were; what the hand draws because it was away (its rest
+before the next press, its way back to the keyboard) comes from that stream
+too. Tabs that open during the look are part of it; one that is answered
+meanwhile is put behind the page at once, as above. No step that acts begins
+before the page is in front again, and the hand waits too where the tab
+opens in the middle of its step: no key stays down meanwhile, and the next
+press comes after the time a hand takes to the keyboard. A step that only
+reads does not wait. The look counts against the time of the step it falls
+in and of the flow, in `duration_ms` and not in `paced_ms`: after a step
+that acted it is waited for in what is left of that step's time, and
 otherwise before the next one, which fails when its time is over first. A
 step fails as well where the browser does not put the page in front (`a tab
 the page opened, whose site has not answered, stays in front of the flow's
@@ -2233,14 +2233,30 @@ page`), and where the page has opened the next such tab each of the three
 times the persona came back to it. What a site can see of it is what a
 person shows who looks at an empty tab and goes back by the keyboard: its
 page has the focus back after that time, and the pointer, which did not
-move, is over the page again. Chrome's page is not told of the focus, since
-the driver has it believe that it never lost it; it is told of the pointer
-(measured on 155). Behind a tab opened without its opener (`noopener`) it
-hears the pointer leave about 10 ms after the press (`relatedTarget`
-null, at a point 87 px too low), and come back at the same point as the
-page is put in front; behind
-one opened otherwise it hears one `mousemove` at that point as it is put
-in front. A tab answered at once gives the same pair (F184).
+move, is over the page again (measured on Chrome 155 and Camoufox 156, for
+tabs opened by a link and by `window.open`, with and without `noopener`).
+`document.hasFocus()` stays `true` and the page `visible` all along, and
+neither page hears a `blur` while the tab's site has not answered. Chrome's
+page is not told of the focus, since the driver has it believe that it never
+lost it; it is told of the pointer. Behind a tab opened without its opener
+(`noopener`, as a link's is) it hears the pointer leave about 5 ms after the
+press (`mouseout`, `relatedTarget` null, at a point 87 px too low), and come
+back at the same point as the page is put in front (`mouseover`,
+`mousemove`); behind one opened otherwise it hears one `mousemove` at that
+point as it is put in front. Firefox's page hears the pointer leave about 10
+ms after the press however the tab was opened (`pointerleave`, `mouseout`,
+`mouseleave`), and as it is put in front one `focus`, at the document, and
+the pointer come back at the same point (`pointerenter`, `mouseenter`,
+`mouseover`). A tab answered at once gives the same in Chrome (F184); in
+Firefox the pressed element hears a `blur` then, and the window, the
+document and the element a `focus` as the page is put in front.
+
+A window of its own size (`window.open` with a `width` or a `height`) is not
+covered yet (F281). In Chrome the page is put in front again as for a tab,
+and the flow's typed text reaches it, its site answered or not. In Firefox
+such a window whose site has not answered keeps the text while every step
+says `ok`, with or without `noopener`, and one whose site answered sometimes
+does too.
 
 Before 2.0.3 the tab stayed in front and open: the
 persona's later clicks and typed text went into it while every step said

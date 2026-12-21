@@ -5003,6 +5003,22 @@ export function defineParitySuite(subject: ParitySubject): void {
       }
     });
 
+    // A known gap (F281): in Firefox a window of its own size, whose site has not
+    // answered, keeps the keys while every step says `ok`.
+    (subject.name === 'firefox' ? it.fails : it)(
+      'goes back to the flow’s page from a window of its own size, and types there (F281, not yet in Firefox)',
+      async () => {
+        for (const how of ['sized', 'sized-noopener']) {
+          for (const to of ['/held', '/held?ms=300']) {
+            await withContext(`empty-${how}`, async (context) => {
+              const run = await typesOn(context, opens(how, to));
+              expect([how, to, run.errors, run.keys]).toEqual([how, to, all.errors, all.keys]);
+            });
+          }
+        }
+      },
+    );
+
     it('stays away as long for the same seed (F280)', async () => {
       const away: number[] = [];
       for (const [nth, seed] of [SEEDS.first, SEEDS.first, 'c'.repeat(64)].entries()) {
@@ -5117,49 +5133,91 @@ export function defineParitySuite(subject: ParitySubject): void {
     });
 
     it('tells the flow’s page of the look at an empty tab what a person’s look tells it (F280)', async () => {
-      await withContext('empty-seen', async (context) => {
-        await site.reset();
-        const page = named(opens('noopener', '/held'));
-        const began = Date.now();
-        const run = await flow(context, {
-          behavior: { seed: SEEDS.first },
-          timeout_ms: 60_000,
-          actions: [
-            { action: 'goto', url: page },
-            { action: 'wait_for', ms: 500 },
-            { action: 'click', selector: '#open' },
-            { action: 'wait_for', ms: 3000 },
-            { action: 'type', selector: '#q', text: 'hi' },
-          ],
+      // What each browser was measured to tell the page (Chrome 155, Camoufox 156), as the
+      // press opens the tab and as the persona comes back, by the events' types.
+      const told: Record<string, Record<string, { press: string[]; back: string[] }>> = {
+        chromium: {
+          window: { press: [], back: ['mousemove'] },
+          noopener: { press: ['mouseout'], back: ['mousemove', 'mouseover'] },
+        },
+        firefox: {
+          window: {
+            press: ['mouseleave', 'mouseout', 'pointerleave'],
+            back: ['focus', 'mouseenter', 'mouseover', 'pointerenter'],
+          },
+          noopener: {
+            press: ['mouseleave', 'mouseout', 'pointerleave'],
+            back: ['focus', 'mouseenter', 'mouseover', 'pointerenter'],
+          },
+        },
+      };
+      for (const how of ['window', 'noopener']) {
+        await withContext(`empty-seen-${how}`, async (context) => {
+          await site.reset();
+          const page = named(opens(how, '/held'));
+          const began = Date.now();
+          const run = await flow(context, {
+            behavior: { seed: SEEDS.first },
+            timeout_ms: 60_000,
+            actions: [
+              { action: 'goto', url: page },
+              { action: 'wait_for', ms: 500 },
+              { action: 'click', selector: '#open' },
+              { action: 'wait_for', ms: 3000 },
+              { action: 'type', selector: '#q', text: 'hi' },
+            ],
+          });
+          await sleep(500);
+          const reports = (await site.reports()).filter((report) => report['page'] === 'opener');
+          const opened = (await site.requests()).find((request) =>
+            request.path.startsWith('/held'),
+          );
+          const seen = reports
+            .filter((report) => report['who'] === 'seen')
+            .map((report) => ({
+              type: String(report['type']),
+              after_open_ms: Number(report['at']) - (opened?.at ?? began),
+              visible: report['visible'],
+              focus: report['focus'],
+              target: report['target'],
+              at: [report['x'], report['y']],
+              related: report['related'],
+            }));
+          const keys = reports
+            .filter((report) => report['type'] === 'keydown')
+            .map((report) => String(report['key']))
+            .join('');
+          measured('what the flow’s page was told of an empty tab', {
+            how,
+            steps: run.steps.map((step) => [step.action, step.error]),
+            seen,
+            keys,
+          });
+          expect(run.steps.map((step) => step.error)).toEqual([null, null, null, null, null]);
+          expect(keys).toBe('hi');
+          // From the press (the tab is asked for some 10 ms after it) to before the hand
+          // moves to type: the focus the press gave its button comes before.
+          const during = seen.filter(
+            (event) => event.after_open_ms > -60 && event.after_open_ms < 2800,
+          );
+          const kinds = (events: typeof seen) =>
+            [...new Set(events.map((event) => event.type))].sort();
+          const press = during.filter((event) => event.after_open_ms < 250);
+          const back = during.filter((event) => event.after_open_ms >= 250);
+          expect([how, kinds(press), kinds(back)]).toEqual([
+            how,
+            told[subject.name]?.[how]?.press,
+            told[subject.name]?.[how]?.back,
+          ]);
+          // Not before the look's time, and no more than one `focus`, at the document.
+          expect(back[0]?.after_open_ms).toBeGreaterThanOrEqual(HUMAN_BOUNDS.emptyTabMs[0] - 100);
+          expect(
+            back.filter((event) => event.type === 'focus').map((event) => event.target),
+          ).toEqual(subject.name === 'firefox' ? ['#document'] : []);
+          // The page says all along that it is shown and has the focus.
+          expect(during.filter((event) => event.type === 'state')).toEqual([]);
         });
-        await sleep(500);
-        const reports = (await site.reports()).filter((report) => report['page'] === 'opener');
-        const opened = (await site.requests()).find((request) => request.path.startsWith('/held'));
-        const seen = reports
-          .filter((report) => report['who'] === 'seen')
-          .map((report) => ({
-            type: report['type'],
-            after_open_ms: Number(report['at']) - (opened?.at ?? began),
-            visible: report['visible'],
-            focus: report['focus'],
-          }));
-        const keys = reports
-          .filter((report) => report['type'] === 'keydown')
-          .map((report) => String(report['key']))
-          .join('');
-        measured('what the flow’s page was told of an empty tab', {
-          steps: run.steps.map((step) => [step.action, step.error]),
-          seen,
-          keys,
-        });
-        expect(run.steps.map((step) => step.error)).toEqual([null, null, null, null, null]);
-        expect(keys).toBe('hi');
-        // Whatever it was told, the page is shown and has the focus at the end.
-        const last = seen.at(-1);
-        expect(last === undefined || (last.visible === 'visible' && last.focus === true)).toBe(
-          true,
-        );
-      });
+      }
     });
 
     it('ends a flow without its PDF where the page keeps the print shortcut, and asks for another browser (the third review of #116)', async () => {
