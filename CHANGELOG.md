@@ -78,6 +78,27 @@ newly set or meet is under Changed and Added: among them
 
 ### Fixed
 
+- **A Firefox flow whose page never came ends as a timeout, as in
+  Chrome (F235).** A click that sent the tab where nothing answers left
+  Firefox's flow `ok` with the page from before the click, and the dead
+  site was never paused for Firefox personas. A flow's reads for its
+  result (`assert`, `wait_for` an element or a loaded address, `extract`,
+  `screenshot`, `pdf` and the final page) now wait for that page in
+  Firefox as Chrome's do, and fail as its address's timeout. What acts on
+  the page is not held: what the site sees does not change.
+- **A `wait_for` on the browser's error page fails at once (F273),** as
+  `navigation_failed` naming the address it could not load, in place of
+  waiting out its time; and a read that waits for the tab's next document
+  waits no longer than the request's own time across every navigation of
+  its page, outside a flow too.
+- **A Firefox page whose body stalls costs its request no more than its
+  own time (F276).** Camoufox tells an answer's protocol, and gives its
+  body, only once the whole body is there; that wait ran up to the read
+  limit, 10 s, past the request's time, and the page could then load.
+- **The address a flow's step timed out on is the one named (F265),**
+  not where the page sent the tab after it, still unanswered: Kage books
+  the timeout to the address that ran out.
+
 - **Firefox keeps the body of a revalidated page at an IPv6 address
   too (F226).** The engine reads such a body from the persona's own HTTP
   cache, by the key Firefox writes for it; an IPv6 literal's key was

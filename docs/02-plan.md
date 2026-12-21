@@ -2269,12 +2269,23 @@ Rounds D to F and their reviews found these:
   pointer moves) can still reach the display after a step whose budget it
   outlived: since F233 only the keys and the keymap watch the step's signal;
   `Human.click`, `reveal` and `play` should take it too (#88's review).
-- **F235 (medium):** on Firefox a flow whose click sends the tab to a page
-  that never answers ends `ok` with the page from before the click, while
-  Chromium ends `timeout`: the caller gets the old page labelled a success
-  and the dead site is never paused for Firefox personas (#89's gate and
-  review). The parity case of #89 checks the addresses only; it should check
-  the click step's outcome in both engines.
+- **F235 (medium, fixed by round G's fix wave, page loads):** on Firefox a
+  flow whose click sends the tab to a page that never answers ends `ok`
+  with the page from before the click, while Chromium ends `timeout`: the
+  caller gets the old page labelled a success and the dead site is never
+  paused for Firefox personas (#89's gate and review). The parity case of
+  #89 checks the addresses only; it should check the click step's outcome
+  in both engines. Now a flow's reads for its result (`assert`, `wait_for`
+  an element, the look at whether a matched address loaded, `extract`,
+  `screenshot`, `pdf`, the final page) wait on Firefox for the document the
+  tab was sent to as Chrome's do, and fail as that address's timeout where
+  its time is over; a step that failed otherwise is named that timeout by
+  the same rule as on Chrome. What acts on the page is not held, so what
+  the site sees does not change. The parity cases of flows-04, flow-01 and
+  sched-01 (#89's two) check the steps' outcomes and the final error in
+  both engines. Left: a navigation's capture (`/navigate`) on Firefox is
+  still of the page before where that page sent the tab on by itself
+  after its `load`, and Chrome's hand still waits where Firefox's acts.
 - **F236 (low):** #89's review: a page that is itself a 5xx and moves on to
   an address that never answers books the error to that address, not the
   site (`shown_by`, `pipeline.rs`; guard with the page's own status);
@@ -2526,10 +2537,16 @@ What the round's fixes, reviews and runs found:
   persona, a last resort takes one from the key with the most sessions, and
   a key has at most `sessions.max_open_per_key` open (`429
   sessions_limited`). What it left is F283.
-- **F265 (low):** where a step timed out on one address and the page has
-  just sent the tab to another that is still unanswered, the timeout is
-  booked to the second. It needs the failed address reported apart from
-  where the tab is (#112's review).
+- **F265 (low, fixed by round G's fix wave, page loads):** where a step
+  timed out on one address and the page has just sent the tab to another
+  that is still unanswered, the timeout is booked to the second. It needs
+  the failed address reported apart from where the tab is (#112's review).
+  `unanswered_url` now names the address a step was failed for before
+  where the page sent the tab since, as its description already said;
+  where the tab still waits is in the final page's error. Kage books the
+  timeout to `unanswered_url` as before: no change to the contract or to
+  Rust. A field of its own for the address the tab still waits for would
+  need a contract version; not done.
 - **F266 (low):** a flow's final PDF may be missing though the flow
   succeeded, and only the sidecar's log says why: a field of the result
   that names what is missing and the reason. And an open refused because
@@ -2570,9 +2587,17 @@ What the round's fixes, reviews and runs found:
   (the shape measured is GTK's), Canadian French on a Mac (Microsoft's
   table says nothing of Apple's default), Dutch on `us(intl)`; no input
   method is pinned (`GTK_IM_MODULE`) (#115's reviews).
-- **F273 (low):** a `wait_for` on an error page waits out its whole time
-  instead of failing at once; outside a flow nothing bounds a read across
-  several navigations (#112's reviews, F261's lane).
+- **F273 (low, fixed by round G's fix wave, page loads):** a `wait_for` on
+  an error page waits out its whole time instead of failing at once;
+  outside a flow nothing bounds a read across several navigations (#112's
+  reviews, F261's lane). A `wait_for` an element or an address now fails
+  at once, `navigation_failed` naming the address the browser could not
+  load, where the tab shows the browser's own page (a failed navigation,
+  Chrome's page, Firefox's for an error answer with an empty body). A
+  read that waits for the tab's next document waits no longer than a
+  navigation's own time (its patience's where it has one) or a self-test
+  page's, with the capture's reserve past it, across every navigation of
+  the page.
 - **F274 (low, fixed by [Serpe-nt/Kage#120](https://github.com/Serpe-nt/Kage/pull/120)):** tests that judge the machine and not the code: the parity
   suite's `intervalSpread` (`parity.ts`, fails when a move has one
   interval, seen once in CI), its stall test (it depends on the second
@@ -2585,12 +2610,17 @@ What the round's fixes, reviews and runs found:
   every persona; its count of changed preferences (23 of 401) was corrected
   by hand, so run the audit script again; `stack.sh fast` and `add-domains`
   can exit 141 after a reload that worked (`head -n 1` under `pipefail`).
-- **F276 (low):** an answered page whose body stalls costs its request on
-  Camoufox up to 10 s beyond its own time: the driver tells the answer's
-  protocol only once the whole body is there, and the read of it waits out
-  the read limit (F103). If the body comes within those 10 s the result is
-  still a timeout, and the page then loads and may ask the site (#118's
-  and #119's lanes).
+- **F276 (low, fixed by round G's fix wave, page loads):** an answered
+  page whose body stalls costs its request on Camoufox up to 10 s beyond
+  its own time: the driver tells the answer's protocol only once the whole
+  body is there, and the read of it waits out the read limit (F103). If the
+  body comes within those 10 s the result is still a timeout, and the page
+  then loads and may ask the site (#118's and #119's lanes). The protocol
+  and a `raw_body` are now waited for until the request's own time is
+  over, a quarter of a second more, and never past the read limit; after
+  it they are null, and nothing marks the page as one that does not
+  answer. The request is over then, and its load, which ran out of its
+  time, is stopped with it (F261), before the page can load.
 - **F277 (low):** of a load that outlives its request (#118's reviews):
   Firefox's own tries at a site that hangs up at once go on inside the
   10 s a young load has (8 requests at a site that hangs up after 0.7 s);
