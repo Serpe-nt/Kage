@@ -2264,7 +2264,9 @@ point as it is put in front. Firefox's page hears the pointer leave about 10
 ms after the press however the tab was opened (`pointerleave`, `mouseout`,
 `mouseleave`), and as it is put in front one `focus`, at the document, and
 the pointer come back at the same point (`pointerenter`, `mouseenter`,
-`mouseover`). A tab answered at once gives the same in Chrome (F184); in
+`mouseover`), which Firefox sometimes leaves out until the pointer next
+moves, as a stock Firefox 156 does too (8 of 10 looks told it, measured
+with the keyboard and no driver; F287). A tab answered at once gives the same in Chrome (F184); in
 Firefox the pressed element hears a `blur` then, and the window, the
 document and the element a `focus` as the page is put in front.
 

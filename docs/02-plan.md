@@ -2687,16 +2687,16 @@ What the round's fixes, reviews and runs found:
   handler before the browser opens its first tab, and closes such a tab
   with its request (F280). The finding was kept out of the change list
   until 2.1.0 was out; its release notes describe it.
-- **F287 (low):** the parity test of F280, "tells the flow's page of the
-  look at an empty tab", is flaky on Firefox. Twice on 2026-12-21 it saw
-  only the `focus` when the persona came back, without `mouseenter`,
-  `mouseover` or `pointerenter`, once for `window` and once for
-  `noopener`. Main had passed it four times that day on the same runner
-  image. Firefox sometimes tells the page that the pointer is back only
-  when the hand moves to type. A stock Firefox 156, driven like a person,
-  left it out in 2 of 10 looks too. The Firefox windows lane makes the test
-  collect up to the type step, and accept on Firefox the pointer's events
-  either all present or all absent.
+- **F287 (low, fixed by the Firefox windows and focus lane):** the parity
+  test of what the flow's page hears of the look at an empty tab failed now
+  and then on Firefox (CI runs 50817348213 and 50817433987, part
+  `parity-firefox-2`; 5 of 10 on `main` in the gate's container). Its
+  window of 2.8 s was not the cause: Firefox sometimes does not tell the
+  pointer's come-back as the page is put in front, and the page hears it
+  only as the hand moves for the next step. A stock Firefox 156 does the
+  same (8 of 10 looks told it, the keyboard and no driver). The test now
+  takes what the page hears up to the type step and accepts the pointer's
+  come-back whole or not at all on Firefox (spec §10.5).
 
 ---
 
