@@ -540,11 +540,21 @@ fn read_statement(words: &[String], builds: &mut IndexBuilds) {
             if at(next) == "ONLY" {
                 next += 1;
             }
-            let builds_an_index = has("UNIQUE") || has("PRIMARY") || has("EXCLUDE");
-            let uses_one = words
-                .windows(2)
-                .any(|pair| pair[0] == "USING" && pair[1] == "INDEX");
-            if builds_an_index && !uses_one {
+            // One statement may add several: each needs an index of its
+            // own to use. `USING INDEX TABLESPACE` only says where a new
+            // one goes.
+            let constraints = words
+                .iter()
+                .filter(|word| matches!(word.as_str(), "UNIQUE" | "PRIMARY" | "EXCLUDE"))
+                .count();
+            let ready = (0..words.len())
+                .filter(|index| {
+                    at(*index) == "USING"
+                        && at(index + 1) == "INDEX"
+                        && at(index + 2) != "TABLESPACE"
+                })
+                .count();
+            if constraints > ready {
                 builds
                     .indexed
                     .push((table_name(at(next)), Build::Constraint));
@@ -641,6 +651,9 @@ fn the_index_check_tells_a_build_that_holds_writes() {
         "ALTER TABLE jobs ADD CONSTRAINT jobs_x_key UNIQUE (x);",
         "ALTER TABLE IF EXISTS ONLY jobs ADD PRIMARY KEY (id);",
         "ALTER TABLE jobs ADD COLUMN x int UNIQUE;",
+        "ALTER TABLE jobs ADD CONSTRAINT a UNIQUE USING INDEX a_idx,\n\
+         ADD CONSTRAINT b UNIQUE (y);",
+        "ALTER TABLE jobs ADD CONSTRAINT a UNIQUE (x) USING INDEX TABLESPACE fast;",
         "REINDEX TABLE jobs;",
         "REINDEX INDEX jobs_key_open_carried_idx;",
     ];

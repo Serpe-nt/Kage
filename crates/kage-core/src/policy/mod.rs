@@ -210,7 +210,8 @@ pub enum PolicyError {
     /// A reload found the file with nothing in it: no key, only blank
     /// lines, comments, document markers or a null. A writer that truncates the
     /// file before it writes leaves it so for a moment, so a reload keeps
-    /// the policy in force; clearing every entry is written
+    /// the policy in force (unless that is the built-in defaults, which an
+    /// empty file says as well); clearing every entry is written
     /// `domains: {}` (QA policy-04, F127). At start an empty file is the
     /// built-in defaults, as there is no policy in force yet.
     #[error(
@@ -708,8 +709,8 @@ impl DomainPolicies {
 
     /// Whether the YAML document holds nothing: no key, only blank lines,
     /// comments and document markers, or a null (`~`, `null`). Such a file
-    /// is the built-in defaults at start and changes nothing on a reload
-    /// (F127).
+    /// is the built-in defaults at start, and a reload never puts it in the
+    /// place of entries in force (F127).
     pub fn is_empty_document(text: &str) -> bool {
         crate::yaml::is_empty_document(text)
     }

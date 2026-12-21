@@ -794,19 +794,21 @@ pub fn attempt_seed(persona: &Seed, request: RequestId, n: u32) -> Seed {
 /// redirected, whether a `goto` or a click went there (QA round four,
 /// sched-01). Only a navigation that found no answer is that address's:
 /// a shown page that answered with a server error itself is its own
-/// site's, wherever it sent the tab after. `None` for an attempt that ended on its own
-/// domain, and for one that brought no site's page back otherwise (a
-/// refused hop, a failed connection, the proxy). The host is in its
-/// normal form (F104), as the request's domain and the flow's later sites
-/// are.
+/// site's, wherever it sent the tab after (F236), but for a `goto` of the
+/// flow that failed: the caller sent the tab there, not the page. `None`
+/// for an attempt that ended on its own domain, and for one that brought
+/// no site's page back otherwise (a refused hop, a failed connection, the
+/// proxy). The host is in its normal form (F104), as the request's domain
+/// and the flow's later sites are.
 fn shown_by(course: &Course, output: &AttemptOutput) -> Option<String> {
     if output.outcome() == Outcome::SsrfDenied {
         return None;
     }
     // A shown page that is itself a server error is its own site's, though
-    // the tab was sent on to an address that never answered (#89's review,
+    // it sent the tab on to an address that never answered (#89's review,
     // F236).
-    let page_failed = output.status.is_some_and(|status| status >= 500);
+    let page_failed = output.status.is_some_and(|status| status >= 500)
+        && failed_goto(&course.order, output).is_none();
     let unanswered = (output.courtesy == Courtesy::ServerError
         && !page_failed
         && found_no_answer(output.outcome(), output.reason.as_deref()))
