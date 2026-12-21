@@ -2241,11 +2241,22 @@ Rounds D to F and their reviews found these:
 - **F227 (low):** `audit_events` has no sweep, and since api-04 every
   limiter refusal of an admin call writes a row; the API runbook says how to
   prune it.
-- **F228 (medium, fingerprint-critical):** Camoufox does not compose dead
+- **F228 (medium, fingerprint-critical, fixed by the review of [Serpe-nt/Kage#115](https://github.com/Serpe-nt/Kage/pull/115), measured after 2.1.0):** Camoufox does not compose dead
   keys on the display (it hears `Dead`, then a plain letter), so Firefox
   lends é, ç and the like a key of their own, which a page sees with an
   empty `code`; find why (input method, keymap) and type them as Chrome
-  does.
+  does. Why: `focusmanager.testmode`, which the build turns on, kept the
+  focus from GTK's input method; #115's review turned it off and composes
+  (spec §10.4). The owner's word was to type them as a person does,
+  measured: stock Firefox 156.0.1 and the bare Camoufox build typed into
+  with `xdotool` on the German, French and Canadian French layouts, on
+  Ubuntu's GTK and the image's Debian one, give the same events, event
+  for event, and so does Kage's Firefox: `Dead`, a composition that shows
+  the accent, the letter's key as the plain letter that ends it empty, the
+  letter inserted as text. Chrome composes the letter in the composition
+  (`Process` for both keys). The fixture records composition events, and
+  the parity suite asserts every event of each composition in both
+  engines. Firefox on Windows and macOS stays F272's.
 - **F229 (low):** a text with more than twelve distinct characters the
   layout lacks falls back for the rest to lending at the press: `"\u0000"`
   on Chrome and holds of a few milliseconds (spec §10.4 says so).

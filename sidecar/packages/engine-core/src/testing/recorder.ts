@@ -26,6 +26,15 @@ export interface RecordedEvent {
   readonly code?: string;
   /** Whether Shift was down for a key event (`shiftKey`). */
   readonly shift?: boolean;
+  /** `isComposing` of a key event, an `input` or a `beforeinput`. */
+  readonly composing?: boolean | null;
+  /** `keyCode` and `charCode` of a key event. */
+  readonly key_code?: number;
+  readonly char_code?: number;
+  /** `data` of an `input`, a `beforeinput` or a composition event. */
+  readonly data?: string | null;
+  /** `inputType` of an `input` or a `beforeinput`. */
+  readonly input_type?: string | null;
   readonly value?: string | null;
 }
 
@@ -68,6 +77,53 @@ export function inputReportOf(domHtml: string | null): InputReport {
     throw new Error('the input recorder published no report');
   }
   return report;
+}
+
+/**
+ * What a page heard of each composition (a dead key and the letter after
+ * it, F228), in order, one line an event: the key that opened it, every
+ * key pressed, composition and input event until it ended, and the input
+ * that followed its end before the next key. Key releases are left out:
+ * when they come depends on the hand, not on the browser. A key reads
+ * `keydown <key> <code> <keyCode>`, `composing` added where
+ * `isComposing` was; an input `<type> <inputType> "<data>"`, the same.
+ */
+export function compositionsOf(report: InputReport): string[][] {
+  const kinds = /^(keydown|keypress|composition|input$|beforeinput)/;
+  const events = report.events.filter((event) => kinds.test(event.type));
+  const composing = (event: RecordedEvent) => (event.composing === true ? ' composing' : '');
+  const line = (event: RecordedEvent): string => {
+    if (event.type === 'keydown' || event.type === 'keypress') {
+      return `${event.type} ${event.key ?? ''} ${event.code ?? ''} ${event.key_code ?? ''}${composing(event)}`;
+    }
+    if (event.type.startsWith('composition')) {
+      return `${event.type} ${JSON.stringify(event.data ?? null)}`;
+    }
+    return `${event.type} ${event.input_type ?? ''} ${JSON.stringify(event.data ?? null)}${composing(event)}`;
+  };
+  const compositions: string[][] = [];
+  let current: string[] | null = null;
+  let ended = false;
+  events.forEach((event, index) => {
+    if (event.type === 'compositionstart') {
+      const opener = events[index - 1];
+      current = opener?.type === 'keydown' ? [line(opener)] : [];
+      ended = false;
+      compositions.push(current);
+    }
+    if (current === null) {
+      return;
+    }
+    if (ended && event.type === 'keydown') {
+      current = null;
+      return;
+    }
+    current.push(line(event));
+    if (event.type === 'compositionend') {
+      ended = true;
+    }
+  });
+  return compositions;
 }
 
 const median = (values: readonly number[]): number => {
