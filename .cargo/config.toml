@@ -1,0 +1,12 @@
+# BoringSSL is built from the tree scripts/boringssl-source.sh derives: the
+# btls-sys tarball Cargo.lock pins, its own patches, and Kage's
+# (patches/boringssl/, ADR 0022). btls-sys builds that tree as it is
+# (`BORING_BSSL_ASSUME_PATCHED`) and never stock BoringSSL: without the tree
+# its build fails, and kage-http's build script refuses one that is not
+# derived from the current lockfile and patches. The directory's name carries
+# the hash of the patches (`scripts/boringssl-source.sh --path`); a variable
+# set in the environment wins, as for `just mutants`, which builds a copy of
+# the workspace.
+[env]
+BORING_BSSL_SOURCE_PATH = { value = ".boringssl/btls-sys-0.5.6-245d355fa68ad51c", relative = true }
+BORING_BSSL_ASSUME_PATCHED = "1"

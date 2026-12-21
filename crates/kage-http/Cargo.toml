@@ -56,6 +56,11 @@ wreq-proto = { workspace = true }
 # `chrome_149`.
 wreq-util = { workspace = true, features = ["emulation-compression", "emulation-serde"] }
 
+[build-dependencies]
+# The build script checks the derived BoringSSL tree against the hash of
+# Kage's patches (ADR 0022).
+sha2 = { workspace = true }
+
 [dev-dependencies]
 flate2 = { workspace = true }
 rcgen = { workspace = true }

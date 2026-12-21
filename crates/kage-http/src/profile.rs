@@ -794,8 +794,9 @@ mod tests {
         FIREFOX_156_GROUPS, Family, MAPPED_MAJORS, OWN_PROFILES, ProfileChoice, ProfileError,
         StreamDependency, StreamId, VERIFIED_MAJORS, check_engine_majors, chrome_brands, derive,
         family_and_major, majors, mapped_majors, mapping_table, newest_major, os_named, own_majors,
-        own_profile, own_profile_named, present_major, profile_names, resolve,
+        own_profile, own_profile_named, platform_of, present_major, profile_names, resolve,
     };
+    use wreq_util::{Emulation, Profile};
 
     /// The newest profiles of wreq-util 0.2.0, as `docs/versions.md` records
     /// them. When the pin moves, this test fails until both are updated.
@@ -1044,6 +1045,74 @@ mod tests {
             "ffdhe2048" => "0100",
             "ffdhe3072" => "0101",
             other => panic!("no code point known for {other}"),
+        }
+    }
+
+    /// The wreq-util profiles that send the GREASE `encrypted_client_hello`
+    /// without GREASE (RFC 8701), whose payload Kage's BoringSSL pads to
+    /// 240 bytes as NSS does (ADR 0022); all of them are Firefox's.
+    const PADDED_ECH_PROFILES: &[&str] = &[
+        "firefox_128",
+        "firefox_133",
+        "firefox_135",
+        "firefox_private_135",
+        "firefox_android_135",
+        "firefox_136",
+        "firefox_private_136",
+        "firefox_139",
+        "firefox_142",
+        "firefox_143",
+        "firefox_144",
+        "firefox_145",
+        "firefox_146",
+        "firefox_147",
+        "firefox_148",
+        "firefox_149",
+        "firefox_150",
+        "firefox_151",
+    ];
+
+    /// ADR 0022: Kage's patch keys the padding on a context that sends ECH
+    /// GREASE without GREASE, which is NSS's way and Firefox's among
+    /// wreq-util's profiles. A wreq-util whose other profiles did the same
+    /// would have their payload padded too; this list fails first.
+    #[test]
+    fn only_firefox_profiles_send_ech_grease_without_grease() {
+        let mut padded = Vec::new();
+        for profile in Profile::VARIANTS {
+            let Ok(serde_json::Value::String(name)) = serde_json::to_value(profile) else {
+                panic!("a profile without a name");
+            };
+            let sends = |os| {
+                let emulation = wreq::IntoEmulation::into_emulation(
+                    Emulation::builder()
+                        .profile(*profile)
+                        .platform(platform_of(os))
+                        .build(),
+                );
+                emulation
+                    .tls_options
+                    .is_some_and(|tls| tls.enable_ech_grease && tls.grease_enabled != Some(true))
+            };
+            let on: Vec<bool> = CLAIMED_OSES.into_iter().map(sends).collect();
+            assert!(on.iter().all(|&each| each == on[0]), "{name}: {on:?}");
+            if on[0] {
+                padded.push(name);
+            }
+        }
+        assert_eq!(padded, PADDED_ECH_PROFILES);
+        assert!(
+            padded.iter().all(|name| name.starts_with("firefox")),
+            "{padded:?}"
+        );
+        // Kage's own Firefox profiles are padded as their base is.
+        for own in OWN_PROFILES {
+            assert_eq!(
+                padded.contains(&own.base.to_owned()),
+                own.family == Family::Firefox,
+                "{}",
+                own.name()
+            );
         }
     }
 
