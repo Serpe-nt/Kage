@@ -1219,6 +1219,62 @@ describe('a hand whose page a tab covers (F280)', () => {
     expect(away.hand).toEqual(still.hand);
   });
 
+  it('draws its way back to the keys from the cover’s stream where the page is back while its keys go up', async () => {
+    const boxes = { '#far': { x: 1000, y: 650, width: 120, height: 40 } };
+    const text = 'Hello there, the other stairs are here';
+    // The hand that lets its keys up the latest, so that one is held as a tab opens.
+    const late = (each: string) => {
+      const { hold, interval } = motorProfile(each).typing;
+      return hold - interval;
+    };
+    const hand = SEEDS.reduce((best, each) => (late(each) > late(best) ? each : best));
+    const run = async (opensAt: number) => {
+      const { state, cover } = covering();
+      let keys = 0;
+      let backWhileUp = 0;
+      // Whether the hand has seen the tab in front: the keys it holds go up then.
+      let seenOn = false;
+      const on = cover.on.bind(cover);
+      cover.on = () => {
+        seenOn ||= on();
+        return on();
+      };
+      const rigged = rig({
+        hand,
+        boxes,
+        cover,
+        onKey: () => {
+          keys += 1;
+          state.on ||= keys === opensAt;
+        },
+        onKeyUp: () => {
+          if (state.on && seenOn) {
+            // The tab was answered at once: the persona is back as the key goes up.
+            state.on = false;
+            backWhileUp += 1;
+            rigged.human.backOnPage(cover.random());
+          }
+        },
+      });
+      await rigged.human.type(text, { typos: false });
+      await rigged.human.click('#far');
+      return {
+        backWhileUp,
+        hand: rigged.log
+          .filter((line) => /^(move|down) /.test(line))
+          .map((line) => line.replace(/ @\d+$/, '')),
+      };
+    };
+    const still = await run(0);
+    let seen = 0;
+    for (let nth = 1; nth <= text.length; nth += 1) {
+      const away = await run(nth);
+      seen += away.backWhileUp;
+      expect([nth, away.hand]).toEqual([nth, still.hand]);
+    }
+    expect(seen).toBeGreaterThan(0);
+  });
+
   it('presses no button, key or wheel before it, and not in the moment the page is back', async () => {
     for (const act of ['click', 'press', 'scroll'] as const) {
       const { state, cover } = covering();

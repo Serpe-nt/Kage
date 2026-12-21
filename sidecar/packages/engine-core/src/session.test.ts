@@ -18,6 +18,7 @@ import { ArtifactWriter } from './artifacts.js';
 import {
   EMPTY_TAB_LABEL,
   drawEmptyTabLook,
+  drawHandTravel,
   motorProfile,
   tempo,
   type InputDevice,
@@ -4565,6 +4566,116 @@ describe('a flow whose page opened a tab no site has answered (F280)', () => {
     expect(never.steps).toMatchObject([{ ok: false }]);
     expect(never.steps[0]?.error).toContain('stays in front');
   });
+
+  it('draws the way from the mouse to the keys after a look from the looks’ stream, the hand’s own draws as without the tab', async () => {
+    /**
+     * A flow of two keys, the tab opened by the first or not: when each
+     * went down, and every stream the flow drew from, by the first number
+     * it gave, and how many it gave.
+     */
+    const draws = async (tabOpens: boolean) => {
+      const { driver, opens, run } = rig();
+      const quiet = () => Promise.resolve();
+      const keys: number[] = [];
+      let opened: number | null = null;
+      driver.openInput = () =>
+        Promise.resolve({
+          screen: { width: 1920, height: 1080 },
+          pointerPosition: () => Promise.resolve({ x: 960, y: 540 }),
+          pointerMove: quiet,
+          buttonDown: quiet,
+          buttonUp: quiet,
+          wheelNotch: quiet,
+          levelsOf: () => ({
+            shift: false,
+            altGr: false,
+            onLayout: true,
+            keycode: null,
+            compose: null,
+          }),
+          prepare: () => Promise.resolve({ characters: [] }),
+          unprepare: quiet,
+          keyDown: () => {
+            keys.push(Date.now());
+            return Promise.resolve();
+          },
+          keyUp: () => {
+            // The first key's page opens the tab as the key goes up.
+            if (tabOpens && opened === null) {
+              opened = Date.now();
+              opens();
+            }
+            return Promise.resolve();
+          },
+          flush: quiet,
+          close: quiet,
+        });
+      const streams = new Map<SeededRandom, { first: bigint; given: number }>();
+      const own = (
+        Object.getOwnPropertyDescriptor(SeededRandom.prototype, 'nextUint64') as {
+          value: (this: SeededRandom) => bigint;
+        }
+      ).value;
+      const spy = vi.spyOn(SeededRandom.prototype, 'nextUint64').mockImplementation(function (
+        this: SeededRandom,
+      ) {
+        const value = own.call(this);
+        const seen = streams.get(this);
+        streams.set(this, { first: seen?.first ?? value, given: (seen?.given ?? 0) + 1 });
+        return value;
+      });
+      try {
+        const { steps } = await run(
+          [
+            { action: 'press', key: 'a' },
+            { action: 'press', key: 'b' },
+          ],
+          () => undefined,
+        );
+        return {
+          steps,
+          keys: keys.map((at) => at - (opened ?? 0)),
+          streams: [...streams.values()],
+        };
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    const looks = new SeededRandom(PERSONA_SEED, `${EMPTY_TAB_LABEL}:${seed}`);
+    const lookFirst = new SeededRandom(PERSONA_SEED, `${EMPTY_TAB_LABEL}:${seed}`).nextUint64();
+    // What the looks' stream gives for the look and for the way back to the keys.
+    const look = drawEmptyTabLook(tempo(PERSONA_SEED), looks);
+    const travel = drawHandTravel(motorProfile(PERSONA_SEED), looks);
+    const given = (() => {
+      const replay = new SeededRandom(PERSONA_SEED, `${EMPTY_TAB_LABEL}:${seed}`);
+      let count = 0;
+      const own = replay.nextUint64.bind(replay);
+      replay.nextUint64 = () => {
+        count += 1;
+        return own();
+      };
+      drawEmptyTabLook(tempo(PERSONA_SEED), replay);
+      drawHandTravel(motorProfile(PERSONA_SEED), replay);
+      return count;
+    })();
+    const still = await draws(false);
+    const away = await draws(true);
+    expect(still.steps).toMatchObject([{ ok: true }, { ok: true }]);
+    expect(away.steps).toMatchObject([{ ok: true }, { ok: true }]);
+    // The looks' stream gave the look and the way back, and nothing else.
+    expect(away.streams.filter((stream) => stream.first === lookFirst)).toEqual([
+      { first: lookFirst, given },
+    ]);
+    // Every other stream gave what it gave without the tab.
+    const order = (list: { first: bigint; given: number }[]) =>
+      list
+        .filter((stream) => stream.first !== lookFirst)
+        .map((stream) => `${String(stream.first)}:${String(stream.given)}`)
+        .sort();
+    expect(order(away.streams)).toEqual(order(still.streams));
+    // The next key waits for the way back from the mouse once the page is back.
+    expect(away.keys[1]).toBeGreaterThanOrEqual(look + travel - 20);
+  }, 30_000);
 
   it('leaves the tab of what comes next where it is when a look outlasts its flow', async () => {
     const { at, run } = rig();

@@ -157,7 +157,7 @@ export class Human {
    * the stream to draw its way back to the keyboard from (F280); `null`
    * once the hand used the mouse or a key since.
    */
-  private away: { readonly at: number; readonly random: SeededRandom | null } | null = null;
+  private away: { readonly at: number; readonly random: SeededRandom } | null = null;
   private readonly clock: Clock;
 
   constructor(private readonly parts: HumanParts) {
@@ -192,8 +192,8 @@ export class Human {
    * a key keeps its time to that. What it draws for it comes from `random`,
    * so that the hand's own draws stay what they were (F280).
    */
-  backOnPage(random?: SeededRandom): void {
-    this.away = { at: this.clock.now(), random: random ?? null };
+  backOnPage(random: SeededRandom): void {
+    this.away = { at: this.clock.now(), random };
   }
 
   /** Notes that the hand is on the mouse now. */
@@ -578,9 +578,11 @@ export class Human {
             await device.keyUp(key);
             down.splice(down.lastIndexOf(key), 1);
           }
-          const away = await this.uncovered();
+          // The page may be back already, while the keys went up: then
+          // the cover's stream is the one to draw from all the same.
+          const away = (await this.uncovered()) ?? this.parts.cover.random();
           this.away = null;
-          await this.pause(drawHandTravel(profile, away ?? random), signal);
+          await this.pause(drawHandTravel(profile, away), signal);
           if (stopped()) {
             throw new BehaviorError('stopped', 'typing was stopped before its last key');
           }
@@ -707,7 +709,7 @@ export class Human {
     if (away !== null) {
       // Back from a tab in front of the page: the hand comes from the mouse.
       this.away = null;
-      at = Math.max(at, away.at + drawHandTravel(profile, away.random ?? random));
+      at = Math.max(at, away.at + drawHandTravel(profile, away.random));
     }
     if (!Number.isFinite(at)) {
       return;

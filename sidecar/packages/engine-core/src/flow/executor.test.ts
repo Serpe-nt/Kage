@@ -740,6 +740,7 @@ describe('the flow executor', () => {
     // After a step that acted, a look is waited for in what is left of its
     // time: the persona's dwell and the flow's end come after it.
     expect(within[1]).toBeGreaterThan(DEFAULT_STEP_TIMEOUT_MS - 1000);
+    expect(within[1]).toBeLessThanOrEqual(DEFAULT_STEP_TIMEOUT_MS);
     expect(events.at(-1)).toMatchObject({
       error:
         "no element matched #gone within 2500 ms (1500 ms of the step's time passed at a tab the page had opened)",
@@ -769,6 +770,24 @@ describe('the flow executor', () => {
       ]),
     ).toBe(true);
     expect(within.at(-1)).toBe(0);
+  });
+
+  it('waits for a look after a step in what the step left of its time (F280)', async () => {
+    const { run, host } = rig();
+    const within: (number | undefined)[] = [];
+    host.keepFront = (ms) => {
+      within.push(ms);
+      return Promise.resolve(0);
+    };
+    // The step itself takes 300 ms.
+    host.driver.hover = () =>
+      new Promise((resolve) => {
+        setTimeout(resolve, 300);
+      });
+    expect(await run([{ action: 'hover', selector: '#menu', human: false }])).toBe(true);
+    expect(within[0]).toBe(DEFAULT_STEP_TIMEOUT_MS);
+    expect(within[1]).toBeLessThanOrEqual(DEFAULT_STEP_TIMEOUT_MS - 290);
+    expect(within[1]).toBeGreaterThan(DEFAULT_STEP_TIMEOUT_MS - 1000);
   });
 
   it('reports a wait for an address in the words of the context when it has better ones', async () => {
