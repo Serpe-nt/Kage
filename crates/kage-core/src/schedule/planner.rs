@@ -163,6 +163,11 @@ string_enum! {
         /// `robots.txt`, and the next page may start only after the request
         /// would give up; with the moment it may.
         CrawlDelay => "crawl_delay",
+        /// Work on the http path (level 1) that only personas without one
+        /// may serve: the persona it is pinned to, or every persona of the
+        /// engines and countries it allows, is browser-only (ADR 0017).
+        /// Never with a moment to ask again: waiting changes nothing.
+        LevelUnavailable => "level_unavailable",
     }
 }
 
@@ -1205,6 +1210,9 @@ impl Planner {
         }
 
         let possible = self.possible(now, queued, (facts, legs));
+        if possible.is_empty() && self.only_browser_only(work) {
+            return Looked::Refuse(Refusal::LevelUnavailable, None);
+        }
         if possible.is_empty() {
             // Nobody ready now: an outage of the pool says nothing about
             // the request, and it is worth asking again (F107): when the
@@ -1487,6 +1495,29 @@ impl Planner {
                     .unwrap_or(now + UNREADY_RECHECK)
             })
             .min()
+    }
+
+    /// Whether work on the http path has personas that may serve it, ready
+    /// or not, and none of them has an http path. Personas set aside for
+    /// the work count: one with an http path that is set aside leaves the
+    /// work to wait for another, as any work does.
+    fn only_browser_only(&self, work: &Work) -> bool {
+        if work.render != Render::Http {
+            return false;
+        }
+        let mut fitting = self
+            .personas
+            .values()
+            .filter(|view| {
+                work.pin.is_none_or(|pin| pin == view.id)
+                    && work.engines.contains(&view.engine)
+                    && work.countries.as_ref().is_none_or(|countries| {
+                        view.country
+                            .is_some_and(|country| countries.contains(&country))
+                    })
+            })
+            .peekable();
+        fitting.peek().is_some() && fitting.all(|view| !view.http)
     }
 
     /// Waits until `until`, unless the request would rather be refused

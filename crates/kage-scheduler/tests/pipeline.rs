@@ -1016,7 +1016,7 @@ async fn without_an_http_path_level_one_is_refused_and_the_browser_is_not() {
     let order = at(Level::Emulated, "https://shop.example/b");
     let report = world.pipeline.fetch(order).await.unwrap();
     assert_eq!(report.outcome, Outcome::ProviderError);
-    assert_eq!(report.reason.as_deref(), Some("no_persona"));
+    assert_eq!(report.reason.as_deref(), Some("level_unavailable"));
     assert_eq!(report.attempts, []);
     assert_eq!(world.script.seen().len(), 1);
     world.shut_down().await;

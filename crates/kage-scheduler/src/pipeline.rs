@@ -651,6 +651,9 @@ const fn waits(refused: &crate::scheduler::Refused) -> bool {
         // Nobody can serve it at all, unless the scheduler named the
         // moment somebody can.
         Refusal::NoPersona => refused.retry_at.is_some(),
+        // Only browser-only personas may serve it at level 1: waiting
+        // changes nothing.
+        Refusal::LevelUnavailable => false,
     }
 }
 

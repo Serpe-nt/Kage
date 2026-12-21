@@ -211,14 +211,15 @@ async fn a_synchronous_request_leaves_before_a_job_that_waited_longer() {
 async fn a_request_is_refused_at_once_when_nobody_can_ever_serve_it() {
     let mut world = World::with(2, false, DEFAULT_DOMAINS, &[]);
 
-    // No persona of this pool has an http path.
+    // No persona of this pool has an http path: the level is unavailable,
+    // which no wait changes.
     let refused = world
         .scheduler
         .acquire(world.work("a.example", Render::Http, Priority::Sync))
         .await
         .unwrap_err();
 
-    assert_eq!(refused.reason, Refusal::NoPersona);
+    assert_eq!(refused.reason, Refusal::LevelUnavailable);
     assert_eq!(refused.retry_at, None);
     assert_eq!(world.scheduler.depth(Priority::Sync), 0);
     world.shut_down().await;

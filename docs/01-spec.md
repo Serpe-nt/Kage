@@ -931,7 +931,8 @@ The request's `level` (§25) decides the path once:
 level 0 → the plain client, no persona, from the exit egress.plain names
 level 1 → the persona's http client (requires wreq_profile; level_unavailable
           where no engine the request and the policy allow has an http
-          profile for its configured major: Firefox has one since D55)
+          profile for its configured major: Firefox has one since D55;
+          the persona's User-Agent must name that major)
 level 2 → the persona's browser, a still visit (no input, the policy's dwell)
 level 3 → the persona's browser, the behaviour engine
 ```
@@ -3798,7 +3799,14 @@ site's `min_level` is `level_below_policy`, never raised; level 1 is
 `level_unavailable` where no engine that the request's `persona.engines`
 and the site's policy allow has a verified http profile for its
 configured major (in this release Firefox has one and Chrome none; the
-problem's `level_one_engines` names the engines that have one). A request that still names `render` is refused as
+problem's `level_one_engines` names the engines that have one). A
+level-1 request accepted that only personas without an http path may
+serve after all (pinned to a Chrome persona, as `kage fetch --persona`
+pins it, or every persona of the engines and countries it allows is a
+Chrome one) ends with the reason `level_unavailable`, not `no_persona`,
+and is not asked again (ADR 0017); in a session whose persona is a
+Chrome one it is `session_persona_conflict`, as for any constraint the
+session's persona fails. A request that still names `render` is refused as
 an unknown field. At level 0 the headers are the caller's request as
 given, `User-Agent` (`kage/<version>` unless named), `Cookie` and
 `Authorization` included; only the transport's, `Proxy-*`, the
