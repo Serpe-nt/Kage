@@ -11,6 +11,7 @@ import {
   PageResultSchema,
   type OpenContextRequest,
   type PageResult,
+  type SelftestResponse,
 } from '@kage/contract';
 import { EngineError, createStubEngine } from '@kage/engine-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -398,6 +399,59 @@ describe('operations on a context', () => {
     const whole = await post(app, `/v1/contexts/${id}/flow`, exampleOf('FlowRequest'));
     expect(whole.statusCode).toBe(200);
     expect(told?.aborted).toBe(false);
+  });
+
+  it('tells a navigation and a self-test whose caller hung up, and nothing else (F277)', async () => {
+    const { app, engine } = await start();
+    const id = await open(app);
+    const address = await app.server.listen({ port: 0, host: '127.0.0.1' });
+    let selftested: AbortSignal | undefined;
+    for (const [path, body] of [
+      ['navigate', exampleOf('NavigateRequest')],
+      ['selftest', exampleOf('SelftestRequest')],
+    ] as const) {
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      engine.onNavigate = async () => {
+        await held;
+        return exampleOf<PageResult>('PageResult');
+      };
+      engine.onSelftest = async (env) => {
+        selftested = env.signal;
+        await held;
+        return exampleOf<SelftestResponse>('SelftestResponse');
+      };
+      const caller = new AbortController();
+      const asked = fetch(`${address}/v1/contexts/${id}/${path}`, {
+        method: 'POST',
+        headers: { ...AUTH, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: caller.signal,
+      }).catch(() => null);
+      const signal = () =>
+        path === 'navigate' ? engine.contexts[0]?.navigated.at(-1)?.env.signal : selftested;
+      await vi.waitFor(() => {
+        expect(signal(), path).toBeDefined();
+      });
+      expect(signal()?.aborted, path).toBe(false);
+      // Kage's cancel of the job hangs up.
+      caller.abort();
+      await asked;
+      await vi.waitFor(() => {
+        expect(signal()?.aborted, path).toBe(true);
+      });
+      release();
+    }
+    // One whose caller waited for its answer is never told.
+    engine.onNavigate = () => Promise.resolve(exampleOf<PageResult>('PageResult'));
+    await vi.waitFor(async () => {
+      expect(
+        (await post(app, `/v1/contexts/${id}/navigate`, exampleOf('NavigateRequest'))).statusCode,
+      ).toBe(200);
+    });
+    expect(engine.contexts[0]?.navigated.at(-1)?.env.signal?.aborted).toBe(false);
   });
 
   it('streams a flow as one line of JSON per event, after validating it', async () => {

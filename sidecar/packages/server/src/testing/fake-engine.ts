@@ -3,6 +3,7 @@ import {
   type AppliedIdentity,
   type OpenContextRequest,
   type PageResult,
+  type SelftestResponse,
 } from '@kage/contract';
 import type { Engine, EngineContext, OperationEnv } from '@kage/engine-core';
 
@@ -32,6 +33,8 @@ export interface FakeEngine extends Engine {
   onNavigate: (url: string) => Promise<PageResult>;
   /** Replaced by a test to make a flow break after its first lines, or wait. */
   onFlow: (env: OperationEnv) => Promise<void>;
+  /** Replaced by a test to make a self-test wait, or see what it was given. */
+  onSelftest: (env: OperationEnv) => Promise<SelftestResponse>;
 }
 
 /** Builds a fake engine whose answers are the contract's own examples. */
@@ -44,6 +47,7 @@ export function createFakeEngine(): FakeEngine {
     beforeOpen: () => Promise.resolve(),
     onNavigate: (url) => Promise.resolve({ ...example<PageResult>('PageResult'), url }),
     onFlow: () => Promise.resolve(),
+    onSelftest: () => Promise.resolve(example<SelftestResponse>('SelftestResponse')),
     status: () => ({ browserVersion: '155.0.8059.39' }),
     generatePersona: () => Promise.resolve(example('GeneratePersonaResponse')),
     upgradePersona: () => Promise.resolve(example('UpgradePersonaResponse')),
@@ -66,7 +70,7 @@ export function createFakeEngine(): FakeEngine {
         },
         exportState: () => Promise.resolve(example('ExportStateResponse')),
         importState: () => Promise.resolve(example('ImportStateResponse')),
-        selftest: () => Promise.resolve(example('SelftestResponse')),
+        selftest: (_request, env) => engine.onSelftest(env),
         close: () => {
           context.closes += 1;
           return Promise.resolve();

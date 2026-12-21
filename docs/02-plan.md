@@ -2621,7 +2621,10 @@ What the round's fixes, reviews and runs found:
   it they are null, and nothing marks the page as one that does not
   answer. The request is over then, and its load, which ran out of its
   time, is stopped with it (F261), before the page can load.
-- **F277 (low):** of a load that outlives its request (#118's reviews):
+- **F277 (low; in part fixed by round G's fix wave, page loads: a caller
+  who leaves a navigation or a self-test is now seen, the server telling
+  the engine as it does for a flow, and what the operation leaves loading
+  is stopped as it ends):** of a load that outlives its request (#118's reviews):
   Firefox's own tries at a site that hangs up at once go on inside the
   10 s a young load has (8 requests at a site that hangs up after 0.7 s);
   a caller who leaves during a plain navigation or a self-test is not

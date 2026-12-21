@@ -70,7 +70,8 @@ export interface OperationEnv {
   /**
    * Aborted when the caller of the operation went away (it hung up): a
    * flow stops before its next step, and the step under way is finished
-   * (F175). Absent: nobody stops the operation.
+   * (F175); what any operation leaves loading is stopped at once as it
+   * ends (F277). Absent: nobody stops the operation.
    */
   readonly signal?: AbortSignal;
 }

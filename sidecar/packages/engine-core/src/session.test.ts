@@ -4340,6 +4340,29 @@ describe('the load a request leaves behind in its tab (F261)', () => {
     expect(tabs.fresh).toBe(0);
   });
 
+  it('is stopped with a navigation or a self-test whose caller hung up, though it is young (F277)', async () => {
+    for (const how of ['navigate', 'selftest'] as const) {
+      const { on, tabs } = young();
+      const caller = new AbortController();
+      const gone = { ...env, signal: caller.signal };
+      if (how === 'navigate') {
+        const asked = on.navigate(
+          { url: `${waiting}&reads`, wait: { until: 'load' }, capture, tab: 'job' },
+          gone,
+        );
+        caller.abort();
+        await asked;
+      } else {
+        const pages = [{ id: 'sent', url: `${waiting}&reads`, kind: 'probe' }];
+        const asked = on.selftest({ pages, settle_ms: 0, timeout_ms: 1000 } as never, gone);
+        caller.abort();
+        await asked;
+      }
+      // At once, not when its time is over.
+      expect(tabs.stops, how).toEqual([false]);
+    }
+  });
+
   it('is let arrive while it is young', async () => {
     const { on, tabs } = young();
     await navigate(on, `${waiting}&reads&answers=1000`);

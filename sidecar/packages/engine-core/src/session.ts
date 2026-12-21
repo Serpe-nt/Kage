@@ -4436,13 +4436,15 @@ export class PageSession {
    * a grant inside it, revoked when the step ends. What the tab still loads
    * is seen to then (F261).
    */
-  private async granted<T>(work: () => Promise<T>): Promise<T> {
+  private async granted<T>(work: () => Promise<T>, env: OperationEnv): Promise<T> {
     const grant = childGrant();
     // The request's work carries the use of the tab it is given (F252).
     const request: RequestWork = { use: null, callerLeft: false };
     try {
       return await working.run(request, () => withInputGrant(grant, work));
     } finally {
+      // A caller who went away waits for nothing it left loading (F277).
+      request.callerLeft = env.signal?.aborted === true;
       await grant.revoke();
       await outsideRequest(() => this.leaveTab(request));
     }
@@ -4459,7 +4461,7 @@ export class PageSession {
    * - at once, a load that failed, the request's own typed load that ran
    *   out of its time, a load whose time is over
    *   ({@link PageSession.timeOver}), Chrome's own next try of one that
-   *   failed, and whatever is under way when a flow's caller went away;
+   *   failed, and whatever is under way when its caller went away (a flow's, F261; a navigation's or a self-test's, F277);
    * - once its time is over, anything younger that the tab still waits for
    *   then, and what the page left there begins by itself afterwards: the
    *   form a last step submitted is let arrive, with the cookies of its
@@ -4577,7 +4579,7 @@ export class PageSession {
 
   /** Loads a page, lets the persona behave on it when asked, and captures it. */
   navigate(request: NavigateRequest, env: OperationEnv): Promise<PageResult> {
-    return this.granted(() => this.navigateNow(request, env));
+    return this.granted(() => this.navigateNow(request, env), env);
   }
 
   private async navigateNow(request: NavigateRequest, env: OperationEnv): Promise<PageResult> {
@@ -4827,7 +4829,7 @@ export class PageSession {
 
   /** Runs a flow, sending one event per finished step and a final one (spec §10.5). */
   flow(request: FlowRequest, env: OperationEnv, emit: (event: FlowEvent) => void): Promise<void> {
-    return this.granted(() => this.flowNow(request, env, emit));
+    return this.granted(() => this.flowNow(request, env, emit), env);
   }
 
   private async flowNow(
@@ -5225,10 +5227,6 @@ export class PageSession {
             : this.report(seed, done?.human.counts ?? noInput(), outcome.dwellMs, null),
       });
     } finally {
-      const request = working.getStore();
-      if (request !== undefined) {
-        request.callerLeft = env.signal?.aborted === true;
-      }
       this.freshOnNavigation = 'never';
       this.remembered = null;
       if (this.flowTabs !== null) {
@@ -5336,7 +5334,7 @@ export class PageSession {
   }
 
   selftest(request: SelftestRequest, env: OperationEnv): Promise<SelftestResponse> {
-    return this.granted(() => this.selftestNow(request, env));
+    return this.granted(() => this.selftestNow(request, env), env);
   }
 
   private async selftestNow(

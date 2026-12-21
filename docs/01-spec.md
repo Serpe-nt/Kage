@@ -2567,7 +2567,8 @@ Firefox, which asks for nothing again once it shows its own page):
   is the request's own typed load (the page a navigation starts from
   included) and ran out of the request's time, where its document's time is
   over (the read limit, 10 s, from when it was asked), and where the
-  flow's caller went away;
+  caller of the flow, the navigation or the self-test hung up before its
+  answer (F277);
 - when its time is over, where it was younger than that and the tab still
   waits for it: a form the last step submitted or a page's own redirect is
   let arrive, and its cookies are kept, since a person who clicked would
