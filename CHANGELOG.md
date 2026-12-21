@@ -95,6 +95,9 @@ newly set or meet is under Changed and Added: among them
   own time (F276).** Camoufox tells an answer's protocol, and gives its
   body, only once the whole body is there; that wait ran up to the read
   limit, 10 s, past the request's time, and the page could then load.
+- **A caller who hangs up on a navigation or a self-test is seen
+  (F277).** What such an operation leaves loading is stopped as it ends,
+  as for a flow whose caller went away, not let run for up to 10 s.
 - **The address a flow's step timed out on is the one named (F265),**
   not where the page sent the tab after it, still unanswered: Kage books
   the timeout to the address that ran out.

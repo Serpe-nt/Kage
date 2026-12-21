@@ -369,6 +369,22 @@ export function buildApp(options: AppOptions): App {
     defaultArtifactPrefix: `sidecar/${id}`,
   });
 
+  /**
+   * Aborted once the caller hangs up before its answer was written: the
+   * engine then stops what the operation leaves loading at once, not when
+   * that load's time is over (F277), as for a flow (F175).
+   */
+  const hangUpOf = (reply: FastifyReply): AbortSignal => {
+    const hungUp = new AbortController();
+    reply.raw.on('close', () => {
+      // An answer under way is one the caller waited for.
+      if (!reply.raw.headersSent && !reply.raw.writableFinished) {
+        hungUp.abort();
+      }
+    });
+    return hungUp.signal;
+  };
+
   /** Registers a JSON endpoint: validates the body, runs the handler, validates the answer. */
   function json<Request extends z.ZodType | null, Response extends z.ZodType>(
     endpoint: Endpoint,
@@ -376,6 +392,7 @@ export function buildApp(options: AppOptions): App {
     handler: (
       body: Request extends z.ZodType ? z.infer<Request> : null,
       request: FastifyRequest,
+      reply: FastifyReply,
     ) => Promise<z.infer<Response>> | z.infer<Response>,
   ): void {
     server.route({
@@ -385,7 +402,7 @@ export function buildApp(options: AppOptions): App {
         const body = (
           endpoint.request === null ? null : parse(endpoint.request, request.body)
         ) as Request extends z.ZodType ? z.infer<Request> : null;
-        const result = await handler(body, request);
+        const result = await handler(body, request, reply);
         // An answer that is not what the contract says is a bug of this
         // server; it must not reach Kage looking like a valid one.
         const checked = response.safeParse(result);
@@ -463,9 +480,10 @@ export function buildApp(options: AppOptions): App {
   json<typeof ENDPOINTS.navigate.request, typeof PageResultSchema>(
     ENDPOINTS.navigate,
     PageResultSchema,
-    async (body, request) => {
+    async (body, request, reply) => {
       const id = contextId(request);
       const began = now();
+      const signal = hangUpOf(reply);
       try {
         const result = await traced(
           tracer,
@@ -476,7 +494,7 @@ export function buildApp(options: AppOptions): App {
             manager.run(
               id,
               'loads',
-              (context) => context.navigate(body, operationEnv(id)),
+              (context) => context.navigate(body, { ...operationEnv(id), signal }),
               options.operationBoundMs ?? navigateBoundMs(body),
             ),
           (page, span) => {
@@ -594,10 +612,11 @@ export function buildApp(options: AppOptions): App {
   json<typeof ENDPOINTS.selftest.request, typeof SelftestResponseSchema>(
     ENDPOINTS.selftest,
     SelftestResponseSchema,
-    async (body, request) => {
+    async (body, request, reply) => {
       const id = contextId(request);
+      const signal = hangUpOf(reply);
       const result = await manager.run(id, 'loads', (context) =>
-        context.selftest(body, operationEnv(id)),
+        context.selftest(body, { ...operationEnv(id), signal }),
       );
       metrics.selftested(!result.passed ? 'failed' : result.complete ? 'passed' : 'incomplete');
       return result;
