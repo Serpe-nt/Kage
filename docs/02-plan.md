@@ -2628,9 +2628,19 @@ What the round's fixes, reviews and runs found:
   is the job's and not the item's; the attempt of a writer that lost its
   lease is missing from the metrics; a cached fetch is not counted to a
   key's carried cap (#109's, #113's and #117's reviews).
-- **F269 (low):** an index is created without `CONCURRENTLY` and holds the
+- **F269 (low, documented and guarded by the server-store lane):** an index is created without `CONCURRENTLY` and holds the
   table's writes while the server starts, which matters on a large `jobs`
-  (#109's review).
+  (#109's review). `0021_jobs_open_carried_idx` stays as 2.1.0 shipped it
+  (changing it would change its checksum, and accepting an old one is a
+  precedent not wanted for a low finding). Measured on one million jobs
+  (780 MB) in Postgres 17.11: 0.1 s in memory, 0.35 s from an SSD, a write
+  to `jobs` waiting until the build ends; `fetching.md` ("Upgrading
+  Kage") and `first-start.md` say so, and not to make the index
+  beforehand. `kage-store` `migrations.rs`
+  (`an_index_on_a_table_in_use_is_built_concurrently`) fails for a
+  migration after 0022 that builds an index without `CONCURRENTLY` on a
+  table it did not create, or uses `CONCURRENTLY` without
+  `-- no-transaction`; 0001 to 0022 are its recorded exceptions.
 - **F270 (low, fixed after 2.1.0 by the typing lane):** typing: two presses that both need Shift get no wait for
   Shift's own release; the same key with and without Shift counts as two
   keys; the key intervals are clamped at their bounds and not drawn inside

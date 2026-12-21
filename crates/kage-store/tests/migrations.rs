@@ -1,9 +1,13 @@
 //! The migrations: they apply from an empty database, applying them again
-//! changes nothing, and the schema they build is the one spec §18 lists.
+//! changes nothing, the schema they build is the one spec §18 lists, and a
+//! migration builds an index on a table in use without holding its writes.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod common;
+
+use std::collections::BTreeSet;
+use std::path::Path;
 
 use chrono::Duration;
 use common::{TestDb, now};
@@ -390,4 +394,203 @@ async fn the_upgrade_clears_the_empty_robots_files_2_0_1_kept_and_nothing_else()
     store.migrate().await.unwrap();
     assert_eq!(robots_origins(store).await.len(), 5);
     assert!(store.migration_status().await.unwrap().is_clean());
+}
+
+/// The migrations that build an index on a table they did not create
+/// without `CONCURRENTLY`, which holds every write to the table while the
+/// index is built (F269). They are kept as they shipped: changing one
+/// would change its checksum, which a migrated database refuses. Every
+/// migration after them builds such an index concurrently.
+const BUILT_WHILE_WRITES_WAIT: [&str; 6] = [
+    "0008_proxy_pool_state.sql",
+    "0010_personas.sql",
+    "0012_api.sql",
+    "0013_jobs_and_webhooks.sql",
+    "0014_crawl.sql",
+    "0021_jobs_open_carried_idx.sql",
+];
+
+/// The last migration the recorded exceptions may come from.
+const LAST_RECORDED: usize = 22;
+
+/// What a migration says of its indexes, read from its SQL.
+#[derive(Debug, Default)]
+struct IndexBuilds {
+    /// Tables the migration creates.
+    created: BTreeSet<String>,
+    /// Tables it builds an index on, with whether concurrently.
+    indexed: Vec<(String, bool)>,
+    /// Statements, comments and empty ones left out.
+    statements: usize,
+    /// Whether sqlx runs it outside a transaction.
+    no_transaction: bool,
+}
+
+/// The SQL without its comments.
+fn without_comments(sql: &str) -> String {
+    let mut out = String::with_capacity(sql.len());
+    let mut rest = sql;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix("--") {
+            rest = after.find('\n').map_or("", |end| &after[end..]);
+        } else if let Some(after) = rest.strip_prefix("/*") {
+            rest = after.find("*/").map_or("", |end| &after[end + 2..]);
+            out.push(' ');
+        } else {
+            let next = rest.chars().next().unwrap();
+            out.push(next);
+            rest = &rest[next.len_utf8()..];
+        }
+    }
+    out
+}
+
+/// A table's name as a statement names it: without its schema and quotes.
+fn table_name(token: &str) -> String {
+    token
+        .rsplit('.')
+        .next()
+        .unwrap_or(token)
+        .trim_matches('"')
+        .to_ascii_lowercase()
+}
+
+fn index_builds(sql: &str) -> IndexBuilds {
+    let code = without_comments(sql);
+    let tokens: Vec<String> = code
+        .split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',' | ';'))
+        .filter(|token| !token.is_empty())
+        .map(str::to_ascii_uppercase)
+        .collect();
+    let at = |index: usize| tokens.get(index).map_or("", String::as_str);
+    let mut builds = IndexBuilds {
+        statements: code
+            .split(';')
+            .filter(|part| !part.trim().is_empty())
+            .count(),
+        no_transaction: sql.starts_with("-- no-transaction"),
+        ..IndexBuilds::default()
+    };
+    for (index, token) in tokens.iter().enumerate() {
+        if token != "CREATE" {
+            continue;
+        }
+        let mut next = index + 1;
+        if at(next) == "TABLE" {
+            next += 1;
+            if at(next) == "IF" {
+                next += 3;
+            }
+            builds.created.insert(table_name(at(next)));
+            continue;
+        }
+        if at(next) == "UNIQUE" {
+            next += 1;
+        }
+        if at(next) != "INDEX" {
+            continue;
+        }
+        let mut concurrently = false;
+        while next < tokens.len() && at(next) != "ON" {
+            concurrently |= at(next) == "CONCURRENTLY";
+            next += 1;
+        }
+        next += 1;
+        if at(next) == "ONLY" {
+            next += 1;
+        }
+        builds.indexed.push((table_name(at(next)), concurrently));
+    }
+    builds
+}
+
+/// What is wrong with a migration's index builds, if anything: an index
+/// on a table in use built without `CONCURRENTLY`, or one built
+/// concurrently in a migration that sqlx runs in a transaction or that
+/// holds more than that statement (Postgres runs several statements of one
+/// query in a transaction, where `CONCURRENTLY` fails).
+fn index_problems(sql: &str) -> Vec<String> {
+    let builds = index_builds(sql);
+    let mut problems = Vec::new();
+    for (table, concurrently) in &builds.indexed {
+        if !concurrently && !builds.created.contains(table) {
+            problems.push(format!(
+                "an index on `{table}`, a table in use, is built without CONCURRENTLY"
+            ));
+        }
+        if *concurrently && !builds.no_transaction {
+            problems.push(format!(
+                "an index on `{table}` is built CONCURRENTLY in a transaction: the file \
+                 must begin with `-- no-transaction`"
+            ));
+        }
+        if *concurrently && builds.statements > 1 {
+            problems.push(format!(
+                "an index on `{table}` is built CONCURRENTLY next to other statements: \
+                 give it a migration of its own"
+            ));
+        }
+    }
+    problems
+}
+
+#[test]
+fn the_index_check_tells_a_build_that_holds_writes() {
+    let fine = [
+        "CREATE TABLE things (id uuid PRIMARY KEY);\n\
+         CREATE INDEX things_idx ON things (id);",
+        "CREATE TABLE IF NOT EXISTS public.\"Things\" (id uuid);\n\
+         CREATE UNIQUE INDEX things_idx ON public.\"Things\" (id);",
+        "-- no-transaction\n-- Why it is here.\n\
+         CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_x_idx ON jobs (api_key_id)\n\
+         WHERE state IN ('queued', 'running');\n",
+        "ALTER TABLE jobs ADD COLUMN x int; -- CREATE INDEX a ON jobs (x);",
+    ];
+    for sql in fine {
+        assert_eq!(index_problems(sql), Vec::<String>::new(), "{sql}");
+    }
+    let holding = [
+        "CREATE INDEX jobs_x_idx ON jobs (api_key_id);",
+        "create unique index jobs_x_idx on only jobs(api_key_id);",
+        "CREATE INDEX CONCURRENTLY jobs_x_idx ON jobs (api_key_id);",
+        "-- no-transaction\nCREATE INDEX CONCURRENTLY a ON jobs (x);\n\
+         CREATE INDEX CONCURRENTLY b ON jobs (y);",
+        "/* -- no-transaction */\nCREATE INDEX CONCURRENTLY a ON jobs (x);",
+    ];
+    for sql in holding {
+        assert!(!index_problems(sql).is_empty(), "{sql}");
+    }
+}
+
+#[test]
+fn an_index_on_a_table_in_use_is_built_concurrently() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let mut files: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| {
+            Path::new(name)
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("sql"))
+        })
+        .collect();
+    files.sort();
+    assert!(files.len() >= LAST_RECORDED, "{files:?}");
+    let mut holding = Vec::new();
+    for file in &files {
+        let number: usize = file[..4].parse().unwrap();
+        let problems = index_problems(&std::fs::read_to_string(dir.join(file)).unwrap());
+        if problems.is_empty() {
+            continue;
+        }
+        assert!(
+            number <= LAST_RECORDED,
+            "migration {file}: {problems:?} (F269: build it with CREATE INDEX CONCURRENTLY, \
+             alone in a file that begins with `-- no-transaction`)"
+        );
+        holding.push(file.as_str());
+    }
+    // The exceptions are the migrations that shipped so, no more and no
+    // fewer.
+    assert_eq!(holding, BUILT_WHILE_WRITES_WAIT);
 }

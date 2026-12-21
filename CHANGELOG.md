@@ -251,6 +251,13 @@ version's date is the day, in UTC, its tag was made.
   of the site that failed. The OpenAPI document now says that the
   operator's `http.max_body_bytes` caps a request's `max_body_bytes`.
 
+- **An upgrade's index build and the writes it holds (F269).** 2.1.0's
+  migration 0021 builds an index on `jobs` that holds writes to the table
+  while it is built: 0.35 s per million jobs from an SSD, measured. The
+  upgrade runbook says so and when to stop `kage` first; 0021 is kept as
+  shipped. A test of the store now fails for a later migration that
+  builds an index on a table in use without `CONCURRENTLY`.
+
 ## [2.1.0] - 2026-12-21
 
 2.1.0 has the fixes of QA rounds two to four (rounds E to G) since 2.0.4.
