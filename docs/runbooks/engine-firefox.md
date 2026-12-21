@@ -557,9 +557,12 @@ front again. The page is told nothing either way. Measured on 156 with a
 page that reports every `blur`, `focus`, `visibilitychange`,
 `pagehide` and `pageshow` and looks at `document.hasFocus()` and
 `visibilityState` every 50 ms: none comes, and it stays `true` and
-`visible`, while the tab is in front and after, before F280 as now; the
-keys typed after the look went into the empty tab before F280 and reach
-the page now. Like the list, this is not the driver's public interface:
+`visible`, while the tab is in front and after, before F280 as now, for a
+tab opened by a link, by `window.open` with and without `noopener` and as
+a window of its own size (eleven runs). So on Firefox, as on Chrome, only
+`bringToFront` failing fails the step that waits for the look; the keys
+typed after the look went into the empty tab before F280 and reach the
+page now. Like the list, this is not the driver's public interface:
 without it the log says so as the context opens, and a flow does not go
 back from such a tab.
 

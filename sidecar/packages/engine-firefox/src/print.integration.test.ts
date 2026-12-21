@@ -242,6 +242,8 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
   const told = new EventEmitter();
   /** The requests for `/withheld` that wait for their answer. */
   let withheld: ServerResponse[] = [];
+  /** Whether each is answered as it comes, while the engine closes its tab. */
+  let answering = false;
   /** What was asked for, and when a request was given up before its answer. */
   let asked: string[] = [];
   /** Answers them with a page in a process of its own, which prints itself as soon as it can. */
@@ -267,6 +269,9 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
       }
       if (url.pathname === '/withheld') {
         withheld.push(response);
+        if (answering) {
+          answer();
+        }
         response.on('close', () => {
           asked.push(response.writableFinished ? 'answered' : 'given up');
         });
@@ -633,10 +638,13 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
     ['noopener', null],
     ['noopener', 204],
     ['noopener', 200],
+    ['noopener', 'as it is asked'],
+    ['', 'as it is asked'],
     ['noopener,width=300,height=300', null],
   ])(
     'is the page’s in a crawl, where the click before also opened a tab (as "%s") whose site answers: %s',
     async (as, status) => {
+      answering = status === 'as it is asked';
       await withContext(async (context) => {
         const { otherTabs } = partsOf(context);
         for (let turn = 0; turn < 2; turn += 1) {
@@ -654,6 +662,8 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
           expect(await load(context, 'more', { pdf: true, tab })).toBe(5);
           expect(context.worn).toBeNull();
         }
+      }).finally(() => {
+        answering = false;
       });
     },
   );
