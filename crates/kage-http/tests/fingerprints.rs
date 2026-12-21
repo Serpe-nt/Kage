@@ -30,7 +30,7 @@ use kage_http::headers::{DEFAULT_LANGUAGES, IdentityOverride, accept_language};
 use kage_http::profile::{
     self, BROWSER_ONLY_MAJORS, Family, OWN_PROFILES, VERIFIED_MAJORS, mapping_table,
 };
-use kage_http::selftest::{self, BrowserCapture, CapturedTls, Expected, Observed};
+use kage_http::selftest::{self, BrowserCapture, CapturedEch, CapturedTls, Expected, Observed};
 use kage_http::{ClientFactory, ClientSpec, FetchSpec, ProfileChoice};
 
 fn fixture_dir() -> PathBuf {
@@ -518,10 +518,8 @@ fn derived(engine: Engine, major: u32, capture: &BrowserCapture) -> ClientSpec {
 /// cipher suites, groups, signature algorithms, key share groups and ALPN
 /// protocols in the order sent, and the extensions too for a browser that
 /// does not shuffle them), `tls_bodies` (the extensions whose content does
-/// not change between connections), `ech` (the key derivation function,
-/// key length and payload length of the GREASE `encrypted_client_hello`)
-/// and
-/// `headers_priority` (the priority fields of the navigation's `HEADERS`
+/// not change between connections), `ech` (the shape of the GREASE
+/// `encrypted_client_hello`, by [`same_ech`]) and `headers_priority` (the priority fields of the navigation's `HEADERS`
 /// frame); and what differs.
 async fn differences(
     bench: &Bench,
@@ -579,7 +577,7 @@ async fn differences(
             differing.push("tls_bodies");
         }
         if let Some(ech) = &captured.ech
-            && sent.ech.as_ref() != Some(ech)
+            && !same_ech(spec, sent.ech.as_ref(), ech)
         {
             write!(detail, "ech sent {:?}, captured {ech:?}; ", sent.ech).unwrap();
             differing.push("ech");
@@ -668,6 +666,20 @@ async fn same_on_every_connection(bench: &Bench, spec: &ClientSpec, capture: &Br
             spec.profile,
             ech.aead
         );
+        assert!(
+            captured
+                .ech
+                .as_ref()
+                .is_some_and(|ech| same_ech(spec, sent.ech.as_ref(), ech)),
+            "{}: connection {round} sent {:?}, captured {:?}",
+            spec.profile,
+            sent.ech,
+            captured.ech
+        );
+        let sent = CapturedTls {
+            ech: captured.ech.clone(),
+            ..sent
+        };
         assert_eq!(
             &sent, captured,
             "{}: connection {round} sent another ClientHello",
@@ -857,6 +869,72 @@ async fn verified_as_recorded(bench: &Bench, engine: Engine, major: u32, capture
 /// `32 · rand{4..7} + 16`, drawn per connection
 /// (`ssl/encrypted_client_hello.cc`, `setup_ech_grease`).
 const BORINGSSL_ECH_PAYLOADS: [usize; 4] = [144, 176, 208, 240];
+
+/// Whether the profile's browser pads its GREASE ECH payload to one length:
+/// Firefox does (NSS), and Kage's patch pads exactly wreq-util's Firefox
+/// profiles (ADR 0022; `kage-http`'s own tests pin the list). Every other
+/// browser with ECH GREASE is BoringSSL's and draws a length per connection.
+fn pads_ech(spec: &ClientSpec) -> bool {
+    spec.profile.to_string().starts_with("firefox")
+}
+
+/// Whether the GREASE `encrypted_client_hello` sent is of the captured
+/// one's shape: the same key derivation function and key length, and the
+/// same payload length where the browser has one length. Where it draws one
+/// per connection, a capture holds that of one connection, so both lengths
+/// must be among the four it draws from, and need not be equal.
+fn same_ech(spec: &ClientSpec, sent: Option<&CapturedEch>, captured: &CapturedEch) -> bool {
+    let Some(sent) = sent else {
+        return false;
+    };
+    let same_length = if pads_ech(spec) {
+        sent.payload_len == captured.payload_len
+    } else {
+        [sent, captured]
+            .iter()
+            .all(|ech| BORINGSSL_ECH_PAYLOADS.contains(&ech.payload_len))
+    };
+    sent.kdf == captured.kdf && sent.enc_len == captured.enc_len && same_length
+}
+
+/// The gate's rule for the length of the ECH payload: exact for a browser
+/// that has one, any of BoringSSL's four for one that draws it.
+#[test]
+fn the_ech_payload_is_compared_exactly_only_where_its_length_is_fixed() {
+    let ech = |payload_len| CapturedEch {
+        kdf: "0001".to_owned(),
+        enc_len: 32,
+        payload_len,
+    };
+    let firefox = spec("firefox_156", ClaimedOs::Windows);
+    let chrome = spec("chrome_149", ClaimedOs::Windows);
+    for sent in BORINGSSL_ECH_PAYLOADS {
+        assert_eq!(
+            same_ech(&firefox, Some(&ech(sent)), &ech(240)),
+            sent == 240,
+            "firefox_156 sent {sent}"
+        );
+        for captured in BORINGSSL_ECH_PAYLOADS {
+            assert!(
+                same_ech(&chrome, Some(&ech(sent)), &ech(captured)),
+                "chrome_149 sent {sent}, captured {captured}"
+            );
+        }
+    }
+    for spec in [&firefox, &chrome] {
+        // A length BoringSSL never draws, on either side; another key
+        // derivation function or key length; no ECH at all.
+        assert!(!same_ech(spec, Some(&ech(272)), &ech(240)));
+        assert!(!same_ech(spec, Some(&ech(240)), &ech(272)));
+        let mut other = ech(240);
+        other.kdf = "0002".to_owned();
+        assert!(!same_ech(spec, Some(&other), &ech(240)));
+        let mut other = ech(240);
+        other.enc_len = 65;
+        assert!(!same_ech(spec, Some(&other), &ech(240)));
+        assert!(!same_ech(spec, None, &ech(240)));
+    }
+}
 
 /// ADR 0022: Kage's BoringSSL pads the GREASE `encrypted_client_hello` of
 /// a context without GREASE, as NSS does, to 240 bytes on every
