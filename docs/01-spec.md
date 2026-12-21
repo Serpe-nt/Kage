@@ -2357,8 +2357,12 @@ while a navigation begun during it was under way, keeps its own words.
 The final page names the address a step was failed for with `timeout`,
 by a read it made or by the rule above, even when its request failed
 after the step (the browser's error page), and even when the page sent
-the tab elsewhere since, whatever came of that: the timeout is the named
-address's, and the page the tab went to last is the result's own address.
+the tab elsewhere since, whatever came of that, a navigation there still
+under way included (F265): the timeout is the named address's, and the
+page the tab went to last is the result's own address. A `wait_for` an
+element or an address fails at once where the tab shows the browser's
+own error page, `navigation_failed: …` naming the address the browser
+could not load, in place of waiting out its time (F273).
 Nothing is named of where an answer points that the browser does not
 follow (a `300` or `305` with a `Location`, in Chrome and Firefox): the
 browser shows that answer. An address the
@@ -2370,9 +2374,10 @@ own failure (`flow_step_failed`), not retried, and no site is booked a
 timeout for it, though its final page names the address once that
 page's time is over. A flow whose
 remaining steps succeed ends with that timeout as the final page's error.
-Firefox reads the page before it at once, and its steps fail or succeed
-on that page as they did (F235) (QA round four, flow-01; the review of
-#112). Behind a
+Firefox, whose reads the page before answers meanwhile, holds a flow's
+reads for its result as Chrome's reads wait, and ends the same way
+(F235; §10.6); what acts on the page is not held (QA round four, flow-01;
+the review of #112). Behind a
 redirect, after a `goto` or a
 click, that address is the redirect's last hop, the one that never
 answered: neither the shown page's site nor a site that only redirected
@@ -2484,7 +2489,10 @@ change of address by the page's own script, before the navigation is
 asked or after, ends nothing) is no stuck
 renderer's either: it waits until the read limit counted from when that
 navigation was asked, whatever the read (a screenshot's too), and no
-longer than the flow that runs has time; a read already under way when
+longer than the request that runs has time, across every navigation its
+page begins: a flow's end, a navigation's own time or its patience's,
+and a self-test page's own time and settle, the last two with the
+capture's reserve (4 s) past them (F273); a read already under way when
 the navigation is asked is bounded so from then on. That document did not
 come in time: every read then fails at once, as a `timeout` of the
 address the tab was sent to, without asking the browser anything, until
@@ -2500,7 +2508,22 @@ flow's steps does not ask such a tab, and the way back skips its first
 look at the page before (it looks again once it went back). Firefox's
 reads are answered by the page before meanwhile, and a read of it that
 outlasts the limit is a stuck renderer's as ever (QA round four,
-flow-01; the review of #112). Kage judges no soft block on a page of
+flow-01; the review of #112). A flow's reads for its result (an `assert`,
+a `wait_for` an element, the look at whether the page at an address has
+loaded, an `extract`, a `screenshot`, a `pdf` and the final page) are not
+asked of Firefox's page before: they wait for that document as Chrome's
+do, and fail as Chrome's do where its time is over (F235). What acts on
+the page (a click, a key, a hover, typing, a `select`, a scroll, and the
+hand's own looks at where it acts) is asked of the page the tab shows at
+once, as ever, so that what the site sees does not change; Chrome's hand
+waits for the document as its reads do. A navigation's capture
+(`/navigate`) on Firefox is still of the page the tab shows when that
+page sent the tab on by itself (a follow-up). What the driver tells only
+once the whole body of an answer is there (Camoufox's `http_version`, and
+a `raw_body`) is waited for until the request's own time is over, a
+quarter of a second more, and never past the read limit: a body that
+stalls then gives `null`, marks no page as one that does not answer, and
+costs the request no more (F276). Kage judges no soft block on a page of
 which nothing was read, though its response said 200: the failure is what
 the attempt came to, and another persona is not kept from the site for it. The server bounds a navigation by its
 own times (reaching the page, its patience, its dwell, as Kage's bound

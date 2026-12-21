@@ -801,6 +801,44 @@ describe('the flow executor', () => {
     );
     expect(events).toMatchObject([{ action: 'wait_for', ok: false, error, paced_ms: null }]);
   });
+
+  it('keeps the words of a wait that met a page that did not come, and has only a wait for the page wait for it (F235, F273)', async () => {
+    const failed =
+      'navigation_failed: the browser could not load https://x.test/: it shows its own error page';
+    const timedOut = 'timeout: the page the tab was sent to (https://x.test/) did not answer';
+    for (const error of [failed, timedOut]) {
+      const { host } = rig();
+      const forPage: (boolean | undefined)[] = [];
+      const events: FlowEvent[] = [];
+      await runFlow(
+        {
+          actions: [
+            { action: 'click', selector: '#a', human: false },
+            { action: 'wait_for', selector: '#b', timeout_ms: 300 },
+          ],
+          capture,
+        },
+        {
+          ...host,
+          waitForSelector: (selector, _timeout, page) => {
+            forPage.push(page);
+            return selector === '#b' ? Promise.reject(new Error(error)) : Promise.resolve();
+          },
+        },
+        (event) => events.push(event),
+      );
+      expect(events[1]).toMatchObject({ action: 'wait_for', ok: false, error });
+      // The click's wait for its element is held by nothing.
+      expect(forPage).toEqual([false, true]);
+      const byUrl: FlowEvent[] = [];
+      await runFlow(
+        { actions: [{ action: 'wait_for', url: '**/b', timeout_ms: 300 }], capture },
+        { ...host, waitForUrl: () => Promise.reject(new Error(error)) },
+        (event) => byUrl.push(event),
+      );
+      expect(byUrl).toMatchObject([{ action: 'wait_for', ok: false, error }]);
+    }
+  });
 });
 
 const SEED = '5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac';

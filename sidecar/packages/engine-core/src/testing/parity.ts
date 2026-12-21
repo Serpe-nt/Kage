@@ -4622,13 +4622,16 @@ export function defineParitySuite(subject: ParitySubject): void {
       // address it was sent to, which the result names.
       expect(run.final.result.final_url).toBe(named('/onward?ms=30000'));
       expect(run.final.result.unanswered_url).toBe(named('/slow?ms=30000'));
-      if (subject.name === 'chromium') {
-        // Chrome reads nothing of a tab that waits for its next document:
-        // a timeout of where it was sent, which Kage books there, and no
-        // stuck renderer (QA round four, flow-01).
-        expect(run.final.result.error).toMatchObject({ code: 'timeout' });
-        expect(run.final.result.error?.message).toContain(named('/slow?ms=30000'));
-      }
+      // Chrome reads nothing of a tab that waits for its next document,
+      // and the flow's reads wait for it in Firefox too (F235): a timeout
+      // of where it was sent, which Kage books there, and no stuck renderer
+      // (QA round four, flow-01).
+      expect(run.steps.map((step) => [step.action, step.ok])).toEqual([
+        ['goto', true],
+        ['click', true],
+      ]);
+      expect(run.final.result.error).toMatchObject({ code: 'timeout' });
+      expect(run.final.result.error?.message).toContain(named('/slow?ms=30000'));
       // A page whose every navigation was answered names none.
       const answered = await withContext('flow-answered', (context) =>
         flow(context, {
@@ -4677,15 +4680,11 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(run.final.result.unanswered_url).toBe(slow);
         const error = run.final.result.error;
         expect(error?.message ?? '').not.toContain('renderer is stuck');
-        if (subject.name === 'chromium') {
-          // Chrome answers no read while the tab waits for the next
-          // document: the page did not arrive, a timeout of where it was sent.
-          expect(error).toMatchObject({ code: 'timeout' });
-          expect(error?.message).toContain(slow);
-        } else {
-          // Firefox reads the page before the click at once (F235).
-          expect(error).toBeNull();
-        }
+        // Chrome answers no read while the tab waits for the next
+        // document, and the flow's reads wait for it in Firefox too
+        // (F235): the page did not arrive, a timeout of where it was sent.
+        expect(error).toMatchObject({ code: 'timeout' });
+        expect(error?.message).toContain(slow);
       }
     });
 
@@ -4702,21 +4701,18 @@ export function defineParitySuite(subject: ParitySubject): void {
         }),
       );
       expect(run.final.result.unanswered_url).toBe(slow);
-      if (subject.name === 'chromium') {
-        // The step reports what kept it from the page, as a navigation's
-        // timeout, which Kage books to the address that never answered.
-        const step = run.steps.at(-1);
-        // The hand's click itself takes its usual time (41a88333 gave it room).
-        expect(run.steps.find((done) => done.action === 'click')?.duration_ms ?? 0).toBeLessThan(
-          5000,
-        );
-        expect(step).toMatchObject({ action: 'assert', ok: false });
-        expect(step?.error ?? '').toMatch(/^timeout: /);
-        expect(step?.error).toContain(slow);
-        expect(run.final.result.error).toMatchObject({ code: 'timeout' });
-      } else {
-        expect(run.final.ok).toBe(true);
-      }
+      // The step reports what kept it from the page, as a navigation's
+      // timeout, which Kage books to the address that never answered: in
+      // Firefox too, whose page before would answer the read (F235).
+      const step = run.steps.at(-1);
+      // The hand's click itself takes its usual time (41a88333 gave it room).
+      expect(run.steps.find((done) => done.action === 'click')?.duration_ms ?? 0).toBeLessThan(
+        5000,
+      );
+      expect(step).toMatchObject({ action: 'assert', ok: false });
+      expect(step?.error ?? '').toMatch(/^timeout: /);
+      expect(step?.error).toContain(slow);
+      expect(run.final.result.error).toMatchObject({ code: 'timeout' });
     });
 
     it('fails a step that waits for the page a click sent the tab to, which never came, as that address timing out (QA round four, flow-01)', async () => {
@@ -4740,16 +4736,12 @@ export function defineParitySuite(subject: ParitySubject): void {
       );
       expect(step).toMatchObject({ action: 'wait_for', ok: false });
       expect(run.final.result.unanswered_url).toBe(slow);
-      if (subject.name === 'chromium') {
-        // The page did not arrive: a timeout of where the tab was sent, in
-        // front of the step's own words, which Kage books to that address.
-        expect(step?.error ?? '').toMatch(/^timeout: /);
-        expect(step?.error).toContain(slow);
-        expect(step?.error).toContain('the URL did not match');
-      } else {
-        // Firefox reads the page before at once: the step's own words (F235).
-        expect(step?.error ?? '').toMatch(/^the URL did not match/);
-      }
+      // The page did not arrive: a timeout of where the tab was sent, in
+      // front of the step's own words, which Kage books to that address,
+      // in both browsers (F235).
+      expect(step?.error ?? '').toMatch(/^timeout: /);
+      expect(step?.error).toContain(slow);
+      expect(step?.error).toContain('the URL did not match');
     });
 
     it('counts a redirect that comes during a step from when the click sent the tab on (the second review of #112)', async () => {
@@ -4776,13 +4768,10 @@ export function defineParitySuite(subject: ParitySubject): void {
       );
       expect(step).toMatchObject({ action: 'wait_for', ok: false });
       expect(run.final.result.unanswered_url).toBe(slow);
-      if (subject.name === 'chromium') {
-        // One navigation, its redirect included, under way since the click.
-        expect(step?.error ?? '').toMatch(/^timeout: /);
-        expect(step?.error).toContain(slow);
-      } else {
-        expect(step?.error ?? '').toMatch(/^the URL did not match/);
-      }
+      // One navigation, its redirect included, under way since the click,
+      // in both browsers (F235).
+      expect(step?.error ?? '').toMatch(/^timeout: /);
+      expect(step?.error).toContain(slow);
     });
 
     it('reports a redirect that names no address as the browser shows it (the third review of #112)', async () => {
@@ -4838,6 +4827,38 @@ export function defineParitySuite(subject: ParitySubject): void {
       if (subject.name === 'firefox') {
         // A stock Firefox's tab strip and toolbar at a scale of 1.
         expect(bars[0]).toBe(85);
+      }
+    });
+
+    it('fails a wait for an element or an address at once where a click sent the tab where the browser shows its own error page (F273)', async () => {
+      // The test proxy refuses every tunnel: the browser shows its own page.
+      const gone = 'https://gone.kage.test/away';
+      for (const wait of [
+        { action: 'wait_for', selector: '#never', timeout_ms: 8000 },
+        { action: 'wait_for', url: '**/never', timeout_ms: 8000 },
+      ] as const) {
+        const run = await withContext('flow-error-page-wait', (context) =>
+          flow(context, {
+            timeout_ms: 40_000,
+            actions: [
+              { action: 'goto', url: named(`/onward?to=${encodeURIComponent(gone)}`) },
+              { action: 'click', selector: '#onward', timeout_ms: 8000 },
+              wait,
+            ],
+          }),
+        );
+        const which = JSON.stringify(run.steps.map((step) => [step.action, step.error]));
+        // Chrome's watch after the click may see its page already, and fail
+        // the click; Firefox shows its page under the address it could not
+        // load, and the wait meets it.
+        const step = run.steps.find((done) => !done.ok);
+        if (subject.name !== 'chromium') {
+          expect(step?.action, which).toBe('wait_for');
+        }
+        expect(step?.error ?? '', which).toMatch(/^navigation_failed: the browser could not load /);
+        expect(step?.error, which).toContain(gone);
+        // Not the step's 8 s.
+        expect(step?.duration_ms ?? Infinity, which).toBeLessThan(4000);
       }
     });
 
@@ -5559,6 +5580,15 @@ export function defineParitySuite(subject: ParitySubject): void {
       );
       expect(clicked.final.result.final_url).toBe(named('/onward?via=redirect'));
       expect(clicked.final.result.unanswered_url).toBe(slow);
+      // The click did its work; the page it led to never came: the flow
+      // ends as that address's timeout in both browsers, not `ok` with the
+      // page before the click (F235).
+      expect(clicked.steps.map((step) => [step.action, step.ok])).toEqual([
+        ['goto', true],
+        ['click', true],
+      ]);
+      expect(clicked.final.result.error).toMatchObject({ code: 'timeout' });
+      expect(clicked.final.result.error?.message).toContain(slow);
     });
 
     it('names where a page that answered with a server error sent the tab, and keeps its own status (sched-01)', async () => {
@@ -5576,6 +5606,13 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(run.final.result.final_url).toBe(named('/onward?status=503'));
       expect(run.final.result.status).toBe(503);
       expect(run.final.result.unanswered_url).toBe(named('/slow?ms=15000'));
+      // As after any click whose page never came, in both browsers (F235).
+      expect(run.steps.map((step) => [step.action, step.ok])).toEqual([
+        ['goto', true],
+        ['click', true],
+      ]);
+      expect(run.final.result.error).toMatchObject({ code: 'timeout' });
+      expect(run.final.result.error?.message).toContain(named('/slow?ms=15000'));
     });
 
     it('runs the other steps of a flow, by the driver when told, and stops at the first failure', async () => {

@@ -62,7 +62,18 @@ export interface FlowHost {
    * @throws when there is no entry to go back to, or the page before did not come in time.
    */
   back(timeoutMs: number, by?: () => Promise<void>): Promise<void>;
-  waitForSelector(selector: string, timeoutMs: number): Promise<void>;
+  /**
+   * Waits until an element matches `selector` in the page the tab shows.
+   *
+   * @param forPage whether the step waits for the page itself (`wait_for`),
+   *   not for an element to act on: then it waits for the document the tab
+   *   was sent to, on Firefox as on Chrome (F235). A step that acts is never
+   *   held, so that what the site sees does not change.
+   * @throws `navigation_failed: …` at once where the tab shows the browser's
+   *   own error page (F273), the timeout of an address the tab was sent to
+   *   that did not answer in time, or the driver's own failure.
+   */
+  waitForSelector(selector: string, timeoutMs: number, forPage?: boolean): Promise<void>;
   /**
    * Waits until the address matches a pattern (see `url-glob.ts`) and its document has loaded.
    *
@@ -224,13 +235,35 @@ async function withTimeout<T>(
   }
 }
 
-/** Waits until a selector matches, looking again every little while. */
-async function waitUntilExists(host: FlowHost, selector: string, timeoutMs: number): Promise<void> {
+/**
+ * Waits until a selector matches, looking again every little while.
+ *
+ * @param forPage as {@link FlowHost.waitForSelector}.
+ */
+async function waitUntilExists(
+  host: FlowHost,
+  selector: string,
+  timeoutMs: number,
+  forPage = false,
+): Promise<void> {
   try {
-    await host.waitForSelector(selector, timeoutMs);
-  } catch {
+    await host.waitForSelector(selector, timeoutMs, forPage);
+  } catch (thrown) {
+    if (isNavigationFailure(thrown)) {
+      throw thrown;
+    }
     throw new FlowStepError(`no element matched ${selector} within ${timeoutMs} ms`);
   }
+}
+
+/**
+ * Whether a wait failed because the page it waited on did not come: the
+ * tab shows the browser's error page (F273), or the page it was sent to
+ * did not answer in time (F235). Such a failure keeps its own words, which
+ * name the address and which Kage books there.
+ */
+function isNavigationFailure(thrown: unknown): thrown is Error {
+  return thrown instanceof Error && NAVIGATION_FAILURE.test(thrown.message);
 }
 
 /**
@@ -436,10 +469,10 @@ async function perform(
         throw new FlowStepError('wait_for takes exactly one of selector, url, network_idle and ms');
       }
       if (action.selector != null) {
-        await waitUntilExists(host, action.selector, timeout);
+        await waitUntilExists(host, action.selector, timeout, true);
       } else if (action.url != null) {
         await host.waitForUrl(action.url, timeout).catch((thrown: unknown) => {
-          throw thrown instanceof FlowStepError
+          throw thrown instanceof FlowStepError || isNavigationFailure(thrown)
             ? thrown
             : new FlowStepError(`the URL did not match ${action.url ?? ''} within ${timeout} ms`);
         });
