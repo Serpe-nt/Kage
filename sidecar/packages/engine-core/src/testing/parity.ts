@@ -5982,9 +5982,9 @@ export function defineParitySuite(subject: ParitySubject): void {
           // when the browser tells of the tab, and on a busy runner the come-back was
           // told past a fixed bound of 2.8 s (F287).
           const typing = (ended[3] ?? Number.POSITIVE_INFINITY) - (opened?.at ?? began);
-          const during = seen.filter(
-            (event) => event.after_open_ms > -60 && event.after_open_ms < typing,
-          );
+          const during = seen
+            .filter((event) => event.after_open_ms > -60 && event.after_open_ms < typing)
+            .sort((one, other) => one.after_open_ms - other.after_open_ms);
           // The focus and the page's being shown by where they are told, the pointer by type.
           const kind = (event: (typeof seen)[number]) =>
             event.type === 'visibilitychange'
@@ -5995,17 +5995,20 @@ export function defineParitySuite(subject: ParitySubject): void {
           const kinds = (events: typeof seen) =>
             [...new Set(events.filter((event) => event.type !== 'state').map(kind))].sort();
           // Firefox hides the page some 300 ms after the press (a stock Firefox too) and shows
-          // it again as the persona comes back; Chrome tells neither (§10.5).
-          const shown = during.findIndex((event) => kind(event).endsWith(':visible'));
-          const backAt =
-            shown >= 0
-              ? (during[shown]?.after_open_ms ?? 0)
-              : (during.find((event) => event.after_open_ms >= 250)?.after_open_ms ?? typing);
-          const press = during.filter((event) => event.after_open_ms < 200);
-          const hidden = during.filter(
-            (event) => event.after_open_ms >= 200 && event.after_open_ms < backAt,
-          );
-          const back = during.filter((event) => event.after_open_ms >= backAt);
+          // it again as the persona comes back; Chrome tells neither (§10.5). The phases are
+          // told apart by those events where they come, as the browser's own time moves them.
+          const hides = during.findIndex((event) => kind(event).endsWith(':hidden'));
+          const comes =
+            hides >= 0
+              ? during.findIndex(
+                  (event, index) =>
+                    index > hides && (kind(event).endsWith(':visible') || event.type === 'focus'),
+                )
+              : during.findIndex((event) => event.after_open_ms >= 250);
+          const backFrom = comes >= 0 ? comes : during.length;
+          const press = during.slice(0, hides >= 0 ? hides : backFrom);
+          const hidden = hides >= 0 ? during.slice(hides, backFrom) : [];
+          const back = during.slice(backFrom);
           // Firefox tells the page that the pointer is over it again as the page is put
           // in front in most looks, not in all: in some it is told only once the hand
           // moves to type. A stock Firefox 156 that nothing drives, a person's hand

@@ -1844,11 +1844,11 @@ export class PageSession {
       let refused = false;
       if (this.flowTabs === tabs) {
         // The browser's word for it: the page's own answer below tells
-        // nothing here. Chrome's pages say that they have the focus
-        // whatever is in front of them (the driver has it emulated), and
-        // Camoufox 156 tells its page nothing of a tab in front either: it
-        // keeps the focus and stays visible. Only a browser that does not
-        // put the page in front in time fails the step.
+        // nothing here in Chrome, whose pages say that they have the focus
+        // whatever is in front of them (the driver has it emulated).
+        // Firefox's page has it back once it is in front (ADR 0021), which
+        // the waits after this read. Only a browser that does not put the
+        // page in front in time fails the step.
         refused = await Promise.race([
           this.parts.driver.front().then(
             () => false,

@@ -603,16 +603,21 @@ event, and that looks at `document.hasFocus()` and `visibilityState`
 every 50 ms, for a tab opened by a link and by `window.open` with and
 without `noopener`: the page hears the pointer leave about 10 ms after
 the press (`pointerleave`, `mouseout`, `mouseleave`, `relatedTarget`
-null), and as it is put in front one `focus` at the document, with no
-`blur` before it, and the pointer come back at the same point
-(`pointerenter`, `mouseenter`, `mouseover`). `document.hasFocus()` stays
-`true` and the page `visible` all along. Before F280 no `focus` came (0
-of 4 in review), and the keys typed after the look went into the empty
-tab; they reach the page now. A tab whose site answered gives a `blur`
-at the pressed element, then a `focus` at the window, the document and
-the element as the page is put in front, as before F280. So the page's
-own word on its focus tells nothing in Firefox either, and only
-`bringToFront` failing fails the step that waits for the look. Like the
+null). Up to ADR 0021 it heard, as it was put in front, one `focus` at
+the document, with no `blur` before it, and `document.hasFocus()` stayed
+`true` and the page `visible` all along: Juggler forced both. Since then
+it hears what a stock Firefox tells it (spec §10.5, F282): a `blur` at
+the pressed element, the document and the window at the press, some
+300 ms later a `visibilitychange` to `hidden`, and as it is put in front
+a `visibilitychange` to `visible`, a `focus` at the document, the window
+and the element, and the pointer come back at the same point
+(`pointerenter`, `mouseenter`, `mouseover`; not in every look, F287).
+Before F280 no `focus` came (0 of 4 in review), and the keys typed after
+the look went into the empty tab; they reach the page now. A tab whose
+site answered gives the `blur` at the press and the `focus` some 50 ms
+later, with no `visibilitychange`. Only `bringToFront` failing fails the
+step that waits for the look; the page's own word on its focus is read
+after it, as in Chrome. Like the
 list, this is not the driver's public interface: without it the log says
 so as the context opens, and a flow does not go back from such a tab.
 
