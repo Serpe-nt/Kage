@@ -31,6 +31,33 @@ const VERSIONS = new Set([2, 3, 4]);
 const MAX_METADATA = 1024 * 1024;
 
 /**
+ * A value as Firefox writes it into the suffix of a key
+ * (`OriginAttributes::CreateSuffix`, `URLParams::Serialize`): letters,
+ * digits and `-._` as they are, a space as `+`, every other byte of its
+ * UTF-8 percent-encoded in upper-case hex (`*` too).
+ */
+function suffixValue(value: string): string {
+  let out = '';
+  for (const byte of Buffer.from(value, 'utf8')) {
+    const char = String.fromCharCode(byte);
+    out += /[A-Za-z0-9._-]/.test(char)
+      ? char
+      : char === ' '
+        ? '+'
+        : `%${byte.toString(16).toUpperCase().padStart(2, '0')}`;
+  }
+  return out;
+}
+
+/**
+ * The partition key of a top-level document of `site` (`(scheme,site)`),
+ * as it stands in a cache key: the colons of an IPv6 literal written as `+`
+ * first (`kSanitizedChar`), then the whole as a value of the key's suffix.
+ */
+const partitionKey = (scheme: string, site: string) =>
+  suffixValue(`(${scheme},${site.replaceAll(':', '+')})`);
+
+/**
  * The keys under which Firefox's HTTP cache may hold the top-level document
  * at `url`: partitioned by the site of the document itself (network
  * partitioning, `O^partitionKey=(scheme,site),:url`), the site being one of
@@ -38,9 +65,13 @@ const MAX_METADATA = 1024 * 1024;
  * address as Firefox gave it (the driver's), used as it is but for its
  * fragment: Firefox's spelling of an address is not always the one a URL
  * parser here writes (a quote in a query). Each key is looked up by its file
- * name and confirmed by the key the entry holds. A host whose partition key
- * Firefox writes otherwise (an IP literal with a port of its own, a host
- * with no dot, an IPv6 literal) finds no entry.
+ * name and confirmed by the key the entry holds.
+ *
+ * Measured on Camoufox 156 (F226): the port is never part of the site, on a
+ * name or an IP literal, its default or another; a host with no dot and a
+ * host that is a public suffix itself are their own site; an IP literal is
+ * its own site, an IPv6 one in its brackets, its colons written `+`
+ * (`%5Bfd00%2B%2B1%5D`).
  */
 export function cacheKeys(url: string): string[] {
   let parsed: URL;
@@ -57,7 +88,7 @@ export function cacheKeys(url: string): string[] {
     ? [parsed.hostname]
     : labels.map((_, index) => labels.slice(index).join('.')).filter((site) => site !== '');
   return [
-    ...sites.map((site) => `O^partitionKey=%28${scheme}%2C${site}%29,:${address}`),
+    ...sites.map((site) => `O^partitionKey=${partitionKey(scheme, site)},:${address}`),
     `:${address}`,
   ];
 }

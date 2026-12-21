@@ -3715,9 +3715,8 @@ As built (the OpenAPI document is the contract):
   `Content-Encoding` undone, no more decoded than the request's
   `max_body_bytes`), from the disk, never through the page; an entry that
   is not the whole page, one whose head the engine does not keep, one under
-  a key it does not find (a host whose partition key Firefox writes
-  otherwise: an IP literal with a port, a host with no dot, IPv6) and a
-  body under a compression dictionary (`dcb`, `dcz`) give `raw_body: null`
+  a key it does not find, and a body under a compression dictionary
+  (`dcb`, `dcz`: its decoding needs the dictionary) give `raw_body: null`
   (`docs/runbooks/engine-firefox.md`) (QA round three, browser-05: since 2.0.4 such a
   Firefox result said `200` and had no `raw_body` and no artifact).
 - `dom_html` and `raw_body` are inline when `include` asks; the http path

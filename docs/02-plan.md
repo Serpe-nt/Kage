@@ -2227,10 +2227,17 @@ Rounds D to F and their reviews found these:
 - **F225 (low, the owner's call):** a download answers no body at levels 2
   and 3 in either engine since #85 (crawl-04); Chrome's download API could
   hand the bytes over over `https`, where it does not hold the file.
-- **F226 (low):** Firefox's kept body read from `cache2` (browser-05) misses
-  where Firefox writes the partition key differently (an IP literal with a
-  non-default port, a single-label host, IPv6) and for compression
-  dictionaries (`dcb`/`dcz`): such a body is null, as documented.
+- **F226 (low, fixed by round G's fix wave, page loads):** Firefox's kept
+  body read from `cache2` (browser-05) missed where Firefox writes the
+  partition key differently (an IP literal with a non-default port, a
+  single-label host, IPv6) and for compression dictionaries (`dcb`/`dcz`):
+  such a body was null. Measured on Camoufox 156, only IPv6 was keyed
+  otherwise (its colons written `+`, its brackets percent-encoded); the
+  port is never part of the site and a single-label host is its own, as
+  the engine already keyed them. The engine now keys IPv6 as Firefox does;
+  every form has a test with the key and file name Camoufox wrote. A body
+  under a compression dictionary stays null, a documented limit: its
+  decoding needs the dictionary, and Node's Brotli decoder takes none.
 - **F227 (low):** `audit_events` has no sweep, and since api-04 every
   limiter refusal of an admin call writes a row; the API runbook says how to
   prune it.
