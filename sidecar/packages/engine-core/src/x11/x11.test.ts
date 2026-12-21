@@ -323,32 +323,94 @@ describe('the input of a display', () => {
     await input.close();
   }, 30_000);
 
-  it('lends again only the keys its own text was lent, and gives back what they carry (F229)', async () => {
+  it('lends again only the keys its own text was lent, and gives back what they carry, also half way through a lending again (F229)', async () => {
+    const input = await X11Input.open(display.name);
+    const connection = await X11Connection.connect(display.name);
+    const { minKeycode } = connection.setup;
+    const free = async () =>
+      (await connection.keyboardMapping()).filter((row) => row.every((keysym) => keysym === 0))
+        .length;
+    const carries = async (character: string) => {
+      const keycode = input.levelsOf(character).keycode ?? 0;
+      return (await connection.keyboardMapping())[keycode - minKeycode]?.[0];
+    };
+    const before = await free();
+    // Another typing holds `ю`, which this text does not have: its key is
+    // not this text's to lend again.
+    const other = await input.prepare('ю');
+    const yu = input.levelsOf('ю').keycode;
+    const text = 'абвгдежзийклмнопр';
+    const lending = await input.prepare(text);
+    expect(await free()).toBe(before - 12);
+    for (const character of text) {
+      await input.keyDown(character);
+      expect(await carries(character)).toBe(unicodeKeysym(character));
+      await input.keyUp(character);
+      await new Promise((resolve) => setTimeout(resolve, 70));
+    }
+    expect(input.levelsOf('ю').keycode).toBe(yu);
+    expect(await carries('ю')).toBe(unicodeKeysym('ю'));
+    await input.unprepare(lending);
+    expect(await free()).toBe(before - 1);
+    // A lending again held half way: giving back waits for it, then
+    // takes back every key, what it was lending included.
+    const remap = input as unknown as {
+      remap(changes: ReadonlyMap<number, readonly number[]>): Promise<void>;
+    };
+    const original = remap.remap.bind(input);
+    let go: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    const again = await input.prepare(text);
+    const spy = vi.spyOn(remap, 'remap').mockImplementationOnce(async (changes) => {
+      await held;
+      return original(changes);
+    });
+    await input.keyDown('а');
+    await input.keyUp('а');
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(spy).toHaveBeenCalledTimes(1);
+    let given = false;
+    const giving = input.unprepare(again).then(() => {
+      given = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(given).toBe(false);
+    go();
+    await giving;
+    spy.mockRestore();
+    expect(await free()).toBe(before - 1);
+    await input.unprepare(other);
+    expect(await free()).toBe(before);
+    await input.flush();
+    connection.close();
+    await input.close();
+  }, 30_000);
+
+  it('moves a text on only by a press of a letter it needs next: a key pressed apart from it moves nothing (the review of F229)', async () => {
     const input = await X11Input.open(display.name);
     const connection = await X11Connection.connect(display.name);
     const free = async () =>
       (await connection.keyboardMapping()).filter((row) => row.every((keysym) => keysym === 0))
         .length;
     const before = await free();
-    // Another typing holds ж; this one's text has thirteen letters more.
-    const other = await input.prepare('ж');
-    const zhe = input.levelsOf('ж').keycode;
-    const text = 'жабвгдезийклмн';
+    const text = 'абвгдежзийклмн';
     const lending = await input.prepare(text);
-    expect(await free()).toBe(before - 12);
-    for (const character of Array.from(text + text)) {
+    // `н` is the text's last letter: pressed apart from it (another
+    // typing's key, a lone press), it took the text past all the others,
+    // and `м` and `н` were never lent a key again.
+    await input.keyDown('н');
+    await input.keyUp('н');
+    let fewest = before;
+    for (const character of text) {
       await input.keyDown(character);
+      fewest = Math.min(fewest, await free());
       await input.keyUp(character);
       await new Promise((resolve) => setTimeout(resolve, 70));
     }
-    expect(input.levelsOf('ж').keycode).toBe(zhe);
-    // Given back half way through a lending again: nothing stays lent.
-    await input.keyDown('а');
-    await input.keyUp('а');
+    expect(fewest).toBe(before - 12);
     await input.unprepare(lending);
-    expect(await free()).toBe(before - 1);
-    expect(input.levelsOf('ж').keycode).toBe(zhe);
-    await input.unprepare(other);
     expect(await free()).toBe(before);
     await input.flush();
     connection.close();

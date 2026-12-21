@@ -1912,13 +1912,16 @@ of a stream and keep the profile and its id (the review of #115 did, with
   least 60 ms, so that applications read its release with the symbol
   it had. A key another typing holds is never lent again. Lending a
   key again announces a new keyboard, and the character it went to is
-  pressed no sooner than 60 ms after that: a key is lent again as soon
-  as a key's release allows, about eleven such characters ahead of its
-  press, so the press waits for nothing. A character that finds no key
-  of its own at its press is lent the one key at the press, as up to
-  F229; that takes up to 60 ms out of its hold. This happens only when
-  the text has few keys of its own (another typing holds the spare keys)
-  or the keys are pressed out of the text's order. Lending that key
+  pressed no sooner than 60 ms after that: with the twelve keys a key is
+  lent again about eleven such characters ahead of its press, and the
+  press waits for nothing. A text with few keys of its own (another
+  typing holds the spare keys) lends them again too close to their
+  presses: such a press waits up to about 60 ms for its key, out of its
+  hold. A text moves on only by the presses of the characters it needs
+  next, so another typing's keys or a lone key move it on past none of
+  its own. A character that finds no key of its own at its press is lent
+  the one key at the press, as up to F229, which takes up to 60 ms out
+  of its hold too. Lending that key
   announces a new keyboard too since #105; giving it back at the release
   does not, and it is lent again only once it has no symbol (the review
   of #115, as F252 for the text's keys). A display that refuses to lend

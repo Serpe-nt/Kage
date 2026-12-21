@@ -203,7 +203,8 @@ version's date is the day, in UTC, its tag was made.
   1 ms, 0 to 13 ms after the key before it. The text's own keys are now
   lent again while it is typed, each to the letter needed next, well
   before its press; every letter was held 67 ms or more, 61 to 180 ms
-  after the key before (spec §10.4).
+  after the key before (spec §10.4). A text left with few spare keys
+  (another typing holds them) can still lose up to 60 ms of a hold.
 
 ## [2.1.0] - 2026-12-21
 

@@ -278,8 +278,9 @@ export class X11Input implements InputDevice {
   private readonly returning = new Set<number>();
   /** The texts being typed whose lent keys are lent again as they go (F229), by their lending. */
   private readonly rotations = new Map<Lending, Rotation>();
-  /** Keys being lent again now, and when each lent again may be pressed. */
+  /** Keys being lent again now. */
   private readonly relending = new Set<number>();
+  /** When each key lent again may be pressed: applications have read its new symbol. */
   private readonly readyAt = new Map<number, number>();
   /** Keys a lending again failed to give their new character: pressing one fails with this. */
   private readonly unlent = new Map<number, unknown>();
@@ -288,6 +289,8 @@ export class X11Input implements InputDevice {
   /** The lending again in progress, one at a time; and the next one, when a key is not yet free. */
   private rotating: Promise<void> = Promise.resolve();
   private rotateTimer: ReturnType<typeof setTimeout> | null = null;
+  /** When `rotateTimer` fires, on this clock. */
+  private rotateDue = Number.POSITIVE_INFINITY;
   /** Keys down, by the key code each went down on. */
   private readonly down = new Map<string, number>();
   /** The connection that announces a changed keyboard, once opened; `null` when it cannot be. */
@@ -552,6 +555,7 @@ export class X11Input implements InputDevice {
       if (this.rotations.size === 0 && this.rotateTimer !== null) {
         clearTimeout(this.rotateTimer);
         this.rotateTimer = null;
+        this.rotateDue = Number.POSITIVE_INFINITY;
       }
       await this.rotating;
     }
@@ -760,10 +764,17 @@ export class X11Input implements InputDevice {
       return;
     }
     const base = this.lendingBase(key);
-    if (this.prepared.has(base)) {
+    // Waited for, the character's key may have been lent again and the
+    // character given another: that one is waited for too.
+    let keycode = this.prepared.get(base);
+    while (keycode !== undefined) {
       await this.settled(base);
+      const now = this.prepared.get(base);
+      if (now === keycode) {
+        break;
+      }
+      keycode = now;
     }
-    const keycode = this.prepared.get(base);
     this.typed(base);
     if (keycode !== undefined) {
       this.press(key, keycode);
@@ -867,10 +878,21 @@ export class X11Input implements InputDevice {
 
   /** Notes that a character the layout lacks was pressed, and lends keys again for what comes next. */
   private typed(base: string): void {
+    // Only a text that needs the character among its next ones has come to
+    // it: another typing's press of it, or a lone key, moves no other text
+    // on past letters it is about to type (the review of F229).
     for (const rotation of this.rotations.values()) {
-      const at = rotation.queue.indexOf(base, rotation.next);
-      if (at >= 0) {
-        rotation.next = at + 1;
+      const soon = new Set<string>();
+      for (let at = rotation.next; at < rotation.queue.length; at += 1) {
+        const character = rotation.queue[at] ?? '';
+        if (character === base) {
+          rotation.next = at + 1;
+          break;
+        }
+        soon.add(character);
+        if (soon.size >= rotation.keys.size) {
+          break;
+        }
       }
     }
     if (this.rotations.size > 0) {
@@ -936,15 +958,26 @@ export class X11Input implements InputDevice {
         this.holders.delete(old);
         this.prepared.set(character, keycode);
         this.holders.set(character, 1);
-        rotation.characters.splice(rotation.characters.indexOf(old), 1, character);
+        const held = rotation.characters.indexOf(old);
+        if (held >= 0) {
+          rotation.characters.splice(held, 1, character);
+        } else {
+          rotation.characters.push(character);
+        }
         changes.set(keycode, this.lentRow(character));
         this.relending.add(keycode);
       }
     }
-    if (retryAt !== Number.POSITIVE_INFINITY && this.rotateTimer === null) {
+    // A key free sooner than the timer is set for brings it forward.
+    if (retryAt < this.rotateDue) {
+      if (this.rotateTimer !== null) {
+        clearTimeout(this.rotateTimer);
+      }
+      this.rotateDue = retryAt;
       this.rotateTimer = setTimeout(
         () => {
           this.rotateTimer = null;
+          this.rotateDue = Number.POSITIVE_INFINITY;
           this.rotate();
         },
         Math.max(0, retryAt - now),
@@ -955,6 +988,10 @@ export class X11Input implements InputDevice {
     }
     try {
       await this.remap(changes);
+      // A key a refused lending left behind carries its new character now.
+      for (const keycode of changes.keys()) {
+        this.unlent.delete(keycode);
+      }
     } catch (error) {
       for (const keycode of changes.keys()) {
         this.unlent.set(keycode, error);
@@ -991,6 +1028,7 @@ export class X11Input implements InputDevice {
     if (this.rotateTimer !== null) {
       clearTimeout(this.rotateTimer);
       this.rotateTimer = null;
+      this.rotateDue = Number.POSITIVE_INFINITY;
     }
     this.connection.close();
     const announcer = await this.announcer?.catch(() => null);
