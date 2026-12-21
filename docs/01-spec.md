@@ -1707,13 +1707,30 @@ input method the focus and composed no dead key (the review of #115).
 The engine also gives its window the display's keyboard focus when it
 starts, as a window manager gives a window that opens; on the measured
 build Firefox composed with the preference off alone, and one earlier
-trial did not, so both stay. It does so again after every fresh tab
-(Juggler opens each as a window of its own, and the last one closes) and
-whenever a tab or window a page opened closes, as a window manager gives
-the focus back; none shown, or a window that goes before it has the
-focus, is logged and never fails a launch or a request. With the focus
-real, the driver's `fill` and `bringToFront` act on the X focus, no
-longer on Juggler's emulated one.
+trial did not, so both stay. The context knows the window of its open
+tab: at the launch it is the one shown, and Juggler opens each fresh tab
+as a window of its own, which is the one shown since it was asked for.
+That window, not the largest, is raised and given the focus again after
+every fresh tab, whenever a tab or window a page opened closes, and as
+the persona goes back to its page (F184, F280), as a window manager does
+for the window a person goes back to: a window that is just going, or a
+second one a page opened, never takes it, and a window a page opened at
+its own size stays open behind the page (F271, F281). Where the open
+tab's window went, the largest shown takes its place, and it is logged.
+None shown, a window that goes before it has the focus, or a display that
+does not answer is logged and never fails a launch or a request: each of
+these is bounded in time, the connection to the display included (0.5 s,
+2 s at the launch). With the focus real, the driver's `fill` and
+`bringToFront` act on the X focus, no longer on Juggler's emulated one.
+
+Firefox's bar that offers to open the tabs of the session before is never
+shown (`browser.startup.couldRestoreSession.count` -1, as Firefox's own
+remote agent sets it). Firefox shows it once, on the second start of a
+profile with a session to restore, above the page, which was 50 pixels
+lower on that start than on any other (F279). The page area is now a
+stock Firefox's at the window's size on every start: the window less 85
+pixels of tab strip and toolbar (measured over five starts of two
+personas; the parity suite holds it over three).
 
 A persona has a motor profile, drawn once from its seed
 (`motor-profile-v1`, sixteen traits inside human bounds), so twenty
@@ -2251,12 +2268,19 @@ the pointer come back at the same point (`pointerenter`, `mouseenter`,
 Firefox the pressed element hears a `blur` then, and the window, the
 document and the element a `focus` as the page is put in front.
 
-A window of its own size (`window.open` with a `width` or a `height`) is not
-covered yet (F281). In Chrome the page is put in front again as for a tab,
-and the flow's typed text reaches it, its site answered or not. In Firefox
-such a window whose site has not answered keeps the text while every step
-says `ok`, with or without `noopener`, and one whose site answered sometimes
-does too.
+A window of its own size (`window.open` with a `width` or a `height`) is
+put behind the page in the same way (F281). Such a window opens at the
+screen's corner, above the page. In Chrome the page is put in front again
+as for a tab, and the flow's typed text reaches it, its site answered or
+not. Firefox with no window manager selected the page's tab but left the
+window above it, where it took the persona's click and typed text while
+every step said `ok`; the Firefox context now raises the page's window and
+gives it the focus as the persona goes back (§10.4), and the text reaches
+the page there too, with or without `noopener`, its site answered or not.
+No window manager runs on the persona's display, so such a window never
+takes the focus as it opens, as a stock Firefox's does not on a display
+without one (measured); on a person's desktop the window manager gives it
+the focus, and the page hears a `blur` then.
 
 Before 2.0.3 the tab stayed in front and open: the
 persona's later clicks and typed text went into it while every step said

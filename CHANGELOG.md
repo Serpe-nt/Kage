@@ -58,6 +58,23 @@ newly set or meet is under Changed and Added: among them
 
 ### Fixed
 
+- **A window a page opens at a size of its own no longer takes a Firefox
+  flow's typed text (F281).** Such a window opens at the screen's corner,
+  above the page, and with no window manager on the persona's display
+  nothing put it behind the page again: the flow's click and keys went
+  into it while every step said `ok`. The persona's window is now raised
+  and given the focus as it goes back to its page, as a window manager
+  does, and the text reaches the page, as in Chrome.
+- **Firefox's keyboard focus goes to the open tab's own window (F271).**
+  It went to the largest window shown, which could be a window just
+  closing or a second one a page opened. The engine now knows the window
+  of the open tab, and each attempt is bounded in time, the connection to
+  the display included; none ever fails a launch or a request.
+- **A Firefox persona's page is as large on every start (F279).** Firefox
+  showed its bar that offers the tabs of the session before once, on a
+  profile's second start, and the page was 50 pixels lower then. The bar
+  is never shown now, and the page area is a stock Firefox's at the
+  window's size on every start.
 - **A PDF on Firefox is never another request's print (F262).** Every
   print of a Firefox browser ends in one file, a page's own
   `window.print()` too, and the first file that stopped growing was
