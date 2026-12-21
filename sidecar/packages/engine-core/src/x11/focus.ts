@@ -62,28 +62,37 @@ async function onDisplay<T>(
 /** Whether an error is the server's refusal of one request (a window that went), not a broken connection. */
 const refused = (error: unknown) => error instanceof X11Error && error.code !== null;
 
+/** A window shown on the root, with its area and its size. */
+interface ShownWindow {
+  readonly window: number;
+  readonly area: number;
+  readonly size: string;
+}
+
 /**
  * The windows shown on the root that a window manager would focus (not
  * override-redirect: menus, tooltips), bottom of the stack first, with
  * their area.
  */
-async function shownWindowsOn(
-  connection: X11Connection,
-): Promise<{ readonly window: number; readonly area: number }[]> {
-  const shown: { window: number; area: number }[] = [];
+async function shownWindowsOn(connection: X11Connection): Promise<ShownWindow[]> {
+  const shown: ShownWindow[] = [];
   for (const window of await connection.queryTree(connection.setup.root)) {
     // A window may go between the two requests: it is not shown then.
     const state = await connection.windowState(window).catch(() => null);
     if (state?.viewable === true && !state.overrideRedirect) {
-      shown.push({ window, area: state.width * state.height });
+      shown.push({
+        window,
+        area: state.width * state.height,
+        size: `${String(state.width)}x${String(state.height)}`,
+      });
     }
   }
   return shown;
 }
 
 /** The largest of some windows; `null` when there is none. */
-function largest(windows: readonly { window: number; area: number }[]): number | null {
-  let chosen: { window: number; area: number } | null = null;
+function largest(windows: readonly ShownWindow[]): number | null {
+  let chosen: ShownWindow | null = null;
   for (const entry of windows) {
     if (entry.area >= (chosen?.area ?? 1)) {
       chosen = entry;
@@ -98,6 +107,10 @@ function largest(windows: readonly { window: number; area: number }[]): number |
  * Whether it was there to take them: `false` for a window that went
  * (`BadWindow`, `BadMatch`).
  *
+ * It is raised just above the highest window a window manager would
+ * focus, and never above the browser's own menus and lists
+ * (override-redirect windows), which stay where they are, above it.
+ *
  * @throws {X11Error} when the connection fails.
  */
 export async function activateWindowOn(
@@ -105,7 +118,10 @@ export async function activateWindowOn(
   window: number,
 ): Promise<boolean> {
   try {
-    connection.raiseWindow(window);
+    const top = (await shownWindowsOn(connection)).at(-1)?.window ?? null;
+    if (top !== null && top !== window) {
+      connection.raiseWindow(window, top);
+    }
     connection.setInputFocus(window);
     await connection.sync();
     return true;
@@ -209,9 +225,11 @@ export class WindowFocus {
 
   /**
    * Takes the window shown since `before` as the open tab's: the browser
-   * opens a fresh tab in a window of its own. Waits for it up to
-   * `withinMs`; the largest where several came. The window known before
-   * stays where none came, or where `before` is not known.
+   * opens a fresh tab in a window of its own, of the size of the window
+   * before. Waits for it up to `withinMs`. Where several came (a page of
+   * the tab before opened one meanwhile), one of that size is taken, the
+   * largest where none is. The window known before stays where none came,
+   * or where `before` is not known.
    */
   async adopt(before: readonly number[] | null, withinMs = 1000): Promise<void> {
     if (before === null) {
@@ -221,11 +239,13 @@ export class WindowFocus {
     try {
       const window = await onDisplay(this.display, withinMs, async (connection, until) => {
         for (;;) {
-          const fresh = largest(
-            (await shownWindowsOn(connection)).filter((entry) => !known.has(entry.window)),
-          );
-          if (fresh !== null || Date.now() >= until) {
-            return fresh;
+          const shown = await shownWindowsOn(connection);
+          const size = shown.find((entry) => entry.window === this.window)?.size;
+          const fresh = shown.filter((entry) => !known.has(entry.window));
+          const alike = fresh.filter((entry) => entry.size === size);
+          const chosen = largest(alike.length > 0 ? alike : fresh);
+          if (chosen !== null || Date.now() >= until) {
+            return chosen;
           }
           await sleep(LOOK_MS);
         }

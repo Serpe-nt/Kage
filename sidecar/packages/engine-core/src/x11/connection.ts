@@ -388,13 +388,24 @@ export class X11Connection {
     this.send(OPCODE.setInputFocus, 1, body);
   }
 
-  /** Puts a window on top of its siblings, as a window manager does with the window it activates. */
-  raiseWindow(window: number): void {
-    const body = Buffer.alloc(12);
+  /**
+   * Puts a window on top of its siblings, as a window manager does with the
+   * window it activates; with `sibling`, just above that window, so that
+   * whatever is above it stays above.
+   */
+  raiseWindow(window: number, sibling: number | null = null): void {
+    const body = Buffer.alloc(sibling === null ? 12 : 16);
     body.writeUInt32LE(window, 0);
-    // The value mask names StackMode (0x40) alone; its value Above (0).
-    body.writeUInt16LE(0x40, 4);
-    body.writeUInt32LE(0, 8);
+    // StackMode (0x40), after Sibling (0x20) where one is named; the values
+    // follow in the order of their bits. StackMode's value is Above (0).
+    if (sibling === null) {
+      body.writeUInt16LE(0x40, 4);
+      body.writeUInt32LE(0, 8);
+    } else {
+      body.writeUInt16LE(0x60, 4);
+      body.writeUInt32LE(sibling, 8);
+      body.writeUInt32LE(0, 12);
+    }
     this.send(OPCODE.configureWindow, 0, body);
   }
 

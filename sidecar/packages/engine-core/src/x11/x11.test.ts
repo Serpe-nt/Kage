@@ -1046,6 +1046,37 @@ describe('the keyboard focus of a display', () => {
     }
   });
 
+  it('leaves the browser’s own menus above the window it raises, and takes the fresh tab’s window over one a page opened (F271’s review)', async () => {
+    const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout: 'de' });
+    const other = await X11Connection.connect(started.display.name);
+    try {
+      const make = windowMaker(other);
+      const tab = make(400, 300, true);
+      const popup = make(500, 400, true);
+      // A list the browser shows for a page's select: override-redirect.
+      const list = make(100, 100, true, true);
+      await other.sync();
+      const windows = new WindowFocus(started.display.name, silentLog, tab);
+      expect(await windows.activate()).toBe(tab);
+      expect(await stackOf(other)).toEqual([popup, tab, list]);
+      // Raised already: the stack stays as it is.
+      expect(await windows.activate()).toBe(tab);
+      expect(await stackOf(other)).toEqual([popup, tab, list]);
+      // While the fresh tab opens, a page of the tab before opens a larger
+      // window: the fresh tab's is the one of the tab's size.
+      const before = await windows.shown();
+      make(700, 500, true);
+      const fresh = make(400, 300, true);
+      await other.sync();
+      await windows.adopt(before);
+      expect(windows.current).toBe(fresh);
+    } finally {
+      other.close();
+      await started.display.stop();
+      pool.release(started.number);
+    }
+  });
+
   it('gives the open tab’s window the focus, not the largest, and takes a fresh tab’s window for it (F271)', async () => {
     const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout: 'de' });
     const other = await X11Connection.connect(started.display.name);
