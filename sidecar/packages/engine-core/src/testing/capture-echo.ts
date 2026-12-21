@@ -71,7 +71,7 @@ export interface CapturedTls {
    * connections, in hex, by type (`kage_http::echo::clienthello::STABLE_BODIES`).
    */
   readonly extension_bodies: Readonly<Record<string, string>>;
-  /** What of the GREASE `encrypted_client_hello` is not random per connection. */
+  /** The GREASE `encrypted_client_hello`'s key derivation function and lengths. */
   readonly ech?: CapturedEch;
 }
 

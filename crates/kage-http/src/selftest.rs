@@ -124,6 +124,9 @@ pub struct CapturedTls {
 /// The shape of a GREASE `encrypted_client_hello`: its key derivation
 /// function and lengths. Its AEAD and configuration id are drawn per
 /// connection by Firefox and by BoringSSL alike, and are not recorded.
+/// The gate compares the key derivation function and the key's length;
+/// the payload's length is recorded as the browser sent it, and the http
+/// path's BoringSSL draws its own per connection (ADR 0017, known limits).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CapturedEch {
