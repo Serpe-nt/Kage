@@ -204,6 +204,7 @@ Health events about a persona have `subject_kind = persona`.
 | Event | Severity | Meaning and action |
 |---|---|---|
 | `persona_generated` | info | Engine, system, country, time zone and where it came from, locale, screen, profile. |
+| `persona_http_profile_gained` | info | A persona stored without an http profile got the one its browser major now has, at the start of a build that verified one (ADR 0017): engine, browser major, profile. Its level-1 requests and its proxy's health probes use that profile from then on. |
 | `persona_locale_unknown` | warning | The country has no entry in the locale table; the persona speaks `en-US, en`. Add the country to the table (a code change) if the pool will keep addresses there. |
 | `persona_state_changed` | info | From, to, the reason and the proxy's state. |
 | `persona_geo_updated` | info or warning | The geo record of the address changed. Info: same country, time zone and position followed. Warning: another country; locale and languages followed and the persona cools until a self-test passes. If the address really moved abroad for good, consider `kage proxy replace`: a household does not emigrate. |

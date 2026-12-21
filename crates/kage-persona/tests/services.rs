@@ -1434,6 +1434,94 @@ async fn a_persona_of_a_major_that_gained_a_profile_gets_it_at_the_next_start() 
     assert_eq!(chrome.manager.directory().spec(proxy.id), None);
 }
 
+/// The event of a persona that gained the http path at a start.
+const GAINED: &str = "persona_http_profile_gained";
+
+#[tokio::test]
+async fn a_load_gains_each_profile_once_and_a_persona_the_store_refuses_waits_for_the_next() {
+    let harness = Harness::with(155, 156, |config| {
+        config.personas.mix = only(Engine::Firefox, ClaimedOs::Windows);
+    })
+    .await;
+    let (refused_proxy, refused) = harness.persona("DE").await;
+    let (gained_proxy, gained) = harness.persona("FR").await;
+    let (kept_proxy, kept) = harness.persona("IT").await;
+    for persona in [&refused, &gained] {
+        harness
+            .store()
+            .personas()
+            .modify(persona.id, |stored| stored.wreq_profile = None)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    // The store refuses every change of one of them.
+    let pool = harness.store().pool();
+    sqlx::query(
+        "CREATE FUNCTION refuse_persona_change() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE TRIGGER refuse_persona_change BEFORE UPDATE ON personas FOR EACH ROW \
+         WHEN (OLD.id = '{}') EXECUTE FUNCTION refuse_persona_change()",
+        refused.id.as_uuid()
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+
+    // Every persona is loaded: the refused one as it was read, without
+    // the http path, and the others with theirs.
+    assert_eq!(harness.manager.load().await.unwrap(), 3);
+    assert_eq!(harness.reload(&refused).await.wreq_profile, None);
+    assert_eq!(harness.manager.directory().spec(refused_proxy.id), None);
+    for (proxy, persona) in [(&gained_proxy, &gained), (&kept_proxy, &kept)] {
+        assert_eq!(
+            harness.reload(persona).await.wreq_profile.as_deref(),
+            Some("firefox_156")
+        );
+        let spec = harness.manager.directory().spec(proxy.id).unwrap();
+        assert_eq!(spec.persona, Some(persona.id));
+    }
+    assert_eq!(harness.count_events(&gained, GAINED).await, 1);
+    // One that had its profile gains nothing.
+    assert_eq!(harness.count_events(&kept, GAINED).await, 0);
+    assert_eq!(harness.count_events(&refused, GAINED).await, 0);
+
+    // The next start gives the refused one its profile, and the others
+    // nothing more.
+    sqlx::query("DROP TRIGGER refuse_persona_change ON personas")
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(harness.manager.load().await.unwrap(), 3);
+    assert_eq!(
+        harness.reload(&refused).await.wreq_profile.as_deref(),
+        Some("firefox_156")
+    );
+    assert!(harness.manager.directory().spec(refused_proxy.id).is_some());
+    assert_eq!(harness.count_events(&refused, GAINED).await, 1);
+    assert_eq!(harness.count_events(&gained, GAINED).await, 1);
+    assert_eq!(harness.count_events(&kept, GAINED).await, 0);
+    let event = harness
+        .events_of(&gained)
+        .await
+        .into_iter()
+        .find(|event| event.kind == GAINED)
+        .unwrap();
+    assert_eq!(
+        event.details,
+        json!({
+            "engine": "firefox",
+            "browser_major": 156,
+            "wreq_profile": "firefox_156",
+        })
+    );
+}
+
 #[tokio::test]
 async fn a_move_to_another_major_than_the_configuration_names_is_refused() {
     let harness = Harness::with(155, 152, |config| {
