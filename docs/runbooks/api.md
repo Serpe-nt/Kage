@@ -101,7 +101,8 @@ curl --silent http://127.0.0.1:8080/v1/fetch \
 
 **Every request names `level`**, 0 to 3, and one without it is refused
 (`422 level_required`): 0 a plain HTTP client that says it is Kage, with
-no persona; 1 a persona's http client (not available in this release,
+no persona; 1 a persona's http client (Firefox personas in this release;
+a request only Chrome personas may serve is refused with
 `level_unavailable`); 2 a persona's browser that loads the page and
 leaves; 3 a persona's browser as a person. Below 3 Kage is not pretending
 to be a person. A level below the site's `min_level` is refused
@@ -499,8 +500,8 @@ as a script's, without a browser: with the header order, `Sec-Fetch-*`,
 `Accept` and `Priority` of a real `fetch()` or `XMLHttpRequest`, and the
 page that makes it as its `Referer`, which the request must name. Any
 other level refuses it (`level_kind_conflict`). It needs a persona with an
-http path (none in this release, follow-up F30: level 1 is
-`level_unavailable`), takes no other caller header than `Referer`,
+http path (in this release a Firefox persona; one that only Chrome
+personas may serve is `level_unavailable`), takes no other caller header than `Referer`,
 `Accept` and `Content-Type`, and refuses what a browser would preflight.
 Without `request_kind` a request is a navigation, whatever its URL looks
 like: Kage never guesses. A JSON endpoint that anybody may read can be
@@ -1313,7 +1314,7 @@ behind a residential provider.
 | `header_denied`, `header_invalid`, `header_not_placeable` | A caller's header; `header` names it. |
 | `level_required` | The request, an item of a batch with no `defaults.level`, a crawl's `defaults` or a flow names no `level`. Nothing is decided for the caller. |
 | `level_below_policy` | The level is below the site's `min_level`; a request is never raised. |
-| `level_unavailable` | Level 1 while no browser major of the installation has a verified http profile (every default deployment). |
+| `level_unavailable` | Level 1 where no persona the request and the site's policy allow can have it: no browser major of the installation has a verified http profile, or only engines without one may serve the request (in this release Chrome 155; `level_one_engines` names those that have one). |
 | `level_needs_http`, `level_kind_conflict`, `level_include_conflict` | What was asked does not fit the level: a method, a body or headers at level 2 or 3; a `fetch` or `xhr` at another level than 1; an `include` part that needs a browser at level 0 or 1. They were `render_needs_http`, `render_kind_conflict` and `render_include_conflict` in 1.x. |
 | `session_needs_persona` | A session named at level 0, which has no persona. |
 | `request_kind_needs_referer`, `preflight_required` | A script's request without its page, or one a browser would preflight. |

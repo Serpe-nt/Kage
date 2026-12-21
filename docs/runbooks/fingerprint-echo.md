@@ -191,8 +191,10 @@ published for the real browsers: Chrome sends JA4
 
 `kage config check` shows the state under `http`: the profiles served
 exactly (`exact_profiles`, the newest eight majors per browser family that
-wreq-util ships), the majors verified beyond them (`verified_majors`), and
-the majors the engines bundle (`engines`).
+wreq-util ships), Kage's own profiles (`own_profiles`), the majors verified
+beyond wreq-util's (`verified_majors`), the majors the engines bundle with
+each one's profile and whether it has level 1 (`engines`), and the engines
+that have level 1 (`level_one_engines`).
 
 `engines.chromium.browser_major` and `engines.firefox.browser_major` name
 the browser each engine image bundles. The Chromium image of this release
@@ -203,8 +205,9 @@ profile, verified (`VERIFIED_MAJORS`), or recorded as browser-only
 (`BROWSER_ONLY_MAJORS`); anything else fails `kage config check` and the
 profile test. That is the gate working: a persona of that engine would
 otherwise present one browser version in the browser and another over http.
-Both majors of this release are browser-only (below), so both keys are
-accepted and neither engine's personas use the http path.
+Both majors of this release are accepted: Firefox 156 is verified on
+Kage's own profile `firefox_156`, so Firefox personas use the http path,
+and Chrome 155 is browser-only (both below).
 
 ### Capturing the real browser
 
@@ -220,8 +223,10 @@ a typed navigation to `/browser` (a small page of the echo that then makes
 the others), a `fetch()` GET, a `fetch()` POST with a JSON body, an
 `XMLHttpRequest`, and a navigation over HTTP/1.1. It writes
 `tests/fixtures/fingerprints/browser/<engine>-<major>.json`: the JA4 with
-its written-out lists, the HTTP/2 fingerprint, and every request with its
-headers in wire order. `os` in the file is the system the capturing persona
+its written-out lists, the `ClientHello`'s lists in the order sent
+(`tls`: cipher suites, extensions, groups, signature algorithms, key share
+groups and ALPN protocols, GREASE left out), the HTTP/2 fingerprint, and
+every request with its headers in wire order. `os` in the file is the system the capturing persona
 claimed: `linux` for Chrome, which claims the system it runs on, and
 `windows` for Camoufox, which does not claim Linux by default. No network
 beyond loopback is involved. The capture is compiled into `kage`
@@ -231,25 +236,39 @@ self-test is compared with.
 
 ### Deciding what the major may do
 
-1. Compare the capture with the fixture of the newest profile of that
-   family: `ja4`, `akamai`, and the navigation header names and their
-   order. All three must be equal. TLS and HTTP/2 alone are not enough: a
-   newer `User-Agent` on an older header order is the same kind of mismatch.
+A major beyond wreq-util's profiles is served only by a profile Kage
+builds itself (ADR 0017): `OwnProfile` in `crates/kage-http/src/profile.rs`,
+a wreq-util profile of the same family (its base) with what the capture
+showed to differ changed through wreq's public `TlsOptions`, and its
+`User-Agent` (and, for Chrome, `sec-ch-ua`) written for the real major.
+
+1. Compare the capture with the newest profile of that family.
    `crates/kage-http/tests/fingerprints.rs`
-   (`every_browser_capture_is_accounted_for`) makes this comparison for
-   every capture in the repository, with the newest profile claiming the
-   system the capture claims, and fails for one that is in neither list.
-2. All three equal: add `(engine, major)` to `VERIFIED_MAJORS` in
-   `crates/kage-http/src/profile.rs`. The http path then presents the
-   newest profile's TLS and HTTP/2 with a `User-Agent` and `sec-ch-ua`
-   written for the real major. When only header values differ, the header
-   table in `crates/kage-http/src/headers.rs` gets an entry for that major
-   first.
-3. Any of the three differs: add it to `BROWSER_ONLY_MAJORS` with the
-   reason, and to the test's list of what differs. Personas of that engine
-   are browser-only (`wreq_profile` null) until a wreq-util release carries
-   a matching profile. Bumping wreq-util is a fingerprint-critical change
-   of its own (`docs/versions.md`).
+   (`every_browser_capture_is_accounted_for`) does this for every capture
+   in the repository, with the profile claiming the system the capture
+   claims. It names what differs: `ja4`, `akamai`, `header_order`,
+   `header_values`, and `tls_order` for any of the `ClientHello`'s lists
+   in order. The extensions count only for Firefox, since Chrome shuffles
+   them.
+2. Each difference that wreq's options can express goes into an
+   `OwnProfile` entry in `OWN_PROFILES`: a cipher list, a groups list, a
+   header value rule (`crates/kage-http/src/headers.rs`). Then add
+   `(engine, major)` to `VERIFIED_MAJORS`, record the profile's fixtures
+   (`KAGE_RECORD_FINGERPRINTS=1`, "Recording the fixtures" above), and run
+   the test. A verified major's capture must hold `tls`, and the test
+   compares the capture with what the profile sends in all of the above.
+   Every value must be equal.
+3. A difference that the pinned stack cannot send (a TLS extension or a
+   signature algorithm its BoringSSL does not know) makes the major
+   browser-only. Add it to `BROWSER_ONLY_MAJORS` with the reason and the
+   releases that would change it, and to the test's list of what differs.
+   Personas of that engine have no `wreq_profile` until a profile is
+   verified for it. Bumping wreq, wreq-util or btls is a
+   fingerprint-critical change of its own (`docs/versions.md`).
+
+A persona stored without a profile gains its major's profile at the next
+start of `kage serve` once a build verifies one. No upgrade or migration is
+needed.
 
 ### Chrome 155: browser-only
 
@@ -267,51 +286,69 @@ The ciphers are the same; the extensions and the signature algorithms are
 not. Chrome 155 sends one extension more (`ca34`) and three signature
 algorithms more, the ML-DSA ones (`0904`, `0905`, `0906`), ahead of the
 classical list. No header table can make an older TLS stack send those, so
-155 is in `BROWSER_ONLY_MAJORS` and a Chrome 155 persona has no http path
-until wreq-util ships a profile for it. One header value differs as well
-and is ready for that day: the navigation `Accept` now names `image/jxl`.
+155 is in `BROWSER_ONLY_MAJORS` and a Chrome 155 persona has no http path.
+The pinned btls 0.5.6 knows no ML-DSA signature algorithm and refuses a
+code point it does not know, and neither it nor wreq 0.16.1 binds
+`SSL_set1_requested_trust_anchors`, the call behind `ca34`. Nothing newer
+is published (checked 2026-12-21: btls 0.5.6, wreq 0.16.5 on `btls ^0.5.6`,
+wreq-util 0.2.1). Kage builds its own Chrome 155 profile once a btls after
+0.5.6 sends the ML-DSA algorithms and binds the trust anchors call, and a
+wreq has `TlsOptions::trust_anchors` (`CHROME_155_NEEDS`, ADR 0017). That
+work records a richer capture first: which trust anchor IDs `ca34`
+carries, and in which order, which this capture does not hold. One header
+value differs as well: the navigation `Accept` now names `image/jxl`.
 
 The capture also holds what F6 (M8) needs: the header sets of `fetch()` and
 `XMLHttpRequest` as the real browser sends them.
 
-### Firefox 156: browser-only
+### Firefox 156: verified, on Kage's own profile
 
-Recorded 2026-10-18 from Camoufox 156.0.1-beta.39, which is built from
-Firefox 156.0.1, claiming Windows
-(`tests/fixtures/fingerprints/browser/firefox-156.json`), compared with
-`firefox_151`, the newest Firefox profile of wreq-util 0.2.0:
+Recorded from Camoufox 156.0.1-beta.39, which is built from Firefox
+156.0.1, claiming Windows
+(`tests/fixtures/fingerprints/browser/firefox-156.json`; first 2026-10-18,
+again 2026-12-21 with the `ClientHello`'s lists). Compared with
+`firefox_151`, the newest Firefox profile of wreq-util 0.2.0, and with
+`firefox_156`, the profile Kage builds from it:
 
-| | Firefox 156 (real, and Camoufox 156.0.1) | `firefox_151` (wreq-util) |
-|---|---|---|
-| JA4 | `t13d1517h2_8daaf6152771_3cbfd9057e0d` | `t13d1717h2_5b57614c22b0_3cbfd9057e0d` |
-| HTTP/2 | `1:65536;2:0;4:131072;5:16384\|12517377\|0\|m,p,a,s` | the same |
-| navigation header names and order | 11 names | the same 11, same order |
+| | Firefox 156 (real, and Camoufox 156.0.1) | `firefox_151` (wreq-util) | `firefox_156` (Kage) |
+|---|---|---|---|
+| JA4 | `t13d1517h2_8daaf6152771_3cbfd9057e0d` | `t13d1717h2_5b57614c22b0_3cbfd9057e0d` | as the browser |
+| cipher suites, in order | 15: `1301,1303,1302,c02b,c02f,cca9,cca8,c02c,c030,c013,c014,009c,009d,002f,0035` | 17: the same with `c00a,c009` after `c030` | as the browser |
+| groups, in order | `11ec,001d,0017,0018,0019` | the same and `0100,0101` (ffdhe2048, ffdhe3072) | as the browser |
+| extensions, signature algorithms, key share groups (`11ec,001d,0017`), ALPN | | the same as the browser | as the browser |
+| HTTP/2 | `1:65536;2:0;4:131072;5:16384\|12517377\|0\|m,p,a,s` | the same | the same |
+| navigation headers | 11 names | the same 11, same order | names, order and values as the browser |
 
-The extensions and the signature algorithms are the same, which is why the
-last part of the JA4 is equal; the ciphers are not. Firefox 156 offers 15
-cipher suites where the profile offers 17: `c009` and `c00a`
-(`TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA` and `…_256_CBC_SHA`) are gone
-from the list, the first since 152, the second since 156 (the 15 that
-remain are the set Chrome 155 offers, so the middle part of the two JA4
-is equal). No header table can
-make an older TLS stack leave a cipher out, so 156 is in
-`BROWSER_ONLY_MAJORS` and a Firefox 156 persona has no http path until
-wreq-util ships a profile for it.
+Two cipher suites are gone from Firefox's list, `c009` since 152 and
+`c00a` since 156 (`TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA` and
+`…_256_CBC_SHA`). The two finite field groups are gone too, which JA4 does
+not show. Both are lists that wreq's `TlsOptions` sets, so `firefox_156`
+is `firefox_151` with the browser's cipher list (`FIREFOX_156_CIPHERS`) and
+groups (`FIREFOX_156_GROUPS`). 156 is in `VERIFIED_MAJORS`, and a Firefox
+156 persona's `wreq_profile` is `firefox_156`.
 
-This is Firefox 156's own TLS and nothing Camoufox changes. A stock Mozilla
-Firefox 156.0.1, measured against the same echo, showed the same JA4, the
-same HTTP/2 fingerprint and the same header order as the Camoufox build,
-and the headers of a navigation and of a `fetch()` are those of the 152
-capture with the version moved. M5's capture of Firefox 152
-(`t13d1617h2_86a278354501_3cbfd9057e0d`, one cipher fewer than the
-profile) was removed with the 152 build: no engine runs it any more.
+The TLS is Firefox 156's own, not something Camoufox changes, as far as
+JA4 shows it. A stock Mozilla Firefox 156.0.1, measured against the same
+echo, showed the same JA4, the same HTTP/2 fingerprint and the same header
+order as the Camoufox build. The groups and the other raw lists were
+recorded from Camoufox only. The http path matches the browser that Kage's
+Firefox personas run. M5's capture of Firefox 152
+(`t13d1617h2_86a278354501_3cbfd9057e0d`) was removed with the 152 build.
 
-One header value differs as well and is ready for that day: for the
-languages `en-US, en` both the stock Firefox and the Camoufox build sent
-`accept-language: en-US,en;q=0.9`, where the Firefox rule of the http path
-(`accept_language` in `crates/kage-http/src/headers.rs`) writes
-`en-US,en;q=0.5`. The test pins both values, so a change of that rule is
-noticed there.
+One header value differed until 2.1: `accept-language`. For `en-US, en`
+both the stock Firefox and the Camoufox build send `en-US,en;q=0.9`.
+Firefox 147 and later weight languages the way Chrome does (Mozilla bug
+2000765, in `FIREFOX_147_0_RELEASE`, not in 146.0.1). The http path now
+writes them by the rule of the profile's major (`accept_language` in
+`crates/kage-http/src/headers.rs`). A one-off run of the capture with
+`de-DE, de, en-US, en` (2026-12-21, not committed) recorded
+`de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7` from Camoufox 156, which is what the
+http path writes for `firefox_156`. The tests pin both values.
+
+What the gate does not compare: the payloads of the other extensions
+(the key shares' keys, the compression algorithms of `001b`, the limit in
+`001c`, the delegated credentials' algorithms in `0022`, the ECH
+configuration). The echo records their presence and order only.
 
 To record the capture again, for example when the pinned Camoufox moves:
 
@@ -320,9 +357,8 @@ just capture-browser-fingerprint firefox
 ```
 
 The capture claims Windows because the Firefox engine does not claim Linux
-by default (`engine-firefox.md`). That is also the system a derived Firefox
-profile can be compared on: a Firefox profile claiming Linux is refused
-until M6, as said above for `kage selftest http`.
+by default (`engine-firefox.md`). The profile is compared on that system;
+the fixtures of `firefox_156` cover all three.
 
 Like the Chrome capture it holds the header sets of `fetch()` and
 `XMLHttpRequest` for F6.

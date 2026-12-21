@@ -319,7 +319,8 @@ engines:
     # this release bundles Chrome 155: set it to 155 in a deployment. A set
     # major must resolve to an emulation profile, or be one a browser
     # capture proved to be browser-only (`kage config check` lists both).
-    # Chrome 155 is browser-only: its personas never use the http path.
+    # Chrome 155 is browser-only: its personas never use the http path, and
+    # level 1 is for Firefox personas (docs/adr/0017).
     browser_major: null
     # May a chromium persona claim another operating system than the
     # engine host's (Linux)? Off: on the pinned Chrome such a claim is
@@ -329,8 +330,9 @@ engines:
   firefox:
     # Major version of the Firefox that Camoufox is built from. The image
     # of this release bundles Camoufox 156.0.1-beta.39: set it to 156 in a
-    # deployment. Firefox 156 is browser-only like Chrome 155: its personas
-    # never use the http path. A persona made for an older major moves to
+    # deployment. Firefox 156 has Kage's own http profile, `firefox_156`:
+    # its personas serve level 1 (docs/adr/0017). A persona made for an
+    # older major moves to
     # this one at its next open (docs/runbooks/upgrading-an-engine.md).
     browser_major: null
 

@@ -794,10 +794,11 @@ bgcalls-02).
 
 On the kage side: `sidecar.firefox_url`, `engines.firefox.browser_major:
 156`, and `personas.upgrade_backup_days` (7, how long a profile's copy
-from before a browser upgrade is kept). Firefox 156 is browser-only on the
-http path (its TLS offers two cipher suites fewer than the newest profile,
-`firefox_151`): a Firefox persona has no `wreq_profile` until wreq-util
-ships a matching one.
+from before a browser upgrade is kept). Firefox 156 has an http path on
+Kage's own profile `firefox_156` (ADR 0017). This is `firefox_151` with
+the fifteen cipher suites and five key exchange groups Firefox 156 offers,
+in its order, and Firefox's own `Accept-Language` weights. A Firefox persona's `wreq_profile` is
+`firefox_156`, and level 1 is served by Firefox personas.
 
 The container: user 65532, read-only root filesystem, every capability
 dropped, `no-new-privileges`, Docker's default seccomp profile, writable
