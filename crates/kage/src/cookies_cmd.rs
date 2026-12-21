@@ -13,7 +13,8 @@
 //! memory, keeps sending its cookies and writes the whole jar back at its
 //! next save, so a clear next to it would not hold. It holds the server
 //! lock while it runs, so that no server starts meanwhile, and writes an
-//! audit event.
+//! audit event. A `kage fetch` keeps its jar the same way and takes no
+//! lock: the operator does not clear while one runs (personas runbook).
 
 use std::io::Write;
 

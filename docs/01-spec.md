@@ -520,8 +520,10 @@ value is printed only with `--show-values`, which writes the audit event
 a value (§19). A clear refuses while a server holds the database's lock,
 and holds that lock while it runs: a running server keeps each jar it used
 in memory and writes the whole jar back at its next save, so a clear next
-to it would not hold. A browser's cookies are in the persona's profile and
-are not these commands' (`docs/runbooks/personas.md`).
+to it would not hold; a `kage fetch`, which takes no lock, keeps its jar
+the same way, and the operator does not clear while one runs. A browser's
+cookies are in the persona's profile and are not these commands'
+(`docs/runbooks/personas.md`).
 
 ---
 

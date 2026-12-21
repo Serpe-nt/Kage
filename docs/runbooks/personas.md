@@ -288,8 +288,12 @@ kage cookies clear --proxy <id> --domain example.org
   is cleared). Stop the server (`docker compose stop kage`), clear, and
   start it again. While the clear runs it holds the lock itself, so a
   server started at that moment is refused as if another ran; start it
-  again. `list` may run next to a server and shows the jars as it last
-  saved them.
+  again. A server whose own session of the lock had just dropped (a
+  restart of Postgres) and that finds the lock held by a clear stops as if
+  another server had taken it, and Compose starts it again. `kage fetch`
+  keeps its jar the same way and takes no lock, so do not clear while one
+  runs: what it saves at its end brings its jar back. `list` may run next
+  to a server and shows the jars as it last saved them.
 - Each clear writes the audit event `cookies.clear` (its proxy as the
   target, the domain and how many cookies were deleted). A clear whose
   event cannot be written is done and shown, and the command exits 1
