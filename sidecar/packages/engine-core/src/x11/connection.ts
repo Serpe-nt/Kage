@@ -43,6 +43,7 @@ export interface X11Setup {
 export const OPCODE = {
   createWindow: 1,
   getWindowAttributes: 3,
+  configureWindow: 12,
   getGeometry: 14,
   queryTree: 15,
   internAtom: 16,
@@ -385,6 +386,21 @@ export class X11Connection {
     body.writeUInt32LE(window, 0);
     // Revert to PointerRoot (1); time CurrentTime (0).
     this.send(OPCODE.setInputFocus, 1, body);
+  }
+
+  /** Puts a window on top of its siblings, as a window manager does with the window it activates. */
+  raiseWindow(window: number): void {
+    const body = Buffer.alloc(12);
+    body.writeUInt32LE(window, 0);
+    // The value mask names StackMode (0x40) alone; its value Above (0).
+    body.writeUInt16LE(0x40, 4);
+    body.writeUInt32LE(0, 8);
+    this.send(OPCODE.configureWindow, 0, body);
+  }
+
+  /** The window that has the keyboard focus: 0 for none, 1 for the one under the pointer. */
+  async inputFocus(): Promise<number> {
+    return (await this.request(OPCODE.getInputFocus, 0)).readUInt32LE(8);
   }
 
   /** Where the pointer is, in pixels of the root window. */

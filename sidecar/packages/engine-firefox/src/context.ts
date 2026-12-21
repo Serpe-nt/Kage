@@ -23,7 +23,6 @@ import {
   ConsoleLog,
   GatedInput,
   PageSession,
-  giveTopWindowFocus,
   PrintUnavailable,
   X11Input,
   outsideRequest,
@@ -41,6 +40,7 @@ import {
   type KeptHeads,
   type SessionDriver,
   type ShownHead,
+  type WindowFocus,
 } from '@kage/engine-core';
 import type { BrowserContext, Page, Response } from 'playwright-core';
 
@@ -178,6 +178,8 @@ export interface FirefoxContextParts {
   readonly personaSeed: string;
   /** Name of the context's own X display. */
   readonly display: string;
+  /** The window of the open tab, which the context raises and gives the keyboard focus (F271, F281). */
+  readonly windows: Pick<WindowFocus, 'shown' | 'adopt' | 'activate'>;
   readonly selftestPages: readonly SelftestPage[];
   readonly log: EngineLog;
   /** Stops the display and releases what the context held. */
@@ -326,6 +328,8 @@ export class FirefoxContext implements EngineContext, SessionDriver {
 
   private async openTab(): Promise<void> {
     this.opening = true;
+    // The browser opens the tab in a window of its own: the one shown since.
+    const before = await this.parts.windows.shown();
     let timer: NodeJS.Timeout | undefined;
     const next = await Promise.race([
       this.parts.context.newPage(),
@@ -342,6 +346,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     });
     this.listen(next);
     this.current = next;
+    await this.parts.windows.adopt(before);
   }
 
   /**
@@ -460,15 +465,17 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   }
 
   /**
-   * Gives the browser's window the display's keyboard focus again, as a
-   * window manager does when a window opens or the focused one closes:
-   * with none, the focus would follow the pointer, and Firefox would not
-   * be told its window has it (the review of #115). At its best: it never
-   * fails what it follows.
+   * Raises the open tab's window and gives it the display's keyboard focus
+   * again, as a window manager does when a window opens or one in front of
+   * it closes: with none, the focus would follow the pointer, and Firefox
+   * would not be told its window has it (the review of #115). It is the
+   * open tab's window, not the largest: one that is just going, or another
+   * a page opened, never takes it (F271). At its best: it never fails what
+   * it follows.
    */
   private async refocus(): Promise<void> {
     if (!this.closed) {
-      await giveTopWindowFocus(this.parts.display, this.parts.log, 500);
+      await this.parts.windows.activate(500);
     }
   }
 
@@ -500,9 +507,17 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     await this.refocus();
   }
 
-  /** Selects the open tab in its window and raises the window, as a click on the tab does (F184). */
+  /**
+   * Selects the open tab in its window and raises the window, as a click on
+   * the tab does (F184). With no window manager, Firefox does not raise it
+   * itself: a window a page opened at its own size stayed above the page,
+   * and the persona's click and keys went into it (F281). The context
+   * raises it and gives it the focus, as a window manager does once a
+   * person clicks the browser's window.
+   */
   async front(): Promise<void> {
     await this.current.bringToFront();
+    await this.refocus();
   }
 
   onOpenedTab(listener: (pending: boolean) => void): void {

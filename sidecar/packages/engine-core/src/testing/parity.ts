@@ -4818,6 +4818,29 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(run.final.result.error).toBeNull();
     });
 
+    it('gives the page as much of the window on every start of a profile (F279)', async () => {
+      // How much of the window the browser's own bars take, as the page reads it.
+      const bars: unknown[] = [];
+      for (let start = 0; start < 3; start += 1) {
+        await site.reset();
+        await withContext('window-starts', (context) =>
+          go(context, secure('/launch.html'), {
+            wait: { until: 'load', selector: 'body[data-done]' },
+          }),
+        );
+        bars.push((await site.reports()).find((report) => report['page'] === 'launch')?.['chrome']);
+      }
+      measured('the browser’s bars over three starts of a profile', { bars });
+      // Firefox showed the bar that offers the session before on the second
+      // start, above the page: 50 pixels more (F279).
+      expect(bars).toEqual([bars[0], bars[0], bars[0]]);
+      expect(typeof bars[0]).toBe('number');
+      if (subject.name === 'firefox') {
+        // A stock Firefox's tab strip and toolbar at a scale of 1.
+        expect(bars[0]).toBe(85);
+      }
+    });
+
     /** Every tab of the browser by the address it shows: a tab whose site has not answered shows nothing. */
     const tabsOf = (context: EngineContext) => subject.tabsOf(context);
     const flowOf = async (context: EngineContext, actions: FlowRequest['actions']) => {
@@ -5003,21 +5026,21 @@ export function defineParitySuite(subject: ParitySubject): void {
       }
     });
 
-    // A known gap (F281): in Firefox a window of its own size, whose site has not
-    // answered, keeps the keys while every step says `ok`.
-    (subject.name === 'firefox' ? it.fails : it)(
-      'goes back to the flow’s page from a window of its own size, and types there (F281, not yet in Firefox)',
-      async () => {
-        for (const how of ['sized', 'sized-noopener']) {
-          for (const to of ['/held', '/held?ms=300']) {
-            await withContext(`empty-${how}`, async (context) => {
-              const run = await typesOn(context, opens(how, to));
-              expect([how, to, run.errors, run.keys]).toEqual([how, to, all.errors, all.keys]);
-            });
-          }
+    it('goes back to the flow’s page from a window of its own size, and types there (F281)', async () => {
+      // Such a window opens at the screen's corner, above the page where the
+      // field is. Firefox with no window manager put the page in front of it
+      // again but left the window above, which took the click and the keys
+      // while every step said `ok`; the context raises the page's window as
+      // a window manager does.
+      for (const how of ['sized', 'sized-noopener']) {
+        for (const to of ['/held', '/held?ms=300']) {
+          await withContext(`empty-${how}`, async (context) => {
+            const run = await typesOn(context, opens(how, to));
+            expect([how, to, run.errors, run.keys]).toEqual([how, to, all.errors, all.keys]);
+          });
         }
-      },
-    );
+      }
+    });
 
     it('stays away as long for the same seed (F280)', async () => {
       const away: number[] = [];

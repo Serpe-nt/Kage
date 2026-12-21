@@ -101,12 +101,20 @@ export const NEVER_APPLIED: readonly string[] = [
  *   personas typed such letters on lent keys, which no keyboard has (the
  *   review of #115). The engine gives the window the display's keyboard
  *   focus when it starts, as a window manager does.
+ * - Firefox's bar that offers to open the tabs of the session before
+ *   (`browser.startup.couldRestoreSession.count`) is never shown. Firefox
+ *   shows it once, on the second start of a profile that has a session to
+ *   restore, above the page: the persona's page was 50 pixels lower on
+ *   that start than on every other (F279). With the count at -1, as
+ *   Firefox's own remote agent sets it, the window's page area is a stock
+ *   Firefox's at that window size on every start.
  */
 export function basePreferences(pdfPath: string): Record<string, string | number | boolean> {
   const printer = 'print.printer_Mozilla_Save_to_PDF';
   return {
     'webgl.force-enabled': true,
     'focusmanager.testmode': false,
+    'browser.startup.couldRestoreSession.count': -1,
     'network.proxy.allow_hijacking_localhost': true,
     'network.proxy.no_proxies_on': '',
     'media.peerconnection.ice.proxy_only_if_behind_proxy': true,

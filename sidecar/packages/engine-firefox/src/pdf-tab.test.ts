@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import type { FlowRequest, NavigateRequest } from '@kage/contract';
-import type * as core from '@kage/engine-core';
 import { KeptHeads, silentLog, type OperationEnv } from '@kage/engine-core';
 import type { BrowserContext, Page } from 'playwright-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,15 +19,33 @@ const closedPage = (kept: object) =>
     _connection: { toImpl: () => kept },
   });
 
-/** Gives the browser's window the display's keyboard focus: no display here. */
-const focused = vi.hoisted(() => ({ times: 0 }));
-vi.mock('@kage/engine-core', async (original) => ({
-  ...(await original<typeof core>()),
-  giveTopWindowFocus: () => {
-    focused.times += 1;
+/**
+ * The windows of the display, as the context sees them (F271): no display
+ * here. Each fresh tab comes in a window of its own; the open tab's is the
+ * one raised and given the focus.
+ */
+class FakeWindows {
+  times = 0;
+  next = 100;
+  shownNow: number[] = [];
+  adopted: number[] = [];
+  activated: (number | null)[] = [];
+  current: number | null = null;
+  shown = () => Promise.resolve([...this.shownNow]);
+  adopt = (before: readonly number[] | null) => {
+    const fresh = this.shownNow.filter((window) => !(before ?? this.shownNow).includes(window));
+    if (fresh[0] !== undefined) {
+      this.current = fresh[0];
+      this.adopted.push(fresh[0]);
+    }
     return Promise.resolve();
-  },
-}));
+  };
+  activate = () => {
+    this.times += 1;
+    this.activated.push(this.current);
+    return Promise.resolve(this.current);
+  };
+}
 
 /** A browser that only opens and closes tabs, each in a process of its own unless it says another. */
 class FakeBrowser extends EventEmitter {
@@ -159,6 +176,7 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
   let root = '';
   let dir = '';
   let browser: FakeBrowser;
+  let windows: FakeWindows;
   let context: FirefoxContext;
   let released: string[][];
 
@@ -186,6 +204,14 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
     dir = printDirName(root);
     await makePrintDir(dir);
     browser = new FakeBrowser();
+    windows = new FakeWindows();
+    // Each tab the context opens comes in a window of its own.
+    const opened = browser.newPage;
+    browser.newPage = () => {
+      windows.next += 1;
+      windows.shownNow.push(windows.next);
+      return opened();
+    };
     released = [];
     context = new FirefoxContext({
       context: browser as unknown as BrowserContext,
@@ -201,6 +227,7 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
       applied: {},
       personaSeed: '00'.repeat(32),
       display: ':0',
+      windows,
       selftestPages: [],
       log: silentLog,
       release: async () => {
@@ -482,10 +509,10 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
   it('give the browser’s window the keyboard again once they are closed, as a window manager does where a window closes', async () => {
     await run(false, false);
     browser.unreported = [{}];
-    focused.times = 0;
+    windows.times = 0;
     await context.closeOtherTabs();
     // At once: the driver reports none of them as it closes, before its first document.
-    expect([browser.unreported, focused.times]).toEqual([[], 1]);
+    expect([browser.unreported, windows.times]).toEqual([[], 1]);
   });
 
   it('are left to the context while it opens a tab of its own, which is among them', async () => {
@@ -515,6 +542,35 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
     browser.unreported = [{}];
     await context.pdf().catch(() => undefined);
     expect(raised).toHaveBeenCalledOnce();
+  });
+
+  it('give the keyboard to the window of the fresh tab, not to one that is going or the largest (F271)', async () => {
+    windows.shownNow = [7];
+    windows.current = 7;
+    await context.freshPage();
+    // The fresh tab's window is the one shown since; the old one goes with its tab.
+    expect(windows.adopted).toEqual([101]);
+    expect(windows.activated.at(-1)).toBe(101);
+    await context.freshPage();
+    expect(windows.adopted).toEqual([101, 102]);
+    expect(windows.activated.at(-1)).toBe(102);
+  });
+
+  it('raise the open tab’s window above a window a page opened, once the tab is selected (F281)', async () => {
+    windows.current = 7;
+    const order: string[] = [];
+    Object.assign(context.page, {
+      bringToFront: () => {
+        order.push('tab');
+        return Promise.resolve();
+      },
+    });
+    windows.activate = () => {
+      order.push(`window ${String(windows.current)}`);
+      return Promise.resolve(windows.current);
+    };
+    await context.front();
+    expect(order).toEqual(['tab', 'window 7']);
   });
 
   it('take those a flow’s page led to for the flow’s, and no other', async () => {

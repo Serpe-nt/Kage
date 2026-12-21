@@ -686,6 +686,8 @@ describe('launchPlan', () => {
     // Firefox runs with the focus its own, so that its input method
     // composes dead keys (the review of #115): the build turns test mode on.
     expect(plan.preferences['focusmanager.testmode']).toBe(false);
+    // No start shows the bar that offers the session before (F279).
+    expect(plan.preferences['browser.startup.couldRestoreSession.count']).toBe(-1);
   });
 
   it('types on the keyboard the claimed system gives the locale (the review of #115)', () => {
