@@ -551,20 +551,36 @@ click before had opened, and refused (the review of #121).
 The engine hears of such a tab as Firefox opens it: Firefox tells the
 driver (`Browser.attachedToTarget` on its root session, behind the
 context), and the engine listens there too, after the driver's own
-listener, for tabs of its context. A flow then looks at the empty tab and
-goes back as in Chrome (spec §10.5): `bringToFront` puts its page in
-front again. The page is told nothing either way. Measured on 156 with a
-page that reports every `blur`, `focus`, `visibilitychange`,
-`pagehide` and `pageshow` and looks at `document.hasFocus()` and
-`visibilityState` every 50 ms: none comes, and it stays `true` and
-`visible`, while the tab is in front and after, before F280 as now, for a
-tab opened by a link, by `window.open` with and without `noopener` and as
-a window of its own size (eleven runs). So on Firefox, as on Chrome, only
-`bringToFront` failing fails the step that waits for the look; the keys
-typed after the look went into the empty tab before F280 and reach the
-page now. Like the list, this is not the driver's public interface:
-without it the log says so as the context opens, and a flow does not go
-back from such a tab.
+listener, for tabs of its context. A flow then looks at the empty tab
+and goes back as in Chrome (spec §10.5): `bringToFront` puts its page in
+front again. Measured on 156 with a page that reports, as they pass its
+window (with `capture`), every `blur`, `focus`, `visibilitychange`,
+`pagehide`, `pageshow` and, after the press, every pointer and mouse
+event, and that looks at `document.hasFocus()` and `visibilityState`
+every 50 ms, for a tab opened by a link and by `window.open` with and
+without `noopener`: the page hears the pointer leave about 10 ms after
+the press (`pointerleave`, `mouseout`, `mouseleave`, `relatedTarget`
+null), and as it is put in front one `focus` at the document, with no
+`blur` before it, and the pointer come back at the same point
+(`pointerenter`, `mouseenter`, `mouseover`). `document.hasFocus()` stays
+`true` and the page `visible` all along. Before F280 no `focus` came (0
+of 4 in review), and the keys typed after the look went into the empty
+tab; they reach the page now. A tab whose site answered gives a `blur`
+at the pressed element, then a `focus` at the window, the document and
+the element as the page is put in front, as before F280. So the page's
+own word on its focus tells nothing in Firefox either, and only
+`bringToFront` failing fails the step that waits for the look. Like the
+list, this is not the driver's public interface: without it the log says
+so as the context opens, and a flow does not go back from such a tab.
+
+A window of its own size (`window.open` with a `width` or a `height`) is
+not covered yet (F281): where its site has not answered, it keeps the
+flow's typed text while every step says `ok`, with or without `noopener`
+(in none of 4 runs did the text reach the page; `bringToFront` returns,
+and the page hears a `blur` at the pressed element some 5 s later, as
+the hand moves to type), and where its site answered the text did not
+always arrive either (4 of 4 here, 1 of 3 in review). Calling the focus
+back after `bringToFront` does not help (0 of 10 in review).
 
 A page's process is told by what the system lists (`/proc`): the
 browser's main process and those below it carry the browser's own

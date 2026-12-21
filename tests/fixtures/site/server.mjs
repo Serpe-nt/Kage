@@ -192,6 +192,9 @@ const OPENER_PAGE = page(
 <p><input id="q" style="display:block;width:520px;height:48px;font-size:24px"></p>
 ${openerRecorder('opener')}`,
 );
+/** How `/opens` asks for its window, by its `how`: a tab, or a window of its own size. */
+const FEATURES = { noopener: 'noopener', sized: 'width=500,height=400', 'sized-noopener': 'noopener,width=500,height=400' };
+
 const OPENER_NEW_PAGE = page(
   'Opened',
   `<h1>The tab the link opened</h1>
@@ -691,14 +694,18 @@ setInterval(() => {
       page(
         'Opens',
         `${opener}<p><a id="onward" href="${asked('next', '/landing')}">Onward</a></p><p><input id="q" style="width:520px;height:48px"></p>${openerRecorder('opener')}<script>
-const open = () => window.open(${JSON.stringify(to)}, '_blank'${how === 'noopener' ? ", 'noopener'" : ''});
+const open = () => window.open(${JSON.stringify(to)}, '_blank'${FEATURES[how] === undefined ? '' : `, '${FEATURES[how]}'`});
 ${asked('on', '') === 'key' ? "document.querySelector('#q').addEventListener('keydown', open, { once: true });" : ''}
 const opens = () => ${after > 0 ? `setTimeout(open, ${after})` : 'open()'};
 document.querySelector('button')?.addEventListener('click', opens);
 document.querySelector('#onward').addEventListener('click', opens);
-const seen = (type) => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'opener', who: 'seen', type, at: Date.now(), visible: document.visibilityState, focus: document.hasFocus() }));
-document.addEventListener('visibilitychange', () => seen('visibilitychange'));
-for (const type of ['blur', 'focus', 'pagehide', 'pageshow']) addEventListener(type, () => seen(type));
+const seen = (type, event) => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'opener', who: 'seen', type, at: Date.now(), visible: document.visibilityState, focus: document.hasFocus(), target: event?.target?.nodeName ?? (event?.target === window ? 'window' : null), x: event?.clientX, y: event?.clientY, related: event?.relatedTarget === undefined ? undefined : event.relatedTarget !== null }));
+document.addEventListener('visibilitychange', (event) => seen('visibilitychange', event));
+// Caught as they pass the window, wherever in the page they are bound; the pointer's only once it pressed.
+for (const type of ['blur', 'focus', 'pagehide', 'pageshow']) addEventListener(type, (event) => seen(type, event), true);
+let pressed = false;
+addEventListener('mousedown', () => { pressed = true; }, true);
+for (const type of ['pointerleave', 'mouseleave', 'pointerenter', 'mouseenter', 'mouseout', 'mouseover', 'mousemove']) addEventListener(type, (event) => { if (pressed) seen(type, event); }, true);
 let was = ''; setInterval(() => { const now = document.visibilityState + String(document.hasFocus()); if (now !== was) { was = now; seen('state'); } }, 50);
 </script>`,
       ),

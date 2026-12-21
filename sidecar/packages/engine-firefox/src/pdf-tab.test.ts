@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import type { FlowRequest, NavigateRequest } from '@kage/contract';
+import type * as core from '@kage/engine-core';
 import { KeptHeads, silentLog, type OperationEnv } from '@kage/engine-core';
 import type { BrowserContext, Page } from 'playwright-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,6 +19,16 @@ const closedPage = (kept: object) =>
     isClosed: () => true,
     _connection: { toImpl: () => kept },
   });
+
+/** Gives the browser's window the display's keyboard focus: no display here. */
+const focused = vi.hoisted(() => ({ times: 0 }));
+vi.mock('@kage/engine-core', async (original) => ({
+  ...(await original<typeof core>()),
+  giveTopWindowFocus: () => {
+    focused.times += 1;
+    return Promise.resolve();
+  },
+}));
 
 /** A browser that only opens and closes tabs, each in a process of its own unless it says another. */
 class FakeBrowser extends EventEmitter {
@@ -466,6 +477,33 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
     // A fresh tab of the context's own.
     await run(true, false);
     expect(said).toEqual([true]);
+  });
+
+  it('give the browser’s window the keyboard again once they are closed, as a window manager does where a window closes', async () => {
+    await run(false, false);
+    browser.unreported = [{}];
+    focused.times = 0;
+    await context.closeOtherTabs();
+    // At once: the driver reports none of them as it closes, before its first document.
+    expect([browser.unreported, focused.times]).toEqual([[], 1]);
+  });
+
+  it('are left to the context while it opens a tab of its own, which is among them', async () => {
+    await run(false, false);
+    browser.unreported = [{}];
+    const asked: Promise<void>[] = [];
+    const opens = browser.newPage;
+    browser.newPage = () => {
+      // The session asks for them to be closed as the fresh tab opens.
+      const fresh = opens();
+      asked.push(context.closeOtherTabs());
+      return fresh;
+    };
+    await context.freshPage();
+    await Promise.all(asked);
+    expect((context.page as unknown as Page).isClosed()).toBe(false);
+    expect(browser.unreported).toHaveLength(1);
+    expect(context.worn).toBeNull();
   });
 
   it('leave the keys to the open tab, which is brought to the front where another is there', async () => {

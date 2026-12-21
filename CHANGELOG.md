@@ -39,7 +39,8 @@ version's date is the day, in UTC, its tag was made.
   in Chrome. A browser where such a tab does not close prints no PDF any
   more and is replaced. That also keeps a crawl's PDF where the click that
   led to a page opened such a tab beside it (review of #121): the next
-  page's PDF was refused and the browser replaced.
+  page's PDF was refused and the browser replaced. A window a page opens
+  at a size of its own still keeps the typed text in Firefox (F281).
 - **A crawl's result says nothing of the page its tab was on before
   (follow-up of #106's reviews).** An address typed into a tab that is
   used again (a crawl's) and that brought no page left the page before in
