@@ -203,7 +203,13 @@ fn complete_operation(operation: &mut Operation) {
         {
             own.description.push_str(UNAVAILABLE_KEY);
         }
-        for shared in [&UNAUTHORIZED, &FORBIDDEN, &TOO_MANY, &INTERNAL, &UNAVAILABLE] {
+        for shared in [
+            &UNAUTHORIZED,
+            &FORBIDDEN,
+            &TOO_MANY,
+            &INTERNAL,
+            &UNAVAILABLE,
+        ] {
             name(operation, shared);
         }
         if body || deadline {
