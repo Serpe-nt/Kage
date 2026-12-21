@@ -28,8 +28,9 @@ export interface RecordedEvent {
   readonly shift?: boolean;
   /** `isComposing` of a key event, an `input` or a `beforeinput`. */
   readonly composing?: boolean | null;
-  /** `keyCode` and `charCode` of a key event. */
+  /** `keyCode` of a key event. */
   readonly key_code?: number;
+  /** `charCode` of a key event (non-zero on a `keypress` only). */
   readonly char_code?: number;
   /** `data` of an `input`, a `beforeinput` or a composition event. */
   readonly data?: string | null;

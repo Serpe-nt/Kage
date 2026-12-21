@@ -1829,15 +1829,21 @@ of a stream and keep the profile and its id (the review of #115 did, with
   composition that shows the accent as Chrome's does; then the letter's
   key named as the plain letter (`e` on `KeyE`, `keyCode` 69,
   `isComposing` true, no `keypress`), which empties the composition and
-  ends it (`compositionupdate` and `compositionend` with no data), and the
+  ends it (`compositionupdate` and `compositionend` with empty data), and the
   letter inserted as text (`insertText` `é`). That is measured (F228):
   stock Firefox 156.0.1 and the pinned Camoufox build, each started with
   nothing driving it and typed into with `xdotool` on the German, French
   and Canadian French layouts, gave these events alike, event for event,
   on Ubuntu 24.04's GTK (3.24.41) and on GTK 3.24.49 of the
-  image's Debian 13; Kage's typing gives a page the same in each engine
-  (the parity suite asserts every event of each composition, the fixture's
-  input recorder hears composition events since F228). A persona
+  image's Debian 13; Kage's Firefox gives a page the same. The parity
+  suite asserts every key press, composition and input event of each
+  composition on the German layout in both engines (key releases are not
+  in it), against these measured events for Firefox and against the
+  events above for Chrome, which were not measured on a Chrome nothing
+  drives; the fixture's input recorder hears composition events since
+  F228. The accent a composition shows is GTK's simple input method's,
+  the one the image's browsers use (no `GTK_IM_MODULE` is set; a desktop
+  that sets one, such as IBus, can give other events). A persona
   that claims Windows or macOS would send `é` as the second key's `key`
   there (not measured here); that difference is left. A character no dead
   key makes (`ñ` on the German layout, `Ç` and `œ` on AZERTY, Cyrillic,

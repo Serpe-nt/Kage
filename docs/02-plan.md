@@ -2254,9 +2254,10 @@ Rounds D to F and their reviews found these:
   for event, and so does Kage's Firefox: `Dead`, a composition that shows
   the accent, the letter's key as the plain letter that ends it empty, the
   letter inserted as text. Chrome composes the letter in the composition
-  (`Process` for both keys). The fixture records composition events, and
-  the parity suite asserts every event of each composition in both
-  engines. Firefox on Windows and macOS stays F272's.
+  (`Process` for both keys; Kage's Chrome, not measured on a Chrome
+  nothing drives). The fixture records composition events, and the parity
+  suite asserts every key press, composition and input event of each
+  composition on the German layout in both engines. Firefox on Windows and macOS stays F272's.
 - **F229 (low):** a text with more than twelve distinct characters the
   layout lacks falls back for the rest to lending at the press: `"\u0000"`
   on Chrome and holds of a few milliseconds (spec §10.4 says so).

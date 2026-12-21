@@ -3895,12 +3895,16 @@ export function defineParitySuite(subject: ParitySubject): void {
       // composed none up to the review of #115 (its window never had the
       // display's keyboard focus): each such letter was lent a key.
       expect(keys.filter((event) => event.code === '' && event.key !== 'ñ')).toEqual([]);
-      // Each composed letter reaches the page as that browser, nothing
-      // driving it, gives it to a person typing on the display with this
+      // Each composed letter's key presses, composition and input events
+      // (key releases are left out) as each browser gives them on this
       // layout (F228). Firefox: measured on stock Firefox 156.0.1 and the
-      // bare Camoufox build typed into with xdotool, event for event alike;
-      // Chrome: as on a Linux desktop. [dead key's code, letter, its code
-      // and keyCode, the accent shown while composing, the letter made]
+      // bare Camoufox build, nothing driving either, typed into with
+      // xdotool, event for event alike. Chrome: Kage's Chrome as it was
+      // before F228, not measured on a Chrome nothing drives. The accent
+      // shown is GTK's simple input method's: no GTK_IM_MODULE is set in
+      // the image; a desktop that sets one (IBus) can give other events.
+      // [dead key's code, letter, its code and keyCode, the accent shown
+      // while composing, the letter made]
       const composed: [string, string, string, number, string, string][] = [
         ['Equal', 'e', 'KeyE', 69, '´', 'é'],
         ['Equal', 'i', 'KeyI', 73, '´', 'í'],
