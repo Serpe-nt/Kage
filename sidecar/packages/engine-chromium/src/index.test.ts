@@ -9,12 +9,15 @@ import type { OpenContextRequest } from '@kage/contract';
 import {
   EngineError,
   FingerprintDocumentSchema,
+  silentLog,
   type FingerprintDocument,
 } from '@kage/engine-core';
-import { describe, expect, it } from 'vitest';
+import { chromium } from 'patchright';
+import { describe, expect, it, vi } from 'vitest';
 
 import { handleDriverPromise, handleDriverPromiseEarly } from './driver-promise.js';
 import {
+  ChromiumEngine,
   CHROME_SWITCHES,
   DRIVER_SWITCHES_KEPT,
   DRIVER_SWITCHES_LEFT_OUT,
@@ -47,6 +50,15 @@ import {
   profilePaths,
   suiteVersion,
 } from './index.js';
+
+// The early handler as it is, its calls written down (F280).
+vi.mock('./driver-promise.js', async (importOriginal) => {
+  const actual = await importOriginal<{
+    handleDriverPromise: typeof handleDriverPromise;
+    handleDriverPromiseEarly: typeof handleDriverPromiseEarly;
+  }>();
+  return { ...actual, handleDriverPromiseEarly: vi.fn(actual.handleDriverPromiseEarly) };
+});
 
 const require = createRequire(import.meta.url);
 
@@ -903,12 +915,22 @@ describe('the driver’s promise (F280)', () => {
 
   it('has its handler before the first tab, from the question the tab asks as it is made', async () => {
     let called = 0;
+    // The handlers each promise of the driver's was given.
+    let caught = 0;
     const driver = {
       setRequestInterception: (): Promise<void> => {
         called += 1;
-        return Promise.reject(new Error('gone'));
+        const done = Promise.reject(new Error('gone'));
+        const own = done.catch.bind(done);
+        return Object.assign(done, {
+          catch: (handler: (reason: unknown) => unknown) => {
+            caught += 1;
+            return own(handler);
+          },
+        });
       },
     };
+    const original = driver.setRequestInterception;
     class Pages {
       constructor(readonly delegate: object) {}
       extraHTTPHeaders(): string[] {
@@ -925,7 +947,9 @@ describe('the driver’s promise (F280)', () => {
     // As the driver makes a tab: its network manager, the question, the call.
     const tab = { _networkManager: Object.create(driver) as typeof driver };
     expect(new Pages(tab).extraHTTPHeaders()).toEqual(['the page’s own']);
+    expect(driver.setRequestInterception).not.toBe(original);
     void tab._networkManager.setRequestInterception();
+    expect(caught).toBe(1);
     await expect(tab._networkManager.setRequestInterception()).rejects.toThrow('gone');
     expect(called).toBe(2);
     // A page of a side without one is asked as before.
@@ -934,6 +958,60 @@ describe('the driver’s promise (F280)', () => {
     expect(() => {
       handleDriverPromiseEarly();
     }).not.toThrow();
+  });
+
+  it('is given its handler by the engine before the browser is started', async () => {
+    const early = vi.mocked(handleDriverPromiseEarly);
+    early.mockClear();
+    // How often the handler was given as the browser is started.
+    let given: number | null = null;
+    const launch = vi.spyOn(chromium, 'launchPersistentContext').mockImplementation(() => {
+      given = early.mock.calls.length;
+      return Promise.reject(new Error('no browser in this test'));
+    });
+    const engine = new ChromiumEngine(
+      {
+        personasDir: await mkdtemp(path.join(tmpdir(), 'kage-early-')),
+        allowCrossOsClaims: false,
+        gl: 'llvmpipe',
+        selftestPages: [],
+        log: silentLog,
+      },
+      { chromePath: '/nowhere/chrome', chromeVersion: facts.browserVersion, cpus: [0, 1, 2, 3] },
+    );
+    // No display either: the test ends where the browser would start.
+    Object.assign(engine, {
+      displays: {
+        start: () =>
+          Promise.resolve({ number: 99, display: { name: ':99', stop: () => Promise.resolve() } }),
+        release: () => undefined,
+      },
+    });
+    try {
+      const { fingerprint } = await engine.generatePersona({
+        seed: SEED,
+        claimed_os: 'linux',
+        languages,
+        screen: { min_width: 1920, max_width: 1920, min_height: 1080, max_height: 1080 },
+      });
+      const document = fingerprint as FingerprintDocument;
+      await expect(
+        engine.openContext({
+          persona_id: '0199c1f2-6b7a-7c3e-9d41-2f8a5b6c7d8e',
+          fingerprint: document,
+          proxy: { server: 'http://127.0.0.1:9', username: 'u', password: 'p' },
+          locale: 'de-DE',
+          languages,
+          timezone: 'Europe/Berlin',
+          geolocation: null,
+          screen: document.native.screen,
+          profile_dir: 'personas/early',
+        }),
+      ).rejects.toThrow('no browser in this test');
+    } finally {
+      launch.mockRestore();
+    }
+    expect(given).toBe(1);
   });
 
   it('is refused before the first tab where the driver’s page asks no such question', () => {
