@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Records in the Rust SBOMs what cargo-cyclonedx cannot see (ADR 0022):
+// Records in the SBOMs of the Rust crates and of the kage image what
+// cargo-cyclonedx and syft cannot see (ADR 0022):
 // btls-sys bundles BoringSSL, which Kage builds statically into the binary
 // from the tree scripts/boringssl-source.sh derives, with Kage's patches. The
 // btls-sys component of every SBOM that has one gains BoringSSL as a
@@ -9,6 +10,7 @@
 //   node scripts/sbom-boringssl.mjs target/sbom/*.cdx.json
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 /** BoringSSL's licence, as the LICENSE of the tree btls-sys 0.5.6 ships. */
 export const BORINGSSL_LICENSE = 'Apache-2.0';
@@ -57,7 +59,7 @@ export function annotate(bom, patches) {
   return found;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const patches = kagePatches();
   let total = 0;
   for (const file of process.argv.slice(2)) {
