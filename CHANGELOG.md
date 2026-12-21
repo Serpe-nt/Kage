@@ -230,8 +230,9 @@ version's date is the day, in UTC, its tag was made.
   reload, without an alert; the two other policy files refuse an empty
   file. Such a reload is refused now, with the `policy_reload_failed`
   alert and `422` from `POST /v1/admin/policies/reload`, and the policy in
-  force stays. At start an empty file is still the built-in defaults;
-  `domains: {}` clears every entry.
+  force stays. At start an empty file is still the built-in defaults, and
+  while those are in force an empty file keeps no reload of the other two
+  files; `domains: {}` clears every entry.
 
 - **The stop for the lock ends as soon as its work is done, and a lock lost
   during a stop is heard (F267).** A server that lost its database's lock
@@ -240,13 +241,13 @@ version's date is the day, in UTC, its tag was made.
   `database.connect_timeout`. The fence now ends that test at once, and
   an idle connection is still tested before it is lent. A server that
   was already stopping at a signal when it lost the lock now stops for
-  the lock: the pages of a wind-down under way are cut at once and the
-  20 s bound and its watchdog hold. A request whose API key, or a new
+  the lock, until its browsers are closed: the pages of a wind-down under
+  way are cut at once and the 20 s bound and its watchdog hold. A request whose API key, or a new
   session whose site's scout, could not be looked up because the database
   was out of reach answers `503 unavailable` instead of `500 internal`.
 
 - **A page that is itself a server error is its own site's (F236).** When
-  such a page's tab was then sent on to an address that never answered,
+  such a page then sent its tab on to an address that never answered,
   the server error was booked to that address and could pause it instead
   of the site that failed. The OpenAPI document now says that the
   operator's `http.max_body_bytes` caps a request's `max_body_bytes`.

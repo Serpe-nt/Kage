@@ -148,19 +148,23 @@ impl PolicySet {
     ///
     /// Fails when a file cannot be read or the set does not validate.
     pub fn load(dir: &Path) -> Result<Self, PolicyLoadError> {
-        Self::load_as(dir, Loading::Start)
+        Self::load_over(dir, None)
     }
 
-    /// Reads and validates the three files in `dir`, as a start or as a
-    /// reload: on a reload an empty `domains.yaml` is refused, so that it
-    /// changes nothing (F127).
-    fn load_as(dir: &Path, loading: Loading) -> Result<Self, PolicyLoadError> {
+    /// Reads and validates the three files in `dir`, to replace the domain
+    /// policies `in_force` when there are any: an empty `domains.yaml` is
+    /// refused then, so that it changes nothing (F127). Where the built-in
+    /// defaults are in force an empty file says the same, and the two other
+    /// files are read.
+    fn load_over(dir: &Path, in_force: Option<&DomainPolicies>) -> Result<Self, PolicyLoadError> {
         let read = |name: &str| {
             let path = dir.join(name);
             std::fs::read_to_string(&path).map_err(|source| PolicyLoadError::Read { path, source })
         };
         let domains = read(DOMAINS_FILE)?;
-        if loading == Loading::Reload && DomainPolicies::is_empty_document(&domains) {
+        if in_force.is_some_and(|policies| *policies != DomainPolicies::default())
+            && DomainPolicies::is_empty_document(&domains)
+        {
             return Err(PolicyLoadError::Domains {
                 path: dir.join(DOMAINS_FILE),
                 source: PolicyError::EmptyOnReload,
@@ -170,16 +174,6 @@ impl PolicySet {
         let signatures = read(SIGNATURES_FILE)?;
         Self::from_yaml(dir, &domains, &pacing, &signatures)
     }
-}
-
-/// Whether the files are read with no policy in force yet, or to replace
-/// the one in force.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Loading {
-    /// At start: an empty `domains.yaml` is the built-in defaults.
-    Start,
-    /// A reload: an empty `domains.yaml` changes nothing (F127).
-    Reload,
 }
 
 /// The policy in force, replaceable while the process runs.
@@ -253,7 +247,7 @@ impl PolicyStore {
 
     /// Reads the directory and checks it as this store checks a reload.
     fn read(&self) -> Result<PolicySet, PolicyLoadError> {
-        let set = PolicySet::load_as(&self.dir, Loading::Reload)?;
+        let set = PolicySet::load_over(&self.dir, Some(&self.current().domains))?;
         if let Some(bound) = self.cache_bound {
             set.check_cache_bound(&self.dir, bound)?;
         }
@@ -741,6 +735,21 @@ rules:
 
         assert_eq!(store.current().domains.domains().len(), 0);
         assert_eq!(alerts.alerts().len(), 0);
+
+        // It has nothing to lose on a reload: a change of another file is
+        // taken, though `domains.yaml` is empty still.
+        let pacing = dir.path().join(PACING_FILE);
+        let profiles = std::fs::read_to_string(&pacing).unwrap();
+        std::fs::write(&pacing, format!("{profiles}\n# edited\n")).unwrap();
+        store.reload().unwrap();
+        assert_eq!(alerts.alerts().len(), 0);
+
+        // Once an entry is in force, an empty file is refused again.
+        std::fs::write(dir.path().join(DOMAINS_FILE), DOMAINS).unwrap();
+        store.reload().unwrap();
+        std::fs::write(dir.path().join(DOMAINS_FILE), "").unwrap();
+        store.reload().unwrap_err();
+        assert_eq!(store.current().domains.domains().len(), 1);
     }
 
     #[test]

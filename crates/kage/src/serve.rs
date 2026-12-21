@@ -80,6 +80,11 @@ const FENCED_STOP_WITHIN: Duration = Duration::from_secs(8);
 /// How long the browsers may take to close after that.
 const FENCED_ENGINE_STOP_WITHIN: Duration = Duration::from_secs(4);
 
+/// How long a clean stop waits for the store's connections to close: all
+/// that used them has ended, so only a network that was cut meanwhile
+/// makes it wait, and Postgres then ends the sessions itself.
+const CLOSE_WITHIN: Duration = Duration::from_secs(5);
+
 /// How long a server that stopped for its lock tries to end its own
 /// sessions in the database on its way out (QA round four lock-02).
 const OWN_SESSIONS_WITHIN: Duration = Duration::from_secs(3);
@@ -276,6 +281,8 @@ pub(crate) async fn run(config: Config, bind: Option<SocketAddr>) -> anyhow::Res
         }
     };
 
+    // The lock is watched until the browsers are closed (F267).
+    let last_loss = lock_lost.clone();
     let served = serve_api(
         &config,
         bind,
@@ -291,24 +298,10 @@ pub(crate) async fn run(config: Config, bind: Option<SocketAddr>) -> anyhow::Res
         task.abort();
     }
     // After the manager's own work stopped: what waits is refused, the
-    // browsers are closed and the last byte counts are written. A fenced
-    // store writes none of them, and the browsers get a bound.
-    if let Some((engine, _)) = started.engine {
-        if store.fenced() {
-            // A fenced store writes no count: waiting for what the proxies
-            // still send gains nothing and would eat the bound the browsers
-            // have to close in (review of #114).
-            engine.forwarder.set_drain(Duration::ZERO);
-            if tokio::time::timeout(FENCED_ENGINE_STOP_WITHIN, engine.stop())
-                .await
-                .is_err()
-            {
-                tracing::warn!("the browsers had not closed in time; the server exits");
-            }
-        } else {
-            engine.stop().await;
-        }
-    }
+    // browsers are closed and the last byte counts are written.
+    let engine = started.engine.map(|(engine, _)| engine);
+    let lost_meanwhile = stop_the_engine(&store, engine, last_loss).await;
+    let served = served.map(|lost| lost.or(lost_meanwhile));
     retention.abort();
     recorder.abort();
     // Last: the lock goes with its connection.
@@ -355,13 +348,13 @@ async fn ended(
         Ok(lost) => lost,
         Err(error) => {
             if !store.fenced() {
-                store.close().await;
+                close_the_store(store.close()).await;
             }
             return Err(error);
         }
     };
     let Some(lost) = lost else {
-        store.close().await;
+        close_the_store(store.close()).await;
         return Ok(());
     };
     // The store is fenced: its pool would wait for connections a cut
@@ -386,6 +379,18 @@ async fn ended(
     match lost {
         LockLoss::Taken => Err(LockTaken { sessions }.into()),
         LockLoss::Unconfirmed { after } => Err(LockUnconfirmed { after, sessions }.into()),
+    }
+}
+
+/// Waits for the store's connections to close (`closing`), for at most
+/// [`CLOSE_WITHIN`]: a connection a cut network holds would keep a server
+/// that has nothing left to do (F267).
+async fn close_the_store(closing: impl Future<Output = ()>) {
+    if tokio::time::timeout(CLOSE_WITHIN, closing).await.is_err() {
+        tracing::warn!(
+            within_s = CLOSE_WITHIN.as_secs(),
+            "the database's connections had not closed in time; the server exits"
+        );
     }
 }
 
@@ -942,7 +947,8 @@ async fn finish_the_stop(
         why
     } else {
         tokio::select! {
-            ended = &mut stopping => return ended.map(|()| None),
+            // The lock first: a loss heard as the work ends counts.
+            biased;
             why = lock_lost => {
                 tracing::warn!(
                     ?why,
@@ -950,6 +956,7 @@ async fn finish_the_stop(
                 );
                 why
             }
+            ended = &mut stopping => return ended.map(|()| None),
         }
     };
     for_the_lock(why);
@@ -964,6 +971,83 @@ async fn finish_the_stop(
         cut();
     }
     Ok(Some(why))
+}
+
+/// Stops the engine, the last of a server's work. A fenced store writes no
+/// last byte counts, and the browsers get a bound, also when the lock is
+/// lost only now (`lock_lost`, F267), which is then returned.
+async fn stop_the_engine(
+    store: &Store,
+    engine: Option<Engine>,
+    lock_lost: watch::Receiver<Option<LockLoss>>,
+) -> Option<LockLoss> {
+    let forwarder = engine.as_ref().map(|engine| Arc::clone(&engine.forwarder));
+    let drain_nothing = || {
+        // A fenced store writes no count: waiting for what the proxies
+        // still send gains nothing and would eat the bound the browsers
+        // have to close in (review of #114).
+        if let Some(forwarder) = &forwarder {
+            forwarder.set_drain(Duration::ZERO);
+        }
+    };
+    let fenced = store.fenced();
+    if fenced {
+        drain_nothing();
+    }
+    close_the_browsers(
+        async {
+            if let Some(engine) = engine {
+                engine.stop().await;
+            }
+        },
+        fenced,
+        lost_lock(lock_lost),
+        |loss| {
+            store.fence();
+            drain_nothing();
+            arm_the_watchdog(LOCK_STOP_WITHIN, lock_exit_code(loss));
+        },
+    )
+    .await
+}
+
+/// Closes the browsers (`closing`), the last of a server's work. A server
+/// whose store is `fenced` already gives them [`FENCED_ENGINE_STOP_WITHIN`].
+/// Another waits as long as they take, unless the lock is lost meanwhile
+/// (`lock_lost`): `for_the_lock` is told, the browsers get that bound from
+/// then on, and the loss is returned, since it is what the server ends by
+/// (F267: the lock was no longer watched here, and a last write into a cut
+/// network could hold the server past its bound).
+async fn close_the_browsers(
+    closing: impl Future<Output = ()>,
+    fenced: bool,
+    lock_lost: impl Future<Output = LockLoss>,
+    for_the_lock: impl FnOnce(LockLoss),
+) -> Option<LockLoss> {
+    tokio::pin!(closing);
+    let mut lost = None;
+    if !fenced {
+        tokio::select! {
+            biased;
+            why = lock_lost => {
+                tracing::warn!(
+                    ?why,
+                    "the server lost its database's lock while its browsers closed: it stops \
+                     for the lock"
+                );
+                for_the_lock(why);
+                lost = Some(why);
+            }
+            () = &mut closing => return None,
+        }
+    }
+    if tokio::time::timeout(FENCED_ENGINE_STOP_WITHIN, closing)
+        .await
+        .is_err()
+    {
+        tracing::warn!("the browsers had not closed in time; the server exits");
+    }
+    lost
 }
 
 /// Resolves with why the lock was lost, once the keeper says so; a keeper
@@ -1971,6 +2055,96 @@ mod lock_tests {
         assert_eq!(*told.lock().unwrap(), [loss]);
         assert_eq!(*cut.lock().unwrap(), 1);
         assert_eq!(started.elapsed(), lost_after + super::FENCED_STOP_WITHIN);
+    }
+
+    /// F267 (the lane's review): the lock is watched while the browsers
+    /// close, too. A loss then fences the store, arms the watchdog, bounds
+    /// the browsers from that moment and is what the server ends by.
+    #[tokio::test(start_paused = true)]
+    async fn a_lock_lost_while_the_browsers_close_bounds_them() {
+        let told = Mutex::new(Vec::new());
+        let lost_after = Duration::from_secs(30);
+        let started = tokio::time::Instant::now();
+
+        let lost = super::close_the_browsers(
+            std::future::pending(),
+            false,
+            async {
+                tokio::time::sleep(lost_after).await;
+                LockLoss::Taken
+            },
+            |loss| told.lock().unwrap().push(loss),
+        )
+        .await;
+
+        assert_eq!(lost, Some(LockLoss::Taken));
+        assert_eq!(*told.lock().unwrap(), [LockLoss::Taken]);
+        assert_eq!(
+            started.elapsed(),
+            lost_after + super::FENCED_ENGINE_STOP_WITHIN
+        );
+    }
+
+    /// Browsers that close in time end a clean stop; those of a store that
+    /// was fenced before get the bound at once, and nothing is told twice.
+    #[tokio::test(start_paused = true)]
+    async fn browsers_get_a_bound_only_when_the_lock_is_lost() {
+        let closed_after = Duration::from_secs(60);
+        let started = tokio::time::Instant::now();
+        let lost = super::close_the_browsers(
+            tokio::time::sleep(closed_after),
+            false,
+            std::future::pending(),
+            |_| panic!("no stop for the lock"),
+        )
+        .await;
+        assert_eq!(lost, None);
+        assert_eq!(started.elapsed(), closed_after);
+
+        let started = tokio::time::Instant::now();
+        let lost = super::close_the_browsers(
+            std::future::pending(),
+            true,
+            std::future::ready(LockLoss::Taken),
+            |_| panic!("the stop for the lock began before"),
+        )
+        .await;
+        assert_eq!(lost, None);
+        assert_eq!(started.elapsed(), super::FENCED_ENGINE_STOP_WITHIN);
+    }
+
+    /// A lock lost in the moment the work ends is heard, by either part of
+    /// the stop, every time.
+    #[tokio::test(start_paused = true)]
+    async fn a_lock_lost_as_the_work_ends_is_heard() {
+        for _ in 0..50 {
+            let stopped = super::finish_the_stop(
+                std::future::ready(Ok(())),
+                None,
+                std::future::ready(LockLoss::Taken),
+                |_| {},
+                || panic!("nothing is cut"),
+            )
+            .await
+            .unwrap();
+            assert_eq!(stopped, Some(LockLoss::Taken));
+            let lost = super::close_the_browsers(
+                std::future::ready(()),
+                false,
+                std::future::ready(LockLoss::Taken),
+                |_| {},
+            )
+            .await;
+            assert_eq!(lost, Some(LockLoss::Taken));
+        }
+    }
+
+    /// Connections a cut network holds do not keep a server that is done.
+    #[tokio::test(start_paused = true)]
+    async fn the_stores_connections_get_a_bound_to_close_in() {
+        let started = tokio::time::Instant::now();
+        super::close_the_store(std::future::pending()).await;
+        assert_eq!(started.elapsed(), super::CLOSE_WITHIN);
     }
 
     /// A stop at a signal that ends before the lock is lost is no stop for

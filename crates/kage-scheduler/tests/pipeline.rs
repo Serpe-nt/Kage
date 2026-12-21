@@ -1592,6 +1592,31 @@ async fn a_page_that_is_itself_a_server_error_is_its_own_sites_though_its_click_
     world.shut_down().await;
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_goto_that_failed_behind_a_failed_page_is_the_later_sites() {
+    // The edge of F236 (its lane's review): the shop's page answered 503,
+    // and the flow's next step was a `goto`, not something the page did.
+    // The site it went to never answered, and that is its own (F162).
+    let mut world = World::with(4, false, DEFAULT_DOMAINS, &[]);
+    for _ in 0..3 {
+        let mut output = click_to_a_later_site_timed_out();
+        output.status = Some(503);
+        output.flow = later_site_timed_out().flow;
+        world.script.then(output);
+        let report = world.pipeline.fetch(across()).await.unwrap();
+        assert_eq!(report.outcome, Outcome::Timeout, "{:?}", report.reason);
+    }
+    let paused_at = world.now();
+    let shop = next_page_waited(&mut world, "shop.example", paused_at).await;
+    assert!(shop < Span::seconds(30), "the shop waited: {shop}");
+    let later = next_page_waited(&mut world, "pay.example", paused_at).await;
+    assert!(
+        later >= Span::seconds(29),
+        "the later site did not wait: {later}"
+    );
+    world.shut_down().await;
+}
+
 /// A flow whose `goto` asked a site that redirected at once to `pay.example`
 /// (QA round four, sched-01).
 fn redirected_across() -> FetchOrder {

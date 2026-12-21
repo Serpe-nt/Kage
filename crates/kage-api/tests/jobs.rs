@@ -1475,6 +1475,64 @@ async fn a_server_that_may_have_lost_its_lock_cuts_the_page_under_way_at_once() 
     api.shut_down().await;
 }
 
+/// F267: a server that stopped at a signal waits for the page under way
+/// (`jobs.wind_down`, 150 s by default). When it loses its database's lock
+/// meanwhile, that wait ends and the page is cut at once.
+#[tokio::test]
+async fn a_wind_down_under_way_is_cut_when_the_lock_is_lost() {
+    let rules = "defaults: { pacing: fast, active_hours: ignore }\ndomains: {}\n";
+    let mut api = Api::start_with(2, 149, rules, |config| {
+        quick(config);
+        config.scheduler.sync_wall_time = HumanDuration::new(Duration::from_millis(300));
+        config.jobs.wind_down = HumanDuration::new(Duration::from_secs(150));
+    })
+    .await;
+    let token = api.key(&[Scope::Fetch, Scope::Jobs]).await;
+    Mock::given(method("GET"))
+        .and(path("/slow"))
+        .respond_with(page("Slow").set_delay(Duration::from_secs(8)))
+        .mount(&api.lab.site)
+        .await;
+    let work = Background::worker_only(&api.state);
+    let reply = api
+        .post(
+            &token,
+            "/v1/fetch",
+            &json!({ "url": Api::url("/slow"), "level": 1 }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::ACCEPTED, "{:?}", reply.json());
+    let request: RequestId = reply.json()["id"].as_str().unwrap().parse().unwrap();
+
+    // The wind-down began before the lock was lost, and still waits then.
+    let state = api.state.clone();
+    let lost = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        state.stop_at_once();
+        std::time::Instant::now()
+    };
+    let ((), lost_at) = tokio::join!(work.stop(), lost);
+    assert!(
+        lost_at.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        lost_at.elapsed()
+    );
+    let attempts = api
+        .lab
+        .store()
+        .attempts()
+        .list_for_request(request)
+        .await
+        .unwrap();
+    assert_eq!(attempts.len(), 1, "{attempts:?}");
+    assert_eq!(
+        attempts[0].reason.as_deref(),
+        Some("interrupted"),
+        "{attempts:?}"
+    );
+    api.shut_down().await;
+}
+
 /// F249: the lease is the fencing token. A runner whose lease another
 /// claim took while its page was being read writes nothing of the job when
 /// the page comes back: the item stays as the new holder found it, the job

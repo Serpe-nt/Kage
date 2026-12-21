@@ -1009,8 +1009,9 @@ status). Three 5xx or timeouts in a row from one domain pause it for 30 s,
 doubling to 10 min (`scheduler.server_errors`), with no cooldown and no
 breaker count; a fetch the pause holds is refused, and a job's item waits,
 with the reason `server_errors` (§16.6). A page that is itself a 5xx is
-its own site's, even when its tab was then sent on to an address that
-never answered (F236). An attempt that
+its own site's, even when it then sent its tab on to an address that
+never answered (F236); a flow's own `goto` that finds no answer is the
+site's it went to, whatever page came before. An attempt that
 failed before the site had a say counts nothing toward that row and ends
 none: a proxy that could not be reached, did not answer, refused the
 provider's credential (`407` with the `Proxy-Authenticate` a proxy that
@@ -4251,7 +4252,8 @@ decision. A server that was already stopping at a signal when it decided
 so stops for the lock from then on in the same way: a wind-down under way
 cuts its pages at once, the watchdog below is armed and the bounds count
 from the decision (F267; before, nothing watched the lock once a signal
-came). The parts of the 20 s: 8 s for what runs to end, 4 s for the browsers, 3 s for its
+came). The lock is watched until the browsers are closed; what a clean
+stop has left then, closing its connections to the database, gets 5 s. The parts of the 20 s: 8 s for what runs to end, 4 s for the browsers, 3 s for its
 sessions, 2 s for its last traces and 1 s for the runtime's blocking
 threads, which are not waited for past it, leave 2 s for what runs
 between them (QA round four F258: the parts were the whole 20 s, and a
@@ -4664,11 +4666,11 @@ most ten years, `3650d`, as everywhere a duration is read: QA round three
 api-08); an invalid file keeps the last good policy and raises an alert,
 and at start it is refused. An empty `domains.yaml` (no key: blank
 lines, comments, document markers or a null) is the built-in defaults at
-start
-and, on a reload, is refused as invalid: a writer's moment between
+start and, on a reload, is refused as invalid: a writer's moment between
 truncating the file and writing it changes nothing, as with the two other
 files, which refuse an empty file; `domains: {}` clears every entry
-(F127).
+(F127). While the built-in defaults are what is in force, an empty file
+says the same and is not refused, so that the two other files reload.
 
 ---
 

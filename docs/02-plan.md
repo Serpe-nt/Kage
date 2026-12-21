@@ -1724,7 +1724,8 @@ order of severity (the report's "Proposed plan items" names the rows):
   a null: an empty file, comments and markers alone, `~`, a BOM) is
   refused as an invalid file, with the alert, and the policy in force
   stays; at start such a file is still the built-in defaults, as there
-  is no policy in force yet. `domains: {}` clears every entry.
+  is no policy in force yet, and while those defaults are in force an
+  empty file is no error. `domains: {}` clears every entry.
 - **F128 (fixed by [Serpe-nt/Kage#65](https://github.com/Serpe-nt/Kage/pull/65)):** a client that hangs up leaves the queue, and
   `kage_api_requests_in_flight` comes down (sched-02, sched-03).
 - **F129 (fixed by [Serpe-nt/Kage#59](https://github.com/Serpe-nt/Kage/pull/59)):** one backoff cycle per backoff, whatever an operator probes
@@ -2340,7 +2341,9 @@ Rounds D to F and their reviews found these:
   request's `max_body_bytes` description does not say the operator's limit
   caps it. `shown_by` takes the address that never answered only when the
   shown page is not itself a 5xx (test
-  `a_page_that_is_itself_a_server_error_is_its_own_sites_though_its_click_went_on`);
+  `a_page_that_is_itself_a_server_error_is_its_own_sites_though_its_click_went_on`),
+  or when it was the flow's own `goto` that failed, which stays the later
+  site's (F162);
   `fetching.md` names `policies/domains.yaml` instead; `api.md` and §8.3
   name `server_errors`; the fetch's and a flow job's `max_body_bytes` say
   that `http.max_body_bytes` caps them (OpenAPI regenerated).
@@ -2616,12 +2619,13 @@ What the round's fixes, reviews and runs found:
   once (`kage-store` `fence.rs`). A lock lost while a signal's stop is
   under way makes it a stop for the lock: the fence, a wind-down cut at
   once (`Pipeline::hurry_wind_down`) and the watchdog, its bounds
-  counted from the decision (`serve.rs` `finish_the_stop`). The key's
-  and a session's scout lookups answer `503 unavailable` (`auth.rs`,
-  `sessions.rs`, the shared 503 of every keyed operation). Left as it
-  was: a statement already sent on a connection in use, which the 8 s
-  bound, and a TCP connect under way at the fence, which
-  `database.connect_timeout` bounds.
+  counted from the decision (`serve.rs` `finish_the_stop`), until the
+  browsers are closed (`close_the_browsers`: the lane's review found the
+  lock unwatched there). The key's and a session's scout lookups answer
+  `503 unavailable` (`auth.rs`, `sessions.rs`, the shared 503 of every
+  keyed operation). Left as it was: a statement already sent on a
+  connection in use, which the 8 s bound, and a TCP connect under way at
+  the fence, which `database.connect_timeout` bounds.
 - **F268 (low):** of a job's retry that waits by itself: a proxy's failure
   does not end the wait; a crawl whose visitor changes asks once more; a
   counted retry waits with a site whose budget is held; the expired reason

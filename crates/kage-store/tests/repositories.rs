@@ -1331,7 +1331,7 @@ async fn audit_events_older_than_the_retention_are_swept_in_batches() {
         kept.push(inside.id);
     }
 
-    // Batches of three: three full ones and a last of one.
+    // Batches of three: two full ones and a last of one.
     assert_eq!(audit.delete_before(cutoff, 3).await.unwrap(), 7);
     let left: Vec<_> = audit
         .list(None, 50)
