@@ -5179,17 +5179,31 @@ export function defineParitySuite(subject: ParitySubject): void {
           await site.reset();
           const page = named(opens(how, '/held'));
           const began = Date.now();
-          const run = await flow(context, {
-            behavior: { seed: SEEDS.first },
-            timeout_ms: 60_000,
-            actions: [
-              { action: 'goto', url: page },
-              { action: 'wait_for', ms: 500 },
-              { action: 'click', selector: '#open' },
-              { action: 'wait_for', ms: 3000 },
-              { action: 'type', selector: '#q', text: 'hi' },
-            ],
-          });
+          // When each step ended: the come-back is told before the type step begins.
+          const ended: number[] = [];
+          const events: FlowEvent[] = [];
+          await context.flow(
+            {
+              capture: NO_CAPTURE,
+              behavior: { seed: SEEDS.first },
+              timeout_ms: 60_000,
+              actions: [
+                { action: 'goto', url: page },
+                { action: 'wait_for', ms: 500 },
+                { action: 'click', selector: '#open' },
+                { action: 'wait_for', ms: 3000 },
+                { action: 'type', selector: '#q', text: 'hi' },
+              ],
+            },
+            env,
+            (event) => {
+              if (event.type === 'step') {
+                ended.push(Date.now());
+              }
+              events.push(event);
+            },
+          );
+          const run = { steps: events.filter((event) => event.type === 'step') };
           await sleep(500);
           const reports = (await site.reports()).filter((report) => report['page'] === 'opener');
           const opened = (await site.requests()).find((request) =>
@@ -5218,19 +5232,36 @@ export function defineParitySuite(subject: ParitySubject): void {
           });
           expect(run.steps.map((step) => step.error)).toEqual([null, null, null, null, null]);
           expect(keys).toBe('hi');
-          // From the press (the tab is asked for some 10 ms after it) to before the hand
-          // moves to type: the focus the press gave its button comes before.
+          // From the press (the tab is asked for some 10 ms after it) to the type step,
+          // which begins as the rest after the press ends: the focus the press gave its
+          // button comes before. Not a time of its own: the look takes up to 2 s from
+          // when the browser tells of the tab, and on a busy runner the come-back was
+          // told past a fixed bound of 2.8 s (F287).
+          const typing = (ended[3] ?? Number.POSITIVE_INFINITY) - (opened?.at ?? began);
           const during = seen.filter(
-            (event) => event.after_open_ms > -60 && event.after_open_ms < 2800,
+            (event) => event.after_open_ms > -60 && event.after_open_ms < typing,
           );
           const kinds = (events: typeof seen) =>
             [...new Set(events.map((event) => event.type))].sort();
           const press = during.filter((event) => event.after_open_ms < 250);
           const back = during.filter((event) => event.after_open_ms >= 250);
-          expect([how, kinds(press), kinds(back)]).toEqual([
+          // Firefox tells the page that the pointer is over it again as the page is put
+          // in front in most looks, not in all: in some it is told only once the hand
+          // moves to type. A stock Firefox 156 that nothing drives, a person's hand
+          // going back by the keyboard, told it in 8 of 10 looks (measured); the
+          // suite's runs on Camoufox in about one in two (F287).
+          const maybe = subject.name === 'firefox' ? ['mouseenter', 'mouseover', 'pointerenter'] : [];
+          const pointer = kinds(back).filter((type) => maybe.includes(type));
+          expect([
+            how,
+            kinds(press),
+            kinds(back).filter((type) => !maybe.includes(type)),
+            pointer.length === 0 ? maybe : pointer,
+          ]).toEqual([
             how,
             told[subject.name]?.[how]?.press,
-            told[subject.name]?.[how]?.back,
+            told[subject.name]?.[how]?.back.filter((type) => !maybe.includes(type)),
+            maybe,
           ]);
           // Not before the look's time, and no more than one `focus`, at the document.
           expect(back[0]?.after_open_ms).toBeGreaterThanOrEqual(HUMAN_BOUNDS.emptyTabMs[0] - 100);
