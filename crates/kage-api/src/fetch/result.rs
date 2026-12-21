@@ -450,7 +450,10 @@ pub(crate) struct FetchResult {
     /// the status of this answer is 200 whenever a fetch was made.
     pub(crate) outcome: OutcomeField,
     /// Why it ended without the site's verdict, as a stable name:
-    /// `no_persona` (no persona can start in time), `domain_paused`,
+    /// `no_persona` (no persona can start in time), `level_unavailable`
+    /// (level 1 that only personas of a browser major without a verified
+    /// http profile may serve, never asked again; ADR 0017),
+    /// `domain_paused`,
     /// `server_errors` (the site paused itself with its own 5xx and
     /// timeouts, at any level: the pause ends after the fetch would have
     /// waited; `retry_at` is its end), `crawl_delay` (level 0 keeps to
