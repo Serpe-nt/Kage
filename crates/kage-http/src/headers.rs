@@ -301,8 +301,12 @@ impl Identity {
             }),
             (hints, _) => hints,
         };
-        let accept_language = HeaderValue::from_str(&accept_language(choice.family(), languages)?)
-            .map_err(|_| HeaderError::InvalidIdentity("Accept-Language"))?;
+        let accept_language = HeaderValue::from_str(&accept_language(
+            choice.family(),
+            choice.major(),
+            languages,
+        )?)
+        .map_err(|_| HeaderError::InvalidIdentity("Accept-Language"))?;
         Ok(Self {
             family: choice.family(),
             user_agent,
@@ -329,12 +333,21 @@ impl Identity {
     }
 }
 
-/// The `Accept-Language` value a browser of `family` derives from a list of
-/// languages, most preferred first.
+/// The first Firefox major that weights its languages the way Chrome does
+/// (Mozilla bug 2000765, in `FIREFOX_147_0_RELEASE` and not in 146.0.1):
+/// `rust_prepare_accept_languages` in `netwerk/base/rust-helper` lowers the
+/// weight by 0.1 per language and never below 0.1. Firefox 156 sends
+/// `en-US,en;q=0.9` (the capture of Camoufox 156.0.1 and a stock Firefox
+/// 156.0.1).
+pub const FIREFOX_CHROME_LIKE_LANGUAGES_SINCE: u32 = 147;
+
+/// The `Accept-Language` value a browser of `family` at browser major
+/// `major` derives from a list of languages, most preferred first.
 ///
-/// Chrome lowers the weight by 0.1 per language and never below 0.1:
-/// `de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7`. Firefox spreads the weights
-/// evenly over the list and rounds to one decimal:
+/// Chrome, and Firefox since [`FIREFOX_CHROME_LIKE_LANGUAGES_SINCE`], lower
+/// the weight by 0.1 per language and never below 0.1:
+/// `de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7`. Firefox before 147 spread the
+/// weights evenly over the list and rounded to one decimal:
 /// `de,en-US;q=0.7,en;q=0.3`.
 ///
 /// # Errors
@@ -343,8 +356,10 @@ impl Identity {
 /// tag.
 pub fn accept_language<L: AsRef<str>>(
     family: Family,
+    major: u32,
     languages: &[L],
 ) -> Result<String, HeaderError> {
+    let evenly = family == Family::Firefox && major < FIREFOX_CHROME_LIKE_LANGUAGES_SINCE;
     if languages.is_empty() {
         return Err(HeaderError::NoLanguages);
     }
@@ -369,22 +384,19 @@ pub fn accept_language<L: AsRef<str>>(
         if index == 0 {
             continue;
         }
-        match family {
-            Family::Chrome => {
-                let tenths = 10_usize.saturating_sub(index).max(1);
-                let _ = write!(value, ";q=0.{tenths}");
+        if evenly {
+            // q = 1 - index / count, to one decimal for up to ten
+            // languages and to two beyond, rounded half up.
+            let scale = if count <= 10 { 10 } else { 100 };
+            let scaled = (((count - index) * scale * 2 + count) / (count * 2)).max(1);
+            if scale == 10 {
+                let _ = write!(value, ";q=0.{scaled}");
+            } else {
+                let _ = write!(value, ";q=0.{scaled:02}");
             }
-            Family::Firefox => {
-                // q = 1 - index / count, to one decimal for up to ten
-                // languages and to two beyond, rounded half up.
-                let scale = if count <= 10 { 10 } else { 100 };
-                let scaled = (((count - index) * scale * 2 + count) / (count * 2)).max(1);
-                if scale == 10 {
-                    let _ = write!(value, ";q=0.{scaled}");
-                } else {
-                    let _ = write!(value, ";q=0.{scaled:02}");
-                }
-            }
+        } else {
+            let tenths = 10_usize.saturating_sub(index).max(1);
+            let _ = write!(value, ";q=0.{tenths}");
         }
     }
     Ok(value)
@@ -1167,9 +1179,9 @@ mod tests {
     use url::Url;
 
     use super::{
-        CallerHeaders, DEFAULT_LANGUAGES, FORWARDING_HEADERS, FetchSite, HeaderError, HeaderPlan,
-        Identity, IdentityOverride, MAX_CALLER_HEADERS, RequestKind, accept_language, build,
-        denied_reason, title_case,
+        CallerHeaders, DEFAULT_LANGUAGES, FIREFOX_CHROME_LIKE_LANGUAGES_SINCE, FORWARDING_HEADERS,
+        FetchSite, HeaderError, HeaderPlan, Identity, IdentityOverride, MAX_CALLER_HEADERS,
+        RequestKind, accept_language, build, denied_reason, title_case,
     };
     use crate::profile::{Family, ProfileChoice};
 
@@ -1370,7 +1382,8 @@ mod tests {
             ]
         );
         let (headers, _) = case.built();
-        assert_eq!(headers["accept-language"], "en-US,en;q=0.5");
+        // Firefox 151 weights its languages the way Chrome does (since 147).
+        assert_eq!(headers["accept-language"], "en-US,en;q=0.9");
         assert_eq!(headers["te"], "trailers");
         assert!(!headers.contains_key("sec-ch-ua"));
     }
@@ -1926,8 +1939,13 @@ mod tests {
 
     #[test]
     fn accept_language_is_written_the_way_each_browser_writes_it() {
-        let chrome = |languages: &[&str]| accept_language(Family::Chrome, languages).unwrap();
-        let firefox = |languages: &[&str]| accept_language(Family::Firefox, languages).unwrap();
+        let chrome = |languages: &[&str]| accept_language(Family::Chrome, 149, languages).unwrap();
+        // Firefox before 147 spread the weights; since 147 it weights them
+        // like Chrome (Mozilla bug 2000765).
+        let old_firefox =
+            |languages: &[&str]| accept_language(Family::Firefox, 146, languages).unwrap();
+        let firefox =
+            |languages: &[&str]| accept_language(Family::Firefox, 156, languages).unwrap();
 
         assert_eq!(chrome(&["en-US", "en"]), "en-US,en;q=0.9");
         assert_eq!(
@@ -1937,32 +1955,89 @@ mod tests {
         assert_eq!(chrome(&["fr"]), "fr");
         let twelve: Vec<String> = (0..12).map(|index| format!("x{index}")).collect();
         assert!(
-            accept_language(Family::Chrome, &twelve)
+            accept_language(Family::Chrome, 155, &twelve)
                 .unwrap()
-                .ends_with("x10;q=0.1,x11;q=0.1")
+                .ends_with("x9;q=0.1,x10;q=0.1,x11;q=0.1")
         );
 
-        assert_eq!(firefox(&["en-US", "en"]), "en-US,en;q=0.5");
-        assert_eq!(firefox(&["de", "en-US", "en"]), "de,en-US;q=0.7,en;q=0.3");
+        assert_eq!(old_firefox(&["en-US", "en"]), "en-US,en;q=0.5");
         assert_eq!(
-            firefox(&["fr", "fr-FR", "en-US", "en"]),
+            old_firefox(&["de", "en-US", "en"]),
+            "de,en-US;q=0.7,en;q=0.3"
+        );
+        assert_eq!(
+            old_firefox(&["fr", "fr-FR", "en-US", "en"]),
             "fr,fr-FR;q=0.8,en-US;q=0.5,en;q=0.3"
         );
-        assert_eq!(firefox(&["it"]), "it");
-        let value = accept_language(Family::Firefox, &twelve).unwrap();
+        assert_eq!(old_firefox(&["it"]), "it");
+        let value = accept_language(Family::Firefox, 144, &twelve).unwrap();
         assert!(value.starts_with("x0,x1;q=0.92,x2;q=0.83"), "{value}");
         assert!(value.ends_with("x11;q=0.08"), "{value}");
 
+        // The documented example of `rust_prepare_accept_languages`, and
+        // what Firefox 156 sent the echo.
+        assert_eq!(firefox(&["en", "ja", "fr-CA"]), "en,ja;q=0.9,fr-CA;q=0.8");
+        assert_eq!(firefox(&["en-US", "en"]), "en-US,en;q=0.9");
         assert_eq!(
-            accept_language::<&str>(Family::Chrome, &[]),
+            firefox(&["de-DE", "de", "en-US", "en"]),
+            "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7"
+        );
+        assert_eq!(firefox(&["it"]), "it");
+        for major in [147, 151, 156] {
+            assert_eq!(
+                accept_language(Family::Firefox, major, &twelve),
+                accept_language(Family::Chrome, major, &twelve),
+                "{major}"
+            );
+        }
+        // The boundary, and Chrome is never weighted evenly whatever the
+        // major.
+        assert_eq!(FIREFOX_CHROME_LIKE_LANGUAGES_SINCE, 147);
+        assert_eq!(
+            accept_language(Family::Firefox, 146, &["de", "en-US", "en"]).unwrap(),
+            "de,en-US;q=0.7,en;q=0.3"
+        );
+        assert_eq!(
+            accept_language(Family::Firefox, 147, &["de", "en-US", "en"]).unwrap(),
+            "de,en-US;q=0.9,en;q=0.8"
+        );
+        assert_eq!(
+            accept_language(Family::Chrome, 100, &["de", "en-US", "en"]).unwrap(),
+            "de,en-US;q=0.9,en;q=0.8"
+        );
+
+        assert_eq!(
+            accept_language::<&str>(Family::Chrome, 155, &[]),
             Err(HeaderError::NoLanguages)
         );
         for bad in ["", "de DE", "de_DE", "-de", "de-", "en;q=1", "en,de"] {
             assert_eq!(
-                accept_language(Family::Firefox, &[bad]),
+                accept_language(Family::Firefox, 156, &[bad]),
                 Err(HeaderError::InvalidLanguage(bad.to_owned())),
                 "{bad}"
             );
+        }
+    }
+
+    /// The identity of a client writes `Accept-Language` by the rule of the
+    /// major its profile presents: a family-wide change of the Firefox rule
+    /// fails here even though the fixtures record header names only.
+    #[test]
+    fn a_clients_languages_follow_the_rule_of_its_profiles_major() {
+        // The `firefox_156` value is what the shipped Camoufox 156.0.1 sent
+        // for these four languages to Kage's echo (2026-12-21, a one-off
+        // run of the capture; ADR 0017).
+        let languages = ["de-DE", "de", "en-US", "en"];
+        for (profile, expected) in [
+            ("firefox_144", "de-DE,de;q=0.8,en-US;q=0.5,en;q=0.3"),
+            ("firefox_146", "de-DE,de;q=0.8,en-US;q=0.5,en;q=0.3"),
+            ("firefox_147", "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7"),
+            ("firefox_151", "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7"),
+            ("firefox_156", "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7"),
+            ("chrome_149", "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7"),
+        ] {
+            let identity = identity(profile, ClaimedOs::Windows, &languages);
+            assert_eq!(identity.accept_language(), expected, "{profile}");
         }
     }
 

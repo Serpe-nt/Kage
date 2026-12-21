@@ -437,12 +437,30 @@ fn check_level(
             level.number()
         );
     }
-    if level == Level::Emulated && !kage_http::level_one_available(config) {
-        bail!(
-            "level 1 is a persona's http client with its browser's verified wire fingerprint, \
-             and no browser version this installation runs has one yet (level_unavailable): \
-             --level 0 is a plain client, 2 and 3 a browser"
-        );
+    if level == Level::Emulated {
+        let available = kage_http::level_one_engines(config);
+        if available.is_empty() {
+            bail!(
+                "level 1 is a persona's http client with its browser's verified wire \
+                 fingerprint, and no browser version this installation runs has one yet \
+                 (level_unavailable): --level 0 is a plain client, 2 and 3 a browser"
+            );
+        }
+        let usable = available.iter().any(|engine| {
+            options.engine.is_none_or(|asked| asked == *engine) && policy.allows_engine(*engine)
+        });
+        if !usable {
+            let names = available
+                .iter()
+                .map(|engine| engine.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            bail!(
+                "level 1 is a persona's http client with its browser's verified wire \
+                 fingerprint, and only {names} personas of this installation have one; \
+                 --engine and the policy for {host} allow none of them (level_unavailable)"
+            );
+        }
     }
     if level == Level::Plain {
         for (given, flag) in [
@@ -981,6 +999,55 @@ domains:
             Some(PacingRequest::Profile("fast".to_owned()))
         );
         assert_eq!(asked.spec["level"], 2);
+    }
+
+    #[test]
+    fn level_one_is_had_only_where_a_persona_of_an_engine_that_has_it_may_serve() {
+        let policies = policies();
+        // The engines of this release: Firefox 156 has Kage's own profile,
+        // Chrome 155 none (ADR 0017).
+        let shipped = Config::load(
+            None,
+            [
+                ("KAGE__DATABASE__URL", "postgres://kage@localhost/kage"),
+                ("KAGE__SIDECAR__TOKEN", "token"),
+                (
+                    "KAGE__SECRETS__MASTER_KEY",
+                    "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+                ),
+                ("KAGE__ENGINES__CHROMIUM__BROWSER_MAJOR", "155"),
+                ("KAGE__ENGINES__FIREFOX__BROWSER_MAJOR", "156"),
+            ]
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned())),
+        )
+        .unwrap();
+        for engine in [None, Some(Engine::Firefox)] {
+            let had = order(
+                &FetchOptions {
+                    level: Level::Emulated,
+                    engine,
+                    ..options()
+                },
+                &shipped,
+                &policies,
+            )
+            .unwrap();
+            assert_eq!(had.level, Level::Emulated);
+        }
+        let chrome = order(
+            &FetchOptions {
+                level: Level::Emulated,
+                engine: Some(Engine::Chromium),
+                ..options()
+            },
+            &shipped,
+            &policies,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(chrome.contains("level_unavailable"), "{chrome}");
+        assert!(chrome.contains("only firefox personas"), "{chrome}");
     }
 
     #[test]

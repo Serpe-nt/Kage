@@ -515,9 +515,53 @@ impl PersonaManager {
     pub async fn load(&self) -> Result<usize, PersonaError> {
         let live = self.store.personas().list_live().await?;
         for persona in &live {
-            self.directory.record(persona);
+            let persona = self.gain_http_profile(persona).await?;
+            self.directory.record(&persona);
         }
         Ok(live.len())
+    }
+
+    /// A persona stored without an http profile gets the one this build
+    /// has for its browser's major, if it has one now: a persona of a
+    /// major that was browser-only when it was generated gains the http
+    /// path at the next start of a build that verified a profile for that
+    /// major (ADR 0017), with no engine upgrade and no migration. A
+    /// persona that has a profile, or whose major still has none, is left
+    /// as it is.
+    async fn gain_http_profile(&self, persona: &Persona) -> Result<Persona, PersonaError> {
+        if persona.wreq_profile.is_some() {
+            return Ok(persona.clone());
+        }
+        let Some(profile) = profile_for(persona.engine, persona.browser_major, persona.claimed_os)
+        else {
+            return Ok(persona.clone());
+        };
+        let major = persona.browser_major;
+        let stored = self
+            .store
+            .personas()
+            .modify(persona.id, |stored| {
+                // Only what was read: a persona another process moved
+                // meanwhile keeps what that process gave it.
+                if stored.wreq_profile.is_none() && stored.browser_major == major {
+                    stored.wreq_profile = Some(profile.clone());
+                }
+                stored.clone()
+            })
+            .await?;
+        let Some(stored) = stored else {
+            return Ok(persona.clone());
+        };
+        if stored.wreq_profile.as_deref() == Some(profile.as_str()) {
+            tracing::info!(
+                persona = %stored.id,
+                engine = stored.engine.as_str(),
+                browser_major = stored.browser_major,
+                wreq_profile = %profile,
+                "persona gained the http path of its browser's major"
+            );
+        }
+        Ok(stored)
     }
 
     /// The persona of a proxy: the one it has, brought in step with the

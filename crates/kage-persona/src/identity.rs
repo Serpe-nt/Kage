@@ -275,11 +275,17 @@ mod tests {
             profile_for(Engine::Firefox, 151, ClaimedOs::Windows).as_deref(),
             Some("firefox_151")
         );
-        // The engines of this release: a capture proved that no profile
-        // fits, so their personas are browser-only.
+        // The engines of this release: Kage's own profile fits Camoufox
+        // 156 on every system; a capture proved that no profile this build
+        // can make fits Chrome 155, so its personas are browser-only (ADR
+        // 0017).
         assert_eq!(profile_for(Engine::Chromium, 155, ClaimedOs::Linux), None);
-        assert_eq!(profile_for(Engine::Firefox, 156, ClaimedOs::Windows), None);
-        assert_eq!(profile_for(Engine::Firefox, 156, ClaimedOs::Macos), None);
+        for os in [ClaimedOs::Windows, ClaimedOs::Macos, ClaimedOs::Linux] {
+            assert_eq!(
+                profile_for(Engine::Firefox, 156, os).as_deref(),
+                Some("firefox_156")
+            );
+        }
         // Nor did the one before.
         assert_eq!(profile_for(Engine::Firefox, 152, ClaimedOs::Windows), None);
     }
@@ -307,6 +313,13 @@ mod tests {
         assert_eq!(spec.profile.name(), "firefox_151");
         assert_eq!(spec.profile.os(), ClaimedOs::Windows);
         assert_eq!(spec.identity.client_hint_brands, None);
+        assert_eq!(spec.languages, ["de", "en-US", "en"]);
+
+        // Kage's own profile is a persona's like any other.
+        let camoufox = persona(Engine::Firefox, 156);
+        let spec = http_spec(&camoufox).unwrap();
+        assert_eq!(spec.profile.name(), "firefox_156");
+        assert!(spec.profile.own().is_some());
         assert_eq!(spec.languages, ["de", "en-US", "en"]);
     }
 
@@ -359,7 +372,7 @@ mod tests {
         let directory = Directory::new();
         assert!(directory.is_empty());
         let chrome = persona(Engine::Chromium, 149);
-        let mut browser_only = persona(Engine::Firefox, 156);
+        let mut browser_only = persona(Engine::Chromium, 155);
         browser_only.wreq_profile = None;
 
         directory.record(&chrome);

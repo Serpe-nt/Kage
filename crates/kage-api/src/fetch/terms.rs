@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use kage_core::cache::CacheKey;
 use kage_core::config::Config;
-use kage_core::domain::Level;
+use kage_core::domain::{Engine, Level};
 use kage_core::ids::ApiKeyId;
 use kage_core::policy::{EffectivePolicy, PolicySet};
 use kage_scheduler::{CachePlan, Conflict, robots};
@@ -57,12 +57,17 @@ const SHAPING: [&str; 8] = [
 /// Whether the level can be had for the site: at or above its floor, and
 /// one this installation has.
 ///
+/// `engines` are the engines the request accepts; empty for any.
+///
 /// # Errors
 ///
 /// `level_below_policy` under the site's `min_level`, `level_unavailable`
-/// for level 1 while no configured browser version has an http profile.
+/// for level 1 while no configured browser version has an http profile, or
+/// none of an engine the request and the site's policy both allow (Chrome
+/// 155 has none: ADR 0017).
 pub(crate) fn check_level(
     level: Level,
+    engines: &[Engine],
     policy: &EffectivePolicy,
     config: &Config,
     host: &str,
@@ -81,7 +86,11 @@ pub(crate) fn check_level(
         .with("field", "level")
         .with("min_level", policy.min_level.number()));
     }
-    if level == Level::Emulated && !kage_http::level_one_available(config) {
+    if level != Level::Emulated {
+        return Ok(());
+    }
+    let available = kage_http::level_one_engines(config);
+    if available.is_empty() {
         return Err(ApiError::new(
             ErrorCode::LevelUnavailable,
             "level 1 is a persona's http client with its browser's verified wire fingerprint, \
@@ -89,6 +98,24 @@ pub(crate) fn check_level(
              plain client, or 2 or 3 for a browser",
         )
         .with("field", "level"));
+    }
+    let usable = available.iter().any(|engine| {
+        (engines.is_empty() || engines.contains(engine)) && policy.allows_engine(*engine)
+    });
+    if !usable {
+        let available: Vec<&str> = available.iter().map(|engine| engine.as_str()).collect();
+        let names = available.join(", ");
+        return Err(ApiError::new(
+            ErrorCode::LevelUnavailable,
+            format!(
+                "level 1 is a persona's http client with its browser's verified wire \
+                 fingerprint, and only {names} personas of this installation have one; this \
+                 request and the policy for {host} allow none of them: allow {names}, or name \
+                 level 0 for a plain client, or 2 or 3 for a browser"
+            ),
+        )
+        .with("field", "level")
+        .with("level_one_engines", available));
     }
     Ok(())
 }
@@ -140,7 +167,7 @@ pub(crate) fn settle(
         .unwrap_or_default();
     let policy = policies.domains.resolve(&host);
 
-    check_level(planned.level, &policy, config, &host)?;
+    check_level(planned.level, &planned.engines, &policy, config, &host)?;
     robots::mode(policy.robots, planned.order.robots).map_err(|wish| conflict(wish, &host))?;
 
     if let Some(options) = planned.order.extract.as_mut() {
@@ -251,6 +278,7 @@ domains:
   enforced.example: { robots: enforce }
   reported.example: { robots: report }
   shared.example: { cache: { shared: true, max_ttl: 10m, ttl: 2m } }
+  chromium.example: { engines: [chromium] }
 ";
 
     fn config(overrides: &[(&str, &str)]) -> Config {
@@ -345,6 +373,49 @@ domains:
         )
         .unwrap_err();
         assert_eq!(refused.code(), ErrorCode::LevelUnavailable);
+
+        // The engines of this release: Firefox 156 has Kage's own profile,
+        // Chrome 155 none (ADR 0017). Level 1 is had where a Firefox
+        // persona may serve, and refused where only a Chrome one may.
+        let shipped = config(&[
+            ("KAGE__ENGINES__CHROMIUM__BROWSER_MAJOR", "155"),
+            ("KAGE__ENGINES__FIREFOX__BROWSER_MAJOR", "156"),
+        ]);
+        let at_one =
+            |body: Value| settled_in(body, ApiKeyId::new(), CacheUse::ReadAndFill, &shipped);
+        for body in [
+            json!({ "url": "https://quiet.example/a", "level": 1 }),
+            json!({ "url": "https://quiet.example/a", "level": 1,
+                    "persona": { "engines": ["firefox"] } }),
+            json!({ "url": "https://quiet.example/a", "level": 1,
+                    "persona": { "engines": ["chromium", "firefox"] } }),
+        ] {
+            assert!(at_one(body.clone()).is_ok(), "{body}");
+        }
+        for body in [
+            json!({ "url": "https://quiet.example/a", "level": 1,
+                    "persona": { "engines": ["chromium"] } }),
+            json!({ "url": "https://chromium.example/a", "level": 1 }),
+            json!({ "url": "https://chromium.example/a", "level": 1,
+                    "persona": { "engines": ["firefox"] } }),
+        ] {
+            let refused = at_one(body.clone()).unwrap_err();
+            assert_eq!(refused.code(), ErrorCode::LevelUnavailable, "{body}");
+            let problem = refused.problem();
+            assert_eq!(problem.extensions["field"], "level");
+            assert_eq!(problem.extensions["level_one_engines"], json!(["firefox"]));
+            assert!(
+                problem.detail.contains("only firefox personas"),
+                "{}",
+                problem.detail
+            );
+        }
+        // Chromium at level 2 is fine on the same site.
+        assert!(
+            at_one(json!({ "url": "https://chromium.example/a", "level": 2,
+                           "persona": { "engines": ["chromium"] } }))
+            .is_ok()
+        );
         for level in [0, 2, 3] {
             let fine = settled_in(
                 json!({ "url": "https://quiet.example/a", "level": level }),
