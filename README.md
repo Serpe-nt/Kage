@@ -298,6 +298,7 @@ kage proxy list     # the pool; also `health`, `replace` and `egress`
 kage persona list   # the personas; also `show`, `selftest`, `regenerate` and `retire`
 kage fetch <url> --level <0-3>   # one request through the whole pipeline
 kage key create     # an API key; also `list`, `revoke` and `rotate`
+kage cookies list   # the http path's cookie jars, values hidden; also `clear`
 kage serve          # the API, the pool, the personas and the scheduler
 ```
 

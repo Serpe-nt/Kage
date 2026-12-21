@@ -1649,6 +1649,14 @@ newly set or meet is under Changed and Added: among them
 
 ### Added
 
+- **`kage cookies list|clear` (F8).** The operator lists the http path's
+  cookie jars (every jar, one proxy's, a domain and its subdomains, or
+  both) and clears them by proxy, by domain or both. A value is printed
+  only with `--show-values`, which writes an audit event; a clear writes
+  one too, and neither holds a value. A clear refuses while a server runs
+  on the database, since a running server would write the jar back: stop
+  it, clear, and start it again. A browser's cookies are in the persona's
+  profile and are not these commands'.
 - **The audit trail has a retention (F227).** `server.audit_retention_days`
   (400 unless set, 1 to 3650) says how long an event of `audit_events` is
   kept; the retention job deletes older ones at start and every

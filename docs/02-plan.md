@@ -206,8 +206,18 @@ Follow-ups:
 - **F7 (M6):** `--persona` on the self-test, the scheduled 24 h run against
   the operator's echo only, the persona-keyed jar, persisting the asset
   freshness cache per persona.
-- **F8 (any):** a `kage cookies` operator command (list, clear per proxy or
-  domain).
+- **F8 (any, done by the server-store lane):** a `kage cookies` operator
+  command (list, clear per proxy or domain). `kage cookies list` shows
+  every http jar, one proxy's, a domain's or both, values hidden unless
+  `--show-values` (audit event `cookies.show_values`, without the values);
+  `kage cookies clear --proxy|--domain` deletes them (audit event
+  `cookies.clear`, exit 1 when it cannot be written) and refuses while a
+  server holds the database's lock, which it holds itself while it runs:
+  a running server keeps each jar in memory and would write it back. A
+  live clear through a running server is not built. Browser cookies are
+  in the profiles and not its. Tests: `kage-store` `repositories.rs`
+  (`the_operator_lists_and_clears_jars_by_proxy_and_domain`), `kage`
+  `cookies_cli.rs`; the personas runbook, spec §6.4 and §19, the README.
 
 ---
 

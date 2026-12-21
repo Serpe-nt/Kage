@@ -1,0 +1,164 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT proxy_id, persona_id, domain, host_only, path, name,\n                      CASE WHEN $3 THEN value END AS \"value?\",\n                      octet_length(value) AS \"value_bytes!\",\n                      secure, http_only, same_site, expires_at, last_used_at\n               FROM http_cookies\n               WHERE ($1::uuid IS NULL OR proxy_id = $1)\n                 AND ($2::text IS NULL OR domain = $2\n                      OR right(domain, length($2) + 1) = '.' || $2)\n               ORDER BY proxy_id, persona_id NULLS FIRST, ordinal",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "proxy_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "http_cookies",
+            "name": "proxy_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "persona_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "http_cookies",
+            "name": "persona_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "domain",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "http_cookies",
+            "name": "domain"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "host_only",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "http_cookies",
+            "name": "host_only"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "http_cookies",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "http_cookies",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "value?",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "value_bytes!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "secure",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "http_cookies",
+            "name": "secure"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "http_only",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "http_cookies",
+            "name": "http_only"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "same_site",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "http_cookies",
+            "name": "same_site"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "http_cookies",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "last_used_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "http_cookies",
+            "name": "last_used_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      false,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "e39fc255e78281cb1914fbdaa29a57cba96a0ee49d749026642e2eb2234960cb"
+}

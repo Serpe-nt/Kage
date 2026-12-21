@@ -513,6 +513,16 @@ persona has no profile or its stored profile is not the one its engine
 major resolves to; only the cookies a browser would send to the origin
 move.
 
+The operator lists and clears the jars with `kage cookies list|clear`
+(F8): every jar or one proxy's, a domain and its subdomains, or both. A
+value is printed only with `--show-values`, which writes the audit event
+`cookies.show_values`; a clear writes `cookies.clear`. Neither event holds
+a value (§19). A clear refuses while a server holds the database's lock,
+and holds that lock while it runs: a running server keeps each jar it used
+in memory and writes the whole jar back at its next save, so a clear next
+to it would not hold. A browser's cookies are in the persona's profile and
+are not these commands' (`docs/runbooks/personas.md`).
+
 ---
 
 ## 7. Proxy pool
@@ -4816,7 +4826,9 @@ are gzip-compressed on disk.
   per value; version byte, nonce, ciphertext and tag; associated data binds
   each value to its proxy id and field name so a value copied into another
   row or column fails to open); `kage proxy list --reveal-username`
-  decrypts on demand and writes an audit event. API key secrets hashed;
+  decrypts on demand and writes an audit event. The http path's cookie
+  values are printed only by `kage cookies list --show-values`, which
+  writes an audit event without them (§6.4, F8). API key secrets hashed;
   sidecar token constant-time compared; never logged (tracing field
   redaction tested).
 - **Isolation.** Sidecars are on an internal network of their own

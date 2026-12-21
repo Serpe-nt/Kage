@@ -13,6 +13,7 @@
 
 mod alerts;
 mod config_cmd;
+mod cookies_cmd;
 mod echo_cmd;
 mod engine;
 mod fetch_cmd;
@@ -127,6 +128,13 @@ enum Command {
     Key {
         #[command(subcommand)]
         command: KeyCommand,
+    },
+    /// List and clear the http path's cookie jars, one per proxy. A
+    /// browser's cookies are in the persona's profile, not here. `list`
+    /// may run next to the server; `clear` refuses while one runs.
+    Cookies {
+        #[command(subcommand)]
+        command: CookiesCommand,
     },
     /// Print the OpenAPI document of the public API, as `/openapi.json`
     /// serves it. Needs no configuration.
@@ -521,6 +529,80 @@ enum ProxyCommand {
     },
 }
 
+#[derive(Debug, Subcommand)]
+enum CookiesCommand {
+    /// List the cookies of every jar, or of one proxy's, or of one domain
+    /// and its subdomains. Never prints a value unless `--show-values`
+    /// asks for it.
+    List {
+        /// Only the jar of this proxy.
+        #[arg(long, value_name = "PROXY_ID")]
+        proxy: Option<ProxyId>,
+        /// Only the cookies of this domain and its subdomains, in every
+        /// jar or in the proxy's.
+        #[arg(long, value_name = "DOMAIN")]
+        domain: Option<String>,
+        /// Print the cookies' values too. They are what the sites gave the
+        /// personas (sessions, consent, bot-management tokens): keep them
+        /// out of tickets and logs. Writes an audit event.
+        #[arg(long)]
+        show_values: bool,
+        /// Print one JSON document instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete the cookies of one proxy's jar, of one domain and its
+    /// subdomains in every jar, or of a domain in one jar. Refuses while a
+    /// server runs on the database: stop it first. Writes an audit event.
+    Clear {
+        /// The jar of this proxy.
+        #[arg(long, value_name = "PROXY_ID", required_unless_present = "domain")]
+        proxy: Option<ProxyId>,
+        /// The cookies of this domain and its subdomains.
+        #[arg(long, value_name = "DOMAIN")]
+        domain: Option<String>,
+        /// Print one JSON document instead of a sentence.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// `kage cookies`.
+async fn cookies(
+    config: &kage_core::config::Config,
+    command: CookiesCommand,
+    out: &mut Vec<u8>,
+) -> anyhow::Result<()> {
+    match command {
+        CookiesCommand::List {
+            proxy,
+            domain,
+            show_values,
+            json,
+        } => {
+            let options = cookies_cmd::ListOptions {
+                proxy,
+                domain,
+                show_values,
+                json,
+            };
+            cookies_cmd::list(config, &options, out).await
+        }
+        CookiesCommand::Clear {
+            proxy,
+            domain,
+            json,
+        } => {
+            let options = cookies_cmd::ClearOptions {
+                proxy,
+                domain,
+                json,
+            };
+            cookies_cmd::clear(config, &options, out).await
+        }
+    }
+}
+
 /// `kage key`.
 async fn key(
     config: &kage_core::config::Config,
@@ -799,6 +881,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             | Command::Selftest { .. }
             | Command::Fetch(_)
             | Command::Key { .. }
+            | Command::Cookies { .. }
     ))?;
     match cli.command {
         // The echo is a tool of its own: it reads no configuration.
@@ -836,6 +919,12 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             let config = config_cmd::load(config_file.as_deref(), process_env())?;
             let mut out = Vec::new();
             let result = key(&config, command, &mut out).await;
+            shown(&out, result)
+        }
+        Command::Cookies { command } => {
+            let config = config_cmd::load(config_file.as_deref(), process_env())?;
+            let mut out = Vec::new();
+            let result = cookies(&config, command, &mut out).await;
             shown(&out, result)
         }
         Command::Persona { command } => {
@@ -949,11 +1038,12 @@ mod tests {
     use clap::{CommandFactory, Parser};
     use kage_core::domain::{ClaimedOs, Engine, Level, PersonaState, ProxyState};
     use kage_core::duration::HumanDuration;
+    use kage_core::ids::ProxyId;
     use kage_scheduler::RobotsWish;
 
     use super::{
-        COMPONENTS, Cli, Command, ConfigCommand, EchoCommand, PersonaCommand, ProxyCommand,
-        SelftestCommand,
+        COMPONENTS, Cli, Command, ConfigCommand, CookiesCommand, EchoCommand, PersonaCommand,
+        ProxyCommand, SelftestCommand,
     };
 
     #[test]
@@ -1127,6 +1217,49 @@ mod tests {
             arguments.extend(refused);
             assert!(Cli::try_parse_from(arguments).is_err(), "{refused:?}");
         }
+    }
+
+    #[test]
+    fn cookies_list_hides_values_and_a_clear_must_say_what() {
+        let cli = Cli::try_parse_from(["kage", "cookies", "list"]).unwrap();
+        let Command::Cookies {
+            command:
+                CookiesCommand::List {
+                    proxy,
+                    domain,
+                    show_values,
+                    json,
+                },
+        } = cli.command
+        else {
+            panic!("expected cookies list, got {:?}", cli.command);
+        };
+        assert_eq!((proxy, domain), (None, None));
+        assert!(!show_values && !json);
+
+        let id = ProxyId::new();
+        let cli = Cli::try_parse_from([
+            "kage",
+            "cookies",
+            "clear",
+            "--proxy",
+            &id.to_string(),
+            "--domain",
+            "example.org",
+        ])
+        .unwrap();
+        let Command::Cookies {
+            command: CookiesCommand::Clear { proxy, domain, .. },
+        } = cli.command
+        else {
+            panic!("expected cookies clear, got {:?}", cli.command);
+        };
+        assert_eq!(proxy, Some(id));
+        assert_eq!(domain.as_deref(), Some("example.org"));
+        assert!(Cli::try_parse_from(["kage", "cookies", "clear", "--domain", "a.example"]).is_ok());
+        // A clear of everything is not a default.
+        assert!(Cli::try_parse_from(["kage", "cookies", "clear"]).is_err());
+        assert!(Cli::try_parse_from(["kage", "cookies", "clear", "--json"]).is_err());
     }
 
     #[test]

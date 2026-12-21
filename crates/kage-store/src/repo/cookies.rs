@@ -2,8 +2,9 @@
 //! proxy, owned by the persona that lives behind it.
 
 use chrono::{DateTime, Utc};
-use kage_core::domain::HttpCookie;
+use kage_core::domain::{CookieSameSite, HttpCookie};
 use kage_core::ids::{PersonaId, ProxyId};
+use uuid::Uuid;
 
 use super::repository;
 use crate::StoreError;
@@ -46,6 +47,82 @@ impl TryFrom<CookieRow> for HttpCookie {
             last_used_at: row.last_used_at,
         })
     }
+}
+
+/// A cookie as the operator's listing shows it (`kage cookies list`): the
+/// jar it is in, and its value only when the listing asked for values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JarCookie {
+    /// The proxy whose jar holds it.
+    pub proxy: ProxyId,
+    /// The persona that wrote the jar; `None` for a jar written without one.
+    pub persona: Option<PersonaId>,
+    /// The cookie's domain, without a leading dot.
+    pub domain: String,
+    /// Whether it goes to its exact host only.
+    pub host_only: bool,
+    /// The cookie's path.
+    pub path: String,
+    /// The cookie's name.
+    pub name: String,
+    /// The value, read only when the listing asked for values: otherwise
+    /// it never leaves the database.
+    pub value: Option<String>,
+    /// The value's length in bytes.
+    pub value_bytes: u64,
+    /// `Secure`.
+    pub secure: bool,
+    /// `HttpOnly`.
+    pub http_only: bool,
+    /// `SameSite`, as set.
+    pub same_site: Option<CookieSameSite>,
+    /// When it expires; `None` for a session cookie.
+    pub expires_at: Option<DateTime<Utc>>,
+    /// When a request last carried it.
+    pub last_used_at: DateTime<Utc>,
+}
+
+struct JarCookieRow {
+    proxy_id: Uuid,
+    persona_id: Option<Uuid>,
+    domain: String,
+    host_only: bool,
+    path: String,
+    name: String,
+    value: Option<String>,
+    value_bytes: i32,
+    secure: bool,
+    http_only: bool,
+    same_site: Option<String>,
+    expires_at: Option<DateTime<Utc>>,
+    last_used_at: DateTime<Utc>,
+}
+
+impl TryFrom<JarCookieRow> for JarCookie {
+    type Error = StoreError;
+
+    fn try_from(row: JarCookieRow) -> Result<Self, StoreError> {
+        Ok(Self {
+            proxy: ProxyId::from_uuid(row.proxy_id),
+            persona: row.persona_id.map(PersonaId::from_uuid),
+            domain: row.domain,
+            host_only: row.host_only,
+            path: row.path,
+            name: row.name,
+            value: row.value,
+            value_bytes: u64::try_from(row.value_bytes).unwrap_or(0),
+            secure: row.secure,
+            http_only: row.http_only,
+            same_site: parse_opt(("http_cookies", "same_site"), row.same_site.as_deref())?,
+            expires_at: row.expires_at,
+            last_used_at: row.last_used_at,
+        })
+    }
+}
+
+/// A domain as the jar stores it: lower case, without a leading dot.
+fn domain_key(domain: &str) -> String {
+    domain.trim_start_matches('.').to_ascii_lowercase()
 }
 
 impl HttpCookieRepo<'_> {
@@ -175,7 +252,7 @@ impl HttpCookieRepo<'_> {
     ///
     /// Fails when the query fails.
     pub async fn delete_for_domain(&self, proxy: ProxyId, domain: &str) -> Result<u64, StoreError> {
-        let domain = domain.trim_start_matches('.').to_ascii_lowercase();
+        let domain = domain_key(domain);
         let done = sqlx::query!(
             "DELETE FROM http_cookies
              WHERE proxy_id = $1 AND (domain = $2 OR right(domain, length($2) + 1) = '.' || $2)",
@@ -200,5 +277,67 @@ impl HttpCookieRepo<'_> {
         .fetch_one(self.pool)
         .await?;
         Ok(u64::try_from(count).unwrap_or(0))
+    }
+
+    /// Every jar's cookies, of whichever persona, for the operator:
+    /// only the jar of `proxy` when given, and only the cookies of `domain`
+    /// and its subdomains when given; ordered by proxy, persona and the
+    /// jar's own order. The values are read only when `values` is set.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the query fails or a row does not parse.
+    pub async fn list_jars(
+        &self,
+        proxy: Option<ProxyId>,
+        domain: Option<&str>,
+        values: bool,
+    ) -> Result<Vec<JarCookie>, StoreError> {
+        sqlx::query_as!(
+            JarCookieRow,
+            r#"SELECT proxy_id, persona_id, domain, host_only, path, name,
+                      CASE WHEN $3 THEN value END AS "value?",
+                      octet_length(value) AS "value_bytes!",
+                      secure, http_only, same_site, expires_at, last_used_at
+               FROM http_cookies
+               WHERE ($1::uuid IS NULL OR proxy_id = $1)
+                 AND ($2::text IS NULL OR domain = $2
+                      OR right(domain, length($2) + 1) = '.' || $2)
+               ORDER BY proxy_id, persona_id NULLS FIRST, ordinal"#,
+            proxy.map(|proxy| proxy.as_uuid()),
+            domain.map(domain_key),
+            values,
+        )
+        .fetch_all(self.pool)
+        .await?
+        .into_iter()
+        .map(JarCookie::try_from)
+        .collect()
+    }
+
+    /// Deletes, for the operator, the cookies of the jar of `proxy` when
+    /// given, of `domain` and its subdomains when given, in every jar
+    /// when no proxy is; both left out deletes every jar. Returns how many
+    /// there were.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the query fails.
+    pub async fn delete_matching(
+        &self,
+        proxy: Option<ProxyId>,
+        domain: Option<&str>,
+    ) -> Result<u64, StoreError> {
+        let done = sqlx::query!(
+            "DELETE FROM http_cookies
+             WHERE ($1::uuid IS NULL OR proxy_id = $1)
+               AND ($2::text IS NULL OR domain = $2
+                    OR right(domain, length($2) + 1) = '.' || $2)",
+            proxy.map(|proxy| proxy.as_uuid()),
+            domain.map(domain_key),
+        )
+        .execute(self.pool)
+        .await?;
+        Ok(done.rows_affected())
     }
 }
