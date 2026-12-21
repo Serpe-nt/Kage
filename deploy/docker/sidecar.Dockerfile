@@ -86,6 +86,18 @@ ARG CAMOUFOX_VERSION=156.0.1
 ARG CAMOUFOX_RELEASE=beta.39
 ARG CAMOUFOX_SHA256=a139582b00393525671528108bdb809ff434d2a9a3ec5becf8aae812b70c3cf8
 
+# The driver's focus change (ADR 0021). The driver inside this build
+# (Juggler) keeps every page focused and active, so a page hears no `blur`
+# and no `visibilitychange` while another tab is in front of it, as a
+# person's Firefox tells it. `scripts/patch-camoufox-juggler.mjs` takes the
+# two statements out, inside the build's `omni.ja`: the first checksum is
+# that archive as the release ships it, the second what the change must
+# turn it into. The engine refuses to start on any other archive
+# (packages/engine-firefox/src/host.ts names the second one too).
+# `scripts/setup-camoufox.sh` reads both as well.
+ARG CAMOUFOX_OMNI_SHA256=85848ad445652be44f7b11186b14b7d52c381c269419738c0a2ec2dcff7675bc
+ARG CAMOUFOX_OMNI_PATCHED_SHA256=91eef5021af9cf207781197e572243e5daee491c74ed9d669f687cf862924e57
+
 LABEL org.opencontainers.image.title="kage-browser-${ENGINE}" \
       org.opencontainers.image.description="Kage browser sidecar, ${ENGINE} engine" \
       org.opencontainers.image.source="https://github.com/Serpe-nt/Kage" \
@@ -119,8 +131,10 @@ LABEL org.opencontainers.image.title="kage-browser-${ENGINE}" \
 # The Camoufox archive (1.3 GB) lives in a build cache, never in a layer: a
 # rebuild of this step does not download it again, and a copy from the
 # cache is checked against the pin like a fresh one. The cache is locked
-# while a build uses it, so two builds never write the archive at once.
+# while a build uses it, so two builds never write the archive at once. The
+# patch tool is read from the build context and is not part of the image.
 RUN --mount=type=cache,id=kage-camoufox,target=/var/cache/kage,sharing=locked \
+    --mount=type=bind,source=scripts/patch-camoufox-juggler.mjs,target=/tmp/patch-camoufox-juggler.mjs \
     install --directory /etc/kage \
     && printf '%s\n' "${ENGINE}" > /etc/kage/engine \
     && node --version > /etc/kage/node-version \
@@ -173,6 +187,10 @@ RUN --mount=type=cache,id=kage-camoufox,target=/var/cache/kage,sharing=locked \
         # the local and the central header, and takes the central (UTF-8)
         # one. Anything above 1 is an error.
         && { unzip -q "${archive}" -d /opt/camoufox || [ "$?" -eq 1 ]; } \
+        # The driver's focus change: fails the build unless the archive is
+        # the pinned one and the result the pinned result.
+        && node /tmp/patch-camoufox-juggler.mjs /opt/camoufox \
+            --from "${CAMOUFOX_OMNI_SHA256}" --to "${CAMOUFOX_OMNI_PATCHED_SHA256}" \
         && chmod -R a+rX,go-w /opt/camoufox \
         # The engine reads which build this is from this file and refuses
         # any other (packages/engine-firefox/src/host.ts).

@@ -128,6 +128,14 @@ version's date is the day, in UTC, its tag was made.
   `--json`) say how many entries went and how many proxies were retired.
 - **A declared proxy's `url` may name port 80 (F341).** It was refused as a
   `url` that names no port.
+- **A Firefox page hears that another tab is in front of it, as in a
+  person's Firefox (F282, ADR 0021).** Camoufox's driver kept every page
+  focused and shown: a page heard no `blur` and no `visibilitychange` and
+  read `document.hasFocus()` true behind another tab. The two statements
+  are taken out of the pinned build at install; the page now hears what a
+  stock Firefox 156 tells it, and has the focus from its first script.
+  Run `just setup-camoufox` again where the build was installed before:
+  the engine refuses the released archive.
 
 ## [2.2.0] - 2026-12-23
 

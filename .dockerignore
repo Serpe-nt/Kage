@@ -16,6 +16,8 @@
 !.cargo/config.toml
 !patches/
 !scripts/boringssl-source.sh
+# The Firefox image applies the driver's focus change while it is built (ADR 0021).
+!scripts/patch-camoufox-juggler.mjs
 
 **/target
 **/node_modules

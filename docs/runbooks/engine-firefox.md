@@ -229,17 +229,34 @@ build lifts the popup blocker for an evaluation through
 `docShell.driverPopupsAllowed` instead, which grants no activation, and
 since pull request 852 Juggler is no `chrome://` package a page can name.
 M5.1 had backported the fix into the 152 build's `omni.ja` (ADR 0010,
-superseded); that tool and its two checksums are gone.
+superseded).
 
-- **The engine runs the pinned archive only.** At start it hashes
-  `omni.ja` against `CAMOUFOX_OMNI_SHA256`; anything else answers
+The driver also kept every page focused and active
+(`docShell.overrideHasFocus`, `docShell.forceActiveState`, set on every
+top-level page in `modules/juggler/content/main.js` as the browser
+starts, driven or not): a page read `document.hasFocus()` true and
+`visible` while another tab was in front, and heard no `blur` and no
+`visibilitychange` (F282). Since ADR 0021 `scripts/patch-camoufox-juggler.mjs`
+takes the two statements out of the pinned build's `omni.ja`, in the image
+build and in `just setup-camoufox`, as ADR 0010's tool did for 152.
+
+- **The engine runs the changed archive only.** At start it hashes
+  `omni.ja` against `CAMOUFOX_OMNI_SHA256`, the changed archive's;
+  anything else, the build as released included, answers
   `browser_launch_failed`, "is not the pinned build's". Run
-  `just setup-camoufox`, or rebuild the image.
-- **A profile's startup cache needs nothing from Kage.** Firefox discards
-  it when the version a profile last started under changes
-  (`compatibility.ini`), which every build change does. Profiles from 1.0.0
-  hold an `omni.sha256` note of M5.1's; nothing reads it any more, and it
-  may stay.
+  `just setup-camoufox` (it changes an installed build in place), or
+  rebuild the image.
+- **A profile's startup cache needs nothing from Kage.** Measured: a
+  profile first started under the released archive runs the changed
+  driver at its next start under the changed one, its `startupCache`
+  kept, as after the cache was removed (ADR 0021; ADR 0010's change, to
+  another script of the driver, did need it removed). Profiles from 1.0.0
+  hold an `omni.sha256` note of M5.1's; nothing reads it, and it may stay.
+- **The first page is a tab the driver opens.** The window the browser
+  starts with has the keyboard focus in its address bar, so a page loaded
+  there never had the focus once the driver no longer forced it; the
+  engine opens the context's first page as a fresh tab, as it does for
+  every later one, and closes the start's blank tab.
 
 The parity test "reads a page nobody touched without granting it user
 activation" says whether a build keeps the promise. The probe's check, and
@@ -859,10 +876,20 @@ need one to.
    `CAMOUFOX_VERSION`, `CAMOUFOX_RELEASE`, `CAMOUFOX_SHA256` in
    `deploy/docker/sidecar.Dockerfile`, and the same three constants in
    `engine-firefox/src/host.ts`. `just setup-camoufox` (with
-   `KAGE_CAMOUFOX_ARCHIVE=<path>` it keeps the archive for the next run),
-   then set `CAMOUFOX_OMNI_SHA256` in `host.ts` to the new build's own
-   `omni.ja` (`sha256sum /opt/camoufox/omni.ja`). A test keeps the
-   Dockerfile and `host.ts` at the same values.
+   `KAGE_CAMOUFOX_ARCHIVE=<path>` it keeps the archive for the next run).
+   It stops at the driver's focus change (ADR 0021): the tool refuses
+   any archive but the one it was written for. Set
+   `CAMOUFOX_OMNI_SHA256` in the Dockerfile to the new build's own
+   `omni.ja` (`sha256sum /opt/camoufox/omni.ja`), look whether
+   `modules/juggler/content/main.js` still forces the focus
+   (`overrideHasFocus`, `forceActiveState`), and either adapt
+   `scripts/patch-camoufox-juggler.mjs` and set
+   `CAMOUFOX_OMNI_PATCHED_SHA256` and `CAMOUFOX_OMNI_SHA256` in
+   `host.ts` to what it gives, or, where upstream no longer forces it,
+   delete the tool, its two checksums and its steps, and pin the
+   released archive in `host.ts`. A test keeps the Dockerfile and
+   `host.ts` at the same values; the parity cases of F282 say whether a
+   page hears another tab in front as a stock Firefox does.
 2. `just test-node`. The pinned-seed test shows what changed in generated
    fingerprints; the parity suite re-checks the coherence bar, the
    captures, the input path, user activation, a moved persona (a document

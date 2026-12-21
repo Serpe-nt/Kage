@@ -219,7 +219,17 @@ export class FirefoxEngine implements Engine {
         this.options.log,
         this.options.messageLimits,
       );
-      const page = browser.pages()[0] ?? (await browser.newPage());
+      // The window the browser starts with has the keyboard focus in its
+      // address bar, not in its page: a page loaded there never has the
+      // focus, where a person's does (Firefox puts it in the page when an
+      // address is entered, or given on its command line). A tab the driver
+      // opens has it in the page, so the first page is such a tab, opened
+      // before any site is asked for (F282).
+      const launched = browser.pages();
+      const page = await browser.newPage();
+      for (const blank of launched) {
+        await blank.close();
+      }
       // No window manager gives the window the keyboard focus: the engine
       // does, as one does to a window that opens. Firefox composes dead
       // keys once `focusmanager.testmode` is off (`basePreferences`); the
