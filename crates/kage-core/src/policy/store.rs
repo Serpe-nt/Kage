@@ -148,15 +148,38 @@ impl PolicySet {
     ///
     /// Fails when a file cannot be read or the set does not validate.
     pub fn load(dir: &Path) -> Result<Self, PolicyLoadError> {
+        Self::load_as(dir, Loading::Start)
+    }
+
+    /// Reads and validates the three files in `dir`, as a start or as a
+    /// reload: on a reload an empty `domains.yaml` is refused, so that it
+    /// changes nothing (F127).
+    fn load_as(dir: &Path, loading: Loading) -> Result<Self, PolicyLoadError> {
         let read = |name: &str| {
             let path = dir.join(name);
             std::fs::read_to_string(&path).map_err(|source| PolicyLoadError::Read { path, source })
         };
         let domains = read(DOMAINS_FILE)?;
+        if loading == Loading::Reload && DomainPolicies::is_empty_document(&domains) {
+            return Err(PolicyLoadError::Domains {
+                path: dir.join(DOMAINS_FILE),
+                source: PolicyError::EmptyOnReload,
+            });
+        }
         let pacing = read(PACING_FILE)?;
         let signatures = read(SIGNATURES_FILE)?;
         Self::from_yaml(dir, &domains, &pacing, &signatures)
     }
+}
+
+/// Whether the files are read with no policy in force yet, or to replace
+/// the one in force.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Loading {
+    /// At start: an empty `domains.yaml` is the built-in defaults.
+    Start,
+    /// A reload: an empty `domains.yaml` changes nothing (F127).
+    Reload,
 }
 
 /// The policy in force, replaceable while the process runs.
@@ -230,7 +253,7 @@ impl PolicyStore {
 
     /// Reads the directory and checks it as this store checks a reload.
     fn read(&self) -> Result<PolicySet, PolicyLoadError> {
-        let set = PolicySet::load(&self.dir)?;
+        let set = PolicySet::load_as(&self.dir, Loading::Reload)?;
         if let Some(bound) = self.cache_bound {
             set.check_cache_bound(&self.dir, bound)?;
         }
@@ -659,6 +682,65 @@ rules:
         assert_eq!(raised.len(), 2);
         let said = raised[1].details["error"].as_str().unwrap();
         assert!(said.contains("line 3"), "{said}");
+    }
+
+    #[test]
+    fn an_empty_domains_file_changes_nothing_on_a_reload() {
+        let dir = policy_dir();
+        let (store, alerts) = open(dir.path());
+        assert_eq!(floor_of(&store, "example.org"), Level::Human);
+
+        // A writer that truncates before it writes, and a file left with
+        // nothing but comments: the floors and locks in force stay, and the
+        // operator hears of it, as for the two other files (F127).
+        for empty in [
+            "",
+            "\n  \n",
+            "# rewritten soon\n---\n...\n",
+            "--- # rewritten soon\n",
+            "\u{feff}",
+            "~\n",
+            "null\n",
+        ] {
+            std::fs::write(dir.path().join(DOMAINS_FILE), empty).unwrap();
+            let error = store.reload().unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    PolicyLoadError::Domains {
+                        source: PolicyError::EmptyOnReload,
+                        ..
+                    }
+                ),
+                "{empty:?}: {error}"
+            );
+            assert!(error.to_string().contains("domains: {}"), "{error}");
+            assert_eq!(floor_of(&store, "example.org"), Level::Human, "{empty:?}");
+        }
+        let raised = alerts.alerts();
+        assert_eq!(raised.len(), 7);
+        assert!(
+            raised
+                .iter()
+                .all(|alert| alert.kind == AlertKind::PolicyReloadFailed)
+        );
+
+        // Every entry is cleared when the file says so.
+        std::fs::write(dir.path().join(DOMAINS_FILE), "domains: {}\n").unwrap();
+        let cleared = store.reload().unwrap();
+        assert_eq!(cleared.domains.domains().len(), 0);
+        assert_eq!(floor_of(&store, "example.org"), Level::Plain);
+    }
+
+    #[test]
+    fn an_empty_domains_file_at_start_is_the_built_in_defaults() {
+        let dir = policy_dir();
+        std::fs::write(dir.path().join(DOMAINS_FILE), "").unwrap();
+
+        let (store, alerts) = open(dir.path());
+
+        assert_eq!(store.current().domains.domains().len(), 0);
+        assert_eq!(alerts.alerts().len(), 0);
     }
 
     #[test]

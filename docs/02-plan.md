@@ -1708,8 +1708,13 @@ order of severity (the report's "Proposed plan items" names the rows):
 - **F126 (fixed by [Serpe-nt/Kage#59](https://github.com/Serpe-nt/Kage/pull/59)):** after a breaker's pause level 0 goes on without waiting for
   a browser request, and `kage_breaker_open` is read from the store at
   the scrape (policy-03, secrecy-03).
-- **F127:** an empty `domains.yaml` changes nothing on a reload, like
-  the two other files (policy-04; §17).
+- **F127 (fixed by the server-store lane):** an empty `domains.yaml`
+  changes nothing on a reload, like the two other files (policy-04;
+  §17). A reload that reads a document with nothing in it (no node, or
+  a null: an empty file, comments and markers alone, `~`, a BOM) is
+  refused as an invalid file, with the alert, and the policy in force
+  stays; at start such a file is still the built-in defaults, as there
+  is no policy in force yet. `domains: {}` clears every entry.
 - **F128 (fixed by [Serpe-nt/Kage#65](https://github.com/Serpe-nt/Kage/pull/65)):** a client that hangs up leaves the queue, and
   `kage_api_requests_in_flight` comes down (sched-02, sched-03).
 - **F129 (fixed by [Serpe-nt/Kage#59](https://github.com/Serpe-nt/Kage/pull/59)):** one backoff cycle per backoff, whatever an operator probes

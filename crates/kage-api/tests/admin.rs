@@ -495,9 +495,13 @@ async fn proxies_the_pool_and_the_policies_are_an_admins_to_see_and_to_act_on() 
     assert!(preview.get("first_render").is_none(), "{preview}");
     // A file of 1.x that still names a render mode is refused, as is a
     // floor that is no level: the level of each request decides the path.
+    // An empty file, a writer's moment between truncating and writing,
+    // changes nothing either (F127).
     for invalid in [
         "defaults: { render: http, pacing: fast }\n",
         "domains:\n  news.example: { min_level: 4 }\n",
+        "",
+        "# being rewritten\n---\n",
     ] {
         std::fs::write(&rules, invalid).unwrap();
         let refused = api
@@ -535,7 +539,10 @@ async fn proxies_the_pool_and_the_policies_are_an_admins_to_see_and_to_act_on() 
         .filter(|event| event["action"] == "admin.policy.reload")
         .map(|event| event["outcome"].as_str().unwrap())
         .collect();
-    assert_eq!(reloads, ["success", "failure", "failure"]);
+    assert_eq!(
+        reloads,
+        ["success", "failure", "failure", "failure", "failure"]
+    );
     api.shut_down().await;
 }
 

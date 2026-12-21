@@ -157,6 +157,17 @@ pub(crate) fn explain_from(
     }
 }
 
+/// Whether a YAML document holds nothing: no node, or a null one (an
+/// empty file, comments and document markers alone, `~`, `null`). A text
+/// that does not parse is not empty: reading it says what is wrong.
+pub(crate) fn is_empty_document(text: &str) -> bool {
+    on_a_deep_stack(|| {
+        serde_saphyr::from_str_with_options::<Option<serde::de::IgnoredAny>>(text, options())
+            .map_err(|error| error.to_string())
+    })
+    .is_ok_and(|document| document.is_none())
+}
+
 /// Parses a YAML document into `T`. The error is a message that names the
 /// offending key, or the line and column of what is not YAML.
 pub(crate) fn from_str<T: DeserializeOwned + Send>(text: &str) -> Result<T, String> {

@@ -1543,6 +1543,15 @@ newly set or meet is under Changed and Added: among them
   stored (ADR 0015, owner decision 2026-12-19): the personas of these
   locales type on their new keyboard from their next context on.
 
+- **An empty `domains.yaml` changes nothing on a reload (F127).** A
+  writer that truncates the file before it writes, or a file left with
+  comments alone, dropped every domain's floor and lock at the next
+  reload, without an alert; the two other policy files refuse an empty
+  file. Such a reload is refused now, with the `policy_reload_failed`
+  alert and `422` from `POST /v1/admin/policies/reload`, and the policy in
+  force stays. At start an empty file is still the built-in defaults;
+  `domains: {}` clears every entry.
+
 ### Changed
 
 - **A key may have 100 sessions open (F264).**
