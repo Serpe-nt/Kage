@@ -4632,7 +4632,13 @@ Reloaded on file change with typed validation (unknown keys rejected,
 semantic checks, every named pacing profile must exist, a duration at
 most ten years, `3650d`, as everywhere a duration is read: QA round three
 api-08); an invalid file keeps the last good policy and raises an alert,
-and at start it is refused.
+and at start it is refused. An empty `domains.yaml` (no key: blank
+lines, comments, document markers or a null) is the built-in defaults at
+start
+and, on a reload, is refused as invalid: a writer's moment between
+truncating the file and writing it changes nothing, as with the two other
+files, which refuse an empty file; `domains: {}` clears every entry
+(F127).
 
 ---
 
