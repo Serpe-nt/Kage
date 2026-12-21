@@ -18,8 +18,8 @@
 #     may serve (no Chrome 155 profile); a request without a level
 #     refused, and a site's floor kept;
 #   - the cookie handoff with a real persona (F30): the cookie the
-#     persona's browser got is sent by its http client, and the cookie its
-#     http client got is sent by its browser at the next visit;
+#     persona's browser got last is sent by its http client, and the one
+#     its http client got is sent by its browser at the next visit;
 #   - a challenge that resolves by itself waited for; one that does not is
 #     a block: the persona cools, another one tries, and the domain's
 #     breaker opens and answers the next request at once;
@@ -298,19 +298,23 @@ check "level 1: the Firefox persona's own http client" "${report}" \
     "d.outcome === 'ok' && d.status === 200 && d.behavior === null && d.attempts.length === 1 && d.attempts[0].render === 'http' && d.attempts[0].engine === 'firefox' && d.attempts[0].persona_id === '${firefox_persona}'"
 seen="$(got "http://fixture:8088/__kage/requests")"
 header='(r, name) => (r.headers.find(([n]) => n.toLowerCase() === name) || [, null])[1]'
+# Over plain http to a site that is not local, Firefox sends no
+# `Sec-Fetch-*`, and neither does its http client.
 check "level 1: the site saw one request with Firefox 156's identity and nothing a page loads" "${seen}" \
-    "d.length === 1 && d[0].path === '/' && (${header})(d[0], 'user-agent').includes('rv:156.0) Gecko/20100101 Firefox/156.0') && (${header})(d[0], 'accept-language') !== null && (${header})(d[0], 'sec-fetch-mode') === 'navigate'"
-check "level 1: the http client sent the cookie the persona's browser got (browser to http)" "${seen}" \
-    "/(^|; )visits=1(;|$)/.test((${header})(d[0], 'cookie') || '')"
-echo "    level 1: $(seen_summary); cookie $(value "${seen}" "(${header})(d[0], 'cookie')")"
-# The persona's browser, at its next visit, sends what the http client got
-# (visits=2): the http-to-browser handoff.
+    "d.length === 1 && d[0].path === '/' && (${header})(d[0], 'user-agent').includes('rv:156.0) Gecko/20100101 Firefox/156.0') && (${header})(d[0], 'accept-language') === 'de,en-US;q=0.9,en;q=0.8' && (${header})(d[0], 'upgrade-insecure-requests') === '1' && (${header})(d[0], 'sec-fetch-mode') === null"
+# The site counts a visitor's visits in a cookie: the count the persona's
+# browser was given last, its http client sends (browser to http).
+visits="$(value "${seen}" "Number((((${header})(d[0], 'cookie') || '').match(/(?:^|; )visits=(\\d+)/) || [])[1] || 0)")"
+[ "${visits}" -ge 1 ] || fail "level 1: the http client sent no visits cookie of the persona's browser: ${seen}"
+echo "    level 1: $(seen_summary); cookie visits=${visits}, the browser's"
+# The persona's browser, at its next visit, sends the count the http
+# client was given (one more): the http-to-browser handoff.
 got "http://fixture:8088/__kage/reset" > /dev/null
 fetch_json "http://fixture.kage.test:8088/" --level 3 --persona "${firefox_persona}" --timeout 30s
 [ "${fetch_status}" -eq 0 ] || fail "kage fetch --level 3 after level 1 failed: ${report}"
 seen="$(got "http://fixture:8088/__kage/requests")"
 check "level 3 after 1: the browser sent the cookie the http client got (http to browser)" "${seen}" \
-    "d.length > 0 && d[0].path === '/' && /(^|; )visits=2(;|$)/.test((${header})(d[0], 'cookie') || '')"
+    "d.length > 0 && d[0].path === '/' && new RegExp('(^|; )visits=' + (${visits} + 1) + '(;|$)').test((${header})(d[0], 'cookie') || '')"
 echo "    level 3 after 1: cookie $(value "${seen}" "(${header})(d[0], 'cookie')")"
 # Chrome 155 has no http profile: a level-1 request only a Chrome persona
 # may serve is refused before anything starts.
