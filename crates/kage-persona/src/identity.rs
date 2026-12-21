@@ -5,14 +5,17 @@
 //! when it can be the same browser on the wire. Two rules decide that:
 //!
 //! - **At generation** the persona's engine, browser major and claimed
-//!   system are mapped to a wreq-util profile
-//!   ([`kage_http::profile::resolve`]): the profile of the same major, or
-//!   the newest one presenting as a newer major that a capture verified.
-//!   Without one the persona is browser-only and `wreq_profile` is null.
+//!   system are mapped to an emulation profile of that same major
+//!   ([`kage_http::profile::resolve`]): wreq-util's own, or the one Kage
+//!   builds for a major that a capture of the real browser verified (ADR
+//!   0017). Without one the persona is browser-only and `wreq_profile` is
+//!   null; a persona stored so gains its major's profile when a build
+//!   that has one first starts.
 //! - **Whenever the http path is used**, and whenever cookies move between
 //!   the two paths, the stored profile must still be the one the persona's
-//!   engine major resolves to. A persona whose browser moved to another
-//!   major than its profile presents keeps its cookies in the browser.
+//!   engine major resolves to, and the persona's `User-Agent` must name
+//!   that major. A persona whose browser moved to another major than its
+//!   profile presents keeps its cookies in the browser.
 //!
 //! The client is built with the persona's own `User-Agent` and, for
 //! Chrome, the `sec-ch-ua` brand list of its real major, through the
@@ -53,6 +56,32 @@ pub enum HttpPathOff {
         /// The major of the persona's browser.
         browser_major: u32,
     },
+    /// The persona's `User-Agent` does not name the major its profile
+    /// presents: the http path would send one browser's handshake under
+    /// another's name.
+    #[error(
+        "its User-Agent does not name {browser_major}, the major its emulation profile \
+         {profile} presents"
+    )]
+    UserAgentMajor {
+        /// The stored profile.
+        profile: String,
+        /// The major the profile presents.
+        browser_major: u32,
+    },
+}
+
+/// Whether a `User-Agent` names a browser major the way the family writes
+/// it: `rv:156.0)` and `Firefox/156.0` for Firefox, `Chrome/155.` for
+/// Chrome.
+fn names_major(family: Family, user_agent: &str, major: u32) -> bool {
+    match family {
+        Family::Firefox => {
+            user_agent.contains(&format!("rv:{major}.0)"))
+                && user_agent.contains(&format!("Firefox/{major}.0"))
+        }
+        Family::Chrome => user_agent.contains(&format!("Chrome/{major}.")),
+    }
 }
 
 /// The wreq profile of a new persona: the name to store, or `None` for a
@@ -66,9 +95,10 @@ pub fn profile_for(engine: Engine, browser_major: u32, os: ClaimedOs) -> Option<
 ///
 /// # Errors
 ///
-/// [`HttpPathOff`] when the persona has no profile, or when the profile it
-/// has is not what its browser major resolves to (the profile-major rule of
-/// spec §6.4).
+/// [`HttpPathOff`] when the persona has no profile, when the profile it has
+/// is not what its browser major resolves to (the profile-major rule of
+/// spec §6.4), or when its `User-Agent` names another major than that
+/// profile presents.
 pub fn http_spec(persona: &Persona) -> Result<ClientSpec, HttpPathOff> {
     let name = persona
         .wreq_profile
@@ -87,6 +117,12 @@ pub fn http_spec(persona: &Persona) -> Result<ClientSpec, HttpPathOff> {
     let resolved = profile::resolve(persona.engine, persona.browser_major, persona.claimed_os)
         .filter(|resolved| resolved.choice.name() == name)
         .ok_or_else(mismatch)?;
+    if !names_major(family, &persona.user_agent, resolved.browser_major) {
+        return Err(HttpPathOff::UserAgentMajor {
+            profile: name.to_owned(),
+            browser_major: resolved.browser_major,
+        });
+    }
     let client_hint_brands = match family {
         Family::Chrome => Some(profile::chrome_brands(persona.browser_major)),
         Family::Firefox => None,
@@ -365,6 +401,32 @@ mod tests {
             http_spec(&unknown),
             Err(HttpPathOff::UnknownProfile("edge_148".to_owned()))
         );
+
+        // A User-Agent that names another major than the profile presents:
+        // the handshake of one browser under the name of another.
+        let mut renamed = persona(Engine::Firefox, 156);
+        renamed.user_agent = renamed.user_agent.replace("rv:156.0", "rv:155.0");
+        let error = http_spec(&renamed).unwrap_err();
+        assert_eq!(
+            error,
+            HttpPathOff::UserAgentMajor {
+                profile: "firefox_156".to_owned(),
+                browser_major: 156,
+            }
+        );
+        assert!(error.to_string().contains("156"), "{error}");
+        let mut renamed = persona(Engine::Firefox, 156);
+        renamed.user_agent = renamed.user_agent.replace("Firefox/156.0", "Firefox/157.0");
+        assert!(matches!(
+            http_spec(&renamed),
+            Err(HttpPathOff::UserAgentMajor { .. })
+        ));
+        let mut renamed = persona(Engine::Chromium, 149);
+        renamed.user_agent = renamed.user_agent.replace("Chrome/149.", "Chrome/148.");
+        assert!(matches!(
+            http_spec(&renamed),
+            Err(HttpPathOff::UserAgentMajor { .. })
+        ));
     }
 
     #[test]
