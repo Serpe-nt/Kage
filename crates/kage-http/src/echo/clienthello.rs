@@ -32,7 +32,9 @@ const EXT_ECH: u16 = 0xfe0d;
 /// connection, so that a capture can hold their bodies: `status_request`,
 /// `ec_point_formats`, `extended_master_secret`, `compress_certificate`,
 /// `record_size_limit`, `delegated_credentials`, `supported_versions`,
-/// `psk_key_exchange_modes` and `renegotiation_info`.
+/// `psk_key_exchange_modes` and `renegotiation_info`. The GREASE version a
+/// client draws per connection in `supported_versions` is written as
+/// `0x0a0a` ([`stable_body`]).
 pub const STABLE_BODIES: [u16; 9] = [
     0x0005, 0x000b, 0x0017, 0x001b, 0x001c, 0x0022, 0x002b, 0x002d, 0xff01,
 ];
@@ -111,6 +113,24 @@ pub struct ClientHello {
     pub bodies: Vec<(u16, Vec<u8>)>,
     /// The outer `encrypted_client_hello`, when the hello carries one.
     pub ech: Option<EchOuter>,
+}
+
+/// An extension's body as a capture holds it: as sent, but with each GREASE
+/// version of `supported_versions` written as `0x0a0a`, so that a client
+/// that draws one per connection (Chrome) writes the same body each time.
+fn stable_body(kind: u16, bytes: &[u8]) -> Vec<u8> {
+    let mut body = bytes.to_vec();
+    if kind == EXT_SUPPORTED_VERSIONS
+        && let Some((_, versions)) = body.split_first_mut()
+    {
+        let (versions, _) = versions.as_chunks_mut::<2>();
+        for version in versions {
+            if is_grease(u16::from_be_bytes(*version)) {
+                *version = [0x0a, 0x0a];
+            }
+        }
+    }
+    body
 }
 
 /// Whether a value is one of the GREASE placeholders (RFC 8701): `0x0a0a`,
@@ -212,7 +232,7 @@ impl ClientHello {
             let mut data = extensions.vec16()?;
             hello.extensions.push(kind);
             if STABLE_BODIES.contains(&kind) {
-                hello.bodies.push((kind, data.bytes.to_vec()));
+                hello.bodies.push((kind, stable_body(kind, data.bytes)));
             }
             // A malformed extension still counts as present; its content
             // is then left empty.
@@ -568,7 +588,8 @@ pub(crate) mod tests {
                 (0x000b, vec![1, 0]),
                 (0x0005, vec![1, 0, 0, 0, 0]),
                 (0x002d, vec![1, 1]),
-                (0x002b, vec8(&u16s(&[0x4a4a, 0x0304, 0x0303]))),
+                // The GREASE version, drawn per connection, as 0x0a0a.
+                (0x002b, vec8(&u16s(&[0x0a0a, 0x0304, 0x0303]))),
                 (0x001b, vec![2, 0, 2]),
             ]
         );

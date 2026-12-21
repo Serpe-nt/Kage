@@ -135,9 +135,10 @@ pub struct OwnProfile {
     /// its order, in the names wreq's `TlsOptions::curves_list` takes;
     /// `None` keeps the base's.
     pub curves_list: Option<&'static str>,
-    /// The weight field of the priority in a request's HTTP/2 `HEADERS`
+    /// The weight field of the priority in each request's HTTP/2 `HEADERS`
     /// frame, as sent (one less than the weight it means), on no stream
-    /// and not exclusive; `None` keeps the base's.
+    /// and not exclusive; `None` keeps the base's. The capture verifies the
+    /// typed navigation's only (ADR 0017, known limits).
     pub headers_weight: Option<u8>,
 }
 
@@ -1014,8 +1015,6 @@ mod tests {
         }
     }
 
-    /// Kage's own profiles (ADR 0017): what each one changes of its base,
-    /// and that the rest is the base's.
     /// The IANA code point of a cipher suite or group as BoringSSL names
     /// it, in the capture's hex.
     fn code_point(name: &str) -> &'static str {
@@ -1082,6 +1081,8 @@ mod tests {
         }
     }
 
+    /// Kage's own profiles (ADR 0017): what each one changes of its base,
+    /// and that the rest is the base's.
     #[test]
     fn kages_own_profiles_are_their_base_with_what_the_capture_showed() {
         assert_eq!(OWN_PROFILES.len(), 1);
