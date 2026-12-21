@@ -332,14 +332,24 @@ in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
   key makes was lent a key with no `code`: on a Quebec persona `à`, `è`,
   `ù`, `ç`, `ê` in every sentence. Kage now turns the preference off
   (`basePreferences`), and also gives the window the display's focus at
-  launch (`focusTopWindow`, as a window manager does to a window that
-  opens; with the preference off alone the measured build composed too,
-  one earlier trial did not), and again after every fresh tab (Juggler's
+  launch, as a window manager does to a window that opens (with the
+  preference off alone the measured build composed too, one earlier trial
+  did not). Since F271 and F281 `WindowFocus` (engine-core
+  `x11/focus.ts`) knows the window of the open tab: the one shown at the
+  launch, then the one shown since each fresh tab was asked for (Juggler's
   `newPage` opens a top-level window of its own: measured, one shown
-  window before, two while both are open) and when a tab or window a page
-  opened closes. It is best-effort: a window that goes before it has the
-  focus is looked for again, none shown within 2 s (0.5 s after a tab) is
-  a warning in the log, and neither fails a launch.
+  window before, two while both are open; of the window before's size
+  where a page opened another meanwhile). That window, not the largest, is
+  raised, just above the highest normal window and below the browser's own
+  menus and lists, and given the focus after every fresh tab, when a tab
+  or window a page opened closes, and as a flow goes back to its page
+  (`front()`): with no window manager a window a page opened at its own
+  size stayed above the page and took the flow's click and keys (F281).
+  Where the tab's window went, the largest shown takes its place, with a
+  warning. It is best-effort and bounded, the connection to the display
+  included: 2 s at the launch, 0.5 s for a focus, 1.5 s for a fresh tab's
+  window; a display that does not answer or no window shown is a warning
+  in the log, and none of it fails a launch or a request.
   `document.hasFocus()` is `true` on a page nobody touched, after a
   window the page opened, and after one closed outside a flow (parity). The
   events are those of Firefox on Linux with GTK's input method: `Dead`

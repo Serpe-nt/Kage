@@ -1709,7 +1709,8 @@ starts, as a window manager gives a window that opens; on the measured
 build Firefox composed with the preference off alone, and one earlier
 trial did not, so both stay. The context knows the window of its open
 tab: at the launch it is the one shown, and Juggler opens each fresh tab
-as a window of its own, which is the one shown since it was asked for.
+as a window of its own, which is the one shown since it was asked for
+(of the window before's size, where a page opened another meanwhile).
 That window, not the largest, is raised and given the focus again after
 every fresh tab, whenever a tab or window a page opened closes, and as
 the persona goes back to its page (F184, F280), as a window manager does
@@ -1717,10 +1718,13 @@ for the window a person goes back to: a window that is just going, or a
 second one a page opened, never takes it, and a window a page opened at
 its own size stays open behind the page (F271, F281). Where the open
 tab's window went, the largest shown takes its place, and it is logged.
+It is raised just above the highest window a window manager would focus,
+so that the browser's own menus and lists (a `select`'s) stay above it.
 None shown, a window that goes before it has the focus, or a display that
 does not answer is logged and never fails a launch or a request: each of
-these is bounded in time, the connection to the display included (0.5 s,
-2 s at the launch). With the focus real, the driver's `fill` and
+these is bounded in time, the connection to the display included (0.5 s
+for a focus, 2 s at the launch; a fresh tab's window is waited for up to
+1.5 s). With the focus real, the driver's `fill` and
 `bringToFront` act on the X focus, no longer on Juggler's emulated one.
 
 Firefox's bar that offers to open the tabs of the session before is never
