@@ -7,6 +7,13 @@ version's date is the day, in UTC, its tag was made.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-21
+
+2.1.0 has the fixes of QA rounds two to four (rounds E to G) since 2.0.4.
+The store gains migrations 0020 to 0022. What a caller or an operator can
+newly set or meet is under Changed and Added: among them
+`sessions.max_open_per_key` and the code `sessions_limited`.
+
 ### Fixed
 
 - **A PDF on Firefox is never another request's print (F262).** Every
@@ -3773,7 +3780,8 @@ M12 that made it, newest first within each kind of change.
   secret is missing. `deploy/.env` gained `KAGE_SIDECAR_TOKEN` and
   `KAGE_MASTER_KEY`; `just setup` adds them to an existing file.
 
-[Unreleased]: https://github.com/Serpe-nt/Kage/compare/v2.0.4...HEAD
+[Unreleased]: https://github.com/Serpe-nt/Kage/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/Serpe-nt/Kage/compare/v2.0.4...v2.1.0
 [2.0.4]: https://github.com/Serpe-nt/Kage/compare/v2.0.3...v2.0.4
 [2.0.3]: https://github.com/Serpe-nt/Kage/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/Serpe-nt/Kage/compare/v2.0.1...v2.0.2
