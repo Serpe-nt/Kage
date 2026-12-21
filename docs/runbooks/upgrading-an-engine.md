@@ -24,9 +24,11 @@ its runbook; this page is what they share and the order to keep.
    capture-browser-fingerprint [firefox]`) and decide what the new major
    may do, as "A new browser major" in
    [fingerprint-echo.md](fingerprint-echo.md#a-new-browser-major) says:
-   whether the http path may stand in for it, or the major is
-   browser-only. Level 1 is available only while a configured major has
-   a verified profile (`level_unavailable` otherwise,
+   whether the http path may stand in for it (a wreq-util profile of the
+   major, or Kage's own one verified against the capture), or the major is
+   browser-only. Level 1 is available only for the engines whose
+   configured major has a verified profile (`level_unavailable`
+   otherwise,
    [levels-and-egress.md](levels-and-egress.md)): a major that moves a
    deployment from one to the other changes which levels its callers may
    ask for.

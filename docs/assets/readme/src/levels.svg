@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="506" viewBox="0 0 960 506" role="img" aria-labelledby="title desc">
   <title id="title">The four camouflage levels</title>
-  <desc id="desc">Level 0, plain, no persona: a site sees a client that says it is Kage (User-Agent kage/version); one request. Level 1, http-emulated: a site would see a browser on the wire (its TLS and HTTP/2 fingerprint); not available yet. Level 2, browser-fast: a real browser loads the page and leaves; a few seconds. Level 3, human: the persona's browser scrolls, reads and moves the mouse like a person; a site sees a person; about 35 seconds a page at the median.</desc>
+  <desc id="desc">Level 0, plain, no persona: a site sees a client that says it is Kage (User-Agent kage/version); one request. Level 1, http-emulated: a site sees a browser on the wire (its TLS and HTTP/2 fingerprint) and no page behaviour; for Firefox personas, not yet for Chrome ones. Level 2, browser-fast: a real browser loads the page and leaves; a few seconds. Level 3, human: the persona's browser scrolls, reads and moves the mouse like a person; a site sees a person; about 35 seconds a page at the median.</desc>
   <!-- palette -->
   <style>
     .card{fill:var(--panel);stroke:var(--line);stroke-width:1.5}
@@ -66,7 +66,7 @@
     <text class="sees" x="18" y="240">a browser on</text>
     <text class="sees" x="18" y="264">the wire</text>
     <rect x="18" y="282" width="160" height="32" rx="16" fill="none" stroke-dasharray="4 4" style="stroke:var(--accent)"/>
-    <text class="ct" x="98" y="303" text-anchor="middle" style="fill:var(--accent-ink)">not available yet</text>
+    <text class="ct" x="98" y="303" text-anchor="middle" style="fill:var(--accent-ink)">Firefox personas</text>
   </g>
 
   <!-- 2 browser-fast -->

@@ -365,13 +365,21 @@ persona has it ask for a site's files itself (it is its own scout).
    wreq-util profile (`kage_http::profile::resolve`). An exact match is the
    profile of the same major, among the newest eight majors wreq-util ships
    per browser family; older profiles are not offered. A major newer than
-   every profile may be served by the newest profile with `User-Agent` and
-   `sec-ch-ua` written for the real major, but only once that major is in
-   the verified-majors table: a capture of the real browser against the
-   fingerprint echo (§9) showed the same JA4, the same HTTP/2 fingerprint
-   and the same navigation header set and order. The table is empty at M3;
-   M4 and M5 fill it. Otherwise `wreq_profile` is null and the persona is
-   browser-only (alert `http_profile_missing`).
+   every profile is served by a profile Kage builds itself (ADR 0017, D55),
+   but only once that major is in the verified-majors table. Such a
+   profile is a wreq-util profile of the same family (its base) with what
+   the capture of the real browser against the fingerprint echo (§9)
+   showed to differ changed through wreq's public options, and with
+   `User-Agent` (and `sec-ch-ua`) written for the real major. A major is
+   verified once the capture equals what the profile sends: the JA4; the
+   cipher suites, groups, signature algorithms, key share groups and ALPN
+   protocols in the order sent, and the extensions too for a browser that
+   does not shuffle them; the HTTP/2 fingerprint; and the typed
+   navigation's header names, order and values. In this release Firefox
+   156 is verified (`firefox_156`) and Chrome 155 is browser-only. A major
+   that is neither leaves `wreq_profile` null and the persona browser-only
+   (alert `http_profile_missing`). A persona stored without a profile gets
+   its major's profile at the next start of a build that has one.
    `engines.chromium.browser_major` and `engines.firefox.browser_major`
    name each engine's bundled major (unset until M4 and M5); a major that
    resolves to no profile fails `kage config check` and a test.
@@ -403,11 +411,11 @@ persona has it ask for a site's files itself (it is its own scout).
   agree with the proxy's country.
 - TLS JA4, HTTP/2 fingerprint and header order on the http path MUST match
   the persona's claimed browser. The in-repo echo compares every mapped
-  profile against its recorded fixture on every PR; a derived profile for a
+  profile against its recorded fixture on every PR; Kage's own profile for a
   browser major that wreq-util does not ship is enabled only after a capture
-  of the real browser against the same echo equals the profile's JA4, HTTP/2
-  string and navigation header set and order (`VERIFIED_MAJORS` in
-  `kage-http`). Until then that persona is browser-only.
+  of the real browser against the same echo equals what the profile sends,
+  as §6.1 step 4 lists (`VERIFIED_MAJORS` in `kage-http`). Until then that
+  persona is browser-only.
 - A chromium persona claims the operating system its Chrome runs on: Linux
   in the shipped image (ADR 0009). M4 measured the alternative on Chrome
   155: every way of claiming another system leaves dedicated and blob
@@ -922,7 +930,8 @@ The request's `level` (§25) decides the path once:
 ```
 level 0 → the plain client, no persona, from the exit egress.plain names
 level 1 → the persona's http client (requires wreq_profile; level_unavailable
-          while no configured engine major has an http profile)
+          where no engine the request and the policy allow has an http
+          profile for its configured major: Firefox has one since D55)
 level 2 → the persona's browser, a still visit (no input, the policy's dwell)
 level 3 → the persona's browser, the behaviour engine
 ```
@@ -3786,8 +3795,10 @@ else the request may name:
 
 "refused" is `validation_failed` naming the field. A level below the
 site's `min_level` is `level_below_policy`, never raised; level 1 is
-`level_unavailable` while no browser major of the installation has a
-verified http profile. A request that still names `render` is refused as
+`level_unavailable` where no engine that the request's `persona.engines`
+and the site's policy allow has a verified http profile for its
+configured major (in this release Firefox has one and Chrome none; the
+problem's `level_one_engines` names the engines that have one). A request that still names `render` is refused as
 an unknown field. At level 0 the headers are the caller's request as
 given, `User-Agent` (`kage/<version>` unless named), `Cookie` and
 `Authorization` included; only the transport's, `Proxy-*`, the
@@ -5243,7 +5254,7 @@ attempts carry a `level` label.
 | Level | Name | What runs | Persona | Pacing | A site sees |
 |---|---|---|---|---|---|
 | 0 | plain | wreq with its own TLS and HTTP/2 settings; `User-Agent: kage/<version>` unless the caller sets one; the caller's headers and body as given; no cookie jar (a `Cookie` header is the caller's); redirects as a plain client follows them, through the SSRF chain check | none; `persona: null` | none of a persona's; the key's limits, the daily budget and the policy's robots and cache rules apply | a well-behaved HTTP client that says who it is |
-| 1 | http-emulated | the persona's http client (§9): its verified browser profile, header tables, cookie jar, request kinds | yes | the persona's | a browser's wire fingerprint with no page behaviour; refused with `level_unavailable` while no verified major exists (F30) |
+| 1 | http-emulated | the persona's http client (§9): its verified browser profile, header tables, cookie jar, request kinds | yes | the persona's | a browser's wire fingerprint with no page behaviour; Firefox personas in this release (D55), refused with `level_unavailable` where only engines without a verified major may serve |
 | 2 | browser-fast | the persona's real browser context, a plain navigation: no scrolling, no wandering pointer, no patience, the dwell at the site policy's `min_dwell`; captures, screenshots and extraction as at 3 | yes | the persona's pacing, visits and nights (the address's rhythm, D37) | a real browser that loads a page and leaves |
 | 3 | human | everything of 1.0: the behaviour engine, the patience and the rest, the reader's order, the floors of D40 and D44 | yes | the persona's | a person |
 
@@ -5304,6 +5315,7 @@ rate limits and the daily page budget apply at every level.
 **Costs, said plainly** (the runbook's table, the OpenAPI description
 and the README repeat it): below 3 Kage is not pretending to be a
 person. Level 0 is for pages that can be read with `curl`; level 2 for
-sites that need a browser but not a reader; level 1 waits for a
-verified major. A request's level is the caller's responsibility and a
+sites that need a browser but not a reader; level 1 is a Firefox
+persona's wire fingerprint without its page behaviour, and Chrome
+personas wait for a verified major. A request's level is the caller's responsibility and a
 site's floor is the operator's.

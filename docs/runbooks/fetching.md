@@ -66,10 +66,11 @@ request. Never point it at a site you would not send the server to: it is
 a real visit by a real persona, or at level 0 a request from the site's
 plain exit.
 
-In this release no persona has an http path (Chrome 155 and Camoufox 156
-have no verified profile), so `--level 1` is refused before anything
-starts (`level_unavailable`): in a default deployment only 0, 2 and 3
-work.
+In this release only Firefox personas have an http path: Camoufox 156
+has Kage's own profile `firefox_156`, while Chrome 155 has none (ADR
+0017). `--level 1` is therefore served by a Firefox persona, and with
+`--engine chromium`, or for a site whose policy allows only Chromium, it
+is refused before anything starts (`level_unavailable`).
 
 ## What a request is answered with when nothing was attempted
 
