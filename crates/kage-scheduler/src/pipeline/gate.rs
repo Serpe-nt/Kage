@@ -1047,7 +1047,7 @@ impl Pipeline {
     /// so that the robots check and the rest of the request read one
     /// policy (F163); the policy in force for a site the request does not
     /// know.
-    fn robots_policy_of(&self, course: &Course, url: &Url) -> RobotsMode {
+    pub(super) fn robots_policy_of(&self, course: &Course, url: &Url) -> RobotsMode {
         let host = host_of(url);
         if host == course.domain {
             return course.policy.robots;

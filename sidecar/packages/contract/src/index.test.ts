@@ -70,11 +70,11 @@ describe('contract basics', () => {
     // other request starts in a fresh tab. 1.8.0 adds the tabs a flow's page opened
     // during a step (`opened_tabs` of a step event, F184). 1.9.0 adds a flow's own
     // `max_body_bytes` (extract-07) and the address a page's tab was sent to that never
-    // answered (`unanswered_url` of a page result, flows-04). All of it is optional in a
-    // request and additional in an answer.
-    // 1.10.0 adds the answer to a consent dialog (`behavior.consent` of a navigation and
-    // of its report, F89, ADR 0018), optional in a request and additional in an answer.
-    expect(CONTRACT_SEMVER).toBe('1.10.0');
+    // answered (`unanswered_url` of a page result, flows-04). 1.10.0 adds the answer to a
+    // consent dialog (`behavior.consent` of a navigation and of its report, F89, ADR 0018).
+    // 1.11.0 adds the documents a page's tab asked for (`documents` of a page result,
+    // F53). All of it is optional in a request and additional in an answer.
+    expect(CONTRACT_SEMVER).toBe('1.11.0');
     expect(HEALTH_PATH).toBe('/v1/health');
     expect(METRICS_PATH).toBe('/v1/metrics');
     for (const endpoint of Object.values<Endpoint>(ENDPOINTS)) {

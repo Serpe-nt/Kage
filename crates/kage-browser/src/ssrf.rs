@@ -26,8 +26,8 @@
 //! `https`: a `Location` with any other scheme, a local one included, is a
 //! refused hop (F167). The proxy resolves host names, as on the http path,
 //! so no resolved address is known here; under `security.resolve_on_host`
-//! the attempt executor resolves every hop [`chain_hops`] and
-//! [`capture_hops`] list with the http path's own address check
+//! the attempt executor resolves every hop [`chain_hops`],
+//! [`capture_hops`] and [`document_hops`] list with the http path's own address check
 //! (`kage_http::check_target_addresses`, F57), and the forwarder has
 //! refused such a name before any request to it left.
 
@@ -73,8 +73,9 @@ fn same_document(a: &Url, b: &Url) -> bool {
 }
 
 /// Checks every URL of a browser navigation against the SSRF guard: the URL
-/// that was asked for, the target of every redirect, and the URL of the
-/// captured document when a script moved the page on afterwards.
+/// that was asked for, the target of every redirect, the URL of the
+/// captured document when a script moved the page on afterwards, and every
+/// document the tab went through in between ([`document_hops`]).
 ///
 /// # Errors
 ///
@@ -184,6 +185,22 @@ fn check_from(
             reason: SsrfDenial::InvalidUrl(UNSAID_LOCATION.to_owned()),
         });
     }
+    let listed = result.documents.iter().flatten();
+    if let Some(unread) = listed.into_iter().find(|url| Url::parse(url).is_err()) {
+        // The browser went there, and nobody can say where that is.
+        return Err(DeniedHop {
+            hop: hop + 1,
+            url: unread.clone(),
+            reason: SsrfDenial::InvalidUrl(unread.clone()),
+        });
+    }
+    for (hop, url) in document_hops(result) {
+        check_url(&url, policy).map_err(|reason| DeniedHop {
+            hop,
+            url: url.to_string(),
+            reason,
+        })?;
+    }
     Ok(())
 }
 
@@ -265,6 +282,27 @@ fn hops_from(start: &str, result: &PageResult) -> Vec<(usize, Url)> {
     hops
 }
 
+/// The documents a page's tab asked for (`documents`, since contract
+/// 1.11.0) and that are no hop of the page's chain, numbered after those: a
+/// page a script sent the tab through may be none of them. They are checked one by one
+/// and are no redirects, so that none counts against their limit. A local
+/// document asked the network for nothing, and one that is no address is
+/// refused by the check of the chain. Under
+/// `security.resolve_on_host` the attempt executor resolves them as it does
+/// the chain's.
+pub fn document_hops(result: &PageResult) -> Vec<(usize, Url)> {
+    let mut hops = capture_hops(result);
+    let chain = hops.len();
+    let listed = result.documents.iter().flatten();
+    for url in listed.filter_map(|url| Url::parse(url).ok()) {
+        let known = hops.iter().any(|(_, hop)| same_document(hop, &url));
+        if !known && !LOCAL_SCHEMES.contains(&url.scheme()) {
+            hops.push((hops.len(), url));
+        }
+    }
+    hops.split_off(chain)
+}
+
 /// The address a page's tab was sent to and that never answered
 /// (`unanswered_url`), numbered after the hops of the page's chain, which
 /// it is no part of. Only a web address: one of another scheme names no
@@ -330,7 +368,9 @@ pub fn drop_captures(result: &mut PageResult) {
 mod tests {
     use kage_core::ssrf::{DEFAULT_MAX_REDIRECTS, DeniedRange, SsrfDenial, SsrfPolicy};
 
-    use super::{check_capture, check_chain, check_unanswered, drop_captures};
+    use super::{
+        DeniedHop, check_capture, check_chain, check_unanswered, document_hops, drop_captures,
+    };
     use crate::contract::{PageLink, PageResult, RedirectHop};
 
     fn result(url: &str, redirects: &[(&str, &str)], final_url: &str) -> PageResult {
@@ -351,16 +391,54 @@ mod tests {
         result
     }
 
-    fn check(
-        url: &str,
-        redirects: &[(&str, &str)],
-        final_url: &str,
-    ) -> Result<(), super::DeniedHop> {
+    fn check(url: &str, redirects: &[(&str, &str)], final_url: &str) -> Result<(), DeniedHop> {
         check_chain(
             &result(url, redirects, final_url),
             SsrfPolicy::default(),
             DEFAULT_MAX_REDIRECTS,
         )
+    }
+
+    #[test]
+    fn a_guarded_document_in_the_middle_of_the_way_is_refused() {
+        // A script sent the tab to an address of the operator's network,
+        // which sent it back: no redirect and no final address names it.
+        let start = "https://example.com/";
+        let mut page = result(start, &[], start);
+        for hidden in ["http://127.0.0.1/admin", "http://169.254.169.254/latest"] {
+            page.documents = Some(vec![start.to_owned(), hidden.to_owned(), start.to_owned()]);
+            for denied in [
+                check_chain(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
+                check_capture(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
+            ] {
+                let DeniedHop { url, .. } = denied.unwrap_err();
+                assert_eq!(url, hidden);
+            }
+        }
+        // One that is no address is not passed over.
+        page.documents = Some(vec![start.to_owned(), "http://[zz]/x".to_owned()]);
+        let denied = check_chain(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS);
+        assert!(matches!(
+            denied.unwrap_err().reason,
+            SsrfDenial::InvalidUrl(_)
+        ));
+    }
+
+    #[test]
+    fn documents_are_no_redirects_and_local_ones_no_hops() {
+        // More of them than redirects are allowed, and one no network saw.
+        let start = "https://example.com/";
+        let mut page = result(start, &[], start);
+        let mut documents: Vec<String> = (0..DEFAULT_MAX_REDIRECTS + 5)
+            .map(|at| format!("https://example.com/{at}"))
+            .collect();
+        documents.push("about:blank".to_owned());
+        page.documents = Some(documents);
+        assert_eq!(
+            check_chain(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
+            Ok(())
+        );
+        assert_eq!(document_hops(&page).len(), DEFAULT_MAX_REDIRECTS + 5);
     }
 
     #[test]

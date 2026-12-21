@@ -121,7 +121,7 @@ use crate::backend::Backend;
 use crate::executor::{
     Arrival, AttemptExecutor, AttemptJob, AttemptOutput, BehaviorWish, CONTEXT_BUSY,
     CONTEXT_CONFLICT, FlowPlan, PlainJob, REDIRECT_SCOUT, STORE_UNAVAILABLE, SiteExits,
-    default_capture, default_wait, found_no_answer,
+    default_capture, default_wait, found_no_answer, same_page,
 };
 use crate::forwarder::PlainRoute;
 use crate::metrics;
@@ -602,10 +602,17 @@ async fn waited<T>(
 /// for.
 fn way_to(output: &AttemptOutput, start: &Url) -> Vec<String> {
     let chain = output.chain(start);
+    let Some(final_url) = output.final_url.as_deref() else {
+        return Vec::new();
+    };
     match chain.split_last() {
-        Some((_, before)) if output.final_url.is_some() && !before.is_empty() => {
+        // Where it ended is stored as its final address.
+        Some((last, before)) if Url::parse(final_url).is_ok_and(|url| same_page(&url, last)) => {
             before.iter().map(Url::to_string).collect()
         }
+        // A script wrote another address into the bar than the last
+        // document's (`history.pushState`): that document is a hop too.
+        Some(_) if chain.len() > 1 => chain.iter().map(Url::to_string).collect(),
         _ => Vec::new(),
     }
 }

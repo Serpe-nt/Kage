@@ -1569,7 +1569,7 @@ with NDJSON: one `step` line per finished step as it finishes, then one
 before its first step is an ordinary error answer; a flow that breaks
 after lines were sent ends without its final line.
 
-The contract is at 1.10.0: everything M5 added (1.1.0) is optional in
+The contract is at 1.11.0: everything M5 added (1.1.0) is optional in
 requests and additional in responses, and so is what M9 added (1.2.0: a
 flow's `behavior.pace` and the `paced_ms` of a step, §10.5) and what M10
 added: `behavior.patience_ms` and what the scrolling came to
@@ -1607,7 +1607,10 @@ report, what was seen and answered, absent when nothing was asked and
 from an older sidecar, §10.4). The request schemas are strict: a
 sidecar of before 1.9.0 answers `400` to a flow, since Kage always names
 `max_body_bytes` (the job's, else the operator's), so sidecars and Kage
-are upgraded together.
+are upgraded together. F53 added the documents a page's tab asked for
+(1.11.0: `documents` and `documents_truncated` of a page result, §14, and
+`unanswered_saved`, which tells a file from an address that never
+answered); a page of a sidecar of before reads as one that names none.
 
 A breaking change of the contract needs a new major of the contract
 version; `just contract-check` compares the committed document with the
@@ -2992,7 +2995,8 @@ not breadth-first. Its first page is typed. From then on the next page is
 when it has none left, a link in the text of a page at most
 `crawl.back_limit` (3) entries back in the tab, the nearest first, which
 the persona goes back to and clicks there: a reader who has finished an
-article goes back to the listing for the next one; (3) a link of the open
+article goes back to the listing for the next one, but not over an
+address that may not be read (below); (3) a link of the open
 page's menu (what the site repeats on every page: navigation, header,
 footer, side bar); (4) a link of a menu within those entries back; and (5)
 only when the tab holds nothing more an address is typed: the oldest that
@@ -3017,6 +3021,15 @@ the markup itself hides) is never followed and is counted as `hidden`:
 the trap for crawlers. In a browser every page is scrolled and dwelt on
 like any other, for as long as the persona's patience with it lasts, and
 the persona rests before the next one (§11).
+
+An entry the persona goes back over is loaded anew where the browser kept
+nothing of it (Firefox keeps none here, Chrome not every page), at the
+address it showed last, which its page's script may have written there
+(`history.pushState`). So before a page is sent whose link stands some
+entries back, the crawl looks at the address of every entry on the way
+there: where `deny` names one, or a `robots.txt` that is held and enforced
+disallows it, what it knows of the tab is dropped and the next address is
+typed, as where the tab holds nothing more (F53).
 
 **One visitor per site.** A site is a registrable domain (the public
 suffix list that `kage-http` pins). One persona reads it, and every page
@@ -3464,12 +3477,43 @@ never fetch what the file disallows, keep to its `Crawl-delay`).
     `redirect_scout`.
   - *Levels 2 and 3*: a browser follows by itself, and its requests are
     not intercepted. What the sidecar reports of the way is judged once
-    the page is there: every HTTP redirect of the page's main navigation,
-    and the address the page showed when it was captured, which is where
-    a script or a `meta` refresh took the tab while it was open. Each has
-    been asked for by then. The hops of such a navigation by the page
-    itself are not reported, and `history.pushState` cannot be told from
-    it: the address shown is judged as one asked for, the cautious choice.
+    the page is there: every document the tab went through (`documents`
+    of the page result, since contract 1.11.0), which is the address
+    asked for, every hop of a redirect, every page a script, a `meta`
+    refresh, a form or the persona's answer to a consent dialog (§10.4)
+    sent the tab to while it was open, each in turn, and last the document the page shows, also where the browser had it
+    without asking (prerendered, or kept in its cache); and every HTTP
+    redirect of the page's main navigation, which Chrome does not all
+    hand the driver (F167). An address a script only wrote into the
+    address bar (`history.pushState`, `replaceState`) asked the site for
+    nothing and is not judged: the page was read from the last document.
+    A script can do so within its document's origin only, so an address
+    shown of another origin is judged whether or not a document names
+    it. With an entry by `link` or `search_engine` that loads the page it
+    starts from, that page is Kage's own choice and not on the way: the
+    documents begin with the click, or with the address typed where no
+    link led there. With an entry from a page the tab holds, what the
+    browser asked for on the way back to it is on the way (§13).
+    Where a sidecar names no documents, or not all of them, the address
+    the page showed is judged as one asked for, beside the redirects and
+    the documents it does name: the cautious choice. It names not all
+    where there were more than 64, one had an address longer than 8192
+    characters, the page did not say which document it is, or Kage cannot
+    read one as an address. So it is where a job's page is taken up
+    again: the attempt stores the address shown and not that a script
+    wrote it, and the last document as a hop where a script wrote over
+    another one than the address asked for.
+    *An address the tab was sent to last and that never answered*
+    (`unanswered_url`), of which nothing was read, is judged by what is
+    known alone, since the tab did ask for it: the crawl's `deny`, and a
+    `robots.txt` Kage holds. Its file is not asked for; one that is
+    missing or could not be had neither refuses the page nor lets it
+    wait, and neither does a policy that conflicts with the request's
+    `robots`. It is no page the persona read there: none is booked, its
+    site keeps its scout (who makes none of the request's later attempts),
+    and it is not stored with the attempt. So it is behind a redirect too.
+    A file the browser saved (`unanswered_saved`) did answer: it is judged
+    and booked as any document.
     Chrome's own try of an `http` address over https (§10.3) is judged
     by the crawl's `deny` alone: nobody was sent there, the address
     itself is judged by its own file, and the file of an https origin

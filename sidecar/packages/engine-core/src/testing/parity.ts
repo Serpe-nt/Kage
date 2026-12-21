@@ -1113,6 +1113,129 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('names every document the tab asked for, and no address a script only wrote (F53)', async () => {
+      const to = (how: string, next: string) => `/guard/${how}?to=${encodeURIComponent(next)}`;
+      const still = {
+        seed: SEEDS.first,
+        mode: 'still' as const,
+        entry: { strategy: 'direct' as const },
+      };
+      await withContext('documents', async (context) => {
+        // A script, a meta refresh and a redirect send the tab on in turn:
+        // the browser asked for each page, and no redirect names the first two.
+        const third = to('redirect', named('/landing'));
+        const second = to('meta', named(third));
+        const first = to('script', named(second));
+        const moved = await go(context, named(first), {
+          capture: DOM,
+          dwell_ms: 3000,
+          behavior: still,
+        });
+        expect(moved.final_url, JSON.stringify(moved.documents)).toBe(named('/landing'));
+        expect(moved.documents).toEqual([
+          named(first),
+          named(second),
+          named(third),
+          named('/landing'),
+        ]);
+        expect(moved.documents_truncated).toBe(false);
+        expect(moved.redirects.map((hop) => hop.url)).toEqual([named(third)]);
+
+        // `history.pushState` writes an address into the bar and asks the
+        // site for nothing.
+        const pushed = await go(context, named('/pushes'), { capture: DOM });
+        expect(pushed.final_url).toBe(named('/pushes/private?view=2'));
+        expect(pushed.documents).toEqual([named('/pushes')]);
+        expect(pushed.documents_truncated).toBe(false);
+
+        // An entry by a link: the page the entry starts from is Kage's
+        // choice, and the documents begin with the click.
+        const target = named('/landing');
+        const entered = await go(context, target, {
+          capture: DOM,
+          behavior: {
+            seed: SEEDS.first,
+            scroll_depth: 0,
+            wander: false,
+            entry: { strategy: 'link', from_url: named(to('link', target)) },
+          },
+        });
+        expect(entered.behavior?.entry?.outcome, JSON.stringify(entered.behavior?.entry)).toBe(
+          'arrived',
+        );
+        expect(entered.documents).toEqual([target]);
+
+        // No link there leads to the target, which is typed then: the page
+        // the entry looked at is none the visit went through either.
+        const typed = await go(context, target, {
+          capture: DOM,
+          behavior: {
+            seed: SEEDS.first,
+            scroll_depth: 0,
+            wander: false,
+            entry: { strategy: 'link', from_url: named('/pushes'), fallback: 'none' },
+          },
+        });
+        expect(typed.behavior?.entry?.outcome).toBe('fell_back');
+        expect(typed.documents).toEqual([target]);
+
+        // A page that goes back to the one an earlier request left in the
+        // tab: what the tab shows is the last document, whether the browser
+        // kept it or asks for it again.
+        await go(context, target, { tab: 'back' });
+        const back = await go(context, named('/goes-back'), {
+          tab: 'back',
+          capture: DOM,
+          wait: { until: 'load', extra_ms: 2000 },
+        });
+        expect(back.final_url).toBe(target);
+        expect(back.documents).toEqual([named('/goes-back'), target]);
+
+        // An entry by a page the tab holds: where the browser kept nothing
+        // of it, going back asks the site for the address a script wrote
+        // there, and the result names it. Only the browser knows that it did.
+        const wrote = named('/pushes/private?view=2');
+        const asked = async () =>
+          (await site.requests()).filter((request) => request.path.startsWith('/pushes/private'))
+            .length;
+        await go(context, named('/pushes?unkept'), { tab: 'wrote' });
+        await go(context, named('/landing?between'), { tab: 'wrote' });
+        const before = await asked();
+        const over = await go(context, target, {
+          tab: 'wrote',
+          capture: DOM,
+          behavior: {
+            seed: SEEDS.first,
+            scroll_depth: 0,
+            wander: false,
+            entry: { strategy: 'link', from_url: wrote, from_open_page: true, max_backs: 1 },
+          },
+        });
+        expect(over.behavior?.entry?.outcome, JSON.stringify(over.behavior?.entry)).toBe('arrived');
+        expect((await asked()) - before).toBe(1);
+        expect(over.documents).toEqual([wrote, target]);
+
+        // An entry that ends before its click: the result names what going
+        // back asked for, however slowly it comes.
+        const slow = named('/slow?ms=3000&unkept');
+        await go(context, slow, { tab: 'late' });
+        await go(context, target, { tab: 'late' });
+        const late = await go(context, named('/landing?late'), {
+          tab: 'late',
+          capture: DOM,
+          timeout_ms: 2000,
+          behavior: {
+            seed: SEEDS.first,
+            scroll_depth: 0,
+            wander: false,
+            entry: { strategy: 'link', from_url: slow, from_open_page: true, max_backs: 1 },
+          },
+        });
+        expect(late.error?.code, JSON.stringify(late.error)).toBe('timeout');
+        expect(late.documents).toEqual([slow]);
+      });
+    });
+
     it('names a redirect whose Location does not parse, or the browser’s own refusal of it (F242)', async () => {
       await withContext('unparsed', async (context) => {
         // Locations no browser follows (QA round four, guard-02). Firefox
@@ -1430,6 +1553,12 @@ export function defineParitySuite(subject: ParitySubject): void {
           { tab: 'job', dwell_ms: 3000 },
         );
         expect(left.unanswered_url).toBe(named('/slow?ms=60000&left'));
+        // It never answered: no file. The page that asked for it is still
+        // shown; Chrome reads nothing of a page that waits for the next one,
+        // and names it no second time.
+        expect(left.unanswered_saved).toBe(false);
+        const asked = [left.url, left.unanswered_url];
+        expect([asked, [...asked, left.url]]).toContainEqual(left.documents);
         // Under way from before that load's time is over until after it.
         const next = await go(context, named('/slow?ms=12000&next'), {
           tab: 'job',
@@ -2228,6 +2357,8 @@ export function defineParitySuite(subject: ParitySubject): void {
             title: 'Your download starts now',
             xhr: [{ url: named('/api/time?downloading') }],
             unanswered_url: file,
+            unanswered_saved: file !== null,
+            documents: file === null ? [url] : [url, file, url],
           });
           expect(result.raw_body?.data, path).toContain('<h1>Your download starts now</h1>');
           expect(result.dom_html, path).toContain('<h1>Your download starts now</h1>');
@@ -2291,6 +2422,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           title: downloads,
           error: { code: 'timeout' },
           unanswered_url: null,
+          unanswered_saved: false,
         });
         const idle = await go(context, named('/downloading?self=300'), {
           capture: all,
@@ -6545,6 +6677,44 @@ export function defineParitySuite(subject: ParitySubject): void {
       it('answers a Didomi modal and a Usercentrics banner in a shadow root, and the next visit sees neither', async () => {
         await answersAndRemembers('didomi', 'didomi');
         await answersAndRemembers('usercentrics', 'usercentrics');
+      });
+
+      it('names where an answer sent the tab like any document, and not what it only wrote (F53)', async () => {
+        const page = (query: string, next: string) =>
+          named(`/consent/text?${query}=${encodeURIComponent(next)}`);
+        const visit = (name: string, url: string, change: Partial<NavigateRequest> = {}) =>
+          withContext(`consent-${name}`, (context) =>
+            go(context, url, { ...reading('reject'), ...change }),
+          );
+        // The site sends the reader on once the answer is given, by a
+        // redirect: each address was asked for.
+        const hop = named(`/guard/redirect?to=${encodeURIComponent(named('/landing'))}`);
+        const left = page('leaves', hop);
+        // An address the answer led to that never answers.
+        const slow = named('/slow?ms=60000&consent');
+        const stuck = page('leaves', slow);
+        const written = page('writes', '/consent/none?written');
+        const [on, silent, wrote] = [
+          await visit('leaves', left, { dwell_ms: 2500 }),
+          await visit('silent', stuck, { dwell_ms: 1500 }),
+          await visit('writes', written),
+        ];
+        for (const result of [on, silent, wrote]) {
+          expect(result.behavior?.consent?.answered, JSON.stringify(result.behavior)).toBe(
+            'reject',
+          );
+          expect(result.documents_truncated).toBe(false);
+        }
+        expect(on).toMatchObject({ final_url: named('/landing'), unanswered_url: null });
+        expect(on.documents).toEqual([left, hop, named('/landing')]);
+        expect(silent).toMatchObject({ unanswered_url: slow, unanswered_saved: false });
+        // Chrome reads nothing of a page that waits for the next one.
+        expect([
+          [stuck, slow],
+          [stuck, slow, stuck],
+        ]).toContainEqual(silent.documents);
+        expect(wrote.final_url).toBe(named('/consent/none?written'));
+        expect(wrote.documents).toEqual([written]);
       });
 
       it('accepts where asked, on the first layer only, and answers a dialog that shows late', async () => {

@@ -16,7 +16,10 @@
 //   /consent/text            a dialog of no known platform: a box of class
 //                            `cookie-hinweis` with two German buttons, and
 //                            the same words on a button of the page that is
-//                            no consent dialog's (a filter of a list)
+//                            no consent dialog's (a filter of a list).
+//                            `?leaves=<url>`: an answer sends the tab there;
+//                            `?writes=<path>`: it only writes that address
+//                            into the address bar
 //   /consent/settings-only   a banner that hides its refusal on a second
 //                            layer: "Accept All Cookies" and "Cookies
 //                            Settings" only. Its settings open a preference
@@ -274,6 +277,9 @@ const TEXT_DIALOG = `({ own, clicked, cookie, keep, report }) => {
       keep('cookie_hinweis', control);
       box.remove();
     });
+    const asked = new URLSearchParams(location.search);
+    if (asked.has('leaves')) location.href = asked.get('leaves');
+    if (asked.has('writes')) history.pushState({}, '', asked.get('writes'));
   };
   box.querySelector('.knopf-nein').addEventListener('click', answer('reject'));
   box.querySelector('.knopf-ja').addEventListener('click', answer('accept'));

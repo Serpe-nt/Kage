@@ -163,6 +163,23 @@ pub(crate) struct Way {
     /// `robots.txt` of an https origin that does not answer can never be
     /// had, and the address itself is judged by its own (F53).
     pub(crate) tried: Vec<(usize, Url)>,
+    /// The address the tab was sent to last and that had not answered when
+    /// the page was read (`unanswered_url`): nothing of it was read. What
+    /// is known speaks of it, since the tab did ask for it: a crawl's
+    /// `deny`, and a `robots.txt` Kage holds. Nobody asks for its file, it
+    /// is no page the persona read there, and it is stored as no hop.
+    pub(crate) unanswered: Option<Url>,
+}
+
+/// One address of a [`Way`] that is judged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Step<'a> {
+    /// One the attempt was led to.
+    Hop(&'a Url),
+    /// The browser's own try of https.
+    OwnTry(&'a Url),
+    /// The last one, which never answered.
+    Unanswered(&'a Url),
 }
 
 impl Way {
@@ -202,23 +219,132 @@ impl Way {
                 at += 1;
             }
         }
-        Self { chain, tried }
+        Self {
+            chain,
+            tried,
+            unanswered: None,
+        }
+    }
+
+    /// The way by the documents the page's tab went through (`documents`,
+    /// since contract 1.11.0), `hops` being the way its redirects and the
+    /// address it showed tell: `hops` itself where it names none.
+    fn by_documents(hops: Self, page: &PageResult) -> Self {
+        let listed = page.documents.as_deref().unwrap_or_default();
+        let parsed: Vec<Url> = listed
+            .iter()
+            .filter_map(|url| Url::parse(url).ok())
+            .collect();
+        // One that cannot be read is one the list does not name.
+        let all_named = page.documents_truncated != Some(true) && parsed.len() == listed.len();
+        let asked: Vec<Url> = parsed
+            .into_iter()
+            .filter(|url| matches!(url.scheme(), "http" | "https"))
+            .collect();
+        let Some(latest) = asked.last() else {
+            return hops;
+        };
+        let redirected = |url: &Url| {
+            page.redirects.iter().any(|hop| {
+                Url::parse(&hop.url).is_ok_and(|from| {
+                    same_page(&from, url)
+                        || hop
+                            .location
+                            .as_deref()
+                            .and_then(|to| from.join(to.trim()).ok())
+                            .is_some_and(|to| same_page(&to, url))
+                })
+            })
+        };
+        // The last document is the one the page shows, and a script changes
+        // the address within its document's origin only: an address of
+        // another one is where the tab went, whether or not the list names
+        // it. A list that was cut names not every document, so that the
+        // address shown may be one of the others.
+        let written = hops.chain.last().filter(|shown| {
+            all_named
+                && shown.origin() == latest.origin()
+                && !asked.iter().any(|document| same_page(document, shown))
+                && !redirected(shown)
+        });
+        let known = hops.chain.len() - usize::from(written.is_some() && hops.chain.len() > 1);
+        let mut chain: Vec<Url> = hops.chain.iter().take(1).cloned().collect();
+        for document in asked {
+            if chain.last().is_none_or(|last| !same_page(last, &document)) {
+                chain.push(document);
+            }
+        }
+        // A hop the debugger alone saw (a redirect Chrome refused, F167) is
+        // judged as well.
+        for hop in hops.chain.iter().take(known).skip(1) {
+            if !chain.iter().any(|known| same_page(known, hop)) {
+                chain.push(hop.clone());
+            }
+        }
+        let mut way = Self::told_apart(chain, page);
+        // A try the redirects tell and the documents do not.
+        for (place, https) in hops.tried {
+            if !way.tried.iter().any(|(_, known)| *known == https) {
+                let http = hops.chain.get(place);
+                let place = http.and_then(|http| way.chain.iter().position(|url| url == http));
+                way.tried.push((place.unwrap_or_default(), https));
+            }
+        }
+        way
+    }
+
+    /// Takes the address that never answered out of the chain. A file the
+    /// browser saved is an answer: it stays.
+    fn set_unanswered_apart(&mut self, page: &PageResult) {
+        if page.unanswered_saved == Some(true) {
+            return;
+        }
+        let Some((_, silent)) = ssrf::unanswered_hop(page) else {
+            return;
+        };
+        // It may have answered before: the last time is the one that did not.
+        let last = self.chain.iter().rposition(|url| same_page(url, &silent));
+        if let Some(at) = last.filter(|at| *at > 0) {
+            self.chain.remove(at);
+            let before = self.chain.get(at - 1);
+            if before.is_some_and(|before| {
+                self.chain
+                    .get(at)
+                    .is_some_and(|after| same_page(before, after))
+            }) {
+                self.chain.remove(at);
+            }
+            let end = self.chain.len() - 1;
+            for (place, _) in &mut self.tried {
+                *place = (*place).min(end);
+            }
+        }
+        self.unanswered = Some(silent);
     }
 
     /// What is judged of the way, in the order it was asked: every address
-    /// after the first, and each of the browser's own tries (`true`) after
-    /// the address it tried. With each, how many of `chain` came before it.
-    pub(crate) fn steps(&self) -> Vec<(usize, &Url, bool)> {
+    /// after the first, each of the browser's own tries after the address
+    /// it tried, and the one that never answered. With each, how many of
+    /// `chain` came before it.
+    pub(crate) fn steps(&self) -> Vec<(usize, Step<'_>)> {
         let mut steps = Vec::new();
         for (at, hop) in self.chain.iter().enumerate() {
             if at > 0 {
-                steps.push((at, hop, false));
+                steps.push((at, Step::Hop(hop)));
             }
             let own = self.tried.iter().filter(|(place, _)| *place == at);
-            steps.extend(own.map(|(_, https)| (at + 1, https, true)));
+            steps.extend(own.map(|(_, https)| (at + 1, Step::OwnTry(https))));
         }
+        let silent = self.unanswered.iter();
+        steps.extend(silent.map(|url| (self.chain.len(), Step::Unanswered(url))));
         steps
     }
+}
+
+/// Whether two addresses are one page's: the same but for a fragment,
+/// which asks the site for nothing.
+pub(crate) fn same_page(one: &Url, other: &Url) -> bool {
+    one[..url::Position::AfterQuery] == other[..url::Position::AfterQuery]
 }
 
 /// Reads what a failed step means from its error. A `goto` that did not
@@ -704,20 +830,37 @@ impl AttemptOutput {
 
     /// The addresses the attempt went through: `start`, the one it asked
     /// for, then every one it was led to, the last being where it ended or
-    /// was stopped. For a browser that is also where a script took the tab
-    /// while the page was open.
+    /// was stopped. For a browser these are the documents its tab asked for
+    /// (`documents`, since contract 1.11.0) and the hops of their
+    /// redirects; an address a script only wrote into the address bar
+    /// (`history.pushState`) asked the site for nothing and is none of
+    /// them. Where a sidecar names no documents, or not all of them, the
+    /// address shown at capture is taken as one the tab went to, beside
+    /// those it does name (F53). So is a flow's page, whose documents are
+    /// those of every step: the flow's legs account for their sites.
     pub(crate) fn chain(&self, start: &Url) -> Vec<Url> {
         self.way(start).chain
     }
 
-    /// [`Self::chain`] with the browser's own tries of https beside it.
+    /// [`Self::chain`] with what is judged by other rules beside it.
     pub(crate) fn way(&self, start: &Url) -> Way {
         let mut chain = vec![start.clone()];
         match self.page.as_deref() {
             Some(page) => {
-                let hops = ssrf::chain_hops(page).into_iter().skip(1);
-                chain.extend(hops.map(|(_, url)| url));
-                return Way::told_apart(chain, page);
+                let mut hops = chain.clone();
+                hops.extend(
+                    ssrf::chain_hops(page)
+                        .into_iter()
+                        .skip(1)
+                        .map(|(_, url)| url),
+                );
+                let hops = Way::told_apart(hops, page);
+                if self.flow.is_some() {
+                    return hops;
+                }
+                let mut way = Way::by_documents(hops, page);
+                way.set_unanswered_apart(page);
+                return way;
             }
             None => chain.extend(
                 self.redirects
@@ -730,7 +873,7 @@ impl AttemptOutput {
         }
         Way {
             chain,
-            tried: Vec::new(),
+            ..Way::default()
         }
     }
 
@@ -1389,6 +1532,7 @@ fn hosts_of(page: &PageResult) -> Vec<String> {
         urls.push(from);
     }
     urls.extend(Url::parse(&page.final_url).ok());
+    urls.extend(ssrf::document_hops(page).into_iter().map(|(_, url)| url));
     urls.extend(ssrf::unanswered_hop(page).map(|(_, url)| url));
     urls.iter().filter_map(host_of).collect()
 }
@@ -1491,13 +1635,17 @@ pub(crate) fn found_no_answer(outcome: Outcome, reason: Option<&str>) -> bool {
 }
 
 /// The hops of a page whose names `security.resolve_on_host` judges by their
-/// addresses: `chain`, the page's own, and the address its tab was sent to
-/// that never answered (the fourth review of #112).
+/// addresses: `chain`, the page's own, the documents its tab asked for
+/// (F53), and the address it was sent to that never answered (the fourth
+/// review of #112).
 fn hops_with_unanswered(
     chain: Vec<(usize, Url)>,
     page: &PageResult,
 ) -> impl Iterator<Item = (usize, Url)> {
-    chain.into_iter().chain(ssrf::unanswered_hop(page))
+    chain
+        .into_iter()
+        .chain(ssrf::document_hops(page))
+        .chain(ssrf::unanswered_hop(page))
 }
 
 /// The hops of every page a flow captured and of the page it ended on.

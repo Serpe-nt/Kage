@@ -864,6 +864,7 @@ async fn with_resolve_on_host_a_browsers_chain_is_judged_by_its_addresses() {
     let redirected = Lab::url("/go").to_string();
     let moved = Lab::url("/moves").to_string();
     let waiting = Lab::url("/waits").to_string();
+    let through = Lab::url("/through").to_string();
     lab.chromium.with(|sidecar| {
         sidecar.pages.insert(
             redirected.clone(),
@@ -882,9 +883,17 @@ async fn with_resolve_on_host_a_browsers_chain_is_judged_by_its_addresses() {
             waiting.clone(),
             json!({ "unanswered_url": hidden, "dom_html": "<html><body>Hello</body></html>" }),
         );
+        // Sent there by a script and back: only the documents name it (F53).
+        sidecar.pages.insert(
+            through.clone(),
+            json!({
+                "documents": [through, hidden, through],
+                "dom_html": "<html><body>Hello</body></html>",
+            }),
+        );
     });
 
-    for path in ["/go", "/moves", "/waits"] {
+    for path in ["/go", "/moves", "/waits", "/through"] {
         let report = lab.pipeline.fetch(get(path)).await.unwrap();
 
         assert_eq!(report.outcome, Outcome::SsrfDenied, "{path}");

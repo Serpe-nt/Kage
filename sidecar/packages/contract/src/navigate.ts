@@ -676,6 +676,9 @@ export type PageLink = z.infer<typeof PageLinkSchema>;
 /** Most links a page result holds. */
 export const MAX_PAGE_LINKS = 5000;
 
+/** Most addresses a page result lists in `documents`. */
+export const MAX_PAGE_DOCUMENTS = 64;
+
 /** Result of one page load (spec §10.2). */
 export const PageResultSchema = z
   .strictObject({
@@ -755,6 +758,25 @@ export const PageResultSchema = z
       .optional()
       .describe(
         "The address the tab was sent to after the document it shows (a click, a key, a script, a `back`) when no answer to it had come by the capture: the navigation under way that the capture's error or the step's time ran out on. Behind a redirect, after a `goto` or a click, the last hop that never answered (QA round four, sched-01). The address a step of the flow was reported a `timeout` of, too, though its request failed since or the page sent the tab elsewhere (the fourth review of #112). The address of a file the page sent the tab to as well, which was answered and showed nothing: the tab stays on the page; null for it where the visit or a step of the flow failed, as that is the page's failure (the reviews of #119). Null otherwise when every navigation of the tab was answered, and when `final_url` already names it (the browser's own error page). Absent from a sidecar of before 1.9.0. Since 1.9.0 (QA round three, flows-04).",
+      ),
+    unanswered_saved: z
+      .boolean()
+      .optional()
+      .describe(
+        'Whether the browser saved the answer of `unanswered_url` as a file: that address did answer, and showed nothing. False where nothing answered or `unanswered_url` is null. Absent from a sidecar of before 1.11.0. Since 1.11.0 (F53).',
+      ),
+    documents: z
+      .array(z.string().max(MAX_URL_LENGTH))
+      .max(MAX_PAGE_DOCUMENTS)
+      .optional()
+      .describe(
+        "The documents the tab's main frame went through, in order, since the request began: each one the frame asked for, by a redirect, a script, a `meta` refresh, a form or a step of a flow. With an entry by `link` or `search_engine` that loads the page it starts from, they begin with the click on its link, or with the typed navigation it fell back to. With an entry from a page the tab holds, the documents the browser asked for on the way back to it come first. The last is the document the page shows, also where the browser showed one without asking for it (one it had prerendered, or kept in its cache) or stayed on its page (the document asked for was a file). Where nothing of the page was read because its tab waits for the next document, the last is that one, `unanswered_url`. The same address twice in a row is listed once, and fragments are left out. A change of the address that makes no other document (`history.pushState`, `replaceState`) is not listed: `final_url` can then be none of them. A redirect Chrome refused to follow is not listed: its driver names no request for it, and `redirects` does (F167). Absent from a sidecar of before 1.11.0. Since 1.11.0 (F53).",
+      ),
+    documents_truncated: z
+      .boolean()
+      .optional()
+      .describe(
+        'Whether `documents` leaves any out: the tab went through more of them than it lists, one had an address longer than 8192 characters (those after it are listed all the same), or the page did not say which document it is. Absent from a sidecar of before 1.11.0. Since 1.11.0 (F53).',
       ),
   })
   .meta({ id: 'PageResult', description: 'What one page load produced.' });

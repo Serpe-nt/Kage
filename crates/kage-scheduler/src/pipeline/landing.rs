@@ -41,7 +41,7 @@ use url::Url;
 use super::gate::{Gate, ROBOTS_UNAVAILABLE, Whose};
 use super::{Course, Pipeline, Ran, SESSION_PERSONA_CONFLICT, Stop};
 use crate::SchedulerError;
-use crate::executor::{HOP_DISALLOWED, REDIRECT_DENIED, REDIRECT_SCOUT};
+use crate::executor::{HOP_DISALLOWED, REDIRECT_DENIED, REDIRECT_SCOUT, Step};
 use crate::robots::{self, RobotsWish};
 
 /// A site a request's redirects led to, or pointed at, and its scout as it
@@ -191,7 +191,9 @@ impl Pipeline {
             &chain[..]
         };
         self.read_on_the_way(&course, read).await?;
-        self.note_hops(&mut course, chain).await?;
+        let silent = way.unanswered.iter();
+        let sites: Vec<Url> = chain.iter().chain(silent).cloned().collect();
+        self.note_hops(&mut course, &sites).await?;
         // Sent once, by its caller: Kage does not send it again (F53).
         let posted =
             stopped && made_again(reason.as_deref()) && course.order.method == http::Method::POST;
@@ -217,14 +219,12 @@ impl Pipeline {
             // Another persona makes it: this one is a scout of the course.
             return Ok(Ok(course));
         }
-        for (at, hop, own_try) in way.steps() {
-            let judged = if own_try {
-                if !course.lists(hop) {
-                    continue;
-                }
-                Gate::Listed
-            } else {
-                self.hop_gate(&mut course, hop, stop).await?
+        for (at, step) in way.steps() {
+            let (hop, judged) = match step {
+                Step::Hop(hop) => (hop, self.hop_gate(&mut course, hop, stop).await?),
+                Step::OwnTry(hop) if course.lists(hop) => (hop, Gate::Listed),
+                Step::OwnTry(_) => continue,
+                Step::Unanswered(hop) => (hop, self.silent_gate(&mut course, hop, stop).await?),
             };
             let gate = match judged {
                 Gate::Open => continue,
@@ -406,5 +406,31 @@ impl Pipeline {
             return Ok(Gate::Listed);
         }
         self.robots_gate_at(course, Whose::Hop(hop), stop).await
+    }
+
+    /// The gate of the address a page's tab was sent to and that never
+    /// answered: nothing of it was read, so that only what is known already
+    /// speaks of it, the crawl's `deny` and a `robots.txt` that is held. A
+    /// file nobody has, or one that could not be had, says nothing, and
+    /// neither does a policy that conflicts with the request's `robots`.
+    async fn silent_gate(
+        &self,
+        course: &mut Course,
+        url: &Url,
+        stop: Option<&Stop>,
+    ) -> Result<Gate, SchedulerError> {
+        if course.lists(url) {
+            return Ok(Gate::Listed);
+        }
+        let mode = robots::mode(self.robots_policy_of(course, url), course.order.robots);
+        let Some(origin) = robots::origin_of(url).filter(|_| mode.is_ok()) else {
+            return Ok(Gate::Open);
+        };
+        let held = self.robots_fresh(&origin).await?;
+        let verdict = held.and_then(|known| known.verdict(&self.robots.agents, url));
+        if verdict.is_none_or(|verdict| verdict.allowed) {
+            return Ok(Gate::Open);
+        }
+        self.robots_gate_at(course, Whose::Hop(url), stop).await
     }
 }
