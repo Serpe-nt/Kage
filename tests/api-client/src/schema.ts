@@ -872,6 +872,9 @@ export interface components {
             /**
              * Format: int64
              * @description The largest body and document kept, in bytes; a longer one is cut.
+             *     The operator's limit (`http.max_body_bytes`, 10 MB unless set) caps
+             *     it: a request may ask for less, never for more, and a larger value
+             *     is taken as that limit.
              */
             max_body_bytes?: number | null;
             /**
@@ -1723,6 +1726,9 @@ export interface components {
             /**
              * Format: int64
              * @description The largest body and document kept, in bytes; a longer one is cut.
+             *     The operator's limit (`http.max_body_bytes`, 10 MB unless set) caps
+             *     it: a request may ask for less, never for more, and a larger value
+             *     is taken as that limit.
              */
             max_body_bytes?: number | null;
             /**
@@ -2010,7 +2016,9 @@ export interface components {
             level: number;
             /**
              * Format: int64
-             * @description The largest body and document kept, in bytes.
+             * @description The largest body and document kept, in bytes. The operator's
+             *     limit (`http.max_body_bytes`, 10 MB unless set) caps it: a flow may
+             *     ask for less, never for more.
              */
             max_body_bytes?: number | null;
             /**

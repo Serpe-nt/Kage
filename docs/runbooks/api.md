@@ -704,7 +704,8 @@ job for the pool, not for a session.
 ### A job that waits
 
 An item that cannot be attempted now is not failed. When the site is
-paused by its breaker, the visitor sleeps, the bandwidth term is used up,
+paused by its breaker (`domain_paused`) or by its own server errors in a
+row (`server_errors`, at any level), the visitor sleeps, the bandwidth term is used up,
 the key's daily page budget is spent, no persona is ready because every
 proxy is in backoff (`no_persona`, asked again every minute until the
 proxies return, F107), or at level 0 the site's plain exit

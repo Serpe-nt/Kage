@@ -803,7 +803,12 @@ fn shown_by(course: &Course, output: &AttemptOutput) -> Option<String> {
     if output.outcome() == Outcome::SsrfDenied {
         return None;
     }
+    // A shown page that is itself a server error is its own site's, though
+    // the tab was sent on to an address that never answered (#89's review,
+    // F236).
+    let page_failed = output.status.is_some_and(|status| status >= 500);
     let unanswered = (output.courtesy == Courtesy::ServerError
+        && !page_failed
         && found_no_answer(output.outcome(), output.reason.as_deref()))
     .then(|| unanswered_at(output))
     .flatten();

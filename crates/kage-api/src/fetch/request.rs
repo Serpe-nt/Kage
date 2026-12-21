@@ -676,6 +676,9 @@ pub(crate) struct FetchRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) xhr: Option<XhrField>,
     /// The largest body and document kept, in bytes; a longer one is cut.
+    /// The operator's limit (`http.max_body_bytes`, 10 MB unless set) caps
+    /// it: a request may ask for less, never for more, and a larger value
+    /// is taken as that limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(minimum = 1, maximum = 100_000_000)]
     pub(crate) max_body_bytes: Option<u64>,
