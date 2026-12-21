@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
 
 import {
+  CONSENT_ANSWER_ALLOWANCE_MS,
   DEFAULT_CHALLENGE_WAIT_MS,
   DEFAULT_MAX_BODY_BYTES,
   DEFAULT_NAVIGATE_TIMEOUT_MS,
@@ -13,6 +14,8 @@ import {
   type BehaviorReport,
   type CapturedBody,
   type CaptureOptions,
+  type ConsentOptions,
+  type ConsentReport,
   type Cookie,
   type Entry,
   type EntryReport,
@@ -97,6 +100,19 @@ import {
 } from './flow/executor.js';
 import { urlMatcher } from './flow/url-glob.js';
 import { SeededRandom } from './seeded-random.js';
+import { SEEN } from './seen.js';
+import {
+  ConsentHand,
+  consentAtExpression,
+  consentBoxExpression,
+  consentChoicesOffExpression,
+  consentFindOf,
+  consentLookExpression,
+  consentShownExpression,
+  type ConsentFind,
+  type ConsentLook,
+  type ConsentPage,
+} from './consent.js';
 import type { TableRow } from './selftest/pages.js';
 import { NavigationFailed, runSelftest, type LoadedPage } from './selftest/run.js';
 
@@ -696,63 +712,6 @@ export function plainAddress(address: string | null | undefined): string | null 
 
 /** Where an anchor leads, as the browser resolved it. An SVG anchor keeps its address in an object. */
 const HREF = `(anchor) => new URL(typeof anchor.href === 'string' ? anchor.href : anchor.href.baseVal, document.baseURI)`;
-
-/**
- * Statements that define `boxes(element)`: the boxes of an element a reader
- * can see, in pixels of the viewport, and none for an element nobody sees.
- *
- * A reader sees an element that is rendered (not `display: none`, not
- * `visibility: hidden`, not fully transparent, nor inside anything that
- * is), has a box that is not empty, and whose box lies on the canvas of
- * the document: not wholly left of or above its origin, and not beyond
- * what can be scrolled to. The browser's own `checkVisibility` answers the
- * first part where it takes the options for opacity and visibility; it is
- * asked which names it reads, because they were renamed once. Elsewhere the
- * computed styles of the element and its ancestors answer. An inline anchor
- * around a block has no box of its own and still one a reader sees, so
- * every client rectangle counts.
- *
- * A style sheet decides most of this, so only the browser knows; and all of
- * it is read, nothing is changed, in a world the page cannot look into.
- */
-const SEEN = `
-  const root = document.documentElement;
-  const scroller = document.scrollingElement || root;
-  const wide = Math.max(scroller.scrollWidth, root.clientWidth);
-  const tall = Math.max(scroller.scrollHeight, root.clientHeight);
-  // A document written from the right overflows to the left of its origin.
-  const leftward = getComputedStyle(document.body || root).direction === 'rtl';
-  const leftEdge = leftward ? root.clientWidth - wide : 0;
-  const rightEdge = leftward ? root.clientWidth : wide;
-  const read = [];
-  const probe = {};
-  for (const name of ['opacityProperty', 'visibilityProperty', 'checkOpacity', 'checkVisibilityCSS']) {
-    Object.defineProperty(probe, name, { enumerable: true, get: () => { read.push(name); return true; } });
-  }
-  let asks = typeof root.checkVisibility === 'function';
-  if (asks) {
-    try { root.checkVisibility(probe); } catch (error) { asks = false; }
-  }
-  const checks = {};
-  for (const name of read) checks[name] = true;
-  const whole = asks
-    && (read.includes('opacityProperty') || read.includes('checkOpacity'))
-    && (read.includes('visibilityProperty') || read.includes('checkVisibilityCSS'));
-  const styled = (element) => {
-    if (getComputedStyle(element).visibility !== 'visible') return false;
-    for (let node = element; node && node.nodeType === 1; node = node.parentElement) {
-      const style = getComputedStyle(node);
-      if (style.display === 'none' || Number(style.opacity) === 0) return false;
-      if (node !== element && style.contentVisibility === 'hidden') return false;
-    }
-    return true;
-  };
-  const rendered = (element) => (whole ? element.checkVisibility(checks) : styled(element));
-  const onCanvas = (rect) => rect.width > 0 && rect.height > 0
-    && rect.right + scrollX > leftEdge && rect.left + scrollX < rightEdge
-    && rect.bottom + scrollY > 0 && rect.top + scrollY < tall;
-  const boxes = (element) => (rendered(element) ? Array.from(element.getClientRects()).filter(onCanvas) : []);
-`;
 
 /**
  * Reads the links of a document for a page result: every `a[href]` that
@@ -3513,6 +3472,10 @@ export class PageSession {
     },
     visibleWords: () => this.handRead<number>(READ_WORDS),
     boxOf: (selector: string) => {
+      const consent = consentFindOf(selector);
+      if (consent !== null) {
+        return this.handRead<Box | null>(consentBoxExpression(consent));
+      }
       if (selector.startsWith(LINK_PREFIX)) {
         const { target, mode } = JSON.parse(selector.slice(LINK_PREFIX.length)) as {
           target: string;
@@ -3582,6 +3545,7 @@ export class PageSession {
   /**
    * @param patience the patience the request gave the scrolling; `null` without one, and for a flow.
    * @param scroll how the scrolling of a navigation ended; `null` when none was asked for, and for a flow.
+   * @param consent what the persona saw of a consent dialog and answered; `null` when nothing was asked of it, and the report then has no such field.
    */
   private report(
     seed: string,
@@ -3590,6 +3554,7 @@ export class PageSession {
     entry: EntryReport | null,
     patience: number | null = null,
     scroll: ScrollReport | null = null,
+    consent: ConsentReport | null = null,
   ): BehaviorReport {
     return {
       seed,
@@ -3600,6 +3565,63 @@ export class PageSession {
       patience_ms: patience,
       scroll_reached: scroll?.reached ?? null,
       scroll_ended_by: scroll?.endedBy ?? null,
+      ...(consent === null ? {} : { consent }),
+    };
+  }
+
+  /**
+   * How the answer to a consent dialog looks at the page (F89): reads in the
+   * isolated world, like the hand's own. A page that went away or stopped
+   * answering ends the hand's work as it does elsewhere; any other read that
+   * fails is logged and taken for nothing seen.
+   *
+   * @param seen called for every look that sees a dialog, before anything is done about it.
+   */
+  private consentPage(options: ConsentOptions, seen: () => void): ConsentPage {
+    const look = consentLookExpression(options);
+    const quietly = async <T>(read: () => Promise<T>, otherwise: T): Promise<T> => {
+      try {
+        return await read();
+      } catch (thrown) {
+        if (thrown instanceof PageMoved || thrown instanceof PageUnanswering) {
+          throw thrown;
+        }
+        this.parts.log.warn(
+          { error: thrown instanceof Error ? thrown.name : 'unknown' },
+          'a look for a consent dialog failed: it is taken for none',
+        );
+        return otherwise;
+      }
+    };
+    return {
+      look: async () => {
+        const looked = await quietly(() => this.handRead<ConsentLook | null>(look), null);
+        if (typeof looked?.platform === 'string') {
+          seen();
+        }
+        return looked;
+      },
+      onControl: (find: ConsentFind) =>
+        quietly(async () => {
+          const device = this.input;
+          if (device === null) {
+            return false;
+          }
+          const [pointer, metrics] = await Promise.all([
+            device.pointerPosition(),
+            this.surface.metrics(),
+          ]);
+          return this.handRead<boolean>(
+            consentAtExpression(find, {
+              x: pointer.x - metrics.origin.x,
+              y: pointer.y - metrics.origin.y,
+            }),
+          );
+        }, false),
+      shows: (find: ConsentFind) =>
+        quietly<boolean | null>(() => this.handRead<boolean>(consentShownExpression(find)), null),
+      choicesOff: (find: ConsentFind) =>
+        quietly(() => this.handRead<boolean>(consentChoicesOffExpression(find)), false),
     };
   }
 
@@ -4634,6 +4656,22 @@ export class PageSession {
     let pageless = false;
     const patience = behavior?.patience_ms ?? null;
     let scroll: ScrollReport | null = null;
+    // When the looks of an answer under way saw a consent dialog.
+    const sightings: number[] = [];
+    // The answer to a consent dialog (F89), with a stream of its own.
+    const consent =
+      acting !== null && behavior?.consent !== undefined
+        ? new ConsentHand(
+            behavior.consent,
+            this.consentPage(behavior.consent, () => {
+              sightings.push(Date.now());
+              this.boundReads(ownEnd + CONSENT_ANSWER_ALLOWANCE_MS);
+            }),
+            acting.human,
+            new SeededRandom(this.parts.personaSeed, `consent:${acting.seed}`),
+            this.parts.log,
+          )
+        : null;
     this.begin(filters);
     try {
       let typed = true;
@@ -4765,20 +4803,50 @@ export class PageSession {
               ownEnd = Math.max(deadline, Date.now() + patience + wanted);
               this.boundReads(ownEnd);
             }
+            // The answer to a consent dialog may begin as that time ends. From
+            // when one is seen its reads have the time both bounds of the
+            // navigation count for an answer, and the request's own time grows
+            // by what the answer took: a page with no dialog has none of it (F89).
+            const answering = async (answer: () => Promise<boolean>): Promise<boolean> => {
+              sightings.length = 0;
+              try {
+                return await answer();
+              } finally {
+                const [since] = sightings;
+                if (since !== undefined) {
+                  ownEnd += Date.now() - since;
+                  this.boundReads(ownEnd);
+                }
+              }
+            };
+            // With a patience the page is here, and what `timeout_ms` had
+            // to bound is over: the scrolling ends at its depth or when the
+            // patience is used up (follow-up F44). Without one it leaves the
+            // dwell its time: at most what the budget has beyond it, which
+            // ends every page too long for that at the same moment. The
+            // patience starts with the page, so the time an answer to a
+            // consent dialog takes comes out of it (F89).
+            const scrollUntil = performance.now() + (patience ?? Math.max(0, budget() - wanted));
+            // A consent dialog is answered before the first turn of the wheel
+            // (F89); one that shows only later, between two turns.
+            if (consent !== null) {
+              await answering(() => consent.first());
+            }
             if (behavior.scroll_depth !== undefined && behavior.scroll_depth > 0) {
-              // With a patience the page is here, and what `timeout_ms` had
-              // to bound is over: the scrolling ends at its depth or when the
-              // patience is used up (follow-up F44). Without one it leaves
-              // the dwell its time: at most what the budget has beyond it,
-              // which ends every page too long for that at the same moment.
               const ended = await acting.human.scrollTo(
                 behavior.scroll_depth,
-                performance.now() + (patience ?? Math.max(0, budget() - wanted)),
+                scrollUntil,
+                consent === null ? undefined : () => answering(() => consent.between()),
               );
               scroll = {
                 endedBy: ended === 'deadline' ? (patience === null ? 'budget' : 'patience') : ended,
                 reached: await this.scrolled(ended === 'deadline'),
               };
+              // What the last turn of the wheel brought into view is looked
+              // at too, before the persona rests on the page (F89).
+              if (consent !== null) {
+                await answering(() => consent.between());
+              }
             }
             // The dwell follows in full where the scrolling had a time of its own.
             dwelled = patience === null ? Math.min(wanted, budget()) : wanted;
@@ -4839,7 +4907,15 @@ export class PageSession {
         wait,
         behavior:
           acting !== null
-            ? this.report(acting.seed, acting.human.counts, dwelled, entryReport, patience, scroll)
+            ? this.report(
+                acting.seed,
+                acting.human.counts,
+                dwelled,
+                entryReport,
+                patience,
+                scroll,
+                consent?.report ?? null,
+              )
             : still !== null
               ? this.report(still.seed, noInput(), dwelled, entryReport)
               : null,

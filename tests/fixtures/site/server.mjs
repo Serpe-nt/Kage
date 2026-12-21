@@ -15,6 +15,7 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
+import { consentRoute } from './consent.mjs';
 import { crawlRoute } from './crawl.mjs';
 
 const args = process.argv.slice(2);
@@ -1132,6 +1133,10 @@ const server = http.createServer((req, res) => {
   if (route === undefined) {
     // The site a crawl reads (spec §13) lives in a file of its own.
     if (crawlRoute(req, res, url)) {
+      return;
+    }
+    // The consent dialogs (F89), in a file of their own too.
+    if (consentRoute(req, res, url)) {
       return;
     }
     html(res, page('Not found', '<h1>Not found</h1>'), {}, 404);

@@ -115,7 +115,7 @@ const PAINT_WAIT_MS = 2000;
 const REST_LOOKS = 30;
 const REST_LOOK_MS = 60;
 /** How far inside the window the middle of an element has to be for the hand to go to it at once. */
-const VIEW_MARGIN = 12;
+export const VIEW_MARGIN = 12;
 
 /**
  * One persona at the mouse and keyboard of its own display for the length
@@ -168,8 +168,31 @@ export class Human {
   private away: { readonly at: number; readonly random: SeededRandom } | null = null;
   private readonly clock: Clock;
 
+  /**
+   * The stream the hand draws from now: the request's, or another one for
+   * a stretch of work set aside ({@link Human.aside}).
+   */
+  private stream: SeededRandom;
+
   constructor(private readonly parts: HumanParts) {
     this.clock = parts.clock ?? systemClock;
+    this.stream = parts.random;
+  }
+
+  /**
+   * Does a stretch of work with the hand drawing from another stream, and
+   * then from the request's again where it left off. What the hand does
+   * only on some pages (answering a consent dialog, F89) draws from a
+   * stream of its own, so that a page without it replays draw for draw.
+   */
+  async aside<T>(random: SeededRandom, work: () => Promise<T>): Promise<T> {
+    const own = this.stream;
+    this.stream = random;
+    try {
+      return await work();
+    } finally {
+      this.stream = own;
+    }
   }
 
   private async position(): Promise<Point> {
@@ -231,13 +254,7 @@ export class Human {
 
   /** Moves the pointer to a point of the screen, aiming at something of the given size. */
   private async moveToScreen(to: Point, targetSize: number): Promise<void> {
-    const path = planMove(
-      await this.position(),
-      to,
-      targetSize,
-      this.parts.profile,
-      this.parts.random,
-    );
+    const path = planMove(await this.position(), to, targetSize, this.parts.profile, this.stream);
     if (path.samples.length > 0) {
       this.counts.moves += 1;
       await this.play(path);
@@ -278,7 +295,7 @@ export class Human {
       pointer.y >= origin.y &&
       pointer.y < origin.y + viewport.height;
     if (!inside || !this.touched) {
-      const { random } = this.parts;
+      const random = this.stream;
       await this.moveToScreen(
         {
           x: origin.x + viewport.width * random.uniform(0.3, 0.7),
@@ -303,13 +320,7 @@ export class Human {
 
   private async flick(direction: 'up' | 'down', remaining: number): Promise<number> {
     this.pointerUsed();
-    const flick = planFlick(
-      direction,
-      remaining,
-      this.notchPx,
-      this.parts.profile,
-      this.parts.random,
-    );
+    const flick = planFlick(direction, remaining, this.notchPx, this.parts.profile, this.stream);
     for (const gap of flick.gaps) {
       if (gap > 0) {
         await this.clock.sleep(gap);
@@ -368,7 +379,8 @@ export class Human {
    * @throws {BehaviorError} when no element matches, or it cannot be brought into view.
    */
   private async reveal(selector: string): Promise<{ box: Box; metrics: SurfaceMetrics }> {
-    const { surface, random } = this.parts;
+    const { surface } = this.parts;
+    const random = this.stream;
     await this.seeing();
     const seen: RevealStep[] = [];
     for (let attempt = 0; attempt < 60; attempt += 1) {
@@ -422,13 +434,13 @@ export class Human {
   /** Moves the pointer onto an element and rests there as a person does before acting. */
   async hover(selector: string): Promise<void> {
     const { box, metrics } = await this.reveal(selector);
-    const point = planClickPoint(box, this.parts.random);
+    const point = planClickPoint(box, this.stream);
     await this.moveToScreen(
       { x: metrics.origin.x + point.x, y: metrics.origin.y + point.y },
       Math.min(box.width, box.height),
     );
     const { hover } = this.parts.profile;
-    await this.clock.sleep(Math.min(1500, this.parts.random.logNormal(hover.median, hover.sigma)));
+    await this.clock.sleep(Math.min(1500, this.stream.logNormal(hover.median, hover.sigma)));
   }
 
   /** Clicks an element: the pointer travels there, rests, the button goes down and up. */
@@ -451,9 +463,7 @@ export class Human {
     }
     this.pointerUsed();
     await this.parts.device.buttonDown('left');
-    await this.clock.sleep(
-      Math.max(35, this.parts.random.normal(buttonHold.mean, buttonHold.deviation)),
-    );
+    await this.clock.sleep(Math.max(35, this.stream.normal(buttonHold.mean, buttonHold.deviation)));
     await this.parts.device.buttonUp('left');
     await this.parts.device.flush();
     this.pointerUsed();
@@ -468,11 +478,20 @@ export class Human {
    * @param depth where to end, as a share of the scrollable height.
    * @param deadline a time of the clock after which no further flick starts
    *   and no rest goes on: the scrolling ends at most one flick after it.
+   * @param between asked before every turn of the wheel; true when it did
+   *   something on the page (answered a consent dialog, F89), after which
+   *   the page is looked at again before the next turn. It draws nothing
+   *   from the request's stream when it does nothing.
    * @returns why the scrolling ended. A depth that was reached with the
    *   last flick before the deadline counts as reached.
    */
-  async scrollTo(depth: number, deadline = Number.POSITIVE_INFINITY): Promise<ScrollOutcome> {
-    const { surface, profile, random } = this.parts;
+  async scrollTo(
+    depth: number,
+    deadline = Number.POSITIVE_INFINITY,
+    between?: () => Promise<boolean>,
+  ): Promise<ScrollOutcome> {
+    const { surface, profile } = this.parts;
+    const random = this.stream;
     await this.seeing();
     let metrics = await surface.metrics();
     await this.overPage(metrics);
@@ -486,6 +505,12 @@ export class Human {
       }
       if (this.clock.now() >= deadline) {
         return 'deadline';
+      }
+      if (between !== undefined && (await between())) {
+        // Something was done on the page between two turns of the wheel:
+        // it is looked at again before the next.
+        metrics = await surface.metrics();
+        continue;
       }
       const before = metrics.scrollY;
       const notches = await this.flick('down', remaining);
@@ -538,7 +563,8 @@ export class Human {
     text: string,
     options: { readonly typos: boolean; readonly signal?: AbortSignal },
   ): Promise<void> {
-    const { device, profile, random } = this.parts;
+    const { device, profile } = this.parts;
+    const random = this.stream;
     const { signal } = options;
     // A typing stopped before it began touches nothing: not the keys, not
     // the keymap that another typing may be using now. (Read through a
@@ -744,7 +770,8 @@ export class Human {
     signal?: AbortSignal,
   ): Promise<void> {
     const last = this.lastInput;
-    const { profile, random } = this.parts;
+    const { profile } = this.parts;
+    const random = this.stream;
     let at = Number.NEGATIVE_INFINITY;
     if (last?.kind === 'pointer') {
       at = last.at + drawHandTravel(profile, random);
@@ -777,7 +804,8 @@ export class Human {
 
   /** Presses a key while holding others, as for a keyboard shortcut. */
   async chord(modifiers: readonly string[], key: string): Promise<void> {
-    const { device, profile, random } = this.parts;
+    const { device, profile } = this.parts;
+    const random = this.stream;
     const physical = physicalKey(key, device.levelsOf(key));
     await this.uncovered();
     await this.beforeKey(physical, modifiers);
@@ -818,7 +846,7 @@ export class Human {
 
   /** How long this persona would stay on a page when nobody says. */
   drawDwell(): number {
-    return drawDwell(this.parts.profile, this.parts.random);
+    return drawDwell(this.parts.profile, this.stream);
   }
 
   /**
@@ -828,12 +856,12 @@ export class Human {
    * give the same flow.
    */
   drawPacedDwell(pace: DwellPace): number {
-    return drawPacedDwell(pace, this.parts.profile, this.parts.random);
+    return drawPacedDwell(pace, this.parts.profile, this.stream);
   }
 
   /** How long this persona takes before its next action on the page it is on. */
   drawThinking(): number {
-    return drawThinking(this.parts.tempo ?? DEFAULT_TEMPO, this.parts.random);
+    return drawThinking(this.parts.tempo ?? DEFAULT_TEMPO, this.stream);
   }
 
   /**
@@ -841,7 +869,8 @@ export class Human {
    * little every few seconds, inside the page.
    */
   async dwell(ms: number, options: { readonly wander: boolean }): Promise<void> {
-    const { profile, random, surface } = this.parts;
+    const { profile, surface } = this.parts;
+    const random = this.stream;
     const end = this.clock.now() + ms;
     while (this.clock.now() < end) {
       const left = end - this.clock.now();

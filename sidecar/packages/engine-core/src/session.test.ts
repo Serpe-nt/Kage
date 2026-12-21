@@ -3673,6 +3673,61 @@ describe('a page that stops answering (F103)', () => {
     }
   }, 20_000);
 
+  const consenting = {
+    seed: REQUEST_SEED,
+    dwell: 'fixed',
+    wander: false,
+    patience_ms: 100,
+    consent: {
+      answer: 'reject',
+      platforms: [
+        { id: 'one', marker: [], dialog: ['#the-dialog'], reject: ['#no'], accept: ['#yes'] },
+      ],
+    },
+  } as const satisfies NavigateRequest['behavior'];
+
+  it('gives the reads of an answer to a consent dialog the time the navigation’s bounds count for it, past the patience (F89, F273)', async () => {
+    const { driver, tabs } = scriptedDriver();
+    const parts = { driver, personaSeed: PERSONA_SEED, selftestPages: [], log: silentLog };
+    const on = new PageSession({ ...parts, readLimitMs: 1500 });
+    // The persona sees a dialog, and the page sends the tab on as its hand
+    // first reads the page to answer it.
+    const page = driver.page;
+    const evaluate = page.evaluate.bind(page);
+    let seen = false;
+    Object.assign(page, {
+      evaluate: (expression: string) => {
+        if (expression.includes('#the-dialog')) {
+          seen = true;
+          const shown = { reject: true, accept: true, settings: false };
+          return Promise.resolve({ platform: 'one', index: 0, marker: false, ...shown });
+        }
+        if (seen) {
+          seen = false;
+          tabs.sendOn(site('/dead'));
+        }
+        return evaluate(expression);
+      },
+    });
+    const result = await navigate(on, site('/a'), { timeout_ms: 300, behavior: consenting });
+    // The read limit ended the hand's read, not the patience.
+    const waited = /did not answer within (\d+) ms/.exec(result.error?.message ?? '')?.[1];
+    expect(result.error?.message).toContain('/dead');
+    expect(Number(waited)).toBeGreaterThanOrEqual(1400);
+  }, 20_000);
+
+  it('gives a page with no consent dialog none of that time: a stalled body costs what it does without the look (F89, F276)', async () => {
+    const { driver } = scriptedDriver();
+    driver.protocolOf = () => new Promise<never>(() => undefined);
+    const parts = { driver, personaSeed: PERSONA_SEED, selftestPages: [], log: silentLog };
+    const on = new PageSession({ ...parts, readLimitMs: 3000 });
+    const began = Date.now();
+    const result = await navigate(on, site('/a'), { timeout_ms: 300, behavior: consenting });
+    expect(result).toMatchObject({ status: 200, http_version: null });
+    // Not the read limit's 3 s past its own time.
+    expect(Date.now() - began).toBeLessThan(2000);
+  }, 20_000);
+
   it('lets a read between requests wait for the next page as ever: a request’s time bounds no read once it is over (F273, review)', async () => {
     for (const kind of ['navigate', 'flow'] as const) {
       const { session: on, tabs } = session(1000);

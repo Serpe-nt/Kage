@@ -1,7 +1,9 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 
 import {
+  CONSENT_ANSWER_ALLOWANCE_MS,
   CONTRACT_SEMVER,
+  DEFAULT_CONSENT_LOOK_MS,
   ContextParamsSchema,
   DEFAULT_NAVIGATE_TIMEOUT_MS,
   ENDPOINTS,
@@ -159,7 +161,13 @@ export function navigateBoundMs(request: NavigateRequest): number {
   const onPage =
     behavior === undefined
       ? fixed
-      : (behavior.patience_ms ?? 0) + (behavior.dwell === 'human' ? HUMAN_DWELL_CAP_MS : fixed);
+      : (behavior.patience_ms ?? 0) +
+        (behavior.dwell === 'human' ? HUMAN_DWELL_CAP_MS : fixed) +
+        // The answer to a consent dialog comes on top where nothing is
+        // scrolled, which would have taken it out of the patience (F89).
+        (behavior.consent === undefined
+          ? 0
+          : (behavior.consent.look_ms ?? DEFAULT_CONSENT_LOOK_MS) + CONSENT_ANSWER_ALLOWANCE_MS);
   return reach + onPage + OPERATION_SLACK_MS;
 }
 
