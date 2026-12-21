@@ -29,6 +29,24 @@ version's date is the day, in UTC, its tag was made.
   before the upgrade. (2.0.4 and earlier do not start on this schema at
   all: see `fetching.md`, "Upgrading Kage".)
 
+- **`kage cookies list|clear` (F8).** The operator lists the http path's
+  cookie jars (every jar, one proxy's, a domain and its subdomains, or
+  both) and clears them by proxy, by domain or both. A value is printed
+  only with `--show-values`, which writes an audit event; a clear writes
+  one too, and neither holds a value. A clear refuses while a server runs
+  on the database, since a running server would write the jar back: stop
+  it, clear, and start it again. A browser's cookies are in the persona's
+  profile and are not these commands'.
+
+- **The audit trail has a retention (F227).** `server.audit_retention_days`
+  (400 unless set, 1 to 3650) says how long an event of `audit_events` is
+  kept; the retention job deletes older ones at start and every
+  `artifacts.sweep_interval`, 10 000 rows a statement. Since every
+  limiter refusal of an admin call is on the trail, an abused key's
+  refusals grew it without end; the API runbook said to prune it by hand.
+  A trail older than the retention goes at the first sweep after the
+  upgrade: export it first if it must be kept (`docs/runbooks/api.md`).
+
 ### Changed
 
 - **Refusals made before the scheduler is asked are counted (F67).**
@@ -205,6 +223,33 @@ version's date is the day, in UTC, its tag was made.
   before its press; every letter was held 67 ms or more, 61 to 180 ms
   after the key before (spec §10.4). A text left with few spare keys
   (another typing holds them) can still lose up to 60 ms of a hold.
+
+- **An empty `domains.yaml` changes nothing on a reload (F127).** A
+  writer that truncates the file before it writes, or a file left with
+  comments alone, dropped every domain's floor and lock at the next
+  reload, without an alert; the two other policy files refuse an empty
+  file. Such a reload is refused now, with the `policy_reload_failed`
+  alert and `422` from `POST /v1/admin/policies/reload`, and the policy in
+  force stays. At start an empty file is still the built-in defaults;
+  `domains: {}` clears every entry.
+
+- **The stop for the lock ends as soon as its work is done, and a lock lost
+  during a stop is heard (F267).** A server that lost its database's lock
+  took the whole 8 s of the stop's first part: sqlx's test of an idle
+  connection did not hear the fence and waited out
+  `database.connect_timeout`. The fence now ends that test at once, and
+  an idle connection is still tested before it is lent. A server that
+  was already stopping at a signal when it lost the lock now stops for
+  the lock: the pages of a wind-down under way are cut at once and the
+  20 s bound and its watchdog hold. A request whose API key, or a new
+  session whose site's scout, could not be looked up because the database
+  was out of reach answers `503 unavailable` instead of `500 internal`.
+
+- **A page that is itself a server error is its own site's (F236).** When
+  such a page's tab was then sent on to an address that never answered,
+  the server error was booked to that address and could pause it instead
+  of the site that failed. The OpenAPI document now says that the
+  operator's `http.max_body_bytes` caps a request's `max_body_bytes`.
 
 ## [2.1.0] - 2026-12-21
 
@@ -1543,33 +1588,6 @@ newly set or meet is under Changed and Added: among them
   stored (ADR 0015, owner decision 2026-12-19): the personas of these
   locales type on their new keyboard from their next context on.
 
-- **An empty `domains.yaml` changes nothing on a reload (F127).** A
-  writer that truncates the file before it writes, or a file left with
-  comments alone, dropped every domain's floor and lock at the next
-  reload, without an alert; the two other policy files refuse an empty
-  file. Such a reload is refused now, with the `policy_reload_failed`
-  alert and `422` from `POST /v1/admin/policies/reload`, and the policy in
-  force stays. At start an empty file is still the built-in defaults;
-  `domains: {}` clears every entry.
-
-- **The stop for the lock ends as soon as its work is done, and a lock lost
-  during a stop is heard (F267).** A server that lost its database's lock
-  took the whole 8 s of the stop's first part: sqlx's test of an idle
-  connection did not hear the fence and waited out
-  `database.connect_timeout`. The fence now ends that test at once, and
-  an idle connection is still tested before it is lent. A server that
-  was already stopping at a signal when it lost the lock now stops for
-  the lock: the pages of a wind-down under way are cut at once and the
-  20 s bound and its watchdog hold. A request whose API key, or a new
-  session whose site's scout, could not be looked up because the database
-  was out of reach answers `503 unavailable` instead of `500 internal`.
-
-- **A page that is itself a server error is its own site's (F236).** When
-  such a page's tab was then sent on to an address that never answered,
-  the server error was booked to that address and could pause it instead
-  of the site that failed. The OpenAPI document now says that the
-  operator's `http.max_body_bytes` caps a request's `max_body_bytes`.
-
 ### Changed
 
 - **A key may have 100 sessions open (F264).**
@@ -1655,22 +1673,6 @@ newly set or meet is under Changed and Added: among them
 
 ### Added
 
-- **`kage cookies list|clear` (F8).** The operator lists the http path's
-  cookie jars (every jar, one proxy's, a domain and its subdomains, or
-  both) and clears them by proxy, by domain or both. A value is printed
-  only with `--show-values`, which writes an audit event; a clear writes
-  one too, and neither holds a value. A clear refuses while a server runs
-  on the database, since a running server would write the jar back: stop
-  it, clear, and start it again. A browser's cookies are in the persona's
-  profile and are not these commands'.
-- **The audit trail has a retention (F227).** `server.audit_retention_days`
-  (400 unless set, 1 to 3650) says how long an event of `audit_events` is
-  kept; the retention job deletes older ones at start and every
-  `artifacts.sweep_interval`, 10 000 rows a statement. Since every
-  limiter refusal of an admin call is on the trail, an abused key's
-  refusals grew it without end; the API runbook said to prune it by hand.
-  A trail older than the retention goes at the first sweep after the
-  upgrade: export it first if it must be kept (`docs/runbooks/api.md`).
 - **Two reasons: `server_errors` and `crawl_delay`.** A synchronous
   fetch's `reason`, a job's `paused.reason` and
   `kage_scheduler_refusals_total{reason}` name the site's own pause after
