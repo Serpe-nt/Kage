@@ -1863,6 +1863,14 @@ these is bounded in time, the connection to the display included (0.5 s
 for a focus, 2 s at the launch; a fresh tab's window is waited for up to
 1.5 s). With the focus real, the driver's `fill` and
 `bringToFront` act on the X focus, no longer on Juggler's emulated one.
+Since ADR 0021 Juggler no longer keeps every page focused and shown
+whatever is true (F282), so the page must have the focus a person's has:
+the window the browser starts with has it in its address bar, and a page
+loaded there never had it; the context's first page is therefore a tab
+the driver opens, as every later one is, which has it in the page, and
+the start's blank tab is closed. A page reads `document.hasFocus()` true
+and `visible` from its first script, as one a person opened by its
+address (parity).
 
 Firefox's bar that offers to open the tabs of the session before is never
 shown (`browser.startup.couldRestoreSession.count` -1, as Firefox's own
@@ -2525,23 +2533,36 @@ person shows who looks at an empty tab and goes back by the keyboard: its
 page has the focus back after that time, and the pointer, which did not
 move, is over the page again (measured on Chrome 155 and Camoufox 156, for
 tabs opened by a link and by `window.open`, with and without `noopener`).
-`document.hasFocus()` stays `true` and the page `visible` all along, and
-neither page hears a `blur` while the tab's site has not answered. Chrome's
-page is not told of the focus, since the driver has it believe that it never
-lost it; it is told of the pointer. Behind a tab opened without its opener
+In Chrome `document.hasFocus()` stays `true` and the page `visible` all
+along, and the page hears no `blur`: it is not told of the focus, since the
+driver has it believe that it never lost it; it is told of the pointer. Behind a tab opened without its opener
 (`noopener`, as a link's is) it hears the pointer leave about 5 ms after the
 press (`mouseout`, `relatedTarget` null, at a point 87 px too low), and come
 back at the same point as the page is put in front (`mouseover`,
 `mousemove`); behind one opened otherwise it hears one `mousemove` at that
 point as it is put in front. Firefox's page hears the pointer leave about 10
 ms after the press however the tab was opened (`pointerleave`, `mouseout`,
-`mouseleave`), and as it is put in front one `focus`, at the document, and
-the pointer come back at the same point (`pointerenter`, `mouseenter`,
-`mouseover`), which Firefox sometimes leaves out until the pointer next
-moves, as a stock Firefox 156 does too (8 of 10 looks told it, measured
-with the keyboard and no driver; F287). A tab answered at once gives the same in Chrome (F184); in
-Firefox the pressed element hears a `blur` then, and the window, the
-document and the element a `focus` as the page is put in front.
+`mouseleave`). Since ADR 0021 it hears what a person's Firefox tells it
+(F282): at the press the pressed element, the document and the window hear
+a `blur` and `document.hasFocus()` turns `false`, some 300 ms later a
+`visibilitychange` to `hidden`, and as the page is put in front a
+`visibilitychange` to `visible`, then a `focus` at the document, the window
+and the pressed element, and the pointer come back at the same point
+(`pointerenter`, `mouseenter`, `mouseover`), which Firefox sometimes leaves
+out until the pointer next moves, as a stock Firefox 156 does too (8 of 10
+looks told it, measured with the keyboard and no driver; F287). The
+reference is a stock Firefox 156.0.1 (Mozilla's build) that nothing drives,
+on the same display, with the fixture's page and a person's hand through
+the X server's test input (`xdotool`), with and without a window manager:
+another tab in front and back (Ctrl+T, Ctrl+PageUp), a tab the page opened
+whose site has not answered, and one answered after 300 ms; Camoufox heard
+exactly that once the two statements were out, driven and not. Up to
+ADR 0021 Juggler kept the page focused and shown: one `focus`, at the
+document, as it was put in front, no `blur` and no `visibilitychange`. A tab
+answered at once gives the same in Chrome (F184); in Firefox the pressed
+element, the document and the window hear a `blur` at the press and a
+`focus` some 50 ms later, as the page is put in front again, before the
+browser has hidden it (no `visibilitychange`).
 
 A window of its own size (`window.open` with a `width` or a `height`) is
 put behind the page in the same way (F281). Such a window opens at the

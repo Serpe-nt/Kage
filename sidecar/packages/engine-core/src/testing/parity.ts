@@ -5535,6 +5535,41 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('lets a page read that it has the focus and is shown from its first script: the first page, a fresh tab, the next start (F282)', async () => {
+      // A person's page has the focus once an address was entered; Camoufox's driver no
+      // longer says so whatever is true (ADR 0021), so the page must have it.
+      const pages: unknown[] = [];
+      for (let start = 0; start < 2; start += 1) {
+        await withContext('shown-from-the-first', async (context) => {
+          for (let page = 0; page < 2; page += 1) {
+            await site.reset();
+            // The second request opens a fresh tab (§10.2).
+            await go(context, named(`/opens?how=window&to=%2Fheld&page=${String(page)}`));
+            await sleep(300);
+            // The page before hears that it lost the focus as the fresh tab opens: not this one.
+            const seen = (await site.reports()).filter(
+              (report) =>
+                report['page'] === 'opener' &&
+                report['who'] === 'seen' &&
+                String(report['query']).endsWith(`page=${String(page)}`),
+            );
+            pages.push(
+              ['pageshow', 'state'].map((type) => {
+                const report = seen.find((each) => each['type'] === type);
+                return [type, report?.['visible'], report?.['focus']];
+              }),
+            );
+          }
+        });
+      }
+      measured('what a page reads of its focus from its first script', { pages });
+      const shown = [
+        ['pageshow', 'visible', true],
+        ['state', 'visible', true],
+      ];
+      expect(pages).toEqual([shown, shown, shown, shown]);
+    });
+
     /** Every tab of the browser by the address it shows: a tab whose site has not answered shows nothing. */
     const tabsOf = (context: EngineContext) => subject.tabsOf(context);
     const flowOf = async (context: EngineContext, actions: FlowRequest['actions']) => {
@@ -5849,24 +5884,39 @@ export function defineParitySuite(subject: ParitySubject): void {
       await nap(200);
     });
 
-    it('tells the flow’s page of the look at an empty tab what a person’s look tells it (F280)', async () => {
-      // What each browser was measured to tell the page (Chrome 155, Camoufox 156), as the
-      // press opens the tab and as the persona comes back, by the events' types.
-      const told: Record<string, Record<string, { press: string[]; back: string[] }>> = {
+    it('tells the flow’s page of the look at an empty tab what a person’s look tells it (F280, F282)', async () => {
+      // What each browser was measured to tell the page (Chrome 155; Camoufox 156 as a stock
+      // Firefox 156 that nothing drives tells it, F282), as the press opens the tab, while
+      // the tab is in front, and as the persona comes back, by the events' types and targets.
+      const firefox = {
+        press: [
+          'blur@#document',
+          'blur@BUTTON',
+          'blur@window',
+          'mouseleave',
+          'mouseout',
+          'pointerleave',
+        ],
+        hidden: ['visibilitychange@#document:hidden'],
+        back: [
+          'focus@#document',
+          'focus@BUTTON',
+          'focus@window',
+          'mouseenter',
+          'mouseover',
+          'pointerenter',
+          'visibilitychange@#document:visible',
+        ],
+      };
+      const told: Record<
+        string,
+        Record<string, { press: string[]; hidden: string[]; back: string[] }>
+      > = {
         chromium: {
-          window: { press: [], back: ['mousemove'] },
-          noopener: { press: ['mouseout'], back: ['mousemove', 'mouseover'] },
+          window: { press: [], hidden: [], back: ['mousemove'] },
+          noopener: { press: ['mouseout'], hidden: [], back: ['mousemove', 'mouseover'] },
         },
-        firefox: {
-          window: {
-            press: ['mouseleave', 'mouseout', 'pointerleave'],
-            back: ['focus', 'mouseenter', 'mouseover', 'pointerenter'],
-          },
-          noopener: {
-            press: ['mouseleave', 'mouseout', 'pointerleave'],
-            back: ['focus', 'mouseenter', 'mouseover', 'pointerenter'],
-          },
-        },
+        firefox: { window: firefox, noopener: firefox },
       };
       for (const how of ['window', 'noopener']) {
         await withContext(`empty-seen-${how}`, async (context) => {
@@ -5935,10 +5985,27 @@ export function defineParitySuite(subject: ParitySubject): void {
           const during = seen.filter(
             (event) => event.after_open_ms > -60 && event.after_open_ms < typing,
           );
+          // The focus and the page's being shown by where they are told, the pointer by type.
+          const kind = (event: (typeof seen)[number]) =>
+            event.type === 'visibilitychange'
+              ? `${event.type}@${String(event.target)}:${String(event.visible)}`
+              : ['blur', 'focus'].includes(event.type)
+                ? `${event.type}@${String(event.target)}`
+                : event.type;
           const kinds = (events: typeof seen) =>
-            [...new Set(events.map((event) => event.type))].sort();
-          const press = during.filter((event) => event.after_open_ms < 250);
-          const back = during.filter((event) => event.after_open_ms >= 250);
+            [...new Set(events.filter((event) => event.type !== 'state').map(kind))].sort();
+          // Firefox hides the page some 300 ms after the press (a stock Firefox too) and shows
+          // it again as the persona comes back; Chrome tells neither (§10.5).
+          const shown = during.findIndex((event) => kind(event).endsWith(':visible'));
+          const backAt =
+            shown >= 0
+              ? (during[shown]?.after_open_ms ?? 0)
+              : (during.find((event) => event.after_open_ms >= 250)?.after_open_ms ?? typing);
+          const press = during.filter((event) => event.after_open_ms < 200);
+          const hidden = during.filter(
+            (event) => event.after_open_ms >= 200 && event.after_open_ms < backAt,
+          );
+          const back = during.filter((event) => event.after_open_ms >= backAt);
           // Firefox tells the page that the pointer is over it again as the page is put
           // in front in most looks, not in all: in some it is told only once the hand
           // moves to type. A stock Firefox 156 that nothing drives, a person's hand
@@ -5950,21 +6017,34 @@ export function defineParitySuite(subject: ParitySubject): void {
           expect([
             how,
             kinds(press),
+            kinds(hidden),
             kinds(back).filter((type) => !maybe.includes(type)),
             pointer.length === 0 ? maybe : pointer,
           ]).toEqual([
             how,
             told[subject.name]?.[how]?.press,
+            told[subject.name]?.[how]?.hidden,
             told[subject.name]?.[how]?.back.filter((type) => !maybe.includes(type)),
             maybe,
           ]);
-          // Not before the look's time, and no more than one `focus`, at the document.
+          // Not before the look's time, and each `focus` once.
           expect(back[0]?.after_open_ms).toBeGreaterThanOrEqual(HUMAN_BOUNDS.emptyTabMs[0] - 100);
-          expect(
-            back.filter((event) => event.type === 'focus').map((event) => event.target),
-          ).toEqual(subject.name === 'firefox' ? ['#document'] : []);
-          // The page says all along that it is shown and has the focus.
-          expect(during.filter((event) => event.type === 'state')).toEqual([]);
+          expect(back.filter((event) => event.type === 'focus')).toHaveLength(
+            subject.name === 'firefox' ? 3 : 0,
+          );
+          // Chrome's page says all along that it is shown and has the focus; Firefox's that
+          // it lost the focus at the press and has it back, shown, once the persona is back.
+          const states = during.filter((event) => event.type === 'state');
+          if (subject.name === 'firefox') {
+            expect(states[0]).toMatchObject({ visible: 'visible', focus: false });
+            expect(states.at(-1)).toMatchObject({ visible: 'visible', focus: true });
+            expect(states.filter((event) => event.focus === true)).toHaveLength(1);
+          } else {
+            expect(states).toEqual([]);
+          }
+          // The page had the focus and was shown before the press, from its first script.
+          const first = seen.find((event) => event.type === 'state');
+          expect(first).toMatchObject({ visible: 'visible', focus: true });
         });
       }
     });

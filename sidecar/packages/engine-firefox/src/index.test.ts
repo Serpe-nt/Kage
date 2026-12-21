@@ -150,8 +150,19 @@ describe('engine-firefox pins (fingerprint-critical, see docs/versions.md)', () 
     await expect(detectHost(empty)).rejects.toMatchObject({ code: 'browser_launch_failed' });
   });
 
-  it("runs that build's own archive of its scripts and no other", async () => {
+  it("runs that build's own archive of its scripts with the driver's focus change and no other (ADR 0021)", async () => {
     expect(host.omniSha256).toBe(CAMOUFOX_OMNI_SHA256);
+    // The image and the setup script change the archive to the checksum the engine asks for.
+    const dockerfile = await readFile(
+      new URL('../../../../deploy/docker/sidecar.Dockerfile', import.meta.url),
+      'utf8',
+    );
+    expect(/^ARG CAMOUFOX_OMNI_PATCHED_SHA256=(.+)$/m.exec(dockerfile)?.[1]).toBe(
+      CAMOUFOX_OMNI_SHA256,
+    );
+    const release = /^ARG CAMOUFOX_OMNI_SHA256=(.+)$/m.exec(dockerfile)?.[1];
+    expect(release).toMatch(/^[0-9a-f]{64}$/);
+    expect(release).not.toBe(CAMOUFOX_OMNI_SHA256);
     // The pinned build with anything else in its archive: the driver inside
     // could grant user activation again, or show itself to a page.
     const changed = await mkdtemp(path.join(tmpdir(), 'kage-changed-'));
@@ -854,6 +865,7 @@ describe('the engine before it launches anything', () => {
       keptHeads: '/var/lib/kage/personas/p1/kept-heads.json',
     });
   });
+
 
   it('generates through the engine, and refuses to open what is not its own', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'kage-firefox-unit-'));

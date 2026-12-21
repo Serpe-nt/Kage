@@ -20,19 +20,26 @@ export const CAMOUFOX_VERSION = '156.0.1';
 export const CAMOUFOX_RELEASE = 'beta.39';
 
 /**
- * SHA-256 of the pinned build's `omni.ja`, the archive of the browser's own
- * scripts, its driver (Juggler) among them: the only archive this engine
- * runs (`docs/versions.md`).
+ * SHA-256 of the pinned build's `omni.ja` with the driver's focus change,
+ * the archive of the browser's own scripts, its driver (Juggler) among
+ * them: the only archive this engine runs (ADR 0021, `docs/versions.md`).
  *
- * The build is fetched by the checksum of its release, so this is the
- * archive as upstream ships it. It is checked again when the engine starts
- * because what a page can see of the driver lives in it: the pinned build
- * runs no evaluation of a page as user input (spec §10.2, D33) and does not
- * register the driver where a page can probe for it, and an archive changed
- * in place would bring either back without a word.
+ * The build is fetched by the checksum of its release.
+ * `scripts/patch-camoufox-juggler.mjs` then takes out the two statements of
+ * the driver that keep every page focused and active, so that a page hears
+ * that another tab is in front of it as in a person's Firefox (spec §10.5,
+ * F282), and turns the release's archive into exactly this one; the image
+ * build and `scripts/setup-camoufox.sh` run it. The same value is
+ * `CAMOUFOX_OMNI_PATCHED_SHA256` in `deploy/docker/sidecar.Dockerfile`.
+ *
+ * It is checked again when the engine starts because what a page can see of
+ * the driver lives in it: the pinned build runs no evaluation of a page as
+ * user input (spec §10.2, D33) and does not register the driver where a page
+ * can probe for it, and another archive would bring either back, or the
+ * forced focus, without a word.
  */
 export const CAMOUFOX_OMNI_SHA256 =
-  '85848ad445652be44f7b11186b14b7d52c381c269419738c0a2ec2dcff7675bc';
+  '91eef5021af9cf207781197e572243e5daee491c74ed9d669f687cf862924e57';
 
 /** The archive of the build's own scripts, the driver's among them. */
 export const CAMOUFOX_OMNI = 'omni.ja';

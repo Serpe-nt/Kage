@@ -2887,15 +2887,21 @@ What the round's fixes, reviews and runs found:
   page's window, but the click landed in the window above. The context now
   raises the page's window as the persona goes back (F271's `WindowFocus`),
   and the parity case passes in both browsers.
-- **F282 (low, what a site sees, the owner's to decide):** on Firefox the
-  flow's page hears one `focus` at the document, with no `blur` before it,
-  when the persona comes back from an empty tab; behind an answered tab the
-  pressed element hears a `blur`, then the window, the document and the
-  element a `focus`, as before F280. Neither comes with a
-  `visibilitychange`, and `document.hasFocus()` stays `true`. A page in a
-  person's Firefox hears that it was hidden while another tab was in front.
-  Chrome sends only the pointer's leave and come-back (§10.5) (#127's
-  review).
+- **F282 (low, what a site sees; fixed by the Firefox focus lane, ADR 0021):** on Firefox the
+  flow's page heard one `focus` at the document, with no `blur` before it,
+  when the persona came back from an empty tab, no `visibilitychange`, and
+  `document.hasFocus()` stayed `true`. A page in a person's Firefox hears
+  that it was hidden while another tab was in front (#127's review). The
+  owner chose to match real Firefox (2026-12-21). Measured: a stock
+  Firefox 156.0.1 that nothing drives tells the page `blur`, then
+  `visibilitychange` to `hidden`, and back `visible`, then `focus` at the
+  document, the window and the element; Camoufox's driver kept every page
+  focused and shown (`overrideHasFocus`, `forceActiveState` in Juggler's
+  `main.js`), driven or not. The two statements are taken out of the
+  pinned build's `omni.ja` at install (ADR 0021, as ADR 0010 once did),
+  the engine runs the changed archive only, and the context's first page
+  is a tab the driver opens, so that a page has the focus from its first
+  script. Chrome still tells only the pointer (§10.5).
 - **F283 (low):** of F264's fix (#122's reviews): level 0 fetches queued
   before a site's scout changed leave by the old scout's address; a
   reader's row stays after a turn given back; a caller who leaves while a

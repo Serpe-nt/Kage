@@ -713,7 +713,7 @@ ${asked('on', '') === 'key' ? "document.querySelector('#q').addEventListener('ke
 const opens = () => ${after > 0 ? `setTimeout(open, ${after})` : 'open()'};
 document.querySelector('button')?.addEventListener('click', opens);
 document.querySelector('#onward').addEventListener('click', opens);
-const seen = (type, event) => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'opener', who: 'seen', type, at: Date.now(), visible: document.visibilityState, focus: document.hasFocus(), target: event?.target?.nodeName ?? (event?.target === window ? 'window' : null), x: event?.clientX, y: event?.clientY, related: event?.relatedTarget === undefined ? undefined : event.relatedTarget !== null }));
+const seen = (type, event) => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'opener', who: 'seen', type, at: Date.now(), query: location.search, visible: document.visibilityState, focus: document.hasFocus(), target: event?.target?.nodeName ?? (event?.target === window ? 'window' : null), x: event?.clientX, y: event?.clientY, related: event?.relatedTarget === undefined ? undefined : event.relatedTarget !== null }));
 document.addEventListener('visibilitychange', (event) => seen('visibilitychange', event));
 // Caught as they pass the window, wherever in the page they are bound; the pointer's only once it pressed.
 for (const type of ['blur', 'focus', 'pagehide', 'pageshow']) addEventListener(type, (event) => seen(type, event), true);
