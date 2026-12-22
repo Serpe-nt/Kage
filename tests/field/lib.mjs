@@ -479,28 +479,48 @@ export function crawlRequest(round, site, { sessionId, pages, include = ['header
 /** The outcomes that are the site's answer, not a page (spec §8.3). */
 export const BLOCKS = ['rate_limited', 'forbidden', 'captcha', 'challenge_failed', 'soft_block'];
 
-const COOLDOWN_MS = {
-  rate_limited: 2 * 3_600_000,
-  forbidden: 24 * 3_600_000,
-  captcha: 24 * 3_600_000,
-  challenge_failed: 24 * 3_600_000,
-  soft_block: 6 * 3_600_000,
-  short: 30 * 60_000,
-};
+/**
+ * What a block means for the day, by the persona's own view
+ * (`GET /v1/admin/personas/{id}`): until when it stays away from the site,
+ * and whether that outlasts the site's window, which ends the batch. `until`
+ * is null when the block cost the persona no cooldown there.
+ */
+export function afterBlock(persona, site, end) {
+  // An older Kage says nothing of cooldowns: that is no "none".
+  if (!Array.isArray(persona?.cooldowns)) throw new Error("the persona's view has no cooldowns");
+  const until = persona.cooldowns
+    .filter((one) => hostMatches(one.domain, site.domain))
+    .map((one) => Date.parse(one.cooling_until))
+    .reduce((latest, at) => Math.max(latest, at), 0);
+  if (Number.isNaN(until)) throw new Error("the persona's view has a cooldown without its end");
+  return until === 0
+    ? { until: null, ends_day: false }
+    : { until: new Date(until), ends_day: until >= end.getTime() };
+}
+
+/** An error no second try can change: the API refused what was asked. */
+export class RefusedError extends Error {}
+
+/** How often a call of the watch is made, and the first wait between two. */
+export const TRIES = 6;
+export const FIRST_WAIT_MS = 2000;
 
 /**
- * What a block means for the day: the persona's cooldown (the policy's
- * default for the outcome, `short` for a weak attribution, scaled by the
- * confidence, at least five minutes) and whether it outlasts the site's
- * window, which ends the batch.
+ * `act`, made again when it fails: `TRIES` times in all, with a wait between
+ * two that doubles (2 s to 32 s, a minute in all, which a restart of Kage
+ * takes less than). A `RefusedError` is thrown at once, the last failure
+ * when none of the tries succeeds.
  */
-export function afterBlock(result, now, end) {
-  const block = result.block ?? {};
-  const weak = (block.vendor ?? 'generic') === 'generic' && Number(block.confidence ?? 0) < 0.9;
-  const base = weak ? COOLDOWN_MS.short : COOLDOWN_MS[result.outcome] ?? COOLDOWN_MS.forbidden;
-  const cooldown = Math.max(5 * 60_000, Math.round(base * Number(block.confidence ?? 1)));
-  const until = new Date(now.getTime() + cooldown);
-  return { cooldown_ms: cooldown, until, ends_day: until.getTime() >= end.getTime() };
+export async function patiently(what, act, { say, sleep, firstWaitMs = FIRST_WAIT_MS }) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await act();
+    } catch (error) {
+      if (error instanceof RefusedError || attempt === TRIES) throw error;
+      say(`${what} failed (${error.message}); try ${attempt + 1} of ${TRIES} follows`);
+      await sleep(firstWaitMs * 2 ** (attempt - 1));
+    }
+  }
 }
 
 const VENDOR_COOKIES = [
@@ -565,20 +585,63 @@ const CONSENT_PLATFORMS = [
   ['quantcast', /qc-cmp2-(container|ui)/i],
   ['trustarc', /id=["'](truste-consent-track|consent_blackbar)["']|consent\.trustarc\.com/i],
 ];
-const CONSENT_CONTAINER = /(?:id|class)=["'][^"']*(?:cookie|consent|gdpr|privacy-banner)[^"']*["']/i;
+// A word of a container's id or class, not a part of one: `cookie-banner`
+// and `cookieConsent`, not `cookiecutter`.
+const CONSENT_NAME = /(?:^|[\s_-])(?:cookie|cookies|consent|gdpr|cmp)(?:$|[\s_-]|(?=[A-Z]))|(?:Cookie|Consent)(?=[A-Z]|$|[\s_-])|privacy-banner/;
+// The whole label of a control that answers a consent dialog, from its start.
 const CONSENT_ANSWER =
-  /(?:accept|akzeptieren|zustimmen|einverstanden|ablehnen|accepter|refuser|tout accepter|accetta|accetto|rifiuta|reject|agree)/i;
+  /^(?:(?:i |ich |je |yes,? |ja,? |oui,? )?(?:accept|agree(?=$| and | to | &)|reject|decline|refuse|deny|allow (?:all|cookies)|akzeptier|stimme|bin einverstanden|einverstanden|zustimmen|ablehnen|accepte|refuse|autorise|accett|rifiut|acconsent)|(?:alle|alles|alle cookies|nur notwendige|nur erforderliche|tout|tous|tutti|tutto|continuer sans)\b.*(?:akzeptieren|zustimmen|ablehnen|accepter|refuser|accetta|rifiuta))/i;
+
+/** The value of an attribute in an opening tag's text; empty without it. */
+const attribute = (tag, name) => new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(tag)?.slice(1).find((v) => v !== undefined) ?? '';
+
+/** The document from an element's opening tag to the tag that closes it. */
+function elementAt(html, start, name) {
+  const tags = new RegExp(`<(/?)${name}(?=[\\s/>])[^>]*>`, 'gi');
+  tags.lastIndex = start;
+  let depth = 0;
+  for (let tag = tags.exec(html); tag !== null; tag = tags.exec(html)) {
+    depth += tag[1] === '/' ? -1 : 1;
+    if (depth === 0) return html.slice(start, tags.lastIndex);
+  }
+  return html.slice(start);
+}
+
+/** Whether a part of a document has a control that answers a consent dialog. */
+function answersConsent(html) {
+  for (const control of html.matchAll(/<(button|a|input|[a-z][a-z0-9-]*(?=[^>]*\srole\s*=\s*["']button["']))\b[^>]*>/gi)) {
+    const name = control[1].toLowerCase();
+    const label =
+      name === 'input'
+        ? attribute(control[0], 'value')
+        : elementAt(html, control.index, name).replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+    // A dialog's button says little; a link in a text says "accept" too.
+    if ([label, attribute(control[0], 'aria-label')].some((text) => text.length <= 60 && CONSENT_ANSWER.test(text.trim()))) return true;
+  }
+  return false;
+}
 
 /**
  * The consent dialog a captured document carries, by its platform's own
- * markup (a container's id, its script's host), else `unnamed` for a
- * container named for cookies or consent beside a button that answers it;
- * null when none is seen. Read from the document, never kept with it.
+ * markup (a container's id, its script's host), else `unnamed` for an
+ * element named for cookies or consent that has, inside it, a control that
+ * answers it; null when none is seen. Read from the document, never kept
+ * with it.
  */
 export function consentIn(html) {
   const text = String(html ?? '');
   for (const [platform, pattern] of CONSENT_PLATFORMS) if (pattern.test(text)) return platform;
-  return CONSENT_CONTAINER.test(text) && CONSENT_ANSWER.test(text) ? 'unnamed' : null;
+  // What is no part of the page as shown.
+  const shown = text.replace(/<!--[\s\S]*?-->|<(script|style|template|noscript)\b[\s\S]*?<\/\1\s*>/gi, ' ');
+  for (const tag of shown.matchAll(/<([a-z][a-z0-9-]*)\b[^>]*>/gi)) {
+    const name = tag[1].toLowerCase();
+    // A page that says of itself that cookies were not answered yet
+    // (`<body class="no-cookie-consent">`) is no dialog.
+    if (name === 'html' || name === 'body') continue;
+    if (![attribute(tag[0], 'id'), attribute(tag[0], 'class')].some((value) => CONSENT_NAME.test(value))) continue;
+    if (answersConsent(elementAt(shown, tag.index, name))) return 'unnamed';
+  }
+  return null;
 }
 
 /**
@@ -672,6 +735,30 @@ export function leaks(text, round, extra = []) {
     }
   }
   return found;
+}
+
+/**
+ * Every host other than the sites' own that the records of a round show a
+ * page to have been sent to: what `leaks` must look for besides the names
+ * the sites file has. A leading `www.` is no part of the name.
+ */
+export function redirectHosts(records) {
+  const hosts = new Set();
+  for (const record of records) {
+    for (const page of record.pages ?? []) {
+      for (const address of [page.url, page.final_url, ...(page.redirected_to ?? [])]) {
+        const host = URL.canParse(address ?? '') ? new URL(address).hostname.toLowerCase() : '';
+        // An address without a letter is told by its own check.
+        if (/[a-z]/.test(host)) hosts.add(host.replace(/^www\./, ''));
+      }
+    }
+  }
+  return [...hosts].sort();
+}
+
+/** A text whose moments are told to the hour: a record keeps them, a report does not. */
+export function toTheHour(text) {
+  return String(text).replace(/(\d{4}-\d\d-\d\dT\d\d):\d\d(?::\d\d(?:\.\d+)?)?Z/g, '$1:00Z');
 }
 
 /** Megabytes with one decimal. */
@@ -772,7 +859,7 @@ export function renderVoid(site, record) {
   return [
     `### Site ${site.index}: a batch set aside (${at})`,
     '',
-    `- ${record.pages.length} pages asked, ${read} read; ended: ${String(record.ended).replace(/(\d{4}-\d\d-\d\dT\d\d):\d\d(?::\d\d(?:\.\d+)?)?Z/g, '$1:00Z')}.`,
+    `- ${record.pages.length} pages asked, ${read} read; ended: ${toTheHour(record.ended)}.`,
     `- Why it does not count: ${record.void.reason}.`,
     '',
   ].join('\n');
@@ -826,11 +913,14 @@ function summary(record) {
     .join(', ');
   const unread = record.unread?.length ?? 0;
   const looked = record.pages.filter((page) => page.consent !== undefined);
+  const gone = record.pages.filter((page) => page.consent_unread).length;
   const consent = looked.length
     ? (tally(looked.map((page) => page.consent ?? 'none'))
         .map(([name, n]) => `${name} ${n}`)
-        .join(', ') + ` of ${looked.length} documents`)
-    : 'not looked at (no document kept)';
+        .join(', ') + ` of ${looked.length} documents${gone ? `, ${gone} not read` : ''}`)
+    : gone
+      ? `not read (${gone} documents were gone)`
+      : 'not looked at (no document kept)';
   return [
     `${record.pages.length} pages asked, ${read} read${unread ? `, ${unread} left unread when the batch ended` : ''}`,
     `reached: ${reached || 'none'}`,
@@ -841,6 +931,6 @@ function summary(record) {
     `skipped: ${skipped || 'none'}`,
     `robots.txt: ${record.robots}`,
     // The record keeps the moment; the report says the hour.
-    `ended: ${String(record.ended).replace(/(\d{4}-\d\d-\d\dT\d\d):\d\d(?::\d\d(?:\.\d+)?)?Z/g, '$1:00Z')}`,
+    `ended: ${toTheHour(record.ended)}`,
   ].join('; ') + '.';
 }

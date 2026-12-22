@@ -5,6 +5,7 @@ import { test } from 'node:test';
 
 import {
   afterBlock,
+  anonymousKey,
   attemptsFromMetrics,
   cookieNames,
   COMMON_DENY,
@@ -20,8 +21,11 @@ import {
   median,
   pagesAllowed,
   parseSites,
+  patiently,
   policyDifferences,
   policyEntry,
+  redirectHosts,
+  RefusedError,
   renderSection,
   renderVoid,
   renderWarmup,
@@ -32,6 +36,8 @@ import {
   siteOf,
   SitesError,
   stopReason,
+  toTheHour,
+  TRIES,
   vendorHints,
   windowEnd,
 } from './lib.mjs';
@@ -297,20 +303,45 @@ test('a batch is one crawl pinned to its session, at level 3, keeping headers an
 });
 
 test('a block that cools the persona past the day ends the batch; a short one does not', () => {
-  const now = new Date('2026-10-25T10:00:00Z');
   const end = new Date('2026-10-25T19:00:00Z');
-  const hard = afterBlock({ outcome: 'challenge_failed', block: { vendor: 'datadome', confidence: 0.95 } }, now, end);
-  assert.equal(hard.cooldown_ms, Math.round(24 * 3_600_000 * 0.95));
-  assert.ok(hard.ends_day);
-  const rate = afterBlock({ outcome: 'rate_limited', block: { vendor: 'cloudflare', confidence: 0.9 } }, now, end);
-  assert.ok(!rate.ends_day);
-  const weak = afterBlock({ outcome: 'forbidden', block: { vendor: 'generic', confidence: 0.6 } }, now, end);
-  assert.equal(weak.cooldown_ms, 18 * 60_000);
-  assert.ok(!weak.ends_day);
-  const late = afterBlock({ outcome: 'soft_block', block: { vendor: 'generic', confidence: 0.6 } }, new Date('2026-10-25T18:58:00Z'), end);
-  assert.equal(late.cooldown_ms, 18 * 60_000);
-  assert.ok(late.ends_day);
-  assert.equal(afterBlock({ outcome: 'forbidden', block: { vendor: 'generic', confidence: 0.1 } }, now, end).cooldown_ms, 5 * 60_000);
+  const shop = { domain: 'shop.example' };
+  const cooling = (...cooldowns) => ({ cooldowns: cooldowns.map(([domain, cooling_until]) => ({ domain, cooling_until })) });
+  // What Kage booked decides, jitter and all, not what the policy ships.
+  assert.deepEqual(afterBlock(cooling(['shop.example', '2026-10-25T19:00:00Z']), shop, end), { until: end, ends_day: true });
+  assert.equal(afterBlock(cooling(['shop.example', '2026-10-25T18:59:59Z']), shop, end).ends_day, false);
+  // The latest of the site's hosts counts, and no other site does.
+  const both = afterBlock(cooling(['www.shop.example', '2026-10-26T08:00:00Z'], ['shop.example', '2026-10-25T11:00:00Z'], ['workshop.example', '2026-11-01T00:00:00Z']), shop, end);
+  assert.deepEqual(both, { until: new Date('2026-10-26T08:00:00Z'), ends_day: true });
+  assert.deepEqual(afterBlock(cooling(['workshop.example', '2026-11-01T00:00:00Z']), shop, end), { until: null, ends_day: false });
+  // A Kage that does not say is no Kage that says "none".
+  assert.throws(() => afterBlock({ state: 'active' }, shop, end), /has no cooldowns/);
+  assert.throws(() => afterBlock(cooling(['shop.example', null]), shop, end), /without its end/);
+});
+
+test('a call that fails is made again with longer waits, a refused one is not', async () => {
+  const outcome = async (failures, error = new Error('fetch failed')) => {
+    const waits = [];
+    const said = [];
+    let calls = 0;
+    const act = async () => {
+      calls += 1;
+      if (calls <= failures) throw error;
+      return 'done';
+    };
+    const options = { say: (text) => said.push(text), sleep: async (ms) => waits.push(ms) };
+    const ended = await patiently('the look', act, options).catch((thrown) => thrown);
+    return { ended, calls, waits, said };
+  };
+  const twice = await outcome(2);
+  assert.deepEqual([twice.ended, twice.calls, twice.waits], ['done', 3, [2000, 4000]]);
+  assert.match(twice.said[0], /the look failed \(fetch failed\); try 2 of 6 follows/);
+  const never = await outcome(Infinity);
+  assert.match(never.ended.message, /fetch failed/);
+  assert.equal(never.calls, TRIES);
+  assert.deepEqual(never.waits, [2000, 4000, 8000, 16_000, 32_000]);
+  const refused = await outcome(Infinity, new RefusedError('404'));
+  assert.ok(refused.ended instanceof RefusedError);
+  assert.deepEqual([refused.calls, refused.waits], [1, []]);
 });
 
 test('vendors are read from header names, the server and the names of cookies, never their values', () => {
@@ -378,6 +409,35 @@ test('a committed text may name no site, no address, no id and no token', () => 
   assert.deepEqual(found('until 2026-10-25T18:00:00Z, on 2026-10-25'), []);
 });
 
+test('a host a page was sent to is a name the report may not carry', () => {
+  const parsed = parseSites(round([SHOP]));
+  const records = [
+    {
+      pages: [
+        { url: 'https://www.shop.example/', final_url: 'https://www.shop.example/', redirected_to: [] },
+        { url: 'https://www.shop.example/a', final_url: 'https://www.Parent-Group.test/fr/a', redirected_to: ['https://geo.brand.test/a', 'not an address'] },
+      ],
+    },
+    { pages: [{ url: 'http://203.0.113.9/', final_url: null }] },
+  ];
+  const hosts = redirectHosts(records);
+  assert.deepEqual(hosts, ['geo.brand.test', 'parent-group.test', 'shop.example']);
+  const text = 'Decision: keep; it sends readers to parent-group.test.';
+  assert.deepEqual(leaks(text, parsed), []);
+  assert.deepEqual(leaks(text, parsed, hosts), ['the name "parent-group.test"']);
+});
+
+test('a control has the same anonymous key everywhere', () => {
+  const parsed = parseSites(round([SHOP, CONTROL]));
+  assert.equal(anonymousKey(siteOf(parsed, 7)), 'site-7.example');
+  assert.equal(anonymousKey(siteOf(parsed, 'C1')), 'site-c1.example');
+});
+
+test('a moment is told to the hour, however fine it was', () => {
+  assert.equal(toTheHour('at 2026-10-25T18:25:42.950Z and 2026-10-25T09:59Z'), 'at 2026-10-25T18:00Z and 2026-10-25T09:00Z');
+  assert.equal(toTheHour('on 2026-10-25'), 'on 2026-10-25');
+});
+
 test('a site\'s section says what was read, how, and what blocked it, and leaks nothing', () => {
   const parsed = parseSites(round([SHOP]));
   const shop = siteOf(parsed, 7);
@@ -421,6 +481,10 @@ test('a site\'s section says what was read, how, and what blocked it, and leaks 
   const timed = renderSection(shop, [{ ...before, ended: 'cancelled by the runner: the persona cools until 2026-10-25T18:25:42.950Z' }]);
   assert.match(timed, /cools until 2026-10-25T18:00Z/);
   assert.deepEqual(leaks(timed, parsed), []);
+  const looked = (pages) => renderSection(shop, [{ ...before, pages }]);
+  assert.match(looked([page('ok', { consent: 'onetrust' }), page('ok', { consent: null }), page('ok', { consent_unread: 'the document is gone' })]), /consent dialog: none 1, onetrust 1 of 2 documents, 1 not read;/);
+  assert.match(looked([page('ok', { consent_unread: 'the document is gone' })]), /consent dialog: not read \(1 documents were gone\);/);
+  assert.match(looked([page('ok')]), /consent dialog: not looked at/);
   const quiet = { ...before, blocks: [], pages: before.pages.map((p) => ({ ...p, vendors: [] })), metrics: [{ level: '3', outcome: 'ok', vendor: 'none', count: 4 }] };
   assert.match(renderSection(shop, [quiet]), /^## Site 7: FR retail, none seen\n/);
   assert.match(renderSection({ ...shop, control: true }, [quiet]), /a reader of a site of the round that day/);
@@ -458,6 +522,29 @@ test('a consent dialog is named by its platform, or found by its container and i
   assert.equal(consentIn('<div class="cookie-recipe">Oatmeal cookies</div>'), null);
   assert.equal(consentIn('<main><p>An article.</p></main>'), null);
   assert.equal(consentIn(null), null);
+});
+
+test('an unnamed consent dialog is a container with its own answer inside it', () => {
+  const dialogs = [
+    '<section id="cookieConsent"><p>We use cookies.</p><a href="#" role="button">Accept all</a></section>',
+    '<div class="gdpr overlay"><div><p>Bonjour</p></div><button><span>Tout</span> <span>accepter</span></button></div>',
+    '<aside class="privacy-banner"><input type="submit" value="I agree"></aside>',
+    '<dialog class="js-consent"><button aria-label="Ablehnen">×</button></dialog>',
+    '<div class="cookie-bar"><button>Alle Cookies akzeptieren</button></div>',
+  ];
+  for (const html of dialogs) assert.equal(consentIn(`<body>${html}</body>`), 'unnamed', html);
+  const none = [
+    // The two words stand in the page, with nothing between them.
+    '<a class="cookie-settings" href="/c">Cookies</a><p>You agree to our terms. We accept cards.</p><button>Accept order</button>',
+    '<body class="no-cookie-consent"><form><button>Accept</button></form></body>',
+    '<div class="cookies-recipes"><button>Agree with this review</button></div><div class="cookiecutter"><button>Accept</button></div>',
+    '<div class="consent-note">By reading on you agree. <a href="/terms">Terms</a></div>',
+    '<div class="cookie-note"><a href="/more">Read what you accept with cookies</a></div>',
+    '<script>const t = \'<div class="cookie-banner"><button>Accept</button></div>\';</script>',
+    '<!-- <div class="cookie-banner"><button>Accept</button></div> -->',
+    '<template><div class="cookie-banner"><button>Accept</button></div></template>',
+  ];
+  for (const html of none) assert.equal(consentIn(html), null, html);
 });
 
 test('a batch set aside is shown under its own heading, with why, and leaks nothing', () => {
