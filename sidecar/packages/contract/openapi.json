@@ -5079,7 +5079,7 @@
             "maximum": 120000
           },
           "weight": {
-            "description": "Weight of each finding of this page in the score; default 1.",
+            "description": "Weight of each finding of this page in the score; default 1, of which `creepjs.like_headless` has a quarter.",
             "type": "number",
             "minimum": 0,
             "maximum": 100

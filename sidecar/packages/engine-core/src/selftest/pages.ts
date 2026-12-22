@@ -36,6 +36,15 @@ export const DEFAULT_SETTLE_MS: Readonly<Record<SelftestPageKind, number>> = {
  */
 export const CREEPJS_LIKE_HEADLESS_WARN = 50;
 
+/**
+ * What "like headless" weighs beside CreepJS's other checks. A quarter: the
+ * page may show one other check alone, and the warning then costs a tenth of
+ * the score, which the default `min_score` of 90 allows. At a whole check's
+ * weight a rise of one trait failed a run of this page alone and cooled the
+ * persona, where it is meant to be seen (F23).
+ */
+const LIKE_HEADLESS_WEIGHT = 0.25;
+
 // --- Kage's fingerprint echo ------------------------------------------------
 
 const HeaderPairs = z.array(z.tuple([z.string(), z.string()]));
@@ -244,6 +253,7 @@ export function judgeCreepjs(
     list.add('creepjs.like_headless', likeHeadless > likeHeadlessWarn ? 'warn' : 'pass', {
       observed: `${likeHeadless}%`,
       expected: `at most ${likeHeadlessWarn}%`,
+      weight: weight * LIKE_HEADLESS_WEIGHT,
     });
   }
   const lies = /\blies\s*\((\d+)\)/i.exec(text);

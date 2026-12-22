@@ -87,11 +87,13 @@ version's date is the day, in UTC, its tag was made.
   `selftest.browser.like_headless_warn` holds the highest share, in percent,
   a self-test's `creepjs` page may print without a warning: `chromium: 40`
   and `firefox: 10` unless set. One threshold of 50 % for both saw no rise on
-  a Firefox, which sits at 6 %, nor a small one on Chrome, at 38 %. A warning
-  costs half a check and fails nothing by itself. Only runs with
-  `--third-party` load the page. The sidecar contract is 1.12.0 (an
-  addition); a sidecar of before refuses such a run, so Kage and its sidecars
-  are upgraded together as always.
+  a Firefox, which sits at 6 %, nor a small one on Chrome, at 38 %. The
+  check weighs a quarter of what it did, so that a warning alone fails no run
+  at the default `min_score`; before, one on a run of CreepJS alone did. The
+  sidecar contract is 1.12.0 (an addition): a sidecar of before refuses a run
+  with a `creepjs` page, those of `--third-party` and any that lists one in
+  `selftest.browser.pages`, so Kage and its sidecars are upgraded together as
+  always.
 
 ### Changed
 
@@ -411,7 +413,8 @@ version's date is the day, in UTC, its tag was made.
   such a run, so `kage_selftest_score` has no sample for the persona until a
   run reads something, and the admin API's `browser.score`, the `score` of
   `kage selftest browser --json` and of `kage persona selftest --json` are
-  null there; the tables say `no score`. As before, the run cools nobody
+  null there; the self-test's table says `no score`. A run stored before the
+  upgrade is read the same way. As before, the run cools nobody
   down, the commands exit non-zero, and the verdict is `inconclusive`.
 
 ## [2.2.0] - 2026-12-23

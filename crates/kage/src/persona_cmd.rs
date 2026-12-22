@@ -481,7 +481,7 @@ impl Shown {
                         "finished_at": run.finished_at,
                         "passed": run.passed,
                         "verdict": run.findings.get("verdict"),
-                        "score": run.score,
+                        "score": run.known_score(),
                     })
                 })
                 .collect(),
@@ -596,7 +596,7 @@ impl Shown {
                             .and_then(Value::as_str)
                             .unwrap_or(if run.passed { "passed" } else { "failed" })
                             .to_owned(),
-                        run.score
+                        run.known_score()
                             .map_or_else(|| "-".to_owned(), |score| format!("{score:.1}")),
                     ]
                 })
@@ -1310,9 +1310,16 @@ mod tests {
         assert_eq!(document["passed"], false);
         assert_eq!(document["verdict"], "inconclusive");
         assert_eq!(document["browser"]["verdict"], "inconclusive");
+        // The sidecar of this report said it passed with a hundred (F77).
+        assert_eq!(document["browser"]["report"]["passed"], false);
+        assert_eq!(
+            document["browser"]["report"]["score"],
+            serde_json::Value::Null
+        );
         let mut table = Vec::new();
         write_browser(&mut table, tested.browser.as_ref().expect("a part")).expect("a table");
         let table = String::from_utf8(table).expect("text");
+        assert!(table.contains("no score"), "{table}");
         assert!(
             table.ends_with(
                 "INCONCLUSIVE: no page could be read, so nothing was tested; see the pages above\n"
