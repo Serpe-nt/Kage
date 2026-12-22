@@ -150,35 +150,74 @@ struct StepFailure {
     retryable: bool,
 }
 
-/// Takes the browser's own tries of https out of a chain. Chrome asks a
-/// public host for an `http` address over https first and, where that comes
-/// to nothing, goes back to the address by an internal 307, which it reports
-/// as a hop (spec §10.3). Nobody was sent there and no page came of it: the
-/// address itself is judged, and the `robots.txt` of an https origin that
-/// does not answer can never be had (F53). So is a site whose https sends
-/// the same address back to http.
-fn without_https_tries(chain: &mut Vec<Url>, page: &PageResult) {
-    let tried = |http: &Url, https: &Url| {
-        let mut upgraded = http.clone();
-        http.scheme() == "http"
-            && upgraded.set_scheme("https").is_ok()
-            && upgraded == *https
-            && page.redirects.iter().any(|hop| {
-                hop.status == 307
-                    && Url::parse(&hop.url).is_ok_and(|url| url == *https)
-                    && hop
-                        .location
-                        .as_deref()
-                        .is_some_and(|to| Url::parse(to).is_ok_and(|to| to == *http))
+/// The way of an attempt to where it ended.
+#[derive(Debug, Default)]
+pub(crate) struct Way {
+    /// The addresses it was led through: the one it asked for first.
+    pub(crate) chain: Vec<Url>,
+    /// The browser's own tries of https (spec §10.3), each with the place
+    /// in `chain` of the `http` address it tried. Chrome asks a public host
+    /// for such an address over https first and, where that comes to
+    /// nothing, goes back to it by an internal 307, which it reports as a
+    /// hop. Nobody sent it there: only a crawl's `deny` speaks of it. The
+    /// `robots.txt` of an https origin that does not answer can never be
+    /// had, and the address itself is judged by its own (F53).
+    pub(crate) tried: Vec<(usize, Url)>,
+}
+
+impl Way {
+    /// The way over `chain`, as `page` reports it, with the browser's own
+    /// tries told apart. A try has two marks: the 307 from the https
+    /// address back to the same `http` one, and no redirect that sent the
+    /// tab from the `http` address to the https one, which a server's would
+    /// be reported as.
+    fn told_apart(mut chain: Vec<Url>, page: &PageResult) -> Self {
+        let hop = |from: &Url, to: &Url, status: Option<i64>| {
+            page.redirects.iter().any(|hop| {
+                status.is_none_or(|status| hop.status == status)
+                    && Url::parse(&hop.url).is_ok_and(|url| {
+                        url == *from
+                            && hop
+                                .location
+                                .as_deref()
+                                .is_some_and(|at| url.join(at.trim()).is_ok_and(|at| at == *to))
+                    })
             })
-    };
-    let mut at = 0;
-    while let Some([before, between, after]) = chain.get(at..at + 3) {
-        if before == after && tried(before, between) {
-            chain.drain(at + 1..at + 3);
-        } else {
-            at += 1;
+        };
+        let own_try = |http: &Url, https: &Url| {
+            let mut upgraded = http.clone();
+            http.scheme() == "http"
+                && upgraded.set_scheme("https").is_ok()
+                && upgraded == *https
+                && hop(https, http, Some(307))
+                && !hop(http, https, None)
+        };
+        let mut tried = Vec::new();
+        let mut at = 0;
+        while let Some([before, between, after]) = chain.get(at..at + 3) {
+            if before == after && own_try(before, between) {
+                tried.push((at, between.clone()));
+                chain.drain(at + 1..at + 3);
+            } else {
+                at += 1;
+            }
         }
+        Self { chain, tried }
+    }
+
+    /// What is judged of the way, in the order it was asked: every address
+    /// after the first, and each of the browser's own tries (`true`) after
+    /// the address it tried. With each, how many of `chain` came before it.
+    pub(crate) fn steps(&self) -> Vec<(usize, &Url, bool)> {
+        let mut steps = Vec::new();
+        for (at, hop) in self.chain.iter().enumerate() {
+            if at > 0 {
+                steps.push((at, hop, false));
+            }
+            let own = self.tried.iter().filter(|(place, _)| *place == at);
+            steps.extend(own.map(|(_, https)| (at + 1, https, true)));
+        }
+        steps
     }
 }
 
@@ -668,12 +707,17 @@ impl AttemptOutput {
     /// was stopped. For a browser that is also where a script took the tab
     /// while the page was open.
     pub(crate) fn chain(&self, start: &Url) -> Vec<Url> {
+        self.way(start).chain
+    }
+
+    /// [`Self::chain`] with the browser's own tries of https beside it.
+    pub(crate) fn way(&self, start: &Url) -> Way {
         let mut chain = vec![start.clone()];
         match self.page.as_deref() {
             Some(page) => {
                 let hops = ssrf::chain_hops(page).into_iter().skip(1);
                 chain.extend(hops.map(|(_, url)| url));
-                without_https_tries(&mut chain, page);
+                return Way::told_apart(chain, page);
             }
             None => chain.extend(
                 self.redirects
@@ -684,7 +728,10 @@ impl AttemptOutput {
                     .filter(|url| url != start || self.redirects.len() > 1),
             ),
         }
-        chain
+        Way {
+            chain,
+            tried: Vec::new(),
+        }
     }
 
     /// Whether the http path's client stopped at a redirect without asking

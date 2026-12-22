@@ -179,7 +179,8 @@ impl Pipeline {
         }) else {
             return Ok(Ok(course));
         };
-        let chain = last.chain(&course.order.url);
+        let way = last.way(&course.order.url);
+        let chain = &way.chain;
         // A client that stopped at a redirect asked nothing of where it
         // pointed.
         let stopped = last.stopped_at_hop();
@@ -190,7 +191,7 @@ impl Pipeline {
             &chain[..]
         };
         self.read_on_the_way(&course, read).await?;
-        self.note_hops(&mut course, &chain).await?;
+        self.note_hops(&mut course, chain).await?;
         // Sent once, by its caller: Kage does not send it again (F53).
         let posted =
             stopped && made_again(reason.as_deref()) && course.order.method == http::Method::POST;
@@ -216,8 +217,16 @@ impl Pipeline {
             // Another persona makes it: this one is a scout of the course.
             return Ok(Ok(course));
         }
-        for (at, hop) in chain.iter().enumerate().skip(1) {
-            let gate = match self.hop_gate(&mut course, hop, stop).await? {
+        for (at, hop, own_try) in way.steps() {
+            let judged = if own_try {
+                if !course.lists(hop) {
+                    continue;
+                }
+                Gate::Listed
+            } else {
+                self.hop_gate(&mut course, hop, stop).await?
+            };
+            let gate = match judged {
                 Gate::Open => continue,
                 // Nobody waits for the page any more, or nobody sends it
                 // again, and whether it may be read was not found out: it is
@@ -393,12 +402,7 @@ impl Pipeline {
         hop: &Url,
         stop: Option<&Stop>,
     ) -> Result<Gate, SchedulerError> {
-        if course
-            .order
-            .deny
-            .as_ref()
-            .is_some_and(|deny| deny.names(hop))
-        {
+        if course.lists(hop) {
             return Ok(Gate::Listed);
         }
         self.robots_gate_at(course, Whose::Hop(hop), stop).await

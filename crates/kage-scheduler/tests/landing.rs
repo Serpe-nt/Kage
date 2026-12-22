@@ -27,6 +27,8 @@ use kage_core::outcome::Outcome;
 use kage_core::schedule::planner::Refusal;
 use kage_core::schedule::politeness::Courtesy;
 use kage_core::schedule::queue::Priority;
+use kage_core::urlnorm::NormalizeOptions;
+use kage_crawl::scope::{DenyRules, Scope, ScopeRequest};
 use kage_scheduler::{
     AttemptOutput, Backend, FetchOrder, FetchReport, JobFetch, ROBOTS_UNAVAILABLE, RobotsWish,
     SESSION_PERSONA_CONFLICT,
@@ -57,6 +59,16 @@ fn get(level: Level, url: &str) -> FetchOrder {
         level,
         ..FetchOrder::get(Url::parse(url).unwrap(), Priority::Sync)
     }
+}
+
+/// A crawl's `deny` with one pattern.
+fn denying(pattern: &str) -> Arc<DenyRules> {
+    let request = ScopeRequest {
+        deny: vec![pattern.to_owned()],
+        ..ScopeRequest::default()
+    };
+    let scope = Scope::new(&request, &[]).unwrap();
+    Arc::new(scope.deny_rules(&NormalizeOptions::default()).unwrap())
 }
 
 /// What the result says of `robots.txt`, as it is stored: the verdict and
@@ -588,38 +600,145 @@ async fn a_caller_that_waits_is_told_that_the_file_of_where_it_was_led_cannot_be
     world.shut_down().await;
 }
 
+/// A page asked for over `http` that Chrome tried over https by itself.
+const PLAIN: &str = "http://enforced.example/open";
+const TWIN: &str = "https://enforced.example/open";
+
+/// What Chrome brings back for [`PLAIN`]: `redirects` as pairs of an
+/// address and where it pointed, and the address it ended on.
+fn chrome(redirects: &[(&str, u16, &str)], at: &str) -> AttemptOutput {
+    let redirects: Vec<Value> = redirects
+        .iter()
+        .map(|(url, status, to)| json!({ "url": url, "status": status, "location": to }))
+        .collect();
+    page_with(PLAIN, &json!({ "final_url": at, "redirects": redirects }))
+}
+
+/// Sites that have no https: their `robots.txt` is had over `http` alone.
+fn no_https(world: &World) {
+    world.script.when(|job| {
+        (job.url.path() == "/robots.txt").then(|| match job.url.scheme() {
+            "http" => file(job.url.as_str(), 200, RULES),
+            _ => timed_out(),
+        })
+    });
+}
+
 #[tokio::test(start_paused = true)]
-async fn chromes_own_try_of_https_is_no_address_a_page_was_led_to() {
-    // Chrome tries an `http` address over https by itself and comes back by
-    // an internal 307. The site has no https, so the file of that origin
-    // can never be had; the one of the address that was asked for can.
-    let http = "http://enforced.example/open";
-    let tried = |to: &str| {
-        page_with(
-            http,
-            &json!({
-                "final_url": to,
-                "redirects": [
-                    { "url": "https://enforced.example/open", "status": 307, "location": to },
-                ],
-            }),
-        )
-    };
-    let elsewhere = "http://enforced.example/other";
-    for (to, outcome) in [(http, Outcome::Ok), (elsewhere, Outcome::RobotsDenied)] {
+async fn chromes_own_try_of_https_asks_for_no_file_of_that_origin() {
+    let other = "http://enforced.example/other";
+    let private = "http://enforced.example/private/ledger";
+    let own = (TWIN, 307, PLAIN);
+    for (redirects, at, outcome) in [
+        // Chrome tried https and came back by itself.
+        (vec![own], PLAIN, Outcome::Ok),
+        // And was sent on then, as the address says.
+        (vec![own, (PLAIN, 302, other)], other, Outcome::Ok),
+        (
+            vec![own, (PLAIN, 302, private)],
+            private,
+            Outcome::RobotsDenied,
+        ),
+        // The site sent the tab to https, where it stayed.
+        (vec![(PLAIN, 307, TWIN)], TWIN, Outcome::RobotsDenied),
+        // A 307 to another path, or to another host.
+        (vec![(TWIN, 307, other)], other, Outcome::RobotsDenied),
+        (
+            vec![(TWIN, 307, "http://www.enforced.example/open")],
+            "http://www.enforced.example/open",
+            Outcome::RobotsDenied,
+        ),
+        // Sent to https by the site, and back by its https origin.
+        (vec![(PLAIN, 301, TWIN), own], PLAIN, Outcome::RobotsDenied),
+        // Back by another status than Chrome's own.
+        (vec![(TWIN, 302, PLAIN)], PLAIN, Outcome::RobotsDenied),
+    ] {
         let mut world = World::new(4, SITES);
-        world.script.when(|job| {
-            (job.url.path() == "/robots.txt").then(|| {
-                if job.url.scheme() == "http" {
-                    file(job.url.as_str(), 200, RULES)
-                } else {
-                    timed_out()
-                }
+        no_https(&world);
+        world.script.then(chrome(&redirects, at));
+        let report = world
+            .pipeline
+            .fetch(get(Level::Human, PLAIN))
+            .await
+            .unwrap();
+        assert_eq!(
+            report.outcome, outcome,
+            "{redirects:?}: {:?}",
+            report.reason
+        );
+        world.shut_down().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_crawls_deny_speaks_of_chromes_own_try_of_https() {
+    for (pattern, outcome, reason) in [
+        (
+            "^https://enforced",
+            Outcome::ProviderError,
+            Some("redirect_denied"),
+        ),
+        ("^https://other", Outcome::Ok, None),
+    ] {
+        let mut world = World::new(4, SITES);
+        no_https(&world);
+        world.script.then(chrome(&[(TWIN, 307, PLAIN)], PLAIN));
+        let report = world
+            .pipeline
+            .fetch(FetchOrder {
+                deny: Some(denying(pattern)),
+                ..get(Level::Human, PLAIN)
             })
-        });
-        world.script.then(tried(to));
-        let report = world.pipeline.fetch(get(Level::Human, http)).await.unwrap();
-        assert_eq!(report.outcome, outcome, "{to}: {:?}", report.reason);
+            .await
+            .unwrap();
+        assert_eq!(report.outcome, outcome, "{pattern}: {:?}", report.reason);
+        assert_eq!(report.reason.as_deref(), reason);
+        world.shut_down().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_job_taken_up_again_judges_chromes_own_try_of_https_as_its_first_attempt_did() {
+    // The process went away after the attempt was stored: what it stored
+    // names no address of https, and the next attempt judges the try.
+    for (deny, outcome) in [
+        (None, Outcome::Ok),
+        (Some(denying("^https://enforced")), Outcome::ProviderError),
+    ] {
+        let mut world = World::new(4, SITES);
+        no_https(&world);
+        let other = "http://enforced.example/other";
+        let way = [(TWIN, 307, PLAIN), (PLAIN, 302, other)];
+        world.script.then(chrome(&way, other));
+        let id = RequestId::new();
+        let (_keep, stop) = watch::channel(false);
+        let order = FetchOrder {
+            deny,
+            ..get(Level::Human, PLAIN)
+        };
+        let first = world
+            .pipeline
+            .fetch_for_job(id, order.clone(), None, stop.clone())
+            .await
+            .unwrap();
+        let JobFetch::Finished(first) = first else {
+            panic!("the page did not end: {first:?}");
+        };
+        assert_eq!(first.outcome, outcome, "{:?}", first.reason);
+        let mut stored = world.backend.attempts();
+        stored.retain(|attempt| attempt.request_id == id);
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].redirects, [PLAIN]);
+        world.script.then(chrome(&way, other));
+        let again = world
+            .pipeline
+            .fetch_for_job(id, order, Some(stored), stop)
+            .await
+            .unwrap();
+        let JobFetch::Finished(again) = again else {
+            panic!("the page did not end: {again:?}");
+        };
+        assert_eq!(again.outcome, outcome, "{:?}", again.reason);
         world.shut_down().await;
     }
 }

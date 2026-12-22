@@ -3470,8 +3470,16 @@ never fetch what the file disallows, keep to its `Crawl-delay`).
     been asked for by then. The hops of such a navigation by the page
     itself are not reported, and `history.pushState` cannot be told from
     it: the address shown is judged as one asked for, the cautious choice.
-    Chrome's own try of an `http` address over https (§10.3) is no hop:
-    nobody was sent there, and the address itself is judged.
+    Chrome's own try of an `http` address over https (§10.3) is judged
+    by the crawl's `deny` alone: nobody was sent there, the address
+    itself is judged by its own file, and the file of an https origin
+    that does not answer could never be had. It is told by the internal
+    307 from the https address back to the same `http` one, where no
+    redirect sent the tab to the https address. An https origin that
+    itself answers Chrome's try with a 307 to the same `http` address
+    looks the same and is taken as one. The try is not stored with the
+    attempt: a job taken up again judges the rest of the way, and its next
+    attempt the try.
     Under `enforce` a page reached over a disallowed address is dropped:
     the result is `robots_denied`, and nothing that was read is kept or
     handed on. Where nothing is known of a file, the scout asks for it
