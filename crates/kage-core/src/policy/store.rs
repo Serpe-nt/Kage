@@ -184,18 +184,20 @@ impl PolicySet {
         Self::load_over(dir, None)
     }
 
-    /// Reads and validates the three files in `dir`, to replace the domain
-    /// policies `in_force` when there are any: an empty `domains.yaml` is
-    /// refused then, so that it changes nothing (F127). Where the built-in
-    /// defaults are in force an empty file says the same, and the two other
-    /// files are read.
-    fn load_over(dir: &Path, in_force: Option<&DomainPolicies>) -> Result<Self, PolicyLoadError> {
+    /// Reads and validates the files in `dir`, to replace the set
+    /// `in_force` when there is one: an empty `domains.yaml` is refused
+    /// then, so that it changes nothing (F127), and so is an empty
+    /// `consent-dialogs.yaml` (F311). Where the built-in defaults, or no
+    /// recognisers, are in force an empty file says the same, and the other
+    /// files are read. A `consent-dialogs.yaml` that is gone is no empty
+    /// one: it clears the recognisers.
+    fn load_over(dir: &Path, in_force: Option<&Self>) -> Result<Self, PolicyLoadError> {
         let read = |name: &str| {
             let path = dir.join(name);
             std::fs::read_to_string(&path).map_err(|source| PolicyLoadError::Read { path, source })
         };
         let domains = read(DOMAINS_FILE)?;
-        if in_force.is_some_and(|policies| *policies != DomainPolicies::default())
+        if in_force.is_some_and(|set| set.domains != DomainPolicies::default())
             && DomainPolicies::is_empty_document(&domains)
         {
             return Err(PolicyLoadError::Domains {
@@ -207,6 +209,15 @@ impl PolicySet {
         let signatures = read(SIGNATURES_FILE)?;
         let set = Self::from_yaml(dir, &domains, &pacing, &signatures)?;
         match read(CONSENT_FILE) {
+            Ok(consent)
+                if in_force.is_some_and(|set| !set.consent.is_empty())
+                    && ConsentDialogs::is_empty_document(&consent) =>
+            {
+                Err(PolicyLoadError::Consent {
+                    path: dir.join(CONSENT_FILE),
+                    source: ConsentError::EmptyOnReload,
+                })
+            }
             Ok(consent) => set.with_consent_yaml(dir, &consent),
             Err(PolicyLoadError::Read { source, .. })
                 if source.kind() == std::io::ErrorKind::NotFound =>
@@ -289,7 +300,7 @@ impl PolicyStore {
 
     /// Reads the directory and checks it as this store checks a reload.
     fn read(&self) -> Result<PolicySet, PolicyLoadError> {
-        let set = PolicySet::load_over(&self.dir, Some(&self.current().domains))?;
+        let set = PolicySet::load_over(&self.dir, Some(&self.current()))?;
         if let Some(bound) = self.cache_bound {
             set.check_cache_bound(&self.dir, bound)?;
         }
@@ -866,6 +877,95 @@ rules:
         assert!(matches!(store.reload(), Err(PolicyLoadError::Read { .. })));
         std::fs::remove_dir(dir.path().join(CONSENT_FILE)).unwrap();
         assert!(store.reload().unwrap().consent.is_empty());
+    }
+
+    /// F311: as an empty `domains.yaml` (F127), an emptied file of
+    /// recognisers changes nothing and is said; `{}` clears them.
+    #[test]
+    fn an_empty_consent_file_changes_nothing_on_a_reload() {
+        const DIDOMI: &str = "platforms:\n  - { id: didomi, dialog: ['#didomi-popup'] }\n";
+        const TEXT: &str = "text: { container: [cookie], reject: [reject all] }\n";
+        let dir = policy_dir();
+        let file = dir.path().join(CONSENT_FILE);
+        std::fs::write(&file, DIDOMI).unwrap();
+        let (store, alerts) = open(dir.path());
+        let mut raised = 0;
+
+        // The fallback by visible text alone is a recogniser too.
+        for in_force in [DIDOMI, TEXT] {
+            std::fs::write(&file, in_force).unwrap();
+            let before = store.reload().unwrap().consent.clone();
+            assert!(!before.is_empty());
+            for empty in [
+                "",
+                "\n  \n",
+                "# rewritten soon\n---\n...\n",
+                "--- # rewritten soon\n",
+                "\u{feff}",
+                "~\n",
+                "null\n",
+            ] {
+                std::fs::write(&file, empty).unwrap();
+                let error = store.reload().unwrap_err();
+                assert!(
+                    matches!(
+                        error,
+                        PolicyLoadError::Consent {
+                            source: ConsentError::EmptyOnReload,
+                            ..
+                        }
+                    ),
+                    "{empty:?}: {error}"
+                );
+                assert_eq!(error.path(), file);
+                assert!(error.to_string().contains("write `{}`"), "{error}");
+                assert_eq!(store.current().consent, before, "{empty:?}");
+                raised += 1;
+                assert_eq!(alerts.alerts().len(), raised);
+            }
+        }
+        assert!(
+            alerts
+                .alerts()
+                .iter()
+                .all(|alert| alert.kind == AlertKind::PolicyReloadFailed)
+        );
+
+        // They are cleared when the file says so.
+        std::fs::write(&file, "{}\n").unwrap();
+        assert!(store.reload().unwrap().consent.is_empty());
+        assert_eq!(alerts.alerts().len(), raised);
+    }
+
+    #[test]
+    fn an_empty_consent_file_with_no_recogniser_in_force_is_taken() {
+        let dir = policy_dir();
+        let file = dir.path().join(CONSENT_FILE);
+        std::fs::write(&file, "# none yet\n").unwrap();
+
+        // At start, and on a reload that has nothing to lose: a change of
+        // another file is taken, though this one is empty still.
+        let (store, alerts) = open(dir.path());
+        assert!(store.current().consent.is_empty());
+        std::fs::write(
+            dir.path().join(DOMAINS_FILE),
+            DOMAINS.replace("min_level: 3", "min_level: 1"),
+        )
+        .unwrap();
+        store.reload().unwrap();
+        assert_eq!(floor_of(&store, "example.org"), Level::Emulated);
+        assert_eq!(alerts.alerts(), []);
+
+        // Once a recogniser is in force, an empty file is refused.
+        std::fs::write(
+            &file,
+            "platforms:\n  - { id: didomi, dialog: ['#didomi-popup'] }\n",
+        )
+        .unwrap();
+        store.reload().unwrap();
+        std::fs::write(&file, "").unwrap();
+        store.reload().unwrap_err();
+        assert_eq!(store.current().consent.platforms.len(), 1);
     }
 
     #[test]

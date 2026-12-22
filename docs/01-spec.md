@@ -4929,7 +4929,10 @@ needs `panel` and `choices`), CSS selectors bounded the same way; `text` is the 
 lower case, compared after the page's text is folded the same way). The
 file is optional: a directory without it recognises no dialog. It is
 validated and reloaded with the other policy files, and `kage config
-check` reports how many platforms it names.
+check` reports how many platforms it names. While recognisers are in
+force, a reload refuses the file when it is empty, as it does an empty
+`domains.yaml` (below); `{}` clears them, and so does deleting the file
+(F311).
 Reloaded on file change with typed validation (unknown keys rejected,
 semantic checks, every named pacing profile must exist, a duration at
 most ten years, `3650d`, as everywhere a duration is read: QA round three
@@ -4940,7 +4943,7 @@ start and, on a reload, is refused as invalid: a writer's moment between
 truncating the file and writing it changes nothing, as with the two other
 files, which refuse an empty file; `domains: {}` clears every entry
 (F127). While the built-in defaults are what is in force, an empty file
-says the same and is not refused, so that the two other files reload.
+says the same and is not refused, so that the other files reload.
 
 ---
 

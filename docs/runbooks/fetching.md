@@ -536,7 +536,10 @@ platform's selectors find (`panel_reject` holds only words that refuse
 everything: a bare "Reject" on a settings layer is often one purpose's). Edit it like the other
 policy files: it is checked and reloaded on save, an invalid version keeps
 the last good one and raises an alert, and `kage config check` reports
-how many platforms it names. A directory without the file recognises no
+how many platforms it names. An emptied file (nothing, comments alone or
+`null`) is refused on a reload while recognisers are in force, but at a
+start it is taken and recognises nothing; `{}` clears the recognisers. A
+directory without the file recognises no
 dialog and raises no alert, also when the file is deleted while Kage
 runs; to turn answers off, set `consent: leave`. A policy directory of
 your own that was made before 2.2 has no such file: copy the shipped one

@@ -342,8 +342,14 @@ version's date is the day, in UTC, its tag was made.
   file. Such a reload is refused now, with the `policy_reload_failed`
   alert and `422` from `POST /v1/admin/policies/reload`, and the policy in
   force stays. At start an empty file is still the built-in defaults, and
-  while those are in force an empty file keeps no reload of the other two
+  while those are in force an empty file keeps no reload of the other
   files; `domains: {}` clears every entry.
+
+- **An emptied `consent-dialogs.yaml` changes nothing on a reload (F311).**
+  Left with nothing, comments alone or `null`, the file turned every
+  answer to a consent dialog off without an alert. While recognisers are
+  in force such a reload is refused now, as F127 has it for
+  `domains.yaml`; `{}` clears them, and so does deleting the file.
 
 - **The stop for the lock ends as soon as its work is done, and a lock lost
   during a stop is heard (F267).** A server that lost its database's lock
