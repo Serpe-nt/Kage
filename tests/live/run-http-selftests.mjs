@@ -6,11 +6,11 @@
 // Writes `<directory>/<profile>.json`, the report of each profile. Only a
 // proxy through which no connection came about is passed over for the next
 // one: it did not open its tunnel, or the time ran out while the tunnel or
-// the TLS handshake through it was being made (F284). No request was sent
-// then, so the echo judged nothing. Whatever else goes wrong, a fingerprint
-// that differs first of all, is the result, and so is a time that ran out
-// once the connection was there. Says which proxies were passed over, by their place in the
-// provider's list and their country, never by address. Exits 1 when a
+// the TLS handshake through it was being made (F284). The echo answered
+// nothing then, so nothing was judged. Whatever else goes wrong, a
+// fingerprint that differs first of all, is the result, and so is a time that
+// ran out once the connection was there. Says which proxies were passed over,
+// by their place in the provider's list and their country, never by address. Exits 1 when a
 // profile has no passing self-test.
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";

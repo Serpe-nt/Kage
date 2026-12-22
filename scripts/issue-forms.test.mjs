@@ -31,7 +31,11 @@ const ELEMENTS = {
     attributes: { 'label!': text, description: text, multiple: flag, 'options!': Array.isArray, default: index },
     validations: { required: flag },
   },
-  checkboxes: { attributes: { 'label!': text, description: text, 'options!': Array.isArray } },
+  checkboxes: {
+    attributes: { 'label!': text, description: text, 'options!': Array.isArray },
+    validations: { required: flag },
+  },
+  upload: { attributes: { 'label!': text, description: text }, validations: { required: flag, accept: text } },
 };
 const FORM = {
   'name!': text,
@@ -76,6 +80,9 @@ function wrongOptions(at, { type, attributes }) {
   return [
     ...options.filter((option) => !text(option)).map((option) => `${at}: the option ${JSON.stringify(option)} is no text; quote it`),
     ...options.filter((option) => /^none$/i.test(option)).map(() => `${at}: the option None is reserved`),
+    ...('default' in attributes
+      ? options.filter((option) => /^n\/a$/i.test(option)).map(() => `${at}: the option n/a beside a default`)
+      : []),
     ...repeated(options).map((option) => `${at}: the option ${JSON.stringify(option)} is there twice`),
     ...((attributes.default ?? 0) < options.length ? [] : [`${at}: default names no option`]),
   ];
@@ -133,6 +140,7 @@ const forms = readdirSync(directory).filter((name) => name !== 'config.yml');
 test('every issue form is one GitHub renders', () => {
   assert.deepEqual(forms.toSorted(), ['bug.yml', 'feature.yml', 'provider.yml']);
   for (const name of forms) assert.deepEqual(wrongForm(read(name)), [], name);
+  assert.deepEqual(repeated(forms.map((name) => parseYaml(read(name)).name)), []);
   assert.deepEqual(wrongConfig(read('config.yml')), []);
 });
 
@@ -141,10 +149,12 @@ test('what GitHub refuses is found', () => {
   const input = (label, more = '') => `  - type: input\n${more}    attributes:\n      label: ${label}\n`;
   const dropdown = (options) => `  - type: dropdown\n    attributes:\n      label: L\n      options: ${options}\n`;
   assert.deepEqual(wrongForm(form(input('Fine'))), []);
+  assert.deepEqual(wrongForm(form('  - type: upload\n    attributes:\n      label: L\n    validations:\n      accept: .txt\n')), []);
   for (const [source, said] of [
     [form(dropdown('[Yes, No, Maybe]')), /the option true is no text; quote it/],
     [form(dropdown('[a, a]')), /the option "a" is there twice/],
     [form(dropdown('[a, None]')), /None is reserved/],
+    [form(dropdown('[a, n/a]\n      default: 0')), /n\/a beside a default/],
     [form(dropdown('[]')), /options is empty/],
     [form(input('true')), /label may not be true/],
     [form(input('"  "')), /label may not be " {2}"/],

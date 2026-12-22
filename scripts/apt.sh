@@ -4,7 +4,9 @@
 # as `scripts/apt.sh <package...>` to install packages.
 #
 #   apt_update              reads the package lists
-#   apt_install <args...>   installs packages; fails when they are not there
+#   apt_install <args...>   installs packages; fails when they are not there.
+#                           APT_INSTALL_LIMIT bounds each try (default 10m):
+#                           three have to fit into the step that calls it
 #
 # Every call is bounded and tried three times (F207: `apt-get update` once
 # stalled on a mirror until a job's limit). A list that cannot be read is no
@@ -33,11 +35,12 @@ apt_update() {
 }
 
 apt_install() {
-    bounded_apt 10m install --yes --no-install-recommends "$@"
+    bounded_apt "${APT_INSTALL_LIMIT:-10m}" install --yes --no-install-recommends "$@"
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     set -euo pipefail
+    [ "$#" -gt 0 ] || { echo "usage: scripts/apt.sh <package...>" >&2; exit 2; }
     apt_update
     apt_install "$@"
 fi
