@@ -455,30 +455,22 @@ fn the_readme_lists_every_fixture_and_marks_synthetic_ones() {
     }
 }
 
-/// A page whose head outgrows a mebibyte is judged by what follows it. The
-/// field campaign (M13) met one: the document is captured at the end of a
-/// visit, the page's scripts had added inline styles to its head until the
-/// head alone passed 1 MiB, and with the body cut there the classifier saw
-/// no text and judged a page full of it blank. The shipped signatures read
-/// the whole of a captured document (`settings.max_body_bytes`, 16 MiB;
-/// the sidecar cuts a document at 10 MB). Follow-up F88 is the code's own
-/// answer: a rule that counts text abstains on a body that was cut.
-#[test]
-fn a_page_whose_head_outgrows_a_mebibyte_is_judged_by_its_body() {
+/// A page whose head outgrows what the patterns scan, with `text` as its
+/// body's.
+fn page_with_a_long_head(text: &str) -> Observation {
     let styles = format!(
         "<style>{}</style>",
         ".grid-item{display:block}".repeat(48_000)
     );
-    let text = "Search homes for sale and to rent near you, then compare them. ".repeat(20);
     let body = format!(
         "<!doctype html><html><head><title>Homes</title>{styles}</head>\
-         <body><main><h1>Find your next home</h1><p>{text}</p></main></body></html>"
+         <body><main>{text}</main></body></html>"
     );
     assert!(
         body.find("</head>").unwrap() > 1 << 20,
         "the head alone passes 1 MiB"
     );
-    let observation = Observation {
+    Observation {
         render: crate::domain::Render::Browser,
         status: 200,
         url: "https://www.listings.example/".to_owned(),
@@ -489,24 +481,56 @@ fn a_page_whose_head_outgrows_a_mebibyte_is_judged_by_its_body() {
         cookies: Vec::new(),
         body,
         document: true,
+        truncated: false,
         browser: Some(super::BrowserSignals::default()),
-    };
+    }
+}
 
-    let verdict = signatures().classify(&observation);
-    assert_eq!(verdict.outcome, Outcome::Ok, "{verdict:?}");
-
-    // Cut at the old 1 MiB, the same page was a blank page.
-    let old = std::fs::read_to_string(SIGNATURES)
+/// F88: a page is judged by the text it has, however little of it the
+/// patterns scan, and by none it may have lost. The field campaign (M13)
+/// met a page whose scripts had grown its head past a mebibyte before the
+/// document was captured. With the body cut there the classifier saw no
+/// text and judged a page full of it blank.
+#[test]
+fn a_page_whose_head_outgrows_the_scan_or_was_cut_in_it_is_no_blank_page() {
+    let shipped = signatures();
+    let small = std::fs::read_to_string(SIGNATURES)
         .unwrap()
         .replace("max_body_bytes: 16777216", "max_body_bytes: 1048576");
-    let cut = SignatureSet::from_yaml(&old)
-        .unwrap()
-        .classify(&observation);
-    assert_eq!(cut.outcome, Outcome::SoftBlock, "{cut:?}");
+    let small = SignatureSet::from_yaml(&small).unwrap();
     assert_eq!(
-        cut.block.as_ref().map(|block| block.block_type.as_str()),
-        Some("blank_page")
+        (shipped.max_body_bytes, small.max_body_bytes),
+        (1 << 24, 1 << 20)
     );
+    let kind = |set: &SignatureSet, observation: &Observation| {
+        set.classify(observation)
+            .block
+            .map(|block| block.block_type.to_string())
+    };
+
+    let page = page_with_a_long_head("<h1>Find your next home</h1><p>Homes for sale near you.</p>");
+    // Nothing to read, however long the head.
+    let blank = page_with_a_long_head("");
+    // The first part of either, cut in its head.
+    let mut cut = page.clone();
+    cut.body.truncate(1 << 20);
+    cut.truncated = true;
+
+    for set in [&shipped, &small] {
+        // `max_body_bytes` bounds the patterns, not the text.
+        assert_eq!(kind(set, &page), None);
+        assert_eq!(kind(set, &blank).as_deref(), Some("blank_page"));
+        // Nobody knows what followed: no rule that counts text decides.
+        let verdict = set.classify(&cut);
+        assert_eq!(verdict.outcome, Outcome::Ok, "{verdict:?}");
+        assert_eq!(verdict.rule, None);
+        // The same bytes as a whole document are a blank page.
+        let whole = Observation {
+            truncated: false,
+            ..cut.clone()
+        };
+        assert_eq!(kind(set, &whole).as_deref(), Some("blank_page"));
+    }
 }
 
 /// QA round one's policy-02 (F125): every rule that blocks is bounded on
@@ -550,6 +574,91 @@ fn every_rule_that_blocks_is_bounded() {
             "negated",
             "typed",
             "frameless"
+        ]
+    );
+}
+
+/// F88, over every recorded page, cut at many places as `max_body_bytes`
+/// cuts one: a good page is a block at no cut, a cut makes no block of its
+/// own, and a page whose status alone tells a block (403, 429, 5xx) is one
+/// at every cut. A wall that only
+/// its little text tells from a page with the same marker is not that
+/// wall's block once it is cut, since nobody knows what followed: what each
+/// of them is then is pinned here.
+#[test]
+fn a_cut_makes_no_page_a_block() {
+    let signatures = signatures();
+    let mut judged_when_cut = BTreeMap::new();
+    let mut blamed_before = BTreeSet::new();
+    let status_tells = |status: u16| matches!(status, 403 | 429 | 500..=599);
+    for (name, fixture) in fixtures() {
+        let whole = &fixture.observation;
+        let good = fixture.expect.outcome.is_success();
+        let length = whole.body.len();
+        let step = (length / 48).max(1);
+        for end in (0..length).step_by(step).chain([length]) {
+            let end = (0..=end)
+                .rev()
+                .find(|end| whole.body.is_char_boundary(*end))
+                .unwrap();
+            let taken_for_whole = Observation {
+                body: whole.body[..end].to_owned(),
+                truncated: false,
+                ..whole.clone()
+            };
+            let cut = Observation {
+                truncated: true,
+                ..taken_for_whole.clone()
+            };
+            let before = signatures.classify(&taken_for_whole);
+            let after = signatures.classify(&cut);
+            if after.block.is_some() {
+                assert!(!good, "{name} at {end}: {after:?}");
+                assert!(before.block.is_some(), "{name} at {end}: {after:?}");
+            } else {
+                assert!(!status_tells(whole.status), "{name} at {end}: {after:?}");
+                if good && before.block.is_some() {
+                    blamed_before.insert((name.clone(), before.rule.clone().unwrap_or_default()));
+                }
+            }
+            if end == length && after.rule != before.rule {
+                judged_when_cut.insert(name.clone(), after.rule.unwrap_or_default());
+            }
+        }
+    }
+    // What the sweep is for: read as whole, these good pages were blocks.
+    for (name, rule) in [
+        ("ok-page-with-recaptcha-badge", "recaptcha-wall"),
+        ("ok-consent-banner", "soft-consent-wall"),
+        ("ok-short-page", "soft-blank-page"),
+    ] {
+        assert!(
+            blamed_before.contains(&(name.to_owned(), rule.to_owned())),
+            "{name}: {blamed_before:?}"
+        );
+    }
+    let judged_when_cut: Vec<(&str, &str)> = judged_when_cut
+        .iter()
+        .map(|(name, rule)| (name.as_str(), rule.as_str()))
+        .collect();
+    assert_eq!(
+        judged_when_cut,
+        [
+            ("cloudflare-turnstile-wall", ""),
+            ("f5-request-rejected", ""),
+            ("f5-tspd-challenge", ""),
+            ("hcaptcha-wall", ""),
+            ("imperva-incident", "generic-http-403"),
+            ("imperva-incident-status-200", ""),
+            ("recaptcha-wall", ""),
+            ("soft-blank-page", ""),
+            ("soft-blank-page-commented-frame", ""),
+            ("soft-blank-page-gtm-noscript", ""),
+            ("soft-blank-page-hidden-frame", ""),
+            ("soft-consent-wall", ""),
+            ("soft-empty-body", ""),
+            ("soft-js-required", ""),
+            ("soft-login-wall", ""),
         ]
     );
 }

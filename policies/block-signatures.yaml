@@ -17,7 +17,13 @@
 #                                <noscript>, hidden or a pixel
 #   render: http | browser                interstitial: detected | resolved | unresolved
 # Patterns match anywhere in the value and are case-sensitive unless they
-# start with (?i). Only the first `settings.max_body_bytes` of a body are read.
+# start with (?i). `body` patterns scan the first `settings.max_body_bytes` of
+# a body; `visible_text`, `body_bytes` and `shown_frames` count all of it.
+# Where a body was cut on its way here (the request's or the operator's
+# `max_body_bytes`), a rule that needs a count the missing part could change
+# abstains (F88): "almost no text" is known of a whole page only. A pattern
+# that would match only in the missing part is not found, and `not` of it
+# holds.
 #
 # What a match means for the scheduler is part of the rule. Each of these
 # defaults to what the outcome implies (spec §6.3, §8.1, §8.3) and can be
@@ -60,10 +66,11 @@
 version: 1
 
 settings:
-  # The whole of a captured document: a page's scripts can grow its head
-  # past a mebibyte before the visit ends, and a body cut inside the head
-  # has no text for the soft-block rules to count (seen in the field
-  # campaign, M13; follow-up F88). A sidecar cuts a document at 10 MB.
+  # How much of a body the patterns scan, and nothing else. The whole of a
+  # captured document (`http.max_body_bytes` cuts one at 10 MB unless set
+  # otherwise): a page's scripts can grow its head past a mebibyte before the
+  # visit ends (seen in the field campaign, M13), and a marker may stand
+  # after it.
   max_body_bytes: 16777216
 
 rules:

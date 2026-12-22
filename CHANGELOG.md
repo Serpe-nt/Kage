@@ -186,6 +186,18 @@ version's date is the day, in UTC, its tag was made.
   (F90).** With nothing kept that the `304` could be about, a plain client
   (level 0) asks again with `Cache-Control: no-cache`; before, the file was
   "unreachable" for an hour at once. A second `304` still is.
+- **A page that was cut is no longer judged by the text it lost (F88).**
+  A page whose first part, up to `max_body_bytes`, holds little or no
+  text was judged a blank page, a captcha wall or a consent wall, which
+  cooled its persona. The rules that count (visible text, body bytes,
+  shown frames) now abstain on a cut body where the missing part could
+  change their answer. A wall with a status 200 that only its little text
+  gives away is therefore `ok` with `truncated: true` when a caller asks
+  for fewer bytes than the wall has, and one with a 403 or 429 is a
+  `generic` block with the short cooldown instead of the vendor's. The
+  signature file's `settings.max_body_bytes` (16 MiB as shipped) bounds
+  only what the patterns scan; the counts are of the whole body. A page
+  that was neither cut nor longer than that is judged as before.
 
 ## [2.2.0] - 2026-12-23
 

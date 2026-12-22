@@ -15,7 +15,9 @@ use chrono::{DateTime, Utc};
 use kage_browser::contract::{NavigationErrorCode, PageResult};
 use kage_browser::{BrowserError, Navigation};
 use kage_core::alert::{Alert, AlertKind, AlertSeverity, AlertSink};
-use kage_core::classifier::{BrowserSignals, Classification, Observation, ObservedCookie};
+use kage_core::classifier::{
+    BrowserSignals, Classification, Observation, ObservedCookie, without_document,
+};
 use kage_core::domain::{Header, Persona, Render};
 use kage_core::ids::PersonaId;
 use kage_core::outcome::{CooldownClass, Outcome};
@@ -24,6 +26,7 @@ use kage_core::schedule::breaker::{BreakerChange, BreakerRules};
 use kage_core::schedule::politeness::Courtesy;
 use kage_core::schedule::retry::{AttemptVerdict, CooldownRules, cooldown_for, cooldown_seed};
 use kage_core::seed::Seed;
+use kage_http::Fetched;
 use kage_persona::Judged;
 use kage_proxy::Clock;
 
@@ -91,6 +94,22 @@ pub fn cookies_set(headers: &[Header]) -> Vec<ObservedCookie> {
         .collect()
 }
 
+/// What the classifier looks at for what the http path fetched, at level 0
+/// and level 1. The answer to a `HEAD` has no document to judge.
+pub fn observe_fetched(method: &http::Method, fetched: &Fetched) -> Observation {
+    Observation {
+        render: Render::Http,
+        status: fetched.status,
+        url: fetched.final_url.to_string(),
+        headers: fetched.headers.clone(),
+        cookies: cookies_set(&fetched.headers),
+        body: fetched.text(),
+        document: *method != http::Method::HEAD && !without_document(fetched.status),
+        truncated: fetched.truncated,
+        browser: None,
+    }
+}
+
 /// What the classifier looks at for a page a browser loaded; `None` when
 /// no response arrived.
 pub fn observe_page(page: &PageResult) -> Option<Observation> {
@@ -111,6 +130,12 @@ pub fn observe_page(page: &PageResult) -> Option<Observation> {
         .dom_html
         .clone()
         .or_else(|| page.raw_body.as_ref().map(|body| body.data.clone()));
+    // Of the body that is judged, not of the other one (F88).
+    let truncated = match (&page.dom_html, &page.raw_body) {
+        (Some(_), _) => page.dom_truncated,
+        (None, Some(body)) => body.truncated,
+        (None, None) => false,
+    };
     let document = captured.is_some() && !matches!(status, 204 | 205);
     Some(Observation {
         render: Render::Browser,
@@ -120,6 +145,7 @@ pub fn observe_page(page: &PageResult) -> Option<Observation> {
         headers,
         body: captured.unwrap_or_default(),
         document,
+        truncated,
         browser: Some(BrowserSignals {
             script_hosts: page.challenge.script_hosts.clone(),
             iframe_hosts: page.challenge.iframe_hosts.clone(),
@@ -619,6 +645,19 @@ mod tests {
                 .as_ref()
                 .map_or("", |body| body.data.as_str())
         );
+        // Whether the body that is judged was cut, not the other one (F88).
+        let mut both = page();
+        both.dom_html = Some("<html>the page</html>".to_owned());
+        both.raw_body.as_mut().unwrap().truncated = true;
+        both.dom_truncated = false;
+        assert!(!observe_page(&both).unwrap().truncated);
+        both.dom_truncated = true;
+        assert!(observe_page(&both).unwrap().truncated);
+        both.dom_html = None;
+        both.dom_truncated = false;
+        assert!(observe_page(&both).unwrap().truncated);
+        both.raw_body = None;
+        assert!(!observe_page(&both).unwrap().truncated);
         loaded.challenge.resolved = Some(false);
         assert!(
             !observe_page(&loaded)

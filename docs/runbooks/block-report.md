@@ -64,6 +64,14 @@ How to read it:
 - **`soft_block`.** The page came, and it is a wall: an empty page, a
   consent wall a person would see too, a page that says "unusual traffic".
   Read the stored document (`include: ["dom"]`) before you decide.
+- **`ok`, `truncated: true`, and the body looks like a wall.** The body
+  was cut at `max_body_bytes`, and a wall that only its little text tells
+  from an ordinary page (a captcha widget, a login or consent wall, a page
+  that only asks for JavaScript, a blank page) is not judged one from its
+  first part (F88). Its status alone tells then: with a 403, a 429 or a 5xx
+  it is a `generic` block instead of the vendor's, with any other `ok`. Ask
+  again with a higher `max_body_bytes`; the default of 10 MB cuts no such
+  wall.
 
 ## A site that is blocked often
 
