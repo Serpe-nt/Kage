@@ -1245,7 +1245,7 @@ the count when a sweep removed any.
 | Endpoint | What |
 |---|---|
 | `GET /v1/admin/personas[?state=…&all=true]` | The personas; live ones unless asked. |
-| `GET /v1/admin/personas/{id}[?fingerprint=true]` | One persona, with its stored fingerprint when asked. |
+| `GET /v1/admin/personas/{id}[?fingerprint=true]` | One persona, with its stored fingerprint when asked. `cooldowns` lists the sites it stays away from after a refusal, each with `cooling_until`; the list of personas does not have it. |
 | `POST /v1/admin/personas/{id}/retire` | Retire it: its sessions end, its cookies and its browser profile go the way of `docs/runbooks/personas.md`. |
 | `POST /v1/admin/personas/{id}/regenerate` | Retire it and generate a new one behind the same proxy. |
 | `POST /v1/admin/personas/{id}/selftest` | The self-tests, in the server (below). |

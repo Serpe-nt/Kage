@@ -45,6 +45,10 @@ version's date is the day, in UTC, its tag was made.
   with a country, or a YAML entry without `username` and `password`. Kage
   sends such a proxy no `Proxy-Authorization`. A user name without a
   password, or the other way round, is an error that says so.
+- **A persona's admin view says which sites it stays away from (F94).**
+  `GET /v1/admin/personas/{id}` has `cooldowns`: every site that refused the
+  persona and to which it is not sent yet, each with its `cooling_until`.
+  The list of personas is as it was.
 
 ### Changed
 
