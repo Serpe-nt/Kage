@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use kage_browser::{BrowserError, Navigation};
 use kage_core::domain::{Persona, Render};
 use kage_core::ids::PersonaId;
@@ -606,6 +606,16 @@ impl Scheduler {
         let sender = self.inner().waiting.remove(&ticket);
         match (counted, sender) {
             (Ok(()), Some(sender)) => {
+                // The moment the caps are kept by: an attempt's `started_at`
+                // is later by what counting it above and reading its persona
+                // took. The load test measures by this line (F84).
+                let dispatch = grant.dispatch();
+                tracing::debug!(
+                    at = %now.to_rfc3339_opts(SecondsFormat::Micros, true),
+                    persona = %dispatch.persona,
+                    domain = dispatch.domain,
+                    "an attempt was granted"
+                );
                 // A caller that stopped waiting drops the grant, which
                 // gives the persona back and what was counted.
                 let _ = sender.send(Answer::Go(grant));

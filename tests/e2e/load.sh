@@ -12,9 +12,9 @@
 #                            with its tails bounded and the shipped caps
 #                            (3 at once, 20 a minute); 540 s to 720 s, the
 #                            cap reached and never exceeded on Kage's clock
-#                            (21 starts in a row never within 59.9 s; the
-#                            site may see one or two more in a minute, by
-#                            how long a persona takes to type the address)
+#                            (21 grants in a row never within 60 s; the
+#                            site may see a few more in a minute, by how
+#                            long a persona takes to type the address)
 #
 # Both: every item `ok` with 200 at its first attempt in a browser and not
 # from the cache, every page asked for once, by at most three addresses,
@@ -22,7 +22,7 @@
 # at once, the job never `paused`. B also: at least 100 ms from the end of
 # a page to the next page of the same persona.
 #
-# Needs what `just setup` installs: docker and curl. It uses its own
+# Needs what `just setup` installs: docker, curl, node. It uses its own
 # compose project name and host port.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -41,6 +41,8 @@ export KAGE_PUBLISH_PORT="${KAGE_E2E_LOAD_PORT:-18087}"
 export KAGE_WEBSHARE_API_KEY=
 export KAGE_ABUSEIPDB_KEY=
 export KAGE_PERSONAS_WARMUP=false
+# The scheduler says when it grants an attempt at `debug` (F84).
+export RUST_LOG=info,kage_scheduler::scheduler=debug
 
 # The shipped policies (no persona asleep: policies.sh) with the domain rule
 # of this test, and for design B the test-only profile: never shipped, never
@@ -169,31 +171,36 @@ read -r overlapping least_rest_ms personas_used attempts <<< "$(psql "
            coalesce(min(round(extract(epoch FROM started_at - before) * 1000)), -1)::bigint,
            count(DISTINCT persona_id), count(*)
     FROM a")"
-least_span_of_21_ms="$(psql "
-    SELECT coalesce(min(round(extract(epoch FROM later - started_at) * 1000)), -1)::bigint FROM (
-        SELECT a.started_at, lead(a.started_at, 20) OVER (ORDER BY a.started_at) AS later
-        FROM attempts a JOIN requests r ON r.id = a.request_id
-        WHERE r.job_id = '${job}') starts WHERE later IS NOT NULL")"
-most_in_a_minute="$(psql "
-    SELECT max(n) FROM (
-        SELECT count(*) OVER (ORDER BY a.started_at
-                              RANGE BETWEEN CURRENT ROW AND interval '59.999999 seconds' FOLLOWING) AS n
-        FROM attempts a JOIN requests r ON r.id = a.request_id
-        WHERE r.job_id = '${job}') starts")"
-echo "    ${attempts} attempts by ${personas_used} personas; ${overlapping} overlapping; at least ${least_rest_ms} ms from the end of a page to the next of its persona; at most ${most_in_a_minute} starts in any 60 s; 21 starts in a row span at least ${least_span_of_21_ms} ms (the site: $(gauge load_site_least_span_of_21_ms) ms)"
+# The caps, on the clock they are kept by: the moment of each grant, from the
+# scheduler's own log (tests/load/starts.mjs says why not `started_at`).
+"${compose[@]}" logs --no-color --no-log-prefix kage > "${scratch}/kage.log"
+psql "SELECT coalesce(json_agg(json_build_object(
+          'persona', a.persona_id, 'started_at', a.started_at,
+          'path', regexp_replace(r.url, '^[a-z]+://[^/]+', ''))), '[]')
+      FROM attempts a JOIN requests r ON r.id = a.request_id
+      WHERE r.job_id = '${job}'" > "${scratch}/attempts.json"
+"${compose[@]}" exec -T world node -e \
+    "fetch('http://fixture:8088/__kage/requests').then((r) => r.text()).then((t) => console.log(t), (e) => { console.error(String(e)); process.exit(1); })" \
+    > "${scratch}/site.json"
+starts="$(node tests/load/starts.mjs "${scratch}")" || fail "the starts could not be read from Kage's log"
+least_span_of_21_ms="$(value "${starts}" "d.least_span_of_21_ms")"
+most_in_a_minute="$(value "${starts}" "d.most_in_60s")"
+echo "    ${attempts} attempts by ${personas_used} personas; ${overlapping} overlapping; at least ${least_rest_ms} ms from the end of a page to the next of its persona"
+echo "    granted: at most ${most_in_a_minute} in any 60 s, 21 in a row within ${least_span_of_21_ms} ms or more; the site: at most $(gauge load_site_most_in_60s) in any 60 s, 21 in a row within $(gauge load_site_least_span_of_21_ms) ms or more"
+echo "    ${starts}"
 [ "${attempts}" = 200 ] || fail "${attempts} attempts, not 200"
 [ "${personas_used}" -le 3 ] || fail "${personas_used} personas read the batch"
 [ "${overlapping}" = 0 ] || fail "a persona began a page before its last one ended"
 if [ "${design}" = load ]; then
     [ "${least_rest_ms}" -ge 100 ] || fail "a persona went on ${least_rest_ms} ms after the end of a page"
-    # The cap is on starts as Kage dispatches them: 21 in a row span 60 s
-    # less the moment it takes to write one down (spec §11).
-    [ "${least_span_of_21_ms}" -ge 59900 ] || fail "21 starts within ${least_span_of_21_ms} ms: the cap of 20 a minute was exceeded"
+    # The cap is on starts as Kage grants them (spec §11), and this is that
+    # clock itself: 21 in a row span 60 s, with nothing to allow for.
+    [ "${least_span_of_21_ms}" -ge 60000 ] || fail "21 starts within ${least_span_of_21_ms} ms: the cap of 20 a minute was exceeded"
     [ "${most_in_a_minute}" -ge 20 ] || fail "at most ${most_in_a_minute} starts in a minute: the load never reached the cap of 20"
 else
     [ "${most_in_a_minute}" -le 300 ] || fail "${most_in_a_minute} starts in a minute"
 fi
 cat > "${evidence}/load-${design}.json" << EOF
-{"design":"${design}","seconds":${total},"bounds":[${min_s},${max_s}],"attempts":${attempts},"personas":${personas_used},"overlapping":${overlapping},"least_rest_ms":${least_rest_ms},"most_starts_in_60s":${most_in_a_minute},"site_pages":$(gauge load_pages_seen),"site_addresses":$(gauge load_addresses),"site_least_gap_ms":$(gauge load_least_gap_ms),"site_most_in_60s":$(gauge load_site_most_in_60s),"least_span_of_21_ms":${least_span_of_21_ms},"site_least_span_of_21_ms":$(gauge load_site_least_span_of_21_ms)}
+{"design":"${design}","seconds":${total},"bounds":[${min_s},${max_s}],"attempts":${attempts},"personas":${personas_used},"overlapping":${overlapping},"least_rest_ms":${least_rest_ms},"most_starts_in_60s":${most_in_a_minute},"site_pages":$(gauge load_pages_seen),"site_addresses":$(gauge load_addresses),"site_least_gap_ms":$(gauge load_least_gap_ms),"site_most_in_60s":$(gauge load_site_most_in_60s),"least_span_of_21_ms":${least_span_of_21_ms},"site_least_span_of_21_ms":$(gauge load_site_least_span_of_21_ms),"starts":${starts}}
 EOF
 echo "load test (${design}) passed"
