@@ -154,12 +154,25 @@ at any moment with a word.
   the reader off sign-in, account, basket, checkout and search pages, at
   level 3 with `include: ["headers", "extract"]`), watched every minute and
   cancelled at a block that cools the persona past the day, at the end of
-  the window, or at a stop. Then the record: the queries above for the
+  the window, or at a stop. How long a block cools the persona is Kage's
+  own figure, `cooldowns` of `GET /v1/admin/personas/{id}`; the preflight
+  refuses a Kage that does not give it (2.1.0 and earlier). Then the record: the queries above for the
   batch's job, every page, the bytes, the vendor hints of good pages
   (`kage_attempts_total` and the response headers), the robots verdicts.
+- **When the stack does not answer.** Every call of the watch is made six
+  times, over about a minute, before it counts as failed: a restart of Kage
+  costs nothing. After that, or when Kage refuses a call, nobody watches the
+  batch, so the runner cancels the crawl, closes the session and exits 1
+  with the `record` command for what was read. What it could not end itself
+  it says as a `WARNING`, with the call to make by hand: make it at once,
+  the crawl goes on until then.
+- **The bytes of a batch** are the site's of its hours, less what the first
+  hour held as the batch began (`bytes_before` in the private
+  `request.json`). A record made again where that file is missing says so,
+  and has the hour's earlier traffic in its figure.
 - **What is kept.** The private record may name the site; it never holds
   an address, a token, an e-mail address or a page's text. The report
-  (`just field - report <file>`) is refused when it would name a site,
-  an address, an id or a token. The page text Kage keeps for extraction
+  (`just field - report <file>`) is refused when it would name a site, a
+  host one of its pages was sent to, an address, an id or a token. The page text Kage keeps for extraction
   stays in the stack's database and is removed with its volumes at the end
   of the round.

@@ -1611,7 +1611,8 @@ before the tag.
   under `utoipa-swagger-ui` (F55's reasoning): extend F55's exception or
   move `utoipa-swagger-ui` when they do. Moved: `utoipa-swagger-ui`
   10.0.2 on `zip` 9, F55 with it, the three ignores dropped.
-- **F94:** the field runner's merge review (`tests/field/`, at #24,
+- **F94 (fixed by the field and load lane):** the field runner's merge
+  review (`tests/field/`, at #24,
   nothing blocking, for the session that runs the second round): the
   watch loop of `run()` has no retry around its API calls, so one
   transient error leaves the crawl unwatched with its session open
@@ -1628,7 +1629,11 @@ before the tag.
   of calling `anonymousKey()`, without its lowercase; `leaks()` takes
   redirect hosts as `extra` that `report()` never passes; the
   hour-rounding regex is written twice (`summary()`, `renderVoid()`).
-  F88's two notes are under "After 2.0.0".
+  F88's two notes are under "After 2.0.0". A persona asked for by its id
+  now has `cooldowns`, each with a `cooling_until`: a block cools a persona
+  on one site, so it is a list and no single moment beside
+  `cooling_reason`. `tests/field/run.test.mjs` runs the runner itself
+  against a stand-in API with each of these errors.
 - **F95 (fixed by [Serpe-nt/Kage#29](https://github.com/Serpe-nt/Kage/pull/29)):**
   the browser self-test retries an unreachable detection page once; the
   first nightly live run of 2026-10-30 failed on one timed-out load of

@@ -1,0 +1,236 @@
+// The field campaign's runner as it is run (node --test, in
+// `just test-scripts`): tests/field/field.mjs in a process of its own,
+// against a stand-in for Kage's API on the loopback and a stand-in for the
+// store's psql. What a transient error, a lasting one and a document that is
+// gone do to a batch (F94); tests/e2e/field.sh runs it against a real stack.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { after, beforeEach, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const runner = fileURLToPath(new URL('./field.mjs', import.meta.url));
+const root = mkdtempSync(join(tmpdir(), 'field-run-'));
+after(() => rmSync(root, { recursive: true, force: true }));
+
+const PERSONA = '01900000-0000-7000-8000-00000000000a';
+const JOB = '01900000-0000-7000-8000-0000000000b0';
+// A zone where it is about noon now, so that no run meets the end of the day.
+const hour = new Date().getUTCHours();
+const ZONE = hour === 12 ? 'Etc/UTC' : hour < 12 ? `Etc/GMT-${12 - hour}` : `Etc/GMT+${hour - 12}`;
+const hoursOn = (hours) => new Date(Date.now() + hours * 3_600_000).toISOString();
+const ENTRY = { min_level: 3, pacing: 'human', pacing_locked: true, behavior_locked: true, robots: 'enforce', active_hours: 'enforce', retries: 2, breaker_threshold: 5 };
+
+let dir;
+let sites;
+beforeEach(() => {
+  dir = mkdtempSync(join(root, 'case-'));
+  mkdirSync(join(dir, 'bin'));
+  sites = {
+    round: 'run-test',
+    draw_seed: 'a seed for the tests',
+    since: '2026-10-24T00:00:00Z',
+    sites: [
+      {
+        index: '7', domain: 'shop.example', seed: 'https://www.shop.example/', category: 'retail', country: 'FR',
+        engine: 'firefox', persona: PERSONA, timezone: ZONE, window: { from: '00:00', until: '23:59' }, pages: 3,
+      },
+    ],
+  };
+  // The store: no page asked yet, and a site whose hour holds 5 MB before
+  // the batch and 7 MB after it.
+  writeFileSync(
+    join(dir, 'bin', 'docker'),
+    `#!/usr/bin/env node
+const { existsSync, readFileSync, writeFileSync } = require('node:fs');
+const query = readFileSync(0, 'utf8');
+const rows = () => {
+  if (query.includes('AS today')) return [{ today: 0, site: 0, days: 0 }];
+  if (query.includes('AS round')) return [{ round: 0 }];
+  if (query.includes("usage.egress = 'pool'")) return [{ bytes: 0 }];
+  if (query.includes('bandwidth_usage')) {
+    const asked = ${JSON.stringify(join(dir, 'asked'))};
+    const bytes = existsSync(asked) ? 7000000 : 5000000;
+    writeFileSync(asked, '');
+    return [{ bytes, down: bytes }];
+  }
+  return [];
+};
+console.log(JSON.stringify(rows()));
+`,
+  );
+  chmodSync(join(dir, 'bin', 'docker'), 0o755);
+});
+
+const page = (seq, result = {}) => ({
+  seq,
+  url: `https://www.shop.example/${seq}`,
+  state: 'succeeded',
+  result: { state: 'finished', outcome: 'ok', status: 200, persona: { id: PERSONA }, attempts: [{ total_ms: 1000 }], headers: [], ...result },
+});
+
+/**
+ * Runs a command of the runner against an API that answers `answer(call, n)`
+ * (`[status, body]`, or null for a connection cut) where it has one for the
+ * n-th call of its kind, and as a healthy Kage does otherwise.
+ */
+async function field(args, { items = [page(0)], cooldowns = [], states = ['running', 'succeeded'], answer = () => undefined } = {}) {
+  const calls = [];
+  let cancelled = false;
+  let looks = 0;
+  const healthy = (call) => {
+    const [method, path] = call.split(' ');
+    if (path === '/readyz') return [200, {}];
+    if (path === '/v1/admin/pool') return [200, { proxies: { usable: 20 }, bandwidth: { share: 0 } }];
+    if (path === `/v1/admin/personas/${PERSONA}`) {
+      return [200, { id: PERSONA, state: 'active', ready: true, engine: 'firefox', country: 'FR', claimed_os: 'windows', cooldowns }];
+    }
+    if (path.startsWith('/v1/policies/domains/')) return [200, { policy: { ...ENTRY, countries: ['FR'], engines: ['firefox'] } }];
+    if (path === '/v1/sessions') return [201, { id: 'the-session', persona: { id: PERSONA, engine: 'firefox', country: 'FR' } }];
+    if (path.startsWith('/v1/sessions/')) return [204, null];
+    if (path === '/v1/jobs') return [201, { id: JOB, state: 'queued' }];
+    if (path === `/v1/jobs/${JOB}/cancel`) {
+      cancelled = true;
+      return [202, {}];
+    }
+    if (path === `/v1/jobs/${JOB}`) {
+      const state = cancelled ? 'cancelled' : states[Math.min(looks, states.length - 1)];
+      looks += 1;
+      return [200, { id: JOB, state, created_at: new Date().toISOString() }];
+    }
+    if (path.startsWith(`/v1/jobs/${JOB}/items`)) return [200, { items, next_cursor: null }];
+    if (path === '/metrics') return [200, ''];
+    return [404, { code: `no stand-in for ${method}` }];
+  };
+  const server = http.createServer((request, response) => {
+    request.resume().on('end', () => {
+      const call = `${request.method} ${request.url.split('?')[0]}`;
+      calls.push(call);
+      const given = answer(call, calls.filter((one) => one === call).length);
+      if (given === null) return void request.socket.destroy();
+      const [status, body] = given ?? healthy(call);
+      response.writeHead(status, { 'content-type': typeof body === 'string' ? 'text/plain' : 'application/json' });
+      response.end(body === null ? '' : typeof body === 'string' ? body : JSON.stringify(body));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  writeFileSync(join(dir, 'sites.json'), JSON.stringify(sites));
+  const child = spawn(process.execPath, [runner, ...args], {
+    env: {
+      ...process.env,
+      PATH: `${join(dir, 'bin')}${delimiter}${process.env.PATH}`,
+      KAGE_FIELD: '1',
+      KAGE_FIELD_SITES: join(dir, 'sites.json'),
+      KAGE_FIELD_DIR: join(dir, 'private'),
+      KAGE_API_URL: `http://127.0.0.1:${server.address().port}`,
+      KAGE_FIELD_KEY: `kage_${'0'.repeat(32)}_test`,
+      KAGE_FIELD_POSTGRES: 'a-stand-in',
+      KAGE_FIELD_POLL_S: '0.01',
+      KAGE_FIELD_FLUSH_S: '0',
+      KAGE_FIELD_RETRY_S: '0.001',
+    },
+  });
+  let said = '';
+  for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk) => (said += chunk));
+  const status = await new Promise((resolve) => child.on('close', resolve));
+  await new Promise((resolve) => server.close(resolve));
+  const at = join(dir, 'private', 'records', 'site-7-pass1.json');
+  return { status, said, calls, record: existsSync(at) ? JSON.parse(readFileSync(at, 'utf8')) : null };
+}
+
+const LOOK = `GET /v1/jobs/${JOB}`;
+const CANCEL = `POST /v1/jobs/${JOB}/cancel`;
+const CLOSE = 'DELETE /v1/sessions/the-session';
+
+test('a batch goes on through errors that pass', async () => {
+  const ran = await field(['run', '7'], {
+    answer: (call, n) => (call === LOOK && n === 1 ? [503, {}] : call === LOOK && n === 2 ? null : call === 'GET /v1/admin/pool' && n === 2 ? [500, {}] : undefined),
+  });
+  assert.equal(ran.status, 0, ran.said);
+  assert.equal(ran.record.ended, 'succeeded');
+  assert.ok(!ran.calls.includes(CANCEL), ran.said);
+  assert.equal(ran.calls.filter((call) => call === CLOSE).length, 1);
+  assert.match(ran.said, /the look at the crawl failed .*; try 2 of 6 follows/);
+});
+
+test('a batch that can no longer be watched is cancelled, and its session closed', async () => {
+  for (const lasting of [[503, {}], null, [404, {}]]) {
+    const ran = await field(['run', '7'], { answer: (call) => (call === LOOK ? lasting : undefined) });
+    assert.equal(ran.status, 1, ran.said);
+    assert.ok(ran.calls.indexOf(CANCEL) > 0, ran.said);
+    assert.ok(ran.calls.indexOf(CLOSE) > ran.calls.indexOf(CANCEL), ran.said);
+    assert.match(ran.said, new RegExp(`no longer watched; its record: .record 7 --job ${JOB}`));
+    // One that is refused is not asked for six times.
+    assert.equal(ran.calls.filter((call) => call === LOOK).length, lasting?.[0] === 404 ? 1 : 6);
+  }
+});
+
+test('what cannot be ended is said, with the call to make by hand', async () => {
+  const ran = await field(['run', '7'], { answer: (call) => (call === LOOK || call === CANCEL ? [503, {}] : undefined) });
+  assert.equal(ran.status, 1, ran.said);
+  assert.match(ran.said, new RegExp(`WARNING: cancelling the crawl failed .*: do it by hand, POST /v1/jobs/${JOB}/cancel`));
+  assert.ok(ran.calls.includes(CLOSE), 'the session is closed all the same');
+});
+
+test('a block ends the day by the cooldown Kage booked, not by the outcome', async () => {
+  const items = [page(0, { outcome: 'forbidden', status: 403, block: { vendor: 'akamai', type: 'access_denied', confidence: 0.95 } })];
+  const long = await field(['run', '7'], { items, cooldowns: [{ domain: 'shop.example', cooling_until: hoursOn(20) }], states: ['running'] });
+  assert.equal(long.status, 0, long.said);
+  assert.match(long.record.ended, /^cancelled by the runner: a block \(forbidden\) cools the persona until /);
+  const short = await field(['run', '7'], { items, cooldowns: [{ domain: 'shop.example', cooling_until: hoursOn(1) }] });
+  assert.equal(short.status, 0, short.said);
+  assert.equal(short.record.ended, 'succeeded');
+  assert.match(short.said, /a block \(forbidden\) cools the persona until .*; the day goes on/);
+});
+
+test('a Kage that does not say until when a persona cools gets no batch', async () => {
+  const ran = await field(['run', '7'], { cooldowns: undefined, answer: (call) => (call === `GET /v1/admin/personas/${PERSONA}` ? [200, { id: PERSONA, state: 'active', ready: true, engine: 'firefox', country: 'FR' }] : undefined) });
+  assert.equal(ran.status, 1);
+  assert.match(ran.said, /refused: this Kage does not say until when a persona cools/);
+  assert.ok(!ran.calls.includes('POST /v1/sessions') && !ran.calls.includes('POST /v1/jobs'));
+});
+
+test('a batch is charged its own bytes, by its run and by its record made again', async () => {
+  const ran = await field(['run', '7']);
+  assert.deepEqual([ran.record.bytes, ran.record.bytes_before], [2_000_000, 5_000_000], ran.said);
+  const again = await field(['record', '7', '--job', JOB]);
+  assert.equal(again.status, 0, again.said);
+  assert.deepEqual([again.record.bytes, again.record.bytes_before], [2_000_000, 5_000_000]);
+  assert.equal(again.record.started_at, ran.record.started_at);
+  // One made where the batch was not run cannot know, and says so.
+  rmSync(join(dir, 'private'), { recursive: true });
+  const elsewhere = await field(['record', '7', '--job', JOB]);
+  assert.deepEqual([elsewhere.record.bytes, elsewhere.record.bytes_before], [7_000_000, null]);
+  assert.match(elsewhere.said, /WARNING: no count of the site's bytes from before the batch/);
+});
+
+test('a document that is gone is no consent read, and no reason to have no record', async () => {
+  const items = [page(0, { artifacts: { dom_html: 'gone' } }), page(1, { artifacts: { dom_html: 'kept' } })];
+  const ran = await field(['run', '7', '--dom'], {
+    items,
+    answer: (call) => (call === 'GET /v1/artifacts/gone' ? [404, {}] : call === 'GET /v1/artifacts/kept' ? [200, '<div id="onetrust-banner-sdk">'] : undefined),
+  });
+  assert.equal(ran.status, 0, ran.said);
+  assert.deepEqual(ran.record.pages.map((one) => [one.consent, one.consent_unread]), [[undefined, 'the document is gone'], ['onetrust', undefined]]);
+});
+
+test('a report that names a host a page was sent to is not written', async () => {
+  await field(['run', '7'], { items: [page(0, { final_url: 'https://www.parent-group.test/', redirects: ['https://www.parent-group.test/'] })] });
+  const file = join(dir, 'report.md');
+  writeFileSync(join(dir, 'epilogue.md'), 'It belongs to parent-group.test.\n');
+  const refused = await field(['report', file, '--epilogue', join(dir, 'epilogue.md')]);
+  assert.equal(refused.status, 1);
+  assert.match(refused.said, /the report would carry the name "parent-group.test": nothing written/);
+  assert.ok(!existsSync(file));
+  const written = await field(['report', file]);
+  assert.equal(written.status, 0, written.said);
+});
+
+test('the entry of a control is under its anonymous key', async () => {
+  sites.sites = [{ ...sites.sites[0], index: 'C1', control: true, persona: undefined }];
+  const ran = await field(['entry', 'C1']);
+  assert.match(ran.said, /^ {2}"site-c1\.example": # site C1\n/);
+});
