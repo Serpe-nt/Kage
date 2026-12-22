@@ -103,9 +103,11 @@ or `["raw"]` (`raw_body` too when it is text), up to `max_body_bytes` and
 `truncated: true` past it; `download.file_name` is the name the site gave
 it, which is text and no path: name a file of your own when you save it.
 It is the browser's own download, asked for once. Where the file did not
-come, `missing` says why (a flow returns no file at all: fetch its address): `timeout` (raise `timeout_ms`, or lower
-`max_body_bytes` when its beginning is enough), `download_failed` (it broke
-off), `download_held` (the browser waits for a person to allow it).
+come, `missing` says why (a flow returns no file at all: fetch its address):
+`download_held` is one the browser waits for a person to allow. A file that
+is not whole when the time is over ends the attempt as `timeout`, and one
+that breaks off as `navigation_failed`, as at level 1: raise `timeout_ms`,
+or lower `max_body_bytes` when its beginning is enough.
 
 `missing` lists whatever `include` asked for that a result does not have
 though the site answered: a flow's final PDF the browser could not print is

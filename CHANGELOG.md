@@ -100,7 +100,9 @@ version's date is the day, in UTC, its tag was made.
   `raw_body` artifact with `include: ["dom"]` or `["raw"]` (in `raw_body`
   too when it is text). They come from the browser's own download, so the
   site is asked once. A file longer than `max_body_bytes` is cut there,
-  marked `truncated`, and its download ends. The name is the site's words:
+  marked `truncated`, and its download ends; one that is not whole when the
+  time is over is a `timeout`, as at level 1. Other files a page saves go on
+  as before, up to 10 MB each and 40 MB together per browser. The name is the site's words:
   do not use it as a path. No file stays in the browser's directory after
   its request. Sidecar contract 1.13.0: upgrade the sidecars with Kage.
   Cached results of earlier releases are not served any more: one kept of
@@ -436,8 +438,8 @@ version's date is the day, in UTC, its tag was made.
 - **A persona whose old browser is still closing costs a request no attempt
   (F266).** The sidecar refused to open its new browser as `internal`, a
   failure; it is `context_busy` now, which Kage waits out.
-- **A click answered with a `304` Chrome kept no page for is that answer
-  (F260).** It ended as a timeout, or behind a redirect as a `download`;
+- **A link entry's click answered with a `304` Chrome kept no page for is
+  that answer (F260).** It ended as a timeout, or behind a redirect as a `download`;
   the result now has the site's `304`, as a typed address has.
 
 ## [2.2.0] - 2026-12-23

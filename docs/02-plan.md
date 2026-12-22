@@ -2337,7 +2337,8 @@ Rounds D to F and their reviews found these:
   owner decided that it returns the file. Both browsers save it into the
   driver's own directory, from where the sidecar reads it: one request in
   every case, measured. It is cut at `max_body_bytes`, where the browser
-  gives the rest up, and removed when its request is over (spec §10.2).
+  gives the rest up, and removed when its request is over; the other files
+  a page saves have limits of their own (spec §10.2, §10.5).
 - **F226 (low, fixed by round G's fix wave, page loads):** Firefox's kept
   body read from `cache2` (browser-05) missed where Firefox writes the
   partition key differently (an IP literal with a non-default port, a
@@ -2592,8 +2593,9 @@ Round four's fixes and their reviews found these:
   Chrome's unkept `304` is still `timeout` (straight) or reason `download`
   (behind a redirect); §10.5 should say what the steps after a page-less
   `goto` act on (Chrome stays on the page before, Camoufox shows the
-  `304`'s empty page). A click now arrives at that `304` as at a `204`; the
-  sentence came with #106.
+  `304`'s empty page). A link entry's click now arrives at that `304` as at
+  a `204`; the sentence came with #106. A flow's click still tells nothing
+  of it: the flow stays on the page before.
 - **F256 (high by the round's rule, harm low, fixed by [Serpe-nt/Kage#106](https://github.com/Serpe-nt/Kage/pull/106)):** class-02's fix (#85) reaches
   only a typed address: in Chromium a `304` to an address nothing was kept
   for, behind a `302` or as a flow's `goto`, is `provider_error aborted`
