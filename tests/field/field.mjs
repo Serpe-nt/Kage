@@ -338,8 +338,8 @@ const closeSession = (id) => api('DELETE', `/v1/sessions/${encodeURIComponent(id
  */
 async function abandon({ job, session }) {
   const steps = [
-    // An ended job refuses the cancel (409): there is nothing left to end.
-    ...(job ? [['cancelling the crawl', `POST /v1/jobs/${job}/cancel`, () => api('POST', `/v1/jobs/${job}/cancel`, { expect: [200, 202, 409] })]] : []),
+    // An ended job answers as it stands: there is nothing left to end.
+    ...(job ? [['cancelling the crawl', `POST /v1/jobs/${job}/cancel`, () => api('POST', `/v1/jobs/${job}/cancel`)]] : []),
     ['closing the session', `DELETE /v1/sessions/${session}`, () => closeSession(session)],
   ];
   for (const [what, call, act] of steps) {
@@ -401,7 +401,7 @@ async function watch(round, site, pinned, { job, session }, started) {
     }
     if (cancel) {
       say(`cancelling: ${cancel}`);
-      await still('the cancel', () => api('POST', `/v1/jobs/${job}/cancel`, { expect: [200, 202, 409] }));
+      await still('the cancel', () => api('POST', `/v1/jobs/${job}/cancel`));
       const patience = Date.now() + 5 * 60_000;
       while (Date.now() < patience && !ENDED.includes(view.state)) {
         await sleep(Math.min(5000, pollMs));
