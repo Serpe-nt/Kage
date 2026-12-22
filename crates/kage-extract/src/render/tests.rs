@@ -3,7 +3,10 @@
 use scraper::Html;
 use url::Url;
 
-use super::{Mode, guard_heading_end, guard_start, indent, longest_run, render};
+use super::{
+    Limits, MAX_COLUMNS, MAX_HEADING_TEXT, MAX_HEADINGS, Mode, Rendered, guard_heading_end,
+    guard_start, indent, longest_run, render, render_with,
+};
 use crate::content::Content;
 use crate::dom::Dropped;
 
@@ -16,6 +19,18 @@ fn write(markup: &str, mode: Mode) -> String {
     };
     let base = Url::parse("https://docs.example/guide/page").unwrap();
     render(&content, &base, mode).text
+}
+
+/// Everything in the markup, with what is said about it, written within
+/// `limits`.
+fn within(markup: &str, mode: Mode, limits: Limits) -> Rendered {
+    let html = Html::parse_document(&format!("<body>{markup}</body>"));
+    let content = Content {
+        parts: vec![html.tree.root()],
+        dropped: Dropped::new(),
+    };
+    let base = Url::parse("https://docs.example/guide/page").unwrap();
+    render_with(&content, &|href| base.join(href).ok(), mode, limits)
 }
 
 fn markdown(markup: &str) -> String {
@@ -164,7 +179,7 @@ fn a_table_of_data_is_a_table_and_a_table_for_layout_is_its_cells() {
                 <tbody><tr><td>Small</td><td>10 | 12</td></tr><tr><td>Large</td></tr></tbody></table>";
     assert_eq!(
         markdown(data),
-        "Fees\n\n| Kind | Fee |\n| --- | --- |\n| Small | 10 \\| 12 |\n| Large |  |"
+        "Fees\n\n| Kind | Fee |\n| --- | --- |\n| Small | 10 \\| 12 |\n| Large |"
     );
     assert_eq!(text(data), "Fees\n\nKind Fee\nSmall 10 | 12\nLarge");
     // A table that lays a page out has no rows to speak of.
@@ -431,4 +446,162 @@ fn text_reads_as_text_after_a_break_alone_and_before_a_link() {
     assert_eq!(guard_heading_end("plain".to_owned()), "plain");
     // Text keeps every character as it is.
     assert_eq!(text(r#"<p>Wow!<a href="/x">link</a></p>"#), "Wow!link");
+}
+
+#[test]
+fn a_tables_short_rows_stay_short() {
+    let table = "<table><tr><th>a</th></tr><tr><td>1</td><td>2</td><td>3</td></tr>\
+                 <tr><td>4</td></tr><tr><td></td><td>5</td></tr></table>";
+    assert_eq!(
+        markdown(table),
+        "| a |  |  |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 |\n|  | 5 |"
+    );
+    assert_eq!(text(table), "a\n1 2 3\n4\n5");
+}
+
+#[test]
+fn a_tables_last_column_holds_the_cells_past_it() {
+    let cells = |count: usize| "<td>x</td>".repeat(count);
+    let table = |count| format!("<table><tr>{}</tr></table>", cells(count));
+    let columns = |written: &str| {
+        let header = written.lines().next().unwrap();
+        (header.matches(" |").count(), header.matches('x').count())
+    };
+    assert_eq!(
+        columns(&markdown(&table(MAX_COLUMNS))),
+        (MAX_COLUMNS, MAX_COLUMNS)
+    );
+    let wider = markdown(&table(MAX_COLUMNS + 2));
+    assert_eq!(columns(&wider), (MAX_COLUMNS, MAX_COLUMNS + 2));
+    assert!(wider.lines().next().unwrap().ends_with("| x | x x x |"));
+    // As text no cell says which column it is in.
+    assert_eq!(
+        text(&table(MAX_COLUMNS + 2)),
+        ["x"; MAX_COLUMNS + 2].join(" ")
+    );
+}
+
+#[test]
+fn a_heading_in_a_heading_is_a_part_of_it() {
+    let markup = "<h1>One <div><h2>two</h2></div> three</h1><h3>Four</h3>";
+    assert_eq!(markdown(markup), "# One two three\n\n### Four");
+    let written = within(markup, Mode::Text, Limits::default());
+    assert_eq!(written.text, "One two three\n\nFour");
+    let listed: Vec<(u8, &str)> = written
+        .headings
+        .iter()
+        .map(|heading| (heading.level, heading.text.as_str()))
+        .collect();
+    assert_eq!(listed, [(1, "One two three"), (3, "Four")]);
+    assert!(!written.cut);
+}
+
+#[test]
+fn the_list_of_headings_has_a_limit_and_the_text_keeps_them() {
+    let of = |markup: &str| within(markup, Mode::Text, Limits::default());
+    let all = of(&"<h2>h</h2>".repeat(MAX_HEADINGS));
+    assert_eq!((all.headings.len(), all.cut), (MAX_HEADINGS, false));
+    let more = of(&"<h2>h</h2>".repeat(MAX_HEADINGS + 1));
+    assert_eq!((more.headings.len(), more.cut), (MAX_HEADINGS, true));
+    assert_eq!(more.text.matches('h').count(), MAX_HEADINGS + 1);
+
+    let fits = of(&format!("<h2>{}</h2>", "h".repeat(MAX_HEADING_TEXT)));
+    assert_eq!(
+        (fits.headings[0].text.len(), fits.cut),
+        (MAX_HEADING_TEXT, false)
+    );
+    let long = of(&format!("<h2>{}</h2>", "h".repeat(MAX_HEADING_TEXT + 1)));
+    assert_eq!(
+        (long.headings[0].text.len(), long.cut),
+        (MAX_HEADING_TEXT, true)
+    );
+    assert_eq!(long.text.len(), MAX_HEADING_TEXT + 1);
+}
+
+#[test]
+fn a_link_past_the_limit_on_addresses_is_its_text() {
+    let markup = "<p><a href=\"/a\">one</a> <a href=\"/b\">two</a> <img src=\"/c\" alt=\"three\">\
+                  <a href=\"/d\">four</a></p>";
+    let one = "https://docs.example/a".len();
+    let of = |addresses| {
+        within(
+            markup,
+            Mode::Markdown,
+            Limits {
+                addresses,
+                ..Limits::default()
+            },
+        )
+    };
+    let two = of(2 * one);
+    assert_eq!(
+        two.text,
+        "[one](https://docs.example/a) [two](https://docs.example/b) four"
+    );
+    assert!(two.cut);
+    let all = of(4 * one);
+    assert!(all.text.ends_with("[four](https://docs.example/d)"));
+    assert!(!all.cut);
+    // An address that is too long is none, and one that is no web address
+    // counts for nothing.
+    let long = format!(
+        "<p><a href=\"/{}\">long</a> <a href=\"mailto:a@b.example\">mail</a></p>",
+        "a".repeat(super::MAX_ADDRESS)
+    );
+    let long = within(&long, Mode::Markdown, Limits::default());
+    assert_eq!((long.text.as_str(), long.cut), ("long mail", true));
+    let mail = "<a href=\"mailto:a@b.example\">mail</a>";
+    assert!(!within(mail, Mode::Markdown, Limits::default()).cut);
+}
+
+#[test]
+fn what_is_written_stops_at_its_limit_and_what_is_open_closes() {
+    let of = |markup: &str, mode, written| {
+        within(
+            markup,
+            mode,
+            Limits {
+                written,
+                ..Limits::default()
+            },
+        )
+    };
+    let list = "<ul><li>one two</li><li><b>three four</b></li></ul><p>five</p>";
+    let whole = of(list, Mode::Markdown, 100);
+    assert_eq!(whole.text, "- one two\n- **three four**\n\nfive");
+    assert!(!whole.cut);
+    let part = of(list, Mode::Markdown, 14);
+    assert_eq!(part.text, "- one two\n- **three**");
+    assert!(part.cut);
+    let text = of(list, Mode::Text, 12);
+    assert_eq!((text.text.as_str(), text.cut), ("one two\nthree", true));
+    // Code stops at a character and keeps its fence.
+    let code = of("<pre>a\u{e9}b</pre><h1>h</h1>", Mode::Markdown, 2);
+    assert_eq!((code.text.as_str(), code.cut), ("```\na\n```", true));
+    // Lines that would be past it with their marks are written without.
+    let quote = |marks| {
+        within(
+            "<blockquote>a<br>b</blockquote><p>c</p>",
+            Mode::Markdown,
+            Limits {
+                marks,
+                ..Limits::default()
+            },
+        )
+    };
+    let marked = quote(4);
+    assert_eq!(
+        (marked.text.as_str(), marked.cut),
+        ("> a  \n> b\n\nc", false)
+    );
+    let bare = quote(3);
+    assert_eq!((bare.text.as_str(), bare.cut), ("a  \nb\n\nc", true));
+    // The marks of what is written count as well.
+    let marks = of("<b>a</b> <b>b</b> <b>c</b>", Mode::Markdown, 10);
+    assert_eq!((marks.text.as_str(), marks.cut), ("**a** **b**", true));
+    // What fills it to the last byte is whole; an image after it is not.
+    assert!(!of("<p>ab</p><p></p>", Mode::Markdown, 2).cut);
+    assert!(of("<p>ab</p><img src=\"/c\">", Mode::Markdown, 2).cut);
+    // Nothing but white space is not something left out.
+    assert!(!of("<p>ab</p> <p> </p>", Mode::Text, 2).cut);
 }

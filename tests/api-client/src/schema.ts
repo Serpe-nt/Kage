@@ -3355,7 +3355,7 @@ export interface components {
          * @description Why an extraction is not of the whole document.
          * @enum {string}
          */
-        TruncatedField: "max_body_bytes" | "parse_time";
+        TruncatedField: "max_body_bytes" | "parse_time" | "extract_size";
         /** @description Type text into an element. */
         TypeStep: {
             /** @description See `click`. */

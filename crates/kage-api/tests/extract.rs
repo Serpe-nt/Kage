@@ -2059,3 +2059,49 @@ async fn a_file_the_browser_saved_carries_no_body_in_either_engine() {
     }
     api.shut_down().await;
 }
+
+/// An extraction that reached the most it holds says so in the answer, in
+/// its stored result and from the cache, and says of its links what it says
+/// of any.
+#[tokio::test]
+async fn an_extraction_that_reached_the_most_it_holds_says_so() {
+    let mut api = Api::start(3, 155, BROWSER_FAST).await;
+    let token = api.key(&[Scope::Fetch]).await;
+    let title = "word ".repeat(2000);
+    let page = format!(
+        "<!doctype html><html><head><title>Long</title></head><body><main><h1>{title}</h1>\
+         <p>The end. <a href=\"/{}\">long</a> <a href=\"/next\">next</a></p></main></body></html>",
+        "a".repeat(9000)
+    );
+    serve(&api, "/long", "text/html; charset=utf-8", page).await;
+    let asked = json!({
+        "url": Api::url("/long"),
+        "level": 0,
+        "include": ["extract"],
+        "cache_ttl_s": 600,
+    });
+    let first = api.post(&token, "/v1/fetch", &asked).await.json();
+    assert_eq!(first["outcome"], "ok", "{first}");
+    let stored = api
+        .get(
+            &token,
+            &format!("/v1/results/{}", first["id"].as_str().unwrap()),
+        )
+        .await
+        .json();
+    let hit = api.post(&token, "/v1/fetch", &asked).await.json();
+    assert_eq!(
+        (&first["cached"], &hit["cached"]),
+        (&json!(false), &json!(true))
+    );
+    for answer in [&first, &stored, &hit] {
+        // The page itself was read whole.
+        assert_eq!(answer["truncated"], false, "{answer}");
+        let extract = &answer["extract"];
+        assert_eq!(extract["truncated"], "extract_size");
+        assert_eq!(extract["links_truncated"], true);
+        assert_eq!(extract["links"].as_array().unwrap().len(), 1);
+        assert!(extract["text"].as_str().unwrap().contains("The end."));
+    }
+    api.shut_down().await;
+}

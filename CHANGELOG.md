@@ -118,6 +118,15 @@ version's date is the day, in UTC, its tag was made.
 
 ### Changed
 
+- **`extract.truncated` has a new value, `extract_size`**: what is
+  extracted reached the most an extraction holds.
+  **Going back to an earlier release:** it does not know the value and
+  answers `extract: null` for a stored result that has it.
+- **A table's short rows stay short in markdown.** The header is as wide as
+  the widest row, as before; a shorter row is no longer filled up with empty
+  cells, which GFM allows and every reader of it shows the same.
+- **A heading in a heading is a part of it.** It is listed once, with the
+  heading around it, and leaves no `#` inside the title.
 - **Refusals made before the scheduler is asked are counted (F67).**
   `kage_scheduler_refusals_total` now has level 0's
   `plain_exit_unavailable`, an enforced `robots.txt` that cannot be had,

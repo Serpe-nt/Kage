@@ -270,6 +270,8 @@ leaves either out.
   parse of the page stopped at its ten seconds (a page nested hundreds of
   thousands of elements deep). Neither is kept in the cache. Ask again
   with a higher `max_body_bytes` when the end of the page matters.
+  `extract.truncated: "extract_size"` says what is extracted reached the
+  most an extraction holds.
 - The markdown says what the page says: marks in the text are escaped, so
   is a parenthesis in an address. Quotes and lists nested deeper than
   sixteen are written as the paragraphs they hold, in the sixteenth.
@@ -311,7 +313,8 @@ page (how far it was scrolled matters for what the document holds);
   (a site that shows everybody the same). Across keys the result does not
   say who fetched it (`persona: null`).
 - **Only good pages are kept**: `ok` or `challenge_passed` with a `2xx`,
-  not a page extraction called thin, and not half a page (`truncated`).
+  not a page extraction called thin, and not half a page (cut at
+  `max_body_bytes` or at the time of its parse).
   A block is never served twice.
 - **A body that is gone is no answer.** When the stored body of an entry
   is gone from the artifacts volume (a disk restored without it, a
