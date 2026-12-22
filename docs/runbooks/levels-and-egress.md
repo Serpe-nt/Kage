@@ -233,7 +233,9 @@ setting (spec §19, F57):
   the request ends `ssrf_denied`, never retried, nothing kept;
 - a browser navigation's chain and a flow's pages are resolved again after
   the fact with the http path's own check, so a hop that got past the
-  forwarder is `ssrf_denied` all the same.
+  forwarder is `ssrf_denied` all the same. Each name is looked up once for
+  that, and all of a page's within ten seconds: with a resolver slower than
+  that, a page that did answer ends `ssrf_denied` too.
 
 What it costs: the Kage host's resolver sees every name a page asks for
 (the host's lookups are the operating system's, `getaddrinfo`), and the

@@ -963,6 +963,31 @@ async fn with_resolve_on_host_a_silent_address_is_refused_for_its_address_alone(
         };
         assert_eq!(report.outcome, expected, "{path}: {:?}", report.reason);
     }
+    // One name at five addresses, none of which answered, is looked up once;
+    // where the last of them answered, that is its refusal.
+    for answered in [false, true] {
+        let path = format!("/many-{answered}");
+        let url = Lab::url(&path).to_string();
+        let mut documents = vec![url.clone()];
+        documents.extend((0..5).map(|at| format!("http://nowhere.example/{at}")));
+        let silent = if answered { 1..5 } else { 1..6 };
+        let over = json!({
+            "documents": documents, "documents_unanswered": silent.collect::<Vec<_>>(),
+            "dom_html": "<html><body>Hello</body></html>",
+        });
+        lab.chromium.with(|sidecar| sidecar.pages.insert(url, over));
+        lab.names.asked.lock().unwrap().clear();
+        let report = lab.pipeline.fetch(get(&path)).await.unwrap();
+        let expected = if answered {
+            Outcome::SsrfDenied
+        } else {
+            Outcome::Ok
+        };
+        assert_eq!(report.outcome, expected, "{path}: {:?}", report.reason);
+        let asked = lab.names.asked.lock().unwrap().clone();
+        let of_it = asked.iter().filter(|name| *name == "nowhere.example");
+        assert_eq!(of_it.count(), 1, "{asked:?}");
+    }
     lab.shut_down().await;
 }
 

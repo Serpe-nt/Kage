@@ -35,9 +35,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use kage_browser::contract::{NavigationErrorCode, PageResult};
+use kage_browser::contract::{EntryOutcome, NavigationErrorCode, PageResult};
 use kage_core::domain::{
-    FrontierEntry, FrontierSource, FrontierState, JobItem, JobItemState, JobState, Level,
+    Attempt, FrontierEntry, FrontierSource, FrontierState, JobItem, JobItemState, JobState, Level,
+    Render,
 };
 use kage_core::ids::{FrontierId, JobItemId, PersonaId, RequestId};
 use kage_core::outcome::Outcome;
@@ -209,6 +210,25 @@ fn reached_of(report: &FetchReport) -> (ReachedField, Option<u32>) {
     }
 }
 
+/// How many entries of its tab the persona had gone back when it typed the
+/// address for want of a link that leads there; `None` where it had clicked
+/// one, which the page may have answered with entries of its own.
+fn went_back(report: &FetchReport) -> Option<usize> {
+    let page = report.last.as_ref().and_then(|last| last.page.as_deref());
+    let entry = page
+        .and_then(|page| page.behavior.as_ref())
+        .and_then(|behavior| behavior.entry.as_ref())
+        .filter(|entry| entry.outcome == EntryOutcome::FellBack);
+    entry.map_or(Some(0), |entry| usize::try_from(entry.backs?).ok())
+}
+
+/// Whether a browser made one of the attempts: it may have moved its tab.
+fn tried_in_a_browser(attempts: &[Attempt]) -> bool {
+    attempts
+        .iter()
+        .any(|attempt| attempt.render == Render::Browser)
+}
+
 /// How the scrolling of a page a browser read ended.
 fn scroll_of(page: &PageResult) -> Option<ScrollView> {
     let behavior = page.behavior.as_ref()?;
@@ -259,13 +279,29 @@ fn page_read(reading: Option<&CrawlReading>, asked: &Url) -> PageRead {
     }
 }
 
+/// How the attempt that read a page came to it.
+#[derive(Debug, Clone, Copy)]
+enum Came {
+    /// By a click on its link.
+    Clicked,
+    /// Its address was typed.
+    Typed {
+        /// How many entries the persona had gone back by then; `None` where
+        /// nothing says what its tab held.
+        went_back: Option<usize>,
+    },
+    /// A browser had tried the page before: that attempt may have left the
+    /// tab anywhere.
+    TriedBefore,
+}
+
 /// How a page that was read came into its reader's tab.
 #[derive(Debug, Clone, Copy)]
 struct TabLanding {
     /// The position of the page its link stands on, when it was clicked.
     from: Option<u64>,
-    /// Whether its address was typed.
-    typed: bool,
+    /// How it was come to.
+    came: Came,
     /// Whether the browser saved it as a file.
     file: bool,
     /// Whether the tab still shows what it showed: a file, or an answer
@@ -278,15 +314,23 @@ struct TabLanding {
 /// browser saved from it (F120); a page the tab shows is its latest
 /// entry, and a file or no content is none (crawl-02). A typed address
 /// went back nowhere: answered with no content, the tab is as it was (the
-/// review of #84). At most `back_limit` entries behind the open one are
-/// kept.
+/// review of #84), but for the entries the persona had gone back over to
+/// look for the link. Nothing is known of the entries behind a page that
+/// took more than one attempt: the one before may have gone back, and what
+/// it opened is still in the tab, at an address nobody looked at (F53). At
+/// most `back_limit` entries behind the open one are kept.
 fn tab_after(tab: &mut Vec<u64>, seq: u64, landed: TabLanding, back_limit: usize) {
-    if (landed.file || !landed.typed)
-        && let Some(at) = landed
-            .from
-            .and_then(|from| tab.iter().rposition(|held| *held == from))
-    {
-        tab.truncate(at + 1);
+    let stands = landed
+        .from
+        .and_then(|from| tab.iter().rposition(|held| *held == from));
+    match (landed.came, stands) {
+        (Came::TriedBefore, _) => tab.clear(),
+        (Came::Typed { went_back }, Some(_)) if !landed.file => {
+            let left = went_back.map(|backs| tab.len().saturating_sub(backs));
+            tab.truncate(left.unwrap_or(0));
+        }
+        (_, Some(at)) => tab.truncate(at + 1),
+        (_, None) => {}
     }
     if !landed.stays {
         tab.push(seq);
@@ -658,6 +702,12 @@ impl Crawl {
                 .entry(id)
                 .map(|entry| entry.site.clone())
                 .unwrap_or_default();
+            if item.not_before.is_none() {
+                // It was under way: what the tab of its place holds is not
+                // known. (One that was put off left the record right, F53.)
+                let place = self.slot_of(id);
+                self.slot(&site, place).tab.clear();
+            }
             if let Some(until) = item.not_before {
                 let reason = runner
                     .job
@@ -876,14 +926,23 @@ impl Crawl {
             .entry(entry)
             .map(|entry| entry.site.clone())
             .unwrap_or_default();
+        // The page of the link is as many entries back as the tab's record
+        // says, and the persona goes no further to look for it: what stands
+        // behind it was not looked at (F53).
+        let backs = flight.from.and_then(|from| {
+            let tab = &self.kept.slots.get(&site)?.get(flight.slot)?.tab;
+            let at = tab.iter().rposition(|held| *held == from)?;
+            u32::try_from(tab.len() - at - 1).ok()
+        });
         // A plain client has no tab to click from: every page is typed.
         let arrival = flight
             .from
             .filter(|_| self.level != Level::Plain)
             .and_then(|from| self.open_at(entry_at(from)))
-            .map_or(Arrival::Typed, |from| Arrival::Link {
+            .zip(backs)
+            .map_or(Arrival::Typed, |(from, max_backs)| Arrival::Link {
                 from,
-                max_backs: self.rules.limits.back_limit,
+                max_backs,
             });
         let tune = Tune {
             arrival: Some(arrival),
@@ -1738,9 +1797,19 @@ impl Crawl {
         let stays = file || (read && matches!(status, Some(204 | 205)));
         let view = if read {
             let reached = reached_of(report);
+            let earlier = report.attempts.split_last();
+            let came = if earlier.is_some_and(|(_, before)| tried_in_a_browser(before)) {
+                Came::TriedBefore
+            } else if reached.0 == ReachedField::Typed {
+                Came::Typed {
+                    went_back: went_back(report),
+                }
+            } else {
+                Came::Clicked
+            };
             let landed = TabLanding {
                 from: flight.from,
-                typed: matches!(reached.0, ReachedField::Typed),
+                came,
                 file,
                 stays,
             };
@@ -1844,6 +1913,31 @@ impl Crawl {
         Ok(())
     }
 
+    /// Puts an item off, to be sent again at a time or in its turn, and
+    /// returns the attempts of its request. What a browser's attempt left in
+    /// the tab is not known, and the place's next page may be read before the
+    /// retry: the record of the tab is dropped (F53), and that is written
+    /// down first, since who takes the crawl up relies on it.
+    async fn put_off(
+        &mut self,
+        runner: &Runner,
+        item: &JobItem,
+        landed: Landed<'_>,
+        until: Option<DateTime<Utc>>,
+    ) -> Result<Vec<Attempt>, WorkError> {
+        let attempts = runner.work.attempts_of(item.request_id).await?;
+        if tried_in_a_browser(&attempts) {
+            self.slot(landed.site, landed.flight.slot).tab.clear();
+            self.persist(runner).await?;
+        }
+        runner
+            .store()
+            .job_items()
+            .defer(runner.lease(), item.id, until)
+            .await?;
+        Ok(attempts)
+    }
+
     /// Takes a page that came back while the crawl goes on.
     async fn page_back(
         &mut self,
@@ -1898,22 +1992,16 @@ impl Crawl {
                 alone,
             } => {
                 let until = until.unwrap_or_else(|| later(runner.now(), default_wait(&reason)));
-                runner
-                    .store()
-                    .job_items()
-                    .defer(runner.lease(), item.id, Some(until))
-                    .await?;
+                let attempts = self.put_off(runner, &item, landed, Some(until)).await?;
                 item.state = JobItemState::Queued;
                 item.not_before = Some(until);
                 // Its retry waits for the end of a visit the site's other
                 // pages need not wait for (F240); with nobody known to have
                 // tried it, it waits with its site.
-                let attempts = if alone {
-                    runner.work.attempts_of(item.request_id).await?
-                } else {
-                    Vec::new()
-                };
-                match AloneWait::of(reason.clone(), &attempts) {
+                match alone
+                    .then(|| AloneWait::of(reason.clone(), &attempts))
+                    .flatten()
+                {
                     Some(wait) => {
                         self.alone.insert(item.id, wait);
                     }
@@ -1930,11 +2018,7 @@ impl Crawl {
             }
             ItemEnd::Stopped => {
                 // Nobody asked it to stop yet: it waits its turn again.
-                runner
-                    .store()
-                    .job_items()
-                    .defer(runner.lease(), item.id, None)
-                    .await?;
+                self.put_off(runner, &item, landed, None).await?;
                 item.state = JobItemState::Queued;
                 put_back(
                     self.again.entry(site).or_default(),
@@ -2017,11 +2101,12 @@ impl Crawl {
                                 ItemEnd::Deferred { until, .. } => *until,
                                 _ => None,
                             };
-                            runner
-                                .store()
-                                .job_items()
-                                .defer(runner.lease(), ended.item.id, until)
-                                .await?;
+                            let landed = Landed {
+                                entry,
+                                flight: &flight,
+                                site: &ended.site,
+                            };
+                            self.put_off(runner, &ended.item, landed, until).await?;
                         }
                     }
                 }
@@ -2255,7 +2340,9 @@ mod tests {
     use kage_crawl::scope::Skip;
     use serde_json::{Value, json};
 
-    use super::{TabLanding, entry_at, entry_of, next_to_send, position, scroll_of, tab_after};
+    use super::{
+        Came, TabLanding, entry_at, entry_of, next_to_send, position, scroll_of, tab_after,
+    };
 
     /// Review of #109: the page to send again is the first that does not
     /// wait by itself and whose place is free; one whose place is busy
@@ -2327,7 +2414,11 @@ mod tests {
     fn the_tab_holds_what_the_reader_sees() {
         let land = |from: Option<u64>, typed: bool, file: bool, stays: bool| TabLanding {
             from,
-            typed,
+            came: if typed {
+                Came::Typed { went_back: Some(0) }
+            } else {
+                Came::Clicked
+            },
             file,
             stays,
         };
@@ -2355,6 +2446,24 @@ mod tests {
         );
         assert_eq!(after(&[0, 1], 2, land(Some(0), true, false, true)), [0, 1]);
         assert_eq!(after(&[0, 1], 2, land(None, true, false, true)), [0, 1]);
+        // Typed after going back over an entry for a link that was not there:
+        // the entry is gone. Where nothing says how far, all of them are.
+        let gave_up = |went_back, stays| TabLanding {
+            came: Came::Typed { went_back },
+            ..land(Some(1), true, false, stays)
+        };
+        assert_eq!(after(&[0, 1, 2], 3, gave_up(Some(1), false)), [0, 1, 3]);
+        assert_eq!(after(&[0, 1, 2], 3, gave_up(Some(1), true)), [0, 1]);
+        assert_eq!(after(&[0, 1, 2], 3, gave_up(None, false)), [3]);
+        assert_eq!(after(&[0, 1, 2], 3, gave_up(None, true)), [0_u64; 0]);
+        // Tried before in a browser: only the page itself is known to be there.
+        let again = |from, stays| TabLanding {
+            came: Came::TriedBefore,
+            ..land(from, true, false, stays)
+        };
+        assert_eq!(after(&[0, 1, 2], 3, again(Some(1), false)), [3]);
+        assert_eq!(after(&[0, 1, 2], 3, again(None, false)), [3]);
+        assert_eq!(after(&[0, 1, 2], 3, again(Some(1), true)), [0_u64; 0]);
         // At most three behind the open one.
         assert_eq!(
             after(&[0, 1, 2, 3], 4, land(Some(3), false, false, false)),

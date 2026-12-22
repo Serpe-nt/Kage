@@ -1609,8 +1609,9 @@ sidecar of before 1.9.0 answers `400` to a flow, since Kage always names
 `max_body_bytes` (the job's, else the operator's), so sidecars and Kage
 are upgraded together. F53 added the documents a page's tab asked for
 (1.11.0: `documents`, `documents_truncated` and `documents_unanswered`,
-the places of those no answer came for, of a page result, §14); a page of
-a sidecar of before reads as one that names none.
+the places of those no answer came for, of a page result, §14; and `backs`
+of an entry that found no link says how far it had gone back, §10.4); a page
+of a sidecar of before reads as one that names none.
 
 A breaking change of the contract needs a new major of the contract
 version; `just contract-check` compares the committed document with the
@@ -2043,7 +2044,8 @@ of a stream and keep the profile and its id (the review of #115 did, with
   entries of its tab (the browser's own way back: no request when the
   browser kept the page); the report says how many (`backs`). A tab that
   does not hold the page, or a page without the link, and `fallback`
-  decides. This is how a crawl reaches its next page (§13, F28).
+  decides; the report then says how many entries it had gone back until
+  there, but where it clicked a link that led nowhere (since 1.11.0). This is how a crawl reaches its next page (§13, F28).
   Every entry clicks as a reader does, on a page it loaded or on the page
   that is open (F48): only a link a reader can see (as `capture.links`
   says it) that leads on in this tab (no `download` attribute, no other
@@ -3035,6 +3037,18 @@ browser (a retry, a page that waited and is sent again) has its address
 typed: the attempt before it may have left the page with the link, and going
 back to it would ask for the address its script wrote.
 
+The persona goes back at most as many entries as the crawl's record of the
+tab says the page stands behind, so that a tab with entries the crawl does
+not know of (a page's script made some) is not searched further: the address
+is typed. And the record holds only what is known. A page tried in a browser
+before the attempt that read it is all there is in the record afterwards, for
+the tab still holds what the earlier attempt opened. A page that was tried
+and put off, or was under way when another worker took the crawl up, leaves
+the record empty. Where the persona went back, found no link and typed the
+address, the entries it went back over are dropped (`backs` of the entry's
+report), and all of them where it had clicked one that led nowhere. The price
+is that the links left on a listing are typed after such a page.
+
 **One visitor per site.** A site is a registrable domain (the public
 suffix list that `kage-http` pins). One persona reads it, and every page
 goes through the scheduler like any other fetch: the same pacing, visits,
@@ -3505,7 +3519,8 @@ never fetch what the file disallows, keep to its `Crawl-delay`).
     the documents it does name: the cautious choice. It names not all
     where there were more than 64 (the last one always has its place), one
     had an address longer than 8192 characters, the page did not say which
-    document it is, the tab moved on while the page was read, or Kage
+    document it is, the tab moved on while the page was read (the document
+    that was read is listed all the same, before where it went), or Kage
     cannot read one as an address, which the SSRF guard refuses besides
     (§19). So it is where a job's page is taken up
     again: the attempt stores the address shown and not that a script
@@ -3521,7 +3536,9 @@ never fetch what the file disallows, keep to its `Crawl-delay`).
     request's later attempts), and it is not stored with the attempt as a
     hop. Such are the documents the sidecar heard no answer to
     (`documents_unanswered`: one still under way when the page was read,
-    one the page broke off by going on to another), the address in
+    one the page broke off by going on to another, and a `304` Chrome had
+    kept no page for where the tab went on after it, though its site was
+    heard: nothing was read there either), the address in
     `unanswered_url`, and the address of a page the browser could not load
     and that has no status; each behind a redirect too, and none where the
     same address answered another time. A job taken up again judges the
@@ -5051,7 +5068,12 @@ are gzip-compressed on disk.
   8192 characters where the page was read from it and shows another
   address. Where nothing answered, a name with no address is a site that is
   not there and no refusal, under the setting too; one with an address in a
-  denied range is refused all the same (F53).
+  denied range is refused all the same (F53). This check looks each name of a
+  page up once and has 10 seconds for all of them, the names of what answered
+  first: the persona is held meanwhile, and a page can send its tab to any
+  number of names whose servers never answer. A name it did not get to counts
+  as one with no address: something that answered there is refused, and what
+  never answered is not.
   The request to such a hop has left through the proxy by then; that is the
   limit of a check that does not intercept requests. So is what the hop's
   page stored in the browser (F138): a hop the forwarder passed and the

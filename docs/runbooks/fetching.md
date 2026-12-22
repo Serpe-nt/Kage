@@ -193,7 +193,9 @@ off by the page, or a host that refused the connection) is judged by
 `deny` and a `robots.txt` that is held, and its file is not asked for. A
 crawl whose log says at `debug` that a page "is not gone back to" typed
 the next address: going back would have asked the site for one that may
-not be read.
+not be read. It types the next address as well after a page that took a
+second attempt in a browser or was put off after its first, since the tab
+then holds a page nobody looked at.
 
 `too_many_redirects` is a chain longer than `http.max_redirects` (10): the
 same at every level and in both engines, not tried again, nothing of it

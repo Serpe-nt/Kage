@@ -1455,6 +1455,12 @@ export class PageSession {
   /** Whether the tab asked for more documents since the request began than are kept. */
   private documentsCut = false;
   /**
+   * Where the document a capture reads stands in {@link documentsSince},
+   * while it is read; `null` else. None gives way to the next one from
+   * there on: any of them may be the one that was read.
+   */
+  private readingFrom: number | null = null;
+  /**
    * How an entry is on its way to the click that asks for the target, and
    * `null` from the click on (F53). `loads`: the page to start from is
    * loaded because Kage names it, and nothing until the click is a page the
@@ -2802,6 +2808,7 @@ export class PageSession {
     this.entering = null;
     this.documentsSince = [];
     this.documentsCut = false;
+    this.readingFrom = null;
   }
 
   /**
@@ -2812,7 +2819,8 @@ export class PageSession {
    * latest document always has its place, since the page is read from it: it
    * takes that of the one before where the list is full, and an address
    * longer than a result may name gives way to the next one. Either marks
-   * the list as cut.
+   * the list as cut. While the page is read none gives way before as many
+   * more came: {@link namedDocuments} chooses.
    */
   private askedForDocument(address: string): AskedDocument | null {
     const asked = withoutFragment(address);
@@ -2824,10 +2832,11 @@ export class PageSession {
     if (latest?.url === asked) {
       return latest;
     }
-    if (
-      latest !== undefined &&
-      (latest.url.length > MAX_URL_LENGTH || list.length >= MAX_PAGE_DOCUMENTS)
-    ) {
+    const crowded =
+      this.readingFrom === null
+        ? (latest?.url.length ?? 0) > MAX_URL_LENGTH || list.length >= MAX_PAGE_DOCUMENTS
+        : list.length > this.readingFrom + MAX_PAGE_DOCUMENTS;
+    if (crowded) {
       list.pop();
       this.documentsCut = true;
       const before = list.at(-1);
@@ -2861,28 +2870,48 @@ export class PageSession {
   }
 
   /**
-   * The documents as a result names them, whose address is `finalUrl`. The
-   * document that was read may have an address longer than the result may
-   * name: `final_url` names it, or, where a script wrote another one over
-   * it, words Kage reads as no address and refuses.
+   * The documents as a result names them, whose address is `finalUrl`: at
+   * most as many as a result may, and those the tab asked for since the
+   * page was read before any other, the one that was read first of all. One
+   * of these may have an address longer than the result may name:
+   * `final_url` names it, or, where a script wrote another one over it,
+   * words Kage reads as no address and refuses.
    */
   private namedDocuments(
     finalUrl: string,
   ): Pick<PageResult, 'documents' | 'documents_truncated' | 'documents_unanswered'> {
-    const list = [...this.documentsSince];
-    const latest = list.at(-1);
-    let cut = this.documentsCut;
-    if (latest !== undefined && latest.url.length > MAX_URL_LENGTH) {
-      cut = true;
-      list.pop();
-      if (latest.answered && withoutFragment(finalUrl) !== latest.url) {
-        list.push({ url: OVERLONG_DOCUMENT, answered: true });
+    const from = this.readingFrom ?? Math.max(0, this.documentsSince.length - 1);
+    this.readingFrom = null;
+    const before = this.documentsSince.slice(0, from);
+    const read = this.documentsSince.slice(from);
+    const list = [
+      ...before.slice(0, Math.max(0, MAX_PAGE_DOCUMENTS - read.length)),
+      ...read.slice(0, 1),
+      ...read.slice(1).slice(1 - MAX_PAGE_DOCUMENTS),
+    ];
+    let cut = this.documentsCut || list.length < this.documentsSince.length;
+    this.documentsSince = list;
+    this.documentsCut = cut;
+    const named: AskedDocument[] = [];
+    for (const document of list) {
+      const { url, answered } = document;
+      const overlong = url.length > MAX_URL_LENGTH;
+      cut ||= overlong;
+      if (overlong && (!answered || withoutFragment(finalUrl) === url)) {
+        continue;
+      }
+      const last = named.at(-1);
+      if (last?.url === url) {
+        // What stood between the two is left out.
+        last.answered ||= answered;
+      } else {
+        named.push({ url: overlong ? OVERLONG_DOCUMENT : url, answered });
       }
     }
     return {
-      documents: list.map((document) => document.url),
+      documents: named.map((document) => document.url),
       documents_truncated: cut,
-      documents_unanswered: list.flatMap((document, at) => (document.answered ? [] : [at])),
+      documents_unanswered: named.flatMap((document, at) => (document.answered ? [] : [at])),
     };
   }
 
@@ -4141,7 +4170,8 @@ export class PageSession {
         this.parts.log.info({ missed, backs }, 'the link of the open page was not clicked');
       }
       this.freshOnNavigation = 'never';
-      return report('link_not_found');
+      // What the page made of a click may be entries of its own in the tab.
+      return report('link_not_found', null, missed === null ? null : backs);
     };
     const wanted = plainAddress(from);
     const left = () => Math.max(1, deadline - Date.now());
@@ -4418,6 +4448,8 @@ export class PageSession {
     const movedAlready = this.documentsSince.at(-1) !== latest;
     if (listing) {
       this.showsDocument(readFrom?.from ?? null);
+      // Its text is read from here on.
+      this.readingFrom = Math.max(0, this.documentsSince.length - 1);
     }
     const listed = this.documentsSince.at(-1);
     let domHtml: string | null = null;
