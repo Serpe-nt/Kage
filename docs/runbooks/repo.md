@@ -186,15 +186,21 @@ in the pull request that split it, [Serpe-nt/Kage#120](https://github.com/Serpe-
   that need them as an artifact. The Firefox image never is: anyone signed in
   to GitHub can download an artifact of a public repository, and the image
   holds Microsoft's and Apple's fonts (ADR 0008). Each job that needs it
-  builds it.
+  builds it: five times a run, 72 to 108 s each, nearly all of it Debian's
+  packages and the 1.3 GB Camoufox archive. That is the price of the rule:
+  handing the image or its layers on needs an artifact, a registry or a
+  build cache, and each of them is a copy that leaves the job (F284).
 - **The end-to-end scripts need nothing of each other**: each starts a stack
   of its own. `just test-e2e crawl load` runs the ones named.
 
 When a chain grows, raise `PARITY_PARTS` and the matrix of `node-parity`, or
 move a script to another leg of `e2e`. `scripts/ci-workflow.test.mjs` (in the
 `node` job) fails when a part or a script has no leg, when a script is in two,
-when `ci-ok` does not wait for a job, or when an image a release does not
-publish would be handed on. GitHub runs 20 jobs of one account at
+when `ci-ok` does not wait for a job, when a job or step but the ones it
+names may fail without failing the run (`continue-on-error`), or when an
+image a release does not publish would be handed on, in any workflow or
+composite action. It reads them as YAML, so a comment or another way to
+write a key hides nothing (F284). GitHub runs 20 jobs of one account at
 a time, over all its repositories, and a run starts with 11: more legs shorten
 one run and make two at once wait.
 
@@ -202,9 +208,32 @@ Every step that uses `.github/actions/setup-rust` is bounded to 15
 minutes, and the action bounds and retries each `apt-get` call and gives up
 a stalled cache download after five minutes per segment, so a slow mirror
 or cache costs a retry or a cold build, never the job's whole limit (F207:
-`apt-get update` once stalled the `rust` job to its 45 minutes). Outside
+`apt-get update` once stalled the `rust` job to its 45 minutes). The calls
+are in `scripts/apt.sh`, which `just setup-chrome` and `just setup-camoufox`
+use too. A package list that cannot be read is a warning there, not a
+failure: the runner's image brings lists of repositories Kage takes nothing
+from, and a `403` of one of them once failed a parity leg. What must succeed
+is the installation itself (F284). Outside
 `ci.yaml`, `image-scan.yaml` scans `main`'s images every morning ("Daily
 image scan" below).
+
+### Running a job again after a day
+
+The `images` artifact is kept for one day. "Re-run failed jobs" on an older
+run finds it gone: `.github/actions/load-images` then builds the two images
+in the job, with a warning, and the job goes on (F284). An artifact that is
+there but cannot be loaded still fails the job. `node-coverage` has no such
+way out: its parts (`node-part-*`) are kept for three days, and after that
+run all jobs again, not the failed ones.
+
+### The issue forms
+
+GitHub does not show a form it cannot read as a form. `scripts/issue-forms.test.mjs` holds every form in
+`.github/ISSUE_TEMPLATE` to GitHub's documented rules for its keys, types,
+ids and options, read as YAML 1.1: an unquoted `No` or `Yes` is a boolean
+there and makes the form invalid (F78). GitHub publishes the rules as prose
+only, so the test has them written down. If GitHub changes them, change the
+test.
 
 ### The end-to-end suite at any hour
 
@@ -383,7 +412,7 @@ The suite is `tests/live/run.sh`, one script per check:
 | Check | Since | What it does |
 |---|---|---|
 | `tests/live/proxy-health.sh` | M2 | Reads the real proxy list into a throwaway Postgres and probes every proxy once with `kage proxy health`. Passes when the list has the expected number of proxies and each answers with a latency and a country. Contacts the Webshare API and the endpoints of `proxies.health` only ([proxies.md](proxies.md)). Its output names no proxy address. |
-| `tests/live/http-selftest.sh` | M3 | Reads the real proxy list into a throwaway Postgres, picks two proxies by the date, and runs `kage selftest http` through each, one as the newest Chrome profile and one as the newest Firefox profile. A proxy that does not open its tunnel is passed over for another, up to two times a profile, and the output names it by its place in the list and its country (F152). Passes when both fingerprints equal the recorded ones. Contacts the Webshare API and one fingerprint echo: the operator's own when `KAGE__SELFTEST__HTTP__ECHO_URL` is set, else the third-party echo of `selftest.http.third_party_url`, which sees the two exit addresses ([fingerprint-echo.md](fingerprint-echo.md)). Requests no replacement. |
+| `tests/live/http-selftest.sh` | M3 | Reads the real proxy list into a throwaway Postgres, picks two proxies by the date, and runs `kage selftest http` through each, one as the newest Chrome profile and one as the newest Firefox profile. A proxy that does not open its tunnel, or with which the connection is not up in time, is passed over for another, up to two times a profile, and the output names it by its place in the list and its country (F152, F284). A connection that ran out of its time may have reached the echo already, so the echo may see up to six addresses in a run. Passes when both fingerprints equal the recorded ones. Contacts the Webshare API and one fingerprint echo: the operator's own when `KAGE__SELFTEST__HTTP__ECHO_URL` is set, else the third-party echo of `selftest.http.third_party_url`, which sees the exit addresses ([fingerprint-echo.md](fingerprint-echo.md)). Requests no replacement. |
 | `tests/live/browser-selftest.sh` | M4, M5 | For each engine of `KAGE_LIVE_ENGINES` (default `chromium firefox`), one after the other: starts that engine's sidecar image, hardened as in production, and a throwaway Postgres; picks two proxies by the date, never the two of the http check and the same two for every engine; runs `kage selftest browser --engine <engine> --third-party` through each. Passes when no check carries an automation flag or an identity mismatch, both pages could be read, the score is above the threshold, and no check is worse than in the baseline of that engine and major (`tests/fixtures/selftest/<engine>-<major>-live.json`); an engine without a baseline fails until one is recorded. Contacts the Webshare API and the pages of `selftest.browser.third_party_pages` (bot.sannysoft.com and CreepJS), which see the two exit addresses ([engine-chromium.md](engine-chromium.md), [engine-firefox.md](engine-firefox.md)); a page whose first load fails is loaded a second time after a pause of five seconds before it counts as unreachable, so a page may see one address twice in a run, and the check prints the attempt it was loaded on (F95). Requests no replacement. `KAGE_LIVE_RECORD=1` records a passing run as the baseline; the first recording of a new major is judged against the newest baseline of an older major of the same engine, and the old file is removed with the old image. `KAGE_LIVE_FIREFOX_CLAIMS` names the systems the two Firefox stand-ins claim (default `windows windows`; `windows macos` checks both). `KAGE_LIVE_IDLE_SECONDS` adds a measurement of the browser's own background traffic. The repository variable `KAGE_LIVE_ENGINES` narrows the nightly run to one engine. |
 | `tests/live/personas.sh` | M6 | Only with `KAGE_LIVE_PERSONAS=1`, never in the nightly run. Starts both sidecar images, a throwaway Postgres and `kage serve` with warm-up off; waits until every usable proxy of the real pool has its persona and checks them (`tests/live/check-personas.mjs`: one persona per proxy, each where its proxy was observed to be, the mix within two personas of its shares, no shared seed, at least three screens); then runs `kage persona selftest --third-party` for one Chrome and one Firefox persona through their own proxies and judges the reports with the same baselines as the browser check. Contacts the Webshare API, the provider's echo and the geo lookup through every proxy (as the server does), and the pages of `selftest.browser.third_party_pages` through two proxies, which see those two exit addresses ([personas.md](personas.md)). Requests no replacement; no persona visits a site by itself. |
 | `tests/live/jobs.sh` | M9 | Only with `KAGE_LIVE_JOBS=1`, never in the nightly run. Starts both sidecar images, a throwaway Postgres, a receiver of webhooks on the loopback and `kage serve` with warm-up off and the replacement budget at 0, at the shipped `human` pace, and asks the API for the two third-party detection pages only: a synchronous fetch in each engine, a batch of four items, a flow in each engine, their webhooks, and a fetch carried across a restart of the server (about a dozen page loads through the proxies of a few personas). `KAGE_LIVE_JOBS_ONLY=flows` runs the two flows alone (four page loads). A job never wakes a persona: at night in the pool's countries set `KAGE_LIVE_JOBS_ACTIVE_HOURS=ignore`. `tests/live/check-jobs.mjs` judges it and writes evidence without addresses. |
@@ -466,7 +495,8 @@ gh workflow run image-scan.yaml --ref main
    workspace version. Then, for `ghcr.io/serpe-nt/kage` and
    `ghcr.io/serpe-nt/kage-browser-chromium`, it builds the image, scans it
    with Trivy, pushes it by digest only, checks that the pushed image has the
-   scanned one's layers, signs it by digest with cosign (keyless: the signature is made under the workflow's own identity, from
+   scanned one's layers (`scripts/check-pushed-layers.sh`, from the
+   registry's description of the image, without pulling it back), signs it by digest with cosign (keyless: the signature is made under the workflow's own identity, from
    GitHub's OIDC token, and is recorded in Sigstore's transparency log), and
    attests its SLSA build provenance and its CycloneDX SBOM to the digest.
    Only when both images passed every step does the `tags` job give each
