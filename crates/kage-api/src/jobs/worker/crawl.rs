@@ -211,15 +211,20 @@ fn reached_of(report: &FetchReport) -> (ReachedField, Option<u32>) {
 }
 
 /// How the attempt that read a page came to it, `linked` where the crawl
-/// sent it to click a link, and `file` where the browser saved a file.
-fn came_of(report: &FetchReport, linked: bool, file: bool) -> Came {
+/// sent it to click a link, `file` where the browser saved a file, and
+/// `stays` where the tab still shows what it showed.
+fn came_of(report: &FetchReport, linked: bool, file: bool, stays: bool) -> Came {
     let earlier = report.attempts.split_last();
     if earlier.is_some_and(|(_, before)| tried_in_a_browser(before)) {
         return Came::Unknown;
     }
     let last = report.last.as_ref();
-    let entry = last
-        .and_then(|last| last.page.as_deref())
+    let page = last.and_then(|last| last.page.as_deref());
+    // A file or no content: no page came that could send the tab on.
+    if !stays && page.is_some_and(moved_itself_on) {
+        return Came::Unknown;
+    }
+    let entry = page
         .and_then(|page| page.behavior.as_ref())
         .and_then(|behavior| behavior.entry.as_ref());
     let Some(entry) = entry else {
@@ -233,7 +238,7 @@ fn came_of(report: &FetchReport, linked: bool, file: bool) -> Came {
             Came::Referred
         } else if linked && file {
             Came::Link { backs: None }
-        } else if linked && last.is_some_and(|last| last.page.is_some()) {
+        } else if linked && page.is_some() {
             Came::Unknown
         } else {
             Came::Typed
@@ -243,9 +248,60 @@ fn came_of(report: &FetchReport, linked: bool, file: bool) -> Came {
         (EntryOutcome::Arrived | EntryOutcome::FellBack, Some(backs)) => {
             usize::try_from(backs).map_or(Came::Unknown, |backs| Came::Link { backs: Some(backs) })
         }
-        (EntryOutcome::Arrived, None) if entry.strategy == EntryStrategy::Direct => Came::Typed,
+        // `none` leaves only the `Referer` to the caller: the address is typed.
+        (EntryOutcome::Arrived, None)
+            if matches!(entry.strategy, EntryStrategy::Direct | EntryStrategy::None) =>
+        {
+            Came::Typed
+        }
         _ => Came::Unknown,
     }
+}
+
+/// Whether the tab went from the address that was asked for to another by
+/// anything but redirects: by a script, a `meta` refresh or a form, each of
+/// which may have left an entry behind the page that nobody looked at. So may
+/// one the sidecar cannot name. One of before contract 1.11.0 names none, and
+/// nothing is known to speak of it.
+fn moved_itself_on(page: &PageResult) -> bool {
+    let Some(documents) = &page.documents else {
+        return false;
+    };
+    let same = |one: &Url, other: &Url| {
+        one[..url::Position::AfterQuery] == other[..url::Position::AfterQuery]
+    };
+    let redirected = |from: &Url, to: &Url| {
+        page.redirects.iter().any(|hop| {
+            let location = hop.location.as_deref().map(str::trim);
+            Url::parse(&hop.url).is_ok_and(|url| {
+                same(&url, from)
+                    && location
+                        .and_then(|location| url.join(location).ok())
+                        .is_some_and(|next| same(&next, to))
+            })
+        })
+    };
+    // Chrome's own try of https, which makes no entry and is no redirect.
+    let tried = |from: &Url, to: &Url| {
+        let mut upgraded = from.clone();
+        from.scheme() == "http" && upgraded.set_scheme("https").is_ok() && same(&upgraded, to)
+    };
+    let asked = Url::parse(&page.url).ok();
+    // What stands before it was asked for on the way back to its link.
+    let since: Option<Vec<Url>> = documents
+        .iter()
+        .map(|document| Url::parse(document).ok())
+        .skip_while(|document| {
+            let both = document.as_ref().zip(asked.as_ref());
+            !both.is_some_and(|(document, asked)| same(document, asked))
+        })
+        .collect();
+    page.documents_truncated == Some(true)
+        || since.is_none_or(|since| {
+            let goes_on =
+                |pair: &[Url]| !redirected(&pair[0], &pair[1]) && !tried(&pair[0], &pair[1]);
+            since.is_empty() || since.windows(2).any(goes_on)
+        })
 }
 
 /// Whether a browser made one of the attempts: it may have moved its tab.
@@ -321,6 +377,7 @@ enum Came {
     /// tab: the record is what its reader's would hold.
     Referred,
     /// Nothing says what the tab held: a browser had tried the page before,
+    /// the page sent the tab on by itself,
     /// the persona did not find the page of the link where the record has it,
     /// or it clicked a link that led nowhere.
     Unknown,
@@ -1835,7 +1892,7 @@ impl Crawl {
             let reached = reached_of(report);
             let landed = TabLanding {
                 from: flight.from,
-                came: came_of(report, flight.from.is_some(), file),
+                came: came_of(report, flight.from.is_some(), file, stays),
                 stays,
             };
             tab_after(&mut slot.tab, seq, landed, back_limit);

@@ -3042,10 +3042,12 @@ The persona goes back at most as many entries as the crawl's record of the
 tab says the page stands behind, so that a tab with entries the crawl does
 not know of (a page's script made some) is not searched further: the address
 is typed. And the record holds only what is certain; where it is not, it is
-empty. A page tried in a browser
-before the attempt that read it is all there is in the record afterwards, for
-the tab still holds what the earlier attempt opened. A page that was tried
-and put off, or was under way when another worker took the crawl up, leaves
+empty. A page tried in a browser before the attempt that read it is all there
+is in the record afterwards, for the tab still holds what the earlier attempt
+opened. So is one that sent the tab on by itself, by a script, a `meta`
+refresh or a form (`documents` that no redirect joins, §14), or whose
+documents cannot all be named: it may have left an entry behind the page it
+ended on. A page that was tried and put off, or was under way when another worker took the crawl up, leaves
 the record empty. Where the persona stood on the page, found no such link and
 typed the address, the entries it went back over are dropped and no others
 (`backs` of the entry's report), also where a file answered. Where it did not

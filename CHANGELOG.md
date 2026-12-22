@@ -361,8 +361,9 @@ version's date is the day, in UTC, its tag was made.
   off after its first, the crawl no longer relies on what it knew of the tab:
   it types the next address and goes back only over pages read since. It does
   the same where the persona did not find the page of a link where the crawl
-  had it in the tab. The browser is told exactly how many entries to go back,
-  where it was told `crawl.back_limit`.
+  had it in the tab, and after a page that sent the tab on by itself. The
+  browser is told exactly how many entries to go back, where it was told
+  `crawl.back_limit`.
 - **A page can no longer hold its persona by sending the tab to names that
   never resolve (F53).** Under `security.resolve_on_host` the names of a
   browser's page are looked up again once it is there; each took up to five
