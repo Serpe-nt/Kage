@@ -10,14 +10,17 @@
     clippy::too_many_lines
 )]
 
+mod server;
+
 use std::fmt::Write as _;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
-use std::time::{Duration, Instant};
+use std::process::{Command, Output};
+use std::time::Duration;
 
 use serde_json::Value;
+use server::Server;
 use sqlx::postgres::PgPoolOptions;
 use tempfile::TempDir;
 use testcontainers::ImageExt;
@@ -80,33 +83,6 @@ fn secret_of(token: &str) -> &str {
         .expect("a token has three parts");
     assert_eq!(secret.len(), 43, "32 bytes in base64url without padding");
     secret
-}
-
-/// A server process that is killed when the test ends, pass or fail.
-struct Server(Child);
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-/// A loopback port that was free a moment ago.
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
-fn eventually(what: &str, mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !condition() {
-        assert!(Instant::now() < deadline, "timed out waiting until {what}");
-        std::thread::sleep(Duration::from_millis(100));
-    }
 }
 
 /// One request to the server over a connection of its own: the status and
@@ -389,20 +365,9 @@ async fn the_first_key_is_made_at_the_command_line_and_the_server_takes_it() {
 
     // The server takes the key at once. It has no proxy pool: the API
     // answers, and says that nothing can be fetched.
-    let address = format!("127.0.0.1:{}", free_port());
-    let _server = Server(
-        kage(&env)
-            .args(["serve", "--bind", &address])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap(),
-    );
-    eventually("the server answers /healthz", || {
-        run(kage(&[]).args(["healthcheck", "--addr", &address]))
-            .status
-            .success()
-    });
+    let mut server = Server::start(kage, &env);
+    server.until_healthy();
+    let address = server.address.clone();
     let (status, body) = call(&address, "GET", "/v1/admin/keys", Some(&token), None);
     assert_eq!(status, 200, "{body}");
     assert_eq!(json(&body)["keys"].as_array().unwrap().len(), 2);

@@ -4,11 +4,14 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod server;
+
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
+use server::Server;
 use sqlx::postgres::PgPoolOptions;
 use tempfile::TempDir;
 use testcontainers::ImageExt;
@@ -300,33 +303,6 @@ fn fetch_refuses_what_it_cannot_do_before_anything_is_opened() {
     }
 }
 
-/// A server process that is killed when the test ends, pass or fail.
-struct Server(Child);
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-/// A loopback port that was free a moment ago.
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
-fn eventually(what: &str, mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !condition() {
-        assert!(Instant::now() < deadline, "timed out waiting until {what}");
-        std::thread::sleep(Duration::from_millis(100));
-    }
-}
-
 // One database and one server followed from empty to serving: each step needs the one before.
 #[allow(clippy::too_many_lines)]
 #[tokio::test(flavor = "multi_thread")]
@@ -402,35 +378,19 @@ async fn migrate_then_serve_and_survive_a_policy_file_turning_invalid() {
     .unwrap();
 
     // Now it starts and answers.
-    let address = format!("127.0.0.1:{}", free_port());
-    let start = || {
-        Server(
-            kage(&env)
-                .args(["serve", "--bind", &address])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .unwrap(),
-        )
-    };
-    let server = start();
-    let healthy = || {
-        run(kage(&[]).args(["healthcheck", "--addr", &address]))
-            .status
-            .success()
-    };
-    eventually("the server answers /healthz", healthy);
+    let mut server = Server::start(kage, &env);
+    server.until_healthy();
 
     // A second server on the same database refuses to start and says why:
     // Kage is single-instance (ADR 0005, F174, pool-03).
-    let second = run(kage(&env).args(["serve", "--bind", &format!("127.0.0.1:{}", free_port())]));
+    let second = run(kage(&env).args(["serve", "--bind", "127.0.0.1:0"]));
     assert_eq!(second.status.code(), Some(1));
     assert!(
         text(&second.stderr).contains("another kage server is running on this database"),
         "{}",
         text(&second.stderr)
     );
-    assert!(healthy(), "the first server stopped answering");
+    assert!(server.healthy(), "the first server stopped answering");
 
     // A policy file turns invalid while the server runs: it keeps serving,
     // and the alert is stored as a health event.
@@ -474,7 +434,7 @@ async fn migrate_then_serve_and_survive_a_policy_file_turning_invalid() {
         "{details}"
     );
     assert!(
-        healthy(),
+        server.healthy(),
         "the server stopped answering after the invalid reload"
     );
 
@@ -494,26 +454,11 @@ async fn migrate_then_serve_and_survive_a_policy_file_turning_invalid() {
         policies.join("domains.yaml"),
     )
     .unwrap();
-    let log = dir.path().join("again.log");
-    let again = format!("127.0.0.1:{}", free_port());
-    let _again = Server(
-        kage(&env)
-            .args(["serve", "--bind", &again])
-            .stdout(Stdio::null())
-            .stderr(std::fs::File::create(&log).unwrap())
-            .spawn()
-            .unwrap(),
-    );
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !run(kage(&[]).args(["healthcheck", "--addr", &again]))
-        .status
-        .success()
-    {
-        assert!(
-            Instant::now() < deadline,
-            "a server started after a kill does not answer: {}",
-            std::fs::read_to_string(&log).unwrap_or_default()
-        );
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    // Its port is another process's by now, so it says so and is started once
+    // more on others: no test here fails for a port it saw free (F294).
+    let held = TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken = held.local_addr().unwrap().to_string();
+    let mut again = Server::start_on(kage, &env, taken.clone());
+    again.until_healthy();
+    assert_ne!(again.address, taken);
 }
