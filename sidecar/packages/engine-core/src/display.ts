@@ -1,5 +1,5 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { promisify } from 'node:util';
 
 import type { ClaimedOs } from '@kage/contract';
@@ -16,14 +16,26 @@ export const FIRST_DISPLAY = 100;
 /** How many display numbers are tried before giving up. */
 const DISPLAY_RANGE = 200;
 
-/** How long an X server may take to create its socket. */
+/** How long an X server may take until it answers a client. */
 const START_TIMEOUT_MS = 10_000;
 
 const socketOf = (display: number) => `/tmp/.X11-unix/X${display}`;
 const lockOf = (display: number) => `/tmp/.X${display}-lock`;
+/** What an X server writes its lock as before it has the number; one it finds there costs it up to 6 s. */
+const newLockOf = (display: number) => `/tmp/.tX${display}-lock`;
 
 /** How many numbers another X server took first are passed over before a start gives up. */
 const TAKEN_RETRIES = 10;
+
+/** The pid an X server wrote into a lock file, or `null` where there is none. */
+function pidIn(lock: string): number | null {
+  try {
+    const pid = Number(readFileSync(lock, 'utf8').trim());
+    return Number.isInteger(pid) && pid > 0 ? pid : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * The live process that holds a display: the pid Xvfb wrote into its lock
@@ -31,13 +43,8 @@ const TAKEN_RETRIES = 10;
  * that starts then takes the stale lock over).
  */
 function holderOf(display: number): number | null {
-  let pid: number;
-  try {
-    pid = Number(readFileSync(lockOf(display), 'utf8').trim());
-  } catch {
-    return null;
-  }
-  if (!Number.isInteger(pid) || pid <= 0) {
+  const pid = pidIn(lockOf(display));
+  if (pid === null) {
     return null;
   }
   try {
@@ -57,6 +64,34 @@ function holderOf(display: number): number | null {
 class DisplayTaken extends EngineError {
   constructor(readonly display: number) {
     super('browser_launch_failed', `the display :${display} is another X server's`);
+  }
+}
+
+/**
+ * An X server that ran and did not come up in its time (F296): another one
+ * may, on another number.
+ */
+class DisplayNotUp extends EngineError {
+  constructor(message: string, options?: ErrorOptions) {
+    super('browser_launch_failed', message, options);
+  }
+}
+
+/**
+ * Removes what a server that ended without cleaning up (it was killed) left
+ * of the number it held: with its files there the number would never be
+ * given out again. Another server's are not touched.
+ */
+function sweep(display: number, pid: number | undefined): void {
+  if (pid === undefined) {
+    return;
+  }
+  if (pidIn(newLockOf(display)) === pid) {
+    rmSync(newLockOf(display), { force: true });
+  }
+  if (pidIn(lockOf(display)) === pid) {
+    rmSync(socketOf(display), { force: true });
+    rmSync(lockOf(display), { force: true });
   }
 }
 
@@ -83,10 +118,14 @@ export interface DisplayGeometry {
 export class DisplayPool {
   private readonly taken = new Set<number>();
 
-  /** @param isFree whether a display number is unused on this machine; injectable for tests. */
+  /**
+   * @param isFree whether a display number is unused on this machine; injectable for tests.
+   * @param startWithinMs how long one server may take until it answers; injectable for tests.
+   */
   constructor(
     private readonly isFree: (display: number) => boolean = (display) =>
-      !existsSync(socketOf(display)) && !existsSync(lockOf(display)),
+      ![socketOf, lockOf, newLockOf].some((file) => existsSync(file(display))),
+    private readonly startWithinMs: number = START_TIMEOUT_MS,
   ) {}
 
   /**
@@ -117,24 +156,51 @@ export class DisplayPool {
    * one whose Xvfb lost went on to prepare the other's display (a
    * `setxkbmap` there hung for its 10 s on a GitHub runner).
    *
+   * A server that does not come up in its time is ended, and one more is
+   * started on another number (F296). The first start on a machine reads
+   * some 180 MB from the disk, nearly all of it Mesa and LLVM between
+   * listening and answering; what it read by then the second one finds in
+   * memory. Both together have 20 s to come up, where the browser's launch
+   * after them has 60 s or more.
+   *
    * @throws {EngineError} `browser_launch_failed` as {@link startXvfb} does,
-   *   or when every number tried was another server's.
+   *   when every number tried was another server's, or when the second
+   *   server did not come up either.
    */
   async start(
     geometry: DisplayGeometry,
     options: DisplayOptions = {},
   ): Promise<{ readonly number: number; readonly display: VirtualDisplay }> {
-    for (let passed = 0; ; passed += 1) {
-      const number = this.acquire();
-      try {
-        return { number, display: await startXvfb(number, geometry, options) };
-      } catch (error) {
-        // Given back either way: while another server holds it, its lock
-        // keeps `acquire` off it, and the next number is tried.
-        this.release(number);
-        if (!(error instanceof DisplayTaken) || passed >= TAKEN_RETRIES) {
-          throw error;
+    let slow: { readonly number: number; readonly error: DisplayNotUp } | null = null;
+    try {
+      for (let passed = 0; ;) {
+        const number = this.acquire();
+        try {
+          const display = await startXvfb(number, geometry, options, this.startWithinMs);
+          return { number, display };
+        } catch (error) {
+          if (error instanceof DisplayNotUp && slow === null) {
+            // Its number is kept until the other start is over.
+            slow = { number, error };
+            continue;
+          }
+          // Given back either way: while another server holds it, its lock
+          // keeps `acquire` off it, and the next number is tried.
+          this.release(number);
+          if (error instanceof DisplayNotUp && slow !== null) {
+            throw new DisplayNotUp(`${error.message}; before it, ${slow.error.message}`, {
+              cause: error,
+            });
+          }
+          if (!(error instanceof DisplayTaken) || passed >= TAKEN_RETRIES) {
+            throw error;
+          }
+          passed += 1;
         }
+      }
+    } finally {
+      if (slow !== null) {
+        this.release(slow.number);
       }
     }
   }
@@ -346,20 +412,25 @@ export function setxkbmapArguments(layout: string): string[] {
 
 /**
  * Starts an X virtual framebuffer with one screen of the given geometry and
- * waits until it accepts clients.
+ * waits until it answers a client. It listens some time before it does:
+ * until then it loads Mesa and compiles its keyboard, and heeds no
+ * `SIGTERM` (F296).
  *
  * The server listens on its Unix socket only, never on TCP. The display is
  * up when its lock names this Xvfb and the server answers a client; a lock
  * of another live process means another server holds the number, and this
  * one stops (see {@link DisplayPool.start}).
  *
+ * @param withinMs how long the server may take until it answers.
  * @throws {EngineError} `browser_launch_failed` when Xvfb is missing, exits
- *   or does not come up in time, or when the display cannot be prepared.
+ *   or does not come up in time (the message says how far it came), or when
+ *   the display cannot be prepared.
  */
 export async function startXvfb(
   display: number,
   geometry: DisplayGeometry,
   options: DisplayOptions = {},
+  withinMs: number = START_TIMEOUT_MS,
 ): Promise<VirtualDisplay> {
   const name = `:${display}`;
   const screen = `${geometry.width}x${geometry.height}x${geometry.depth}`;
@@ -369,6 +440,10 @@ export async function startXvfb(
   let stderr = '';
   child.stderr.on('data', (chunk: Buffer) => {
     stderr = (stderr + chunk.toString('utf8')).slice(-2000);
+  });
+  const lastLine = () => stderr.trim().split('\n').at(-1) ?? '';
+  child.once('exit', () => {
+    sweep(display, child.pid);
   });
 
   const failure = new Promise<never>((_resolve, reject) => {
@@ -383,7 +458,7 @@ export async function startXvfb(
       reject(
         new EngineError(
           'browser_launch_failed',
-          `Xvfb ${name} (${screen}) exited with ${code ?? signal ?? 'no status'}: ${stderr.trim().split('\n').at(-1) ?? ''}`,
+          `Xvfb ${name} (${screen}) exited with ${code ?? signal ?? 'no status'}: ${lastLine()}`,
         ),
       );
     });
@@ -392,12 +467,17 @@ export async function startXvfb(
   // after a clean stop must not become an unhandled rejection.
   failure.catch(() => undefined);
 
-  const deadline = Date.now() + START_TIMEOUT_MS;
-  const later = async () => {
-    if (Date.now() > deadline) {
-      throw new EngineError(
-        'browser_launch_failed',
-        `Xvfb ${name} did not come up within ${START_TIMEOUT_MS} ms`,
+  const started = Date.now();
+  const deadline = started + withinMs;
+  // How far it came, for the error (F296).
+  const reached: string[] = [];
+  const reaches = (stage: string) => {
+    reached.push(`${stage} after ${Date.now() - started} ms`);
+  };
+  const later = async (missing: string) => {
+    if (Date.now() >= deadline) {
+      throw new DisplayNotUp(
+        `Xvfb ${name} did not come up within ${withinMs} ms (${[...reached, `no ${missing}`].join(', ')}; its last line: ${lastLine() || 'none'})`,
       );
     }
     await new Promise((resolve) => setTimeout(resolve, 25));
@@ -409,11 +489,16 @@ export async function startXvfb(
       if (holder !== null && holder !== child.pid) {
         throw new DisplayTaken(display);
       }
-      if (holder === child.pid && existsSync(socketOf(display))) {
+      if (holder === child.pid) {
         break;
       }
-      await later();
+      await later('lock of its own');
     }
+    reaches('lock');
+    while (!existsSync(socketOf(display))) {
+      await later('socket');
+    }
+    reaches('socket');
     // The socket is there once the server listens; it answers once it has
     // started.
     for (;;) {
@@ -427,7 +512,7 @@ export async function startXvfb(
       if (answered) {
         break;
       }
-      await later();
+      await later('answer');
     }
   })();
 
@@ -443,6 +528,10 @@ export async function startXvfb(
       hint = await announceWorkArea(name, options.workArea);
     }
   } catch (error) {
+    if (error instanceof DisplayNotUp) {
+      // It serves nobody and would not heed a `SIGTERM` yet.
+      child.kill('SIGKILL');
+    }
     await stopProcess(child);
     // An Xvfb that found the display held exits on its own: it is the
     // other server's number all the same.
