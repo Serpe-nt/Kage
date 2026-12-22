@@ -187,11 +187,14 @@ export function judgeSannysoft(
 /**
  * A share CreepJS prints for a label, in either wording: `31% like headless`
  * or `like headless: 31%`. Number and label must be on one line: the number
- * of the line above belongs to another label.
+ * of the line above belongs to another label. A number is read from its
+ * first digit.
  */
 function percent(text: string, label: string): number | null {
   const escaped = label.replace(/\s+/g, '[ \\t]+');
-  const before = new RegExp(String.raw`(\d+(?:\.\d+)?)[ \t]*%[ \t]*${escaped}\b`, 'i').exec(text);
+  const before = new RegExp(String.raw`(?<!\d)(\d+(?:\.\d+)?)[ \t]*%[ \t]*${escaped}\b`, 'i').exec(
+    text,
+  );
   const after = new RegExp(String.raw`\b${escaped}[ \t]*:[ \t]*(\d+(?:\.\d+)?)[ \t]*%`, 'i').exec(
     text,
   );
@@ -210,7 +213,7 @@ export function judgeCreepjs(text: string, page: string, weight: number): Findin
   // "like headless" contains "headless": take it out before reading the other.
   const likeHeadless = percent(text, 'like headless');
   const withoutLike = text.replace(
-    /\d+(?:\.\d+)?[ \t]*%[ \t]*like[ \t]+headless|like[ \t]+headless[ \t]*:[ \t]*\d+(?:\.\d+)?[ \t]*%/gi,
+    /(?<!\d)\d+(?:\.\d+)?[ \t]*%[ \t]*like[ \t]+headless|like[ \t]+headless[ \t]*:[ \t]*\d+(?:\.\d+)?[ \t]*%/gi,
     ' ',
   );
   const headless = percent(withoutLike, 'headless');
@@ -235,7 +238,7 @@ export function judgeCreepjs(text: string, page: string, weight: number): Findin
     });
   }
   const lies = /\blies\s*\((\d+)\)/i.exec(text);
-  if (lies?.[1] !== undefined || /\blies\s*:?\s*none\b/i.test(text)) {
+  if (lies?.[1] !== undefined || /\blies\s*(?::\s*)?none\b/i.test(text)) {
     const count = lies?.[1] === undefined ? 0 : Number.parseInt(lies[1], 10);
     list.check('creepjs.lies', count === 0, false, String(count), '0');
   }
