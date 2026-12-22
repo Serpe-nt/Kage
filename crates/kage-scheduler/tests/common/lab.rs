@@ -236,6 +236,11 @@ pub struct SidecarState {
     /// Pages whose scrolling ends elsewhere than at the depth asked for:
     /// by URL, how far down it came and why it ended there.
     pub scrolls: HashMap<String, (f64, String)>,
+    /// Addresses whose link the page that holds it shows no more.
+    pub unlinked: HashSet<String>,
+    /// The entries a page's own script adds to the tab once it is read, by
+    /// the page's URL (`history.pushState`).
+    pub adds: HashMap<String, Vec<String>>,
     /// Requests, by operation, in order.
     pub generated: Vec<Value>,
     pub opened: Vec<Value>,
@@ -431,7 +436,9 @@ impl SidecarResponder {
     /// contract since 1.3.0): how it arrived, the patience it was given
     /// and where its scrolling ended. A link on a page the persona has been
     /// reading is clicked when the tab holds that page, the open one or at
-    /// most `max_backs` before it; else the address is typed.
+    /// most `max_backs` before it; else the address is typed, and the report
+    /// says how far the persona went back where it found the page and not
+    /// the link.
     fn behave(state: &mut SidecarState, context: &str, asked: &Value, page: &mut Value) {
         let behavior = &asked["behavior"];
         let url = asked["url"].as_str().unwrap_or_default().to_owned();
@@ -472,6 +479,13 @@ impl SidecarResponder {
                 .position(|held| held == from)
         });
         page["behavior"]["entry"] = match (strategy, backs) {
+            ("link", Some(backs)) if state.unlinked.contains(&url) => {
+                tab.truncate(tab.len() - backs);
+                json!({
+                    "strategy": "link", "outcome": "fell_back", "from_url": from,
+                    "referer": null, "backs": backs,
+                })
+            }
             ("link", Some(backs)) => {
                 tab.truncate(tab.len() - backs);
                 json!({
@@ -481,7 +495,7 @@ impl SidecarResponder {
             }
             ("link", None) if in_the_tab => json!({
                 "strategy": "link", "outcome": "fell_back", "from_url": from,
-                "referer": null, "backs": 0,
+                "referer": null, "backs": null,
             }),
             ("link", None) => json!({
                 "strategy": "link", "outcome": "arrived", "from_url": from,
@@ -532,6 +546,9 @@ impl SidecarResponder {
             page["final_url"].as_str(),
         ) {
             at.clone_into(shown);
+        }
+        if let (Some(added), Some(tab)) = (state.adds.get(&url), state.tabs.get_mut(context)) {
+            tab.extend(added.iter().cloned());
         }
         let mut asked = body;
         asked["context_id"] = json!(context);
@@ -790,6 +807,8 @@ impl MockSidecar {
             stalled: false,
             stalled_asks: 0,
             worn: HashSet::new(),
+            unlinked: HashSet::new(),
+            adds: HashMap::new(),
             in_browser: HashMap::new(),
             on_flow: None,
             exported: Vec::new(),

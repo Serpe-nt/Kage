@@ -632,6 +632,12 @@ interface AskedDocument {
   answered: boolean;
 }
 
+/**
+ * What `documents` says in place of those that came while the page was read
+ * and find no place in it: no address, so that Kage refuses the page, as
+ * nobody can say which of them was read (F53).
+ */
+const UNLISTED_DOCUMENTS = `more than ${String(MAX_PAGE_DOCUMENTS)} documents while the page was read`;
 /** Stands in `documents` for an address the list cannot name: no address, so that Kage refuses the page. */
 const OVERLONG_DOCUMENT = `an address of more than ${String(MAX_URL_LENGTH)} characters`;
 
@@ -2872,10 +2878,12 @@ export class PageSession {
   /**
    * The documents as a result names them, whose address is `finalUrl`: at
    * most as many as a result may, and those the tab asked for since the
-   * page was read before any other, the one that was read first of all. One
+   * page was read before any other. Where these alone are more, any of them
+   * may be the one that was read: the first ones and the last are named, and
+   * between them words Kage reads as no address and refuses. One
    * of these may have an address longer than the result may name:
    * `final_url` names it, or, where a script wrote another one over it,
-   * words Kage reads as no address and refuses.
+   * such words too.
    */
   private namedDocuments(
     finalUrl: string,
@@ -2886,8 +2894,13 @@ export class PageSession {
     const read = this.documentsSince.slice(from);
     const list = [
       ...before.slice(0, Math.max(0, MAX_PAGE_DOCUMENTS - read.length)),
-      ...read.slice(0, 1),
-      ...read.slice(1).slice(1 - MAX_PAGE_DOCUMENTS),
+      ...(read.length <= MAX_PAGE_DOCUMENTS
+        ? read
+        : [
+            ...read.slice(0, MAX_PAGE_DOCUMENTS - 2),
+            { url: UNLISTED_DOCUMENTS, answered: true },
+            ...read.slice(-1),
+          ]),
     ];
     let cut = this.documentsCut || list.length < this.documentsSince.length;
     this.documentsSince = list;
@@ -4170,8 +4183,10 @@ export class PageSession {
         this.parts.log.info({ missed, backs }, 'the link of the open page was not clicked');
       }
       this.freshOnNavigation = 'never';
-      // What the page made of a click may be entries of its own in the tab.
-      return report('link_not_found', null, missed === null ? null : backs);
+      // How far it went back says what the tab holds only where it stood on
+      // the page: a tab that does not hold it there has entries of its own,
+      // and so may a page that was clicked on.
+      return report('link_not_found', null, missed === 'no_such_link' ? backs : null);
     };
     const wanted = plainAddress(from);
     const left = () => Math.max(1, deadline - Date.now());
@@ -4443,13 +4458,15 @@ export class PageSession {
     const whichShown = () =>
       this.read<{ from: string | null; born: number }>(READ_SHOWN, hold).catch(() => null);
     const listing = loaded && this.entering === null;
+    if (listing) {
+      // From the first look on, any document may be the one that is read.
+      this.readingFrom = Math.max(0, this.documentsSince.length - 1);
+    }
     const latest = this.documentsSince.at(-1);
     const readFrom = listing ? await whichShown() : null;
     const movedAlready = this.documentsSince.at(-1) !== latest;
     if (listing) {
       this.showsDocument(readFrom?.from ?? null);
-      // Its text is read from here on.
-      this.readingFrom = Math.max(0, this.documentsSince.length - 1);
     }
     const listed = this.documentsSince.at(-1);
     let domHtml: string | null = null;

@@ -1995,6 +1995,77 @@ async fn nothing_is_gone_back_over_after_a_page_that_took_two_attempts() {
     api.shut_down().await;
 }
 
+/// The third review of #124's follow-up: what the browser says of how far
+/// the persona went back is what the crawl's record of the tab becomes.
+/// Where it stood on the listing and found no link, what it went back over is
+/// gone from the tab. Where it did not find the listing there, the tab holds
+/// entries the crawl never saw, and nothing is gone back over, also where the
+/// address it typed was answered with a file.
+#[tokio::test]
+async fn the_tab_is_what_the_browser_says_of_the_way_back() {
+    for (written, file) in [(false, false), (false, true), (true, false), (true, true)] {
+        let case = format!("written: {written}, file: {file}");
+        let mut api = Api::start_with(2, 149, BROWSER_FAST, quick).await;
+        let site = [
+            leaf("/", &["/one", "/typed", "/after"]),
+            leaf("/one", &[]),
+            leaf("/typed", &[]),
+            leaf("/after", &[]),
+        ];
+        show(&api, &site);
+        api.lab.chromium.with(|sidecar| {
+            if written {
+                // Its script adds an entry once the page was read.
+                let added = vec![Api::url("/closed/view")];
+                sidecar.adds.insert(Api::url("/one"), added);
+            } else {
+                sidecar.unlinked.insert(Api::url("/typed"));
+            }
+            if file {
+                let saved = json!({
+                    "error": {
+                        "code": "aborted",
+                        "message": "the address led to no page: a download is starting",
+                        "net_error": null,
+                    },
+                    "status": null, "title": null, "headers": [], "dom_html": null,
+                    "raw_body": null, "links": null,
+                });
+                sidecar.pages.insert(Api::url("/typed"), saved);
+            }
+        });
+        let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+        let body = json!({
+            "type": "crawl", "seeds": [Api::url("/")], "max_depth": 1,
+            "defaults": { "level": 3 },
+        });
+        let reply = api.post(&token, "/v1/jobs", &body).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        let id = reply.json()["id"].as_str().unwrap().to_owned();
+        let work = api.work();
+        let done = api.job_until(&token, &id, ended).await;
+        assert_eq!(done["state"], "succeeded", "{case}: {done}");
+        let items = api.job_items(&token, &id).await;
+        assert_eq!(paths(&items), ["/", "/one", "/typed", "/after"], "{case}");
+        let link = |max_backs: u32| {
+            json!({
+                "strategy": "link", "from_url": Api::url("/"), "from_open_page": true,
+                "max_backs": max_backs, "fallback": "none",
+            })
+        };
+        assert_eq!(entries_to(&api, "/typed"), [link(1)], "{case}");
+        let after = if written {
+            json!({ "strategy": "direct" })
+        } else {
+            // Behind the page that was typed, or open where a file was.
+            link(u32::from(!file))
+        };
+        assert_eq!(entries_to(&api, "/after"), [after], "{case}");
+        work.stop().await;
+        api.shut_down().await;
+    }
+}
+
 /// F53: nor after a page that was tried and put off: the pages that are read
 /// before its retry find its first attempt in the tab. So it is when another
 /// worker takes the crawl up, whatever the one before wrote down of the tab.

@@ -50,7 +50,7 @@
 //! Both paths end at the classifier with the signatures in force. A
 //! success postpones the next health probe of the proxy it went through.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -84,6 +84,8 @@ use kage_http::{
 };
 use kage_persona::identity::http_spec;
 use kage_persona::{ContextRuns, PersonaError, PersonaManager, Via, probe_context};
+use tokio::task::JoinSet;
+use tracing::Instrument as _;
 use url::Url;
 
 use crate::forwarder::{Caller, Denial, Denials, ForwarderEgress, Meter, PlainRoute};
@@ -1312,41 +1314,58 @@ fn entry_from(from: &Url, max_backs: u32) -> Entry {
     }
 }
 
-/// How long looking up the names of one page may take, all of them
-/// together: its persona is held meanwhile, and a page can send its tab to
-/// any number of names whose servers never answer.
+/// How long looking up the names of one page, or of all the pages of one
+/// flow, may take together: the persona is held meanwhile, and a page can
+/// send its tab to any number of names whose servers never answer.
 const NAMES_WITHIN: Duration = Duration::from_secs(10);
 
+/// How many of those names are looked up at the same time.
+const NAMES_AT_ONCE: usize = 8;
+
 /// What the guard says of the addresses of every name in `hops`, each looked
-/// up once and all of them `within` a time. The names of what answered come
-/// first, so that names nothing answered at take no time from them. One that
-/// is not looked up in that time counts as one with no address.
+/// up once, [`NAMES_AT_ONCE`] at a time and all of them `within` a time. The
+/// names of what answered come first, so that names nothing answered at take
+/// no time from them. A name that was not looked up in that time is not in
+/// the answer: nothing is known of it.
 async fn judged_names(
-    resolver: &dyn HopResolver,
+    resolver: &Arc<dyn HopResolver>,
     hops: &[(usize, Url, bool)],
     security: SsrfPolicy,
     within: Duration,
 ) -> HashMap<String, Result<(), SsrfDenial>> {
     let until = tokio::time::Instant::now() + within;
     let (silent, answered): (Vec<_>, Vec<_>) = hops.iter().partition(|(_, _, silent)| *silent);
+    let mut known = HashSet::new();
+    let mut waiting = answered
+        .into_iter()
+        .chain(silent)
+        .filter_map(|(_, url, _)| {
+            let target = check_url(url, security).ok()?;
+            let name = target.name()?.to_owned();
+            known.insert(name.clone()).then_some((name, target))
+        });
     let mut judged = HashMap::new();
-    for (_, url, _) in answered.into_iter().chain(silent) {
-        let Ok(target) = check_url(url, security) else {
-            continue;
-        };
-        let Some(name) = target.name().filter(|name| !judged.contains_key(*name)) else {
-            continue;
-        };
-        let verdict = if tokio::time::Instant::now() < until {
-            let looking = kage_http::check_target_addresses(resolver, &target);
-            tokio::time::timeout_at(until, looking).await.ok()
-        } else {
-            None
-        };
-        let verdict = verdict.unwrap_or_else(|| Err(SsrfDenial::Unresolved(name.to_owned())));
-        judged.insert(name.to_owned(), verdict);
+    let mut looking = JoinSet::new();
+    loop {
+        while looking.len() < NAMES_AT_ONCE
+            && let Some((name, target)) = waiting.next()
+        {
+            let resolver = Arc::clone(resolver);
+            let lookup = async move {
+                let verdict = kage_http::check_target_addresses(resolver.as_ref(), &target).await;
+                (name, verdict)
+            };
+            looking.spawn(lookup.in_current_span());
+        }
+        match tokio::time::timeout_at(until, looking.join_next()).await {
+            Ok(Some(Ok((name, verdict)))) => {
+                judged.insert(name, verdict);
+            }
+            Ok(Some(Err(error))) => tracing::warn!(%error, "the lookup of a name broke off"),
+            // What still runs is dropped with the set.
+            Ok(None) | Err(_) => return judged,
+        }
     }
-    judged
 }
 
 /// How a page the browser returned was reached, as its entry reports it.
@@ -2151,14 +2170,31 @@ impl PathExecutor {
     /// resolves.
     async fn denied_by_address(&self, hops: Vec<(usize, Url, bool)>) -> Option<DeniedHop> {
         let resolver = self.manager.http().resolver()?;
-        let names = judged_names(resolver.as_ref(), &hops, self.security, NAMES_WITHIN).await;
+        let names = judged_names(resolver, &hops, self.security, NAMES_WITHIN).await;
         for (hop, url, unanswered) in hops {
             // What the URL check refuses was refused before this.
             let Ok(target) = check_url(&url, self.security) else {
                 continue;
             };
-            let Some(Err(reason)) = target.name().and_then(|name| names.get(name)) else {
+            let Some(name) = target.name() else {
                 continue;
+            };
+            let reason = match names.get(name) {
+                Some(Ok(())) => continue,
+                Some(Err(reason)) => reason.clone(),
+                // Of a site that is not there nothing more is asked.
+                None if unanswered => continue,
+                None => {
+                    // No word on whether the name exists: a slow resolver,
+                    // or a page with very many slow names.
+                    tracing::warn!(
+                        hop,
+                        host = name,
+                        within_s = NAMES_WITHIN.as_secs(),
+                        "the time for looking up the names a browser reached ran out before this one"
+                    );
+                    SsrfDenial::Unresolved(name.to_owned())
+                }
             };
             if unanswered && matches!(reason, SsrfDenial::Unresolved(_)) {
                 // Another address of the name may have answered.
@@ -2173,7 +2209,7 @@ impl PathExecutor {
             return Some(DeniedHop {
                 hop,
                 url: url.to_string(),
-                reason: reason.clone(),
+                reason,
             });
         }
         None
@@ -3008,7 +3044,7 @@ fn sent_origin(location: &str) -> String {
 #[cfg(test)]
 mod tests {
     use std::net::IpAddr;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     use async_trait::async_trait;
@@ -3025,29 +3061,48 @@ mod tests {
     use url::Url;
 
     use super::{
-        AttemptOutput, BehaviorWish, NAMES_WITHIN, PathExecutor, Reached, behavior_for,
-        blame_the_proxy, denied_by_forwarder, draw_dwell, entry_from, hosts_of, judged_names,
-        origin_of, reached_of, step_failure, whose_failure,
+        AttemptOutput, BehaviorWish, NAMES_AT_ONCE, NAMES_WITHIN, PathExecutor, Reached,
+        behavior_for, blame_the_proxy, denied_by_forwarder, draw_dwell, entry_from, hosts_of,
+        judged_names, origin_of, reached_of, step_failure, whose_failure,
     };
     use crate::forwarder::{Caller, Denials, PlainRoute};
 
-    /// Names whose servers never answer (`dead-*`: five seconds each, as the
-    /// host's resolver waits), and others that are public at once.
+    /// Names whose servers never answer (`dead-*`: four seconds each), names
+    /// that take 600 ms (`slow-*`), and others that are public at once.
     #[derive(Debug, Default)]
     struct SlowNames {
         asked: Mutex<Vec<String>>,
+        /// How many are looked up now, and the most there were.
+        running: Mutex<(usize, usize)>,
     }
 
     #[async_trait]
     impl HopResolver for SlowNames {
         async fn resolve(&self, host: &str) -> Result<Vec<IpAddr>, String> {
             self.asked.lock().unwrap().push(host.to_owned());
-            if host.starts_with("dead-") {
-                tokio::time::sleep(Duration::from_secs(5)).await;
+            {
+                let mut running = self.running.lock().unwrap();
+                running.0 += 1;
+                running.1 = running.1.max(running.0);
+            }
+            let dead = host.starts_with("dead-");
+            if dead {
+                tokio::time::sleep(Duration::from_secs(4)).await;
+            } else if host.starts_with("slow-") {
+                tokio::time::sleep(Duration::from_millis(600)).await;
+            }
+            self.running.lock().unwrap().0 -= 1;
+            if dead {
                 return Err("no answer".to_owned());
             }
             Ok(vec![IpAddr::from([93, 184, 216, 34])])
         }
+    }
+
+    /// A hop at a name of `example.org`, and whether nothing answered there.
+    fn hop(at: usize, name: &str, silent: bool) -> (usize, Url, bool) {
+        let url = Url::parse(&format!("https://{name}.example.org/{at}")).unwrap();
+        (at, url, silent)
     }
 
     /// The second review of #124's follow-up: a page that sent its tab to
@@ -3056,11 +3111,8 @@ mod tests {
     /// up all the same, and a name once.
     #[tokio::test(start_paused = true)]
     async fn the_names_of_a_page_are_looked_up_once_and_within_one_time() {
-        let names = SlowNames::default();
-        let hop = |at: usize, name: &str, silent: bool| {
-            let url = Url::parse(&format!("https://{name}.example.org/{at}")).unwrap();
-            (at, url, silent)
-        };
+        let names = Arc::new(SlowNames::default());
+        let resolver: Arc<dyn HopResolver> = names.clone();
         let mut hops: Vec<_> = (0..60)
             .map(|at| hop(at, &format!("dead-{at}"), true))
             .collect();
@@ -3069,18 +3121,37 @@ mod tests {
         hops.push(hop(71, "landing", false));
         let begun = tokio::time::Instant::now();
 
-        let judged = judged_names(&names, &hops, SsrfPolicy::default(), NAMES_WITHIN).await;
+        let judged = judged_names(&resolver, &hops, SsrfPolicy::default(), NAMES_WITHIN).await;
 
         assert_eq!(begun.elapsed(), NAMES_WITHIN);
         assert_eq!(judged["landing.example.org"], Ok(()));
+        // Eight at a time, four seconds each: two rounds are done and the
+        // third is cut off. Of a name that was cut off nothing is said.
         for at in 0..60 {
             let name = format!("dead-{at}.example.org");
-            assert_eq!(judged[&name], Err(SsrfDenial::Unresolved(name.clone())));
+            let said = (at < 16).then(|| Err(SsrfDenial::Unresolved(name.clone())));
+            assert_eq!(judged.get(&name), said.as_ref(), "{name}");
         }
         let asked = names.asked.lock().unwrap().clone();
-        // Two take the ten seconds, and none is asked for after them.
-        let in_time = ["landing", "dead-0", "dead-1"].map(|name| format!("{name}.example.org"));
-        assert_eq!(asked, in_time);
+        assert_eq!(asked[0], "landing.example.org");
+        let once: std::collections::BTreeSet<&String> = asked.iter().collect();
+        assert_eq!((once.len(), asked.len()), (25, 25), "{asked:?}");
+        assert_eq!(names.running.lock().unwrap().1, NAMES_AT_ONCE);
+    }
+
+    /// The third review: a flow over twenty hosts whose names take a while
+    /// is no flow over names that do not exist.
+    #[tokio::test(start_paused = true)]
+    async fn the_names_of_a_long_flow_are_looked_up_in_time() {
+        let resolver: Arc<dyn HopResolver> = Arc::new(SlowNames::default());
+        let hops: Vec<_> = (0..20)
+            .map(|at| hop(at, &format!("slow-{at}"), false))
+            .collect();
+        let begun = tokio::time::Instant::now();
+        let judged = judged_names(&resolver, &hops, SsrfPolicy::default(), NAMES_WITHIN).await;
+        assert_eq!(judged.len(), 20);
+        assert!(judged.values().all(Result::is_ok), "{judged:?}");
+        assert_eq!(begun.elapsed(), Duration::from_millis(1800));
     }
 
     #[test]
