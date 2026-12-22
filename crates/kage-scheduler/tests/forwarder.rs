@@ -1849,6 +1849,14 @@ async fn with_resolve_on_host_every_name_relayed_through_a_proxy_is_judged_by_it
     }
     let unknown = of("unknown.kage.test").expect("a name with no address is kept");
     assert!(unknown.reason.contains("unknown.kage.test"), "{unknown:?}");
+    // Where nothing answered, a name with no address is no refusal, and one
+    // with an address in a denied range is (F53).
+    let where_silent = |name: &str| {
+        let hosts = [name.to_owned()];
+        denials.since_of(Caller::Persona(id(0)), mark, &hosts, &hosts)
+    };
+    assert_eq!(where_silent("unknown.kage.test"), None);
+    assert!(where_silent("lan.kage.test").is_some());
     assert_eq!(
         denials.since(Caller::Persona(id(1)), mark, &["lan.kage.test".to_owned()]),
         None

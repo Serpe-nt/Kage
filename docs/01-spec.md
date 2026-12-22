@@ -1608,9 +1608,9 @@ from an older sidecar, §10.4). The request schemas are strict: a
 sidecar of before 1.9.0 answers `400` to a flow, since Kage always names
 `max_body_bytes` (the job's, else the operator's), so sidecars and Kage
 are upgraded together. F53 added the documents a page's tab asked for
-(1.11.0: `documents` and `documents_truncated` of a page result, §14, and
-`unanswered_saved`, which tells a file from an address that never
-answered); a page of a sidecar of before reads as one that names none.
+(1.11.0: `documents`, `documents_truncated` and `documents_unanswered`,
+the places of those no answer came for, of a page result, §14); a page of
+a sidecar of before reads as one that names none.
 
 A breaking change of the contract needs a new major of the contract
 version; `just contract-check` compares the committed document with the
@@ -3029,7 +3029,11 @@ address it showed last, which its page's script may have written there
 entries back, the crawl looks at the address of every entry on the way
 there: where `deny` names one, or a `robots.txt` that is held and enforced
 disallows it, what it knows of the tab is dropped and the next address is
-typed, as where the tab holds nothing more (F53).
+typed, as where the tab holds nothing more (F53). That look is taken before
+the page's first attempt. Once a browser made one, every later one in a
+browser (a retry, a page that waited and is sent again) has its address
+typed: the attempt before it may have left the page with the link, and going
+back to it would ask for the address its script wrote.
 
 **One visitor per site.** A site is a registrable domain (the public
 suffix list that `kage-http` pins). One persona reads it, and every page
@@ -3481,12 +3485,14 @@ never fetch what the file disallows, keep to its `Crawl-delay`).
     of the page result, since contract 1.11.0), which is the address
     asked for, every hop of a redirect, every page a script, a `meta`
     refresh, a form or the persona's answer to a consent dialog (§10.4)
-    sent the tab to while it was open, each in turn, and last the document the page shows, also where the browser had it
-    without asking (prerendered, or kept in its cache); and every HTTP
+    sent the tab to while it was open, each in turn, and last the document
+    the page was read from, also where the browser had it without asking
+    (prerendered, or kept in its cache); and every HTTP
     redirect of the page's main navigation, which Chrome does not all
     hand the driver (F167). An address a script only wrote into the
     address bar (`history.pushState`, `replaceState`) asked the site for
     nothing and is not judged: the page was read from the last document.
+    Nor is a link to an app (`tel:`, `whatsapp:`), which asks no site.
     A script can do so within its document's origin only, so an address
     shown of another origin is judged whether or not a document names
     it. With an entry by `link` or `search_engine` that loads the page it
@@ -3497,23 +3503,31 @@ never fetch what the file disallows, keep to its `Crawl-delay`).
     Where a sidecar names no documents, or not all of them, the address
     the page showed is judged as one asked for, beside the redirects and
     the documents it does name: the cautious choice. It names not all
-    where there were more than 64, one had an address longer than 8192
-    characters, the page did not say which document it is, or Kage cannot
-    read one as an address. So it is where a job's page is taken up
+    where there were more than 64 (the last one always has its place), one
+    had an address longer than 8192 characters, the page did not say which
+    document it is, the tab moved on while the page was read, or Kage
+    cannot read one as an address, which the SSRF guard refuses besides
+    (§19). So it is where a job's page is taken up
     again: the attempt stores the address shown and not that a script
     wrote it, and the last document as a hop where a script wrote over
     another one than the address asked for.
-    *An address the tab was sent to last and that never answered*
-    (`unanswered_url`), of which nothing was read, is judged by what is
-    known alone, since the tab did ask for it: the crawl's `deny`, and a
-    `robots.txt` Kage holds. Its file is not asked for; one that is
-    missing or could not be had neither refuses the page nor lets it
-    wait, and neither does a policy that conflicts with the request's
-    `robots`. It is no page the persona read there: none is booked, its
-    site keeps its scout (who makes none of the request's later attempts),
-    and it is not stored with the attempt. So it is behind a redirect too.
-    A file the browser saved (`unanswered_saved`) did answer: it is judged
-    and booked as any document.
+    *An address the tab was sent to and that never answered*, of which
+    nothing was read, is judged by what is known alone, since the tab did
+    ask for it: the crawl's `deny`, and a `robots.txt` Kage holds. Its file
+    is not asked for; one that is missing or could not be had neither
+    refuses the page nor lets it wait, and neither does a policy that
+    conflicts with the request's `robots`. It is no page the persona read
+    there: none is booked, its site keeps its scout (who makes none of the
+    request's later attempts), and it is not stored with the attempt as a
+    hop. Such are the documents the sidecar heard no answer to
+    (`documents_unanswered`: one still under way when the page was read,
+    one the page broke off by going on to another), the address in
+    `unanswered_url`, and the address of a page the browser could not load
+    and that has no status; each behind a redirect too, and none where the
+    same address answered another time. A job taken up again judges the
+    address its last attempt failed at in the same way. The address that
+    was asked for is always judged in full, and so is a file the browser
+    saved, which did answer.
     Chrome's own try of an `http` address over https (§10.3) is judged
     by the crawl's `deny` alone: nobody was sent there, the address
     itself is judged by its own file, and the file of an https origin
@@ -5029,7 +5043,15 @@ are gzip-compressed on disk.
   failure would or may yet be booked to it (it found no answer, or its
   proxy failed, which the forwarder's notes can make the site's failure).
   An address the guard refuses makes the attempt `ssrf_denied`, booked to
-  no host.
+  no host. Every document the tab went through (`documents`, §14) is
+  checked like a hop, answered or not, but for what is no web address: a
+  link to an app asks the network for nothing, and only a server's redirect
+  to another scheme is refused. A document that cannot be read as an
+  address is refused; the sidecar writes so in place of one longer than
+  8192 characters where the page was read from it and shows another
+  address. Where nothing answered, a name with no address is a site that is
+  not there and no refusal, under the setting too; one with an address in a
+  denied range is refused all the same (F53).
   The request to such a hop has left through the proxy by then; that is the
   limit of a check that does not intercept requests. So is what the hop's
   page stored in the browser (F138): a hop the forwarder passed and the
@@ -5089,9 +5111,11 @@ are gzip-compressed on disk.
   of it kept, whatever its client made of the refusal (a browser shows a
   failed connection, a plain client fails to connect). A name that does
   not resolve is a failed network, not a refusal, except under
-  `security.resolve_on_host`, where it counts as one with no address and
-  is refused (F98, F57). A browser's error page is never a result: not
-  kept, not judged as a block, nothing booked against the site (F167).
+  `security.resolve_on_host`, where it counts as one with no address and is
+  refused (F98, F57), unless a browser's tab was only led there by a page or
+  a redirect and nothing answered (F53). A browser's error page is never a
+  result: not kept, not judged as a block, nothing booked against the site
+  (F167).
 - **Forwarder.** The provider's proxy credentials never leave the kage
   process (the stand-in self-test of a proxy too since 2.0.2, §7.5):
   browsers and sidecars hold a per-persona credential that opens

@@ -31,6 +31,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use kage_core::domain::Render;
 use kage_core::ids::PersonaId;
 use kage_core::outcome::Outcome;
 use kage_core::policy::RobotsMode;
@@ -311,10 +312,20 @@ impl Pipeline {
                     .filter(|url| *url != start),
             )
             .collect();
+        // A browser that failed with no status read nothing where it ended.
+        let unread = attempt.render == Render::Browser
+            && attempt.status.is_none()
+            && !attempt.outcome.is_success();
+        let silent = attempt.final_url.as_deref().filter(|_| unread);
+        let silent = silent.and_then(|url| Url::parse(url).ok());
         self.note_hops(course, &chain).await?;
         let asked = course.robots.clone();
         for hop in chain.iter().skip(1) {
-            let gate = self.hop_gate(course, hop, stop).await?;
+            let gate = if silent.as_ref() == Some(hop) {
+                self.silent_gate(course, hop, stop).await?
+            } else {
+                self.hop_gate(course, hop, stop).await?
+            };
             if !matches!(gate, Gate::Open) {
                 return Ok(gate);
             }
@@ -408,7 +419,7 @@ impl Pipeline {
         self.robots_gate_at(course, Whose::Hop(hop), stop).await
     }
 
-    /// The gate of the address a page's tab was sent to and that never
+    /// The gate of an address a page's tab was sent to and that never
     /// answered: nothing of it was read, so that only what is known already
     /// speaks of it, the crawl's `deny` and a `robots.txt` that is held. A
     /// file nobody has, or one that could not be had, says nothing, and

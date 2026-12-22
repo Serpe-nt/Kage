@@ -1148,6 +1148,48 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(pushed.documents).toEqual([named('/pushes')]);
         expect(pushed.documents_truncated).toBe(false);
 
+        // An address the page breaks off by going on to another one never
+        // answered, and only the list says so.
+        const off = await go(context, named('/breaks-off'), {
+          capture: DOM,
+          wait: { until: 'load', extra_ms: 2500 },
+        });
+        expect(off.final_url).toBe(named('/landing'));
+        expect(off.documents).toEqual([
+          named('/breaks-off'),
+          named('/slow?ms=20000'),
+          named('/landing'),
+        ]);
+        expect(off.documents_unanswered).toEqual([1]);
+        expect(off.unanswered_url).toBeNull();
+
+        // An app is no site: the tab stays, and Chrome alone announces a
+        // document there. The page has loaded by then: sent there before,
+        // it never has a `load`, in either browser.
+        for (const app of ['zoommtg://join.example/join?confno=1', 'mailto:someone@shop.example']) {
+          const opens = named(`/leaves?to=${encodeURIComponent(app)}`);
+          const stayed = await go(context, opens, {
+            capture: DOM,
+            wait: { until: 'load', extra_ms: 1500 },
+          });
+          expect(stayed, app).toMatchObject({ final_url: opens, status: 200, error: null });
+          expect(stayed.dom_html, app).toContain('Here for a moment');
+          expect(stayed.documents, app).toEqual([opens]);
+          expect(stayed.documents_unanswered, app).toEqual([]);
+        }
+
+        // Nor where a flow clicks such a link.
+        const holds = named(to('link', 'zoommtg://join.example/join?confno=1'));
+        const clicked = await flow(context, {
+          timeout_ms: 30_000,
+          actions: [
+            { action: 'goto', url: holds },
+            { action: 'click', selector: 'a.next' },
+            { action: 'wait_for', ms: 500 },
+          ],
+        });
+        expect(clicked.final.result).toMatchObject({ final_url: holds, documents: [holds] });
+
         // An entry by a link: the page the entry starts from is Kage's
         // choice, and the documents begin with the click.
         const target = named('/landing');
@@ -1318,7 +1360,15 @@ export function defineParitySuite(subject: ParitySubject): void {
             title: null,
           });
           expect(sent.error?.code, road).toBe('navigation_failed');
+          // The tab was sent there, and nothing answered (F53).
+          expect(sent.documents?.at(-1), road).toBe(refused);
+          expect(sent.documents_unanswered, road).toEqual([1]);
         }
+        const start = named(`/guard/redirect?to=${encodeURIComponent(refused)}`);
+        const led = await go(context, start, { capture: DOM, timeout_ms: 20_000 });
+        expect(led).toMatchObject({ final_url: refused, status: null });
+        expect(led.documents).toEqual([start, refused]);
+        expect(led.documents_unanswered).toEqual([1]);
       });
     });
 
@@ -1556,7 +1606,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         // It never answered: no file. The page that asked for it is still
         // shown; Chrome reads nothing of a page that waits for the next one,
         // and names it no second time.
-        expect(left.unanswered_saved).toBe(false);
+        expect(left.documents_unanswered).toEqual([1]);
         const asked = [left.url, left.unanswered_url];
         expect([asked, [...asked, left.url]]).toContainEqual(left.documents);
         // Under way from before that load's time is over until after it.
@@ -2357,7 +2407,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             title: 'Your download starts now',
             xhr: [{ url: named('/api/time?downloading') }],
             unanswered_url: file,
-            unanswered_saved: file !== null,
+            documents_unanswered: [],
             documents: file === null ? [url] : [url, file, url],
           });
           expect(result.raw_body?.data, path).toContain('<h1>Your download starts now</h1>');
@@ -2422,7 +2472,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           title: downloads,
           error: { code: 'timeout' },
           unanswered_url: null,
-          unanswered_saved: false,
+          documents_unanswered: [],
         });
         const idle = await go(context, named('/downloading?self=300'), {
           capture: all,
@@ -6707,7 +6757,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         }
         expect(on).toMatchObject({ final_url: named('/landing'), unanswered_url: null });
         expect(on.documents).toEqual([left, hop, named('/landing')]);
-        expect(silent).toMatchObject({ unanswered_url: slow, unanswered_saved: false });
+        expect(silent).toMatchObject({ unanswered_url: slow, documents_unanswered: [1] });
         // Chrome reads nothing of a page that waits for the next one.
         expect([
           [stuck, slow],

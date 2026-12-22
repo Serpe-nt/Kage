@@ -4344,12 +4344,8 @@
               }
             ]
           },
-          "unanswered_saved": {
-            "description": "Whether the browser saved the answer of `unanswered_url` as a file: that address did answer, and showed nothing. False where nothing answered or `unanswered_url` is null. Absent from a sidecar of before 1.11.0. Since 1.11.0 (F53).",
-            "type": "boolean"
-          },
           "documents": {
-            "description": "The documents the tab's main frame went through, in order, since the request began: each one the frame asked for, by a redirect, a script, a `meta` refresh, a form or a step of a flow. With an entry by `link` or `search_engine` that loads the page it starts from, they begin with the click on its link, or with the typed navigation it fell back to. With an entry from a page the tab holds, the documents the browser asked for on the way back to it come first. The last is the document the page shows, also where the browser showed one without asking for it (one it had prerendered, or kept in its cache) or stayed on its page (the document asked for was a file). Where nothing of the page was read because its tab waits for the next document, the last is that one, `unanswered_url`. The same address twice in a row is listed once, and fragments are left out. A change of the address that makes no other document (`history.pushState`, `replaceState`) is not listed: `final_url` can then be none of them. A redirect Chrome refused to follow is not listed: its driver names no request for it, and `redirects` does (F167). Absent from a sidecar of before 1.11.0. Since 1.11.0 (F53).",
+            "description": "The documents the tab's main frame went through, in order, since the request began: each web address the frame asked for, by a redirect, a script, a `meta` refresh, a form or a step of a flow. With an entry by `link` or `search_engine` that loads the page it starts from, they begin with the click on its link, or with the typed navigation it fell back to. With an entry from a page the tab holds, the documents the browser asked for on the way back to it come first. The last is the document the page was read from, also where the browser showed one without asking for it (one it had prerendered, or kept in its cache) or stayed on its page (the document asked for was a file). Where nothing of the page was read because its tab waits for the next document, the last is that one, `unanswered_url`; where the page moved on while it was read, the last is where it went and `documents_truncated` is true. The same address twice in a row is listed once, and fragments are left out. A change of the address that makes no other document (`history.pushState`, `replaceState`) is not listed: `final_url` can then be none of them. A redirect Chrome refused to follow is not listed: its driver names no request for it, and `redirects` does (F167). Absent from a sidecar of before 1.11.0. Since 1.11.0 (F53).",
             "maxItems": 64,
             "type": "array",
             "items": {
@@ -4358,8 +4354,18 @@
             }
           },
           "documents_truncated": {
-            "description": "Whether `documents` leaves any out: the tab went through more of them than it lists, one had an address longer than 8192 characters (those after it are listed all the same), or the page did not say which document it is. Absent from a sidecar of before 1.11.0. Since 1.11.0 (F53).",
+            "description": "Whether `documents` leaves any out or cannot say which of them was read: the tab went through more of them than it lists (the last one is always listed), one had an address longer than 8192 characters, the page did not say which document it is, or the tab moved on while the page was read. Where the document that was read has such an address and `final_url` is another, the last entry is words that are no address. Absent from a sidecar of before 1.11.0. Since 1.11.0 (F53).",
             "type": "boolean"
+          },
+          "documents_unanswered": {
+            "description": "The places in `documents` (from 0) of those no answer came for: one that was still under way at the capture, one the page broke off by going elsewhere, and one the browser could not load. A redirect, an error status, an answer with no content and a file the browser saved are answers. Absent from a sidecar of before 1.11.0. Since 1.11.0 (F53).",
+            "maxItems": 64,
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 63
+            }
           }
         },
         "required": [

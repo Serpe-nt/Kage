@@ -163,12 +163,12 @@ pub(crate) struct Way {
     /// `robots.txt` of an https origin that does not answer can never be
     /// had, and the address itself is judged by its own (F53).
     pub(crate) tried: Vec<(usize, Url)>,
-    /// The address the tab was sent to last and that had not answered when
-    /// the page was read (`unanswered_url`): nothing of it was read. What
-    /// is known speaks of it, since the tab did ask for it: a crawl's
-    /// `deny`, and a `robots.txt` Kage holds. Nobody asks for its file, it
-    /// is no page the persona read there, and it is stored as no hop.
-    pub(crate) unanswered: Option<Url>,
+    /// The addresses the tab was sent to and that never answered
+    /// ([`ssrf::unanswered_addresses`]): nothing of them was read. What is
+    /// known speaks of them, since the tab did ask for them: a crawl's
+    /// `deny`, and a `robots.txt` Kage holds. Nobody asks for their files,
+    /// they are no pages the persona read, and they are stored as no hops.
+    pub(crate) unanswered: Vec<Url>,
 }
 
 /// One address of a [`Way`] that is judged.
@@ -178,7 +178,7 @@ pub(crate) enum Step<'a> {
     Hop(&'a Url),
     /// The browser's own try of https.
     OwnTry(&'a Url),
-    /// The last one, which never answered.
+    /// One that never answered.
     Unanswered(&'a Url),
 }
 
@@ -222,7 +222,7 @@ impl Way {
         Self {
             chain,
             tried,
-            unanswered: None,
+            unanswered: Vec::new(),
         }
     }
 
@@ -241,7 +241,10 @@ impl Way {
             .into_iter()
             .filter(|url| matches!(url.scheme(), "http" | "https"))
             .collect();
-        let Some(latest) = asked.last() else {
+        // What the page was read from: the last that answered.
+        let silent = ssrf::unanswered_addresses(page);
+        let answered = |url: &&Url| !silent.iter().any(|silent| same_page(silent, url));
+        let Some(latest) = asked.iter().rev().find(answered).or(asked.last()) else {
             return hops;
         };
         let redirected = |url: &Url| {
@@ -256,8 +259,8 @@ impl Way {
                 })
             })
         };
-        // The last document is the one the page shows, and a script changes
-        // the address within its document's origin only: an address of
+        // The last document is the one the page was read from, and a script
+        // changes the address within its document's origin only: an address of
         // another one is where the tab went, whether or not the list names
         // it. A list that was cut names not every document, so that the
         // address shown may be one of the others.
@@ -269,9 +272,9 @@ impl Way {
         });
         let known = hops.chain.len() - usize::from(written.is_some() && hops.chain.len() > 1);
         let mut chain: Vec<Url> = hops.chain.iter().take(1).cloned().collect();
-        for document in asked {
-            if chain.last().is_none_or(|last| !same_page(last, &document)) {
-                chain.push(document);
+        for document in &asked {
+            if chain.last().is_none_or(|last| !same_page(last, document)) {
+                chain.push(document.clone());
             }
         }
         // A hop the debugger alone saw (a redirect Chrome refused, F167) is
@@ -293,39 +296,35 @@ impl Way {
         way
     }
 
-    /// Takes the address that never answered out of the chain. A file the
-    /// browser saved is an answer: it stays.
+    /// Takes the addresses that never answered out of the chain, but for the
+    /// first, the one that was asked for. What stood on both sides of one is
+    /// one page. The browser's own try of https is none of them.
     fn set_unanswered_apart(&mut self, page: &PageResult) {
-        if page.unanswered_saved == Some(true) {
-            return;
-        }
-        let Some((_, silent)) = ssrf::unanswered_hop(page) else {
-            return;
-        };
-        // It may have answered before: the last time is the one that did not.
-        let last = self.chain.iter().rposition(|url| same_page(url, &silent));
-        if let Some(at) = last.filter(|at| *at > 0) {
-            self.chain.remove(at);
-            let before = self.chain.get(at - 1);
-            if before.is_some_and(|before| {
-                self.chain
-                    .get(at)
-                    .is_some_and(|after| same_page(before, after))
-            }) {
-                self.chain.remove(at);
+        let mut silent = ssrf::unanswered_addresses(page);
+        silent.retain(|url| !self.tried.iter().any(|(_, own)| same_page(own, url)));
+        let mut chain: Vec<Url> = Vec::new();
+        // Where each address of the chain stands afterwards.
+        let mut places = Vec::new();
+        for url in std::mem::take(&mut self.chain) {
+            let goes = chain.last().is_some_and(|before| {
+                same_page(before, &url) || silent.iter().any(|silent| same_page(silent, &url))
+            });
+            if !goes {
+                chain.push(url);
             }
-            let end = self.chain.len() - 1;
-            for (place, _) in &mut self.tried {
-                *place = (*place).min(end);
-            }
+            places.push(chain.len() - 1);
         }
-        self.unanswered = Some(silent);
+        for (place, _) in &mut self.tried {
+            *place = places.get(*place).copied().unwrap_or_default();
+        }
+        self.chain = chain;
+        self.unanswered = silent;
     }
 
     /// What is judged of the way, in the order it was asked: every address
     /// after the first, each of the browser's own tries after the address
-    /// it tried, and the one that never answered. With each, how many of
-    /// `chain` came before it.
+    /// it tried, and at the end those that never answered. With each, how
+    /// many of `chain` came before it.
     pub(crate) fn steps(&self) -> Vec<(usize, Step<'_>)> {
         let mut steps = Vec::new();
         for (at, hop) in self.chain.iter().enumerate() {
@@ -1637,19 +1636,64 @@ pub(crate) fn found_no_answer(outcome: Outcome, reason: Option<&str>) -> bool {
 /// The hops of a page whose names `security.resolve_on_host` judges by their
 /// addresses: `chain`, the page's own, the documents its tab asked for
 /// (F53), and the address it was sent to that never answered (the fourth
-/// review of #112).
-fn hops_with_unanswered(
-    chain: Vec<(usize, Url)>,
-    page: &PageResult,
-) -> impl Iterator<Item = (usize, Url)> {
+/// review of #112). With each, whether nothing answered there.
+fn hops_with_unanswered(chain: Vec<(usize, Url)>, page: &PageResult) -> Vec<(usize, Url, bool)> {
+    let silent = ssrf::unanswered_addresses(page);
     chain
         .into_iter()
         .chain(ssrf::document_hops(page))
         .chain(ssrf::unanswered_hop(page))
+        .map(|(hop, url)| {
+            let unanswered = silent.iter().any(|silent| same_page(silent, &url));
+            (hop, url, unanswered)
+        })
+        .collect()
+}
+
+/// The hosts of a page's addresses that never answered and at which nothing
+/// else of it did: a name of theirs without an address is a site that does
+/// not answer, not the guard's refusal (F53).
+fn silent_hosts_of(page: &PageResult) -> Vec<String> {
+    let hops = hops_with_unanswered(ssrf::capture_hops(page), page);
+    let hosts = |unanswered: bool| {
+        let of = hops
+            .iter()
+            .filter(move |(_, _, silent)| *silent == unanswered);
+        of.filter_map(|(_, url, _)| host_of(url))
+            .collect::<Vec<_>>()
+    };
+    let answered = hosts(false);
+    let mut silent = hosts(true);
+    silent.retain(|host| !answered.contains(host));
+    silent
+}
+
+/// The hosts a flow went to, its `goto` steps' included, and those of them
+/// where nothing answered ([`silent_hosts_of`]): never one a `goto` names,
+/// which is the caller's own address and not where a page led.
+fn flow_hosts(
+    plan: &FlowPlan,
+    steps: &[FlowStep],
+    page: &PageResult,
+) -> (Vec<String>, Vec<String>) {
+    let mut hosts = hosts_of(page);
+    let mut silent = silent_hosts_of(page);
+    for seen in steps.iter().filter_map(|step| step.capture.as_deref()) {
+        hosts.extend(hosts_of(seen));
+        silent.extend(silent_hosts_of(seen));
+    }
+    for action in &plan.actions {
+        if let FlowAction::Goto { url, .. } = action {
+            let asked = Url::parse(url).ok().as_ref().and_then(host_of);
+            silent.retain(|host| Some(host) != asked.as_ref());
+            hosts.extend(asked);
+        }
+    }
+    (hosts, silent)
 }
 
 /// The hops of every page a flow captured and of the page it ended on.
-fn flow_hops(steps: &[FlowStep], page: &PageResult) -> Vec<(usize, Url)> {
+fn flow_hops(steps: &[FlowStep], page: &PageResult) -> Vec<(usize, Url, bool)> {
     steps
         .iter()
         .filter_map(|step| step.capture.as_deref())
@@ -2022,9 +2066,18 @@ impl PathExecutor {
     }
 
     /// The forwarder's refusal, since `mark`, of one of the hosts an
-    /// attempt of `caller` went to.
-    fn refused(&self, caller: Caller, mark: Option<u64>, hosts: &[String]) -> Option<Denial> {
-        self.denials.as_ref()?.since(caller, mark?, hosts)
+    /// attempt of `caller` went to. One of `silent`, where nothing answered,
+    /// is refused for an address it has, not for having none (F53).
+    fn refused(
+        &self,
+        caller: Caller,
+        mark: Option<u64>,
+        hosts: &[String],
+        silent: &[String],
+    ) -> Option<Denial> {
+        self.denials
+            .as_ref()?
+            .since_of(caller, mark?, hosts, silent)
     }
 
     /// The guard's outcome for an attempt of the http path that failed,
@@ -2039,7 +2092,7 @@ impl PathExecutor {
         asked: &[Url],
     ) -> Option<AttemptOutput> {
         let hosts: Vec<String> = asked.iter().filter_map(host_of).collect();
-        let denial = self.refused(caller, mark, &hosts)?;
+        let denial = self.refused(caller, mark, &hosts, &[])?;
         let mut output = denied_by_forwarder(&denial);
         output.final_url = asked
             .iter()
@@ -2053,15 +2106,17 @@ impl PathExecutor {
     /// `security.resolve_on_host` (spec §19, F57): every name of `hops` is
     /// resolved with the http path's own check
     /// ([`kage_http::check_target_addresses`]), and the first with an
-    /// address in a denied range, or with none, is the refused hop. The
+    /// address in a denied range, or with none, is the refused hop; one with
+    /// none where nothing answered (the third of a hop) is a site that is
+    /// not there, and no refusal (F53). The
     /// forwarder refused such a name before a request to it left; this
     /// holds when its lookup and this one disagree, and for a page that
     /// arrived all the same. `None` without the setting: the proxy
     /// resolves.
-    async fn denied_by_address(&self, hops: Vec<(usize, Url)>) -> Option<DeniedHop> {
+    async fn denied_by_address(&self, hops: Vec<(usize, Url, bool)>) -> Option<DeniedHop> {
         let resolver = self.manager.http().resolver()?;
         let mut judged = HashSet::new();
-        for (hop, url) in hops {
+        for (hop, url, unanswered) in hops {
             // What the URL check refuses was refused before this.
             let Ok(target) = check_url(&url, self.security) else {
                 continue;
@@ -2074,6 +2129,11 @@ impl PathExecutor {
             }
             if let Err(reason) = kage_http::check_target_addresses(resolver.as_ref(), &target).await
             {
+                if unanswered && matches!(reason, SsrfDenial::Unresolved(_)) {
+                    // Another address of the name may have answered.
+                    judged.remove(name);
+                    continue;
+                }
                 tracing::warn!(
                     hop,
                     %url,
@@ -2510,16 +2570,8 @@ impl PathExecutor {
         let refused = if arrived {
             None
         } else {
-            let mut hosts = hosts_of(&page);
-            for seen in steps.iter().filter_map(|step| step.capture.as_deref()) {
-                hosts.extend(hosts_of(seen));
-            }
-            for action in &plan.actions {
-                if let FlowAction::Goto { url, .. } = action {
-                    hosts.extend(Url::parse(url).ok().as_ref().and_then(host_of));
-                }
-            }
-            self.refused(Caller::Persona(job.persona.id), mark, &hosts)
+            let (hosts, silent) = flow_hosts(plan, &steps, &page);
+            self.refused(Caller::Persona(job.persona.id), mark, &hosts, &silent)
         };
         if let Some(denial) = refused {
             ssrf::drop_captures(&mut page);
@@ -2795,8 +2847,12 @@ impl PathExecutor {
                 // its address is the guard's refusal, not a failed network.
                 let arrived = page.error.is_none() && page.status.is_some();
                 if !arrived
-                    && let Some(denial) =
-                        self.refused(Caller::Persona(job.persona.id), mark, &hosts_of(&page))
+                    && let Some(denial) = self.refused(
+                        Caller::Persona(job.persona.id),
+                        mark,
+                        &hosts_of(&page),
+                        &silent_hosts_of(&page),
+                    )
                 {
                     ssrf::drop_captures(&mut page);
                     let mut output = denied_by_forwarder(&denial);
@@ -2809,7 +2865,7 @@ impl PathExecutor {
                 // Under `security.resolve_on_host` every name of the chain is
                 // judged by its addresses too, as the http path judges its
                 // hops (F57).
-                let hops = hops_with_unanswered(ssrf::chain_hops(&page), &page).collect();
+                let hops = hops_with_unanswered(ssrf::chain_hops(&page), &page);
                 if let Some(denied) = self.denied_by_address(hops).await {
                     return Err(Box::new(denied_hop(denied, page, behavior)));
                 }

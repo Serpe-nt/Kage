@@ -1296,7 +1296,9 @@ of the http path and webhook hosts here, with the system's resolver, and
 refuses a name with an address in a denied range or with none. The hops
 are resolved at every level, each before it is asked for: by the persona's
 client of level 1 and by the plain client of level 0 alike, and a name this
-host cannot look up counts as one with no address. Turn it on when the
+host cannot look up counts as one with no address. A browser that a page or
+a redirect led to such a name, where nothing answers, is no refusal: its
+attempt ends as at any site that is not there. Turn it on when the
 proxies are your own and could reach your own networks; leave it off
 behind a residential provider.
 

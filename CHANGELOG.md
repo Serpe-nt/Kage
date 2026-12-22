@@ -341,17 +341,23 @@ version's date is the day, in UTC, its tag was made.
   sidecar now names every document its tab went through (`documents` of a
   page result, contract 1.11.0), and Kage judges each of them and every
   redirect, and not an address a script only wrote. One that never answered
-  is judged by `deny` and a `robots.txt` that is held; nobody asks for its
+  (still under way, broken off by the page, or refused by its host) is
+  judged by `deny` and a `robots.txt` that is held; nobody asks for its
   file. The check that keeps a browser out of private networks reads the
-  documents too. The address shown is still judged in three cases: a
-  sidecar of before 1.11.0 names no documents, a list can be cut (more than
-  64 documents, or an address that is too long), and the attempt of a job's
-  page that is taken up again does not store who wrote the address.
+  documents too, but for a link to an app (`tel:`, `whatsapp:`). With
+  `security.resolve_on_host`, a browser's page is no longer `ssrf_denied`
+  because a script or a redirect sent its tab to a name that does not
+  resolve. The address shown is still judged in three cases: a sidecar of
+  before 1.11.0 names no documents, a list can be cut (more than 64
+  documents, an address that is too long, or a page that moved on while it
+  was read), and the attempt of a job's page that is taken up again does not
+  store who wrote the address.
 - **A crawl's reader no longer asks for such an address by going back
   (F53).** Where the browser kept nothing of a page, going back to it asks
   the site for the address its script wrote last. A crawl now types the next
   address instead of going back over one that `deny` names or an enforced
-  `robots.txt` disallows.
+  `robots.txt` disallows, and a page sent again after an attempt in a
+  browser is typed too.
 
 ## [2.1.0] - 2026-12-21
 
