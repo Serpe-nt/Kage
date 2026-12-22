@@ -403,7 +403,13 @@ export type BodyEncoding = z.infer<typeof BodyEncodingSchema>;
 /** A response body. */
 export const CapturedBodySchema = z
   .strictObject({
-    bytes: z.number().int().nonnegative().describe('Size of the whole decoded body in bytes.'),
+    bytes: z
+      .number()
+      .int()
+      .nonnegative()
+      .describe(
+        'Size of the whole decoded body in bytes. Of a file the browser saved (`download`) that was cut: how much of it the browser had written when it was cut, more than `data` holds; nobody waited for its whole size.',
+      ),
     truncated: z.boolean().describe('Whether `data` holds less than the whole body.'),
     encoding: BodyEncodingSchema.describe('How `data` is written.'),
     data: z.string().describe('The body, or its first part when truncated.'),
@@ -686,6 +692,63 @@ export const PageLinkSchema = z
   .meta({ id: 'PageLink', description: 'One link of a document, as a reader meets it.' });
 export type PageLink = z.infer<typeof PageLinkSchema>;
 
+/** Longest name of a saved file a page result holds, in characters. */
+export const MAX_FILE_NAME_LENGTH = 255;
+
+/** The file a browser saved instead of showing a page (F225). */
+export const DownloadSchema = z
+  .strictObject({
+    file_name: z
+      .string()
+      .min(1)
+      .max(MAX_FILE_NAME_LENGTH)
+      .nullable()
+      .describe(
+        "The name the browser would save the file under: the site's words (its `Content-Disposition`, a link's `download` or the address), without control characters and cut at 255 characters. Never a path: no part of it names a place on a disk, and whoever writes the file picks a name of its own. Null when the browser named none.",
+      ),
+  })
+  .meta({
+    id: 'Download',
+    description: 'The file a browser saved instead of showing a page.',
+  });
+export type Download = z.infer<typeof DownloadSchema>;
+
+/** A part of a page a request can ask for. */
+export const CapturePartSchema = z
+  .enum(['dom_html', 'raw_body', 'screenshot', 'pdf'])
+  .meta({ id: 'CapturePart', description: 'A part of a page result a request can ask for.' });
+export type CapturePart = z.infer<typeof CapturePartSchema>;
+
+/** Why a part that was asked for is missing. */
+export const MissingReasonSchema = z
+  .enum([
+    'no_document',
+    'unreadable',
+    'not_kept',
+    'print_unavailable',
+    'timeout',
+    'download_failed',
+    'download_held',
+  ])
+  .meta({
+    id: 'MissingReason',
+    description:
+      "Why a part of a page result is missing. `no_document`: the site answered with no page to show, a file or no content, so there was nothing to read, picture or print. `unreadable`: the page did not let itself be read or pictured. `not_kept`: the browser no longer held the body. `print_unavailable`: the browser could not print the page. `timeout`: the file the browser was saving had not come whole by the end of the request's time, and was below `max_body_bytes`. `download_failed`: the file broke off before its end. `download_held`: the browser held the file back for the person to decide on, and wrote nothing of it.",
+  });
+export type MissingReason = z.infer<typeof MissingReasonSchema>;
+
+/** One part that was asked for and is missing. */
+export const MissingPartSchema = z
+  .strictObject({
+    what: CapturePartSchema.describe('The part: the field of the page result that is null.'),
+    reason: MissingReasonSchema.describe('Why it is missing.'),
+  })
+  .meta({
+    id: 'MissingPart',
+    description: 'A part of a page that was asked for and is not in the result, and why.',
+  });
+export type MissingPart = z.infer<typeof MissingPartSchema>;
+
 /** Most links a page result holds. */
 export const MAX_PAGE_LINKS = 5000;
 
@@ -728,7 +791,7 @@ export const PageResultSchema = z
       ),
     dom_truncated: z.boolean().describe('Whether `dom_html` was cut at `max_body_bytes`.'),
     raw_body: CapturedBodySchema.nullable().describe(
-      'The body of the main response; null when not requested or not available.',
+      'The body of the main response; null when not requested or not available (`missing` says why). Where `download` is set, the file the browser saved, its `Content-Encoding` undone: also when only `dom` was requested, as there is no document to give.',
     ),
     xhr: z
       .array(XhrResponseSchema)
@@ -750,7 +813,7 @@ export const PageResultSchema = z
     challenge: ChallengeSignalsSchema.describe('Bot-protection signals.'),
     screenshot: ArtifactRefSchema.nullable().describe('The screenshot file; null without one.'),
     pdf: ArtifactRefSchema.nullable().describe(
-      'The PDF file; null without one. Of the final page of a flow it may be null though one was asked for and the flow succeeded: the browser could not print the page, and the sidecar logs why (a warning, "a flow ends without the PDF it asked for").',
+      'The PDF file; null without one. Of the final page of a flow it may be null though one was asked for and the flow succeeded: the browser could not print the page, and `missing` says so (`print_unavailable`, since 1.13.0; the sidecar logs the details).',
     ),
     side_effects: z
       .array(SideEffectSchema)
@@ -806,6 +869,18 @@ export const PageResultSchema = z
       .optional()
       .describe(
         'The places in `documents` (from 0) of those no answer came for: one that was still under way at the capture, one the page broke off by going elsewhere, and one the browser could not load. A redirect, an error status, an answer with no content and a file the browser saved are answers. A `304` that Chrome had kept no page for is one only where the tab went nowhere after it: before another document it is listed here, though the site was heard. Absent from a sidecar of before 1.11.0. Since 1.11.0 (F53).',
+      ),
+    download: DownloadSchema.nullable()
+      .optional()
+      .describe(
+        "The file the browser saved, where the site answered with one instead of a page: `raw_body` then holds the file, its first `max_body_bytes` where it is longer (`truncated`), read from the browser's own download, which is asked of the site once. `error` is `aborted` as before. Null when no file answered. Absent from a sidecar of before 1.13.0, whose `raw_body` of a saved file is nothing to rely on. Since 1.13.0 (F225).",
+      ),
+    missing: z
+      .array(MissingPartSchema)
+      .max(CapturePartSchema.options.length)
+      .optional()
+      .describe(
+        'The parts that were asked for and are not in the result though the site answered, each once and with why (a final PDF the browser could not print, a page picture where a file came). Empty when nothing is missing. A navigation that failed lists none: `error` says why nothing came. Absent from a sidecar of before 1.13.0. Since 1.13.0 (F266).',
       ),
   })
   .meta({ id: 'PageResult', description: 'What one page load produced.' });

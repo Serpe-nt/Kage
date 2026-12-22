@@ -21,11 +21,13 @@ import type {
 } from '@kage/contract';
 import {
   ConsoleLog,
+  Downloads,
   GatedInput,
   PageSession,
   PrintUnavailable,
   X11Input,
   outsideRequest,
+  savedFile,
   toBrowserCookieParam,
   type BrowserCookie,
   EngineError,
@@ -263,7 +265,16 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   /** Why this browser is to be replaced, whatever its printer says. */
   private spent: string | null = null;
 
+  /** The files the browser saves (F225). */
+  readonly downloads: Downloads;
+
   constructor(private readonly parts: FirefoxContextParts) {
+    this.downloads = new Downloads(parts.log);
+    // From every tab, the open one and those pages opened. Firefox writes a
+    // file in its place from the start.
+    parts.context.on('download', (download) => {
+      this.downloads.began(savedFile(download));
+    });
     this.browserVersion = parts.browserVersion;
     this.applied = parts.applied;
     this.current = parts.page;
@@ -1018,6 +1029,9 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     } catch (error) {
       this.parts.log.warn({ err: error }, 'closing the browser failed');
     } finally {
+      // The driver removes its own directory with the browser; what was
+      // still being written is gone with it.
+      await this.downloads.close();
       await this.keepHeads();
       // A page printed and not handed over is kept by nobody (the third
       // review of #116).

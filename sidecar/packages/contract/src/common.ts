@@ -21,7 +21,7 @@ export const CONTRACT_VERSION = 'v1';
  * Semantic version of the contract document. A breaking change needs a new
  * major here and a new path prefix; `breaking.ts` checks it.
  */
-export const CONTRACT_SEMVER = '1.12.0';
+export const CONTRACT_SEMVER = '1.13.0';
 
 /** Header that carries the shared secret (spec §10.1). */
 export const TOKEN_HEADER = 'x-kage-sidecar-token';
@@ -60,7 +60,7 @@ export const ErrorCodeSchema = z
   .meta({
     id: 'ErrorCode',
     description:
-      'Stable error code of a refused or failed request. `unauthorized`: the shared secret is missing or wrong. `invalid_request`: the body, a parameter or the URL does not match the contract. `not_found`: no such route. `context_not_found`: no open context has this id. `context_limit`: the container already runs its maximum number of contexts. `context_conflict`: the persona has an open context that was opened with different parameters. `context_busy`: the context is running another operation. `cross_os_claim_disabled`: the engine may only claim the operating system it runs on. `browser_major_mismatch`: the request names a browser major the engine does not bundle. `browser_launch_failed`: the browser or its display did not start. `not_implemented`: the engine does not implement this endpoint yet. `payload_too_large`: the request body is over the limit. `internal`: an unexpected failure, see the logs.',
+      'Stable error code of a refused or failed request. `unauthorized`: the shared secret is missing or wrong. `invalid_request`: the body, a parameter or the URL does not match the contract. `not_found`: no such route. `context_not_found`: no open context has this id. `context_limit`: the container already runs its maximum number of contexts. `context_conflict`: the persona has an open context that was opened with different parameters. `context_busy`: the context is running another operation, or, at an open, the browser the persona had before is still closing (since 1.13.0, F266): nothing was opened, and the same call may be made again. `cross_os_claim_disabled`: the engine may only claim the operating system it runs on. `browser_major_mismatch`: the request names a browser major the engine does not bundle. `browser_launch_failed`: the browser or its display did not start. `not_implemented`: the engine does not implement this endpoint yet. `payload_too_large`: the request body is over the limit. `internal`: an unexpected failure, see the logs.',
   });
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 

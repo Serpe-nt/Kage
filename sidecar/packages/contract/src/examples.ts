@@ -146,6 +146,39 @@ const pageResult = {
   links_truncated: false,
 };
 
+/** A file the browser saved (1.13.0, F225): its first part, as it was longer than asked. */
+const downloadPageResult = {
+  ...pageResult,
+  url: 'https://example.org/report',
+  final_url: 'https://example.org/report',
+  headers: [
+    { name: 'content-type', value: 'text/csv' },
+    { name: 'content-disposition', value: 'attachment; filename="report.csv"' },
+  ],
+  redirects: [],
+  title: null,
+  dom_html: null,
+  raw_body: { bytes: 65_536, truncated: true, encoding: 'utf8', data: 'id,price\n1,10\n' },
+  xhr: [],
+  console: [],
+  screenshot: null,
+  error: { code: 'aborted', message: 'Download is starting', net_error: null },
+  behavior: null,
+  links: null,
+  download: { file_name: 'report.csv' },
+  missing: [
+    { what: 'dom_html', reason: 'no_document' },
+    { what: 'screenshot', reason: 'no_document' },
+  ],
+};
+
+/** The last page of a flow whose print gave no file (1.13.0, F266). */
+const printlessPageResult = {
+  ...pageResult,
+  pdf: null,
+  missing: [{ what: 'pdf', reason: 'print_unavailable' }],
+};
+
 const failedPageResult = {
   ...pageResult,
   final_url: 'https://example.org/listing?page=2',
@@ -371,7 +404,7 @@ export const EXAMPLES: Readonly<Record<string, readonly unknown[]>> = {
       tab: '0199c1f4-bbbb-7c3e-9d41-2f8a5b6c7d8e',
     },
   ],
-  PageResult: [pageResult, failedPageResult],
+  PageResult: [pageResult, failedPageResult, downloadPageResult, printlessPageResult],
   FlowRequest: [
     {
       actions: [
