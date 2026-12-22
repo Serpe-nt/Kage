@@ -33,6 +33,7 @@ class FakeWindows {
   current: number | null = null;
   /** Whether a window opened that the persona has not left. */
   beside = false;
+  held = false;
   ended = 0;
   end = () => {
     this.ended += 1;

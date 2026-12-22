@@ -298,6 +298,13 @@ export interface SessionDriver {
    */
   front(): Promise<void>;
   /**
+   * Whether a modal dialog of the browser's own (a file to choose) keeps
+   * the open tab from input while it is open (F282): the page has no focus
+   * then, as in a person's browser, however often it is put in front. An
+   * engine without it has none that its page hears of.
+   */
+  withheld?(): boolean;
+  /**
    * Calls `listener` whenever the browser reports a tab a page opened
    * (F184); never for the tab {@link SessionDriver.freshPage} opens. An
    * engine that knows of a tab before it can report it calls it then too,
@@ -1538,8 +1545,8 @@ interface FlowTabs {
   readonly reported: Set<DriverTab>;
   /** Whether one whose site has not answered is in front of the page, as far as anybody asked the page since (F280). */
   covered: boolean;
-  /** Whether the page lost the focus to a window of no page, and the persona went back for it already (F282). */
-  lost: boolean;
+  /** How often the persona went back since the page lost the focus to a window of no page (F282). */
+  lost: number;
   /** The look at such a tab that goes on. */
   look: EmptyTabLook | null;
   /** Whether the browser did not put the page in front after the last look. */
@@ -1830,6 +1837,18 @@ export class PageSession {
   }
 
   /**
+   * Whether the open page is as far in front as the browser lets it: it has
+   * the focus, or a modal dialog keeps it from it ({@link SessionDriver.withheld}).
+   */
+  private async inFront(): Promise<boolean> {
+    return this.withheld() || (await this.focused());
+  }
+
+  private withheld(): boolean {
+    return this.parts.driver.withheld?.() ?? false;
+  }
+
+  /**
    * A page of a flow opened a tab whose site has not answered (F280). The
    * browser shows it, empty, in front of the flow's page: the persona looks
    * at it for a moment and goes back. Tabs that open during that look are
@@ -1917,7 +1936,7 @@ export class PageSession {
       const stuck = () => tabs.refused || tabs.looks > EMPTY_TAB_LOOKS;
       let seen = 0;
       for (let look = 0; look < FRONT_LOOKS && !stuck() && seen < 2 && !looking(); look += 1) {
-        seen = (await this.focused()) ? seen + 1 : 0;
+        seen = (await this.inFront()) ? seen + 1 : 0;
         if (seen < 2) {
           await sleep(FRONT_REST_MS);
         }
@@ -1972,36 +1991,35 @@ export class PageSession {
   private async behindThePage(tabs: FlowTabs): Promise<void> {
     const { driver } = this.parts;
     let others = driver.otherTabs();
-    if (others.length === 0) {
+    if (others.every((tab) => tabs.fronted.has(tab))) {
       if (await this.focused()) {
-        tabs.lost = false;
+        tabs.lost = 0;
         return;
       }
-      if (tabs.lost) {
-        // Known from before, and no tab since: not waited for by every step.
+      if (this.withheld() && tabs.lost > 0) {
         return;
       }
-      const until = Date.now() + TAB_REPORT_MS;
+    }
+    if (others.length === 0) {
+      // Whose the window is that has the focus: a tab's is reported soon. Not
+      // asked where a dialog has it, nor again by every step that follows.
+      const until = this.withheld() || tabs.lost > 0 ? 0 : Date.now() + TAB_REPORT_MS;
       while (others.length === 0 && !tabs.covered && Date.now() < until) {
         await sleep(FRONT_REST_MS);
         others = driver.otherTabs();
       }
       if (others.length === 0) {
-        if (!tabs.covered && !(await this.focused())) {
+        if (!tabs.covered && tabs.lost < FRONT_AGAIN && !(await this.focused())) {
           // Lost to a window that is no page's, such as the dialog a file or
           // a colour is chosen in: the persona goes back to its page, as a
           // click on it does for a person (F282). One that keeps the focus
-          // all the same (a file to choose) is no reason to end the step.
+          // all the same is no reason to end the step.
           this.ofFlow(tabs);
-          tabs.lost = true;
+          tabs.lost += 1;
           await Promise.race([driver.front().catch(() => undefined), sleep(FRONT_LIMIT_MS)]);
         }
         return;
       }
-    }
-    const unseen = others.some((tab) => !tabs.fronted.has(tab));
-    if (!unseen && (await this.focused())) {
-      return;
     }
     for (const tab of others) {
       tabs.fronted.add(tab);
@@ -2023,7 +2041,9 @@ export class PageSession {
         break;
       }
       this.ofFlow(tabs);
-      if (await this.focused()) {
+      if (await this.inFront()) {
+        // Put above the dialog once, where one keeps the focus from it.
+        tabs.lost = this.withheld() ? 1 : 0;
         return;
       }
       await sleep(FRONT_REST_MS);
@@ -5627,7 +5647,7 @@ export class PageSession {
       fronted: new Set(),
       reported: new Set(),
       covered: false,
-      lost: false,
+      lost: 0,
       look: null,
       refused: false,
       looks: 0,

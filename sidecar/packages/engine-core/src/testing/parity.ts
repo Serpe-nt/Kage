@@ -5951,6 +5951,37 @@ export function defineParitySuite(subject: ParitySubject): void {
       },
     );
 
+    it.runIf(subject.name === 'firefox')(
+      'goes on behind a file to choose, with a tab or a window of the page’s open too (F282)',
+      async () => {
+        for (const first of ['tab', 'window']) {
+          await withContext(`dialog-and-${first}`, async (context) => {
+            await site.reset();
+            // `flowOf` has every step succeed.
+            await flowOf(context, [
+              { action: 'goto', url: secure('/chooses?what=file') },
+              { action: 'click', selector: `#${first}` },
+              rest(1500),
+              { action: 'click', selector: '#open' },
+              rest(1000),
+              { action: 'click', selector: '#q' },
+              { action: 'type', selector: '#q', text: 'hello' },
+              rest(300),
+            ]);
+            const told = (await focusTold()).filter((event) => event.endsWith('@window'));
+            const keys = (await site.reports()).filter((report) => report['type'] === 'keydown');
+            measured('a page told of a dialog behind a tab or a window', { first, told, keys });
+            // The tab's or window's own pair, then the dialog's, which stays open.
+            expect([first, told]).toEqual([
+              first,
+              ['focus@window', 'blur@window', 'focus@window', 'blur@window'],
+            ]);
+            expect(keys).toEqual([]);
+          });
+        }
+      },
+    );
+
     it('prints the page though a window opened at a size of its own just before (F282)', async () => {
       await withContext('print-behind', async (context) => {
         await site.reset();

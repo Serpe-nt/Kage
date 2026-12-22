@@ -1545,6 +1545,8 @@ describe('the keyboard focus of a display', () => {
     const atom = (name: string) => other.internAtom(name);
     try {
       const make = windowMaker(other);
+      // The tab's before, say: it was there before the watch, and is no page's that opened.
+      const elsewhere = make(210, 100, true);
       const tab = make(400, 300, true);
       await other.sync();
       expect(await windows.activate()).toBe(tab);
@@ -1559,15 +1561,30 @@ describe('the keyboard focus of a display', () => {
         other.send(8, 0, units(window));
         return window;
       };
+      // One of another window takes nothing from the tab's.
+      const { modals } = windows as unknown as { modals: Map<number, number> };
+      const foreign = await dialog(elsewhere);
+      await vi.waitFor(() => {
+        expect([...modals]).toEqual([[foreign, elsewhere]]);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(await other.inputFocus()).toBe(tab);
+      expect(windows.held).toBe(false);
+      expect(await windows.activate()).toBe(tab);
+      // One of its own does, and the tab's is raised above it.
       const chooser = await dialog(tab);
       await focused(0);
+      expect(windows.held).toBe(true);
+      expect((await other.queryTree(other.setup.root)).at(-1)).toBe(chooser);
       expect(await windows.activate()).toBeNull();
       expect(await other.inputFocus()).toBe(0);
+      expect((await other.queryTree(other.setup.root)).at(-1)).toBe(tab);
       expect(windows.beside).toBe(false);
-      // From a page's window the persona goes back all the same.
+      // From a page's window the persona goes back, to a page that has none still.
       const popup = make(300, 100, true);
       await focused(popup);
-      expect(await windows.activate()).toBe(tab);
+      expect(await windows.activate()).toBeNull();
+      expect(await other.inputFocus()).toBe(0);
       other.send(4, 0, units(popup));
       await vi.waitFor(() => {
         expect(windows.beside).toBe(false);
@@ -1576,12 +1593,17 @@ describe('the keyboard focus of a display', () => {
       other.setInputFocus(0, 'none');
       other.send(4, 0, units(chooser));
       await focused(tab);
-      // One of another window keeps nothing from the open tab's.
-      const elsewhere = make(210, 100, true);
-      await focused(elsewhere);
-      await dialog(elsewhere);
+      expect(windows.held).toBe(false);
+      // Nothing tells of a dialog's end once the watch broke: it keeps nothing then.
+      await dialog(tab);
       await focused(0);
+      const { watching } = windows as unknown as { watching: X11Connection };
+      watching.close();
+      await vi.waitFor(() => {
+        expect(windows.held).toBe(false);
+      });
       expect(await windows.activate()).toBe(tab);
+      expect(warned.splice(0)).toEqual(['the windows of the display are watched no more']);
       expect(warned).toEqual([]);
     } finally {
       windows.end();

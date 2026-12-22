@@ -184,14 +184,17 @@ Six things followed from the focus being real, all measured:
   flow's page has no focus and the browser reports no tab within 1.5 s, the
   page is put in front, once a loss. The colour's dialog lets the clicks and
   the text through then, and the page has heard one `blur` and one `focus`,
-  as where a person goes back; that `focus` comes before the next click, as
-  after a window the page opened. The file's is modal
+  as in a stock Firefox. There the person's click on the page brought the
+  `focus`; here it comes some 1.5 s after the `blur` and before the next
+  click, as where a person goes back by the keyboard, and as after a window
+  the page opened. The file's is modal
   (`_NET_WM_STATE_MODAL`, `WM_TRANSIENT_FOR`): while it is open no click, no
   key and no `focus` reaches the page, in a stock Firefox and here, and
   before this decision no click and no key did either. The page stays
-  without the focus until the dialog goes, which it does with its tab. The
-  dialog is not given the keys, which a page cannot see: a flow's text and
-  its Enter would choose a file of the container's for the site.
+  without the focus until the dialog goes, which it does with its tab, and
+  the flow's steps go on. The dialog is not given the keys, and the page's
+  window is raised above it, neither of which a page can see: a flow's text,
+  its Enter or its click would choose a file of the container's for the site.
 - **A profile's startup cache is removed when the archive changed**, as ADR
   0010 had it. Firefox keeps the compiled scripts of its own code in the
   profile and trusts them while the build's version and place stay the
