@@ -27,6 +27,7 @@ import {
   PrintUnavailable,
   X11Input,
   outsideRequest,
+  cancelById,
   savedFile,
   toBrowserCookieParam,
   type BrowserCookie,
@@ -211,6 +212,8 @@ export interface FirefoxContextParts {
     | 'end'
   >;
   readonly selftestPages: readonly SelftestPage[];
+  /** The directory the browser saves files into, its own (F225). */
+  readonly downloadDir: string;
   readonly log: EngineLog;
   /** Stops the display and releases what the context held. */
   readonly release: () => Promise<void>;
@@ -269,7 +272,10 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   readonly downloads: Downloads;
 
   constructor(private readonly parts: FirefoxContextParts) {
-    this.downloads = new Downloads(parts.log);
+    this.downloads = new Downloads(parts.log, {
+      directory: parts.downloadDir,
+      cancel: (id) => cancelById(parts.context, id),
+    });
     // From every tab, the open one and those pages opened. Firefox writes a
     // file in its place from the start.
     parts.context.on('download', (download) => {
@@ -846,10 +852,11 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   /**
    * Why the browser is to be replaced: a print nobody knows the end of (the
    * reviews of #116), a PDF that could not be told from another page's, or
-   * more printed than a browser's directory is to hold (F262).
+   * more printed than a browser's directory is to hold (F262), or a file it
+   * did not give up (F225).
    */
   get worn(): string | null {
-    const known = this.spent ?? this.printer?.worn ?? null;
+    const known = this.spent ?? this.printer?.worn ?? this.downloads.worn;
     if (known !== null) {
       return known;
     }

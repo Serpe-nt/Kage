@@ -1,3 +1,4 @@
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -23,6 +24,7 @@ import {
   type EngineOptions,
   type EngineStatus,
   type VirtualDisplay,
+  makeDownloadDir,
 } from '@kage/engine-core';
 import { chromium, type BrowserContext, type Page } from 'patchright';
 
@@ -165,6 +167,7 @@ export class ChromiumEngine implements Engine {
     let display: VirtualDisplay | null = null;
     let browser: BrowserContext | null = null;
     let gone: (() => Promise<unknown>) | null = null;
+    const downloadDir = await makeDownloadDir();
     const release = async () => {
       await gone?.();
       await display?.stop();
@@ -189,6 +192,7 @@ export class ChromiumEngine implements Engine {
         viewport: null,
         chromiumSandbox: true,
         timeout: LAUNCH_TIMEOUT_MS,
+        downloadsPath: downloadDir,
         // The driver's defaults Kage leaves to Chrome (ADR 0014); Kage's own come with the plan.
         ignoreDefaultArgs: [...DRIVER_SWITCHES_LEFT_OUT],
         args: [...plan.args],
@@ -255,6 +259,7 @@ export class ChromiumEngine implements Engine {
         display: display.name,
         windowOrigin: { x: plan.window.x, y: plan.window.y },
         selftestPages: this.options.selftestPages,
+        downloadDir,
         log: this.options.log,
         release: async () => {
           this.open.delete(context);
@@ -274,6 +279,7 @@ export class ChromiumEngine implements Engine {
       return context;
     } catch (error) {
       await browser?.close().catch(() => undefined);
+      await rm(downloadDir, { recursive: true, force: true }).catch(() => undefined);
       await release();
       if (error instanceof EngineError) {
         throw error;

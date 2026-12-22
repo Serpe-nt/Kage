@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -14,7 +14,7 @@ import {
   type FingerprintDocument,
 } from '@kage/engine-core';
 import { chromium } from 'patchright';
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 
 import { driverClasses, handleDriverPromise, handleDriverPromiseEarly } from './driver-promise.js';
 import {
@@ -51,6 +51,19 @@ import {
   profilePaths,
   suiteVersion,
 } from './index.js';
+
+/** A directory of its own for the files a context under test would save. */
+const directories: string[] = [];
+const savedInto = (): string => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'kage-context-test-'));
+  directories.push(directory);
+  return directory;
+};
+afterAll(() => {
+  for (const directory of directories) {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 // The early handler as it is, its calls written down (F280).
 vi.mock('./driver-promise.js', async (importOriginal) => {
@@ -795,6 +808,7 @@ describe('the tabs of a browser besides the open one (F280)', () => {
     opens('popup');
     opens('pending');
     const context = new ChromiumContext({
+      downloadDir: savedInto(),
       context: { pages: () => [first, next, popup], on: () => undefined },
       tab: { page: first, targetId: 'first', session, reader: {} },
       openTab: () => {
@@ -839,6 +853,7 @@ describe('the tabs of a browser besides the open one (F280)', () => {
       const first = { url: () => '/first', on: () => undefined, isClosed: () => false };
       const warned: unknown[] = [];
       const context = new ChromiumContext({
+        downloadDir: savedInto(),
         context: { pages: () => (open ? [first, unknown] : [first]), on: () => undefined },
         tab: { page: first, targetId: 'first', session, reader: {} },
         browserSession: session,
@@ -863,6 +878,7 @@ describe('the tabs of a browser besides the open one (F280)', () => {
     let there: () => void = () => undefined;
     const heard: boolean[] = [];
     const context = new ChromiumContext({
+      downloadDir: savedInto(),
       context: { pages: () => [first], on: () => undefined },
       tab: { page: first, targetId: 'first', session, reader: {} },
       openTab: () =>
@@ -911,6 +927,7 @@ describe('a browser that ended of itself (F146)', () => {
       },
     };
     const context = new ChromiumContext({
+      downloadDir: savedInto(),
       context: browser,
       tab: { page: first, targetId: 'first', session, reader: {} },
       browserSession: session,

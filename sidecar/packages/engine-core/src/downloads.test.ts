@@ -1,11 +1,21 @@
 import { existsSync } from 'node:fs';
-import { appendFile, mkdtemp, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  appendFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { Downloads, shownName, type SavedFile } from './downloads.js';
+import { dropLeftDownloadDirs, makeDownloadDir } from './download-dir.js';
+import { Downloads, shownName, type DownloadBounds, type SavedFile } from './downloads.js';
 import type { EngineLog } from './engine.js';
 
 const log = {
@@ -29,19 +39,24 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-const keeper = (unasked = 1000) => {
-  const downloads = new Downloads(log, unasked);
+const keeper = (bounds: Partial<DownloadBounds> = { each: 1000 }) => {
+  const downloads = new Downloads(log, null, bounds);
   open.push(downloads);
   return downloads;
 };
 
+/** The file at an address, as a request asks for the one it was answered with. */
+const at = (address: string, id: string | null = null) => ({ address, id: () => id });
+
 /** A file as a browser saves it: written beside its place, moved there when whole, gone when given up. */
 const saving = (url = AT, name = 'report.csv') => {
-  const whole = path.join(root, `guid-${String((drawn += 1))}`);
+  const id = `guid-${String((drawn += 1))}`;
+  const whole = path.join(root, id);
   const partial = `${whole}.crdownload`;
   let settle: (came: boolean) => void = () => undefined;
   const ended = new Promise<boolean>((resolve) => (settle = resolve));
   const file = {
+    id,
     url,
     name,
     places: [whole, partial],
@@ -73,7 +88,7 @@ describe('the files a browser saves (F225)', () => {
     const file = saving(`${AT}#part`);
     await file.write('01234');
     downloads.began(file);
-    const reading = downloads.read(AT, soon());
+    const reading = downloads.read(at(AT), soon());
     await file.write('56789');
     await file.finish();
     expect(await reading).toEqual({
@@ -94,7 +109,7 @@ describe('the files a browser saves (F225)', () => {
     const endless = saving();
     await endless.write('0123456');
     downloads.began(endless);
-    const cut = await downloads.read(AT, soon());
+    const cut = await downloads.read(at(AT), soon());
     expect(cut).toEqual({ data: Buffer.from('01234'), bytes: 7, name: 'report.csv' });
     expect(endless.cancels).toBe(1);
     // Nothing of it stays on the disk even before the request is over.
@@ -107,7 +122,7 @@ describe('the files a browser saves (F225)', () => {
     await quick.write('abcdefgh');
     await quick.finish();
     downloads.began(quick);
-    expect(await downloads.read(AT, soon())).toEqual({
+    expect(await downloads.read(at(AT), soon())).toEqual({
       data: Buffer.from('abcde'),
       bytes: 8,
       name: 'report.csv',
@@ -128,7 +143,7 @@ describe('the files a browser saves (F225)', () => {
       if (leaves) {
         caller.abort();
       }
-      const read = await downloads.read(AT, leaves ? soon() : Date.now() + 1, caller.signal);
+      const read = await downloads.read(at(AT), leaves ? soon() : Date.now() + 1, caller.signal);
       expect(read).toEqual({ data: null, why: 'timeout', name: 'report.csv' });
       await downloads.end();
       expect(file.cancels).toBe(1);
@@ -144,10 +159,10 @@ describe('the files a browser saves (F225)', () => {
     await broken.write('012');
     downloads.began(broken);
     broken.breakOff();
-    expect(await downloads.read(AT, soon())).toMatchObject({ data: null, why: 'download_failed' });
+    expect(await downloads.read(at(AT), soon())).toMatchObject({ data: null, why: 'failed' });
     vi.useFakeTimers();
     try {
-      const held = downloads.read('https://files.example.org/held', Date.now() + 60_000);
+      const held = downloads.read(at('https://files.example.org/held'), Date.now() + 60_000);
       await vi.advanceTimersByTimeAsync(6000);
       expect(await held).toEqual({ data: null, why: 'download_held', name: null });
     } finally {
@@ -157,15 +172,15 @@ describe('the files a browser saves (F225)', () => {
     downloads.began(nowhere);
     await nowhere.write('0');
     await nowhere.finish();
-    expect(await downloads.read(nowhere.url, soon())).toMatchObject({
+    expect(await downloads.read(at(nowhere.url), soon())).toMatchObject({
       data: null,
       why: 'not_kept',
     });
   });
 
   it('lets the files nobody waits for go on up to the limit, and keeps none of them', async () => {
-    const downloads = keeper(5);
-    downloads.begin(5);
+    const downloads = keeper({ each: 5 });
+    downloads.begin(2);
     const other = saving('https://files.example.org/frame');
     await other.write('012');
     downloads.began(other);
@@ -189,21 +204,219 @@ describe('the files a browser saves (F225)', () => {
     });
   });
 
-  it('keeps a few files of one request at most', async () => {
-    const downloads = keeper();
+  it('holds another file to the fixed limit, never to what the request asks for', async () => {
+    const downloads = keeper({ each: 1000 });
+    // The caller wants three bytes of a page.
+    downloads.begin(3);
+    const frame = saving('https://files.example.org/frame');
+    await frame.write('x'.repeat(900));
+    downloads.began(frame);
+    const answer = saving();
+    await answer.write('0123456');
+    downloads.began(answer);
+    expect(await downloads.read(at(AT, answer.id), soon())).toMatchObject({ bytes: 7 });
+    expect(answer.cancels).toBe(1);
+    await downloads.end();
+    expect(frame.cancels).toBe(0);
+    // It grows on after the request, up to the limit of its own.
+    await frame.write('x'.repeat(200));
+    await vi.waitFor(async () => {
+      expect(frame.cancels).toBe(1);
+      expect(await onDisk()).toEqual([]);
+    });
+  });
+
+  it('leaves the file of a request that asked for no body to go on as any other', async () => {
+    const downloads = keeper({ each: 1000 });
+    downloads.begin(3);
+    const file = saving();
+    await file.write('0123456');
+    downloads.began(file);
+    const read = await downloads.read(at(AT, file.id), soon(), undefined, false);
+    expect(read).toEqual({ data: null, why: 'not_kept', name: 'report.csv' });
+    await downloads.end();
+    expect(file.cancels).toBe(0);
+    expect(await onDisk()).toHaveLength(1);
+    await file.finish();
+    await vi.waitFor(async () => {
+      expect(await onDisk()).toEqual([]);
+    });
+  });
+
+  it('gives a request no file an earlier one left, though both came from one address', async () => {
+    const downloads = keeper({ each: 1000 });
     downloads.begin(100);
-    const files = Array.from({ length: 6 }, (_, at) =>
-      saving(`https://files.example.org/${String(at)}`),
-    );
-    for (const file of files) {
-      await file.write('x');
+    const earlier = saving();
+    await earlier.write('earlier');
+    downloads.began(earlier);
+    await downloads.read(at(AT, earlier.id), soon(), undefined, false);
+    await downloads.end();
+    downloads.begin(100);
+    // Named by its address alone: the earlier one is not taken for it.
+    const reading = downloads.read(at(AT), soon());
+    await earlier.finish();
+    const own = saving();
+    await own.write('own');
+    downloads.began(own);
+    await own.finish();
+    expect(await reading).toMatchObject({ data: Buffer.from('own') });
+    // Two of one request from one address: the id tells which answered.
+    await downloads.end();
+    downloads.begin(100);
+    const [answer, another] = [saving(), saving()];
+    for (const [file, bytes] of [
+      [answer, 'the answer'],
+      [another, 'another'],
+    ] as const) {
+      await file.write(bytes);
       downloads.began(file);
       await file.finish();
     }
-    await vi.waitFor(async () => {
-      expect(await onDisk()).toHaveLength(4);
+    expect(await downloads.read(at(AT, answer.id), soon())).toMatchObject({
+      data: Buffer.from('the answer'),
     });
-    expect(await downloads.read(files[0]?.url ?? '', soon())).toMatchObject({ bytes: 1 });
+  });
+
+  it('holds a file beside the answer to the fixed limit though the request takes more', async () => {
+    const downloads = keeper({ each: 20 });
+    downloads.begin(1000);
+    const answer = saving();
+    await answer.write('x'.repeat(100));
+    downloads.began(answer);
+    const reading = downloads.read(at(AT, answer.id), soon());
+    const frame = saving('https://files.example.org/frame');
+    await frame.write('x'.repeat(30));
+    downloads.began(frame);
+    await vi.waitFor(() => {
+      expect(frame.cancels).toBe(1);
+    });
+    expect(answer.cancels).toBe(0);
+    await answer.finish();
+    expect(await reading).toMatchObject({ bytes: 100 });
+  });
+
+  it('says a file never began, not that it came late, where the time is short', async () => {
+    const downloads = keeper();
+    downloads.begin(100);
+    expect(await downloads.read(at(AT), Date.now() + 1)).toMatchObject({ why: 'download_held' });
+  });
+
+  it('keeps an eye on a file the browser does not give up, and lets the request end', async () => {
+    vi.useFakeTimers();
+    try {
+      const downloads = keeper();
+      downloads.begin(100);
+      let settle: (came: boolean) => void = () => undefined;
+      const stuck: SavedFile = {
+        ...saving(),
+        ended: new Promise<boolean>((resolve) => (settle = resolve)),
+        cancel: () => new Promise(() => undefined),
+      };
+      downloads.began(stuck);
+      const reading = downloads.read(at(AT, stuck.id), Date.now() + 50);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(await reading).toMatchObject({ why: 'timeout' });
+      const ending = downloads.end();
+      await vi.advanceTimersByTimeAsync(1000);
+      await ending;
+      expect(downloads.worn).toBeNull();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(downloads.worn).toBe('a file was not given up');
+      expect(downloads.size).toBe(1);
+      settle(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('bounds how many other files there are and what they hold together, the oldest first', async () => {
+    for (const bounds of [
+      { each: 1000, most: 3 },
+      { each: 1000, together: 30 },
+    ]) {
+      const downloads = keeper(bounds);
+      downloads.begin(1000);
+      const answer = saving();
+      await answer.write('0'.repeat(500));
+      downloads.began(answer);
+      const reading = downloads.read(at(AT, answer.id), soon());
+      const others: ReturnType<typeof saving>[] = [];
+      for (let made = 0; made < 5; made += 1) {
+        const file = saving(`https://files.example.org/${String(made)}`);
+        await file.write('x'.repeat(10));
+        downloads.began(file);
+        others.push(file);
+      }
+      await vi.waitFor(() => {
+        expect(others.map((file) => file.cancels)).toEqual([1, 1, 0, 0, 0]);
+      });
+      // Whole ones count too, until they are gone.
+      await others[2]?.finish();
+      const last = saving('https://files.example.org/last');
+      await last.write('x'.repeat(10));
+      downloads.began(last);
+      await vi.waitFor(() => {
+        expect(existsSync(others[2]?.places[0] ?? '')).toBe(false);
+      });
+      expect(answer.cancels).toBe(0);
+      await answer.finish();
+      expect(await reading).toMatchObject({ bytes: 500 });
+      await downloads.close();
+      expect(await onDisk()).toEqual([]);
+    }
+  });
+
+  it('holds a file the driver never reports to the same bounds', async () => {
+    const directory = path.join(root, 'browser');
+    await mkdir(directory);
+    const cancelled: string[] = [];
+    const downloads = new Downloads(
+      log,
+      {
+        directory,
+        cancel: async (id) => {
+          cancelled.push(id);
+          await rm(path.join(directory, `${id}.crdownload`), { force: true });
+        },
+      },
+      { each: 20, unreportedMs: 1, standsStillMs: 300 },
+    );
+    open.push(downloads);
+    const long = path.join(directory, 'long.crdownload');
+    await writeFile(long, 'x'.repeat(10));
+    await vi.waitFor(() => {
+      expect(downloads.size).toBe(1);
+    });
+    expect(cancelled).toEqual([]);
+    await appendFile(long, 'x'.repeat(20));
+    await vi.waitFor(() => {
+      expect(cancelled).toEqual(['long']);
+    });
+    // One that came whole: nothing says so, and it grows no more.
+    await writeFile(path.join(directory, 'whole'), 'x');
+    await vi.waitFor(
+      async () => {
+        expect(await readdir(directory)).toEqual([]);
+        expect(downloads.size).toBe(0);
+      },
+      { timeout: 5000 },
+    );
+    await downloads.close();
+    expect(await onDisk()).toEqual([]);
+  });
+
+  it('removes what a killed sidecar left, and nothing of one that runs', async () => {
+    const own = await makeDownloadDir(root);
+    const name = (pid: number) => path.join(root, `kage-downloads-${String(pid)}-0123abcd`);
+    // Ids no process has: past the largest there may be.
+    const left = [name(process.pid), name(2 ** 30)];
+    const stays = [own, name(process.ppid), path.join(root, 'kage-downloads-other')];
+    for (const directory of [...left, ...stays.slice(1)]) {
+      await mkdir(directory);
+      await writeFile(path.join(directory, 'a-file'), 'x');
+    }
+    await dropLeftDownloadDirs(log, root);
+    expect((await onDisk()).map((found) => path.join(root, found)).sort()).toEqual(stays.sort());
   });
 
   it('reads the file at the driver’s place and nothing a link there leads to', async () => {
@@ -214,7 +427,7 @@ describe('the files a browser saves (F225)', () => {
     const file = saving(AT, '../../secret');
     await symlink(secret, file.places[0] ?? '');
     downloads.began({ ...file, ended: Promise.resolve(true) });
-    expect(await downloads.read(AT, soon())).toEqual({
+    expect(await downloads.read(at(AT), soon())).toEqual({
       data: null,
       why: 'not_kept',
       name: '../../secret',

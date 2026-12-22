@@ -1,5 +1,6 @@
-import { constants } from 'node:fs';
-import { lstat, open, rm } from 'node:fs/promises';
+import { constants, watch, type FSWatcher } from 'node:fs';
+import { lstat, open, readdir, rm } from 'node:fs/promises';
+import path from 'node:path';
 
 import { DEFAULT_MAX_BODY_BYTES, MAX_FILE_NAME_LENGTH, type MissingReason } from '@kage/contract';
 
@@ -18,24 +19,47 @@ const LOOK_MS = 100;
  */
 const BEGIN_MS = 5000;
 
+/** What Chrome adds to the name of a file while it writes it; Firefox writes it in its place. */
+export const PARTIAL = '.crdownload';
+
 /** How long the browser may take to give a file up. */
 const CANCEL_MS = 5000;
 
-/**
- * How many files of one request are kept until it is over: the one that
- * answers it is among the first. Of further ones nothing is kept.
- */
-const MOST_KEPT = 4;
+/** How long a request waits, past its end, for its files to go; what takes longer goes on after it. */
+const END_MS = 1000;
 
 /**
- * How much the files of a browser may hold together before those no request
- * waits for are given up: they lie in the sidecar's temporary directory,
- * which is memory in the image.
+ * What a file may hold that is no request's answer: the default of
+ * `max_body_bytes`, whatever the request under way asks for. A caller who
+ * wants the first 1000 bytes of a page must not make the browser drop
+ * another file after 1000, which its site would see.
  */
-const TOGETHER_BYTES = 256 * 1024 * 1024;
+export const OTHER_FILE_BYTES = DEFAULT_MAX_BODY_BYTES;
+
+/**
+ * How many files besides the answer a browser has at once, and what they
+ * hold together: four of the longest. They lie in the sidecar's temporary
+ * directory, which is memory in the image. Past either the oldest go.
+ */
+export const MOST_OTHER_FILES = 8;
+export const OTHER_FILES_BYTES = 4 * OTHER_FILE_BYTES;
+
+/**
+ * How long a file is one the request may yet be answered with: the browser
+ * begins to save it a moment before the load is known to have ended there.
+ */
+const UNCLAIMED_MS = 5000;
+
+/** How long the driver may take to report a file that is there; one it never does is another tab's. */
+const UNREPORTED_MS = 1000;
+
+/** How long an unreported file may stand still: nothing tells when it is whole. */
+const STANDS_STILL_MS = 60_000;
 
 /** A file the browser saves, as an engine hands it over. */
 export interface SavedFile {
+  /** What the driver calls this file, and no other of this browser; empty where unknown. */
+  readonly id: string;
   /** The address it came from. */
   readonly url: string;
   /** The name the site gives it: its words, never a place on a disk. */
@@ -62,24 +86,46 @@ export type FileRead =
     }
   | {
       readonly data: null;
-      readonly why: MissingReason;
+      /** `failed`: the browser broke it off, as a connection that ended early does. */
+      readonly why: Extract<MissingReason, 'timeout' | 'not_kept' | 'download_held'> | 'failed';
       readonly name: string | null;
     };
 
 interface Kept {
   readonly file: SavedFile;
-  /** Its bytes over this are not taken. */
+  /** When it began. */
+  readonly since: number;
+  /** What the request it began in takes of a file. */
   readonly limit: number;
-  /** `under_way` until the browser is done with it or its first bytes were taken. */
-  state: 'under_way' | 'whole' | 'cut' | 'failed';
-  /** Whether nobody reads it: it is removed as soon as it ended. */
+  /**
+   * `under_way` until the browser is done with it; `cut` once its first
+   * bytes were taken, `given_up` where it is not to be had for the bounds.
+   */
+  state: 'under_way' | 'whole' | 'cut' | 'failed' | 'given_up';
+  /** Whether no request can be answered with it any more: it is removed as it ends. */
   passing: boolean;
   /** Whether it is the one a request waits for. */
   answer: boolean;
-  /** How much of it was there at the last look. */
+  /** How much of it was there at the last look, and since when. */
   bytes: number;
+  grew: number;
   /** Its first bytes, once it was cut. */
   head: Buffer | null;
+}
+
+/** What the tests make smaller. */
+export interface DownloadBounds {
+  readonly each: number;
+  readonly together: number;
+  readonly most: number;
+  readonly unreportedMs: number;
+  readonly standsStillMs: number;
+}
+
+/** The directory a browser saves into, and how it is told to give up a file it has there. */
+export interface DownloadPlace {
+  readonly directory: string;
+  cancel(id: string): Promise<unknown>;
 }
 
 /** Characters that end a line, control a terminal or turn the direction of a text around. */
@@ -133,13 +179,20 @@ async function readHead(
 }
 
 /** Ends with `work`, or after `ms` without it; never fails. */
-async function within(work: Promise<unknown>, ms: number): Promise<void> {
+async function within(work: Promise<unknown>, ms: number): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined;
-  await Promise.race([
-    work.catch(() => undefined),
-    new Promise((resolve) => (timer = setTimeout(resolve, ms))),
-  ]);
+  const over = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => {
+      resolve(false);
+    }, ms);
+  });
+  const settled = work.then(
+    () => true,
+    () => true,
+  );
+  const inTime = await Promise.race([settled, over]);
   clearTimeout(timer);
+  return inTime;
 }
 
 /**
@@ -147,73 +200,118 @@ async function within(work: Promise<unknown>, ms: number): Promise<void> {
  * read from the browser's own download, which asked the site once, and none
  * stays on the disk.
  *
- * - A file longer than its request's `max_body_bytes` is given up there,
- *   its first bytes kept for the request that waits for it.
- * - The file a request waits for is given up when the request is over.
- * - Any other goes on, as it does for a person who does not look, up to the
- *   same limit, and is removed as it ends.
+ * - The file a request waits for is given up at the request's
+ *   `max_body_bytes`, its first bytes kept, and when the request is over.
+ * - Any other goes on, as it does for a person who does not look, up to
+ *   bounds that no request changes, and is removed as it ends.
+ * - A request gets a file that began in it, known by the driver's id, and
+ *   never one an earlier request left.
  */
 export class Downloads {
   private readonly kept = new Set<Kept>();
+  private readonly bounds: DownloadBounds;
   /** The most bytes the request under way takes of a file; `null` between requests. */
   private limit: number | null = null;
+  /** Whether the file that answered the request under way is known: no other is the answer then. */
+  private claimed = false;
+  /** Whether something came into the directory since the last look began. */
+  private stirred = false;
+  /** Whether the browser went on with a file it was told to give up. */
+  private unstoppable = false;
   private timer: NodeJS.Timeout | null = null;
   private looking = false;
+  private watcher: FSWatcher | null = null;
+  /** The files in the directory the driver has not reported, and when each was first seen. */
+  private readonly unreported = new Map<string, number>();
 
-  /**
-   * @param limit the most bytes taken of a file no request set a limit for.
-   */
   constructor(
     private readonly log: EngineLog,
-    private readonly unasked: number = DEFAULT_MAX_BODY_BYTES,
-  ) {}
+    private readonly place: DownloadPlace | null = null,
+    bounds: Partial<DownloadBounds> = {},
+  ) {
+    this.bounds = {
+      each: OTHER_FILE_BYTES,
+      together: OTHER_FILES_BYTES,
+      most: MOST_OTHER_FILES,
+      unreportedMs: UNREPORTED_MS,
+      standsStillMs: STANDS_STILL_MS,
+      ...bounds,
+    };
+    if (place !== null) {
+      // The driver reports no file of a tab it has not reported.
+      const unwatched = (error: unknown) => {
+        this.log.warn({ err: error }, 'the directory of the saved files is not watched');
+      };
+      try {
+        this.watcher = watch(place.directory, { persistent: false }, () => {
+          this.stirred = true;
+          this.wake();
+        });
+        this.watcher.on('error', unwatched);
+      } catch (error) {
+        unwatched(error);
+      }
+    }
+  }
 
   /** How many files are not done with. */
   get size(): number {
     return this.kept.size;
   }
 
+  /**
+   * Why the browser is to be replaced: it went on writing a file it was told
+   * to give up, which nothing bounds any more.
+   */
+  get worn(): string | null {
+    return this.unstoppable ? 'a file was not given up' : null;
+  }
+
   /** A request begins, which takes `maxBytes` of a file. */
   begin(maxBytes: number): void {
     this.limit = maxBytes;
+    this.claimed = false;
   }
 
   /** The browser began to save a file. */
   began(file: SavedFile): void {
-    const waitedFor = [...this.kept].filter((kept) => !kept.passing).length;
-    const kept: Kept = {
-      file,
-      limit: this.limit ?? this.unasked,
-      state: 'under_way',
-      passing: this.limit === null || waitedFor >= MOST_KEPT,
-      answer: false,
-      bytes: 0,
-      head: null,
-    };
-    this.kept.add(kept);
-    void file.ended.catch(() => false).then((whole) => this.ended(kept, whole));
-    this.timer ??= setInterval(() => void this.look(), LOOK_MS).unref();
+    for (const kept of this.kept) {
+      if (kept.file.id === file.id && kept.file.url === '') {
+        // Taken for one that is never reported.
+        this.kept.delete(kept);
+      }
+    }
+    this.add(file, this.limit === null);
   }
 
   /**
-   * The file the browser saves from `address`, once it came whole or was
-   * cut, or why it cannot be had by `until`. The latest one where the
-   * browser saved more than one from there.
+   * The file the request under way was answered with, once it came whole or
+   * was cut, or why it cannot be had by `until`. One whose bytes are not
+   * `wanted` is only named, and goes on as any other.
+   *
+   * @param answer its address, and the driver's id of it once that is known:
+   *   Chrome's debugger names a file before the driver reports it.
    */
-  async read(address: string, until: number, signal?: AbortSignal): Promise<FileRead> {
+  async read(
+    answer: { readonly address: string; id(): string | null },
+    until: number,
+    signal?: AbortSignal,
+    wanted = true,
+  ): Promise<FileRead> {
     const over = () => Date.now() >= until || signal?.aborted === true;
     const begins = Date.now() + BEGIN_MS;
-    let kept = this.from(address);
+    let kept = this.find(answer);
     while (kept === null) {
       if (over() || Date.now() >= begins) {
-        return { data: null, why: over() ? 'timeout' : 'download_held', name: null };
+        return { data: null, why: 'download_held', name: null };
       }
       await new Promise((resolve) => setTimeout(resolve, LOOK_MS / 2));
-      kept = this.from(address);
+      kept = this.find(answer);
     }
-    kept.answer = true;
     const name = shownName(kept.file.name);
-    if (kept.passing) {
+    kept.answer = wanted;
+    this.claimed = true;
+    if (!wanted) {
       return { data: null, why: 'not_kept', name };
     }
     // `Kept.state` changes while this waits.
@@ -225,19 +323,19 @@ export class Downloads {
       await new Promise((resolve) => setTimeout(resolve, LOOK_MS / 2));
     }
     if (state() === 'failed') {
-      return { data: null, why: 'download_failed', name };
+      return { data: null, why: 'failed', name };
     }
     if (kept.head !== null) {
       return { data: kept.head, bytes: kept.bytes, name };
     }
-    const whole = await readHead(kept.file.places, kept.limit + 1);
+    const whole = state() === 'whole' ? await readHead(kept.file.places, kept.limit + 1) : null;
     return whole === null ? { data: null, why: 'not_kept', name } : { ...whole, name };
   }
 
-  /** The request is over: what nobody reads any more goes. */
+  /** The request is over: its answer is given up, and what else is whole goes. */
   async end(): Promise<void> {
     this.limit = null;
-    await Promise.all(
+    const gone = Promise.all(
       [...this.kept].map(async (kept) => {
         kept.passing = true;
         kept.head = null;
@@ -248,17 +346,54 @@ export class Downloads {
         }
       }),
     );
+    await within(gone, END_MS);
   }
 
-  /** The browser is gone: so is every file. */
+  /** The browser is gone: so is every file, and the directory. */
   async close(): Promise<void> {
     this.stop();
+    this.watcher?.close();
+    this.watcher = null;
     await Promise.all([...this.kept].map((kept) => this.drop(kept)));
+    if (this.place !== null) {
+      await rm(this.place.directory, { recursive: true, force: true }).catch((error: unknown) => {
+        this.log.warn({ err: error }, 'the directory of the saved files could not be removed');
+      });
+    }
   }
 
-  private from(address: string): Kept | null {
+  private add(file: SavedFile, passing: boolean): void {
+    const now = Date.now();
+    const kept: Kept = {
+      file,
+      since: now,
+      limit: this.limit ?? this.bounds.each,
+      state: 'under_way',
+      passing,
+      answer: false,
+      bytes: 0,
+      grew: now,
+      head: null,
+    };
+    this.unreported.delete(file.id);
+    this.kept.add(kept);
+    void file.ended.catch(() => false).then((whole) => this.ended(kept, whole));
+    this.wake();
+  }
+
+  private wake(): void {
+    this.timer ??= setInterval(() => void this.look(), LOOK_MS).unref();
+  }
+
+  /** The file a request is answered with: one that began in it, by the driver's id where that is known. */
+  private find(answer: { readonly address: string; id(): string | null }): Kept | null {
+    const id = answer.id();
     const plain = (url: string) => url.split('#')[0];
-    const found = [...this.kept].filter((kept) => plain(kept.file.url) === plain(address));
+    const found = [...this.kept].filter(
+      (kept) =>
+        !kept.passing &&
+        (id === null ? plain(kept.file.url) === plain(answer.address) : kept.file.id === id),
+    );
     return found.at(-1) ?? null;
   }
 
@@ -267,9 +402,6 @@ export class Downloads {
     if (whole && !kept.passing && kept.state === 'under_way') {
       // Its last bytes may have come since the last look.
       await this.measure(kept);
-      if (kept.bytes > kept.limit) {
-        await this.takeHead(kept);
-      }
     }
     // A request that ended meanwhile left it to be removed here, and one that
     // was cut keeps its first bytes.
@@ -283,33 +415,49 @@ export class Downloads {
     }
   }
 
-  /** Looks at the files under way, and gives up those that are too long. */
+  /** Whether the request under way may yet be answered with a file. */
+  private mayAnswer(kept: Kept): boolean {
+    return !this.claimed && !kept.passing && Date.now() - kept.since < UNCLAIMED_MS;
+  }
+
+  /** What a file may hold now. */
+  private most(kept: Kept): number {
+    if (kept.answer) {
+      return kept.limit;
+    }
+    return this.mayAnswer(kept) ? Math.max(kept.limit, this.bounds.each) : this.bounds.each;
+  }
+
+  /** Looks at the files there are, and gives up those that are too long or too many. */
   private async look(): Promise<void> {
     if (this.looking) {
       return;
     }
     this.looking = true;
+    this.stirred = false;
     try {
+      await this.findUnreported();
       const underWay = [...this.kept].filter((kept) => kept.state === 'under_way');
-      if (underWay.length === 0) {
-        this.stop();
-        return;
-      }
       await Promise.all(underWay.map((kept) => this.measure(kept)));
-      let together = [...this.kept].reduce((sum, kept) => sum + kept.bytes, 0);
       for (const kept of underWay) {
-        if (kept.state !== 'under_way') {
+        if (kept.state !== 'under_way' || kept.bytes <= this.most(kept)) {
           continue;
         }
-        if (kept.bytes > kept.limit) {
-          // Where it moved to its other place as it was read, it has ended.
-          if (kept.passing || (await this.takeHead(kept))) {
-            await this.giveUp(kept);
-          }
-        } else if (kept.passing && together > TOGETHER_BYTES) {
-          together -= kept.bytes;
-          await this.giveUp(kept);
+        if ((kept.answer || this.mayAnswer(kept)) && (await this.takeHead(kept))) {
+          void this.giveUp(kept);
+        } else if (!kept.answer) {
+          this.refuse(kept);
         }
+        // Else it moved to its other place as it was read: it has ended.
+      }
+      this.holdToBounds();
+      const runs = [...this.kept].some(
+        (kept) => kept.state === 'under_way' || (kept.state === 'cut' && !kept.answer),
+      );
+      // The directory may have stirred while this looked.
+      const stirred = (): boolean => this.stirred;
+      if (!runs && this.unreported.size === 0 && !stirred()) {
+        this.stop();
       }
     } catch (error) {
       this.log.warn({ err: error }, 'the files the browser saves could not be looked at');
@@ -318,11 +466,93 @@ export class Downloads {
     }
   }
 
+  /** Gives up the oldest of the files that are not the answer while they are too many or too large together. */
+  private holdToBounds(): void {
+    const others = [...this.kept].filter(
+      (kept) => !kept.answer && kept.state !== 'failed' && kept.state !== 'given_up',
+    );
+    // What each has on the disk, or of its first bytes in memory.
+    const held = (kept: Kept) => kept.head?.length ?? kept.bytes;
+    let many = others.length;
+    let together = others.reduce((sum, kept) => sum + held(kept), 0);
+    // The latest may be the answer of the request under way.
+    const latest = others.at(-1);
+    for (const kept of others) {
+      const mayAnswer = this.mayAnswer(kept);
+      const over = many > this.bounds.most || together > this.bounds.together;
+      if ((over && !(kept === latest && mayAnswer)) || (kept.state === 'cut' && !mayAnswer)) {
+        many -= 1;
+        together -= held(kept);
+        this.refuse(kept);
+      }
+    }
+  }
+
+  /**
+   * Finds the files the driver never reports, a tab's it does not report
+   * either (one a page opened with no opener): they are held to the same
+   * bounds, and one that stands still is taken for whole.
+   */
+  private async findUnreported(): Promise<void> {
+    const { place } = this;
+    if (place === null) {
+      return;
+    }
+    const there = new Set(
+      (await readdir(place.directory).catch(() => [])).map((name) => name.split('.')[0] ?? ''),
+    );
+    // No name a driver draws.
+    there.delete('');
+    const known = new Set([...this.kept].map((kept) => kept.file.id));
+    for (const id of this.unreported.keys()) {
+      if (!there.has(id)) {
+        this.unreported.delete(id);
+      }
+    }
+    const now = Date.now();
+    for (const id of there) {
+      if (known.has(id)) {
+        continue;
+      }
+      const since = this.unreported.get(id) ?? now;
+      this.unreported.set(id, since);
+      if (now - since < this.bounds.unreportedMs) {
+        continue;
+      }
+      let settle: (whole: boolean) => void = () => undefined;
+      const ended = new Promise<boolean>((resolve) => (settle = resolve));
+      const at = path.join(place.directory, id);
+      this.add(
+        {
+          id,
+          url: '',
+          name: '',
+          places: [at, `${at}${PARTIAL}`],
+          ended,
+          cancel: async () => {
+            await place.cancel(id);
+            settle(false);
+          },
+        },
+        true,
+      );
+    }
+    for (const kept of this.kept) {
+      const still = now - kept.grew >= this.bounds.standsStillMs;
+      if (kept.file.url === '' && kept.state === 'under_way' && still) {
+        this.refuse(kept);
+      }
+    }
+  }
+
   private async measure(kept: Kept): Promise<void> {
     for (const place of kept.file.places) {
       const found = await lstat(place).catch(() => null);
       if (found?.isFile() === true) {
-        kept.bytes = found.size;
+        if (found.size !== kept.bytes) {
+          kept.bytes = found.size;
+          kept.grew = Date.now();
+        }
         return;
       }
     }
@@ -340,16 +570,30 @@ export class Downloads {
     return true;
   }
 
+  /** Gives up a file nobody waits for. */
+  private refuse(kept: Kept): void {
+    const runs = kept.state === 'under_way';
+    kept.state = 'given_up';
+    kept.head = null;
+    void (runs ? this.giveUp(kept) : this.remove(kept));
+  }
+
   /** Has the browser give a file up; {@link ended} hears of it. */
   private async giveUp(kept: Kept): Promise<void> {
     await within(kept.file.cancel(), CANCEL_MS);
-    await within(kept.file.ended, CANCEL_MS);
+    if (!(await within(kept.file.ended, CANCEL_MS))) {
+      // Still being written: a name taken from it now would hide it. It goes
+      // when it ends, or with its browser.
+      this.unstoppable = true;
+      this.log.warn({}, 'the browser did not give up a file it saves');
+      return;
+    }
     await (kept.passing ? this.drop(kept) : this.remove(kept));
   }
 
   private async drop(kept: Kept): Promise<void> {
-    this.kept.delete(kept);
     await this.remove(kept);
+    this.kept.delete(kept);
   }
 
   private async remove(kept: Kept): Promise<void> {

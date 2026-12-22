@@ -1,4 +1,4 @@
-import type { Engine, EngineOptions } from '@kage/engine-core';
+import { dropLeftDownloadDirs, type Engine, type EngineOptions } from '@kage/engine-core';
 
 import { ChromiumEngine } from './engine.js';
 import { DEFAULT_CHROME_PATH, detectHost } from './host.js';
@@ -41,6 +41,7 @@ export { TabTargets, closeTab } from './tab-targets.js';
  */
 export async function createEngine(options: EngineOptions): Promise<Engine> {
   const host = await detectHost(process.env['SIDECAR_CHROME_PATH'] ?? DEFAULT_CHROME_PATH);
+  await dropLeftDownloadDirs(options.log);
   options.log.info(
     { chrome: host.chromeVersion, cpus: host.cpus.length, gl: options.gl },
     'chromium engine ready',
