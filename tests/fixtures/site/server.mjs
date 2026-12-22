@@ -182,7 +182,7 @@ document.body.setAttribute('data-done', '1');
 // it receives, so a test can say which page the persona's input reached.
 const openerRecorder = (who) => `<script>
 for (const type of ['keydown', 'mousedown']) {
-  document.addEventListener(type, (event) => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'opener', who: '${who}', type, key: event.key ?? null })));
+  document.addEventListener(type, (event) => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'opener', who: '${who}', type, key: event.key ?? null, into: event.target?.id ?? null })));
 }
 document.body.setAttribute('data-ready', '1');
 </script>`;

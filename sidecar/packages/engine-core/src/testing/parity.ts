@@ -5814,7 +5814,12 @@ export function defineParitySuite(subject: ParitySubject): void {
         ['window', '/held', true],
         ['window', '/closes?ms=0', true],
       ] as const) {
-        await withContext(`told-once-${how}`, async (context) => {
+        // A window that closes as it loads may be gone before its page took
+        // the focus: the page then never lost it and hears nothing (1 of
+        // about 45 in Camoufox, on a busy machine, ADR 0021). That may
+        // happen once here, and the next opening must be told of.
+        let silent = false;
+        const open = async (context: EngineContext) => {
           await site.reset();
           await flowOf(context, [
             { action: 'goto', url: named(opens(how, to)) },
@@ -5823,6 +5828,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           ]);
           // The window is closed with the flow: that tells the page nothing more.
           await nap(300);
+          expect(await asked(to)).toBeGreaterThanOrEqual(1);
           const heard = await focusTold();
           measured('what a page is told of a window it opened', { how, to, human, told: heard });
           const all = heard.filter((event) => event.includes('@'));
@@ -5838,10 +5844,15 @@ export function defineParitySuite(subject: ParitySubject): void {
           // The three of each come at one time, in no order that counts.
           const pressed = all.indexOf('focus@BUTTON');
           const back = pressed + 1 + (told[0]?.length ?? 0);
-          // A window that closes as it loads may be gone before its page
-          // took the focus: the page then never lost it (1 of about 45 in
-          // Camoufox, on a busy machine; never in a stock Firefox, ADR 0021).
-          const gone = to.endsWith('ms=0') && all.length === pressed + 1;
+          if (
+            subject.name === 'firefox' &&
+            to.endsWith('ms=0') &&
+            !silent &&
+            all.length === pressed + 1
+          ) {
+            silent = true;
+            return;
+          }
           expect({
             how,
             to,
@@ -5854,9 +5865,16 @@ export function defineParitySuite(subject: ParitySubject): void {
             to,
             human,
             loaded,
-            went: gone ? [] : told[0],
-            came: gone ? [] : told[1],
+            went: told[0],
+            came: told[1],
           });
+          silent = false;
+        };
+        await withContext(`told-once-${how}`, async (context) => {
+          await open(context);
+          if (silent) {
+            await open(context);
+          }
         });
       }
     });
@@ -5885,7 +5903,12 @@ export function defineParitySuite(subject: ParitySubject): void {
           .map((report) => String(report['key']))
           .filter((key) => key.length === 1)
           .join('');
-        measured('what a page with no other window is told', { told, keys });
+        const into = (await site.reports())
+          .filter((report) => report['type'] === 'keydown' && report['key'] === 'z')
+          .map((report) => report['into']);
+        measured('what a page with no other window is told', { told, keys, into });
+        // The key alone went to the field, not to the page around it.
+        expect(into).toEqual(['q']);
         expect([told.slice(0, -1).sort(), told.at(-1)]).toEqual([loaded, 'focus@INPUT']);
         expect(keys).toBe('helloz');
       });

@@ -136,10 +136,12 @@ Three things followed from the focus being real, all measured:
   and nothing brings it back. While the page says that it has no focus,
   the engine puts it in front again after every fourth look (some 200 ms),
   three times a go at most, each bounded by 1 s. A go at a tab the browser
-  reported takes 5 s at most, the first time in front included; the one
-  after an empty tab waits 1 s for the first. A report of the browser and
-  the step that runs may each have a go. The time is the engine's, not
-  taken from the step's, as it was before for a reported tab (F184). A
+  reported begins no look and puts nothing in front after 5 s, the first
+  time in front included; the one after an empty tab waits 1 s for the
+  first. (A read of the page has its own bound, 10 s.) A report of the
+  browser and the step that runs may each have a go. For a reported tab the
+  time is the engine's, not taken from the step's, as before (F184); after
+  an empty tab it is the step's (F280). A
   page that still has no focus then ends the step with the error it had
   before (`… stays in front of the flow's page`), and a go whose flow is
   over puts nothing in front. The page is put in front again only where it
@@ -176,7 +178,7 @@ Three things followed from the focus being real, all measured:
   hears nothing of it, as it never lost the focus. It was seen once in
   about 45 openings, with six suites at once on the machine; a stock
   Firefox under a window manager told of the window in all 40, 16 of them
-  under pressure.
+  under pressure (so few cannot rule out that it does so as rarely).
 - The engine's own waits that ask the page whether it has the focus
   (`PageSession.focused`, F184 and F280) now read the real focus on
   Firefox; they did read a constant `true` before.

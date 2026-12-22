@@ -2582,7 +2582,7 @@ document, the window and the element, each once, and no
 `visibilitychange`. The window's page may take the focus once more just
 after the persona went back; while the flow's page has no focus the
 session therefore puts it in front again, some every 200 ms, three times a
-go at most and each bounded by 1 s, a go by 5 s, and the step fails where
+go at most and each bounded by 1 s, none after 5 s, and the step fails where
 the page still has none (`a tab the page opened (…) stays in front of the
 flow's page`). A go whose flow is over puts nothing in front. Chrome's
 page hears nothing of the window, as of a tab. Of a window that closes the
