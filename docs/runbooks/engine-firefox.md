@@ -245,7 +245,7 @@ front: Camoufox lets the page of a window that just opened take the
 focus, and the window before forgets what had it, so that raising it was
 not enough. That page takes the focus some 55 ms after its window is
 shown; a flow back at its page earlier puts the page in front again, three
-times at most, while it has no focus.
+times a go at most, while it has no focus.
 
 - **The engine runs the changed archive only.** At start it hashes
   `omni.ja` against `CAMOUFOX_OMNI_SHA256`, the changed archive's;
@@ -261,11 +261,13 @@ times at most, while it has no focus.
   trusts them while the build's version and place stay the same. Measured:
   a profile first started under the released archive went on running the
   old `TargetRegistry.js` under the changed one, at every start, until the
-  cache was removed. The profile's `omni.sha256` file (in its directory,
-  beside `user-data`) notes the archive it last started under; where that
-  is another one or missing, the engine removes the cache before the
-  browser starts and logs it. Nothing else in the profile depends on it. A
-  browser started by hand on a persona's profile does not do this.
+  cache was removed. The profile's `omni.sha256` file (beside
+  `user-data`) notes the archive it last started under; where that is
+  another one or missing, the engine removes the cache before the browser
+  starts and logs it. Nothing else in the profile depends on it. A browser
+  started by hand on a persona's profile does not do this, and neither
+  does a release before ADR 0021: going back to one removes the notes
+  (`upgrading-an-engine.md`, "Going back").
 - **The first page is a tab the driver opens.** The window the browser
   starts with has the keyboard focus in its address bar, so a page loaded
   there never had the focus once the driver no longer forced it; the
@@ -629,20 +631,16 @@ and the element, and the pointer come back at the same point
 Before F280 no `focus` came (0 of 4 in review), and the keys typed after
 the look went into the empty tab; they reach the page now. A tab whose
 site answered gives the `blur` at the press and the `focus` some 50 ms
-later, with no `visibilitychange`. Only `bringToFront` failing fails the
-step that waits for the look; the page's own word on its focus is read
-after it, as in Chrome. Like the
+later, with no `visibilitychange`. The step that waits for the look fails
+where `bringToFront` fails, and where the page then has no focus. Like the
 list, this is not the driver's public interface: without it the log says
 so as the context opens, and a flow does not go back from such a tab.
 
-A window of its own size (`window.open` with a `width` or a `height`) is
-not covered yet (F281): where its site has not answered, it keeps the
-flow's typed text while every step says `ok`, with or without `noopener`
-(in none of 4 runs did the text reach the page; `bringToFront` returns,
-and the page hears a `blur` at the pressed element some 5 s later, as
-the hand moves to type), and where its site answered the text did not
-always arrive either (4 of 4 here, 1 of 3 in review). Calling the focus
-back after `bringToFront` does not help (0 of 10 in review).
+A window of its own size (`window.open` with a `width` or a `height`)
+opens above the page. The context raises the page's window as the flow
+goes back and gives it the focus (F281, spec §10.4 and §10.5), and the
+page hears one `blur` and one `focus` of it, as a stock Firefox's does
+under a window manager (F282, ADR 0021).
 
 A page's process is told by what the system lists (`/proc`): the
 browser's main process and those below it carry the browser's own

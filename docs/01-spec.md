@@ -2581,11 +2581,13 @@ the persona is back, or the window closed itself, a `focus` at the
 document, the window and the element, each once, and no
 `visibilitychange`. The window's page may take the focus once more just
 after the persona went back; while the flow's page has no focus the
-session therefore puts it in front again, after every 200 ms and three
-times at most, each bounded by 1 s (the first time by 5 s), and the step
-fails where the page still has none (`a tab the page opened (…) stays in
-front of the flow's page`). A page that has the focus is never put in
-front anew. Chrome's page hears nothing of the window, as of a tab.
+session therefore puts it in front again, some every 200 ms, three times a
+go at most and each bounded by 1 s, a go by 5 s, and the step fails where
+the page still has none (`a tab the page opened (…) stays in front of the
+flow's page`). A go whose flow is over puts nothing in front. Chrome's
+page hears nothing of the window, as of a tab. Of a window that closes the
+moment it loads Firefox's page rarely hears nothing either, where the
+window was gone before its page took the focus (ADR 0021).
 
 Before 2.0.3 the tab stayed in front and open: the
 persona's later clicks and typed text went into it while every step said

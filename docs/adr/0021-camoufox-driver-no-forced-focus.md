@@ -59,7 +59,7 @@ driver's doing: a build without the two statements and without
 
 With a window manager (openbox) a stock Firefox 156 tells the page of a
 window of its own size, one a person goes back from and one that closes
-itself after 900 ms: at the press a `blur` at the pressed element, the
+itself (at once, after 50 ms and after 900 ms): at the press a `blur` at the pressed element, the
 document and the window, and on the way back a `focus` at the document,
 the window and the element, each once, with no `visibilitychange`.
 
@@ -118,7 +118,8 @@ move or a wheel of the driver's (`human: false`). The page's active element
 keeps its focus through all of them, and the page hears the same events
 with the statement and without it: one `focus` at the field it works in
 (parity: a hand's click and text, then a driver's click, hover and wheel, a
-screenshot, and text again that still reaches the field).
+screenshot, and a key alone, which still reaches the field; a reload was
+measured by hand).
 
 Three things followed from the focus being real, all measured:
 
@@ -133,11 +134,16 @@ Three things followed from the focus being real, all measured:
   page of a window that opens takes the focus some 55 ms after the window
   is shown, so a persona that goes back before that loses it once more,
   and nothing brings it back. While the page says that it has no focus,
-  the engine puts it in front again after every fourth look (200 ms),
-  three times at most and each bounded by 1 s; the first time is bounded
-  by 5 s. A page that still has no focus then ends the step with the error
-  it had before (`… stays in front of the flow's page`). A page that has
-  the focus is never put in front anew, so it hears of its focus once.
+  the engine puts it in front again after every fourth look (some 200 ms),
+  three times a go at most, each bounded by 1 s. A go at a tab the browser
+  reported takes 5 s at most, the first time in front included; the one
+  after an empty tab waits 1 s for the first. A report of the browser and
+  the step that runs may each have a go. The time is the engine's, not
+  taken from the step's, as it was before for a reported tab (F184). A
+  page that still has no focus then ends the step with the error it had
+  before (`… stays in front of the flow's page`), and a go whose flow is
+  over puts nothing in front. The page is put in front again only where it
+  just said that it has no focus, and hears of its focus once.
   Without this, two of the three window cases failed in some runs; without
   the statement, all three failed in every run, however often the page was
   put in front.
@@ -147,8 +153,11 @@ Three things followed from the focus being real, all measured:
   same. A profile first started under the released archive ran the changed
   `main.js` at its next start, but the old `TargetRegistry.js` at every
   start until its `startupCache` was removed. The profile notes the
-  archive it last started under (`omni.sha256`, the file profiles from
-  1.0.0 have), and the engine removes the cache where that is another one.
+  archive it last started under (`omni.sha256`, beside `user-data`), and
+  the engine removes the cache where that is another one or none. The note
+  cannot lie in the cache: Firefox clears it out. So an operator who goes
+  back to a release before this one removes the notes
+  (`docs/runbooks/upgrading-an-engine.md`).
 
 ## Consequences
 
@@ -159,8 +168,15 @@ Three things followed from the focus being real, all measured:
   released archive.
 - A page hears of a window of its own size what a stock Firefox under a
   window manager tells it: one `blur` and one `focus` each, for a window
-  the persona goes back from and for one that closes itself. The parity
-  suite counts them.
+  the persona goes back from and for one that closes itself, at once or
+  900 ms later, by when the persona is back already and the page hears
+  nothing more. The parity suite counts them, and those of a tab.
+- One difference is left. A window that closes the moment it loads can be
+  gone before its page took the focus, and the page that opened it then
+  hears nothing of it, as it never lost the focus. It was seen once in
+  about 45 openings, with six suites at once on the machine; a stock
+  Firefox under a window manager told of the window in all 40, 16 of them
+  under pressure.
 - The engine's own waits that ask the page whether it has the focus
   (`PageSession.focused`, F184 and F280) now read the real focus on
   Firefox; they did read a constant `true` before.
