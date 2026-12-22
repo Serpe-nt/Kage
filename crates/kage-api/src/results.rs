@@ -122,16 +122,24 @@ pub(crate) async fn bodies(
             // body, as on the fresh answer (F160).
             // A body cut at `max_body_bytes` ends at its last whole
             // character (QA round three's extract-08).
-            Ok(Some((_, bytes))) => kage_http::charset::text_of_cut_from(
-                record
+            // A large one is read off the async threads.
+            Ok(Some((_, bytes))) => {
+                let loaded_from = record
                     .final_url
                     .as_deref()
-                    .and_then(|url| url::Url::parse(url).ok())
-                    .as_ref(),
-                content_type_of(record),
-                &bytes,
-                record.truncated,
-            ),
+                    .and_then(|url| url::Url::parse(url).ok());
+                let content_type = content_type_of(record).map(str::to_owned);
+                let truncated = record.truncated;
+                kage_http::aside::read(bytes.len(), move || {
+                    kage_http::charset::text_of_cut_from(
+                        loaded_from.as_ref(),
+                        content_type.as_deref(),
+                        &bytes,
+                        truncated,
+                    )
+                })
+                .await
+            }
             // Expired, or its blob is gone: the result is still a result.
             Ok(None) | Err(ArtifactError::Missing { .. }) => None,
             Err(error) => return Err(ApiError::internal(&error)),

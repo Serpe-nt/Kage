@@ -80,7 +80,7 @@ use kage_core::seed::Seed;
 use kage_core::ssrf::{SsrfDenial, SsrfPolicy, check_url};
 use kage_http::{
     CookieBackendError, FetchSpec, Fetched, Guard, HopExits, HopResolver, HopRules, HttpError,
-    PlainClient, PlainSpec, RequestKind,
+    PlainClient, PlainSpec, RequestKind, aside,
 };
 use kage_persona::identity::http_spec;
 use kage_persona::{ContextRuns, PersonaError, PersonaManager, Via, probe_context};
@@ -2223,6 +2223,12 @@ impl PathExecutor {
         self
     }
 
+    /// What the answer of the http path came to ([`judge_fetched`]).
+    async fn judge(&self, fetched: Fetched, method: &http::Method) -> (Fetched, Classification) {
+        let verdicts = Arc::clone(&self.verdicts);
+        judge_fetched(fetched, method, move |seen| verdicts.classify(seen)).await
+    }
+
     /// One attempt of a plain client: its caller's request as given, from
     /// its exit, through the forwarder.
     async fn plain_attempt(&self, job: &PlainJob) -> AttemptOutput {
@@ -2285,16 +2291,7 @@ impl PathExecutor {
                     });
             }
         };
-        let classification = self.verdicts.classify(&Observation {
-            render: Render::Http,
-            status: fetched.status,
-            url: fetched.final_url.to_string(),
-            headers: fetched.headers.clone(),
-            cookies: cookies_set(&fetched.headers),
-            body: fetched.text(),
-            document: job.method != http::Method::HEAD && !without_document(fetched.status),
-            browser: None,
-        });
+        let (fetched, classification) = self.judge(fetched, &job.method).await;
         if classification.outcome.is_success()
             && let PlainRoute::Pool(proxy) = job.route
         {
@@ -2443,16 +2440,7 @@ impl PathExecutor {
             }
         };
 
-        let classification = self.verdicts.classify(&Observation {
-            render: Render::Http,
-            status: fetched.status,
-            url: fetched.final_url.to_string(),
-            headers: fetched.headers.clone(),
-            cookies: cookies_set(&fetched.headers),
-            body: fetched.text(),
-            document: job.method != http::Method::HEAD && !without_document(fetched.status),
-            browser: None,
-        });
+        let (fetched, classification) = self.judge(fetched, &job.method).await;
         if classification.outcome.is_success() {
             self.manager.pool().report_traffic_ok(proxy.id);
             self.remember_page(persona.id, &job.domain, fetched.final_url.clone());
@@ -3041,6 +3029,30 @@ fn sent_origin(location: &str) -> String {
         .unwrap_or_else(|| "a location without a host".to_owned())
 }
 
+/// What the answer of the http path came to, as `classify` judges it. Its
+/// body is decoded and judged off the async threads, unless it is small.
+async fn judge_fetched(
+    fetched: Fetched,
+    method: &http::Method,
+    classify: impl FnOnce(&Observation) -> Classification + Send + 'static,
+) -> (Fetched, Classification) {
+    let document = *method != http::Method::HEAD && !without_document(fetched.status);
+    aside::read(fetched.body.len(), move || {
+        let classification = classify(&Observation {
+            render: Render::Http,
+            status: fetched.status,
+            url: fetched.final_url.to_string(),
+            headers: fetched.headers.clone(),
+            cookies: cookies_set(&fetched.headers),
+            body: fetched.text(),
+            document,
+            browser: None,
+        });
+        (fetched, classification)
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use std::net::IpAddr;
@@ -3052,20 +3064,55 @@ mod tests {
         DwellMode, EXAMPLES_JSON, EntryFallback, EntryStrategy, PageResult,
     };
     use kage_core::config::BrowserConfig;
+    use kage_core::domain::Timing;
     use kage_core::outcome::Outcome;
     use kage_core::policy::{DomainPolicies, EffectivePolicy, RefererStrategy};
     use kage_core::schedule::politeness::Courtesy;
     use kage_core::seed::Seed;
     use kage_core::ssrf::{SsrfDenial, SsrfPolicy};
-    use kage_http::{HopResolver, HttpError, Stage};
+    use kage_http::{Fetched, HopResolver, HttpError, Stage};
     use url::Url;
 
     use super::{
         AttemptOutput, BehaviorWish, NAMES_AT_ONCE, NAMES_WITHIN, PathExecutor, Reached,
         behavior_for, blame_the_proxy, denied_by_forwarder, draw_dwell, entry_from, hosts_of,
-        judged_names, origin_of, reached_of, step_failure, whose_failure,
+        judge_fetched, judged_names, origin_of, reached_of, step_failure, unanswered,
+        whose_failure,
     };
     use crate::forwarder::{Caller, Denials, PlainRoute};
+
+    #[tokio::test]
+    async fn a_large_body_is_judged_on_another_thread_and_a_small_one_in_place() {
+        let here = std::thread::current().id();
+        let limit = kage_http::aside::READ_IN_PLACE_BYTES;
+        for (bytes, in_place) in [(0, true), (limit, true), (limit + 1, false)] {
+            let page = Fetched {
+                status: 200,
+                final_url: Url::parse("http://kage.test/page").unwrap(),
+                http_version: "http/1.1",
+                headers: Vec::new(),
+                body: vec![b'a'; bytes].into(),
+                truncated: false,
+                hops: Vec::new(),
+                downgraded: false,
+                timing: Timing::default(),
+                subresources: None,
+                text_cache: kage_http::TextCache::default(),
+            };
+            let judged_on = Arc::new(Mutex::new(None));
+            let on = Arc::clone(&judged_on);
+            let (fetched, judged) = judge_fetched(page.clone(), &http::Method::GET, move |seen| {
+                *on.lock().unwrap() = Some(std::thread::current().id());
+                assert_eq!((seen.body.len(), seen.document), (bytes, true));
+                unanswered(Outcome::Ok, "judged")
+            })
+            .await;
+            assert_eq!(fetched, page);
+            assert_eq!(judged, unanswered(Outcome::Ok, "judged"));
+            let judged_on = judged_on.lock().unwrap().unwrap();
+            assert_eq!(judged_on == here, in_place, "{bytes}");
+        }
+    }
 
     /// Names whose servers never answer (`dead-*`: four seconds each), names
     /// that take 600 ms (`slow-*`), and others that are public at once.

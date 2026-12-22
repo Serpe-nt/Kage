@@ -402,13 +402,22 @@ fn starts_with_at(bytes: &[u8], at: usize, prefix: &[u8]) -> bool {
         .is_some_and(|here| here.eq_ignore_ascii_case(prefix))
 }
 
+/// Counts what a scan looks at, for the tests that bound it.
+#[cfg(not(test))]
+const fn looked_at(_: usize) {}
+#[cfg(test)]
+fn looked_at(count: usize) {
+    tests::LOOKED_AT.with(|total| total.set(total.get() + count));
+}
+
 /// The first position at or after `from` where `needle` starts.
 fn find(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
-    bytes
-        .get(from..)?
+    let rest = bytes.get(from..)?;
+    let found = rest
         .windows(needle.len())
-        .position(|window| window == needle)
-        .map(|found| from + found)
+        .position(|window| window == needle);
+    looked_at(found.map_or(rest.len(), |found| found + needle.len()));
+    found.map(|found| from + found)
 }
 
 /// The elements a document's head may hold before Chrome's scan takes the
@@ -468,6 +477,7 @@ fn is_end_tag(bytes: &[u8], at: usize, name: &[u8]) -> bool {
 /// the `<` of its end tag; `None` when the document ends first.
 fn raw_text_end(bytes: &[u8], mut at: usize, name: &[u8]) -> Option<usize> {
     while at < bytes.len() {
+        looked_at(1);
         if is_end_tag(bytes, at, name) {
             return Some(at);
         }
@@ -490,6 +500,7 @@ fn script_end(bytes: &[u8], mut at: usize) -> Option<usize> {
     }
     let mut state = State::Data;
     while at < bytes.len() {
+        looked_at(1);
         let here = &bytes[at..];
         match state {
             State::Data if here.starts_with(b"<!--") => {
@@ -528,7 +539,8 @@ fn script_end(bytes: &[u8], mut at: usize) -> Option<usize> {
 
 /// Where a comment that starts at `at` (its `<!--`) ends, past its `-->`:
 /// `<!-->` and `<!--->` end where they start, and `--!>` ends one too, as
-/// the tokenizer reads them; `None` when the document ends first.
+/// the tokenizer reads them; `None` when the document ends first. One pass
+/// that stops at the first of them.
 fn comment_end(bytes: &[u8], at: usize) -> Option<usize> {
     let body = at + 4;
     if bytes.get(body) == Some(&b'>') {
@@ -537,11 +549,13 @@ fn comment_end(bytes: &[u8], at: usize) -> Option<usize> {
     if bytes.get(body..body + 2) == Some(b"->") {
         return Some(body + 2);
     }
-    let close = find(bytes, body, b"-->").map(|end| end + 3);
-    let bang = find(bytes, body, b"--!>").map(|end| end + 4);
-    match (close, bang) {
-        (Some(close), Some(bang)) => Some(close.min(bang)),
-        (close, bang) => close.or(bang),
+    let mut dashes = find(bytes, body, b"--")?;
+    loop {
+        match bytes.get(dashes + 2..)? {
+            [b'>', ..] => return Some(dashes + 3),
+            [b'!', b'>', ..] => return Some(dashes + 4),
+            _ => dashes = find(bytes, dashes + 1, b"--")?,
+        }
     }
 }
 
@@ -642,18 +656,37 @@ pub fn prescan(body: &[u8]) -> Option<&'static Encoding> {
     None
 }
 
+/// The attributes of a `<meta>` that say something of its encoding, and
+/// which of them the tag has had: no other name matters to it, so no other
+/// is remembered.
+#[derive(Default)]
+struct Declaring([bool; Self::NAMES.len()]);
+
+impl Declaring {
+    const NAMES: [&'static [u8]; 3] = [b"http-equiv", b"charset", b"content"];
+
+    /// Whether `name` is one of them and the tag has it for the first time.
+    fn first(&mut self, name: &[u8]) -> bool {
+        looked_at(self.0.len());
+        Self::NAMES
+            .iter()
+            .position(|declaring| *declaring == name)
+            .is_some_and(|which| !std::mem::replace(&mut self.0[which], true))
+    }
+}
+
 /// The attributes of one `<meta>`, `at` just after its name, read as
 /// Chrome reads them: a repeated attribute is dropped, and the first
 /// `charset` or `content` that names an encoding decides, `content` only
 /// with `http-equiv="content-type"`. The encoding it declares, when it
 /// declares one the Encoding Standard knows.
 fn meta(bytes: &[u8], at: &mut usize) -> Option<&'static Encoding> {
-    let mut seen: Vec<Vec<u8>> = Vec::new();
+    let mut declaring = Declaring::default();
     let mut got_pragma = false;
     // The label and whether it came from `content` (and needs the pragma).
     let mut declared: Option<(Vec<u8>, bool)> = None;
     while let Some((name, value)) = attribute(bytes, at) {
-        if seen.contains(&name) {
+        if !declaring.first(&name) {
             continue;
         }
         match name.as_slice() {
@@ -671,7 +704,6 @@ fn meta(bytes: &[u8], at: &mut usize) -> Option<&'static Encoding> {
             }
             _ => {}
         }
-        seen.push(name);
     }
     // A tag the bytes end inside declares nothing: a browser ignores an
     // unfinished tag.
@@ -967,6 +999,8 @@ fn xml_declaration(body: &[u8]) -> Option<&'static Encoding> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use encoding_rs::{
         EUC_JP, EUC_KR, Encoding, GBK, KOI8_R, SHIFT_JIS, UTF_8, UTF_16LE, WINDOWS_1251,
         WINDOWS_1252,
@@ -1714,6 +1748,114 @@ mod tests {
         ] {
             assert!(!untyped_is_text(body), "{body:?}");
             assert!(text_of(None, body).is_none(), "{body:?}");
+        }
+    }
+
+    thread_local! {
+        /// What the scans of this thread looked at ([`super::looked_at`]).
+        pub(super) static LOOKED_AT: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[test]
+    fn a_comments_end_is_the_first_of_its_two() {
+        const META: &str = "<meta charset=koi8-r>";
+        for (comment, ends) in [
+            ("<!---->", true),
+            ("<!-->", true),
+            ("<!--->", true),
+            ("<!-- a --> b --!>", true),
+            ("<!-- a --!> b -->", true),
+            ("<!--a--->", true),
+            ("<!--a---!>", true),
+            ("<!--a--!-->", true),
+            ("<!--a-- >-->", true),
+            ("<!----!>", true),
+            ("<!--a", false),
+            ("<!--a-", false),
+            ("<!--a--", false),
+            ("<!--a--!", false),
+            ("<!--a--!!>", false),
+            ("<!--a- ->", false),
+        ] {
+            let after = prescan(format!("{comment}{META}").as_bytes());
+            assert_eq!(after, ends.then_some(KOI8_R), "{comment}");
+        }
+        // The first end counts, so what follows it is markup.
+        for page in [
+            "<!-- a --> <meta charset=koi8-r> --!>",
+            "<!-- a --!> <meta charset=koi8-r> -->",
+        ] {
+            assert_eq!(prescan(page.as_bytes()), Some(KOI8_R), "{page}");
+        }
+    }
+
+    #[test]
+    fn of_a_metas_attributes_the_first_of_each_name_that_declares_counts() {
+        for (meta, declared) in [
+            ("<meta charset=koi8-r charset=gbk>", Some(KOI8_R)),
+            ("<meta a a=1 CHARSET=koi8-r a charset=gbk>", Some(KOI8_R)),
+            // A first one that names nothing still is the first.
+            ("<meta charset charset=gbk>", None),
+            ("<meta charset='' content=x charset=gbk>", None),
+            (
+                "<meta http-equiv=x content='charset=gbk' http-equiv=content-type>",
+                None,
+            ),
+            (
+                "<meta content=x http-equiv=content-type content='charset=gbk'>",
+                None,
+            ),
+            (
+                "<meta x content='charset=gbk' y http-equiv=content-type x>",
+                Some(GBK),
+            ),
+            ("<meta charse=gbk charsets=gbk>", None),
+        ] {
+            assert_eq!(prescan(meta.as_bytes()), declared, "{meta}");
+        }
+    }
+
+    #[test]
+    fn the_scan_of_a_head_looks_at_each_byte_a_few_times_at_most() {
+        // Numbers of a fixed sequence, so that a failure repeats.
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        let mut below = move |most: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            usize::try_from(state % u64::try_from(most).unwrap()).unwrap()
+        };
+        for _ in 0..200 {
+            // A head of some of these, in any order and as often as it comes.
+            let kinds: Vec<usize> = (0..=below(3)).map(|_| below(8)).collect();
+            let mut head = String::new();
+            for _ in 0..500 {
+                let word = below(100_000);
+                let piece = match kinds[below(kinds.len())] {
+                    0 => format!("<!-- {word} -->"),
+                    1 => format!("<!-- {word} --!>"),
+                    2 => format!("<script>{word}</script>"),
+                    3 => format!("<title>{word}</title>"),
+                    4 => format!("<link rel={word}>"),
+                    5 => format!("<!{word}>"),
+                    6 => format!("{word} < {word}"),
+                    _ => {
+                        let names: Vec<String> = (0..below(200))
+                            .map(|_| below(100_000).to_string())
+                            .collect();
+                        format!("<meta {}>", names.join(" "))
+                    }
+                };
+                head.push_str(&piece);
+            }
+            LOOKED_AT.set(0);
+            assert_eq!(prescan(head.as_bytes()), None);
+            let looked = LOOKED_AT.get();
+            assert!(
+                looked <= 4 * head.len(),
+                "{looked} of {}: {kinds:?}",
+                head.len()
+            );
         }
     }
 }

@@ -235,6 +235,9 @@ version's date is the day, in UTC, its tag was made.
   closing or a second one a page opened. The engine now knows the window
   of the open tab, and each attempt is bounded in time, the connection to
   the display included; none ever fails a launch or a request.
+- **A page's declared charset is found in one pass, and a large body is
+  decoded and judged off the server's async threads.** What a page is read
+  as is unchanged.
 - **A Firefox persona's page is as large on every start (F279).** Firefox
   showed its bar that offers the tabs of the session before once, on a
   profile's second start, and the page was 50 pixels lower then. The bar
