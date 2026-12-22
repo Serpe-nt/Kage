@@ -77,7 +77,7 @@ const page = (seq, result = {}) => ({
  * (`[status, body]`, or null for a connection cut) where it has one for the
  * n-th call of its kind, and as a healthy Kage does otherwise.
  */
-async function field(args, { items = [page(0)], cooldowns = [], states = ['running', 'succeeded'], answer = () => undefined } = {}) {
+async function field(args, { items = [page(0)], cooldowns = [], states = ['running', 'succeeded'], answer = () => undefined, stopAt = null } = {}) {
   const calls = [];
   let cancelled = false;
   let looks = 0;
@@ -91,7 +91,7 @@ async function field(args, { items = [page(0)], cooldowns = [], states = ['runni
     if (path.startsWith('/v1/policies/domains/')) return [200, { policy: { ...ENTRY, countries: ['FR'], engines: ['firefox'] } }];
     if (path === '/v1/sessions') return [201, { id: 'the-session', persona: { id: PERSONA, engine: 'firefox', country: 'FR' } }];
     if (path.startsWith('/v1/sessions/')) return [204, null];
-    if (path === '/v1/jobs') return [201, { id: JOB, state: 'queued' }];
+    if (path === '/v1/jobs') return [201, { id: JOB, state: 'queued', created_at: new Date().toISOString() }];
     if (path === `/v1/jobs/${JOB}/cancel`) {
       cancelled = true;
       return [200, {}];
@@ -108,8 +108,9 @@ async function field(args, { items = [page(0)], cooldowns = [], states = ['runni
   const server = http.createServer((request, response) => {
     request.resume().on('end', () => {
       const call = `${request.method} ${request.url.split('?')[0]}`;
-      calls.push(call);
-      const given = answer(call, calls.filter((one) => one === call).length);
+      calls.push(call.replace(/^(DELETE .v1.sessions).*/, '$1/{id}'));
+      if (call === stopAt) child.kill('SIGTERM');
+      const given = answer(call, calls.filter((one) => one === calls.at(-1)).length);
       if (given === null) return void request.socket.destroy();
       const [status, body] = given ?? healthy(call);
       response.writeHead(status, { 'content-type': typeof body === 'string' ? 'text/plain' : 'application/json' });
@@ -143,7 +144,7 @@ async function field(args, { items = [page(0)], cooldowns = [], states = ['runni
 
 const LOOK = `GET /v1/jobs/${JOB}`;
 const CANCEL = `POST /v1/jobs/${JOB}/cancel`;
-const CLOSE = 'DELETE /v1/sessions/the-session';
+const CLOSE = 'DELETE /v1/sessions/{id}';
 
 test('a batch goes on through errors that pass', async () => {
   const ran = await field(['run', '7'], {
@@ -166,6 +167,54 @@ test('a batch that can no longer be watched is cancelled, and its session closed
     // One that is refused is not asked for six times.
     assert.equal(ran.calls.filter((call) => call === LOOK).length, lasting?.[0] === 404 ? 1 : 6);
   }
+});
+
+test('a runner that is told to stop ends its batch first', async () => {
+  // While it watches, and while the crawl is still on its way to Kage.
+  for (const stopAt of [LOOK, 'POST /v1/jobs']) {
+    const ran = await field(['run', '7'], { stopAt, states: ['running'] });
+    assert.equal(ran.status, 1, ran.said);
+    assert.match(ran.said, /stopped by SIGTERM: ending the batch; if this does not get to its end: /);
+    assert.ok(ran.calls.indexOf(CANCEL) > 0, ran.said);
+    assert.ok(ran.calls.indexOf(CLOSE) > ran.calls.indexOf(CANCEL), ran.said);
+    assert.match(ran.said, new RegExp(`no longer watched; its record: .record 7 --job ${JOB}`));
+  }
+});
+
+test('a session is never left open without a word', async () => {
+  // Its answer was lost, so nobody knows whether it was opened.
+  const lost = await field(['run', '7'], { answer: (call) => (call === 'POST /v1/sessions' ? null : undefined) });
+  assert.equal(lost.status, 1, lost.said);
+  assert.equal(lost.calls.filter((call) => call === CLOSE).length, 1, lost.said);
+  assert.ok(!lost.calls.includes('POST /v1/jobs'));
+  assert.doesNotMatch(lost.said, /no answer to the crawl request/);
+  // It cannot be closed at the batch's own end: said, and recorded all the same.
+  const open = await field(['run', '7'], { answer: (call) => (call.startsWith('DELETE') ? [503, {}] : undefined) });
+  assert.equal(open.status, 0, open.said);
+  assert.match(open.said, /WARNING: closing the session failed .*: do it by hand, DELETE \/v1\/sessions\//);
+  assert.equal(open.record.ended, 'succeeded');
+});
+
+test('a batch that ended and cannot be recorded says how it can be', async () => {
+  const ran = await field(['run', '7'], { answer: (call) => (call === 'GET /metrics' ? [503, {}] : undefined) });
+  assert.equal(ran.status, 1);
+  assert.match(ran.said, new RegExp(`the batch ended and has no record .*record 7 --job ${JOB}`));
+});
+
+test('a block shown off the site ends the day by its cooldown there', async () => {
+  const wall = { outcome: 'forbidden', status: 403, final_url: 'https://queue.vendor.test/wall', block: { vendor: 'generic', type: 'access_denied', confidence: 0.95 } };
+  const ran = await field(['run', '7'], { items: [page(0, wall)], cooldowns: [{ domain: 'queue.vendor.test', cooling_until: hoursOn(20) }], states: ['running'] });
+  assert.match(ran.record.ended, /^cancelled by the runner: a block \(forbidden\) cools the persona until /, ran.said);
+  // Who showed it is not said: the runner does not go on in doubt.
+  const nameless = await field(['run', '7'], { items: [page(0, { ...wall, final_url: null })], states: ['running'] });
+  assert.match(nameless.record.ended, /^cancelled by the runner: a block \(forbidden\) on an address the result does not name/, nameless.said);
+});
+
+test('the crawl of an earlier run keeps its own beginning', async () => {
+  const first = await field(['run', '7']);
+  const again = await field(['run', '7'], { answer: (call) => (call === 'POST /v1/jobs' ? [200, { id: JOB, state: 'running', created_at: new Date().toISOString() }] : undefined) });
+  assert.equal(again.status, 0, again.said);
+  assert.deepEqual([again.record.bytes, again.record.started_at], [first.record.bytes, first.record.started_at]);
 });
 
 test('what cannot be ended is said, with the call to make by hand', async () => {
@@ -223,7 +272,7 @@ test('a report that names a host a page was sent to is not written', async () =>
   writeFileSync(join(dir, 'epilogue.md'), 'It belongs to parent-group.test.\n');
   const refused = await field(['report', file, '--epilogue', join(dir, 'epilogue.md')]);
   assert.equal(refused.status, 1);
-  assert.match(refused.said, /the report would carry the name "parent-group.test": nothing written/);
+  assert.match(refused.said, /the report would carry the name "parent-group.test", the name "parent-group": nothing written/);
   assert.ok(!existsSync(file));
   const written = await field(['report', file]);
   assert.equal(written.status, 0, written.said);

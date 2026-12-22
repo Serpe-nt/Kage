@@ -482,14 +482,16 @@ export const BLOCKS = ['rate_limited', 'forbidden', 'captcha', 'challenge_failed
 /**
  * What a block means for the day, by the persona's own view
  * (`GET /v1/admin/personas/{id}`): until when it stays away from the site,
- * and whether that outlasts the site's window, which ends the batch. `until`
- * is null when the block cost the persona no cooldown there.
+ * or from the host that showed the block where a redirect led off the site
+ * (Kage books the cooldown there), and whether that outlasts the site's
+ * window, which ends the batch. `until` is null when the block cost the
+ * persona no cooldown on either.
  */
-export function afterBlock(persona, site, end) {
+export function afterBlock(persona, site, end, shownBy = null) {
   // An older Kage says nothing of cooldowns: that is no "none".
   if (!Array.isArray(persona?.cooldowns)) throw new Error("the persona's view has no cooldowns");
   const until = persona.cooldowns
-    .filter((one) => hostMatches(one.domain, site.domain))
+    .filter((one) => hostMatches(one.domain, site.domain) || one.domain === shownBy)
     .map((one) => Date.parse(one.cooling_until))
     .reduce((latest, at) => Math.max(latest, at), 0);
   if (Number.isNaN(until)) throw new Error("the persona's view has a cooldown without its end");
@@ -497,6 +499,9 @@ export function afterBlock(persona, site, end) {
     ? { until: null, ends_day: false }
     : { until: new Date(until), ends_day: until >= end.getTime() };
 }
+
+/** The host of an address, in lower case; null where it is none. */
+export const hostOf = (address) => (URL.canParse(address ?? '') ? new URL(address).hostname.toLowerCase() || null : null);
 
 /** An error no second try can change: the API refused what was asked. */
 export class RefusedError extends Error {}
@@ -507,8 +512,8 @@ export const FIRST_WAIT_MS = 2000;
 
 /**
  * `act`, made again when it fails: `TRIES` times in all, with a wait between
- * two that doubles (2 s to 32 s, a minute in all, which a restart of Kage
- * takes less than). A `RefusedError` is thrown at once, the last failure
+ * two that doubles (2 s to 32 s, a minute in all, and what the calls
+ * themselves take). A `RefusedError` is thrown at once, the last failure
  * when none of the tries succeeds.
  */
 export async function patiently(what, act, { say, sleep, firstWaitMs = FIRST_WAIT_MS }) {
@@ -585,12 +590,16 @@ const CONSENT_PLATFORMS = [
   ['quantcast', /qc-cmp2-(container|ui)/i],
   ['trustarc', /id=["'](truste-consent-track|consent_blackbar)["']|consent\.trustarc\.com/i],
 ];
-// A word of a container's id or class, not a part of one: `cookie-banner`
-// and `cookieConsent`, not `cookiecutter`.
-const CONSENT_NAME = /(?:^|[\s_-])(?:cookie|cookies|consent|gdpr|cmp)(?:$|[\s_-]|(?=[A-Z]))|(?:Cookie|Consent)(?=[A-Z]|$|[\s_-])|privacy-banner/;
+// A word of a container's id or class, not a part of one: `cookie-banner`,
+// `cookieConsent` and `cookiebanner`, not `cookiecutter`.
+const CONSENT_NAME =
+  /(?:^|[\s_-])(?:cookies?|consent|gdpr|cmp|COOKIES?|CONSENT|GDPR|CMP)(?:$|[\s_-]|(?=[A-Z]))|(?:Cookies?|Consent)(?=[A-Z]|$|[\s_-])|[Cc]ookies?-?(?:banner|notice|law|bar|consent|popup|modal|dialog|layer|overlay|wall)|privacy-banner/;
+// What a page has and a dialog has not.
+const PAGE_PART = /<(?:main|header|nav|article|footer|h1)[\s>]/i;
+const VOID = ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr'];
 // The whole label of a control that answers a consent dialog, from its start.
 const CONSENT_ANSWER =
-  /^(?:(?:i |ich |je |yes,? |ja,? |oui,? )?(?:accept|agree(?=$| and | to | &)|reject|decline|refuse|deny|allow (?:all|cookies)|akzeptier|stimme|bin einverstanden|einverstanden|zustimmen|ablehnen|accepte|refuse|autorise|accett|rifiut|acconsent)|(?:alle|alles|alle cookies|nur notwendige|nur erforderliche|tout|tous|tutti|tutto|continuer sans)\b.*(?:akzeptieren|zustimmen|ablehnen|accepter|refuser|accetta|rifiuta))/i;
+  /^(?:ok(?:ay)?[,.!]? )?(?:(?:i |ich |je |j['’] ?|yes,? |ja,? |oui,? )?(?:accept|agree(?=$| and | to | &)|reject|decline|refuse|deny|allow (?:all|cookies)|akzeptier|stimme|bin einverstanden|einverstanden|zustimmen|ablehnen|accepte|refuse|autorise|accett|rifiut|acconsent)|(?:alle|alles|alle cookies|nur notwendige|nur erforderliche|tout|tous|tutti|tutto|continuer sans)\b.*(?:akzeptieren|zustimmen|ablehnen|accepter|refuser|accetta|rifiuta))/i;
 
 /** The value of an attribute in an opening tag's text; empty without it. */
 const attribute = (tag, name) => new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(tag)?.slice(1).find((v) => v !== undefined) ?? '';
@@ -607,6 +616,16 @@ function elementAt(html, start, name) {
   return html.slice(start);
 }
 
+/** A control's text as a person reads it. */
+const labelOf = (html) =>
+  html
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;|&#160;/g, ' ')
+    .replace(/&(?:#0?39|#x27|apos|rsquo|#8217);/gi, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+
 /** Whether a part of a document has a control that answers a consent dialog. */
 function answersConsent(html) {
   for (const control of html.matchAll(/<(button|a|input|[a-z][a-z0-9-]*(?=[^>]*\srole\s*=\s*["']button["']))\b[^>]*>/gi)) {
@@ -614,9 +633,9 @@ function answersConsent(html) {
     const label =
       name === 'input'
         ? attribute(control[0], 'value')
-        : elementAt(html, control.index, name).replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+        : labelOf(elementAt(html.slice(control.index, control.index + 4000), 0, name));
     // A dialog's button says little; a link in a text says "accept" too.
-    if ([label, attribute(control[0], 'aria-label')].some((text) => text.length <= 60 && CONSENT_ANSWER.test(text.trim()))) return true;
+    if ([label, labelOf(attribute(control[0], 'aria-label'))].some((text) => text.length <= 60 && CONSENT_ANSWER.test(text.trim()))) return true;
   }
   return false;
 }
@@ -625,7 +644,7 @@ function answersConsent(html) {
  * The consent dialog a captured document carries, by its platform's own
  * markup (a container's id, its script's host), else `unnamed` for an
  * element named for cookies or consent that has, inside it, a control that
- * answers it; null when none is seen. Read from the document, never kept
+ * answers it and nothing that only a page has; null when none is seen. Read from the document, never kept
  * with it.
  */
 export function consentIn(html) {
@@ -633,13 +652,20 @@ export function consentIn(html) {
   for (const [platform, pattern] of CONSENT_PLATFORMS) if (pattern.test(text)) return platform;
   // What is no part of the page as shown.
   const shown = text.replace(/<!--[\s\S]*?-->|<(script|style|template|noscript)\b[\s\S]*?<\/\1\s*>/gi, ' ');
+  let looked = 0;
   for (const tag of shown.matchAll(/<([a-z][a-z0-9-]*)\b[^>]*>/gi)) {
     const name = tag[1].toLowerCase();
-    // A page that says of itself that cookies were not answered yet
-    // (`<body class="no-cookie-consent">`) is no dialog.
-    if (name === 'html' || name === 'body') continue;
+    // Inside one that had no answer there is none either.
+    if (tag.index < looked || name === 'html' || name === 'body') continue;
+    // One that holds nothing: a stylesheet's link, an icon, a hidden field.
+    if (VOID.includes(name) || tag[0].endsWith('/>')) continue;
     if (![attribute(tag[0], 'id'), attribute(tag[0], 'class')].some((value) => CONSENT_NAME.test(value))) continue;
-    if (answersConsent(elementAt(shown, tag.index, name))) return 'unnamed';
+    const element = elementAt(shown, tag.index, name);
+    // A page that says of itself that cookies were not answered yet
+    // (`<div id="app" class="has-cookie-consent">`) is no dialog.
+    if (PAGE_PART.test(element)) continue;
+    if (answersConsent(element)) return 'unnamed';
+    looked = tag.index + element.length;
   }
   return null;
 }
@@ -697,10 +723,25 @@ export function scrubPrivate(value) {
   return value;
 }
 
+/** The vendors a report names, as it writes them and as their hosts do. */
+const VENDORS = new Set([
+  ...[...VENDOR_COOKIES, ...VENDOR_HEADERS, ...CONSENT_PLATFORMS].map(([vendor]) => vendor),
+  'queue-it',
+  'captcha-delivery',
+  'perimeterx',
+]);
+
+/** The domain a host was registered under, as far as its shape tells (`shop.co.uk`). */
+function registrable(host) {
+  const labels = host.split('.');
+  const second = /^(?:co|com|org|net|ac|gov|edu)$/.test(labels.at(-2) ?? '') && labels.at(-1).length === 2;
+  return labels.slice(second ? -3 : -2).join('.');
+}
+
 /**
  * Why a text meant for the repository may not be committed: every name of
  * a site of the round (its domain, the domain's first label, the hosts it
- * redirected to, the names the sites file lists), an IPv4 or IPv6 literal,
+ * redirected to and their owners' names, the names the sites file lists), an IPv4 or IPv6 literal,
  * an e-mail address, a persona id or handle, a long token. Empty when it is
  * clean.
  */
@@ -708,6 +749,13 @@ export function leaks(text, round, extra = []) {
   const found = [];
   const lower = String(text).toLowerCase();
   const names = new Set(extra.map((name) => name.toLowerCase()));
+  for (const host of names) {
+    const owner = registrable(host);
+    names.add(owner);
+    // A vendor is named in a report on purpose, whatever host it has.
+    const label = owner.split('.')[0];
+    if (!VENDORS.has(label)) names.add(label);
+  }
   for (const site of round.sites) {
     names.add(site.domain);
     names.add(site.domain.split('.')[0]);
@@ -745,9 +793,9 @@ export function leaks(text, round, extra = []) {
 export function redirectHosts(records) {
   const hosts = new Set();
   for (const record of records) {
-    for (const page of record.pages ?? []) {
+    for (const page of [...(record.pages ?? []), ...(record.unread ?? [])]) {
       for (const address of [page.url, page.final_url, ...(page.redirected_to ?? [])]) {
-        const host = URL.canParse(address ?? '') ? new URL(address).hostname.toLowerCase() : '';
+        const host = hostOf(address) ?? '';
         // An address without a letter is told by its own check.
         if (/[a-z]/.test(host)) hosts.add(host.replace(/^www\./, ''));
       }
