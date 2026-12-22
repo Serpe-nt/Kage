@@ -1626,7 +1626,8 @@ open context (`reused: true`; `false` under the same id where this open
 replaced its browser, §10.6), a different request for a persona whose
 context is open answers `context_conflict`, one context more than the cap
 answers `context_limit`, and a second operation on a context that is busy
-answers `context_busy`. For Kage that refusal, and `context_conflict` from
+answers `context_busy`, as does an open while the browser the persona had
+before still closes (§10.6). For Kage that refusal, and `context_conflict` from
 a context another server opened (a kill and a restart, a hand-over), means
 "the persona is still busy", never a failure of the request (QA round
 three, flows-01, lock-01): an operation refused as busy waits for the
@@ -1727,14 +1728,37 @@ at `about:blank`, and a flow's `goto` failed). A file the browser saved
 and showed nothing of (a typed address answered with
 `Content-Disposition: attachment`, or a click with no entry report and no
 status) is `ok` with the reason `download`, at the address that answered
-with it, and no page, and no body either, in both engines:
-`raw_body` is null and no `raw_body` artifact is kept, whatever `include`
-asked, since Chrome hands over none of a file it saves (over plain `http`
-it holds the download for the person to allow). What Camoufox's driver
-hands over of the file is read only where Kage reads a file itself, a
-scout's gzipped sitemap (§13) (QA round three, crawl-04: Camoufox's result
-carried the file's bytes, Chrome's nothing). Neither is tried again by another
+with it, and no page. Its body is the file, in both engines (F225, the
+owner's decision): `download` names it and `raw_body` holds it, whether
+the document or the raw body was asked for, and it is kept as the
+`raw_body` artifact. The bytes are read from the browser's own download, in
+the directory the driver has it save files into, under the id the driver
+drew: the site is asked once, by the browser, as when a person saves the
+file. A file longer than `max_body_bytes` is cut there and marked
+`truncated`; the browser gives the rest up, as when a person cancels it,
+so a download that never ends does end. So it gives up a file that has not
+come whole when the request's time is over or its caller leaves:
+`raw_body` is null then and `missing` says `timeout`. Another file a page
+has the browser save (a frame's, a script's) goes on as it does for a
+person, up to the same bound, and none of it is returned. Every file is
+removed as soon as it was read or given up, at the end of its request at
+the latest. The file's name is the site's words: it is shown without
+control characters and never used as a path. A file Chrome holds back for
+the person to allow (it may over plain `http`) never begins: `missing`
+says `download_held`. The classifier judges the answer's head, never the
+file's bytes. A sidecar of before 1.13.0 names no `download`, and what it
+hands over of a file is no body of the result (QA round three, crawl-04);
+Kage reads it only where it reads a file itself, a scout's gzipped sitemap
+(§13). Neither is tried again by another
 persona, and the persona keeps visiting.
+
+**What a result lacks (F266).** A page that was reached may still lack a
+part the request asked for. `missing` names each with a stable reason:
+`no_document` (a file or no content came, so there is no document to read,
+picture or print), `unreadable`, `not_kept` (the browser no longer held the
+body), `print_unavailable` (a flow's final PDF the browser could not
+print), `timeout`, `download_failed` and `download_held` (a file, above).
+A navigation that failed lists none: its error says why.
 
 A browser shows a page of its own in place of an error answer with an
 empty body (an empty `403`, as a provider's proxy refuses a plain
@@ -1834,7 +1858,7 @@ with NDJSON: one `step` line per finished step as it finishes, then one
 before its first step is an ordinary error answer; a flow that breaks
 after lines were sent ends without its final line.
 
-The contract is at 1.12.0: everything M5 added (1.1.0) is optional in
+The contract is at 1.13.0: everything M5 added (1.1.0) is optional in
 requests and additional in responses, and so is what M9 added (1.2.0: a
 flow's `behavior.pace` and the `paced_ms` of a step, §10.5) and what M10
 added: `behavior.patience_ms` and what the scrolling came to
@@ -1890,6 +1914,9 @@ sidecar refuses a run with one with `400`. The shipped configuration loads
 CreepJS on demand only (`third_party_pages`), so the scheduled self-tests go
 on there; an operator who lists such a page of their own in
 `selftest.browser.pages` has none until the sidecars are upgraded.
+F225 and F266 added the file a browser saved and what a result lacks
+(1.13.0: `download` and `missing` of a page result), and `context_busy` as
+an answer to an open.
 
 A breaking change of the contract needs a new major of the contract
 version; `just contract-check` compares the committed document with the
@@ -2994,9 +3021,11 @@ page has. An operation that loads pages or sets a context's state
 such a browser without opening its context is refused `context_busy` while
 it is replaced; reading a context's state replaces nothing. No browser is
 started on a persona's profile while the one before it has not ended: a
-close is waited for 15 s, after which the open fails `internal`, until the browser ended, and
-so does a close Kage asked for (the context is gone, its profile may not
-be flushed); one that does not end within a minute more makes the engine
+close is waited for 15 s by every open that meets it, after which the
+open is refused `context_busy`: nothing was opened and nothing failed, and
+it costs Kage's request no attempt (§10.1, F266; it was `internal`, and an
+attempt). A close Kage asked for fails `internal` after that time (the
+context is gone, its profile may not be flushed); one that does not end within a minute more makes the engine
 count as one that does not answer (below; the third and fourth reviews of
 #116). A context whose browser died is closed and reported, never left in
 the table.
@@ -4082,9 +4111,10 @@ minute like any call.
   nothing that only changes when or how politely it is fetched: the
   normalized URL (as a crawl normalizes it, §13), the method, the body,
   the request kind, the caller's headers, the level (the key's version
-  is 2 since 2.0, so no entry of 1.x serves a request of 2.0, and 3 since
+  is 2 since 2.0, so no entry of 1.x serves a request of 2.0, 3 since
   F122, so that no entry an earlier version kept of a body cut at
-  `max_body_bytes`, which nothing in it marks, is served as whole; QA
+  `max_body_bytes`, which nothing in it marks, is served as whole, and 4
+  since F225, so that none kept of a saved file without the file is; QA
   round three's ops-02), the
   include set (a result with more parts is
   not cut down for a request for fewer), `wait`, `behavior`, the
@@ -4104,7 +4134,9 @@ minute like any call.
   and a `2xx` status whose extraction, when there was one, is not thin.
   Never a block, a failure, a refused redirect or an error status, and
   never half a page: a body cut at `max_body_bytes` (`truncated`, §9) or
-  a document whose parse stopped before its end (§14) is not kept (F122).
+  a document whose parse stopped before its end (§14) is not kept (F122), nor
+  is a result that lacks what was asked for (`missing`, §10.2) for another
+  reason than `no_document`, since it may come the next time (F266).
 - **Who reads and who fills.** A fetch and an item of a batch read and
   fill. A page of a crawl fills and never reads: a page that is not
   visited is not open in the tab, and what it links to cannot be clicked
@@ -4625,6 +4657,10 @@ As built (the OpenAPI document is the contract):
 - `dom_html` and `raw_body` are inline when `include` asks; the http path
   (levels 0 and 1) has no document, so `dom` is refused there
   (`level_include_conflict`) and its body is `raw_body`.
+  A file a browser saved (reason `download`, §10.2) is `raw_body` too, with
+  `include: ["dom"]` as well as `["raw"]`, and `download.file_name` is its
+  name, null for one without. `missing` lists what `include` asked for and
+  the result does not have though the site answered, as `{ what, reason }`.
   What `include` asked for is also kept as artifacts, named in `artifacts`
   by kind (`dom_html`, `raw_body`, `screenshot`, `pdf`) as `art_…` ids.
 - `xhr` is `{ responses, dropped }`; a response's body is inline up to 256

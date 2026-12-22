@@ -10,7 +10,9 @@
 use std::time::Duration;
 
 use kage_browser::contract::{ConsentReport, PageResult, ScrollEnd};
-use kage_core::domain::{BehaviorDone, ConsentDone, ConsoleEntry, PacingApplied, Visit};
+use kage_core::domain::{
+    BehaviorDone, ConsentDone, ConsoleEntry, MissingPart, PacingApplied, SavedFile, Visit,
+};
 use kage_core::outcome::Outcome;
 
 use super::PacingReport;
@@ -129,6 +131,20 @@ pub(super) fn of(
                 .map(|effect| effect.as_str().to_owned())
                 .collect()
         }),
+        download: page
+            .filter(|_| readable)
+            .and_then(|page| page.download.as_ref())
+            .map(|file| SavedFile::named(file.file_name.as_deref())),
+        missing: page
+            .filter(|_| readable)
+            .and_then(|page| page.missing.as_deref())
+            .unwrap_or_default()
+            .iter()
+            .map(|part| MissingPart {
+                what: part.what.as_str().to_owned(),
+                reason: part.reason.as_str().to_owned(),
+            })
+            .collect(),
     }
 }
 

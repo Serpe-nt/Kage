@@ -96,9 +96,21 @@ The outcome is `provider_error` and the reason says why:
 A result that is `ok` can carry one reason: `download`, a page the
 browser answered by saving a file (a link to a file, or a typed address
 answered with `Content-Disposition: attachment`). The site answered;
-there is no page and nothing to extract, no body either (`raw_body` is
-null in both engines, whatever `include` asks), nobody else asks for it,
-and a crawl's reader stays on the page the link stands on. A `204` is
+there is no page and nothing to extract, nobody else asks for it,
+and a crawl's reader stays on the page the link stands on. The file is the
+result's body: `artifacts.raw_body` has its bytes with `include: ["dom"]`
+or `["raw"]` (`raw_body` too when it is text), up to `max_body_bytes` and
+`truncated: true` past it; `download.file_name` is the name the site gave
+it, which is text and no path: name a file of your own when you save it.
+It is the browser's own download, asked for once. Where the file did not
+come, `missing` says why: `timeout` (raise `timeout_ms`, or lower
+`max_body_bytes` when its beginning is enough), `download_failed` (it broke
+off), `download_held` (the browser waits for a person to allow it).
+
+`missing` lists whatever `include` asked for that a result does not have
+though the site answered: a flow's final PDF the browser could not print is
+`{ "what": "pdf", "reason": "print_unavailable" }`, and the sidecar's log
+has the details. Ask again; such a result is not kept in the cache. A `204` is
 `ok` with its status at every level, and so is a `304` the browser kept
 no page for, and the answer to a `HEAD`: nothing is judged of a document
 there is none of, and none is ever a block.

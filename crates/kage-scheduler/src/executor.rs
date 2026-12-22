@@ -807,14 +807,30 @@ impl AttemptOutput {
     }
 
     /// Whether a browser saved the answer as a file and showed no page of
-    /// it (the reason `download`, F120). Such a result carries no body in
-    /// either engine: Chrome hands over none of a file it saves (over plain
-    /// `http` it holds the download for the person), so the bytes Firefox
-    /// hands over are not returned or stored either (QA round three,
-    /// crawl-04). [`AttemptOutput::sent_body`] still has them, for what
-    /// Kage reads of a file itself (a scout's gzipped sitemap).
+    /// it (the reason `download`, F120).
     pub fn saved_file(&self) -> bool {
         self.page.is_some() && self.reason.as_deref() == Some("download")
+    }
+
+    /// Whether the raw body of the page is the file the browser saved, read
+    /// from the browser's own download (contract 1.13.0, F225): the body of
+    /// the result, in both engines alike.
+    pub fn brought_file(&self) -> bool {
+        self.saved_file()
+            && self
+                .page
+                .as_deref()
+                .is_some_and(|page| page.download.is_some())
+    }
+
+    /// Whether the raw body of the page is no body of the result: of a
+    /// saved file an older sidecar names no download for. Its Firefox
+    /// handed some files over and its Chrome none, so none is returned or
+    /// stored (QA round three, crawl-04). [`AttemptOutput::sent_body`]
+    /// still has the bytes, for what Kage reads of a file itself (a scout's
+    /// gzipped sitemap).
+    pub fn withholds_file(&self) -> bool {
+        self.saved_file() && !self.brought_file()
     }
 
     /// Whether the body of the response was cut at `max_body_bytes`
@@ -2867,8 +2883,8 @@ impl PathExecutor {
             page.links = None;
             page.links_truncated = false;
         }
-        // The bytes a browser handed over of a file it saved are the file's
-        // (Firefox: a gzipped sitemap is read from them); a 204's are none.
+        // The bytes of a file the browser saved are the file's (F225; a
+        // gzipped sitemap is read from them); a 204's are none.
         if without_page == Some(NoDocument::Empty) {
             page.raw_body = None;
             // The answer's own address: the tab's is the page before, which

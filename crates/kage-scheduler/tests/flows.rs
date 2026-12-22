@@ -1932,3 +1932,31 @@ async fn an_attempt_that_meets_a_busy_context_waits_for_it() {
     );
     lab.shut_down().await;
 }
+
+/// F266: an open the sidecar refuses because the browser the persona had
+/// before still closes asked the site nothing: it spends no retry (the
+/// request has none here), and the persona takes the next attempt.
+#[tokio::test]
+async fn an_open_refused_while_the_old_browser_closes_costs_no_attempt() {
+    let mut lab = Lab::start(1, 149, BROWSER_FAST).await;
+    lab.chromium.with(|sidecar| sidecar.closing = 2);
+    let page = lab
+        .pipeline
+        .fetch(FetchOrder {
+            level: Level::Human,
+            max_retries: Some(0),
+            ..FetchOrder::get(Lab::url("/after"), Priority::Sync)
+        })
+        .await
+        .unwrap();
+    assert_eq!(page.outcome, Outcome::Ok, "{:?}", page.reason);
+    let reasons: Vec<Option<&str>> = page
+        .attempts
+        .iter()
+        .map(|attempt| attempt.reason.as_deref())
+        .collect();
+    assert_eq!(reasons, [Some("context_busy"), Some("context_busy"), None]);
+    let navigated = lab.chromium.with(|sidecar| sidecar.navigated.len());
+    assert_eq!(navigated, 1);
+    lab.shut_down().await;
+}

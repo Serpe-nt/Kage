@@ -25,8 +25,8 @@ pub use cookie::{CookieChange, CookieSameSite, HeldCookie, HttpCookie, OfferedCo
 pub use fetch::{
     Artifact, ArtifactEncoding, ArtifactKind, ArtifactRef, Attempt, BehaviorDone, ConsentDone,
     ConsoleEntry, ContentHash, Exit, FetchRecord, Header, InvalidContentHash, MAX_CONSOLE_ENTRIES,
-    MAX_CONSOLE_TEXT_BYTES, PacingApplied, PersonaSummary, REDACTED_COOKIE, RequestRecord,
-    RobotsVerdict, Timing, Visit, redact_set_cookie,
+    MAX_CONSOLE_TEXT_BYTES, MissingPart, PacingApplied, PersonaSummary, REDACTED_COOKIE,
+    RequestRecord, RobotsVerdict, SavedFile, Timing, Visit, redact_set_cookie,
 };
 pub use health::{BreakerState, DomainBreaker, HealthEvent, SelftestRun, SubjectKind};
 pub use job::{

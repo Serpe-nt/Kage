@@ -275,6 +275,9 @@ pub struct SidecarState {
     /// §10.1); these are counted in `refused_busy`.
     pub busy_until: HashMap<String, std::time::Instant>,
     pub refused_busy: Vec<String>,
+    /// How many opens are still to be refused `context_busy`: the browser
+    /// the persona had before is closing (spec §10.6, F266).
+    pub closing: usize,
     /// While set, every operation on a context fails `internal`: a
     /// sidecar that cannot say what its contexts run. They are counted in
     /// `failed`.
@@ -707,6 +710,10 @@ impl Respond for SidecarResponder {
             ));
         }
         if method == "POST" && path == "/v1/contexts" {
+            if state.closing > 0 {
+                state.closing -= 1;
+                return refusal(409, "context_busy", "the browser before has not closed yet");
+            }
             return Self::open(&mut state, body);
         }
         let Some(rest) = path.strip_prefix("/v1/contexts/") else {
@@ -822,6 +829,7 @@ impl MockSidecar {
             flow_delay: None,
             busy_until: HashMap::new(),
             refused_busy: Vec::new(),
+            closing: 0,
             failing: false,
             failed: Vec::new(),
             stalled: false,

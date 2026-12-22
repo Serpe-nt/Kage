@@ -94,6 +94,23 @@ version's date is the day, in UTC, its tag was made.
   with a `creepjs` page, those of `--third-party` and any that lists one in
   `selftest.browser.pages`, so Kage and its sidecars are upgraded together as
   always.
+- **A download at levels 2 and 3 returns the file (F225).** Where the
+  browser answered an address by saving a file (reason `download`), the
+  result has the file: `download.file_name`, and its bytes as the
+  `raw_body` artifact with `include: ["dom"]` or `["raw"]` (in `raw_body`
+  too when it is text). They come from the browser's own download, so the
+  site is asked once. A file longer than `max_body_bytes` is cut there,
+  marked `truncated`, and its download ends. The name is the site's words:
+  do not use it as a path. No file stays in the browser's directory after
+  its request. Sidecar contract 1.13.0: upgrade the sidecars with Kage.
+  Cached results of earlier releases are not served any more: one kept of
+  a file has no body, and nothing in it says so.
+- **A result says what it lacks (F266).** `missing` lists each part
+  `include` asked for that the result does not have though the site
+  answered, with the reason: a flow's final PDF the browser could not print
+  is `{ "what": "pdf", "reason": "print_unavailable" }`, where only the
+  sidecar's log said so. Such a result is not kept in the cache, unless
+  there is no document to take the part from (`no_document`).
 
 ### Changed
 
@@ -416,6 +433,9 @@ version's date is the day, in UTC, its tag was made.
   null there; the self-test's table says `no score`. A run stored before the
   upgrade is read the same way. As before, the run cools nobody
   down, the commands exit non-zero, and the verdict is `inconclusive`.
+- **A persona whose old browser is still closing costs a request no attempt
+  (F266).** The sidecar refused to open its new browser as `internal`, a
+  failure; it is `context_busy` now, which Kage waits out.
 
 ## [2.2.0] - 2026-12-23
 
