@@ -322,9 +322,10 @@ in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
 - The keyboard layout of the display is the persona's: `setxkbmap` with
   the layout of the request's locale and the system the persona claims,
   by language and country (`de`, `at`, `fr`, `gb`, `ca(fr)` for `fr-CA`,
-  `ch(fr)` for `fr-CH`; `ro(std)` for Romanian, Windows' default, on
-  every Camoufox persona; spec §10.4, ADR 0015), so `KeyboardEvent.code` relates to `key` as on that country's
-  keyboard.
+  `ch(fr)` for `fr-CH`; for Romanian `ro(std)`, Windows' default, where
+  the persona claims Windows or macOS, and `ro` where it claims Linux;
+  spec §10.4, ADR 0015), so `KeyboardEvent.code` relates to `key` as on
+  that country's keyboard.
 - Firefox composes a dead key with the next letter (`´`, `e` as `é`), as
   Chrome does, since the review of #115. Up to then it did not: the
   build turns `focusmanager.testmode` on (as Playwright does), with which
@@ -884,7 +885,13 @@ need one to.
    Kage's engine, each from a copy of its build with a preference dump,
    and writes every preference that differs twelve seconds after start,
    with where the persona's value comes from and what the last audit
-   (`docs/evidence/camoufox-<major>-prefs-audit.tsv`) said about it. Every
+   (`docs/evidence/camoufox-<major>-prefs-audit.tsv`) said about it. Run it
+   three times and keep a table two of them agree on: the stock browser
+   joins the rollouts it ships with some seconds after its start, and a run
+   in which it was late (seen once in twelve) shows their preferences at
+   other values, `network.http.dictionaries.enable` among them.
+   `scripts/pref-audit.test.mjs` holds this runbook's figures and its list
+   of visible preferences to the committed table. Every
    row marked `new: review` gets a decision: invisible to pages and
    servers (the browser's interface, its background services, what the
    driver needs), or visible, and then either set as in stock in
