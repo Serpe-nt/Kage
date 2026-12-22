@@ -3405,7 +3405,8 @@ export interface components {
             timeout_ms?: number | null;
             /**
              * @description Until the page's address matches this pattern: `**` is anything,
-             *     `*` anything but a `/`, everything else is itself.
+             *     `*` anything but a `/`, everything else is itself. An address longer
+             *     than a `goto` may name matches none.
              */
             url?: string | null;
         };

@@ -456,6 +456,9 @@ version's date is the day, in UTC, its tag was made.
   is now looked up once, eight at a time, and all the names of one page, or
   of all the pages of one flow, within ten seconds. A page refused
   because that time ran out is logged as such.
+- **A flow's `wait_for` an address compares it with the pattern in one
+  pass.** What a pattern matches is as before, but for an address longer
+  than a `goto` may name: it matches no pattern (spec §10.5).
 
 ## [2.1.0] - 2026-12-21
 
