@@ -497,6 +497,15 @@ pub trait ProxyProvider: Send + Sync + std::fmt::Debug {
     /// What the provider can do besides listing.
     fn capabilities(&self) -> Capabilities;
 
+    /// Whether the list is the operator's own word, read on this host: a
+    /// shorter one is then an edit and not a fault, so the pool believes it
+    /// however much shorter it is, as long as it is not empty. A list that
+    /// arrives over the network may have been cut on its way or broken at
+    /// its source, whoever declared it: it stays `false` there.
+    fn list_is_the_operators_own(&self) -> bool {
+        false
+    }
+
     /// Every proxy the provider currently lists.
     async fn list(&self) -> Result<Vec<ProviderProxy>>;
 

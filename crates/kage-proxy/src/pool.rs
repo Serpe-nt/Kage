@@ -178,8 +178,11 @@ pub struct ReconcileReport {
     pub retired: Vec<(ProxyId, String)>,
     /// Proxies missing from the list but not retired yet.
     pub missing: Vec<ProxyId>,
-    /// The list was empty or much shorter than the pool, so nothing was
-    /// retired on its word.
+    /// How many of the pool's proxies the list no longer holds: those this
+    /// sync retired for it and those in `missing`.
+    pub gone: usize,
+    /// The list was empty, or, unless it is the operator's own, much
+    /// shorter than the pool, so nothing was retired on its word.
     pub suspect: bool,
 }
 
@@ -1192,7 +1195,8 @@ impl Pool {
     /// carefully. A proxy is retired at once only when the provider's own
     /// log says it was replaced; otherwise only after it has been missing
     /// from `missing_syncs` lists in a row; and never on the word of a list
-    /// that is empty or shorter than half the pool.
+    /// that is empty, or shorter than half the pool unless it is the
+    /// operator's own ([`ProxyProvider::list_is_the_operators_own`], F72).
     ///
     /// Without a provider this does nothing.
     ///
@@ -1269,13 +1273,22 @@ impl Pool {
                     .any(|item| item.provider_ref == proxy.provider_ref)
             })
             .collect();
-        report.suspect = !live.is_empty() && (listed.is_empty() || listed.len() * 2 < live.len());
+        report.gone = gone.len();
+        // The operator's own file is taken at its word (F72): only an empty
+        // one is doubted, which is what a file emptied by mistake looks like.
+        let short = listed.len() * 2 < live.len();
+        let own = provider.list_is_the_operators_own();
+        report.suspect = !live.is_empty() && (listed.is_empty() || (short && !own));
         if report.suspect {
             self.raise_once(self.alert(
                 AlertKind::ProviderListSuspect,
                 AlertSeverity::Critical,
-                "the provider's proxy list is empty or shorter than half the pool; nothing was \
-                 retired on its word",
+                if own {
+                    "the declared proxy list is empty; nothing was retired on its word"
+                } else {
+                    "the provider's proxy list is empty or shorter than half the pool; nothing \
+                     was retired on its word"
+                },
                 json!({ "listed": listed.len(), "known": live.len() }),
             ));
             report.missing = gone.iter().map(|proxy| proxy.id).collect();
@@ -1353,6 +1366,17 @@ impl Pool {
         self.memory()
             .missing
             .retain(|id, _| report.missing.contains(id));
+        if report.gone > 0 {
+            tracing::info!(
+                listed = report.listed,
+                gone = report.gone,
+                retired = report.gone - report.missing.len(),
+                waiting = report.missing.len(),
+                missing_syncs = self.missing_syncs,
+                "entries are gone from the proxy list; each is retired once it was missing from \
+                 enough syncs in a row"
+            );
+        }
         Ok(report)
     }
 
