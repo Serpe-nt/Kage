@@ -17,6 +17,20 @@ version's date is the day, in UTC, its tag was made.
   either: `kage job list [--key <id>] [--limit <n>] [--cursor <cursor>]
   [--json]` shows the operator every key's, from the store and next to a
   running server, without a page's address or a webhook. No migration.
+- **Proxies that allow the host by its address (F73).** An entry of a
+  declared list may leave the login out: `host:port`, `host:port:::DE`
+  with a country, or a YAML entry without `username` and `password`. Kage
+  sends such a proxy no `Proxy-Authorization`. A user name without a
+  password, or the other way round, is an error that says so.
+
+### Changed
+
+- **Half a login in a declared list is refused in every form.** A user name
+  with an empty password (`host:port:user:`, or `password: ""` in YAML) was
+  taken, and the proxy then refused every request; it is an error at load
+  now. A login whose password really is empty can no longer be listed. A
+  host with an `@` in it is refused as well: what stands before it is a
+  credential, and hosts are shown and logged.
 
 ### Fixed
 
@@ -75,6 +89,28 @@ version's date is the day, in UTC, its tag was made.
   and a cookie's name alone may have 4096. A cookie whose domain, path and
   name have more than 2600 bytes together now stays in memory only, and the
   others are saved.
+- **A plain exit that is given a country no longer reads, as a person, a
+  site it served at level 0 (F74).** The entry of a declared list without
+  a country is a plain exit; given a country later, its proxy carries a
+  persona, and a site could see one address first as `kage/<version>` and
+  then as a person. The sites an exit was ever chosen for are now
+  remembered with its address (migration 0026), and no persona on that
+  address reads any of them, for good, also after the entry was taken out
+  and put back: other personas do. A session whose persona has such an
+  address is `409 session_persona_conflict` there, with the new constraint
+  `egress.plain_exit`; a fetch nobody else could make ends with the new
+  reason `known_as_plain_exit`; `kept_from` in `GET /v1/admin/proxies` and
+  `kage persona show` name the sites. The other order is closed as well: an
+  entry that loses its country is never the plain exit of a site a persona
+  read from its address. Exits that were released or retired before this
+  upgrade left no record. It is still better to add a new entry.
+- **A declared list may be cut by more than half in one edit (F72).** The
+  file is the operator's own word, so its entries are retired after
+  `proxies.missing_syncs` syncs whatever share of the pool they are;
+  before, `provider_list_suspect` stopped it. An empty list still retires
+  nothing, and so does a list from a provider's API that came back shorter
+  than half the pool. The log and `kage proxy list --sync` (`"sync"` in
+  `--json`) say how many entries went and how many proxies were retired.
 
 ## [2.2.0] - 2026-12-23
 
