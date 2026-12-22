@@ -103,7 +103,7 @@ or `["raw"]` (`raw_body` too when it is text), up to `max_body_bytes` and
 `truncated: true` past it; `download.file_name` is the name the site gave
 it, which is text and no path: name a file of your own when you save it.
 It is the browser's own download, asked for once. Where the file did not
-come, `missing` says why: `timeout` (raise `timeout_ms`, or lower
+come, `missing` says why (a flow returns no file at all: fetch its address): `timeout` (raise `timeout_ms`, or lower
 `max_body_bytes` when its beginning is enough), `download_failed` (it broke
 off), `download_held` (the browser waits for a person to allow it).
 

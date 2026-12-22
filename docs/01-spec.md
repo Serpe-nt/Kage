@@ -1745,7 +1745,9 @@ removed as soon as it was read or given up, at the end of its request at
 the latest. The file's name is the site's words: it is shown without
 control characters and never used as a path. A file Chrome holds back for
 the person to allow (it may over plain `http`) never begins: `missing`
-says `download_held`. The classifier judges the answer's head, never the
+says `download_held`. A flow returns no file: its `goto` to one fails the step,
+as a load that is broken off, and what a click in it saves is removed as
+it ends. The classifier judges the answer's head, never the
 file's bytes. A sidecar of before 1.13.0 names no `download`, and what it
 hands over of a file is no body of the result (QA round three, crawl-04);
 Kage reads it only where it reads a file itself, a scout's gzipped sitemap
@@ -2409,7 +2411,12 @@ of a stream and keep the profile and its id (the review of #115 did, with
   with `Content-Disposition: attachment`, which Chrome holds for the
   person over plain `http` without a download event), reports `aborted`
   with no entry report, nothing is typed after it, and the result is `ok`
-  with the reason `download` (F120). A typed load that turns into a
+  with the reason `download` (F120) and has the file (§10.2, F225): the one
+  the link leads to, or the first the page saved in its place (a frame's,
+  one a script made), at the address its bytes came from, which Kage checks
+  as it does any (a file a script made has the link's). A click Chrome
+  breaks off at a `304` it kept no page for has arrived, as at a `204`: its
+  `304` is the result's, straight or behind a redirect (F260). A typed load that turns into a
   download ends the same way: one whose own address, behind its redirects,
   is answered with the file. Another download says nothing of the page that
   came, typed or clicked: one of a frame's, and one the page sends the tab

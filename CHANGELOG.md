@@ -436,6 +436,9 @@ version's date is the day, in UTC, its tag was made.
 - **A persona whose old browser is still closing costs a request no attempt
   (F266).** The sidecar refused to open its new browser as `internal`, a
   failure; it is `context_busy` now, which Kage waits out.
+- **A click answered with a `304` Chrome kept no page for is that answer
+  (F260).** It ended as a timeout, or behind a redirect as a `download`;
+  the result now has the site's `304`, as a typed address has.
 
 ## [2.2.0] - 2026-12-23
 
