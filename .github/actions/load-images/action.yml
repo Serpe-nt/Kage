@@ -1,0 +1,27 @@
+name: Load the images
+description: Loads the published images the `images` job of this run built. Where its artifact cannot be had, they are built here from the same commit. Needs setup-just.
+
+runs:
+  using: composite
+  steps:
+    # The artifact is kept for one day and a run can be started again for
+    # thirty, so a rerun of a failed job may find it gone (F284). This step
+    # alone may fail: one of the two below follows, and fails the job when
+    # it cannot do its part.
+    - id: download
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      continue-on-error: true
+      with:
+        name: images
+        path: target/
+
+    - if: steps.download.outcome == 'success'
+      shell: bash
+      run: just load-images
+
+    - if: steps.download.outcome != 'success'
+      shell: bash
+      run: |
+        echo "::warning title=images::this run's images artifact cannot be had; building the images here"
+        rm -f target/images.tar.zst
+        just build-images kage browser-chromium

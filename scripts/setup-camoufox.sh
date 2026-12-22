@@ -20,6 +20,7 @@
 # (SIDECAR_AUDIO=none). Install `pulseaudio` to try SIDECAR_AUDIO=pulse.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/apt.sh
 
 dockerfile="deploy/docker/sidecar.Dockerfile"
 version="$(sed -n 's/^ARG CAMOUFOX_VERSION=//p' "${dockerfile}")"
@@ -68,7 +69,7 @@ if [ -e "${dir}" ] && [ ! -e "${camoufox}" ] && [ -n "$(ls -A "${dir}" 2> /dev/n
 fi
 
 echo "==> installing Xvfb, setxkbmap, Mesa and the libraries Camoufox links against"
-${sudo} apt-get update --quiet
+apt_update
 # What the browser's binaries name as needed: the list of the image. Debian
 # 13 and Ubuntu 24.04 carry four of them under a new name (64-bit time).
 libraries=(
@@ -83,7 +84,7 @@ for library in libasound2 libatk1.0-0 libglib2.0-0 libgtk-3-0; do
         libraries+=("${library}")
     fi
 done
-${sudo} env DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
+apt_install \
     unzip xvfb x11-xkb-utils libgl1-mesa-dri libegl1 "${libraries[@]}"
 
 if [ -z "${unpacked}" ]; then
