@@ -970,7 +970,8 @@ linked from nowhere, not as a habit.
   every one was `sitemap_unreadable`).
 - What a sitemap names are places to start from, inside `allow`, `deny`,
   `same_site_only` and `max_pages`; `lastmod` is shown and orders nothing.
-  At most `crawl.max_sitemaps` (10) files per site.
+  At most `crawl.max_sitemaps` (10) files per site; up to 1000 further
+  ones are listed as `not_read`.
 - Where the site's policy has its `robots.txt` asked for (`report` or
   `enforce`, above), the crawl reads that file first, by the same scout,
   and takes the sitemaps it names in place of the guess `/sitemap.xml`.

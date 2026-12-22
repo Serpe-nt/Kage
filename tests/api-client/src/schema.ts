@@ -3251,7 +3251,7 @@ export interface components {
              *     was not asked for), `robots_denied` (the site's `robots.txt`
              *     disallows it under `enforce`: it was not asked for), or `not_read`
              *     (the crawl ended first, or the site has more files than
-             *     `crawl.max_sitemaps`).
+             *     `crawl.max_sitemaps`: up to 1000 of those are listed).
              * @example read
              */
             state: string;

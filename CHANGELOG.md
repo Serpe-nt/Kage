@@ -258,6 +258,9 @@ version's date is the day, in UTC, its tag was made.
   profile's second start, and the page was 50 pixels lower then. The bar
   is never shown now, and the page area is a stock Firefox's at the
   window's size on every start.
+- **A crawl lists up to 1000 of a site's sitemap files that it does not
+  read.** Those are the files an index names beyond `crawl.max_sitemaps`,
+  in the state `not_read`.
 - **A Firefox flow whose page never came ends as a timeout, as in
   Chrome (F235).** A click that sent the tab where nothing answers left
   Firefox's flow `ok` with the page from before the click, and the dead
