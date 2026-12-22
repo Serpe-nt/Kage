@@ -1852,16 +1852,21 @@ That window, not the largest, is raised and given the focus again after
 every fresh tab, whenever a tab or window a page opened closes, and as
 the persona goes back to its page (F184, F280), as a window manager does
 for the window a person goes back to: a window that is just going, or a
-second one a page opened, never takes it, and a window a page opened at
-its own size stays open behind the page (F271, F281). Where the open
+second one a page opened, never takes it then, and a window a page opened
+at its own size stays open behind the page (F271, F281). Where the open
 tab's window went, the largest shown takes its place, and it is logged.
-It is raised just above the highest window a window manager would focus,
-so that the browser's own menus and lists (a `select`'s) stay above it.
+A window that opens has the display's focus as it is shown, and the open
+tab's window has it again where one goes and no window has the focus: the
+context watches the windows of its display until it closes, and menus and
+lists take no focus (F282). A display that cannot be watched is logged.
+The open tab's window is raised just above the highest window a window
+manager would focus, so that the browser's own menus and lists (a
+`select`'s) stay above it.
 None shown, a window that goes before it has the focus, or a display that
 does not answer is logged and never fails a launch or a request: each of
 these is bounded in time, the connection to the display included (0.5 s
-for a focus, 2 s at the launch; a fresh tab's window is waited for up to
-1.5 s). With the focus real, the driver's `fill` and
+for a focus, 2 s at the launch, 4 s for the watch to begin; a fresh tab's
+window is waited for up to 1.5 s). With the focus real, the driver's `fill` and
 `bringToFront` act on the X focus, no longer on Juggler's emulated one.
 Since ADR 0021 Juggler no longer keeps every page focused and shown
 whatever is true, and gives the page the focus as it puts its tab in front
@@ -2585,9 +2590,11 @@ session therefore puts it in front again, some every 200 ms, three times a
 go at most and each bounded by 1 s, none after 5 s, and the step fails where
 the page still has none (`a tab the page opened (…) stays in front of the
 flow's page`). A go whose flow is over puts nothing in front. Chrome's
-page hears nothing of the window, as of a tab. Of a window that closes the
-moment it loads Firefox's page rarely hears nothing either, where the
-window was gone before its page took the focus (ADR 0021).
+page hears nothing of the window, as of a tab. A window that closes the
+moment it loads is told of in the same way, as the window has the display's
+focus as soon as it is shown (§10.4, ADR 0021). The persona goes back from
+a window that just opened once that window's page has the focus, for 500 ms
+at most: one back before that would lose the focus once more.
 
 Before 2.0.3 the tab stayed in front and open: the
 persona's later clicks and typed text went into it while every step said

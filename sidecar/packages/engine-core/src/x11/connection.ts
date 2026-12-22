@@ -42,6 +42,7 @@ export interface X11Setup {
 /** Core request opcodes this client uses. */
 export const OPCODE = {
   createWindow: 1,
+  changeWindowAttributes: 2,
   getWindowAttributes: 3,
   configureWindow: 12,
   getGeometry: 14,
@@ -55,6 +56,15 @@ export const OPCODE = {
   changeKeyboardMapping: 100,
   getKeyboardMapping: 101,
 } as const;
+
+/** What the server tells of a window directly below the root. */
+export interface WindowChange {
+  /** `shown` as it is mapped; `gone` as it is unmapped or destroyed. */
+  readonly kind: 'shown' | 'gone';
+  readonly window: number;
+  /** A menu, a tooltip or a drop-down list: a window manager never focuses one. Told as it is shown. */
+  readonly overrideRedirect: boolean;
+}
 
 interface Pending {
   readonly sequence: number;
@@ -119,6 +129,8 @@ export class X11Connection {
   private sequence = 0;
   private resources = 0;
   private closed = false;
+  private onWindow: ((change: WindowChange) => void) | null = null;
+  private onEnd: ((error: X11Error) => void) | null = null;
   private readonly pending: Pending[] = [];
   /** Errors of requests that have no reply; `sync` reports the first one. */
   private readonly unclaimed: X11Error[] = [];
@@ -195,6 +207,7 @@ export class X11Connection {
     for (const waiting of this.pending.splice(0)) {
       waiting.reject(error);
     }
+    this.onEnd?.(error);
   }
 
   private receive(chunk: Buffer): void {
@@ -224,9 +237,23 @@ export class X11Connection {
         ) {
           this.unclaimed.push(error);
         }
+      } else {
+        this.heard(kind & 0x7f, packet);
       }
-      // Everything else is an event; this client asks for none and reads none.
     }
+  }
+
+  /** Tells of a window below the root that came or went; reads no other event. */
+  private heard(kind: number, packet: Buffer): void {
+    // DestroyNotify (17), UnmapNotify (18), MapNotify (19), of a child of the root.
+    if (kind < 17 || kind > 19 || packet.readUInt32LE(4) !== this.setup.root) {
+      return;
+    }
+    this.onWindow?.({
+      kind: kind === 19 ? 'shown' : 'gone',
+      window: packet.readUInt32LE(8),
+      overrideRedirect: kind === 19 && packet[12] === 1,
+    });
   }
 
   private settle(sequence: number, apply: (waiting: Pending) => void): boolean {
@@ -380,12 +407,30 @@ export class X11Connection {
     };
   }
 
-  /** Gives a window the keyboard focus; it goes back to the window under the pointer when the window goes. */
-  setInputFocus(window: number): void {
+  /**
+   * Tells of every window below the root that is shown or goes, from now on,
+   * and once when the connection ends, by whatever way.
+   */
+  watchWindows(onWindow: (change: WindowChange) => void, onEnd: (error: X11Error) => void): void {
+    this.onWindow = onWindow;
+    this.onEnd = onEnd;
+    const body = Buffer.alloc(12);
+    body.writeUInt32LE(this.setup.root, 0);
+    // The event mask (0x800): SubstructureNotify (0x80000).
+    body.writeUInt32LE(0x800, 4);
+    body.writeUInt32LE(0x80000, 8);
+    this.send(OPCODE.changeWindowAttributes, 0, body);
+  }
+
+  /**
+   * Gives a window the keyboard focus. When that window goes, the focus goes
+   * to the window under the pointer, or to none until it is given again.
+   */
+  setInputFocus(window: number, revertTo: 'pointer' | 'none' = 'pointer'): void {
     const body = Buffer.alloc(8);
     body.writeUInt32LE(window, 0);
-    // Revert to PointerRoot (1); time CurrentTime (0).
-    this.send(OPCODE.setInputFocus, 1, body);
+    // Revert to PointerRoot (1) or None (0); time CurrentTime (0).
+    this.send(OPCODE.setInputFocus, revertTo === 'pointer' ? 1 : 0, body);
   }
 
   /**

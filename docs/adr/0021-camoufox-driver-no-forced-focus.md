@@ -121,7 +121,7 @@ with the statement and without it: one `focus` at the field it works in
 screenshot, and a key alone, which still reaches the field; a reload was
 measured by hand).
 
-Three things followed from the focus being real, all measured:
+Five things followed from the focus being real, all measured:
 
 - **The first page is a tab the driver opens.** The window the browser
   starts with has the keyboard focus in its address bar, so a page loaded
@@ -149,6 +149,32 @@ Three things followed from the focus being real, all measured:
   Without this, two of the three window cases failed in some runs; without
   the statement, all three failed in every run, however often the page was
   put in front.
+- **A window that opens has the keyboard focus at once.** On a person's
+  desktop the window manager gives it to a window as it is shown, so the
+  window before is lowered and its page hears the `blur` whatever the new
+  page does. On the persona's display nothing did, and the `blur` came
+  only as the new window's page took the focus, some 55 ms later: a window
+  that closed as it loaded could be gone before that, and the page that
+  opened it heard nothing (14 of 108 openings on two processors). The
+  engine now watches the windows of the persona's display (X11's
+  `SubstructureNotify` on the root) for as long as the context is open,
+  gives a new one the focus as it is shown, and gives it to the open
+  tab's where one goes and no window has it. Menus and lists
+  (override-redirect) take none, as under a window manager. The focus of a
+  window that goes falls to none, not to the window under the pointer
+  (X11's revert-to): that is mostly the open tab's, which then had the
+  focus, lost it and had it again, and the page heard the pair twice (14
+  of 186 openings on two processors).
+- **A persona goes back from a new window once its page has the focus.**
+  Camoufox gives that page the focus when the window is first painted, some
+  80 ms after it is shown, and takes it from whatever has it. The driver
+  mostly reports the page after that, but not always: a persona back
+  before it lost the focus and had it again, and the page heard the pair
+  twice (once in 496 openings, and in 12 of 24 where the way back was
+  made to begin 1 ms after the window was shown, 4 at 20 ms, 2 at 40 ms,
+  none at 60 ms). So the way back first asks the new window's page, in
+  the driver's own world, which the page cannot see, whether it has the
+  focus, for 500 ms at most.
 - **A profile's startup cache is removed when the archive changed**, as ADR
   0010 had it. Firefox keeps the compiled scripts of its own code in the
   profile and trusts them while the build's version and place stay the
@@ -173,12 +199,12 @@ Three things followed from the focus being real, all measured:
   the persona goes back from and for one that closes itself, at once or
   900 ms later, by when the persona is back already and the page hears
   nothing more. The parity suite counts them, and those of a tab.
-- One difference is left. A window that closes the moment it loads can be
-  gone before its page took the focus, and the page that opened it then
-  hears nothing of it, as it never lost the focus. It was seen once in
-  about 45 openings, with six suites at once on the machine; a stock
-  Firefox under a window manager told of the window in all 40, 16 of them
-  under pressure (so few cannot rule out that it does so as rarely).
+- That holds for a window that closes the moment it loads too. In 792
+  openings by eighteen browsers at once, 432 of such windows, 312 of these
+  by ten browsers on four processors, the page heard one `blur` and one
+  `focus` each time. Before the engine gave a window the focus, 14 of 108
+  of these went untold on two processors, and 2 of 64 with room. (None in
+  432 still allows for one in some 140.)
 - The engine's own waits that ask the page whether it has the focus
   (`PageSession.focused`, F184 and F280) now read the real focus on
   Firefox; they did read a constant `true` before.

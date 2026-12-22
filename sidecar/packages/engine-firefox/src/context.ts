@@ -52,6 +52,10 @@ import { PdfPrinter, pressPrint } from './pdf-printer.js';
 import { PRINT_DIR_LIMIT_BYTES, dropPrintDir, printDirBytes } from './print-dir.js';
 import { PrintWatch, endsWithin } from './print-watch.js';
 
+/** How long the page of a window that just opened is given to take the focus, and how often it is asked. */
+const SETTLE_LIMIT_MS = 500;
+const SETTLE_REST_MS = 10;
+
 const PROXY_ERRORS = /NS_ERROR_(PROXY_[A-Z_]+|UNKNOWN_PROXY_HOST)/;
 
 const CONSOLE_LEVELS: Readonly<Record<string, ConsoleLevel>> = {
@@ -180,7 +184,7 @@ export interface FirefoxContextParts {
   /** Name of the context's own X display. */
   readonly display: string;
   /** The window of the open tab, which the context raises and gives the keyboard focus (F271, F281). */
-  readonly windows: Pick<WindowFocus, 'shown' | 'adopt' | 'activate'>;
+  readonly windows: Pick<WindowFocus, 'shown' | 'adopt' | 'activate' | 'beside' | 'end'>;
   readonly selftestPages: readonly SelftestPage[];
   readonly log: EngineLog;
   /** Stops the display and releases what the context held. */
@@ -206,6 +210,8 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   private closed = false;
   /** The tabs this context closed before their first document began, as the driver keeps them (F280). */
   private readonly closedTabs = new WeakSet<object>();
+  /** The tabs and windows the persona went back from (F282). */
+  private readonly left = new WeakSet<Page>();
   /** Whether this context itself is opening a tab: its report is no page's (F184). */
   private opening = false;
   /** Whether an operation that loads pages came to this browser. */
@@ -534,8 +540,50 @@ export class FirefoxContext implements EngineContext, SessionDriver {
    * person clicks the browser's window.
    */
   async front(): Promise<void> {
-    await this.current.bringToFront();
+    const tab = this.current;
+    await this.settled();
+    if (this.closed || this.current !== tab) {
+      // Another request's by now: the go this was of is over.
+      return;
+    }
+    await tab.bringToFront();
     await this.refocus();
+  }
+
+  /**
+   * Waits until the page of a window that just opened has the focus, for
+   * {@link SETTLE_LIMIT_MS} at most. Camoufox gives it to that page once the
+   * window is painted, some 80 ms after it is shown, and takes it from
+   * whatever has it then: a persona back at its page before that lost the
+   * focus and had it again, and the page heard of the window twice (F282).
+   * The question is asked in the driver's own world, which the page cannot
+   * see. A window the driver has not reported cannot be asked; the persona
+   * looks at such a one for longer than this takes (F280). Nor is one the
+   * persona went back from before: it has no focus to take.
+   */
+  private async settled(): Promise<void> {
+    const until = performance.now() + SETTLE_LIMIT_MS;
+    const fresh = () =>
+      this.parts.context
+        .pages()
+        .filter((page) => page !== this.current && !page.isClosed() && !this.left.has(page));
+    let pages = fresh();
+    while (this.parts.windows.beside && pages.length > 0 && performance.now() < until) {
+      // One that cannot be asked, between two documents, is asked again.
+      const has = pages.map(async (page) => {
+        if (!(await page.evaluate<boolean>('document.hasFocus()'))) {
+          throw new Error('the page of the window has not the focus yet');
+        }
+      });
+      if (await endsWithin(Promise.any(has), until - performance.now())) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, SETTLE_REST_MS));
+      pages = fresh();
+    }
+    for (const page of pages) {
+      this.left.add(page);
+    }
   }
 
   onOpenedTab(listener: (pending: boolean) => void): void {
@@ -789,6 +837,8 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     this.closed = true;
     this.printer?.close();
     this.watch?.end();
+    // The windows go now: none of them is to have the focus.
+    this.parts.windows.end();
     try {
       await this.pageSession.close();
       await (await this.input?.catch(() => null))?.close();
