@@ -888,7 +888,8 @@ need one to.
    (`docs/evidence/camoufox-<major>-prefs-audit.tsv`) said about it. Run it
    three times and keep a table two of them agree on: the stock browser
    joins the rollouts it ships with some seconds after its start, and a run
-   in which it was late (seen once in twelve) shows their preferences at
+   in which it was late (seen once in twelve runs, seven of a Windows claim and five of a macOS
+   one) shows their preferences at
    other values, `network.http.dictionaries.enable` among them.
    `scripts/pref-audit.test.mjs` holds this runbook's figures and its list
    of visible preferences to the committed table. Every

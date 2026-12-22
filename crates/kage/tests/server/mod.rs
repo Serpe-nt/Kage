@@ -35,7 +35,13 @@ impl Server {
     /// Starts the server with its API on `address`.
     pub(crate) fn start_on(kage: Kage, env: &[(&str, &str)], address: String) -> Self {
         let printed = tempfile::NamedTempFile::new().unwrap();
+        // However quiet the test wants it, it says when it listens.
+        let level = env
+            .iter()
+            .find_map(|(name, level)| (*name == "RUST_LOG").then_some(*level))
+            .unwrap_or("info");
         let child = kage(env)
+            .env("RUST_LOG", format!("{level},kage::serve=info"))
             .env("KAGE__FORWARDER__BIND", free_address())
             .args(["serve", "--bind", &address])
             .stdout(printed.as_file().try_clone().unwrap())
@@ -65,13 +71,14 @@ impl Server {
             .success()
     }
 
-    /// Waits until the server answers `/healthz`.
+    /// Waits until this server listens and answers `/healthz`. The answer
+    /// alone could be another server's, on a port it took before this one
+    /// came to bind it.
     pub(crate) fn until_healthy(&mut self) {
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
-            // The process first: whoever took the port may answer there.
             self.must_run();
-            if self.healthy() {
+            if self.printed().contains("kage listening") && self.healthy() {
                 return;
             }
             assert!(
@@ -83,10 +90,15 @@ impl Server {
         }
     }
 
+    /// What it printed so far.
+    fn printed(&self) -> String {
+        let printed = std::fs::read(self.printed.path()).unwrap();
+        String::from_utf8_lossy(&printed).into_owned()
+    }
+
     /// The last lines it printed.
     fn last_lines(&self) -> String {
-        let printed = std::fs::read(self.printed.path()).unwrap();
-        let printed = String::from_utf8_lossy(&printed);
+        let printed = self.printed();
         let lines: Vec<&str> = printed.lines().collect();
         lines[lines.len().saturating_sub(20)..].join("\n")
     }

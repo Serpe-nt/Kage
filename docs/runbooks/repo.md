@@ -186,7 +186,7 @@ in the pull request that split it, [Serpe-nt/Kage#120](https://github.com/Serpe-
   that need them as an artifact. The Firefox image never is: anyone signed in
   to GitHub can download an artifact of a public repository, and the image
   holds Microsoft's and Apple's fonts (ADR 0008). Each job that needs it
-  builds it: five times a run, 72 to 108 s each, nearly all of it Debian's
+  builds it: five times a run, 65 to 108 s each, nearly all of it Debian's
   packages and the 1.3 GB Camoufox archive. That is the price of the rule:
   handing the image or its layers on needs an artifact, a registry or a
   build cache, and each of them is a copy that leaves the job (F284).
@@ -197,10 +197,12 @@ When a chain grows, raise `PARITY_PARTS` and the matrix of `node-parity`, or
 move a script to another leg of `e2e`. `scripts/ci-workflow.test.mjs` (in the
 `node` job) fails when a part or a script has no leg, when a script is in two,
 when `ci-ok` does not wait for a job, when a job or step but the ones it
-names may fail without failing the run (`continue-on-error`), or when an
-image a release does not publish would be handed on, in any workflow or
-composite action. It reads them as YAML, so a comment or another way to
-write a key hides nothing (F284). GitHub runs 20 jobs of one account at
+names may fail without failing the run (`continue-on-error`), or when a step
+of any workflow or composite action would hand on an image a release does
+not publish, by one of the commands the test lists (docker's own ways to
+save, push, export or cache an image, and a few tools for registries). It
+reads them as YAML, so a comment or another way to write a key hides
+nothing; a tool it does not know gets by (F284). GitHub runs 20 jobs of one account at
 a time, over all its repositories, and a run starts with 11: more legs shorten
 one run and make two at once wait.
 
@@ -221,8 +223,10 @@ image scan" below).
 
 The `images` artifact is kept for one day. "Re-run failed jobs" on an older
 run finds it gone: `.github/actions/load-images` then builds the two images
-in the job, with a warning, and the job goes on (F284). An artifact that is
-there but cannot be loaded still fails the job. `node-coverage` has no such
+in the job, about eight minutes, with a warning, and the job goes on
+(F284). It does the same when the download fails for another reason or its
+digest does not match: nothing of such a file is loaded. An artifact that
+was downloaded whole but cannot be loaded still fails the job. `node-coverage` has no such
 way out: its parts (`node-part-*`) are kept for three days, and after that
 run all jobs again, not the failed ones.
 
