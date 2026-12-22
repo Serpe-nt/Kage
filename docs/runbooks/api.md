@@ -437,7 +437,12 @@ domains:
   file each, asking for the final address saves a request under `enforce`.
   A request's own `robots` is held against the policy of the site a
   redirect leads to as well: the request then ends `robots_denied` with
-  `robots_enforced` or `robots_ignored`.
+  `robots_enforced` or `robots_ignored`. At most five files are asked for
+  because of where one request was led, one for each origin; those known
+  already and that of the address asked for do not count. Past that
+  `report` keeps the page and `robots` names the first address nobody asked
+  about (`fetched: false`), and `enforce` ends it `robots_unavailable`
+  without a `retry_at`, a job's page too.
 - A request may say `robots` itself: `enforce` where the policy reports
   is honoured. Less than the policy enforces is refused
   (`robots_enforced`), and so is `enforce` where the policy never asks

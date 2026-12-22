@@ -49,7 +49,8 @@ pub(super) enum Gate {
     /// Nothing stands in its way.
     Open,
     /// It ends `robots_denied`: a rule of the file disallows the address
-    /// (`None`), or the request's wish and the policy cannot both be had.
+    /// (`None`), the request's wish and the policy cannot both be had, or
+    /// its redirects led to more files than it asks for.
     Denied(Option<&'static str>),
     /// A redirect led to an address that a `deny` pattern of the request's
     /// crawl names: it ends `provider_error`, `redirect_denied` (F53).
@@ -943,6 +944,28 @@ impl Pipeline {
             return Ok(Gate::Open);
         };
         let known = self.robots_fresh(&call.origin).await?;
+
+        // Where redirects lead is the page's choice: only so many files are
+        // asked for because of it.
+        if known.is_none()
+            && let Whose::Hop(hop) = whose
+            && robots::origin_of(&course.order.url).as_ref() != Some(&call.origin)
+            && !course.hop_files.may_ask(&call.origin)
+        {
+            if mode == RobotsMode::Enforce {
+                // The request ends here, a job's too: were it to wait, it
+                // would ask for as many again each time it is taken up.
+                course.robots = Some(whose.says(robots::unreachable()));
+                return Ok(Gate::Denied(Some(ROBOTS_UNAVAILABLE)));
+            }
+            // The result names the first address nobody asked about, unless
+            // it has another to name.
+            let before = course.robots.as_ref();
+            if before.is_none_or(|told| told.allowed && told.url.is_none()) {
+                course.robots = Some(robots::unasked().about(hop));
+            }
+            return Ok(Gate::Open);
+        }
 
         if mode == RobotsMode::Report {
             // Nothing waits: the verdict is what is known, and the scout

@@ -3601,6 +3601,19 @@ never fetch what the file disallows, keep to its `Crawl-delay`).
     about whenever that is not the one asked for, and `final_url` of a
     refused request is the address that was refused. A refused request has
     its attempts, which say what the site answered.
+  - *At most five files* are asked for because of where a request was
+    led, counted over its attempts at every level: each origin once (the
+    `http` and the `https` one of a host are two), not one whose file is
+    known, and not that of the address asked for; other hosts of its
+    site count like any. Beyond that `report` asks for no more, and
+    `robots` names the first address nobody asked about
+    (`fetched: false`), unless the file of another one disallows it;
+    `enforce` ends the request `robots_denied`, `robots_unavailable`, with no
+    `retry_at`, and a job's page does not wait. No scout is chosen for a
+    file past the limit; level 0, which leaves by the proxy of a site's
+    scout where the pool has no plain exit of its own (§25), has one for
+    each site it goes to all the same. The count is not stored: a job's
+    page that is taken up again, whatever it waited for, begins it anew.
   - A file that cannot be had refuses the page or lets a job's page wait,
     as above; a job's page that waits asks for that file again before it
     asks the site for anything. A wish is settled with the policy of

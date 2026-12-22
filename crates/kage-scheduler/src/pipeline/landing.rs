@@ -24,6 +24,10 @@
 //! A request taken up again judges every address its last stored attempt
 //! went through before it asks anything ([`Pipeline::known_landing`]).
 //!
+//! A request asks for [`HOP_FILES`] files at most because of where it was
+//! led. Of an address past that nothing is found out: under `enforce` the
+//! request ends there, under `report` its result says so.
+//!
 //! A flow is not judged here: the gate reads the file of every address it
 //! names, and its result reports the verdict of the address it ended on.
 
@@ -54,6 +58,32 @@ pub(super) struct HopSite {
     pub(super) site: String,
     /// Its scout when the request learned of the site, or since.
     pub(super) scout: Option<PersonaId>,
+}
+
+/// How many `robots.txt` files one request asks for at most because of where
+/// its redirects led.
+const HOP_FILES: usize = 5;
+
+/// The origins whose file a request asked for because of where its redirects
+/// led, over all the attempts of a run; a job's page that is taken up again
+/// begins anew. A file that is known already is not asked for, and that of
+/// the address asked for is not counted.
+#[derive(Debug, Default)]
+pub(super) struct HopFiles(Vec<String>);
+
+impl HopFiles {
+    /// Whether the file of `origin` may be asked for, which counts it: each
+    /// origin once, [`HOP_FILES`] of them.
+    pub(super) fn may_ask(&mut self, origin: &str) -> bool {
+        if self.0.iter().any(|asked| asked == origin) {
+            return true;
+        }
+        let room = self.0.len() < HOP_FILES;
+        if room {
+            self.0.push(origin.to_owned());
+        }
+        room
+    }
 }
 
 /// What the clients of levels 0 and 1 ask before they follow a redirect.

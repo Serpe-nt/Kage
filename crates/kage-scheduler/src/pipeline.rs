@@ -979,6 +979,8 @@ struct Course {
     /// The sites a redirect of an attempt led to, or pointed at: the scout
     /// of none of them makes a later attempt, which may be led there too.
     hops: Vec<landing::HopSite>,
+    /// The files asked for because of where its redirects led.
+    hop_files: landing::HopFiles,
     /// [`Self::robots`] as it was before any redirect: what an attempt
     /// that was led nowhere reports again.
     robots_asked: Option<RobotsVerdict>,
@@ -1393,6 +1395,7 @@ impl Pipeline {
             robots_due: Vec::new(),
             robots: None,
             hops: Vec::new(),
+            hop_files: landing::HopFiles::default(),
             robots_asked: None,
             gap_floor: None,
             flight: None,
