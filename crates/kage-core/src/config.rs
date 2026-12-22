@@ -58,8 +58,9 @@ pub use extract::{
 };
 pub use http::{
     BrowserSelftestConfig, ChromiumEngineConfig, EngineConfig, EnginesConfig, HttpConfig,
-    HttpSelftestConfig, MAX_REDIRECTS_LIMIT, MAX_SELFTEST_PAGES, MAX_SUBRESOURCE_CONCURRENCY,
-    SelftestConfig, SelftestPageConfig, SelftestPageKind, SubresourceScope, SubresourcesConfig,
+    HttpSelftestConfig, LikeHeadlessWarnConfig, MAX_REDIRECTS_LIMIT, MAX_SELFTEST_PAGES,
+    MAX_SUBRESOURCE_CONCURRENCY, SelftestConfig, SelftestPageConfig, SelftestPageKind,
+    SubresourceScope, SubresourcesConfig,
 };
 pub use jobs::{
     JobsConfig, MAX_JOB_ITEMS, MAX_WEBHOOK_RETRIES, MAX_WIND_DOWN,

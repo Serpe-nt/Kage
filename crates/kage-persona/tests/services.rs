@@ -1657,6 +1657,10 @@ async fn scheduled_self_tests_load_only_the_operators_pages_and_cool_a_failing_p
     assert_eq!(harness.manager.selftests_due().await.unwrap(), 1);
     assert_eq!(harness.reload(&persona).await.state, PersonaState::Active);
     assert_eq!(runs().await[0].findings["verdict"], json!("inconclusive"));
+    // The answer above still says it passed with a hundred, as a sidecar of
+    // before contract 1.12.0 does: neither is stored (F77).
+    assert!(!runs().await[0].passed);
+    assert_eq!(runs().await[0].score, None);
     assert_eq!(failures().len(), 0);
 
     // The page shows an automation flag: the persona cools until a

@@ -352,6 +352,49 @@ async fn a_self_test_runs_in_the_server_in_the_personas_own_browser() {
     assert_eq!(again["passed"], true, "{again}");
     assert_eq!(again["persona"]["state"], "active");
 
+    // A test that read no page is neither, and has no score, though the
+    // sidecar (one of before contract 1.12.0) says it passed with a hundred
+    // (F77). The gauge has no sample for it: nothing reads as a pass there.
+    let gauge = async || {
+        let scraped = api.get(&admin, "/metrics").await;
+        let label = format!("persona=\"{other}\"");
+        String::from_utf8(scraped.body.to_vec())
+            .unwrap()
+            .lines()
+            .any(|line| line.starts_with("kage_selftest_score{") && line.contains(&label))
+    };
+    assert!(gauge().await);
+    api.lab.chromium.with(|sidecar| {
+        sidecar.selftest = Some(json!({
+            "passed": true,
+            "complete": false,
+            "score": 100,
+            "findings": [{
+                "page": "probe",
+                "check": "page",
+                "status": "unknown",
+                "hard": false,
+                "weight": 1,
+                "observed": "page.goto: Timeout 45000ms exceeded.",
+                "expected": null,
+            }],
+        }));
+    });
+    let unread = api
+        .post(
+            &admin,
+            &format!("/v1/admin/personas/{other}/selftest"),
+            &json!({}),
+        )
+        .await
+        .json();
+    assert_eq!(unread["passed"], false, "{unread}");
+    assert_eq!(unread["browser"]["verdict"], "inconclusive");
+    assert_eq!(unread["browser"]["score"], Value::Null);
+    assert_eq!(unread["persona"]["state"], "active");
+    assert!(!gauge().await);
+    api.lab.chromium.with(|sidecar| sidecar.selftest = None);
+
     // What cannot be tested, and what is not a request.
     api.post(
         &admin,

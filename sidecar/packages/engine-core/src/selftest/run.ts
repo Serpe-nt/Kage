@@ -170,7 +170,7 @@ function judge(
     case 'sannysoft':
       return judgeSannysoft(loaded.rows, page.id, weight);
     case 'creepjs':
-      return judgeCreepjs(loaded.text, page.id, weight);
+      return judgeCreepjs(loaded.text, page.id, weight, page.like_headless_warn);
     case 'generic':
       return judgeGeneric(loaded.text, page.rules ?? [], page.id, weight);
   }
@@ -195,7 +195,8 @@ const unknown = (page: SelftestPage, weight: number, observed: string): Finding 
  * as it is, never loaded again. A page that cannot be loaded or read yields
  * one `unknown` finding. It lowers no score and fails nothing, but the
  * result says `complete: false`: an outage of a test site must never cool a
- * persona down.
+ * persona down. When no page gave a check to judge, the result does not say
+ * `passed` either: nothing was tested (F77).
  */
 export async function runSelftest(
   driver: SelftestDriver,

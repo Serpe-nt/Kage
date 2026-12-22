@@ -325,6 +325,17 @@ selftest:
         url: https://abrahamjuliot.github.io/creepjs/
     # The lowest score that passes, 0 to 100.
     min_score: 90
+    # CreepJS's "like headless": the highest share, in percent, a creepjs
+    # page may print before the self-test warns, by engine. It adds up
+    # traits that headless browsers share with some real ones, so what is
+    # ordinary differs by engine. Chrome is recorded at 38 (a stock Chrome
+    # on the same host too, 44 before the launch-switch audit) and Firefox
+    # at 6; one trait is about six points, and each default lies below the
+    # next step, so that one trait more is a warning on either engine. A
+    # warning costs half a check of the score and fails nothing by itself.
+    like_headless_warn:
+      chromium: 40
+      firefox: 10
     # Budget of one page.
     page_timeout: 45s
     # Time between two scheduled self-tests of one persona, before its own

@@ -431,7 +431,7 @@ describe('findBreakingChanges', () => {
     delete schemas['PageLink'];
     delete schemas['ScrollEnd'];
     before.info['version'] = '1.2.0';
-    expect(now.info['version']).toBe('1.11.0');
+    expect(now.info['version']).toBe('1.12.0');
     const current = now.components['schemas'] as Record<string, JsonObject>;
     // Asked for with optional fields only, so that a caller of 1.2.0 is still served.
     for (const [name, fields] of [
@@ -691,6 +691,31 @@ describe('findBreakingChanges', () => {
     for (const field of added) {
       expect(removed.some((line) => line.endsWith(`${field}: is no longer returned`))).toBe(true);
     }
+  });
+
+  it('takes the like headless threshold of a self-test page (1.12.0) as an addition', () => {
+    const now = buildOpenApiDocument();
+    // The document as it was before: a `creepjs` page was judged at the sidecar's own 50 %.
+    const before = structuredClone(now);
+    const schemas = before.components['schemas'] as Record<string, JsonObject>;
+    Reflect.deleteProperty(properties(schemas['SelftestPage']), 'like_headless_warn');
+    before.info['version'] = '1.11.0';
+    const current = now.components['schemas'] as Record<string, JsonObject>;
+    const page = named(current, 'SelftestPage');
+    expect(properties(page)['like_headless_warn']).toMatchObject({ minimum: 0, maximum: 100 });
+    // Optional in a request, so that a Kage of 1.11.0 is served as it was.
+    expect(page['required'] ?? []).not.toContain('like_headless_warn');
+    // The answer has the fields it had, each always there: what a report that judged
+    // nothing says in them is no change of their shape (F77).
+    expect(named(current, 'SelftestResponse')['required']).toEqual(
+      expect.arrayContaining(['passed', 'complete', 'score', 'findings', 'pages']),
+    );
+    expect(checkBreaking(before, now)).toEqual({ changes: [], majorBumped: false, ok: true });
+    expect(
+      findBreakingChanges(now, before).map((change) => `${change.where}: ${change.what}`),
+    ).toEqual([
+      'POST /v1/contexts/{id}/selftest request.pages[].like_headless_warn: is no longer accepted',
+    ]);
   });
 
   it('compares a schema used twice only once per direction', () => {

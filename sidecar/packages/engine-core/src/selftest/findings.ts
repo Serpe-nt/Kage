@@ -64,7 +64,8 @@ export interface Verdict {
  * `100 × (1 − (Σ weight of fails + ½ Σ weight of warns) / Σ weight of known checks)`,
  * rounded to one decimal. `unknown` findings count for nothing, so a test
  * site that is down or changed its markup never lowers a score; with no
- * known check at all the score is 100.
+ * known check at all the score is 100, and {@link verdict} says that
+ * nothing passed.
  */
 export function scoreFindings(findings: readonly Finding[]): number {
   let known = 0;
@@ -84,8 +85,18 @@ export function scoreFindings(findings: readonly Finding[]): number {
 }
 
 /**
- * The verdict: passed means no hard failure and a score of at least
- * `minScore`; complete means every page could be read.
+ * Whether any check was judged. A report without one tested nothing: no
+ * page could be reached or read. It is neither a pass nor a failure of the
+ * persona, and its score says nothing (F77).
+ */
+export function judgedAnything(findings: readonly Finding[]): boolean {
+  return findings.some((finding) => finding.status !== 'unknown');
+}
+
+/**
+ * The verdict: passed means at least one check was judged, none failed hard
+ * and the score is at least `minScore`; complete means every page could be
+ * read and there was something to judge.
  */
 export function verdict(
   findings: readonly Finding[],
@@ -94,9 +105,10 @@ export function verdict(
 ): Verdict {
   const score = scoreFindings(findings);
   const hardFailure = findings.some((finding) => finding.hard && finding.status === 'fail');
+  const judged = judgedAnything(findings);
   return {
     score,
-    passed: !hardFailure && score >= minScore,
-    complete: everyPageRead && !findings.some((finding) => finding.status === 'unknown'),
+    passed: judged && !hardFailure && score >= minScore,
+    complete: judged && everyPageRead && !findings.some((finding) => finding.status === 'unknown'),
   };
 }

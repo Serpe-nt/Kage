@@ -3176,7 +3176,8 @@ export interface components {
             run: string | null;
             /**
              * Format: double
-             * @description The score of a browser self-test, from 0 to 100.
+             * @description The score of a browser self-test, from 0 to 100. Null when no page
+             *     could be read: nothing was tested.
              */
             score: number | null;
             /** @description Why the path was not tested, when it was skipped. */

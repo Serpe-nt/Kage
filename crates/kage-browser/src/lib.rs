@@ -41,6 +41,7 @@
 mod client;
 pub mod cookies;
 mod error;
+mod selftest;
 pub mod ssrf;
 mod version;
 

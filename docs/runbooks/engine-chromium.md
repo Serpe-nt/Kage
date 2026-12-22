@@ -302,11 +302,29 @@ through one proxy).
 | `probe` | Kage's coherence probe, `tests/fixtures/site/probe/`: the full bar of ADR 0009 | the operator |
 | `echo` | `/browser` of `kage echo serve`: JA4, HTTP/2 and header order, against the recorded capture | the operator |
 | `sannysoft` | bot.sannysoft.com | a third party |
-| `creepjs` | CreepJS | a third party |
+| `creepjs` | CreepJS: "headless" and "stealth" must be 0 % and fail hard; "like headless" is a warning above the engine's threshold, below | a third party |
 | `generic` | any page, read with regular expressions from the request | whoever |
 
 Kage's own pages are the default set. Third-party pages are loaded only
 because someone asked: they see the exit address of the proxy.
+
+**"like headless" (F23).** CreepJS adds up traits that headless browsers
+share with some real ones, so an ordinary browser is not at zero, and what
+is ordinary differs by engine. `selftest.browser.like_headless_warn` is the
+highest share without a warning, by engine:
+
+| Engine | Recorded | Default | One trait more |
+|---|---|---|---|
+| `chromium` | 38 % (2026-10-19; a stock Chrome 155 on the same host too). 44 % on 2026-10-09, before the launch-switch audit | 40 | 44 % |
+| `firefox` | 6 % in every run | 10 | about 13 % |
+
+A warning costs half a check of the score and fails nothing by itself; the
+live suite fails on it, because the recorded baseline passed. When the share
+rises, find the trait before touching the threshold: compare with a stock
+browser of the same major on the same host, against a copy of CreepJS served
+locally. Raise the threshold only when the stock browser shows the same. The
+sidecar judges at the threshold the request names (contract 1.12.0), and a
+sidecar of before refuses a request that names one: upgrade both together.
 
 ```bash
 kage selftest browser --proxy <proxy id>
@@ -352,8 +370,10 @@ list such pages in `selftest.browser.pages` as well.
 A run that read none of its pages tested nothing: the table ends
 `INCONCLUSIVE: no page could be read, so nothing was tested`, the JSON
 document says `verdict: inconclusive` and `passed: false`, and the command
-exits non-zero (F105). The pages above the score say why each could not be
-read. Before 2.0.2 the stand-in handed the sidecar the provider's proxy,
+exits non-zero (F105). The pages above that line say why each could not be
+read. Such a run has no score: the table says `no score`, the document's
+`score` is null, and neither the sidecar's counters nor Kage's gauge read it
+as a pass or a failure (F77). Before 2.0.2 the stand-in handed the sidecar the provider's proxy,
 which a sidecar on the network `browsers` cannot reach: on the shipped
 compose the command read no page and said `passed`, score 100. The same
 holds for a persona (`kage selftest browser --persona <id>`, `kage persona

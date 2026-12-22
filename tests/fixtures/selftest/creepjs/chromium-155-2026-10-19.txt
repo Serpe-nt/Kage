@@ -1,0 +1,7 @@
+Headlessb96a4bee
+chromium: true
+38% like headless: 5ff09d0d
+0% headless: 52defe05
+0% stealth: 0c019315
+platform hints:
+Arial

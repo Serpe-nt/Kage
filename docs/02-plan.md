@@ -416,8 +416,11 @@ the backport and the read path. Follow-ups:
   reference method (both browsers started with nothing driving them); the
   autoplay line was found by accident and any page-readable difference is
   a pool-wide tell.
-- **F23 (M6 or M12):** CreepJS `like headless` warning threshold per engine
-  (Chrome sits at 44 %, Firefox at 6 %).
+- **F23 (M6 or M12; done after 2.1.0 by the self-test lane):** CreepJS
+  `like headless` warning threshold per engine (Chrome sits at 44 %, Firefox
+  at 6 %). `selftest.browser.like_headless_warn`: 40 % for Chrome, which is
+  recorded at 38 % since the launch-switch audit, and 10 % for Firefox, so
+  that one trait more warns on either (contract 1.12.0).
 - **F24 (live suite):** measure a Firefox context's idle traffic as M4 did
   for Chrome (`KAGE_LIVE_IDLE_SECONDS`).
 - **Camoufox v156 line (after M6, fingerprint-critical):** new browser
@@ -1573,9 +1576,13 @@ before the tag.
 - **F76 (fixed by [Serpe-nt/Kage#123](https://github.com/Serpe-nt/Kage/pull/123)):** the 56 schemas whose always-sent response members are
   optional in the OpenAPI document (220 nullable, not required,
   properties; request fields among them where optional is right).
-- **F77:** the sidecar's self-test report of a page that could not be
-  read says `passed: true, score: 100` beside the verdict `inconclusive`;
-  a report that read no page should not say it passed.
+- **F77 (done after 2.1.0 by the self-test lane):** the sidecar's self-test
+  report of a page that could not be read says `passed: true, score: 100`
+  beside the verdict `inconclusive`; a report that read no page should not
+  say it passed. It says `passed: false`, `complete: false` now (contract
+  1.12.0; `score` stays a number there, since null would break an older
+  Kage). The sidecar counts it as `incomplete`, and Kage stores and shows no
+  score for it, from an older sidecar too.
 - **F78 (fixed by the CI and harness lane):** nothing tests that the issue
   forms render; GitHub shows a broken form as plain text, seen on the first
   new issue. `scripts/issue-forms.test.mjs` holds each form to GitHub's

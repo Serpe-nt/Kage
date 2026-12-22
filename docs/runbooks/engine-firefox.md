@@ -499,7 +499,8 @@ baseline M5 recorded on 2026-10-09, which it replaces):
   the page saw: on a Firefox, missing passes and present fails hard.
   Every other row is green, the canvas row (`TRANSPARENT_PIXEL`) included.
 - CreepJS: `headless` 0 %, `stealth` 0 %, `like headless` 6 %, for both
-  claims. It names no anti-fingerprinting mode (its "resistance" entries
+  claims; above 10 % it is a warning
+  (`selftest.browser.like_headless_warn.firefox`, `engine-chromium.md`). It names no anti-fingerprinting mode (its "resistance" entries
   stay unknown), calls the Windows persona's fonts "Like Windows 11" and
   the macOS persona's "Like undefined" (its classifier has no Mac entry
   that matches; the families are macOS ones), and reads the same

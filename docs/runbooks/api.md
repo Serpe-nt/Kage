@@ -1327,7 +1327,8 @@ on the compose network set `server.metrics_bind` (for example
 without a key and nothing else. Never publish it on the host.
 
 One scrape carries Kage's own series (spec §20), the personas by state,
-the latest browser self-test score of each live persona, and the series
+the latest browser self-test score of each live persona (none while its
+latest run read no page), and the series
 of both sidecars. The API's own: `kage_api_requests_total{route,method,
 status}`, `kage_api_request_duration_seconds`, `kage_api_requests_in_flight`
 and `kage_api_refusals_total{code}`, which counts what was refused for the

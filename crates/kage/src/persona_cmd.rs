@@ -799,9 +799,9 @@ fn write_browser(out: &mut impl Write, part: &Part<BrowserRun>) -> anyhow::Resul
             let report = &run.report;
             writeln!(
                 out,
-                "browser: {}, score {:.1} of 100, threshold {:.0}{}",
+                "browser: {}, {}, threshold {:.0}{}",
                 run.verdict.as_str(),
-                report.score,
+                crate::selftest_browser::score_line(report),
                 report.min_score,
                 if report.complete {
                     ""
@@ -838,7 +838,7 @@ fn write_browser(out: &mut impl Write, part: &Part<BrowserRun>) -> anyhow::Resul
                 writeln!(
                     out,
                     "{}",
-                    if crate::selftest_browser::read_any(report) {
+                    if report.judged_anything() {
                         "INCONCLUSIVE: a page could not be read, so the test is incomplete; see the pages above"
                     } else {
                         "INCONCLUSIVE: no page could be read, so nothing was tested; see the pages above"
@@ -946,7 +946,7 @@ impl Tested {
             Part::Ran(run) => json!({
                 "verdict": run.verdict.as_str(),
                 "run": run.run.id,
-                "report": run.report,
+                "report": crate::selftest_browser::report_document(&run.report),
             }),
             Part::Skipped(why) => json!({ "skipped": why }),
         });

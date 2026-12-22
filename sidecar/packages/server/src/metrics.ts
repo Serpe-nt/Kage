@@ -7,7 +7,10 @@ import type { CloseReason, ContextEvents } from './context-manager.js';
 export const OPEN_RESULTS = ['opened', 'reused', 'refused', 'failed'] as const;
 /** Why a context was closed. */
 export const CLOSE_REASONS: readonly CloseReason[] = ['requested', 'idle', 'failed', 'shutdown'];
-/** The results of a self-test. */
+/**
+ * The results of a self-test. `incomplete`: a page could not be read and nothing that was
+ * read failed, or no page could be read at all: neither a pass nor a failure.
+ */
 export const SELFTEST_RESULTS = ['passed', 'failed', 'incomplete'] as const;
 /** The results of a flow. */
 export const FLOW_RESULTS = ['ok', 'failed', 'error'] as const;
