@@ -248,7 +248,7 @@ async fn stored_gauges(state: &ApiState) -> String {
             .selftest_runs()
             .latest(persona.id, Render::Browser)
             .await
-            && let Some(score) = run.score
+            && let Some(score) = run.known_score()
         {
             scores.push((
                 persona.id.to_string(),

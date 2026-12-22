@@ -318,13 +318,16 @@ highest share without a warning, by engine:
 | `chromium` | 38 % (2026-10-19; a stock Chrome 155 on the same host too). 44 % on 2026-10-09, before the launch-switch audit | 40 | 44 % |
 | `firefox` | 6 % in every run | 10 | about 13 % |
 
-A warning costs half a check of the score and fails nothing by itself; the
-live suite fails on it, because the recorded baseline passed. When the share
+The check weighs a quarter of the page's others, so a warning alone fails no
+run at the default `min_score` of 90, not even of CreepJS alone; the live
+suite fails on it, because the recorded baseline passed. When the share
 rises, find the trait before touching the threshold: compare with a stock
 browser of the same major on the same host, against a copy of CreepJS served
 locally. Raise the threshold only when the stock browser shows the same. The
 sidecar judges at the threshold the request names (contract 1.12.0), and a
-sidecar of before refuses a request that names one: upgrade both together.
+sidecar of before refuses a run with a `creepjs` page: upgrade both together,
+above all with such a page in `selftest.browser.pages`, whose scheduled runs
+it would refuse as well.
 
 ```bash
 kage selftest browser --proxy <proxy id>

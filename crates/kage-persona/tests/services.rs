@@ -1657,9 +1657,8 @@ async fn scheduled_self_tests_load_only_the_operators_pages_and_cool_a_failing_p
     assert_eq!(harness.manager.selftests_due().await.unwrap(), 1);
     assert_eq!(harness.reload(&persona).await.state, PersonaState::Active);
     assert_eq!(runs().await[0].findings["verdict"], json!("inconclusive"));
-    // The answer above still says it passed with a hundred, as a sidecar of
-    // before contract 1.12.0 does: neither is stored (F77).
-    assert!(!runs().await[0].passed);
+    // The answer above still says a hundred, as every sidecar does for want
+    // of a check: it is not stored (F77).
     assert_eq!(runs().await[0].score, None);
     assert_eq!(failures().len(), 0);
 
@@ -1729,6 +1728,18 @@ async fn scheduled_self_tests_load_only_the_operators_pages_and_cool_a_failing_p
         .map(|page| page["id"].as_str().unwrap())
         .collect();
     assert_eq!(ids, ["probe", "sannysoft", "creepjs"]);
+    // The creepjs page names this engine's threshold, and no other page
+    // names one: a sidecar of before contract 1.12.0 refuses the field (F23).
+    let thresholds: Vec<Option<f64>> = last["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|page| {
+            page.get("like_headless_warn")
+                .map(|share| share.as_f64().unwrap())
+        })
+        .collect();
+    assert_eq!(thresholds, [None, None, Some(10.0)]);
     assert_eq!(
         harness
             .count_events(&persona, "persona_selftest_passed")

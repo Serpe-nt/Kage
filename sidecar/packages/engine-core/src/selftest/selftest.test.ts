@@ -841,7 +841,7 @@ describe('CreepJS', () => {
         check: 'creepjs.like_headless',
         status: 'pass',
         hard: false,
-        weight: 1,
+        weight: 0.25,
         observed: '31%',
         expected: 'at most 50%',
       },
@@ -1169,8 +1169,32 @@ describe('runSelftest', () => {
       ['strict', 'warn', 'at most 40%'],
       ['default', 'pass', 'at most 50%'],
     ]);
-    // A warning costs half its weight and fails nothing.
-    expect(response).toMatchObject({ passed: true, complete: true, score: 91.7 });
+    expect(response).toMatchObject({ passed: true, complete: true, score: 97.2 });
+  });
+
+  it('fails no run of a creepjs page alone for "like headless" (F23)', async () => {
+    const page = {
+      id: 'creepjs',
+      url: 'https://creepjs.example/',
+      kind: 'creepjs' as const,
+      like_headless_warn: 40,
+    };
+    const alone = async (text: string) =>
+      (await run([page], { creepjs: loaded({ text }) })).response;
+    const like = '100% like headless: 28f22dbe';
+    expect(await alone(`${like}\n0% headless: 52defe05\n0% stealth: 0c019315`)).toMatchObject({
+      passed: true,
+      complete: true,
+      score: 94.4,
+    });
+    // The other two are what a run fails on, and one of them alone may be read.
+    expect(await alone(`${like}\n0% headless: 52defe05`)).toMatchObject({
+      passed: true,
+      score: 90,
+    });
+    expect(await alone(`${like}\n33% headless: 52defe05\n0% stealth: 0c019315`)).toMatchObject({
+      passed: false,
+    });
   });
 
   // F95: the first nightly live run (2026-10-30) lost its verdict on one page

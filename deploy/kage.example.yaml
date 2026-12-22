@@ -331,8 +331,9 @@ selftest:
     # ordinary differs by engine. Chrome is recorded at 38 (a stock Chrome
     # on the same host too, 44 before the launch-switch audit) and Firefox
     # at 6; one trait is about six points, and each default lies below the
-    # next step, so that one trait more is a warning on either engine. A
-    # warning costs half a check of the score and fails nothing by itself.
+    # next step, so that one trait more is a warning on either engine. The
+    # check has a quarter of a check's weight, so that a warning alone fails
+    # no run at the default min_score.
     like_headless_warn:
       chromium: 40
       firefox: 10

@@ -123,8 +123,8 @@ current and that every metric they name exists):
 | Kage · bandwidth | the share of the plan's monthly cap used (`bandwidth.monthly_cap_gb`, 250 GB unless set), bytes through the forwarder (the host's own connection under `egress.mode: direct` included, which the cap does not count) |
 | Kage · cache and robots.txt | the response cache, the `robots.txt` asked for, what it kept from being fetched |
 
-A line of the self-test panel that stops is a persona whose latest browser
-self-test read no page: it has no score then, neither a good one nor a bad
+A line of the self-test panel that stops is a retired persona, or one whose
+latest browser self-test read no page: that one has no score then, neither a good one nor a bad
 one (F77). It is tested again after a twelfth of the interval; `kage persona
 show <id>` lists the run as `inconclusive`, and
 `sidecar_selftests_total{result="incomplete"}` counts it.

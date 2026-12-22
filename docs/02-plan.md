@@ -1576,7 +1576,7 @@ before the tag.
 - **F76 (fixed by [Serpe-nt/Kage#123](https://github.com/Serpe-nt/Kage/pull/123)):** the 56 schemas whose always-sent response members are
   optional in the OpenAPI document (220 nullable, not required,
   properties; request fields among them where optional is right).
-- **F77 (done after 2.1.0 by the self-test lane):** the sidecar's self-test
+- **F77 (done after 2.2.0 by the self-test lane):** the sidecar's self-test
   report of a page that could not be read says `passed: true, score: 100`
   beside the verdict `inconclusive`; a report that read no page should not
   say it passed. It says `passed: false`, `complete: false` now (contract

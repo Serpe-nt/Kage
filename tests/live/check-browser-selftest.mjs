@@ -53,7 +53,7 @@ const pages = report.pages ?? [];
 const persona = report.persona ?? {};
 const name = `${report.engine} ${persona.browser_version} on ${persona.claimed_os}`;
 
-console.log(`    ${name}: score ${report.score} of 100, threshold ${report.min_score}`);
+console.log(`    ${name}: ${report.score === null ? "no score" : `score ${report.score} of 100`}, threshold ${report.min_score}`);
 for (const page of pages) {
   // A sidecar of 1.6.0 says how many times it loaded the page: twice when
   // the first navigation failed (F95). An older one loaded every page once.

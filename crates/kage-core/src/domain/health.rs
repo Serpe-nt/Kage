@@ -68,6 +68,24 @@ pub struct SelftestRun {
     pub findings: serde_json::Value,
 }
 
+impl SelftestRun {
+    /// The score, unless the stored findings say that nothing was judged:
+    /// runs stored before F77 hold a hundred there, for want of a check.
+    #[must_use]
+    pub fn known_score(&self) -> Option<f32> {
+        let judged = self
+            .findings
+            .get("findings")
+            .and_then(serde_json::Value::as_array)
+            .is_none_or(|findings| {
+                findings.iter().any(|finding| {
+                    finding.get("status").and_then(serde_json::Value::as_str) != Some("unknown")
+                })
+            });
+        self.score.filter(|_| judged)
+    }
+}
+
 string_enum! {
     /// Circuit breaker position.
     pub enum BreakerState {
@@ -128,8 +146,36 @@ impl DomainBreaker {
 mod tests {
     use chrono::{Duration, Utc};
 
-    use super::{BreakerState, DomainBreaker, SubjectKind};
+    use serde_json::json;
+
+    use super::{BreakerState, DomainBreaker, SelftestRun, SubjectKind};
+    use crate::domain::{Engine, Render};
+    use crate::ids::{PersonaId, SelftestRunId};
     use crate::macros::test_support::assert_string_enum;
+
+    #[test]
+    fn a_stored_run_that_judged_nothing_has_no_score() {
+        let run = |findings: serde_json::Value| SelftestRun {
+            id: SelftestRunId::new(),
+            persona_id: PersonaId::new(),
+            engine: Engine::Firefox,
+            render: Render::Browser,
+            started_at: Utc::now(),
+            finished_at: Utc::now(),
+            passed: false,
+            score: Some(100.0),
+            findings,
+        };
+        let unknown = json!({ "status": "unknown" });
+        // As a Kage of before F77 stored a run that read no page.
+        assert_eq!(run(json!({ "findings": [unknown] })).known_score(), None);
+        assert_eq!(run(json!({ "findings": [] })).known_score(), None);
+        // One check that was judged is a score, also of an incomplete run.
+        let partly = json!({ "findings": [unknown, { "status": "warn" }] });
+        assert_eq!(run(partly).known_score(), Some(100.0));
+        // Findings of another form say nothing against the stored score.
+        assert_eq!(run(json!({})).known_score(), Some(100.0));
+    }
 
     #[test]
     fn enum_names_are_stable() {

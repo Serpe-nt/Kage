@@ -71,7 +71,9 @@ export const SelftestPageSchema = z
       .min(0)
       .max(100)
       .optional()
-      .describe('Weight of each finding of this page in the score; default 1.'),
+      .describe(
+        'Weight of each finding of this page in the score; default 1, of which `creepjs.like_headless` has a quarter.',
+      ),
     rules: z
       .array(SelftestRuleSchema)
       .max(50)
