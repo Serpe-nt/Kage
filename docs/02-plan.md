@@ -2879,6 +2879,9 @@ What the round's fixes, reviews and runs found:
   before its own `load` never gets that `load`, in both engines, so the
   attempt runs to its timeout with the page's status 200 (found by the
   lane of F53's second part, 2026-12-22).
+- **F291 (low, fixed after 2.1.0):** the test of F59 wanted 24 drawn
+  dwells to be 24 different milliseconds, which two of them are not in
+  about one run of fifty, and failed so on CI. It allows two repeats now.
 
 ---
 

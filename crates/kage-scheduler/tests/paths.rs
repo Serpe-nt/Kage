@@ -643,11 +643,14 @@ async fn the_personas_own_dwell_keeps_to_the_policys_floor_and_does_not_pile_up_
         dwells.iter().all(|dwell| (5_000..=45_000).contains(dwell)),
         "{dwells:?}"
     );
-    // Drawn, page by page: no two alike, and none raised to the floor.
+    // Drawn, page by page, and not raised to the floor. Two of 24 draws are
+    // the same millisecond by chance in about one run of fifty, and one is
+    // the floor's own in one of a thousand: a pile is more than that (F291).
+    let at_the_floor = dwells.iter().filter(|dwell| **dwell == 5_000).count();
+    assert!(at_the_floor <= 1, "{dwells:?}");
     dwells.sort_unstable();
     dwells.dedup();
-    assert_eq!(dwells.len(), 24, "{dwells:?}");
-    assert_ne!(dwells[0], 5_000);
+    assert!(dwells.len() >= 22, "{dwells:?}");
     lab.shut_down().await;
 }
 
