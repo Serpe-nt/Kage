@@ -93,11 +93,14 @@ recreate the sidecar from the previous release's image. Check first that
 the count above is zero.
 
 **From a release with ADR 0021 to one before it** (both run Camoufox
-156.0.1), remove the notes of the archive each Firefox profile last
-started under. The older release neither reads nor writes them, and a note
-it left would keep its cached driver scripts at the next upgrade:
+156.0.1), stop kage and the Firefox sidecar, so that no profile notes
+itself again, and remove the notes of the archive each Firefox profile
+last started under, before the older release starts. That release neither
+reads nor writes them, and a note it left would keep its cached driver
+scripts at the next upgrade:
 
 ```sh
+docker compose --file deploy/compose.yaml stop kage browser-firefox
 docker compose --file deploy/compose.yaml run --rm --no-deps --entrypoint sh browser-firefox -c '
   find /var/lib/kage/personas -name omni.sha256 -not -path "*/user-data/*" -delete'
 ```

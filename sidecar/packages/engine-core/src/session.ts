@@ -1996,10 +1996,17 @@ export class PageSession {
     tabs.look?.end();
     // A browser that never answers ends the step as one that refuses does.
     const until = Date.now() + FRONT_LIMIT_MS;
-    await Promise.race([driver.front(), sleep(FRONT_LIMIT_MS)]);
+    const answered = await Promise.race([
+      driver.front().then(() => true),
+      sleep(FRONT_LIMIT_MS).then(() => false),
+    ]);
     tabs.refused = false;
     tabs.looks = 0;
-    for (let look = 0; look < FRONT_LOOKS && Date.now() < until; look += 1) {
+    // One look at least where the browser answered, however late.
+    for (let look = 0; answered && look < FRONT_LOOKS; look += 1) {
+      if (look > 0 && Date.now() >= until) {
+        break;
+      }
       this.ofFlow(tabs);
       if (await this.focused()) {
         return;
