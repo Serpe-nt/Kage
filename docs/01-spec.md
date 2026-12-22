@@ -1735,14 +1735,13 @@ the document or the raw body was asked for, and it is kept as the
 the directory the driver has it save files into, under the id the driver
 drew: the site is asked once, by the browser, as when a person saves the
 file. A file longer than `max_body_bytes` is cut there and marked
-`truncated`; the browser gives the rest up, as when a person cancels it,
-so a download that never ends does end. So it gives up a file that has not
-come whole when the request's time is over or its caller leaves:
-`raw_body` is null then and `missing` says `timeout`. Another file a page
-has the browser save (a frame's, a script's) goes on as it does for a
-person, up to the same bound, and none of it is returned. Every file is
-removed as soon as it was read or given up, at the end of its request at
-the latest. The file's name is the site's words: it is shown without
+`truncated`. One that has not come whole when the request's time is over
+fails the load as `timeout`, and one that breaks off as
+`navigation_failed`, as level 1 fails with a body it did not get in time or
+to its end: no part of it is returned. When the browser gives a file up,
+and what becomes of the others a page has it save, is in §10.5. A request
+that asked for neither the document nor the raw body (`capture.file:
+false`) gets the file's name and waits for none of it. The file's name is the site's words: it is shown without
 control characters and never used as a path. A file Chrome holds back for
 the person to allow (it may over plain `http`) never begins: `missing`
 says `download_held`. A flow returns no file: its `goto` to one fails the step,
@@ -1759,7 +1758,8 @@ part the request asked for. `missing` names each with a stable reason:
 `no_document` (a file or no content came, so there is no document to read,
 picture or print), `unreadable`, `not_kept` (the browser no longer held the
 body), `print_unavailable` (a flow's final PDF the browser could not
-print), `timeout`, `download_failed` and `download_held` (a file, above).
+print), `timeout` (the request's time was over before the body was read)
+and `download_held` (a file, above).
 A navigation that failed lists none: its error says why.
 
 A browser shows a page of its own in place of an error answer with an
@@ -1917,8 +1917,9 @@ CreepJS on demand only (`third_party_pages`), so the scheduled self-tests go
 on there; an operator who lists such a page of their own in
 `selftest.browser.pages` has none until the sidecars are upgraded.
 F225 and F266 added the file a browser saved and what a result lacks
-(1.13.0: `download` and `missing` of a page result), and `context_busy` as
-an answer to an open.
+(1.13.0: `download` and `missing` of a page result; `capture.file` of a
+navigation, whether a file is waited for), and `context_busy` as an answer
+to an open.
 
 A breaking change of the contract needs a new major of the contract
 version; `just contract-check` compares the committed document with the
@@ -2428,6 +2429,38 @@ of a stream and keep the profile and its id (the review of #115 did, with
   answered: nothing of it was shown. Not where the visit or a step of the
   flow failed: that is the page's failure and no business of the file's
   site (the reviews of #119).
+  When the browser gives a file up (F225): the rule is of the owner's
+  decision to return a file cut at `max_body_bytes`.
+  - The file that answers the request is given up at `max_body_bytes`, when
+    the request's time is over and when its caller leaves.
+  - Any other goes on, as it does for a person who does not look, up to
+    limits no request changes: 10 MB each (the default of
+    `max_body_bytes`), and per context eight at once and 40 MB together
+    (four of the longest), the oldest given up first. A caller who asks for
+    the first 1000 bytes of a page does not make the browser drop another
+    file after 1000. These are a frame's, one the page sends the tab to, one
+    a flow saves, one of a request that asked for no body, and one of a tab
+    the driver reports nothing of, which is found in the directory within
+    about a second; nothing tells when that one is whole, so it goes once it
+    has stood still for a minute.
+  - Which file answered is told by the driver's id of it. A request is never
+    answered with a file that began before it.
+  - Giving a file up is the browser's own cancel; in Chrome a site sees the
+    same of a click on Cancel in its list of downloads. Measured on Chrome
+    155 and Camoufox 156 over TLS: over HTTP/1.1 the site
+    sees its connection closed, over HTTP/2 `RST_STREAM` with `CANCEL` (8) on
+    a connection that stays; the persona's next request to the site carries
+    its cookies and is answered as ever, on a new connection (HTTP/1.1) or
+    the same one (HTTP/2), and the same file asked for again is asked for
+    whole, with no `Range`.
+  - A file is removed as soon as it was read or given up, at the end of its
+    request at the latest, and another as it ends. Each browser saves into a
+    directory of its own, `/tmp/kage-downloads-<pid>-<8 hex digits>`, which
+    goes with the browser, however that ended; what a killed sidecar left is
+    removed when the next one starts. A browser that goes on with a file it
+    was told to give up is replaced before its next request. Whether a file is saved, and what a
+    page can see of it, is the browser's business as before.
+
   A page that answers the click itself (`history.pushState`, a
   client-routed site) asks for no document: the wait for one ends about
   1.5 s after the click, the outcome is `link_not_found`, and with

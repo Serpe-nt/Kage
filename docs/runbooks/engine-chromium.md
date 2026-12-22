@@ -461,12 +461,34 @@ person to allow and the driver hears of no download at all; the debugger's
 answer for the main frame (`Content-Disposition: attachment`) says it was a
 file there. The result is `ok` with the reason `download` (fetching.md).
 The file itself is read from the browser's own download (F225): the driver
-has Chrome save it into a directory of the driver's own as `<id>`, and as
+has Chrome save it into a directory of that browser's own as `<id>`, and as
 `<id>.crdownload` while it comes, which is a prefix of the file at any
 time. The sidecar reads it from there (`engine-core`'s `downloads.ts`,
 `driver-download.ts`), has Chrome cancel one that is longer than
 `max_body_bytes` or that its request no longer waits for, and removes each
-when its request is over. That place is not in the driver's public face: a
+when its request is over. The other files a page has the browser save go on
+to limits of their own (spec §10.5).
+
+The directory is `/tmp/kage-downloads-<pid>-<8 hex digits>` (mode 0700), in
+both engines. It is removed when the browser closes or fails to start; what
+a killed sidecar left is removed when the next one starts. In compose `/tmp`
+is a tmpfs, so these files count toward the container's memory
+(`mem_limit`, 4 GB). At worst one browser has 40 MB of other files and the
+file that answers its request, up to `max_body_bytes`:
+
+| Contexts | `max_body_bytes` 10 MB (`http.max_body_bytes` as shipped) | 100 MB (the most the sidecar takes) |
+|---|---|---|
+| one | 50 MB | 140 MB |
+| three (`SIDECAR_MAX_CONTEXTS` as shipped), one sidecar | 150 MB | 420 MB |
+| both sidecars | 300 MB | 840 MB |
+
+The files are looked at ten times a second, so each can pass its limit by
+what comes in a tenth of a second (1.2 MB at 100 Mbit/s), and a file of a
+tab the driver does not report counts from its first second on. A log line
+`the files the browser saves could not be looked at` says the limits are not
+kept.
+
+The place of a file is not in the driver's public face: a
 bump of patchright that moves it fails the parity tests of a file.
 
 ## A page that stops the engine
