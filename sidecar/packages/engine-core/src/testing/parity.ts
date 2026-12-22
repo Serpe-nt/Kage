@@ -5912,6 +5912,72 @@ export function defineParitySuite(subject: ParitySubject): void {
       },
     );
 
+    it.runIf(subject.name === 'firefox')(
+      'goes back to the page from a dialog of the browser’s own, which had the focus (F282)',
+      async () => {
+        // A stock Firefox 156 under a window manager gives a dialog the
+        // focus, and the page has it again with a person's click on it
+        // (measured). Behind the dialog of a file no click and no key
+        // reaches the page, there and here, so only the steps are looked at.
+        for (const what of ['color', 'file']) {
+          await withContext(`told-dialog-${what}`, async (context) => {
+            await site.reset();
+            const began = Date.now();
+            await flowOf(context, [
+              { action: 'goto', url: secure(`/chooses?what=${what}`) },
+              { action: 'click', selector: '#open' },
+              rest(1000),
+              { action: 'click', selector: '#q' },
+              { action: 'type', selector: '#q', text: 'hello' },
+              rest(300),
+            ]);
+            const took = Date.now() - began;
+            const told = await focusTold();
+            const keys = (await site.reports())
+              .filter((report) => report['type'] === 'keydown')
+              .map((report) => report['key'])
+              .join('');
+            measured('what a page is told of a dialog of the browser', { what, told, keys, took });
+            const windows = told.filter((event) => event.endsWith('@window'));
+            expect([what, windows]).toEqual([
+              what,
+              ['focus@window', 'blur@window', 'focus@window'],
+            ]);
+            expect(keys).toBe(what === 'color' ? 'hello' : '');
+            // The focus is waited for once, not by every step.
+            expect(took).toBeLessThan(20_000);
+          });
+        }
+      },
+    );
+
+    it('prints the page though a window opened at a size of its own just before (F282)', async () => {
+      await withContext('print-behind', async (context) => {
+        await site.reset();
+        const events: FlowEvent[] = [];
+        await context.flow(
+          {
+            actions: [
+              // After the last step, as the print begins: nothing puts the page
+              // in front any more but the print itself (at 900 ms the flow did).
+              { action: 'goto', url: named(opens('sized', '/held', 1230)) },
+              { action: 'click', selector: '#open' },
+              rest(1000),
+            ],
+            capture: { ...NO_CAPTURE, pdf: {} },
+            timeout_ms: 60_000,
+          },
+          env,
+          (event) => events.push(event),
+        );
+        const final = events.find((event) => event.type === 'final');
+        measured('a page printed behind a window', { final });
+        expect(final).toMatchObject({ ok: true });
+        expect(await asked('/held')).toBe(1);
+        expect(final).toHaveProperty('result.pdf.path');
+      });
+    });
+
     it('tells a page with no other window of nothing but the field it works in (F282)', async () => {
       // The driver puts the tab in front before every press, move and wheel
       // it makes itself, and the page has its focus given again with it: the

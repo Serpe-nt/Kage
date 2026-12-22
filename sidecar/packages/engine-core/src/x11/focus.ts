@@ -11,8 +11,8 @@ const CONNECT_FLOOR_MS = 250;
 /** How often the windows of a display are looked at while one is waited for. */
 const LOOK_MS = 50;
 
-/** How often the focus of a window that went is given to the open tab's while no window has it. */
-const RESTORES = 3;
+/** How often in a row the focus of a window that went is given to the open tab's, each time to be looked at again. */
+const RESTORES = 20;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -64,6 +64,55 @@ async function onDisplay<T>(
 
 /** Whether an error is the server's refusal of one request (a window that went), not a broken connection. */
 const refused = (error: unknown) => error instanceof X11Error && error.code !== null;
+
+/** `WM_HINTS`: whether its first flag, that the input field means something, is set. */
+const INPUT_HINT = 1;
+
+/** The names {@link wantsOf} reads, as the display numbers them. */
+const atomsOf = (connection: X11Connection) =>
+  Promise.all([
+    connection.internAtom('WM_HINTS'),
+    connection.internAtom('_NET_WM_WINDOW_TYPE'),
+    connection.internAtom('_NET_WM_USER_TIME'),
+    connection.internAtom('_NET_WM_USER_TIME_WINDOW'),
+    connection.internAtom('_NET_WM_WINDOW_TYPE_NORMAL'),
+    connection.internAtom('_NET_WM_WINDOW_TYPE_DIALOG'),
+    connection.internAtom('_NET_WM_WINDOW_TYPE_UTILITY'),
+  ]);
+type Atoms = Awaited<ReturnType<typeof atomsOf>>;
+
+/**
+ * What a window manager reads of a window that opens: whether to give it the
+ * focus, and whether it is a dialog of the browser's own (a file or a colour
+ * to choose), of no page. None to one that takes no input (`WM_HINTS`), that
+ * asks for none as it opens (`_NET_WM_USER_TIME` 0) or whose first type is
+ * another than a window, a dialog or a tool of one.
+ */
+async function wantsOf(
+  connection: X11Connection,
+  window: number,
+  atoms: Atoms,
+): Promise<{ readonly focused: boolean; readonly dialog: boolean }> {
+  const [hintsOf, typeOf, timeOf, keeperOf, normal, dialog, utility] = atoms;
+  // Asked for all at once: a window may live for a few milliseconds only.
+  const [hints, types, time, keeper] = await Promise.all([
+    connection.property(window, hintsOf),
+    connection.property(window, typeOf),
+    connection.property(window, timeOf),
+    connection.property(window, keeperOf),
+  ]);
+  const [flags = 0, input = 1] = hints;
+  const [type = normal] = types;
+  // GTK keeps the time on a window of its own.
+  const kept = keeper[0] === undefined ? [] : await connection.property(keeper[0], timeOf);
+  return {
+    focused:
+      ((flags & INPUT_HINT) === 0 || input !== 0) &&
+      [normal, dialog, utility].includes(type) &&
+      (kept[0] ?? time[0]) !== 0,
+    dialog: type === dialog,
+  };
+}
 
 /** A window shown on the root, with its area and its size. */
 interface ShownWindow {
@@ -195,11 +244,13 @@ export async function focusTopWindowOn(
  */
 export class WindowFocus {
   private window: number | null;
-  /** The last window that opened, until it goes or the persona is back at the open tab's. */
-  private opened: number | null = null;
+  /** The windows of pages that opened besides the open tab's, until each goes. */
+  private readonly opened = new Set<number>();
   private watching: X11Connection | null = null;
   /** Whether the focus a window left is being given to the open tab's. */
   private restoring = false;
+  /** Whether a window went since that last looked who has the focus. */
+  private again = false;
 
   /**
    * @param display the browser's own display.
@@ -236,9 +287,10 @@ export class WindowFocus {
       timer = setTimeout(() => {
         connection.close();
       }, withinMs);
+      const atoms = await atomsOf(connection);
       connection.watchWindows(
         (change) => {
-          void this.changed(connection, change);
+          void this.changed(connection, change, atoms);
         },
         (error) => {
           if (this.watching !== null) {
@@ -264,51 +316,65 @@ export class WindowFocus {
     connection?.close();
   }
 
-  /**
-   * Whether a window opened that the persona has not left yet: neither went
-   * it, nor has the open tab's window been raised above it.
-   */
+  /** Whether a window that a page opened is there, behind the open tab's or in front of it. */
   get beside(): boolean {
-    return this.opened !== null;
+    return this.opened.size > 0;
   }
 
-  private async changed(connection: X11Connection, change: WindowChange): Promise<void> {
+  private async changed(
+    connection: X11Connection,
+    change: WindowChange,
+    atoms: Atoms,
+  ): Promise<void> {
     try {
       if (change.kind === 'shown') {
         if (change.overrideRedirect || change.window === this.window) {
           return;
         }
-        this.opened = change.window;
+        const { focused, dialog } = await wantsOf(connection, change.window, atoms);
+        if (!focused || change.window === this.window) {
+          return;
+        }
+        if (!dialog) {
+          this.opened.add(change.window);
+        }
         // As it goes, the focus goes to none, not to the window under the
         // pointer: that is most often the open tab's, which would have it,
         // lose it and have it again as it is given it, and its page would
         // hear all of that (measured).
         connection.setInputFocus(change.window, 'none');
-        await connection.sync();
+        await connection.sync().catch(() => {
+          // It went before that, and may have been told of as gone already.
+          this.opened.delete(change.window);
+        });
         return;
       }
-      if (change.window === this.opened) {
-        this.opened = null;
-      }
-      // One restore at a time: it looks once more when it is done, so a
-      // window that goes meanwhile is seen (each is told of twice, as it is
-      // unmapped and as it is destroyed).
+      this.opened.delete(change.window);
+      // One restore at a time. An answer of the display's may be older than
+      // the window's end just heard: the one that runs looks once more.
+      this.again = true;
       if (this.restoring) {
         return;
       }
       this.restoring = true;
       try {
-        // Whatever was meant to have the focus: where no window has it, the
-        // one that just went had, and the open tab's is next.
-        for (let nth = 0; nth < RESTORES && (await this.nobodyHas(connection)); nth += 1) {
-          await this.activate();
+        for (let nth = 0; nth < RESTORES && this.again; nth += 1) {
+          this.again = false;
+          // Whatever was meant to have the focus: where no window has it, the
+          // one that just went had, and the open tab's is next.
+          if (await this.nobodyHas(connection)) {
+            if ((await this.activate()) === null) {
+              return;
+            }
+            this.again = true;
+          }
         }
       } finally {
         this.restoring = false;
       }
     } catch {
-      // The window went before it had the focus, and its own end follows; or
-      // the connection ended, which is said once where it ends.
+      // The window went before anything could be read of it; or the
+      // connection ended, which is said once where it ends.
     }
   }
 
@@ -368,7 +434,7 @@ export class WindowFocus {
         return;
       }
       this.window = window;
-      this.opened = null;
+      this.opened.delete(window);
     } catch (error) {
       this.warn(error, 'the window of the fresh tab could not be found');
     }
@@ -403,7 +469,6 @@ export class WindowFocus {
         }
         this.window = window;
       }
-      this.opened = null;
       return window;
     } catch (error) {
       this.warn(error, 'the keyboard focus could not be given to a window');

@@ -555,9 +555,12 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
     Object.assign(context.page, { bringToFront: raised });
     await context.pdf().catch(() => undefined);
     expect(raised).not.toHaveBeenCalled();
+    // A dialog of the browser's may have the keyboard: the window has it back.
+    expect(windows.times).toBe(1);
     browser.unreported = [{}];
     await context.pdf().catch(() => undefined);
     expect(raised).toHaveBeenCalledOnce();
+    expect(windows.times).toBe(2);
   });
 
   it('give the keyboard to the window of the fresh tab, not to one that is going or the largest (F271)', async () => {
@@ -625,7 +628,8 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
     Object.assign(stuck, { evaluate: (popup as unknown as { evaluate: unknown }).evaluate });
     const began = performance.now();
     await context.front();
-    expect(order).toEqual([asked, 'tab']);
+    expect([new Set(order.slice(0, -1)), order.at(-1)]).toEqual([new Set([asked]), 'tab']);
+    expect(order.length).toBeLessThan(8);
     expect(performance.now() - began).toBeGreaterThan(400);
     expect(performance.now() - began).toBeLessThan(2000);
     // Back at the tab already, none is asked.
@@ -634,6 +638,43 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
     browser.tab();
     await context.front();
     expect(order).toEqual(['tab']);
+  });
+
+  it('are left only once each has had the focus, or was waited for (F282)', async () => {
+    Object.assign(context.page, { bringToFront: () => Promise.resolve() });
+    const asked: string[] = [];
+    const opens = (name: string, answers: boolean[]) => {
+      const page = browser.tab();
+      Object.assign(page, {
+        evaluate: () => {
+          asked.push(name);
+          return Promise.resolve(answers.shift() ?? false);
+        },
+      });
+    };
+    windows.beside = true;
+    // Of two that open together the second has it after the first.
+    opens('one', [true]);
+    opens('two', [false, false, true]);
+    await context.front();
+    expect(asked).toEqual(['one', 'two', 'two', 'two']);
+    asked.length = 0;
+    // One never does: waited for a little longer than the other.
+    opens('three', [true]);
+    opens('four', []);
+    const began = performance.now();
+    await context.front();
+    expect(performance.now() - began).toBeLessThan(400);
+    expect(asked.slice(0, 3)).toEqual(['three', 'four', 'four']);
+    // Where the persona is beside none, nothing is asked, and none is taken for left.
+    asked.length = 0;
+    opens('five', [true]);
+    windows.beside = false;
+    await context.front();
+    expect(asked).toEqual([]);
+    windows.beside = true;
+    await context.front();
+    expect(asked).toEqual(['five']);
   });
 
   it('do not put the next request’s tab in front for a flow that ended meanwhile (F282)', async () => {

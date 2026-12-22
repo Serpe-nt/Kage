@@ -55,6 +55,8 @@ import { PrintWatch, endsWithin } from './print-watch.js';
 /** How long the page of a window that just opened is given to take the focus, and how often it is asked. */
 const SETTLE_LIMIT_MS = 500;
 const SETTLE_REST_MS = 10;
+/** The same for another that opened with it, once one has had the focus. */
+const SETTLE_MORE_MS = 100;
 
 const PROXY_ERRORS = /NS_ERROR_(PROXY_[A-Z_]+|UNKNOWN_PROXY_HOST)/;
 
@@ -562,27 +564,40 @@ export class FirefoxContext implements EngineContext, SessionDriver {
    * persona went back from before: it has no focus to take.
    */
   private async settled(): Promise<void> {
-    const until = performance.now() + SETTLE_LIMIT_MS;
-    const fresh = () =>
-      this.parts.context
+    const { windows } = this.parts;
+    let until = performance.now() + SETTLE_LIMIT_MS;
+    const over = () => !windows.beside || performance.now() >= until;
+    const settles = async (page: Page): Promise<void> => {
+      while (!page.isClosed() && !over()) {
+        // One that cannot be asked, between two documents, is asked again.
+        const has = page.evaluate<boolean>('document.hasFocus()').then((focused) => {
+          if (!focused) {
+            throw new Error('the page of the window has not the focus yet');
+          }
+        });
+        if (await endsWithin(has, Math.min(SETTLE_MORE_MS, until - performance.now()))) {
+          this.left.add(page);
+          // Of windows that open together each has it in turn, the last for good.
+          until = Math.min(until, performance.now() + SETTLE_MORE_MS);
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, SETTLE_REST_MS));
+      }
+    };
+    while (!over()) {
+      const pages = this.parts.context
         .pages()
         .filter((page) => page !== this.current && !page.isClosed() && !this.left.has(page));
-    let pages = fresh();
-    while (this.parts.windows.beside && pages.length > 0 && performance.now() < until) {
-      // One that cannot be asked, between two documents, is asked again.
-      const has = pages.map(async (page) => {
-        if (!(await page.evaluate<boolean>('document.hasFocus()'))) {
-          throw new Error('the page of the window has not the focus yet');
-        }
-      });
-      if (await endsWithin(Promise.any(has), until - performance.now())) {
-        break;
+      if (pages.length === 0) {
+        return;
       }
-      await new Promise((resolve) => setTimeout(resolve, SETTLE_REST_MS));
-      pages = fresh();
-    }
-    for (const page of pages) {
-      this.left.add(page);
+      await Promise.all(pages.map(settles));
+      if (windows.beside) {
+        // Out of time: not waited for again.
+        for (const page of pages) {
+          this.left.add(page);
+        }
+      }
     }
   }
 
@@ -706,8 +721,12 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     }
     if (this.parts.otherTabs(this.current)?.length !== 0) {
       // One the page opened may be in front without the session knowing of it
-      // (its site has not answered yet), and would be given the keys.
-      await endsWithin(this.current.bringToFront(), PROCESS_GRACE_MS);
+      // (its site has not answered yet), and would be given the keys. Its
+      // window has them where it opened at a size of its own (F282).
+      await endsWithin(this.front(), PROCESS_GRACE_MS);
+    } else {
+      // A dialog of the browser's may have them (a colour to choose).
+      await this.refocus();
     }
     const data = await this.printer.print();
     return { data, sideEffects: ['beforeprint', 'afterprint'] };

@@ -49,6 +49,7 @@ export const OPCODE = {
   queryTree: 15,
   internAtom: 16,
   changeProperty: 18,
+  getProperty: 20,
   queryPointer: 38,
   setInputFocus: 42,
   getInputFocus: 43,
@@ -356,6 +357,21 @@ export class X11Connection {
     body.writeUInt32LE(data.length / (format / 8), 16);
     data.copy(body, 20);
     this.send(OPCODE.changeProperty, 0, body);
+  }
+
+  /** The first 32-bit units of a property of a window, sixteen at most; empty where it has none. */
+  async property(window: number, property: number): Promise<number[]> {
+    const body = Buffer.alloc(20);
+    body.writeUInt32LE(window, 0);
+    body.writeUInt32LE(property, 4);
+    // Any type (0), from its start.
+    body.writeUInt32LE(16, 16);
+    const reply = await this.request(OPCODE.getProperty, 0, body);
+    return reply[1] === 32
+      ? Array.from({ length: reply.readUInt32LE(16) }, (_unused, index) =>
+          reply.readUInt32LE(32 + index * 4),
+        )
+      : [];
   }
 
   /** Creates an input-only, never mapped 1x1 window below the root: something to hang properties on. */

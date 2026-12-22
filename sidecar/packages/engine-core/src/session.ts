@@ -1980,7 +1980,14 @@ export class PageSession {
         others = driver.otherTabs();
       }
       if (others.length === 0) {
-        // The page lost the focus to nothing of a page's: nothing to put behind it.
+        if (!tabs.covered && !(await this.focused())) {
+          // Lost to a window that is no page's, such as the dialog a file or
+          // a colour is chosen in: the persona goes back to its page, as a
+          // click on it does for a person (F282). One that keeps the focus
+          // all the same is no reason to end the step.
+          this.ofFlow(tabs);
+          await Promise.race([driver.front().catch(() => undefined), sleep(FRONT_LIMIT_MS)]);
+        }
         return;
       }
     }

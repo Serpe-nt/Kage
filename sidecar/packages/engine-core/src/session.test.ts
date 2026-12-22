@@ -2845,6 +2845,45 @@ describe('a tab a flow’s page opens (F184)', () => {
     expect(run.final.ok).toBe(true);
   });
 
+  it('puts the page in front where it lost the focus to a window of no page, once, and goes on either way (F282)', async () => {
+    for (const answers of [true, false]) {
+      const { session: on, tabs, driver } = session();
+      const front = driver.front.bind(driver);
+      driver.front = async () => {
+        await front();
+        if (!answers) {
+          // As where the dialog of a file to choose keeps the focus.
+          tabs.focused = false;
+          throw new Error('the browser did not');
+        }
+      };
+      const events: FlowEvent[] = [];
+      await on.flow(
+        {
+          actions: [
+            { action: 'goto', url: site('/a') },
+            { action: 'wait_for', ms: 10 },
+            { action: 'click', selector: 'a[href="https://www.example.org/b"]', human: false },
+          ],
+          capture,
+        },
+        env,
+        (event) => {
+          events.push(event);
+          if (event.type === 'step' && event.action === 'wait_for') {
+            tabs.focused = false;
+          }
+        },
+      );
+      expect(events.flatMap((event) => (event.type === 'step' ? [event.ok] : []))).toEqual([
+        true,
+        true,
+        true,
+      ]);
+      expect(tabs.fronts).toBe(1);
+    }
+  });
+
   it('puts the page in front again where a window took its focus once more, three times a go at most (F282)', async () => {
     const click = async (gets: number, again?: 'fails' | 'hangs') => {
       const { driver, tabs } = scriptedDriver();

@@ -654,7 +654,11 @@ page is next put in front. Before a flow goes back from a new window, the
 context asks that window's page for `document.hasFocus()` (in the
 driver's own world, which the page cannot see), for 500 ms at most: the
 page takes the focus some 80 ms after the window is shown, also from a
-window in front of it. To
+window in front of it. The dialogs of `<input type=file>` and
+`<input type=color>` are windows of the display too, with no page: the
+focus goes to them, and back to the flow's page at its next step. Nothing
+closes them; the file's is modal, so a flow's clicks and keys do not reach
+the page behind it, as before. To
 see what Firefox does with its focus, start it with
 `MOZ_LOG=timestamp,sync,Focus:5,WidgetFocus:5` and `MOZ_LOG_FILE`, and
 look for `Lowered` and `Raised`.
