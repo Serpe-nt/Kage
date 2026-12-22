@@ -2921,6 +2921,68 @@ describe('a tab a flow’s page opens (F184)', () => {
     },
   );
 
+  it('acts again only once a window that began to open is no more on its way and the page has the keys (F282)', async () => {
+    const { session: on, tabs, driver } = session();
+    let came = 0;
+    let keys = true;
+    driver.comings = () => came;
+    driver.keys = () => Promise.resolve(keys);
+    const front = driver.front.bind(driver);
+    let fronted = 0;
+    driver.front = async () => {
+      await front();
+      fronted += 1;
+      if (fronted === 1) {
+        // Another begins to open as the page comes in front.
+        came += 1;
+        return;
+      }
+      keys = true;
+    };
+    const errors = await waits(on, [], (nth) => {
+      if (nth === 1) {
+        // The page still says that it has the focus.
+        came += 1;
+        keys = false;
+      }
+    });
+    expect(errors).toEqual(Array(7).fill(null));
+    expect(tabs.fronts).toBe(2);
+    // One that never was a window of the persona's to go back from puts nothing in front.
+    const other = session();
+    let own = true;
+    let looks = 0;
+    other.driver.comings = () => looks;
+    other.driver.keys = () => Promise.resolve(own);
+    const quiet = await waits(other.session, [], (nth) => {
+      if (nth === 1) {
+        looks += 1;
+        own = false;
+        setTimeout(() => {
+          own = true;
+        }, 200);
+      }
+    });
+    expect([quiet, other.tabs.fronts]).toEqual([Array(7).fill(null), 0]);
+  }, 20_000);
+
+  it('fails a step where windows begin to open each time the page is in front, and where the keys stay with one (F282)', async () => {
+    for (const stays of [true, false]) {
+      const { session: on, driver } = session();
+      let came = 0;
+      let on2 = false;
+      driver.comings = () => (on2 && !stays ? (came += 1) : came);
+      driver.keys = () => Promise.resolve(!(on2 && stays));
+      const errors = await waits(on, [], (nth) => {
+        on2 ||= nth === 1;
+      });
+      expect(errors.at(-1)).toContain(
+        stays ? "stays in front of the flow's page" : "opened in front of the flow's page again",
+      );
+      expect(errors.length).toBeLessThan(4);
+    }
+  }, 30_000);
+
   it('fails a step behind a modal dialog once another window has the keys (F282)', async () => {
     const { session: on, tabs, driver } = session();
     let withheld = false;

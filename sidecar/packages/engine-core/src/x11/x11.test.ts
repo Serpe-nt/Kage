@@ -2,7 +2,7 @@ import net from 'node:net';
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import type { KeyLevels } from '../behavior/device.js';
+import { InputCovered, type KeyLevels } from '../behavior/device.js';
 import { motorProfile } from '../behavior/profile.js';
 import { planTyping } from '../behavior/typing.js';
 import { DisplayPool, keyboardLayoutOf, startXvfb, type VirtualDisplay } from '../display.js';
@@ -238,6 +238,37 @@ describe('the input of a display', () => {
     await input.reloadKeymap();
     expect(input.levelsOf('y').onLayout).toBe(true);
     await input.close();
+  });
+
+  it('presses no key once something is in front, also after it waited for its keyboard (F282)', async () => {
+    const input = await X11Input.open(display.name);
+    try {
+      for (const key of ['Shift', 'a', 'ж']) {
+        await expect(input.keyDown(key, () => true)).rejects.toBeInstanceOf(InputCovered);
+      }
+      // In front only at one of its looks, the last one as the character has a key lent: it
+      // is gone again by the time that key was given back.
+      const { down } = input as unknown as { down: Map<string, number> };
+      let looks = 0;
+      await input.keyDown('ж', () => {
+        looks += 1;
+        return false;
+      });
+      await input.keyUp('ж');
+      expect(looks).toBeGreaterThan(1);
+      for (let at = 1; at <= looks; at += 1) {
+        let asked = 0;
+        const covered = () => (asked += 1) === at;
+        await expect(input.keyDown('ж', covered)).rejects.toBeInstanceOf(InputCovered);
+        expect([...down]).toEqual([]);
+      }
+      await input.keyDown('ж', () => false);
+      expect([...down.keys()]).toEqual(['ж']);
+      await input.keyUp('ж');
+      await input.flush();
+    } finally {
+      await input.close();
+    }
   });
 
   it('lends a spare key to a character the layout does not have, and takes it back', async () => {
@@ -1526,6 +1557,86 @@ describe('the keyboard focus of a display', () => {
       pool.release(started.number);
     }
   });
+
+  it('tells of a window as it is made, and says when the keys are the open tab’s again (F282)', async () => {
+    const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout: 'de' });
+    const other = await X11Connection.connect(started.display.name);
+    const windows = new WindowFocus(started.display.name, silentLog);
+    const units = (window: number) => {
+      const data = Buffer.alloc(4);
+      data.writeUInt32LE(window, 0);
+      return data;
+    };
+    const came = (times: number) =>
+      vi.waitFor(() => {
+        expect(windows.comings).toBe(times);
+      });
+    try {
+      const make = windowMaker(other);
+      const tab = make(400, 300, true);
+      await other.sync();
+      // Nobody watches yet: nobody can say, and nothing is held up.
+      expect([windows.comings, await windows.keys()]).toEqual([0, true]);
+      expect(await windows.activate()).toBe(tab);
+      await windows.watch();
+      expect([windows.comings, await windows.keys()]).toEqual([0, true]);
+      const window = make(200, 100, false);
+      await other.sync();
+      await came(1);
+      // It has no focus yet, and the page has it still.
+      expect([await other.inputFocus(), await windows.keys()]).toEqual([tab, false]);
+      other.send(8, 0, units(window));
+      await vi.waitFor(async () => {
+        expect(await other.inputFocus()).toBe(window);
+      });
+      expect(await windows.keys()).toBe(false);
+      expect(await windows.activate()).toBe(tab);
+      expect(await windows.keys()).toBe(true);
+      other.send(4, 0, units(window));
+      // One that goes before it is shown is no more on its way.
+      const short = make(200, 100, false);
+      await came(2);
+      expect(await windows.keys()).toBe(false);
+      other.send(4, 0, units(short));
+      await vi.waitFor(async () => {
+        expect(await windows.keys()).toBe(true);
+      });
+      // Nor is one that is shown and wants no focus.
+      const quiet = make(200, 100, false);
+      other.changeProperty(quiet, await other.internAtom('_NET_WM_USER_TIME'), 6, 32, units(0));
+      other.send(8, 0, units(quiet));
+      await came(3);
+      await vi.waitFor(async () => {
+        expect(await windows.keys()).toBe(true);
+      });
+      // One that is never shown is waited for no longer than windows take.
+      const hidden = make(200, 100, false);
+      await came(4);
+      const from = performance.now();
+      await vi.waitFor(async () => {
+        expect(await windows.keys()).toBe(true);
+      }, 5000);
+      expect(performance.now() - from).toBeGreaterThan(1500);
+      // Shown after that, it is on its way once more.
+      other.send(8, 0, units(hidden));
+      await came(5);
+      await vi.waitFor(async () => {
+        expect(await other.inputFocus()).toBe(hidden);
+      });
+      expect(await windows.keys()).toBe(false);
+      // A menu is no window to wait for.
+      const menu = make(100, 100, true, true);
+      await other.sync();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(windows.comings).toBe(5);
+      other.send(4, 0, units(menu));
+    } finally {
+      windows.end();
+      other.close();
+      await started.display.stop();
+      pool.release(started.number);
+    }
+  }, 20_000);
 
   it('gives a window no focus while a modal dialog of its own is open, nor the dialog the keys (F282)', async () => {
     const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout: 'de' });

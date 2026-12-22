@@ -33,7 +33,7 @@ import type {
 import { afterAll, beforeAll, describe, expect, it as everyIt, vi } from 'vitest';
 
 import { ArtifactWriter } from '../artifacts.js';
-import { HUMAN_BOUNDS, motorProfile } from '../behavior/profile.js';
+import { HUMAN_BOUNDS, motorProfile, type MotorProfile } from '../behavior/profile.js';
 import { REPRESS_MS } from '../behavior/typing.js';
 import { truncateText } from '../capture.js';
 import { allowedCpus } from '../cpus.js';
@@ -5657,6 +5657,9 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
       await Promise.all([flowing, shown]);
     };
+    /** Sorts what one page told of its keys as it told it: one report may overtake another. */
+    const asTold = (one: Record<string, unknown>, other: Record<string, unknown>) =>
+      Number(one['nth']) - Number(other['nth']);
     const opens = (how: string, to: string, after = 0) =>
       `/opens?how=${how}&after=${String(after)}&to=${encodeURIComponent(to)}`;
     const press = { action: 'click', selector: '#open', human: false } as const;
@@ -5803,6 +5806,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         errors: steps.map((step) => step.error),
         keys: reports
           .filter((report) => report['type'] === 'keydown')
+          .sort(asTold)
           .map((report) => String(report['key']))
           .join(''),
         presses: reports.filter((report) => report['type'] === 'mousedown').length,
@@ -6006,6 +6010,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             const told = await focusTold();
             const keys = (await site.reports())
               .filter((report) => report['type'] === 'keydown')
+              .sort(asTold)
               .map((report) => report['key'])
               .join('');
             measured('what a page is told of a dialog of the browser', { what, told, keys, took });
@@ -6040,7 +6045,9 @@ export function defineParitySuite(subject: ParitySubject): void {
               rest(300),
             ]);
             const told = (await focusTold()).filter((event) => event.endsWith('@window'));
-            const keys = (await site.reports()).filter((report) => report['type'] === 'keydown');
+            const keys = (await site.reports())
+              .filter((report) => report['type'] === 'keydown')
+              .sort(asTold);
             measured('a page told of a dialog behind a tab or a window', { first, told, keys });
             // The tab's or window's own pair, then the dialog's, which stays open.
             expect([first, told]).toEqual([
@@ -6114,7 +6121,9 @@ export function defineParitySuite(subject: ParitySubject): void {
           const steps = events.flatMap((event) =>
             event.type === 'step' ? [[event.action, event.error]] : [],
           );
-          const keys = (await site.reports()).filter((report) => report['type'] === 'keydown');
+          const keys = (await site.reports())
+            .filter((report) => report['type'] === 'keydown')
+            .sort(asTold);
           measured('keys typed behind a dialog as a window takes the focus', { steps, keys });
           expect(keys).toEqual([]);
           // The persona went back to its page, which the dialog keeps from the keys.
@@ -6180,6 +6189,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         const told = await focusTold();
         const keys = (await site.reports())
           .filter((report) => report['type'] === 'keydown' && report['who'] === 'opener')
+          .sort(asTold)
           .map((report) => String(report['key']))
           .filter((key) => key.length === 1)
           .join('');
@@ -6231,7 +6241,9 @@ export function defineParitySuite(subject: ParitySubject): void {
         await flow;
         expect(front).toHaveBeenCalledOnce();
         front.mockRestore();
-        const keys = (await site.reports()).filter((report) => report['type'] === 'keydown');
+        const keys = (await site.reports())
+          .filter((report) => report['type'] === 'keydown')
+          .sort(asTold);
         expect(keys.map((report) => report['key']).join('')).toBe('hello');
         expect(await tabsOf(context)).toEqual([page]);
       });
@@ -6258,7 +6270,9 @@ export function defineParitySuite(subject: ParitySubject): void {
             { action: 'goto', url: page },
             { action: 'type', selector: '#q', text: 'hello there' },
           ]);
-          const keys = (await site.reports()).filter((report) => report['type'] === 'keydown');
+          const keys = (await site.reports())
+            .filter((report) => report['type'] === 'keydown')
+            .sort(asTold);
           expect([how, to, keys.map((report) => report['key']).join('')]).toEqual([
             how,
             to,
@@ -6267,6 +6281,84 @@ export function defineParitySuite(subject: ParitySubject): void {
         });
       }
     });
+
+    it.runIf(subject.name === 'firefox')(
+      'types no key into a window its driver tells of late (F282)',
+      async () => {
+        // The display gives a window that opens the keys at once; the driver tells of it only
+        // when it can, on a slow machine long after. Opened at the text's first key, by a hand
+        // as quick as any persona's.
+        const got: unknown[] = [];
+        const wanted: unknown[] = [];
+        for (const [to, after, text] of [
+          ['/held', 0, 'hello there'],
+          ['/takes', 0, 'hello there'],
+          ['/landing', 0, 'HELLO there'],
+          ['/closes?ms=0', 0, 'hello there'],
+        ] as const) {
+          await withContext(`late-${String(after)}`, async (context) => {
+            await site.reset();
+            const { pageSession } = context as unknown as {
+              pageSession: { tabOpened(pending: boolean): void; profile: MotorProfile };
+            };
+            const quick = motorProfile(SEEDS.first);
+            pageSession.profile = {
+              ...quick,
+              typing: {
+                ...quick.typing,
+                interval: HUMAN_BOUNDS.keyIntervalMedian[0],
+                hold: HUMAN_BOUNDS.keyHold[0],
+              },
+            };
+            const told = pageSession.tabOpened.bind(pageSession);
+            const late = vi.spyOn(pageSession, 'tabOpened').mockImplementation((pending) => {
+              setTimeout(() => {
+                told(pending);
+              }, 500);
+            });
+            await flowOf(context, [
+              { action: 'goto', url: named(`${opens('sized', to, after)}&on=key`) },
+              { action: 'type', selector: '#q', text },
+              rest(1500),
+            ]);
+            late.mockRestore();
+            await nap(300);
+            expect(await asked(to)).toBeGreaterThanOrEqual(1);
+            const reports = await site.reports();
+            const keys = (who: string, type: string) =>
+              reports
+                .filter((report) => report['who'] === who && report['type'] === type)
+                .sort(asTold)
+                .map((report) => String(report['key']))
+                .filter((key) => key !== 'Shift');
+            const heard = (await focusTold()).slice(loaded.length);
+            measured('what a page is told of a window its keys opened', {
+              to,
+              after,
+              keys: keys('opener', 'keydown').join(''),
+              heard,
+            });
+            got.push({
+              to,
+              after,
+              typed: keys('opener', 'keydown').join(''),
+              elsewhere: keys('taker', 'keydown'),
+              blurs: heard.filter((event) => event === 'blur@window').length,
+              focused: heard.at(-1)?.startsWith('focus@'),
+            });
+            wanted.push({
+              to,
+              after,
+              typed: text,
+              elsewhere: [],
+              blurs: 1,
+              focused: true,
+            });
+          });
+        }
+        expect(got).toEqual(wanted);
+      },
+    );
 
     it('gives up where the next tab opens each time the page is back, and where the browser does not bring it back (F280)', async () => {
       for (const again of [true, false]) {
@@ -6399,6 +6491,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             }));
           const keys = reports
             .filter((report) => report['type'] === 'keydown')
+            .sort(asTold)
             .map((report) => String(report['key']))
             .join('');
           measured('what the flow’s page was told of an empty tab', {
@@ -6409,15 +6502,18 @@ export function defineParitySuite(subject: ParitySubject): void {
           });
           expect(run.steps.map((step) => step.error)).toEqual([null, null, null, null, null]);
           expect(keys).toBe('hi');
-          // From the press (the tab is asked for some 10 ms after it) to the type step,
-          // which begins as the rest after the press ends: the focus the press gave its
-          // button comes before. Not a time of its own: the look takes up to 2 s from
+          // From the focus the press gave its button to the type step, which begins as the
+          // rest after the press ends. Not a time of its own: the look takes up to 2 s from
           // when the browser tells of the tab, and on a busy runner the come-back was
           // told past a fixed bound of 2.8 s (F287).
           const typing = (ended[3] ?? Number.POSITIVE_INFINITY) - (opened?.at ?? began);
-          const during = seen
-            .filter((event) => event.after_open_ms > -60 && event.after_open_ms < typing)
-            .sort((one, other) => one.after_open_ms - other.after_open_ms);
+          const inOrder = [...seen].sort((one, other) => one.after_open_ms - other.after_open_ms);
+          // The site is asked for the tab up to 150 ms after the page lost its focus to it on
+          // a busy machine (measured): no time tells the two apart.
+          const pressed = inOrder.findIndex(
+            (event) => event.type === 'focus' && event.target === 'BUTTON',
+          );
+          const during = inOrder.slice(pressed + 1).filter((event) => event.after_open_ms < typing);
           // The focus and the page's being shown by where they are told, the pointer by type.
           const kind = (event: (typeof seen)[number]) =>
             event.type === 'visibilitychange'

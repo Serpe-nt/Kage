@@ -17,6 +17,13 @@ const RESTORES = 20;
 /** How often a window is given the focus, or none, as a dialog that keeps it from input comes and goes. */
 const HELD_LOOKS = 5;
 
+/**
+ * How long a window that was made is waited for until it is shown. The
+ * browser showed its own 76 to 355 ms after it made them, the slowest on
+ * two processors that three browsers shared (measured, F282).
+ */
+const COMING_MS = 2000;
+
 /** How long the display is asked who has the focus: it answers within a few milliseconds. */
 const FOCUS_ASK_MS = 500;
 
@@ -283,6 +290,12 @@ export class WindowFocus {
   private readonly opened = new Set<number>();
   /** The modal dialogs that are open, each with the window it keeps from input. */
   private readonly modals = new Map<number, number>();
+  /**
+   * The windows that were made and are not shown yet, or not given the focus
+   * yet, each with when it is waited for no more (`performance.now()`).
+   */
+  private readonly coming = new Map<number, number>();
+  private came = 0;
   private watching: X11Connection | null = null;
   /** Whether the focus a window left is being given to the open tab's. */
   private restoring = false;
@@ -337,6 +350,7 @@ export class WindowFocus {
             // Nothing tells of their end any more.
             this.opened.clear();
             this.modals.clear();
+            this.coming.clear();
             this.warn(error, 'the windows of the display are watched no more');
           }
         },
@@ -361,6 +375,44 @@ export class WindowFocus {
   /** Whether a window that a page opened is there, behind the open tab's or in front of it. */
   get beside(): boolean {
     return this.opened.size > 0;
+  }
+
+  /**
+   * How many windows were made since the watch began, menus and lists aside:
+   * it grows at once as the display tells of one, 76 ms and more before it is
+   * shown. From about then on the browser gives a key to that window, or to
+   * none, whichever window the display gives it to (measured): no key is to
+   * go out until {@link WindowFocus.keys} says that they are the page's again (F282).
+   */
+  get comings(): number {
+    return this.came;
+  }
+
+  /** Whether a window that was made is yet to be shown, or to be given the focus. */
+  private get awaited(): boolean {
+    const now = performance.now();
+    return [...this.coming.values()].some((until) => now < until);
+  }
+
+  /**
+   * Whether the display's keys are the open tab's window's: it has the
+   * focus, or is {@link WindowFocus.withheld} from it, and no other is on its
+   * way. `true` where nothing is watched, `false` where the display does not say.
+   */
+  async keys(): Promise<boolean> {
+    const connection = this.watching;
+    if (connection === null || this.window === null) {
+      return true;
+    }
+    if (this.awaited) {
+      return false;
+    }
+    const own = connection.inputFocus().then(
+      (focus) => focus === this.window,
+      () => false,
+    );
+    const has = await Promise.race([own, sleep(FOCUS_ASK_MS).then(() => false)]);
+    return (has || (await this.withheld())) && !this.awaited;
   }
 
   /**
@@ -402,9 +454,21 @@ export class WindowFocus {
     atoms: Atoms,
   ): Promise<void> {
     try {
+      if (change.kind === 'created') {
+        if (!change.overrideRedirect) {
+          this.came += 1;
+          this.coming.set(change.window, performance.now() + COMING_MS);
+        }
+        return;
+      }
       if (change.kind === 'shown') {
         if (change.overrideRedirect || change.window === this.window) {
           return;
+        }
+        if ((this.coming.get(change.window) ?? 0) <= performance.now()) {
+          // Made before the watch began, or longer ago than a window is waited for.
+          this.came += 1;
+          this.coming.set(change.window, performance.now() + COMING_MS);
         }
         const { focused, dialog, blocks } = await wantsOf(connection, change.window, atoms);
         // A modal one keeps its window from input also where it asks for no focus.
@@ -438,6 +502,7 @@ export class WindowFocus {
           connection.setInputFocus(0, 'none');
         }
         await connection.sync().catch(() => undefined);
+        this.coming.delete(change.window);
         // It may have gone before that, and been told of as gone already.
         const there = await connection.windowState(change.window).then(
           (state) => state.viewable,
@@ -455,6 +520,10 @@ export class WindowFocus {
       // tell of its end any more.
       this.opened.delete(change.window);
       this.modals.delete(change.window);
+    } finally {
+      if (change.kind !== 'created') {
+        this.coming.delete(change.window);
+      }
     }
   }
 

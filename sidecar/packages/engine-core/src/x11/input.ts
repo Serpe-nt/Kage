@@ -1,4 +1,10 @@
-import type { InputDevice, KeyLevels, Lending, PointerButton } from '../behavior/device.js';
+import {
+  InputCovered,
+  type InputDevice,
+  type KeyLevels,
+  type Lending,
+  type PointerButton,
+} from '../behavior/device.js';
 import type { EngineLog } from '../engine.js';
 
 import { X11Connection, X11Error } from './connection.js';
@@ -749,7 +755,14 @@ export class X11Input implements InputDevice {
     return position.keycode;
   }
 
-  async keyDown(key: string): Promise<void> {
+  async keyDown(key: string, covered: () => boolean = () => false): Promise<void> {
+    // Asked anew after each wait: right before the press goes out.
+    const uncovered = () => {
+      if (covered()) {
+        throw new InputCovered('a key was not pressed: the page is behind another');
+      }
+    };
+    uncovered();
     if (key === 'Shift') {
       this.fake(FAKE.keyPress, this.modifier(KEYSYM_SHIFT, 'Shift'));
       return;
@@ -775,6 +788,7 @@ export class X11Input implements InputDevice {
       }
       keycode = now;
     }
+    uncovered();
     this.typed(base);
     if (keycode !== undefined) {
       this.press(key, keycode);
@@ -799,6 +813,12 @@ export class X11Input implements InputDevice {
     await this.announce();
     await sleep(REMAP_SETTLE_MS);
     this.lent = key;
+    if (covered()) {
+      // The key goes back as after a release; it was not pressed. What was in
+      // front may be gone by then, and the key has no character any more.
+      await this.keyUp(key);
+      throw new InputCovered('something came in front of the page before the key was pressed');
+    }
     this.press(key, spare);
   }
 

@@ -36,6 +36,8 @@ class FakeWindows {
   /** Whether a modal dialog alone keeps the open tab from the keys. */
   alone = false;
   withheld = () => Promise.resolve(this.alone);
+  comings = 0;
+  keys = () => Promise.resolve(true);
   ended = 0;
   end = () => {
     this.ended += 1;

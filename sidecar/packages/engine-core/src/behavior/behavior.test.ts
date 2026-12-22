@@ -2,14 +2,15 @@ import { describe, expect, it } from 'vitest';
 
 import { SeededRandom } from '../seeded-random.js';
 
-import type {
-  Box,
-  Clock,
-  InputDevice,
-  KeyLevels,
-  PageSurface,
-  Point,
-  SurfaceMetrics,
+import {
+  InputCovered,
+  type Box,
+  type Clock,
+  type InputDevice,
+  type KeyLevels,
+  type PageSurface,
+  type Point,
+  type SurfaceMetrics,
 } from './device.js';
 import { BehaviorError, Human, type Cover } from './human.js';
 import {
@@ -978,6 +979,8 @@ function rig(
     layout?: (key: string) => KeyLevels;
     /** Told of every key pressed, after the press. */
     onKey?: (key: string) => void;
+    /** Told of every key about to be pressed, as the device waits for its keyboard. */
+    beforeKey?: (key: string) => void;
     /** Told of every key let up, after the release. */
     onKeyUp?: (key: string) => void;
     /** How long a key's release takes to reach the display, in ms (a busy machine). */
@@ -1057,7 +1060,12 @@ function rig(
       log.push(`unprepare @${Math.round(now)} of ${lending.characters.join('')}`);
       return Promise.resolve();
     },
-    keyDown: (key) => {
+    keyDown: (key, covered) => {
+      options.beforeKey?.(key);
+      if (covered?.() === true) {
+        log.push(`covered ${key}`);
+        return Promise.reject(new InputCovered('behind another'));
+      }
       if (key === options.refuse) {
         return Promise.reject(new Error(`the display refused ${key}`));
       }
@@ -1170,8 +1178,7 @@ describe('a hand whose page a tab covers (F280)', () => {
       await human.type(text, { typos: false });
       expect([nth, state.lifted]).toEqual([nth, 1]);
       const lifted = log.indexOf('lifted');
-      // Only a modifier stays down: the letter it is for comes after.
-      expect(held(log.slice(0, lifted)).filter((key) => key !== 'Shift')).toEqual([]);
+      expect(held(log.slice(0, lifted))).toEqual([]);
       const last = log.slice(0, lifted).findLastIndex((line) => line.startsWith('key '));
       const down = held(log.slice(0, last + 1)).filter((key) => key !== 'Shift');
       overlaps += down.length > 1 ? 1 : 0;
@@ -1188,6 +1195,64 @@ describe('a hand whose page a tab covers (F280)', () => {
       expect(elapsed() - clock()).toBeGreaterThanOrEqual(HUMAN_BOUNDS.handTravelMs[0] - 1);
     }
     expect(overlaps).toBeGreaterThan(0);
+  });
+
+  it('presses nothing that something came in front of as the keyboard got ready, and the whole of it after (F282)', async () => {
+    const text = 'Say HELLO there';
+    const typedIn = (log: readonly string[]) => {
+      const down = new Set<string>();
+      let typed = '';
+      for (const line of log) {
+        const [what, key = ''] = line.split(' ');
+        if (what === 'keyup') down.delete(key);
+        if (what !== 'key') continue;
+        down.add(key);
+        if (key === 'Shift') continue;
+        // Shift is down for a capital, and for nothing else.
+        expect([key, down.has('Shift')]).toEqual([key, /[A-Z]/.test(key)]);
+        typed += key === 'space' || key === '' ? ' ' : key;
+      }
+      expect([...down]).toEqual([]);
+      return typed;
+    };
+    const { human: free, log: all } = rig();
+    await free.type(text, { typos: false });
+    const presses = all.filter((line) => line.startsWith('key ')).length;
+    for (let nth = 1; nth <= presses; nth += 1) {
+      const { state, cover } = covering();
+      let keys = 0;
+      const { human, log } = rig({
+        cover,
+        beforeKey: () => {
+          keys += 1;
+          state.on ||= keys === nth;
+        },
+      });
+      state.log = log;
+      await human.type(text, { typos: false });
+      expect([nth, typedIn(log)]).toEqual([nth, text]);
+      expect(log.filter((line) => line.startsWith('covered '))).toHaveLength(1);
+      expect(state.lifted).toBe(1);
+    }
+    // A shortcut and a lone key are pressed again as a whole.
+    for (const nth of [1, 2]) {
+      const { state, cover } = covering();
+      let keys = 0;
+      const { human, log } = rig({
+        cover,
+        beforeKey: () => {
+          keys += 1;
+          state.on ||= keys === nth;
+        },
+      });
+      state.log = log;
+      await human.chord(['Shift'], 'Tab');
+      const after = log.slice(log.indexOf('lifted') + 1);
+      expect(after).toEqual(['key Shift', 'key Tab', 'keyup Tab', 'keyup Shift']);
+      const before = log.slice(0, log.indexOf('lifted'));
+      expect(before.filter((line) => line.startsWith('key ')).length).toBe(nth - 1);
+      expect(before.filter((line) => line.startsWith('keyup ')).length).toBe(nth - 1);
+    }
   });
 
   it('moves and presses after it as it would have without it, for the same seed', async () => {

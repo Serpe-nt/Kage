@@ -306,6 +306,17 @@ export interface SessionDriver {
    */
   withheld?(): Promise<boolean>;
   /**
+   * How many windows the browser began to open so far (F282): it grows at
+   * once, before the browser gives a key to the new one, and long before it
+   * reports a tab. An engine without it does not know.
+   */
+  comings?(): number;
+  /**
+   * Whether the display's keys go to the open tab's window, and to no
+   * window that is on its way (F282). An engine without it does not know.
+   */
+  keys?(): Promise<boolean>;
+  /**
    * Calls `listener` whenever the browser reports a tab a page opened
    * (F184); never for the tab {@link SessionDriver.freshPage} opens. An
    * engine that knows of a tab before it can report it calls it then too,
@@ -638,6 +649,8 @@ const FRONT_REST_MS = 50;
  */
 const FRONT_AGAIN = 3;
 const FRONT_AGAIN_LOOKS = 4;
+/** How often in a row the page is put in front where another window begins to open meanwhile (F282). */
+const COMINGS_LOOKS = 5;
 /** How long it may take to put the flow's page in front of a tab that was reported, the times more included (F282). */
 const FRONT_LIMIT_MS = 5000;
 /**
@@ -1546,6 +1559,8 @@ interface FlowTabs {
   readonly reported: Set<DriverTab>;
   /** Whether one whose site has not answered is in front of the page, as far as anybody asked the page since (F280). */
   covered: boolean;
+  /** How many windows the browser had begun to open when the page was last seen to have the keys (F282). */
+  comings: number;
   /** The look at such a tab that goes on. */
   look: EmptyTabLook | null;
   /** Whether the browser did not put the page in front after the last look. */
@@ -1838,9 +1853,13 @@ export class PageSession {
   /**
    * Whether the open page is as far in front as the browser lets it: it has
    * the focus, or a modal dialog keeps it from it and no other window has it
-   * ({@link SessionDriver.withheld}): no key goes to another window.
+   * ({@link SessionDriver.withheld}): no key goes to another window, nor to
+   * one that is on its way ({@link SessionDriver.keys}).
    */
   private async inFront(): Promise<boolean> {
+    if ((await this.parts.driver.keys?.()) === false) {
+      return false;
+    }
     return (await this.focused()) || ((await this.parts.driver.withheld?.()) ?? false);
   }
 
@@ -1976,11 +1995,27 @@ export class PageSession {
     if (tabs === null) {
       return 0;
     }
-    const others = this.parts.driver.otherTabs();
-    if (!tabs.covered || others.some((tab) => !tabs.fronted.has(tab))) {
-      await this.behindThePage(tabs);
+    let waited = 0;
+    for (let look = 0; look < COMINGS_LOOKS; look += 1) {
+      const comings = this.parts.driver.comings?.() ?? 0;
+      const others = this.parts.driver.otherTabs();
+      if (!tabs.covered || others.some((tab) => !tabs.fronted.has(tab))) {
+        await this.behindThePage(tabs);
+      }
+      const back = tabs.covered ? await this.backFromEmptyTab(tabs, withinMs - waited) : 0;
+      if (back === null) {
+        return null;
+      }
+      waited += back;
+      if ((this.parts.driver.comings?.() ?? 0) === comings) {
+        tabs.comings = comings;
+        return waited;
+      }
+      // Another window began to open meanwhile.
     }
-    return tabs.covered ? this.backFromEmptyTab(tabs, withinMs) : 0;
+    throw new FlowStepError(
+      `windows opened in front of the flow's page again each of the ${COMINGS_LOOKS} times it was put in front`,
+    );
   }
 
   /** Puts the tabs that were reported behind the flow's page, as {@link PageSession.keepFront} says. */
@@ -1995,6 +2030,10 @@ export class PageSession {
       while (others.length === 0 && !tabs.covered && Date.now() < until) {
         await sleep(FRONT_REST_MS);
         others = driver.otherTabs();
+        // One that was never shown, or closed at once, is behind already.
+        if (others.length === 0 && (await this.inFront())) {
+          return;
+        }
       }
       // With none, the page lost the focus to a window that is no page's or
       // that nobody told of, such as the dialog a colour is chosen in: the
@@ -4152,7 +4191,13 @@ export class PageSession {
         tempo: this.tempo,
         random: new SeededRandom(this.parts.personaSeed, `behavior:${requestSeed}`),
         cover: {
-          on: () => this.flowTabs?.covered === true,
+          on: () => {
+            const tabs = this.flowTabs;
+            return (
+              tabs !== null &&
+              (tabs.covered || tabs.comings !== (this.parts.driver.comings?.() ?? 0))
+            );
+          },
           lifted: () => this.keepFront(),
           random: () =>
             this.flowTabs?.random() ?? new SeededRandom(this.parts.personaSeed, EMPTY_TAB_LABEL),
@@ -5630,6 +5675,7 @@ export class PageSession {
       fronted: new Set(),
       reported: new Set(),
       covered: false,
+      comings: this.parts.driver.comings?.() ?? 0,
       look: null,
       refused: false,
       looks: 0,

@@ -60,10 +60,10 @@ export const OPCODE = {
 
 /** What the server tells of a window directly below the root. */
 export interface WindowChange {
-  /** `shown` as it is mapped; `gone` as it is unmapped or destroyed. */
-  readonly kind: 'shown' | 'gone';
+  /** `created` as it is made, not shown yet; `shown` as it is mapped; `gone` as it is unmapped or destroyed. */
+  readonly kind: 'created' | 'shown' | 'gone';
   readonly window: number;
-  /** A menu, a tooltip or a drop-down list: a window manager never focuses one. Told as it is shown. */
+  /** A menu, a tooltip or a drop-down list: a window manager never focuses one. Told as it is created and as it is shown. */
   readonly overrideRedirect: boolean;
 }
 
@@ -246,14 +246,14 @@ export class X11Connection {
 
   /** Tells of a window below the root that came or went; reads no other event. */
   private heard(kind: number, packet: Buffer): void {
-    // DestroyNotify (17), UnmapNotify (18), MapNotify (19), of a child of the root.
-    if (kind < 17 || kind > 19 || packet.readUInt32LE(4) !== this.setup.root) {
+    // CreateNotify (16), DestroyNotify (17), UnmapNotify (18), MapNotify (19), of a child of the root.
+    if (kind < 16 || kind > 19 || packet.readUInt32LE(4) !== this.setup.root) {
       return;
     }
     this.onWindow?.({
-      kind: kind === 19 ? 'shown' : 'gone',
+      kind: kind === 16 ? 'created' : kind === 19 ? 'shown' : 'gone',
       window: packet.readUInt32LE(8),
-      overrideRedirect: kind === 19 && packet[12] === 1,
+      overrideRedirect: (kind === 19 && packet[12] === 1) || (kind === 16 && packet[22] === 1),
     });
   }
 
@@ -424,7 +424,7 @@ export class X11Connection {
   }
 
   /**
-   * Tells of every window below the root that is shown or goes, from now on,
+   * Tells of every window below the root that is made, shown or goes, from now on,
    * and once when the connection ends, by whatever way.
    */
   watchWindows(onWindow: (change: WindowChange) => void, onEnd: (error: X11Error) => void): void {
