@@ -86,7 +86,7 @@ docker compose --file deploy/compose.yaml --file deploy/compose.observability.ya
 | Service | Image | What it does |
 |---|---|---|
 | `otel-collector` | OpenTelemetry Collector (core) 0.162.0 | takes OTLP over HTTP from Kage and the sidecars, hands it to Jaeger |
-| `jaeger` | Jaeger 2.20.0 | keeps the traces for seven days (Badger, volume `jaeger-data`); the last release with the v1 search that Grafana's Jaeger data source sends (F176, [versions.md](../versions.md)) |
+| `jaeger` | Jaeger 2.20.0 | keeps the traces for seven days (Badger, volume `jaeger-data`); the last release with the v1 search that Grafana's Jaeger data source sends (F176; F199 has what the pin waits for, [versions.md](../versions.md)) |
 | `prometheus` | Prometheus 3.13.4 (LTS) | scrapes Kage on its metrics listener every 15 s, keeps 15 days, evaluates the alert rules |
 | `grafana` | Grafana OSS 13.2.4 | the dashboards, with Prometheus and Jaeger as its data sources |
 
