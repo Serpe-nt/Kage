@@ -21,7 +21,7 @@
 //! | `GET /v1/results/{id}`, `GET /v1/artifacts/{id}` | `fetch` | a stored result, what was kept of a page |
 //! | `GET /v1/policies/domains/{domain}` | `fetch` | the policy in force for a host |
 //! | `POST /v1/sessions`, `GET`/`DELETE /v1/sessions/{id}` | `sessions` | sessions |
-//! | `POST /v1/jobs`, `GET /v1/jobs/{id}`, `GET /v1/jobs/{id}/items`, `POST /v1/jobs/{id}/cancel` | `jobs` | batches and flows worked in the background |
+//! | `GET`/`POST /v1/jobs`, `GET /v1/jobs/{id}`, `GET /v1/jobs/{id}/items`, `POST /v1/jobs/{id}/cancel` | `jobs` | batches and flows worked in the background |
 //! | `/v1/admin/...` | `admin` | personas, proxies, the pool, policies, keys, the audit trail |
 //! | `GET /metrics`, `GET /docs` | `admin` | Prometheus metrics, Swagger UI |
 //!
@@ -301,7 +301,7 @@ fn keyed() -> OpenApiRouter<ApiState> {
     // Accepting a job checks every item of it, which is quick; working it
     // is the worker's.
     let jobs = OpenApiRouter::new()
-        .routes(routes!(jobs::create))
+        .routes(routes!(jobs::create, jobs::list))
         .routes(routes!(jobs::show))
         .routes(routes!(jobs::items))
         .routes(routes!(jobs::cancel))
@@ -476,6 +476,7 @@ mod tests {
             "POST /v1/sessions",
             "GET /v1/sessions/{id}",
             "DELETE /v1/sessions/{id}",
+            "GET /v1/jobs",
             "POST /v1/jobs",
             "GET /v1/jobs/{id}",
             "GET /v1/jobs/{id}/items",

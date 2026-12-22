@@ -439,7 +439,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * The jobs this key made, newest first.
+         * @description Each as `GET /v1/jobs/{id}` shows it, but for the deliveries of its
+         *     webhook, which are left out here (`webhook.deliveries` is empty). A
+         *     fetch of the key that is carried on as a job is among them (`origin`
+         *     `sync_overflow`). Only the key's own jobs are listed, whatever its
+         *     scopes: an operator lists every key's with `kage job list`. A job
+         *     accepted while the pages are read moves no other job from its page.
+         */
+        get: operations["list_jobs"];
         put?: never;
         /**
          * Accept a job.
@@ -2331,6 +2340,13 @@ export interface components {
             visitors: number | null;
             webhook: components["schemas"]["WebhookView"] | null;
         };
+        /** @description A page of a key's jobs. */
+        JobsPage: {
+            /** @description The jobs, newest first. */
+            jobs: components["schemas"]["JobView"][];
+            /** @description What to pass as `cursor` for the next page; null on the last. */
+            next_cursor: string | null;
+        };
         /** @description A key with its token, which is shown this once. */
         KeyCreated: {
             /** @description The key. */
@@ -3444,7 +3460,7 @@ export interface components {
         WebhookView: {
             /**
              * @description The newest events and how their delivery stands; empty in a
-             *     webhook's own body.
+             *     webhook's own body and in a list of jobs.
              */
             deliveries: components["schemas"]["DeliveryView"][];
             /**
@@ -4666,6 +4682,49 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+        };
+    };
+    list_jobs: {
+        parameters: {
+            query?: {
+                /** @description `next_cursor` of the page before; left out for the newest jobs. */
+                cursor?: string;
+                /** @description Jobs per page: 50 unless said, at most 200. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of jobs. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobsPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            408: components["responses"]["RequestTimeout"];
+            413: components["responses"]["PayloadTooLarge"];
+            414: components["responses"]["UriTooLong"];
+            /** @description The cursor or the limit is not one. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            431: components["responses"]["HeadersTooLarge"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
         };
     };
     create_job: {

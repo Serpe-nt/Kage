@@ -12,15 +12,16 @@ mod common;
 use chrono::{DateTime, Duration, Utc};
 use common::{TestDb, now};
 use kage_core::domain::{
-    ArtifactKind, DeliveryState, FetchRecord, FrontierEntry, FrontierSource, FrontierState, Job,
-    JobItem, JobItemState, JobKind, JobOrigin, JobState, Scope, Visit, WebhookAttempt,
+    ArtifactKind, ArtifactRef, Attempt, DeliveryState, Engine, Exit, FetchRecord, FrontierEntry,
+    FrontierSource, FrontierState, Job, JobItem, JobItemState, JobKind, JobOrigin, JobState,
+    PersonaSummary, Render, RobotsVerdict, Scope, SessionId, Timing, Visit, WebhookAttempt,
     WebhookDelivery, WebhookEvent,
 };
 use kage_core::ids::{
-    ApiKeyId, ArtifactId, FrontierId, JobId, JobItemId, ResultId, WebhookDeliveryId,
+    ApiKeyId, ArtifactId, AttemptId, FrontierId, JobId, JobItemId, ResultId, WebhookDeliveryId,
 };
-use kage_core::outcome::Outcome;
-use kage_store::repo::{AttemptEnd, Created, Deleted, Lease, Tally};
+use kage_core::outcome::{Block, Outcome};
+use kage_store::repo::{AttemptEnd, Created, Deleted, JobCursor, Lease, ReadItem, Tally};
 use kage_store::{Store, StoreError};
 use uuid::Uuid;
 
@@ -1825,4 +1826,255 @@ async fn what_a_crawl_shows_before_its_worker_begins_is_written_only_while_uncla
 
 fn items_of(job: &Job) -> Vec<JobItem> {
     items(job, &["a.example", "b.example"])
+}
+
+/// F40: a key's jobs come newest first and page by page, by their moment
+/// and then their id; another key's are in the operator's list alone.
+#[tokio::test]
+async fn jobs_are_listed_newest_first_by_key_and_for_the_operator() {
+    let db = TestDb::migrated().await;
+    let jobs = db.store.jobs();
+    let mine = common::seed_key(&db.store).await;
+    let theirs = common::api_key("another", &[Scope::Jobs]);
+    db.store.api_keys().insert(&theirs).await.unwrap();
+    let start = now();
+    let mut all = Vec::new();
+    for (key, minutes) in [(&mine, 0), (&theirs, 1), (&mine, 2), (&mine, 2), (&mine, 1)] {
+        let job = job(key.id, start + Duration::minutes(minutes), 0);
+        jobs.insert(&job).await.unwrap();
+        all.push(job);
+    }
+    all.sort_by_key(|job| std::cmp::Reverse((job.created_at, job.id)));
+    let own: Vec<Job> = all
+        .iter()
+        .filter(|job| job.api_key_id == mine.id)
+        .cloned()
+        .collect();
+
+    assert_eq!(jobs.list_of_all_keys(None, 10).await.unwrap(), all);
+    assert_eq!(jobs.list_of_key(mine.id, None, 10).await.unwrap(), own);
+    let mut paged = Vec::new();
+    let mut before = None;
+    loop {
+        let page = jobs.list_of_key(mine.id, before, 1).await.unwrap();
+        let Some(last) = page.last() else { break };
+        // A place survives being written down.
+        before = Some(JobCursor::of(last).to_string().parse().unwrap());
+        paged.extend(page);
+    }
+    assert_eq!(paged, own);
+    let after_first = Some(JobCursor::of(&all[0]));
+    assert_eq!(
+        jobs.list_of_all_keys(after_first, 10).await.unwrap(),
+        all[1..]
+    );
+    for text in [
+        "",
+        "1",
+        "x_y",
+        "-1_0199c1f2-6b7a-7c3e-9d41-2f8a5b6c7d8e",
+        "1_2",
+    ] {
+        assert!(text.parse::<JobCursor>().is_err(), "{text:?}");
+    }
+
+    let kept = serde_json::json!({ "progress": { "max_pages": 5 } });
+    assert!(jobs.set_crawl_unclaimed(own[0].id, &kept).await.unwrap());
+    let crawls = jobs.crawls(&[own[0].id, own[1].id]).await.unwrap();
+    assert_eq!(crawls, [(own[0].id, kept)].into());
+}
+
+/// F40: a page of a key's jobs is read from `jobs_key_created_idx`, from
+/// the cursor on: neither the key's other jobs nor another key's are read
+/// for it, so that the list needs no index of its own. The query is the
+/// committed one, as in the test of the carried fetches above.
+#[tokio::test]
+async fn a_page_of_a_keys_jobs_is_read_from_the_index_of_the_key() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let other = common::seed_key(&db.store).await;
+    for owner in [&key, &other] {
+        sqlx::query(
+            "INSERT INTO jobs (id, api_key_id, kind, spec, created_at) \
+             SELECT gen_random_uuid(), $1, 'batch', '{}'::jsonb, \
+                    now() - make_interval(secs => second) \
+             FROM generate_series(1, 3000) AS second",
+        )
+        .bind(owner.id.as_uuid())
+        .execute(db.store.pool())
+        .await
+        .unwrap();
+    }
+    sqlx::query("ANALYZE jobs")
+        .execute(db.store.pool())
+        .await
+        .unwrap();
+    // The place 2000 jobs down the list.
+    let newest = db.store.jobs().list_of_key(key.id, None, 1).await.unwrap();
+    let before = newest[0].created_at - Duration::seconds(1999);
+
+    let query = committed_query("WHERE api_key_id = $1\n               AND (created_at, id) <");
+    let plan: serde_json::Value = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "EXPLAIN (ANALYZE, FORMAT JSON) {query}"
+    )))
+    .bind(key.id.as_uuid())
+    .bind(before)
+    .bind(Uuid::max())
+    .bind(51_i64)
+    .fetch_one(db.store.pool())
+    .await
+    .unwrap();
+    let mut node = &plan[0]["Plan"];
+    while let Some(below) = node["Plans"].get(0) {
+        node = below;
+    }
+    assert_eq!(node["Index Name"], "jobs_key_created_idx", "{plan}");
+    let bounds = node["Index Cond"].as_str().unwrap();
+    assert!(
+        bounds.contains("api_key_id") && bounds.contains("created_at"),
+        "{plan}"
+    );
+    let read = node["Actual Rows"].as_f64().unwrap();
+    assert!(
+        read < 100.0,
+        "{read} rows were read for a page of 50: {plan}"
+    );
+}
+
+/// F40: the one query for a page of items reads of each what the queries
+/// for its request read one by one, every column of them.
+#[tokio::test]
+async fn a_page_of_items_comes_with_all_that_is_stored_of_their_requests() {
+    let db = TestDb::migrated().await;
+    let store = &db.store;
+    let key = common::seed_key(store).await;
+    let persona = common::seed_persona(store).await;
+    let start = now();
+    let job = job(key.id, start, 4);
+    let mut stored = items(&job, &["a.example", "b.example", "c.example", "d.example"]);
+    store.jobs().create(&job, &stored, start).await.unwrap();
+
+    // The first: a result with every column set, after a persona's attempt
+    // and one of level 0, which is nobody's.
+    let block: Block = serde_json::from_value(serde_json::json!({
+        "vendor": "cloudflare", "type": "challenge", "confidence": 0.95,
+        "evidence": ["header:cf-mitigated=challenge"],
+    }))
+    .unwrap();
+    let mut request = common::request(Some(key.id));
+    request.job_id = Some(job.id);
+    request.session_id = Some(SessionId::new("order-17").unwrap());
+    store.requests().insert(&request).await.unwrap();
+    for n in [2, 1] {
+        let attempt = Attempt {
+            id: AttemptId::new(),
+            request_id: request.id,
+            n,
+            persona_id: (n == 1).then_some(persona.id),
+            engine: (n == 1).then_some(Engine::Firefox),
+            exit: (n == 2).then_some(Exit::Host),
+            render: Render::Browser,
+            started_at: start,
+            finished_at: start + Duration::microseconds(8_400_001),
+            status: Some(503),
+            final_url: Some("https://a.example/?q=\u{e9}\"".to_owned()),
+            redirects: vec!["https://a.example/".to_owned()],
+            truncated: true,
+            outcome: Outcome::ProviderError,
+            block: Some(block.clone()),
+            timing: Timing {
+                dns_ms: Some(12),
+                total_ms: 8_400,
+                ..Timing::default()
+            },
+            seed: Some(kage_core::seed::Seed::from_u64(u64::MAX)),
+            reason: Some("server_error".to_owned()),
+            patience_ms: Some(41_200),
+        };
+        store.attempts().insert(&attempt).await.unwrap();
+    }
+    let record = FetchRecord {
+        id: ResultId::new(),
+        request_id: request.id,
+        outcome: Outcome::ProviderError,
+        status: Some(503),
+        headers: serde_json::from_value(serde_json::json!([
+            { "name": "content-type", "value": "text/html" }
+        ]))
+        .unwrap(),
+        final_url: Some("https://a.example/".to_owned()),
+        redirects: vec!["https://a.example/old".to_owned()],
+        truncated: true,
+        extract: Some(serde_json::json!({ "price": 12.50, "big": 9_007_199_254_740_993_u64 })),
+        xhr: Some(serde_json::json!([])),
+        artifacts: vec![ArtifactRef {
+            kind: ArtifactKind::DomHtml,
+            id: ArtifactId::new(),
+        }],
+        persona: Some(PersonaSummary {
+            id: persona.id,
+            engine: Engine::Firefox,
+            claimed_os: persona.claimed_os,
+            country: persona.country,
+        }),
+        block: Some(block),
+        robots: Some(RobotsVerdict {
+            fetched: true,
+            allowed: false,
+            matched_rule: Some("Disallow: /q".to_owned()),
+            crawl_delay: Some(2.5),
+            url: Some("https://a.example/q".to_owned()),
+        }),
+        cached: true,
+        cached_at: Some(start),
+        reason: Some("server_error".to_owned()),
+        visit: Visit {
+            side_effects: vec!["resize".to_owned()],
+            ..Visit::default()
+        },
+        reading: Some(serde_json::json!({ "links": [] })),
+        created_at: start + Duration::seconds(9),
+    };
+    store.results().insert(&record).await.unwrap();
+    // The second: a request without a result yet; the third: a request that
+    // was never written; the fourth: none.
+    let under_way = common::request(Some(key.id));
+    store.requests().insert(&under_way).await.unwrap();
+    stored[0].request_id = Some(request.id);
+    stored[1].request_id = Some(under_way.id);
+    stored[2].request_id = Some(kage_core::ids::RequestId::new());
+    for item in &stored[..3] {
+        assert!(store.job_items().update(item).await.unwrap());
+    }
+
+    let read = store.job_items().list_read(job.id, None, 10).await.unwrap();
+    let attempts = store.attempts().list_for_request(request.id).await.unwrap();
+    assert_eq!(attempts.len(), 2);
+    let expected = vec![
+        ReadItem {
+            item: stored[0].clone(),
+            // What a crawl took from the page is its own, and stays behind.
+            result: Some(FetchRecord {
+                reading: None,
+                ..record
+            }),
+            attempts,
+            level: request.level,
+            session_id: request.session_id,
+        },
+        ReadItem {
+            level: under_way.level,
+            ..ReadItem::from(stored[1].clone())
+        },
+        ReadItem::from(stored[2].clone()),
+        ReadItem::from(stored[3].clone()),
+    ];
+    assert_eq!(read, expected);
+    // The same pages as the items alone.
+    let page = store
+        .job_items()
+        .list_read(job.id, Some(0), 2)
+        .await
+        .unwrap();
+    assert_eq!(page, expected[1..3]);
 }

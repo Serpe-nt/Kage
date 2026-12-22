@@ -27,15 +27,21 @@
 //! (QA round four, F249: the fence of a server that may have lost its
 //! database's lock stops new statements, not one that was under way).
 
+use std::collections::HashMap;
+use std::fmt;
+use std::str::FromStr;
+
 use chrono::{DateTime, Utc};
 use kage_core::domain::{
-    FrontierEntry, FrontierState, Job, JobItem, JobItemState, JobKind, JobState,
+    Attempt, FetchRecord, FrontierEntry, FrontierState, Job, JobItem, JobItemState, JobKind,
+    JobState, Level, SessionId,
 };
 use kage_core::ids::{ApiKeyId, FrontierId, JobId, JobItemId, RequestId};
 use kage_core::outcome::Outcome;
 use kage_core::secret::SealedSecret;
 use uuid::Uuid;
 
+use super::fetch::{AttemptRow, ResultRow, level_of};
 use super::{page_limit, repository};
 use crate::StoreError;
 use crate::convert::{
@@ -130,6 +136,56 @@ pub enum Created {
     /// The key already made a job under this idempotency key, and the key
     /// still names it: nothing was stored.
     Existing(Box<Job>),
+}
+
+/// A place in a list of jobs, newest first ([`JobRepo::list_of_key`]): the
+/// last job of a page. The next page holds the jobs older than it, so a job
+/// that is accepted meanwhile moves no other from its page, and the place
+/// is still one when that job is deleted. Written and read as
+/// `<created_at in microseconds>_<id>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JobCursor {
+    created_at: DateTime<Utc>,
+    id: JobId,
+}
+
+impl JobCursor {
+    /// The place of `job`.
+    pub const fn of(job: &Job) -> Self {
+        Self {
+            created_at: job.created_at,
+            id: job.id,
+        }
+    }
+}
+
+impl fmt::Display for JobCursor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}_{}", self.created_at.timestamp_micros(), self.id)
+    }
+}
+
+/// The text is no [`JobCursor`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("not the next_cursor of a list of jobs")]
+pub struct NoJobCursor;
+
+impl FromStr for JobCursor {
+    type Err = NoJobCursor;
+
+    fn from_str(text: &str) -> Result<Self, NoJobCursor> {
+        let (micros, id) = text.split_once('_').ok_or(NoJobCursor)?;
+        // No job is older than the epoch: a moment before it could be one
+        // the database has no value for.
+        let created_at = micros
+            .parse::<u64>()
+            .ok()
+            .and_then(|micros| i64::try_from(micros).ok())
+            .and_then(DateTime::from_timestamp_micros)
+            .ok_or(NoJobCursor)?;
+        let id = id.parse().map_err(|_| NoJobCursor)?;
+        Ok(Self { created_at, id })
+    }
 }
 
 /// How one item's end moves its job's counters.
@@ -458,6 +514,77 @@ impl JobRepo<'_> {
         .await?
         .map(Job::try_from)
         .transpose()
+    }
+
+    /// A page of the jobs of one key, newest first; another key's job is
+    /// never among them. Pass the place of the last job of the page before
+    /// as `before` to continue.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the query fails or a row does not parse.
+    pub async fn list_of_key(
+        &self,
+        api_key_id: ApiKeyId,
+        before: Option<JobCursor>,
+        limit: u32,
+    ) -> Result<Vec<Job>, StoreError> {
+        // `jobs_key_created_idx` serves the key, the bound and the order.
+        sqlx::query_as!(
+            JobRow,
+            "SELECT id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,
+                    idempotency_until, origin, webhook_url, webhook_secret, items_total,
+                    items_succeeded, items_failed, items_cancelled, cancel_requested, error,
+                    deadline, paused_until, paused_reason, created_at, started_at, finished_at
+             FROM jobs
+             WHERE api_key_id = $1
+               AND (created_at, id) < (COALESCE($2::timestamptz, 'infinity'), $3::uuid)
+             ORDER BY created_at DESC, id DESC
+             LIMIT $4",
+            api_key_id.as_uuid(),
+            before.map(|before| before.created_at),
+            before.map_or(Uuid::max(), |before| before.id.as_uuid()),
+            page_limit(limit),
+        )
+        .fetch_all(self.pool)
+        .await?
+        .into_iter()
+        .map(Job::try_from)
+        .collect()
+    }
+
+    /// A page of the jobs of every key, newest first: for the operator at
+    /// the command line, never for a key ([`Self::list_of_key`]). No index
+    /// has this order: the table is read whole, which holds the jobs of
+    /// `jobs.retention_days` and is asked for by hand.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the query fails or a row does not parse.
+    pub async fn list_of_all_keys(
+        &self,
+        before: Option<JobCursor>,
+        limit: u32,
+    ) -> Result<Vec<Job>, StoreError> {
+        sqlx::query_as!(
+            JobRow,
+            "SELECT id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,
+                    idempotency_until, origin, webhook_url, webhook_secret, items_total,
+                    items_succeeded, items_failed, items_cancelled, cancel_requested, error,
+                    deadline, paused_until, paused_reason, created_at, started_at, finished_at
+             FROM jobs
+             WHERE (created_at, id) < (COALESCE($1::timestamptz, 'infinity'), $2::uuid)
+             ORDER BY created_at DESC, id DESC
+             LIMIT $3",
+            before.map(|before| before.created_at),
+            before.map_or(Uuid::max(), |before| before.id.as_uuid()),
+            page_limit(limit),
+        )
+        .fetch_all(self.pool)
+        .await?
+        .into_iter()
+        .map(Job::try_from)
+        .collect()
     }
 
     /// The job a key created with this idempotency key, if any.
@@ -839,6 +966,29 @@ impl JobRepo<'_> {
         )
     }
 
+    /// What [`Self::crawl`] returns for each of `ids` that keeps
+    /// something, in one query.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the query fails.
+    pub async fn crawls(
+        &self,
+        ids: &[JobId],
+    ) -> Result<HashMap<JobId, serde_json::Value>, StoreError> {
+        let ids: Vec<Uuid> = ids.iter().map(JobId::as_uuid).collect();
+        let rows = sqlx::query!(
+            r#"SELECT id, crawl AS "crawl!" FROM jobs WHERE id = ANY($1) AND crawl IS NOT NULL"#,
+            &ids,
+        )
+        .fetch_all(self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (JobId::from_uuid(row.id), row.crawl))
+            .collect())
+    }
+
     /// Writes back what a crawl held under `lease` keeps about itself.
     ///
     /// # Errors
@@ -1178,6 +1328,34 @@ impl TryFrom<JobItemRow> for JobItem {
     }
 }
 
+/// An item with what its request came to ([`JobItemRepo::list_read`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReadItem {
+    /// The item.
+    pub item: JobItem,
+    /// The stored result of its request, once there is one.
+    pub result: Option<FetchRecord>,
+    /// The attempts of its request, in order.
+    pub attempts: Vec<Attempt>,
+    /// The level its request was made at, when it is recorded.
+    pub level: Option<Level>,
+    /// The session its request was made in.
+    pub session_id: Option<SessionId>,
+}
+
+/// The item alone: nothing of its request was read.
+impl From<JobItem> for ReadItem {
+    fn from(item: JobItem) -> Self {
+        Self {
+            item,
+            result: None,
+            attempts: Vec::new(),
+            level: None,
+            session_id: None,
+        }
+    }
+}
+
 impl JobItemRepo<'_> {
     /// Stores a new item.
     ///
@@ -1290,6 +1468,81 @@ impl JobItemRepo<'_> {
         .into_iter()
         .map(JobItem::try_from)
         .collect()
+    }
+
+    /// The page [`Self::list`] returns, each item with the result, the
+    /// attempts, the level and the session of its request, in one query
+    /// however long the page is (F40).
+    ///
+    /// # Errors
+    ///
+    /// Fails when the query fails or a row does not parse.
+    pub async fn list_read(
+        &self,
+        job_id: JobId,
+        after: Option<u64>,
+        limit: u32,
+    ) -> Result<Vec<ReadItem>, StoreError> {
+        const TABLE: &str = "job_items";
+        let after = after.map(|seq| to_i64((TABLE, "seq"), seq)).transpose()?;
+        // The page is cut before anything is joined to it. A result's
+        // `reading` is a crawl's own and can be large: it stays behind.
+        let rows = sqlx::query!(
+            r#"SELECT i.id, i.job_id, i.seq, i.state, i.input, i.site, i.request_id, i.outcome,
+                      i.output, i.error, i.not_before, i.claims, i.created_at, i.started_at,
+                      i.finished_at,
+                      q.level AS "level?", q.session_id AS "session_id?",
+                      to_jsonb(r) - 'reading' AS "result?",
+                      COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.n) FROM attempts a
+                                WHERE a.request_id = i.request_id), '[]'::jsonb) AS "attempts!"
+               FROM (SELECT * FROM job_items
+                     WHERE job_id = $1 AND ($2::bigint IS NULL OR seq > $2)
+                     ORDER BY seq
+                     LIMIT $3) AS i
+               LEFT JOIN requests q ON q.id = i.request_id
+               LEFT JOIN results r ON r.request_id = i.request_id
+               ORDER BY i.seq"#,
+            job_id.as_uuid(),
+            after,
+            page_limit(limit),
+        )
+        .fetch_all(self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                let result = row
+                    .result
+                    .map(|result| from_json::<ResultRow>(("results", "row"), result))
+                    .transpose()?;
+                let attempts: Vec<AttemptRow> = from_json(("attempts", "row"), row.attempts)?;
+                Ok(ReadItem {
+                    level: level_of(row.level)?,
+                    session_id: parse_opt(("requests", "session_id"), row.session_id.as_deref())?,
+                    result: result.map(FetchRecord::try_from).transpose()?,
+                    attempts: attempts
+                        .into_iter()
+                        .map(Attempt::try_from)
+                        .collect::<Result<_, _>>()?,
+                    item: JobItem::try_from(JobItemRow {
+                        id: row.id,
+                        job_id: row.job_id,
+                        seq: row.seq,
+                        state: row.state,
+                        input: row.input,
+                        site: row.site,
+                        request_id: row.request_id,
+                        outcome: row.outcome,
+                        output: row.output,
+                        error: row.error,
+                        not_before: row.not_before,
+                        claims: row.claims,
+                        created_at: row.created_at,
+                        started_at: row.started_at,
+                        finished_at: row.finished_at,
+                    })?,
+                })
+            })
+            .collect()
     }
 
     /// Every item of a job that is not over, in position order: what its

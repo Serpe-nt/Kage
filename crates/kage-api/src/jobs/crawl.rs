@@ -18,7 +18,7 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
-use kage_core::config::{MAX_CRAWL_DEPTH, MAX_CRAWL_SEEDS};
+use kage_core::config::{Config, MAX_CRAWL_DEPTH, MAX_CRAWL_SEEDS};
 use kage_core::domain::Level;
 use kage_core::ids::PersonaId;
 use kage_core::urlnorm::{NormalizeOptions, normal_url, normalize};
@@ -258,11 +258,7 @@ pub(crate) fn rules(crawl: &CrawlJob, checks: Checks<'_>) -> ApiResult<CrawlRule
         );
     }
     let most_pages = checks.config.jobs.max_items;
-    // Where a job may have fewer items than the default, that is the
-    // default.
-    let max_pages = crawl
-        .max_pages
-        .unwrap_or_else(|| config.default_max_pages.min(most_pages));
+    let max_pages = asked_pages(crawl, checks.config);
     if max_pages == 0 || max_pages > most_pages {
         return Err(ApiError::field(
             "max_pages",
@@ -380,6 +376,14 @@ fn carries_credentials(seed: &str) -> bool {
             .split(['/', '?', '#'])
             .next()
             .is_some_and(|authority| authority.contains('@'))
+}
+
+/// The `max_pages` a crawl asks for, checked or not: where a job may have
+/// fewer items than the default, that is the default.
+pub(crate) fn asked_pages(crawl: &CrawlJob, config: &Config) -> u32 {
+    crawl
+        .max_pages
+        .unwrap_or_else(|| config.crawl.default_max_pages.min(config.jobs.max_items))
 }
 
 /// Checks a crawl and turns its seeds into orders.

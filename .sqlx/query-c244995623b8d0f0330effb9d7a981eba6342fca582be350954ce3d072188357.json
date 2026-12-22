@@ -1,0 +1,236 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT i.id, i.job_id, i.seq, i.state, i.input, i.site, i.request_id, i.outcome,\n                      i.output, i.error, i.not_before, i.claims, i.created_at, i.started_at,\n                      i.finished_at,\n                      q.level AS \"level?\", q.session_id AS \"session_id?\",\n                      to_jsonb(r) - 'reading' AS \"result?\",\n                      COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.n) FROM attempts a\n                                WHERE a.request_id = i.request_id), '[]'::jsonb) AS \"attempts!\"\n               FROM (SELECT * FROM job_items\n                     WHERE job_id = $1 AND ($2::bigint IS NULL OR seq > $2)\n                     ORDER BY seq\n                     LIMIT $3) AS i\n               LEFT JOIN requests q ON q.id = i.request_id\n               LEFT JOIN results r ON r.request_id = i.request_id\n               ORDER BY i.seq",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "job_items",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "job_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "job_items",
+            "name": "job_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "seq",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "job_items",
+            "name": "seq"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "job_items",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "input",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "job_items",
+            "name": "input"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "site",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "job_items",
+            "name": "site"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "request_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "job_items",
+            "name": "request_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "outcome",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "job_items",
+            "name": "outcome"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "output",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "job_items",
+            "name": "output"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "error",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "job_items",
+            "name": "error"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "not_before",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "job_items",
+            "name": "not_before"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "claims",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "job_items",
+            "name": "claims"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "job_items",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "started_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "job_items",
+            "name": "started_at"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "finished_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "job_items",
+            "name": "finished_at"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "level?",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "requests",
+            "name": "level"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "session_id?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "requests",
+            "name": "session_id"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "result?",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 18,
+        "name": "attempts!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "c244995623b8d0f0330effb9d7a981eba6342fca582be350954ce3d072188357"
+}

@@ -3910,9 +3910,13 @@ new job's included; past either, `POST
 /v1/jobs` is `429 jobs_limited` with the counts and the bounds, a
 `Retry-After` of a minute, and nothing stored (the security review's L2).
 A crawl counts its `max_pages` from its acceptance, less the pages it has
-begun. The check and the insert are one step for the server, so two jobs
-asked for at once cannot both pass it, and the same `Idempotency-Key`
-sent twice at once is one job and a replay.
+begun. The check and the insert are one step per key, so two jobs a key
+asks for at once cannot both pass it, one key's insert holds up no other
+key, and the same `Idempotency-Key` sent twice at once is one job and a
+replay. The bounds are looked at once more before that, as soon as the
+request is read: a key that is at one of them is refused before its job
+is checked or any name in it looked up, so a job that is wrong as well is
+answered `jobs_limited` (F230).
 
 A key may have `sessions.max_open_per_key` (100, at least 1) sessions
 open at once; `POST /v1/sessions` for one more is `429
@@ -3939,6 +3943,12 @@ may stay open up to `jobs.max_age`). A fetch the response cache answers
 is never carried and not checked (the owner's decision on QA round
 four's api-05).
 
+`kage job list [--key <id>] [--limit <n>] [--cursor <cursor>] [--json]`
+lists the jobs of every key, or of one, newest first, from the store: what
+each is, whose, its state, its counters and what it waits for, and no
+address of a page or a webhook. It only reads and may run next to a server
+(F40).
+
 Keys are made, listed, disabled and rotated through the admin endpoints or
 `kage key create|list|revoke|rotate`, which works on the store and needs no
 running server: the first admin key of a deployment is made there. Every
@@ -3963,6 +3973,7 @@ job's key as `owner_key`; F117).
 |---|---|---|
 | `POST /v1/fetch` | fetch | Synchronous fetch. One that outlasts `scheduler.sync_wall_time` (180 s) is carried on as a job (§8.4) and is answered `202` with the request's id, the job's id (`job_id`), `Location` and `Retry-After`; its result is stored when it ends |
 | `POST /v1/jobs` | jobs / crawl | Create a `batch` or a `flow` job (`crawl` with M10): `201` with the job, `200` with `Idempotency-Replayed: true` for the job an `Idempotency-Key` made before, `409 idempotency_key_reused` for another request under that key. A job is accepted whole or refused whole (§16.6) |
+| `GET /v1/jobs?cursor=&limit=` | jobs | The key's own jobs, newest first, 50 a page unless said and at most 200, each as `GET /v1/jobs/{id}` shows it but for its webhook's deliveries (`webhook.deliveries` is empty). Fetches carried on as jobs are among them (`origin: sync_overflow`). Never another key's job, whatever the key's scopes: `kage job list` shows the operator every key's. The pages follow the moment a job was asked for: one accepted meanwhile moves no other from its page, and a cursor outlives the job it names (F40) |
 | `GET /v1/jobs/{id}` | jobs | State, counters, why and until when it is paused, its deadline, and the delivery log of its webhook. A key reads the jobs it made; another key's is `404 job_not_found`, but for a key with the `admin` scope beside `jobs`: an operator reads and cancels any key's job, and every read or cancel of another key's job is on the audit trail with both keys' ids (`owner_key`; F117) |
 | `GET /v1/jobs/{id}/items?cursor=&limit=&results=` | jobs | The items in the job's order, 50 a page unless said and at most 200, each with its stored result as `GET /v1/results/{id}` shows it without the document and the body (which are artifacts), an item that ended without its page with what ended it (F155); `results=false` leaves the results out. Read as `GET /v1/jobs/{id}` is |
 | `POST /v1/jobs/{id}/cancel` | jobs | Cooperative cancel: what waits is cancelled at once (a job queued behind `jobs.max_running`, a paused one, a fetch carried on as a job), a page that is being fetched is finished, so at most one more item per visitor ends. A job that has ended is answered as it ended. Every cancel is on the audit trail (`job.cancel`), the owner's own included (F117) |
