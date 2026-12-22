@@ -3,9 +3,14 @@
 Status: accepted on 2026-12-21 by the owner (D59; F282: "Patch it, own PR";
 the option read "Remove the two lines at install (setup script, Firefox
 Dockerfile, new pinned omni.ja SHA in host.ts and versions.md), with ADR
-0021 citing ADR 0010's earlier Juggler patch"). It does not change the
-pin of ADR 0011: the build is still `v156.0.1-beta.39`, fetched by URL and
-checksum. It changes what the engine runs of it, by 69 bytes.
+0021 citing ADR 0010's earlier Juggler patch"), and extended on 2026-12-22
+by one added statement ("Add the statement"; the option read "Three driver
+lines changed instead of two, recorded in ADR 0021. It merges only if the
+full tests and a review pass and the events still match stock Firefox;
+otherwise I come back to you."). Any other change of the driver is a new
+question to the owner. It does not change the pin of ADR 0011: the build
+is still `v156.0.1-beta.39`, fetched by URL and checksum. It changes what
+the engine runs of it, by 252 bytes.
 
 ## Context
 
@@ -40,6 +45,24 @@ window manager, and driven by the engine as well. Taking out
 `forceAppWindowActive` (`TargetRegistry.js`) as well changed nothing; it
 stays.
 
+**A window the page opens.** With only the two statements out, three parity
+cases failed: a page did not get its focus back from a window of its own
+size it had opened (F281), and the flow's step failed. Firefox's focus log
+(`MOZ_LOG=Focus:5`) shows why. Camoufox's own binary counts a window that
+just opened as the active one (`In Active Window: 1`; a stock 156 says 0
+until a window manager makes it so). Its page therefore takes the focus
+although the window before was never lowered, and that window forgets which
+element had the focus in it: raising it and giving it the X focus gives
+the focus to nothing. The forced focus had hidden this. It is not the
+driver's doing: a build without the two statements and without
+`forceAppWindowActive` does the same.
+
+With a window manager (openbox) a stock Firefox 156 tells the page of a
+window of its own size, one a person goes back from and one that closes
+itself after 900 ms: at the press a `blur` at the pressed element, the
+document and the window, and on the way back a `focus` at the document,
+the window and the element, each once, with no `visibilitychange`.
+
 ## Options
 
 - **A. Take the two statements out at install**, as ADR 0010 did with four
@@ -51,23 +74,33 @@ stays.
   exist because Playwright's own tests want pages active in the
   background.
 
+For the window, once the two statements were out:
+
+- **D. Add one statement to the driver**, `this._linkedBrowser.focus()`, to
+  the function that puts a tab in front, as its `newPage` has it already.
+- **E. Drop the change of the focus altogether** (B).
+
 ## Decision
 
-A, in a pull request of its own, apart from the other window fixes
+A and D, in a pull request of their own, apart from the other window fixes
 (F271, F279, F281, F287).
 
 `scripts/patch-camoufox-juggler.mjs` applies it. `omni.ja` is a zip
-archive and `main.js` is stored in it uncompressed, so nothing is
-repacked: the two statements are replaced by statements of the same length
-that do nothing (`void 0;`, each with a comment that names Kage), every
-offset in the archive stays, and the entry's CRC-32 is written anew in its
-two places. 69 of the archive's bytes differ. The tool turns exactly one
-archive into exactly one result and refuses any other input:
+archive and both entries are stored in it uncompressed, so nothing is
+repacked. In `modules/juggler/content/main.js` the two statements are
+replaced by statements of the same length that do nothing (`void 0;`, each
+with a comment that names Kage). In `modules/juggler/TargetRegistry.js`
+the comment above `activateAndRun`'s work is shortened, and
+`this._linkedBrowser.focus();` takes the room, right after
+`this._window.focus();`. Every offset in the archive stays, and each
+entry's CRC-32 is written anew in its two places. 252 of the archive's
+bytes differ. The tool turns exactly one archive into exactly one result
+and refuses any other input:
 
 | | SHA-256 of `omni.ja` |
 |---|---|
 | as the release ships it | `85848ad445652be44f7b11186b14b7d52c381c269419738c0a2ec2dcff7675bc` |
-| with the change | `91eef5021af9cf207781197e572243e5daee491c74ed9d669f687cf862924e57` |
+| with the change | `6d572c8182c693f2f8e454c34c76e2fb941674c9afbd87b71522cdda796b5d64` |
 
 Both are pinned in `deploy/docker/sidecar.Dockerfile`
 (`CAMOUFOX_OMNI_SHA256`, `CAMOUFOX_OMNI_PATCHED_SHA256`) and listed in
@@ -77,7 +110,17 @@ installed before, in place), so tests, CI and the image run the same
 bytes, and the engine refuses any other archive at start, the released one
 included.
 
-Two things followed from the focus being real, both measured:
+`activateAndRun` has four callers, all in the driver's `PageHandler.js`:
+`Page.bringToFront`, `Page.reload`, the driver's own mouse events and its
+wheel. A screenshot and typed text do not call it, and the persona's hand
+works through the X server. So the statement also runs before a press, a
+move or a wheel of the driver's (`human: false`). The page's active element
+keeps its focus through all of them, and the page hears the same events
+with the statement and without it: one `focus` at the field it works in
+(parity: a hand's click and text, then a driver's click, hover and wheel, a
+screenshot, and text again that still reaches the field).
+
+Three things followed from the focus being real, all measured:
 
 - **The first page is a tab the driver opens.** The window the browser
   starts with has the keyboard focus in its address bar, so a page loaded
@@ -86,11 +129,26 @@ Two things followed from the focus being real, both measured:
   browser), as a person's page has it after the address and Enter. The
   engine opens the context's first page that way and closes the start's
   blank tab, before any site is asked for.
-- **A profile's startup cache needs nothing.** Unlike ADR 0010's change
-  (to a script the driver loads as a subscript), a profile first started
-  under the released archive ran the changed `main.js` at its next start
-  under the changed one, its `startupCache` kept: the events were those of
-  a profile whose cache was removed. No note of the archive is kept.
+- **The engine puts the page in front again while it has no focus.** The
+  page of a window that opens takes the focus some 55 ms after the window
+  is shown, so a persona that goes back before that loses it once more,
+  and nothing brings it back. While the page says that it has no focus,
+  the engine puts it in front again after every fourth look (200 ms),
+  three times at most and each bounded by 1 s; the first time is bounded
+  by 5 s. A page that still has no focus then ends the step with the error
+  it had before (`… stays in front of the flow's page`). A page that has
+  the focus is never put in front anew, so it hears of its focus once.
+  Without this, two of the three window cases failed in some runs; without
+  the statement, all three failed in every run, however often the page was
+  put in front.
+- **A profile's startup cache is removed when the archive changed**, as ADR
+  0010 had it. Firefox keeps the compiled scripts of its own code in the
+  profile and trusts them while the build's version and place stay the
+  same. A profile first started under the released archive ran the changed
+  `main.js` at its next start, but the old `TargetRegistry.js` at every
+  start until its `startupCache` was removed. The profile notes the
+  archive it last started under (`omni.sha256`, the file profiles from
+  1.0.0 have), and the engine removes the cache where that is another one.
 
 ## Consequences
 
@@ -99,6 +157,10 @@ Two things followed from the focus being real, both measured:
   touched reads `hasFocus()` `true` and `visible` from its first script.
   The parity suite holds both, and the empty-tab look's case fails on the
   released archive.
+- A page hears of a window of its own size what a stock Firefox under a
+  window manager tells it: one `blur` and one `focus` each, for a window
+  the persona goes back from and for one that closes itself. The parity
+  suite counts them.
 - The engine's own waits that ask the page whether it has the focus
   (`PageSession.focused`, F184 and F280) now read the real focus on
   Firefox; they did read a constant `true` before.
@@ -106,11 +168,12 @@ Two things followed from the focus being real, both measured:
   runs its timers as a hidden page does. A step that acts waits for its
   page to be in front (§10.5), and the look at an empty tab ends within
   2 s; the parity suite runs on the changed build.
-- Kage runs a browser build that differs from upstream's release by two
+- Kage runs a browser build that differs from upstream's release by three
   statements. The difference is reproducible from the release archive
   with a tool in this repository, and the result is pinned.
 - At the next Camoufox bump the tool refuses the new archive, which is
-  the reminder to look at the new build's `main.js`: adapt the tool and
+  the reminder to look at the new build's `main.js` and `activateAndRun`:
+  adapt the tool and
   its two checksums, or delete them where upstream no longer forces the
   focus (`docs/runbooks/engine-firefox.md`, "Moving to a new Camoufox
   build").

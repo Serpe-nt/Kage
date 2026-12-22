@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Takes out the two statements of the pinned Camoufox build's driver that
-// keep every page focused and active (ADR 0021, F282), as ADR 0010 once
-// took four statements out of the build before.
+// Gives the pages of the pinned Camoufox build the focus a person's Firefox
+// gives them (ADR 0021, F282): two statements of its driver are taken out
+// and one is added, as ADR 0010 once took four out of the build before.
 //
 //   node scripts/patch-camoufox-juggler.mjs <camoufox directory> \
 //       --from <sha256 of the build's omni.ja> --to <sha256 after the change>
@@ -13,12 +13,20 @@
 // `document.hasFocus()` true and `visibilityState` `visible` all along, and
 // hears no `blur` and no `visibilitychange` while another tab is in front
 // of it; a person's Firefox tells it both (spec §10.5, measured on a stock
-// Firefox 156.0.1). Both statements are taken out; nothing else changes.
+// Firefox 156.0.1). Both statements are taken out.
 //
-// `omni.ja` is a zip archive and this entry is stored in it uncompressed.
-// The statements are replaced by text of the same length, so every offset
-// in the archive stays what it was, and the entry's CRC-32 is written anew
-// in its two places. Nothing is repacked.
+// The focus being real, the page must have it back from a window it opened.
+// Camoufox's own binary lets the page of a window that just opened take it
+// though no window manager made that window the active one, and the window
+// before then forgets what had the focus in it: raising it gives the focus
+// to nothing. `activateAndRun` in `modules/juggler/TargetRegistry.js`, which
+// puts a tab in front, therefore gives the focus to the tab's browser too,
+// as `newPage` does. Nothing else changes.
+//
+// `omni.ja` is a zip archive and both entries are stored in it uncompressed.
+// What is replaced keeps its length (the added statement takes the room of a
+// comment), so every offset in the archive stays what it was, and each
+// entry's CRC-32 is written anew in its two places. Nothing is repacked.
 //
 // The tool only ever turns the one pinned archive into the one pinned
 // result. Any other input is refused, so it cannot outlive the build it
@@ -32,20 +40,41 @@ import { chmodSync, readFileSync, renameSync, statSync, writeFileSync } from 'no
 import path from 'node:path';
 import { crc32 } from 'node:zlib';
 
-const ENTRY = 'modules/juggler/content/main.js';
+const MAIN = 'modules/juggler/content/main.js';
+const REGISTRY = 'modules/juggler/TargetRegistry.js';
 
-/** What is replaced, how often it occurs, and the statement that takes its place. */
+const ACTIVATION = `    const result = globalTabAndWindowActivationChain.then(async () => {
+      this._window.focus();
+`;
+
+/**
+ * What is replaced in which entry, how often it occurs there, and what takes
+ * its place, around a note that is padded to keep the length.
+ */
 const EDITS = [
   {
+    entry: MAIN,
     needle: 'docShell.overrideHasFocus = true;',
-    statement: 'void 0;',
+    with: (note) => `void 0; /* ${note} */`,
     note: 'Kage: real focus',
     count: 1,
   },
   {
+    entry: MAIN,
     needle: 'docShell.forceActiveState = true;',
-    statement: 'void 0;',
+    with: (note) => `void 0; /* ${note} */`,
     note: 'Kage: real activity',
+    count: 1,
+  },
+  {
+    entry: REGISTRY,
+    needle: `    // Serialize all tab-switching commands per tabbed browser
+    // to disallow concurrent tab switching.
+${ACTIVATION}`,
+    with: (note) => `    // ${note}
+${ACTIVATION}      this._linkedBrowser.focus();
+`,
+    note: 'One tab switch at a time. Kage: and the page has the focus.',
     count: 1,
   },
 ];
@@ -57,13 +86,13 @@ const fail = (message) => {
 
 const sha256 = (buffer) => createHash('sha256').update(buffer).digest('hex');
 
-/** The statement and a comment, padded to the length of what they replace. */
+/** What takes the needle's place, its note padded to the needle's length. */
 function sameLength(edit) {
-  const room = edit.needle.length - edit.statement.length - ' /*  */'.length;
+  const room = edit.needle.length - edit.with('').length;
   if (room < edit.note.length) {
     throw new Error(`no room for the note in place of: ${edit.needle}`);
   }
-  return `${edit.statement} /* ${edit.note.padEnd(room, ' ')} */`;
+  return edit.with(edit.note.padEnd(room, ' '));
 }
 
 /** Finds a stored entry: where its data and its two checksums are. */
@@ -104,36 +133,47 @@ function locate(archive, name) {
 }
 
 /**
- * The archive with the two statements taken out, as a new buffer.
+ * Changes one entry in place.
  *
  * @throws when the entry is not what the pinned build holds.
  */
-function patch(original) {
-  const archive = Buffer.from(original);
-  const entry = locate(archive, ENTRY);
+function change(archive, name) {
+  const entry = locate(archive, name);
   const before = archive.subarray(entry.data, entry.data + entry.size);
   const stored = archive.readUInt32LE(entry.centralCrc);
   if (crc32(before) !== stored || archive.readUInt32LE(entry.localCrc) !== stored) {
-    throw new Error(`${ENTRY} does not match its checksum`);
+    throw new Error(`${name} does not match its checksum`);
   }
   let text = before.toString('latin1');
-  for (const edit of EDITS) {
+  for (const edit of EDITS.filter((each) => each.entry === name)) {
     const parts = text.split(edit.needle);
     if (parts.length - 1 !== edit.count) {
       throw new Error(
-        `expected ${edit.count} of "${edit.needle}" in ${ENTRY}, found ${parts.length - 1}`,
+        `expected ${edit.count} of "${edit.needle}" in ${name}, found ${parts.length - 1}`,
       );
     }
     text = parts.join(sameLength(edit));
   }
   const after = Buffer.from(text, 'latin1');
   if (after.length !== entry.size) {
-    throw new Error('the entry changed its size');
+    throw new Error(`${name} changed its size`);
   }
   after.copy(archive, entry.data);
   const checksum = crc32(after);
   archive.writeUInt32LE(checksum, entry.centralCrc);
   archive.writeUInt32LE(checksum, entry.localCrc);
+}
+
+/**
+ * The archive with the driver's focus change, as a new buffer.
+ *
+ * @throws when an entry is not what the pinned build holds.
+ */
+function patch(original) {
+  const archive = Buffer.from(original);
+  for (const name of new Set(EDITS.map((edit) => edit.entry))) {
+    change(archive, name);
+  }
   return archive;
 }
 

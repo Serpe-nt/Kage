@@ -27,8 +27,9 @@ export const CAMOUFOX_RELEASE = 'beta.39';
  * The build is fetched by the checksum of its release.
  * `scripts/patch-camoufox-juggler.mjs` then takes out the two statements of
  * the driver that keep every page focused and active, so that a page hears
- * that another tab is in front of it as in a person's Firefox (spec §10.5,
- * F282), and turns the release's archive into exactly this one; the image
+ * that another tab is in front of it as in a person's Firefox, and adds one
+ * that gives the page its focus back from a window it opened (spec §10.5,
+ * F282). It turns the release's archive into exactly this one; the image
  * build and `scripts/setup-camoufox.sh` run it. The same value is
  * `CAMOUFOX_OMNI_PATCHED_SHA256` in `deploy/docker/sidecar.Dockerfile`.
  *
@@ -39,7 +40,7 @@ export const CAMOUFOX_RELEASE = 'beta.39';
  * forced focus, without a word.
  */
 export const CAMOUFOX_OMNI_SHA256 =
-  '91eef5021af9cf207781197e572243e5daee491c74ed9d669f687cf862924e57';
+  '6d572c8182c693f2f8e454c34c76e2fb941674c9afbd87b71522cdda796b5d64';
 
 /** The archive of the build's own scripts, the driver's among them. */
 export const CAMOUFOX_OMNI = 'omni.ja';

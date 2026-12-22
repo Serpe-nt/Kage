@@ -5771,6 +5771,97 @@ export function defineParitySuite(subject: ParitySubject): void {
       }
     });
 
+    /** What the page was told of its focus and of being shown, in order. */
+    const focusTold = async () =>
+      (await site.reports())
+        .filter(
+          (report) =>
+            report['page'] === 'opener' &&
+            report['who'] === 'seen' &&
+            ['blur', 'focus', 'visibilitychange'].includes(String(report['type'])),
+        )
+        .sort((one, other) => Number(one['at']) - Number(other['at']))
+        .map((report) =>
+          report['type'] === 'visibilitychange'
+            ? String(report['visible'])
+            : `${String(report['type'])}@${String(report['target'])}`,
+        );
+
+    /** What a page is told of its focus as it loads: in Firefox that it has it (a stock one too). */
+    const loaded = subject.name === 'firefox' ? ['focus@#document', 'focus@window'] : [];
+
+    it('tells the page once that a window took its focus, and once that it has it again (F282)', async () => {
+      // A stock Firefox 156 that nothing drives, under a window manager, says
+      // exactly this of a window of its own size a person goes back from and
+      // of one that closes itself (measured). Chrome's page is told of
+      // neither: its driver has it believe that it keeps the focus (§10.5).
+      const both = ['#document', 'BUTTON', 'window'];
+      const told =
+        subject.name === 'firefox'
+          ? [both.map((target) => `blur@${target}`), both.map((target) => `focus@${target}`)]
+          : [[], []];
+      for (const [how, to, human] of [
+        ['sized', '/landing', true],
+        ['sized', '/landing', false],
+        ['sized', '/held', true],
+        ['sized-noopener', '/held?ms=300', true],
+        ['sized', '/closes?ms=900', true],
+      ] as const) {
+        await withContext(`told-once-${how}`, async (context) => {
+          await site.reset();
+          await flowOf(context, [
+            { action: 'goto', url: named(opens(how, to)) },
+            { action: 'click', selector: '#open', human },
+            rest(2500),
+          ]);
+          // The window is closed with the flow: that tells the page nothing more.
+          await nap(300);
+          const all = await focusTold();
+          measured('what a page is told of a window it opened', { how, to, human, told: all });
+          // The three of each come at one time, in no order that counts.
+          const pressed = all.indexOf('focus@BUTTON');
+          const back = pressed + 1 + (told[0]?.length ?? 0);
+          expect({
+            how,
+            to,
+            human,
+            loaded: all.slice(0, pressed).sort(),
+            went: all.slice(pressed + 1, back).sort(),
+            came: all.slice(back).sort(),
+          }).toEqual({ how, to, human, loaded, went: told[0], came: told[1] });
+        });
+      }
+    });
+
+    it('tells a page with no other window of nothing but the field it works in (F282)', async () => {
+      // The driver puts the tab in front before every press, move and wheel
+      // it makes itself, and the page has its focus given again with it: the
+      // field must keep it, and the page must hear of none of it.
+      await withContext('told-ordinary', async (context) => {
+        await site.reset();
+        await flowOf(context, [
+          { action: 'goto', url: named(opens('window', '/landing')) },
+          { action: 'click', selector: '#q' },
+          { action: 'type', selector: '#q', text: 'hello' },
+          { action: 'click', selector: '#q', human: false },
+          { action: 'hover', selector: '#onward', human: false },
+          { action: 'scroll', depth: 0.5, human: false },
+          { action: 'screenshot', options: { full_page: false, format: 'png' } },
+          { action: 'type', selector: '#q', text: 'more' },
+          rest(300),
+        ]);
+        const told = await focusTold();
+        const keys = (await site.reports())
+          .filter((report) => report['type'] === 'keydown' && report['who'] === 'opener')
+          .map((report) => String(report['key']))
+          .filter((key) => key.length === 1)
+          .join('');
+        measured('what a page with no other window is told', { told, keys });
+        expect([told.slice(0, -1).sort(), told.at(-1)]).toEqual([loaded, 'focus@INPUT']);
+        expect(keys).toBe('hellomore');
+      });
+    });
+
     it('stays away as long for the same seed (F280)', async () => {
       const away: number[] = [];
       for (const [nth, seed] of [SEEDS.first, SEEDS.first, 'c'.repeat(64)].entries()) {

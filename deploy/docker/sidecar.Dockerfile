@@ -90,13 +90,14 @@ ARG CAMOUFOX_SHA256=a139582b00393525671528108bdb809ff434d2a9a3ec5becf8aae812b70c
 # (Juggler) keeps every page focused and active, so a page hears no `blur`
 # and no `visibilitychange` while another tab is in front of it, as a
 # person's Firefox tells it. `scripts/patch-camoufox-juggler.mjs` takes the
-# two statements out, inside the build's `omni.ja`: the first checksum is
+# two statements out and adds one that gives a page its focus back from a
+# window it opened, inside the build's `omni.ja`: the first checksum is
 # that archive as the release ships it, the second what the change must
 # turn it into. The engine refuses to start on any other archive
 # (packages/engine-firefox/src/host.ts names the second one too).
 # `scripts/setup-camoufox.sh` reads both as well.
 ARG CAMOUFOX_OMNI_SHA256=85848ad445652be44f7b11186b14b7d52c381c269419738c0a2ec2dcff7675bc
-ARG CAMOUFOX_OMNI_PATCHED_SHA256=91eef5021af9cf207781197e572243e5daee491c74ed9d669f687cf862924e57
+ARG CAMOUFOX_OMNI_PATCHED_SHA256=6d572c8182c693f2f8e454c34c76e2fb941674c9afbd87b71522cdda796b5d64
 
 LABEL org.opencontainers.image.title="kage-browser-${ENGINE}" \
       org.opencontainers.image.description="Kage browser sidecar, ${ENGINE} engine" \

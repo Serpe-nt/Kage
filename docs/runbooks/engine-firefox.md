@@ -238,7 +238,14 @@ starts, driven or not): a page read `document.hasFocus()` true and
 `visible` while another tab was in front, and heard no `blur` and no
 `visibilitychange` (F282). Since ADR 0021 `scripts/patch-camoufox-juggler.mjs`
 takes the two statements out of the pinned build's `omni.ja`, in the image
-build and in `just setup-camoufox`, as ADR 0010's tool did for 152.
+build and in `just setup-camoufox`, as ADR 0010's tool did for 152. It
+also adds `this._linkedBrowser.focus();` to `activateAndRun` in
+`modules/juggler/TargetRegistry.js`, the function that puts a tab in
+front: Camoufox lets the page of a window that just opened take the
+focus, and the window before forgets what had it, so that raising it was
+not enough. That page takes the focus some 55 ms after its window is
+shown; a flow back at its page earlier puts the page in front again, three
+times at most, while it has no focus.
 
 - **The engine runs the changed archive only.** At start it hashes
   `omni.ja` against `CAMOUFOX_OMNI_SHA256`, the changed archive's;
@@ -249,12 +256,16 @@ build and in `just setup-camoufox`, as ADR 0010's tool did for 152.
   installed build in place; it needs `node`, and `sudo` where the folder
   is root's). A container made anew from an image that holds the released
   archive needs it again. The Firefox sidecar's image is rebuilt instead.
-- **A profile's startup cache needs nothing from Kage.** Measured: a
-  profile first started under the released archive runs the changed
-  driver at its next start under the changed one, its `startupCache`
-  kept, as after the cache was removed (ADR 0021; ADR 0010's change, to
-  another script of the driver, did need it removed). Profiles from 1.0.0
-  hold an `omni.sha256` note of M5.1's; nothing reads it, and it may stay.
+- **A profile's startup cache goes with the archive.** Firefox keeps the
+  compiled scripts of its own code in the profile's `startupCache` and
+  trusts them while the build's version and place stay the same. Measured:
+  a profile first started under the released archive went on running the
+  old `TargetRegistry.js` under the changed one, at every start, until the
+  cache was removed. The profile's `omni.sha256` file (in its directory,
+  beside `user-data`) notes the archive it last started under; where that
+  is another one or missing, the engine removes the cache before the
+  browser starts and logs it. Nothing else in the profile depends on it. A
+  browser started by hand on a persona's profile does not do this.
 - **The first page is a tab the driver opens.** The window the browser
   starts with has the keyboard focus in its address bar, so a page loaded
   there never had the focus once the driver no longer forced it; the
@@ -890,14 +901,17 @@ need one to.
    `CAMOUFOX_OMNI_SHA256` in the Dockerfile to the new build's own
    `omni.ja` (`sha256sum /opt/camoufox/omni.ja`), look whether
    `modules/juggler/content/main.js` still forces the focus
-   (`overrideHasFocus`, `forceActiveState`), and either adapt
+   (`overrideHasFocus`, `forceActiveState`) and whether a page has its
+   focus back from a window it opened without the statement added to
+   `activateAndRun`, and either adapt
    `scripts/patch-camoufox-juggler.mjs` and set
    `CAMOUFOX_OMNI_PATCHED_SHA256` and `CAMOUFOX_OMNI_SHA256` in
    `host.ts` to what it gives, or, where upstream no longer forces it,
    delete the tool, its two checksums and its steps, and pin the
    released archive in `host.ts`. A test keeps the Dockerfile and
    `host.ts` at the same values; the parity cases of F282 say whether a
-   page hears another tab in front as a stock Firefox does.
+   page hears another tab or window in front as a stock Firefox does. A
+   change of the driver beyond ADR 0021's three statements is the owner's.
 2. `just test-node`. The pinned-seed test shows what changed in generated
    fingerprints; the parity suite re-checks the coherence bar, the
    captures, the input path, user activation, a moved persona (a document
