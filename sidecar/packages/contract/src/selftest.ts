@@ -77,6 +77,14 @@ export const SelftestPageSchema = z
       .max(50)
       .optional()
       .describe('The checks of a `generic` page. Ignored for the other kinds.'),
+    like_headless_warn: z
+      .number()
+      .min(0)
+      .max(100)
+      .optional()
+      .describe(
+        'The highest "like headless" share, in percent, a `creepjs` page may print without a warning; default 50. What a browser shows there with nothing wrong differs by engine, so Kage names its own threshold for each. Ignored for the other kinds. A sidecar of before 1.12.0 refuses it. Since 1.12.0.',
+      ),
   })
   .meta({ id: 'SelftestPage', description: 'One page a self-test loads.' });
 export type SelftestPage = z.infer<typeof SelftestPageSchema>;
@@ -220,18 +228,22 @@ export type SelftestPageReport = z.infer<typeof SelftestPageReportSchema>;
 /** Response of `POST /v1/contexts/{id}/selftest`. */
 export const SelftestResponseSchema = z
   .strictObject({
-    passed: z.boolean().describe('No hard failure, and the score is at least `min_score`.'),
+    passed: z
+      .boolean()
+      .describe(
+        'At least one check was judged, none of them failed hard, and the score is at least `min_score`. False with `complete: false` and no finding but `unknown` ones is no failure of the persona: nothing was tested. A sidecar of before 1.12.0 says true there.',
+      ),
     complete: z
       .boolean()
       .describe(
-        'False when a page could not be reached or read: the verdict then rests on fewer checks.',
+        'False when a page could not be reached or read, or when no check was judged at all: the verdict then rests on fewer checks, or on none.',
       ),
     score: z
       .number()
       .min(0)
       .max(100)
       .describe(
-        '100 × (1 − (weight of fails + half the weight of warns) / weight of all known checks); 100 when nothing is known.',
+        '100 × (1 − (weight of fails + half the weight of warns) / weight of all known checks); 100 when nothing is known, which says nothing about the persona: do not record it as a score.',
       ),
     min_score: z.number().describe('The threshold that was applied.'),
     findings: z.array(FindingSchema).describe('Every check, in page order.'),

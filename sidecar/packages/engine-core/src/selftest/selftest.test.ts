@@ -17,6 +17,7 @@ import {
   judgeGeneric,
   judgeProbe,
   judgeSannysoft,
+  judgedAnything,
   parseProbeReport,
   runSelftest,
   scoreFindings,
@@ -198,6 +199,22 @@ describe('score and verdict', () => {
       complete: false,
     });
     expect(verdict([finding('pass')], 90, false).complete).toBe(false);
+  });
+
+  // F77: the report of a page that could not be read said `passed: true`.
+  it('passes nothing when no check was judged, and is not complete either', () => {
+    const nothing = { score: 100, passed: false, complete: false };
+    expect(verdict([finding('unknown'), finding('unknown', 1, true)], 90, false)).toEqual(nothing);
+    // Every page arrived, and none had a check to judge (a `generic` page without rules).
+    expect(verdict([], 90, true)).toEqual(nothing);
+    expect(verdict([], 0, true)).toEqual(nothing);
+    expect(judgedAnything([])).toBe(false);
+    expect(judgedAnything([finding('unknown')])).toBe(false);
+    for (const status of ['pass', 'warn', 'fail'] as const) {
+      expect(judgedAnything([finding('unknown'), finding(status)])).toBe(true);
+    }
+    // One check that was judged decides.
+    expect(verdict([finding('unknown'), finding('pass')], 90, false).passed).toBe(true);
   });
 
   it('builds findings with the page id and weight of their list', () => {
@@ -880,6 +897,34 @@ describe('CreepJS', () => {
     ]);
   });
 
+  // F23: what each engine's browser shows with nothing wrong is recorded; a rise above it
+  // is a warning at the engine's own threshold, where the one of 50 % saw none.
+  it('judges "like headless" at the threshold the page names, on recorded reports', async () => {
+    const recorded = (name: string) =>
+      readFile(
+        new URL(`../../../../../tests/fixtures/selftest/creepjs/${name}.txt`, import.meta.url),
+        'utf8',
+      );
+    const judged = async (name: string, warnAbove?: number) => {
+      const finding = (judgeCreepjs(await recorded(name), 'creepjs', 1, warnAbove) ?? []).find(
+        ({ check }) => check === 'creepjs.like_headless',
+      );
+      return [finding?.status, finding?.observed, finding?.expected];
+    };
+    const chrome = 'chromium-155-2026-10-19';
+    const chromeBefore = 'chromium-155-2026-10-09';
+    const firefox = 'firefox-156-2026-10-18';
+    expect(await judged(chrome, 40)).toEqual(['pass', '38%', 'at most 40%']);
+    // One trait more, as Chrome showed it before the launch-switch audit.
+    expect(await judged(chromeBefore, 40)).toEqual(['warn', '44%', 'at most 40%']);
+    expect(await judged(firefox, 10)).toEqual(['pass', '6%', 'at most 10%']);
+    // What is ordinary for Chrome is a rise for a Firefox.
+    expect(await judged(chrome, 10)).toEqual(['warn', '38%', 'at most 10%']);
+    // The threshold itself is still allowed, and without one the old 50 % stands.
+    expect((await judged(chrome, 38))[0]).toBe('pass');
+    expect(await judged(chromeBefore)).toEqual(['pass', '44%', 'at most 50%']);
+  });
+
   it('is unparsed when neither share is there', () => {
     expect(judgeCreepjs('Loading...', 'creepjs', 1)).toBeNull();
     expect(judgeCreepjs('42% like headless', 'creepjs', 1)).toBeNull();
@@ -1095,13 +1140,37 @@ describe('runSelftest', () => {
     expect(response).toMatchObject({ passed: false, complete: false, min_score: 50 });
   });
 
-  it('never fails a persona for an outage of every test site', async () => {
+  it('neither fails nor passes a persona for an outage of every test site (F77)', async () => {
     const { response } = await run(
       [{ id: 'down', url: 'https://down.example.org/', kind: 'creepjs' }],
       {},
     );
-    expect(response).toMatchObject({ passed: true, complete: false, score: 100 });
+    expect(response).toMatchObject({ passed: false, complete: false, score: 100 });
     expect(response.findings).toHaveLength(1);
+    // What tells it from a failure: nothing was judged.
+    expect(judgedAnything(response.findings)).toBe(false);
+  });
+
+  it('judges a creepjs page at the threshold the request names for it (F23)', async () => {
+    const text = '44% like headless: 28f22dbe\n0% headless: 52defe05\n0% stealth: 0c019315';
+    const url = 'https://abrahamjuliot.github.io/creepjs/';
+    const { response } = await run(
+      [
+        { id: 'strict', url, kind: 'creepjs', like_headless_warn: 40 },
+        { id: 'default', url, kind: 'creepjs' },
+      ],
+      { strict: loaded({ text }), default: loaded({ text }) },
+    );
+    expect(
+      response.findings
+        .filter((finding) => finding.check === 'creepjs.like_headless')
+        .map((finding) => [finding.page, finding.status, finding.expected]),
+    ).toEqual([
+      ['strict', 'warn', 'at most 40%'],
+      ['default', 'pass', 'at most 50%'],
+    ]);
+    // A warning costs half its weight and fails nothing.
+    expect(response).toMatchObject({ passed: true, complete: true, score: 91.7 });
   });
 
   // F95: the first nightly live run (2026-10-30) lost its verdict on one page
@@ -1260,7 +1329,7 @@ describe('runSelftest', () => {
       },
     );
     expect(response).toMatchObject({
-      passed: true,
+      passed: false,
       complete: false,
       score: 100,
       findings: [],

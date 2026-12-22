@@ -562,7 +562,7 @@ runs_before="$(psql "SELECT count(*) FROM selftest_runs WHERE persona_id = '${ta
 call POST "/v1/admin/personas/${target}/selftest" "${admin}"
 expect 200 "POST /v1/admin/personas/{id}/selftest"
 check "the browser path was tested and a run is stored; the http path has nothing to test" "${body}" \
-    "['passed', 'failed', 'inconclusive'].includes(d.browser.verdict) && typeof d.browser.run === 'string' && typeof d.browser.score === 'number' && d.http.verdict === 'skipped' && d.persona.id === '${target}'"
+    "['passed', 'failed', 'inconclusive'].includes(d.browser.verdict) && typeof d.browser.run === 'string' && (typeof d.browser.score === 'number' || d.browser.verdict === 'inconclusive') && d.http.verdict === 'skipped' && d.persona.id === '${target}'"
 runs="$(psql "SELECT count(*) FROM selftest_runs WHERE persona_id = '${target}' AND render = 'browser'")"
 [ "${runs}" -eq $((runs_before + 1)) ] || fail "${runs} self-test runs are stored for the persona, expected $((runs_before + 1))"
 conflicts="$("${compose[@]}" logs --no-color browser-chromium 2> /dev/null | grep --count 'context_conflict' || true)"

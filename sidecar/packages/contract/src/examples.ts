@@ -509,6 +509,12 @@ export const EXAMPLES: Readonly<Record<string, readonly unknown[]>> = {
         { id: 'echo', url: 'https://echo.example.org/', kind: 'echo', weight: 2 },
         { id: 'sannysoft', url: 'https://bot.sannysoft.com/', kind: 'sannysoft', settle_ms: 4000 },
         {
+          id: 'creepjs',
+          url: 'https://abrahamjuliot.github.io/creepjs/',
+          kind: 'creepjs',
+          like_headless_warn: 40,
+        },
+        {
           id: 'custom',
           url: 'https://detector.example.org/',
           kind: 'generic',

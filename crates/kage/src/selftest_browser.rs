@@ -70,12 +70,10 @@ impl RunVerdict {
 }
 
 /// What a report comes to: a run that read none of its pages tested
-/// nothing, and passes nothing (F105). Its score is a hundred for want of a
-/// check, and the sidecar calls it passed, as a scheduled run of a persona
-/// is not failed for an outage of the test site (spec §7.4); this command
-/// answers the operator who asked whether the identity is coherent.
+/// nothing, and passes nothing (F105), whatever the sidecar says of it: one
+/// of before contract 1.12.0 calls it passed (F77).
 fn verdict_of(report: &SelftestResponse) -> RunVerdict {
-    if !read_any(report) {
+    if !report.judged_anything() {
         RunVerdict::Inconclusive
     } else if report.passed {
         RunVerdict::Passed
@@ -84,22 +82,26 @@ fn verdict_of(report: &SelftestResponse) -> RunVerdict {
     }
 }
 
-/// Whether a run read any of its pages: a run that read none tested
-/// nothing, on every road of the command (F105, F185).
-pub(crate) fn read_any(report: &SelftestResponse) -> bool {
-    if report.pages.is_empty() {
-        // A sidecar that names no pages: a finding that was judged is a
-        // page that was read.
-        report
-            .findings
-            .iter()
-            .any(|finding| finding.status != FindingStatus::Unknown)
-    } else {
-        report
-            .pages
-            .iter()
-            .any(|page| page.status == SelftestPageStatus::Ok)
+/// The score as a table writes it; a run that read no page has none (F77).
+pub(crate) fn score_line(report: &SelftestResponse) -> String {
+    report.known_score().map_or_else(
+        || "no score".to_owned(),
+        |score| format!("score {score:.1} of 100"),
+    )
+}
+
+/// The sidecar's report as a command's JSON document shows it. One that
+/// read no page says `passed: false` and has no score, also from a sidecar
+/// of before contract 1.12.0, which says it passed with a hundred (F77).
+pub(crate) fn report_document(report: &SelftestResponse) -> serde_json::Value {
+    let mut document = json!(report);
+    if !report.judged_anything()
+        && let Some(object) = document.as_object_mut()
+    {
+        object.insert("passed".to_owned(), json!(false));
+        object.insert("score".to_owned(), serde_json::Value::Null);
     }
+    document
 }
 
 /// The one route of the command's forwarder: the stand-in of the proxy, to
@@ -165,7 +167,11 @@ pub(crate) async fn browser(
 }
 
 /// The pages of one run as the contract writes them.
-fn pages_of(config: &Config, third_party: bool) -> anyhow::Result<Vec<SelftestPage>> {
+fn pages_of(
+    config: &Config,
+    engine: Engine,
+    third_party: bool,
+) -> anyhow::Result<Vec<SelftestPage>> {
     let selftest = &config.selftest.browser;
     let mut chosen: Vec<&SelftestPageConfig> = selftest.pages.iter().collect();
     if third_party {
@@ -176,7 +182,7 @@ fn pages_of(config: &Config, third_party: bool) -> anyhow::Result<Vec<SelftestPa
             "there is no page to load: name the operator's own pages in selftest.browser.pages, or pass --third-party"
         );
     }
-    chosen
+    let mut pages = chosen
         .into_iter()
         .map(|page| {
             let kind: SelftestPageKind = serde_json::from_value(json!(page.kind.as_str()))
@@ -186,13 +192,16 @@ fn pages_of(config: &Config, third_party: bool) -> anyhow::Result<Vec<SelftestPa
             Ok(SelftestPage {
                 id: page.id.clone(),
                 kind,
+                like_headless_warn: None,
                 rules: None,
                 settle_ms: None,
                 url: page.url.clone(),
                 weight: None,
             })
         })
-        .collect()
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    kage_persona::selftest::name_like_headless_warn(&mut pages, selftest, engine);
+    Ok(pages)
 }
 
 /// The seed of the stand-in persona of a proxy: the proxy's id, twice.
@@ -381,7 +390,7 @@ async fn browser_in(
     if !proxy.state.is_live() {
         bail!("proxy {} is retired", proxy.id);
     }
-    let pages = pages_of(config, options.third_party)?;
+    let pages = pages_of(config, options.engine, options.third_party)?;
     let endpoint = session
         .pool
         .endpoint(&proxy)
@@ -450,7 +459,7 @@ async fn browser_in(
             } else {
                 AuditOutcome::Failure
             },
-            details(Some(passed), Some(report.score)),
+            details(Some(passed), report.known_score()),
         )
         .await;
 
@@ -498,7 +507,7 @@ fn write_report(
 ) -> anyhow::Result<()> {
     let verdict = verdict_of(report);
     if options.json {
-        let mut document = serde_json::to_value(report)?;
+        let mut document = report_document(report);
         if let Some(object) = document.as_object_mut() {
             // What the run came to; a run that read no page passed nothing.
             object.insert("verdict".to_owned(), json!(verdict.as_str()));
@@ -545,8 +554,8 @@ fn write_report(
     }
     writeln!(
         out,
-        "score {:.1} of 100, threshold {:.0}{}",
-        report.score,
+        "{}, threshold {:.0}{}",
+        score_line(report),
         report.min_score,
         if report.complete {
             ""
@@ -639,7 +648,8 @@ mod tests {
     #[test]
     fn third_party_pages_are_only_loaded_when_asked_for() {
         let mut config = config();
-        let error = pages_of(&config, false).unwrap_err().to_string();
+        let chromium = Engine::Chromium;
+        let error = pages_of(&config, chromium, false).unwrap_err().to_string();
         assert!(error.contains("--third-party"), "{error}");
 
         let ids = |pages: Vec<kage_browser::contract::SelftestPage>| {
@@ -649,9 +659,20 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            ids(pages_of(&config, true).expect("pages")),
+            ids(pages_of(&config, chromium, true).expect("pages")),
             ["sannysoft=sannysoft", "creepjs=creepjs"]
         );
+        // The CreepJS page names the share its engine warns above (F23).
+        for (engine, threshold) in [(chromium, 40.0), (Engine::Firefox, 10.0)] {
+            assert_eq!(
+                pages_of(&config, engine, true)
+                    .expect("pages")
+                    .iter()
+                    .map(|page| page.like_headless_warn)
+                    .collect::<Vec<_>>(),
+                [None, Some(threshold)]
+            );
+        }
 
         config.selftest.browser.pages = vec![SelftestPageConfig {
             id: "probe".to_owned(),
@@ -659,11 +680,11 @@ mod tests {
             url: "https://probe.example.org/probe/".to_owned(),
         }];
         assert_eq!(
-            ids(pages_of(&config, false).expect("pages")),
+            ids(pages_of(&config, chromium, false).expect("pages")),
             ["probe=probe"]
         );
         assert_eq!(
-            ids(pages_of(&config, true).expect("pages")),
+            ids(pages_of(&config, chromium, true).expect("pages")),
             ["probe=probe", "sannysoft=sannysoft", "creepjs=creepjs"]
         );
     }
@@ -919,12 +940,17 @@ mod tests {
             "{table}"
         );
         assert!(!table.contains("passed:"), "{table}");
+        assert!(
+            table.contains("no score, threshold 90; incomplete"),
+            "{table}"
+        );
         let mut json = Vec::new();
         write_report(&mut json, &options(true), "seed", &summary, &report).expect("json");
         let document: serde_json::Value = serde_json::from_slice(&json).expect("json");
         assert_eq!(document["passed"], false);
         assert_eq!(document["verdict"], "inconclusive");
         assert_eq!(document["complete"], false);
+        assert_eq!(document["score"], serde_json::Value::Null);
 
         // One page that was read decides: its checks pass or fail the run.
         report.pages[0].status = SelftestPageStatus::Ok;

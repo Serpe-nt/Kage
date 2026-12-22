@@ -268,7 +268,7 @@ async fn stored_gauges(state: &ApiState) -> String {
         .collect();
     text.push_str(&gauge_family(
         "kage_selftest_score",
-        "Score of the latest browser self-test of each live persona",
+        "Score of the latest browser self-test of each live persona; none when it read no page",
         &samples,
     ));
     text.push_str(&job_gauges(state).await);

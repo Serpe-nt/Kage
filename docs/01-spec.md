@@ -878,7 +878,7 @@ and a host row are refused. Each run that retires is an audit event (`proxy.reti
 | Leak | with reachability | Exit IP (from echo) ≠ host public IP; host IP learned at boot by a direct GET of `proxies.health.host_ip_url`, refreshed hourly: unset, the provider's own echo under `egress.mode: proxies`, else `https://api.ipify.org/`, an echo of another operator than the public probe echo's, so nobody outside sees both the host and the pool (always so under `direct`). Leak → `backoff` + `egress_unsafe` (§7.3). |
 | Geo (country, city, ASN, timezone) | first check of a `new` proxy, on exit IP change, and every 24 h jittered | `proxies.health.geo_url` (`https://ipinfo.io/json`) through the proxy (not Cloudflare-fronted); `null` switches it off, and nothing is verified then. The observed record is persisted; a change is a health event. For Webshare the record is authoritative; for a declared row it only verifies the declaration (§6.1). Mismatch with the provider's or the declared country on two consecutive lookups → `degraded` and `proxy_geo_mismatch`, proxy stays usable; for a declared row the alert says what a site with a geo database sees, and the persona keeps its declared identity. Lookup failures are not health failures (retry after an hour). |
 | Fingerprint self-test (http) | per PR in CI over loopback for every mapped profile; on demand (`kage selftest http --proxy --profile`) and two proxies per nightly live run against `selftest.http.third_party_url`; every 24 h × U(0.75, 1.25) per persona from its seed (`selftest.http.interval`; first run 2 to 30 min after generation; `kage selftest http --persona`, `kage persona selftest`), only against the operator's own echo (`selftest.http.echo_url`) and never against a third party on a timer; without an echo of the operator's nothing is scheduled | JA4, HTTP/2 Akamai string, header order, HTTP version and `User-Agent` equal the fixture recorded for the profile. The fingerprint is a function of the pins and the header code, not of the proxy, so the live runs only confirm that a real tunnel changes nothing. |
-| Fingerprint self-test (browser) | per PR on the fixture site's coherence probe; on demand (`kage selftest browser`) and two proxies per nightly live run against the third-party pages; every 24 h × U(0.75, 1.25) per persona from its seed (`selftest.browser.interval`), in the persona's own context, only against the operator's own pages (`selftest.browser.pages`: the probe and, when configured, the fingerprint echo), never a third party on a timer; without such pages nothing is scheduled. Every run is a row in `selftest_runs` | The sidecar loads the page list given in the request. Default: our own probe and echo. Third parties (`bot.sannysoft.com`, CreepJS) only on demand and in the live suite; BrowserScan and Pixelscan never in a default. Findings `{page, check, status, observed, expected, hard}`; hard failures (any automation flag, an identity mismatch against the persona, a transport mismatch on the echo) fail the run; score `100 × (1 − (fails + ½ warns) / known)` with `min_score` 90; an unreachable page yields `unknown`, changes no score and sets `complete: false`, so a test-site outage never cools a persona down. A page whose navigation fails (a timeout, a proxy or a network error) is loaded once more after a fixed pause of 5 s before it counts as unreachable, and its page report says how many loads it took (`attempts`, contract 1.6.0, F95); a page that arrived is judged as it is and never loaded again, whatever its checks say. Page text and a screenshot are stored as artifacts. |
+| Fingerprint self-test (browser) | per PR on the fixture site's coherence probe; on demand (`kage selftest browser`) and two proxies per nightly live run against the third-party pages; every 24 h × U(0.75, 1.25) per persona from its seed (`selftest.browser.interval`), in the persona's own context, only against the operator's own pages (`selftest.browser.pages`: the probe and, when configured, the fingerprint echo), never a third party on a timer; without such pages nothing is scheduled. Every run is a row in `selftest_runs` | The sidecar loads the page list given in the request. Default: our own probe and echo. Third parties (`bot.sannysoft.com`, CreepJS) only on demand and in the live suite; BrowserScan and Pixelscan never in a default. Findings `{page, check, status, observed, expected, hard}`; hard failures (any automation flag, an identity mismatch against the persona, a transport mismatch on the echo) fail the run; score `100 × (1 − (fails + ½ warns) / known)` with `min_score` 90; an unreachable page yields `unknown`, changes no score and sets `complete: false`, so a test-site outage never cools a persona down. A report in which no check was judged says `passed: false` with `complete: false` (contract 1.12.0, F77): neither a pass nor a failure. CreepJS's "like headless" share is a warning above the engine's own threshold (`selftest.browser.like_headless_warn`: 40 % for chromium, 10 % for firefox, each just above what the engine is recorded at, F23), which Kage names on the `creepjs` page of the request. A page whose navigation fails (a timeout, a proxy or a network error) is loaded once more after a fixed pause of 5 s before it counts as unreachable, and its page report says how many loads it took (`attempts`, contract 1.6.0, F95); a page that arrived is judged as it is and never loaded again, whatever its checks say. Page text and a screenshot are stored as artifacts. |
 | IP reputation | 24 h, one proxy at a time spread over the day, asked from the host directly | Provider trait with AbuseIPDB first; disabled without a key. Bad = `abuseConfidenceScore` ≥ `reputation.bad_score` (default 75) on two consecutive lookups → `replacing` when the budget allows, else `degraded` + alert. `usageType` recorded; Data Center or Hosting on a residential IP raises `reputation_usage_type_suspicious`, never an automatic replacement. A 429 pauses lookups for as long as it says, or 24 h. |
 | Account sync | 10 min, for a provider that offers its account | Subscription, plan, counts, replacement quota, the four `auto_replace_*` flags (alert while any is on, never changed by Kage), available countries. |
 
@@ -896,7 +896,13 @@ what was not tested; a command that ran no part says nothing was tested.
 A part that was not run says why and names only options its command has.
 Before 2.0.3 the persona's roads exited 0 on a run that read nothing (QA
 round two, flows-04). For a persona's scheduled run the same report is
-inconclusive and changes nothing, as above.
+inconclusive and changes nothing, as above. Such a run has no score
+anywhere (F77): the contract's `score` is a hundred for want of a check, so
+`selftest_runs.score`, the admin API's and the commands' documents hold
+null, the tables say `no score`, `kage_selftest_score` has no sample for
+the persona until a run judges something, and the sidecar counts the run as
+`incomplete`. A sidecar of before contract 1.12.0, which says such a report
+passed, is read the same way.
 
 All health traffic obeys pacing and never targets real target sites.
 `kage proxy health` ends with how many proxies answered and how many did
@@ -1828,7 +1834,7 @@ with NDJSON: one `step` line per finished step as it finishes, then one
 before its first step is an ordinary error answer; a flow that breaks
 after lines were sent ends without its final line.
 
-The contract is at 1.11.0: everything M5 added (1.1.0) is optional in
+The contract is at 1.12.0: everything M5 added (1.1.0) is optional in
 requests and additional in responses, and so is what M9 added (1.2.0: a
 flow's `behavior.pace` and the `paced_ms` of a step, §10.5) and what M10
 added: `behavior.patience_ms` and what the scrolling came to
@@ -1875,7 +1881,13 @@ of an entry whose page held no such link says how far it had gone back,
 of a sidecar of before reads as one that names none. The same version lets
 an imported cookie whose expiry is past delete the browser's (§6.4). A
 sidecar of before refuses that cookie (`expired`) and takes the others of
-the import: the browser then keeps the cookie the site ended.
+the import: the browser then keeps the cookie the site ended. F23 added the share
+above which a `creepjs` page's "like headless" is a warning (1.12.0:
+`like_headless_warn` of a self-test page, 50 without it), and since the same
+version a report that judged nothing says `passed: false` (F77, §7.4). Kage
+names the threshold only on a `creepjs` page, which is only ever loaded on
+demand: an older sidecar refuses that run with `400`, and its scheduled
+self-tests go on.
 
 A breaking change of the contract needs a new major of the contract
 version; `just contract-check` compares the committed document with the
@@ -5789,7 +5801,8 @@ are gzip-compressed on disk.
   `kage_bandwidth_bytes_total{direction,egress}`, `kage_bandwidth_budget_ratio`
   (the scheduler's are recorded through the `metrics` facade since M7 and
   exported with the API's since M8),
-  `kage_selftest_score{persona,engine}`, `kage_replacements_total`,
+  `kage_selftest_score{persona,engine}` (no sample for a persona whose
+  latest run judged nothing, F77), `kage_replacements_total`,
   `sidecar_contexts_open{engine}`,
   `sidecar_navigation_duration_seconds{engine,outcome}`,
   `sidecar_context_opens_total{engine,result}` (`opened`, `reused`,
@@ -5797,7 +5810,8 @@ are gzip-compressed on disk.
   (`requested`, `idle`, `failed`, `shutdown`),
   `sidecar_browser_recycles_total{engine}`,
   `sidecar_selftests_total{engine,result}` (`passed`, `failed`,
-  `incomplete`), `sidecar_flows_total{engine,result}` (`ok`, `failed`,
+  `incomplete`: a page could not be read and nothing failed, or no page
+  could be read at all), `sidecar_flows_total{engine,result}` (`ok`, `failed`,
   `error`), and each sidecar's process and Node.js families (`process_*`,
   `nodejs_*`), every one under its `engine` (F144).
   The values of every `domain` label are bounded (the security review's

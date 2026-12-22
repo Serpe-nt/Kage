@@ -74,8 +74,11 @@ describe('contract basics', () => {
     // consent dialog (`behavior.consent` of a navigation and of its report, F89, ADR 0018).
     // 1.11.0 adds the documents a page's tab asked for (`documents` of a page result,
     // F53) and lets an imported cookie whose expiry is past delete the browser's, which
-    // was refused before (spec §6.4). All of it is optional in a request and additional in an answer.
-    expect(CONTRACT_SEMVER).toBe('1.11.0');
+    // was refused before (spec §6.4). 1.12.0 adds the share at which a `creepjs` page's
+    // "like headless" becomes a warning (`like_headless_warn` of a self-test page, F23), and
+    // a report that judged nothing no longer says it passed (F77). All of it is optional in
+    // a request and additional in an answer.
+    expect(CONTRACT_SEMVER).toBe('1.12.0');
     expect(HEALTH_PATH).toBe('/v1/health');
     expect(METRICS_PATH).toBe('/v1/metrics');
     for (const endpoint of Object.values<Endpoint>(ENDPOINTS)) {

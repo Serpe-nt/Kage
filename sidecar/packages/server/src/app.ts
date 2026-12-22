@@ -32,6 +32,7 @@ import {
   ArtifactWriter,
   DEFAULT_FLOW_TIMEOUT_MS,
   EngineError,
+  judgedAnything,
   type Engine,
   type EngineLog,
   type OperationEnv,
@@ -642,7 +643,17 @@ export function buildApp(options: AppOptions): App {
       const result = await manager.run(id, 'loads', (context) =>
         context.selftest(body, { ...operationEnv(id), signal }),
       );
-      metrics.selftested(!result.passed ? 'failed' : result.complete ? 'passed' : 'incomplete');
+      // A report that judged nothing did not pass, and it is no failure of the
+      // persona either (F77).
+      metrics.selftested(
+        !judgedAnything(result.findings)
+          ? 'incomplete'
+          : !result.passed
+            ? 'failed'
+            : result.complete
+              ? 'passed'
+              : 'incomplete',
+      );
       return result;
     },
   );

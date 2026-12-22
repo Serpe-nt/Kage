@@ -7698,7 +7698,7 @@
               "null"
             ],
             "format": "double",
-            "description": "The score of a browser self-test, from 0 to 100."
+            "description": "The score of a browser self-test, from 0 to 100. Null when no page\ncould be read: nothing was tested."
           },
           "skipped": {
             "type": [

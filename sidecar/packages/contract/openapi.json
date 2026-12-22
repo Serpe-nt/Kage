@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Kage browser sidecar",
-    "version": "1.11.0",
+    "version": "1.12.0",
     "description": "Internal contract between Kage and its browser sidecars (spec §10.2). Generated from the zod schemas in sidecar/packages/contract; do not edit by hand. Regenerate with `just openapi`.",
     "license": {
       "name": "MIT OR Apache-2.0",
@@ -5091,6 +5091,12 @@
             "items": {
               "$ref": "#/components/schemas/SelftestRule"
             }
+          },
+          "like_headless_warn": {
+            "description": "The highest \"like headless\" share, in percent, a `creepjs` page may print without a warning; default 50. What a browser shows there with nothing wrong differs by engine, so Kage names its own threshold for each. Ignored for the other kinds. A sidecar of before 1.12.0 refuses it. Since 1.12.0.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
           }
         },
         "required": [
@@ -5286,6 +5292,12 @@
                 "settle_ms": 4000
               },
               {
+                "id": "creepjs",
+                "url": "https://abrahamjuliot.github.io/creepjs/",
+                "kind": "creepjs",
+                "like_headless_warn": 40
+              },
+              {
                 "id": "custom",
                 "url": "https://detector.example.org/",
                 "kind": "generic",
@@ -5332,17 +5344,17 @@
         "properties": {
           "passed": {
             "type": "boolean",
-            "description": "No hard failure, and the score is at least `min_score`."
+            "description": "At least one check was judged, none of them failed hard, and the score is at least `min_score`. False with `complete: false` and no finding but `unknown` ones is no failure of the persona: nothing was tested. A sidecar of before 1.12.0 says true there."
           },
           "complete": {
             "type": "boolean",
-            "description": "False when a page could not be reached or read: the verdict then rests on fewer checks."
+            "description": "False when a page could not be reached or read, or when no check was judged at all: the verdict then rests on fewer checks, or on none."
           },
           "score": {
             "type": "number",
             "minimum": 0,
             "maximum": 100,
-            "description": "100 × (1 − (weight of fails + half the weight of warns) / weight of all known checks); 100 when nothing is known."
+            "description": "100 × (1 − (weight of fails + half the weight of warns) / weight of all known checks); 100 when nothing is known, which says nothing about the persona: do not record it as a score."
           },
           "min_score": {
             "type": "number",

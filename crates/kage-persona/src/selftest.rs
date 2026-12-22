@@ -150,12 +150,28 @@ pub fn pages(config: &BrowserSelftestConfig, third_party: bool) -> Vec<SelftestP
                 SelftestPageKind::Sannysoft => ContractPageKind::Sannysoft,
                 SelftestPageKind::Creepjs => ContractPageKind::Creepjs,
             },
+            like_headless_warn: None,
             rules: None,
             settle_ms: None,
             url: page.url.clone(),
             weight: None,
         })
         .collect()
+}
+
+/// Names, on every `creepjs` page, the "like headless" share above which this
+/// engine's browser is worth a warning (F23). Other pages are left alone:
+/// only a request that loads `CreepJS` needs a sidecar that knows the field.
+pub fn name_like_headless_warn(
+    pages: &mut [SelftestPage],
+    config: &BrowserSelftestConfig,
+    engine: Engine,
+) {
+    for page in pages {
+        if page.kind == ContractPageKind::Creepjs {
+            page.like_headless_warn = Some(f64::from(config.like_headless_warn.of(engine)));
+        }
+    }
 }
 
 /// What an echo page must report for this browser: the recorded capture.
@@ -169,7 +185,8 @@ pub fn echo_expectation(engine: Engine, major: u32) -> Option<EchoExpectation> {
 }
 
 /// How a browser self-test ended. A hard failure on a page that was read
-/// is a failure whatever else could not be read.
+/// is a failure whatever else could not be read; a report that judged
+/// nothing is neither a pass nor a failure, whatever it says of itself (F77).
 fn browser_verdict(report: &SelftestResponse) -> Verdict {
     let hard = report
         .findings
@@ -177,7 +194,7 @@ fn browser_verdict(report: &SelftestResponse) -> Verdict {
         .any(|finding| finding.hard && finding.status == FindingStatus::Fail);
     if hard {
         Verdict::Failed
-    } else if !report.complete {
+    } else if !report.judged_anything() || !report.complete {
         Verdict::Inconclusive
     } else if report.passed {
         Verdict::Passed
@@ -344,7 +361,7 @@ impl PersonaManager {
     async fn selftest_browser_for(
         &self,
         id: PersonaId,
-        pages: Vec<SelftestPage>,
+        mut pages: Vec<SelftestPage>,
         operator: bool,
     ) -> Result<BrowserRun, PersonaError> {
         if pages.is_empty() {
@@ -357,6 +374,7 @@ impl PersonaManager {
         let mut persona = self.get(id).await?;
         let (_, endpoint) = self.egress(&persona, Via::Browser).await?;
         let config = &self.config.selftest.browser;
+        name_like_headless_warn(&mut pages, config, persona.engine);
         let sidecar = self.sidecars.of(persona.engine);
 
         // With a scheduler its gate decides whether the persona and a
@@ -412,9 +430,10 @@ impl PersonaManager {
         let finished_at = self.now();
 
         let verdict = browser_verdict(&report);
-        // A score is a number between 0 and 100.
+        // A score is a number between 0 and 100; a report that judged
+        // nothing has none, so no gauge reads a hundred for it (F77).
         #[allow(clippy::cast_possible_truncation)]
-        let score = report.score as f32;
+        let score = report.known_score().map(|score| score as f32);
         let run = SelftestRun {
             id: SelftestRunId::new(),
             persona_id: id,
@@ -423,7 +442,7 @@ impl PersonaManager {
             started_at,
             finished_at,
             passed: verdict == Verdict::Passed,
-            score: Some(score),
+            score,
             findings: json!({
                 "verdict": verdict.as_str(),
                 "complete": report.complete,
@@ -452,7 +471,7 @@ impl PersonaManager {
                 &persona,
                 &run,
                 verdict,
-                json!({ "failed": failed, "score": report.score, "retried": retried }),
+                json!({ "failed": failed, "score": report.known_score(), "retried": retried }),
             )
             .await?;
         Ok(BrowserRun {
@@ -700,7 +719,10 @@ mod tests {
     use kage_core::ids::SelftestRunId;
     use serde_json::json;
 
-    use super::{Verdict, alert_key, browser_verdict, echo_expectation, next_due, pages};
+    use super::{
+        Verdict, alert_key, browser_verdict, echo_expectation, name_like_headless_warn, next_due,
+        pages,
+    };
     use crate::test_support::persona;
 
     const DAY: Duration = Duration::from_hours(24);
@@ -711,7 +733,7 @@ mod tests {
             serde_json::from_value(examples["SelftestResponse"][0].clone()).unwrap();
         report.complete = true;
         report.passed = true;
-        report.findings.clear();
+        report.findings = vec![finding(FindingStatus::Pass, true)];
         report
     }
 
@@ -763,6 +785,22 @@ mod tests {
     }
 
     #[test]
+    fn a_creepjs_page_names_the_threshold_of_the_engine() {
+        let config = BrowserSelftestConfig::default();
+        for (engine, threshold) in [(Engine::Chromium, 40.0), (Engine::Firefox, 10.0)] {
+            let mut asked = pages(&config, true);
+            name_like_headless_warn(&mut asked, &config, engine);
+            assert_eq!(
+                asked
+                    .iter()
+                    .map(|page| (page.id.as_str(), page.like_headless_warn))
+                    .collect::<Vec<_>>(),
+                [("sannysoft", None), ("creepjs", Some(threshold))]
+            );
+        }
+    }
+
+    #[test]
     fn an_echo_page_is_judged_against_the_recorded_capture_of_the_browser() {
         let chrome = echo_expectation(Engine::Chromium, 155).unwrap();
         assert!(chrome.ja4.starts_with("t13d"), "{}", chrome.ja4);
@@ -792,6 +830,18 @@ mod tests {
         // A hard failure counts whatever else could not be read.
         outage.findings.push(finding(FindingStatus::Fail, true));
         assert_eq!(browser_verdict(&outage), Verdict::Failed);
+
+        // Nothing was judged: no verdict, whatever the report says of itself,
+        // as a sidecar of before contract 1.12.0 does or a later one (F77).
+        let mut nothing = report();
+        for findings in [Vec::new(), vec![finding(FindingStatus::Unknown, true)]] {
+            nothing.findings = findings;
+            for (passed, complete) in [(true, true), (true, false), (false, true), (false, false)] {
+                nothing.passed = passed;
+                nothing.complete = complete;
+                assert_eq!(browser_verdict(&nothing), Verdict::Inconclusive);
+            }
+        }
 
         assert_eq!(Verdict::Passed.as_str(), "passed");
         assert_eq!(Verdict::Failed.as_str(), "failed");

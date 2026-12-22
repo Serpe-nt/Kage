@@ -538,7 +538,8 @@ pub(crate) struct SelftestPart {
     pub(crate) verdict: String,
     /// Why the path was not tested, when it was skipped.
     pub(crate) skipped: Option<String>,
-    /// The score of a browser self-test, from 0 to 100.
+    /// The score of a browser self-test, from 0 to 100. Null when no page
+    /// could be read: nothing was tested.
     pub(crate) score: Option<f64>,
     /// The stored run.
     #[schema(value_type = Option<String>, format = Uuid)]
@@ -661,7 +662,7 @@ pub(crate) async fn selftest_persona(
         Ok(run) => SelftestPart {
             verdict: run.verdict.as_str().to_owned(),
             skipped: None,
-            score: Some(run.report.score),
+            score: run.report.known_score(),
             run: Some(run.run.id.as_uuid()),
             findings: run.run.findings,
         },

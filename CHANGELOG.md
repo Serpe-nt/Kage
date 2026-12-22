@@ -83,6 +83,15 @@ version's date is the day, in UTC, its tag was made.
   loaded` and in the answer of `POST /v1/admin/policies/reload`, as
   `kage config check` has it. Without `consent-dialogs.yaml` it is 0, and
   no consent dialog is answered.
+- **CreepJS's "like headless" has a warning threshold per engine (F23).**
+  `selftest.browser.like_headless_warn` holds the highest share, in percent,
+  a self-test's `creepjs` page may print without a warning: `chromium: 40`
+  and `firefox: 10` unless set. One threshold of 50 % for both saw no rise on
+  a Firefox, which sits at 6 %, nor a small one on Chrome, at 38 %. A warning
+  costs half a check and fails nothing by itself. Only runs with
+  `--third-party` load the page. The sidecar contract is 1.12.0 (an
+  addition); a sidecar of before refuses such a run, so Kage and its sidecars
+  are upgraded together as always.
 
 ### Changed
 
@@ -395,6 +404,15 @@ version's date is the day, in UTC, its tag was made.
   is longer than 2,048 characters (one without a `Path`, set by a page with
   such an address) made the sidecar refuse every other with it: it stays with
   level 1.
+- **A self-test that read no page no longer says it passed, nor has a score
+  (F77).** The sidecar's report said `passed: true, score: 100`; it says
+  `passed: false` and `complete: false` now, and is counted as
+  `sidecar_selftests_total{result="incomplete"}`. Kage stores no score for
+  such a run, so `kage_selftest_score` has no sample for the persona until a
+  run reads something, and the admin API's `browser.score`, the `score` of
+  `kage selftest browser --json` and of `kage persona selftest --json` are
+  null there; the tables say `no score`. As before, the run cools nobody
+  down, the commands exit non-zero, and the verdict is `inconclusive`.
 
 ## [2.2.0] - 2026-12-23
 

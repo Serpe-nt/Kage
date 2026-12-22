@@ -330,7 +330,7 @@ fn describe() {
     metrics::describe_gauge!("kage_persona_state", "Personas by state");
     metrics::describe_gauge!(
         "kage_selftest_score",
-        "Score of the latest browser self-test of each live persona"
+        "Score of the latest browser self-test of each live persona; none when it read no page"
     );
 }
 

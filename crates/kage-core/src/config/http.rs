@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::domain::Engine;
 use crate::duration::HumanDuration;
 use crate::macros::string_enum;
 
@@ -253,6 +254,57 @@ pub struct SelftestPageConfig {
     pub url: String,
 }
 
+/// The highest "like headless" share `CreepJS` may print for each engine, in
+/// percent, before the self-test warns (F23).
+///
+/// `CreepJS` adds up traits that headless browsers share with some real ones,
+/// so what a browser shows there with nothing wrong is a property of the
+/// engine and its image. The steps between the shares recorded so far are
+/// about six points, one trait each (`tests/fixtures/selftest/`). Each
+/// default sits between the share its engine is recorded at and the next
+/// step, so that one trait more is seen on either engine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LikeHeadlessWarnConfig {
+    /// Chrome shows 38 %, a stock Chrome 155 that nothing drives on the same
+    /// host too (2026-10-19). It showed 44 % in the first recorded runs
+    /// (2026-10-09): a return to that is a rise.
+    #[serde(default = "default_like_headless_chromium")]
+    pub chromium: u8,
+    /// Firefox shows 6 %, one trait, in every recorded run (152 and 156,
+    /// claiming Windows and macOS).
+    #[serde(default = "default_like_headless_firefox")]
+    pub firefox: u8,
+}
+
+const fn default_like_headless_chromium() -> u8 {
+    40
+}
+
+const fn default_like_headless_firefox() -> u8 {
+    10
+}
+
+impl Default for LikeHeadlessWarnConfig {
+    fn default() -> Self {
+        Self {
+            chromium: default_like_headless_chromium(),
+            firefox: default_like_headless_firefox(),
+        }
+    }
+}
+
+impl LikeHeadlessWarnConfig {
+    /// The threshold of an engine.
+    #[must_use]
+    pub const fn of(&self, engine: Engine) -> u8 {
+        match engine {
+            Engine::Chromium => self.chromium,
+            Engine::Firefox => self.firefox,
+        }
+    }
+}
+
 /// Most pages one browser self-test may load (the sidecar contract's limit).
 pub const MAX_SELFTEST_PAGES: usize = 12;
 
@@ -274,6 +326,10 @@ pub struct BrowserSelftestConfig {
     /// The lowest score that passes, 0 to 100.
     #[serde(default = "default_min_score")]
     pub min_score: u8,
+    /// Above which share of "like headless" a `creepjs` page is a warning,
+    /// by engine.
+    #[serde(default)]
+    pub like_headless_warn: LikeHeadlessWarnConfig,
     /// Budget of one page.
     #[serde(default = "default_page_timeout")]
     pub page_timeout: HumanDuration,
@@ -313,6 +369,7 @@ impl Default for BrowserSelftestConfig {
             pages: Vec::new(),
             third_party_pages: default_third_party_pages(),
             min_score: default_min_score(),
+            like_headless_warn: LikeHeadlessWarnConfig::default(),
             page_timeout: default_page_timeout(),
             interval: default_selftest_interval(),
         }
@@ -335,6 +392,16 @@ pub struct SelftestConfig {
 fn validate_browser_selftest(browser: &BrowserSelftestConfig) -> Result<(), String> {
     if browser.min_score > 100 {
         return Err("selftest.browser.min_score must be at most 100".to_owned());
+    }
+    for (engine, threshold) in [
+        ("chromium", browser.like_headless_warn.chromium),
+        ("firefox", browser.like_headless_warn.firefox),
+    ] {
+        if threshold > 100 {
+            return Err(format!(
+                "selftest.browser.like_headless_warn.{engine} must be at most 100"
+            ));
+        }
     }
     let timeout = browser.page_timeout.get();
     if timeout < std::time::Duration::from_secs(1) || timeout > std::time::Duration::from_mins(5) {
@@ -532,8 +599,10 @@ mod tests {
 
     use super::{
         BrowserSelftestConfig, EngineConfig, EnginesConfig, HttpConfig, HttpSelftestConfig,
-        SelftestConfig, SelftestPageConfig, SelftestPageKind, SubresourceScope, validate,
+        LikeHeadlessWarnConfig, SelftestConfig, SelftestPageConfig, SelftestPageKind,
+        SubresourceScope, validate,
     };
+    use crate::domain::Engine;
     use crate::duration::HumanDuration;
 
     fn page(id: &str) -> SelftestPageConfig {
@@ -599,9 +668,51 @@ mod tests {
         assert_eq!(check(|_, _, _| {}), Ok(()));
     }
 
+    /// The `like headless` share of a recorded `CreepJS` report, in percent.
+    fn like_headless_of(report: &str) -> u8 {
+        report
+            .lines()
+            .find_map(|line| line.split_once("% like headless"))
+            .and_then(|(share, _)| share.parse().ok())
+            .unwrap()
+    }
+
+    #[test]
+    fn one_trait_more_than_recorded_is_a_warning_on_either_engine() {
+        let warn = LikeHeadlessWarnConfig::default();
+        let before = like_headless_of(include_str!(
+            "../../../../tests/fixtures/selftest/creepjs/chromium-155-2026-10-09.txt"
+        ));
+        let chrome = like_headless_of(include_str!(
+            "../../../../tests/fixtures/selftest/creepjs/chromium-155-2026-10-19.txt"
+        ));
+        let firefox = like_headless_of(include_str!(
+            "../../../../tests/fixtures/selftest/creepjs/firefox-156-2026-10-18.txt"
+        ));
+        assert_eq!((before, chrome, firefox), (44, 38, 6));
+        let step = before - chrome;
+        for (engine, recorded) in [(Engine::Chromium, chrome), (Engine::Firefox, firefox)] {
+            let threshold = warn.of(engine);
+            assert!(recorded <= threshold, "{engine}: today's share warns");
+            assert!(recorded + step > threshold, "{engine}: a rise is not seen");
+        }
+    }
+
     #[test]
     fn browser_selftest_pages_that_cannot_work_are_named() {
-        let cases: [(&str, Change); 8] = [
+        let cases: [(&str, Change); 10] = [
+            (
+                "selftest.browser.like_headless_warn.chromium",
+                Box::new(|_, selftest, _| {
+                    selftest.browser.like_headless_warn.chromium = 101;
+                }),
+            ),
+            (
+                "selftest.browser.like_headless_warn.firefox",
+                Box::new(|_, selftest, _| {
+                    selftest.browser.like_headless_warn.firefox = 101;
+                }),
+            ),
             (
                 "selftest.browser.min_score",
                 Box::new(|_, selftest, _| selftest.browser.min_score = 101),

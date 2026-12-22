@@ -140,7 +140,7 @@ describe('GET /v1/health', () => {
       contexts_in_use: 1,
       max_contexts: 2,
       uptime_seconds: 2.5,
-      contract_version: '1.11.0',
+      contract_version: '1.12.0',
     });
   });
 
@@ -854,6 +854,33 @@ describe('lifecycle and metrics', () => {
     }
     // No label tells which persona went where.
     expect(text).not.toMatch(/persona|example\.org/);
+  });
+
+  it('counts a self-test that read no page neither as passed nor as failed (F77)', async () => {
+    const { app, engine } = await start();
+    const id = await open(app);
+    const report = exampleOf<SelftestResponse>('SelftestResponse');
+    const counted = async (answer: Partial<SelftestResponse>) => {
+      engine.onSelftest = () => Promise.resolve({ ...report, ...answer });
+      const response = await post(app, `/v1/contexts/${id}/selftest`, exampleOf('SelftestRequest'));
+      expect(response.statusCode).toBe(200);
+      const text = await app.metrics.render();
+      return ['passed', 'failed', 'incomplete'].map((result) =>
+        Number(
+          new RegExp(
+            `^sidecar_selftests_total\\{engine="chromium",result="${result}"\\} (\\d+)$`,
+            'm',
+          ).exec(text)?.[1],
+        ),
+      );
+    };
+    const unread = report.findings.map((finding) => ({ ...finding, status: 'unknown' as const }));
+    expect(await counted({ passed: false, complete: false, findings: unread })).toEqual([0, 0, 1]);
+    expect(await counted({ passed: false, complete: false, findings: [] })).toEqual([0, 0, 2]);
+    // One check that was judged decides, as before.
+    expect(await counted({ passed: true, complete: false })).toEqual([0, 0, 3]);
+    expect(await counted({ passed: false, complete: false })).toEqual([0, 1, 3]);
+    expect(await counted({ passed: true, complete: true })).toEqual([1, 1, 3]);
   });
 
   it('has every counter from zero for the label values known at the start (F150)', async () => {

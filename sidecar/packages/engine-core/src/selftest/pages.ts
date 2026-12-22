@@ -27,9 +27,12 @@ export const DEFAULT_SETTLE_MS: Readonly<Record<SelftestPageKind, number>> = {
 };
 
 /**
- * Above this share CreepJS's "like headless" becomes a warning. The list it
- * is computed from holds entries that are true on every desktop Chrome, so
- * it is never zero; its "headless" and "stealth" numbers are the hard ones.
+ * Above this share CreepJS's "like headless" becomes a warning when the
+ * request names no threshold of its own. The list it is computed from holds
+ * entries that are true on every desktop Chrome, so it is never zero there;
+ * its "headless" and "stealth" numbers are the hard ones. One number cannot
+ * fit both engines: Kage names each engine's (`like_headless_warn` of the
+ * page, from `selftest.browser.like_headless_warn`, F23).
  */
 export const CREEPJS_LIKE_HEADLESS_WARN = 50;
 
@@ -207,9 +210,15 @@ function percent(text: string, label: string): number | null {
  * "headless" (automation flags), "stealth" (tampered prototypes) and "like
  * headless" (traits headless browsers share with some real ones).
  *
+ * @param likeHeadlessWarn the highest "like headless" share without a warning.
  * @returns `null` when neither "headless" nor "stealth" can be read.
  */
-export function judgeCreepjs(text: string, page: string, weight: number): Finding[] | null {
+export function judgeCreepjs(
+  text: string,
+  page: string,
+  weight: number,
+  likeHeadlessWarn: number = CREEPJS_LIKE_HEADLESS_WARN,
+): Finding[] | null {
   // "like headless" contains "headless": take it out before reading the other.
   const likeHeadless = percent(text, 'like headless');
   const withoutLike = text.replace(
@@ -232,9 +241,9 @@ export function judgeCreepjs(text: string, page: string, weight: number): Findin
   share('creepjs.headless', headless);
   share('creepjs.stealth', stealth);
   if (likeHeadless !== null) {
-    list.add('creepjs.like_headless', likeHeadless > CREEPJS_LIKE_HEADLESS_WARN ? 'warn' : 'pass', {
+    list.add('creepjs.like_headless', likeHeadless > likeHeadlessWarn ? 'warn' : 'pass', {
       observed: `${likeHeadless}%`,
-      expected: `at most ${CREEPJS_LIKE_HEADLESS_WARN}%`,
+      expected: `at most ${likeHeadlessWarn}%`,
     });
   }
   const lies = /\blies\s*\((\d+)\)/i.exec(text);
