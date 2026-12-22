@@ -127,6 +127,8 @@ version's date is the day, in UTC, its tag was made.
   cells, which GFM allows and every reader of it shows the same.
 - **A heading in a heading is a part of it.** It is listed once, with the
   heading around it, and leaves no `#` inside the title.
+- **Tables and inline marks nest sixteen deep in markdown**, as quotes and
+  lists do; what is deeper is written as the text it holds.
 - **Refusals made before the scheduler is asked are counted (F67).**
   `kage_scheduler_refusals_total` now has level 0's
   `plain_exit_unavailable`, an enforced `robots.txt` that cannot be had,

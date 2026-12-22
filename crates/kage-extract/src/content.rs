@@ -27,13 +27,13 @@
 //! `<main>` is the content whatever it holds, a table, a list or short
 //! paragraphs (F141, the owner's amendment of D48).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ego_tree::NodeId;
 
 use crate::dom::{
-    Dropped, NodeRef, Step, as_element, as_text, chars_of, heading_level, is_block, names_of,
-    text_under, unseen, walk,
+    Dropped, NodeRef, Step, as_element, as_text, chars_of, heading_level, is_block, leads_within,
+    names_of, naming, text_under, unseen, walk,
 };
 
 /// A pass that finds fewer characters than this is made again with fewer
@@ -305,7 +305,7 @@ fn name_weight(element: &scraper::node::Element, rules: Rules) -> f64 {
         return 0.0;
     }
     let mut weight = 0.0;
-    for names in [element.attr("class"), element.attr("id")]
+    for names in [naming(element, "class"), naming(element, "id")]
         .into_iter()
         .flatten()
     {
@@ -336,9 +336,7 @@ fn starting_score(element: &scraper::node::Element, rules: Rules) -> f64 {
 }
 
 fn role_of(element: &scraper::node::Element) -> Option<String> {
-    element
-        .attr("role")
-        .map(|role| role.trim().to_ascii_lowercase())
+    naming(element, "role").map(|role| role.trim().to_ascii_lowercase())
 }
 
 /// Whether the markup says an element is what a site wraps around its
@@ -367,50 +365,96 @@ fn commas_in(text: &str) -> usize {
         .count()
 }
 
-/// Whether an element is a line that says who wrote the page or when: it
-/// is marked as the author (`rel`, `itemprop`) or named like a byline, and
-/// short. Readability takes the first such line out as the article's
-/// byline; here every one goes, because who wrote a page and when is its
-/// metadata, not its text.
-fn is_byline(node: NodeRef<'_>, element: &scraper::node::Element) -> bool {
+/// Whether an element is marked as the line that says who wrote the page or
+/// when (`rel`, `itemprop`) or named like it.
+fn is_marked_byline(element: &scraper::node::Element) -> bool {
     if matches!(element.name(), "html" | "body") {
         return false;
     }
-    let marked = element.attr("rel").is_some_and(|rel| {
+    naming(element, "rel").is_some_and(|rel| {
         rel.split_ascii_whitespace()
             .any(|token| token.eq_ignore_ascii_case("author"))
-    }) || element
-        .attr("itemprop")
+    }) || naming(element, "itemprop")
         .is_some_and(|property| property.to_ascii_lowercase().contains("author"))
-        || has_any(&names_of(element), &BYLINE);
-    marked && (1..MAX_BYLINE_CHARS).contains(&chars_of(&text_under(node, &Dropped::new())))
+        || has_any(&names_of(element), &BYLINE)
 }
 
-/// Whether two elements have one shape: the same name, and a class in
-/// common or none at all.
-fn alike(a: NodeRef<'_>, b: NodeRef<'_>) -> bool {
-    let (Some(a), Some(b)) = (as_element(a), as_element(b)) else {
-        return false;
-    };
-    let classes = |element: &scraper::node::Element| -> Vec<String> {
-        element
-            .attr("class")
-            .map(|class| class.split_ascii_whitespace().map(str::to_owned).collect())
-            .unwrap_or_default()
-    };
-    let (of_a, of_b) = (classes(a), classes(b));
-    a.name() == b.name()
-        && ((of_a.is_empty() && of_b.is_empty()) || of_a.iter().any(|class| of_b.contains(class)))
+/// The elements that are a line that says who wrote the page or when:
+/// marked as one, and short. Readability takes the first such line out as
+/// the article's byline; here every one goes, because who wrote a page and
+/// when is its metadata, not its text.
+fn bylines(root: NodeRef<'_>) -> HashSet<NodeId> {
+    let mut found = HashSet::new();
+    // The characters a reader sees in every open element.
+    let mut open: Vec<usize> = vec![0];
+    walk(root, &Dropped::new(), |step| match step {
+        Step::Open(node) => {
+            if as_element(node).is_some() {
+                open.push(0);
+            } else if let (Some(text), Some(chars)) = (as_text(node), open.last_mut()) {
+                *chars += chars_of(text);
+            }
+        }
+        Step::Close(node) => {
+            let Some(element) = as_element(node) else {
+                return;
+            };
+            let chars = open.pop().unwrap_or(0);
+            if unseen(element) {
+                return;
+            }
+            if (1..MAX_BYLINE_CHARS).contains(&chars) && is_marked_byline(element) {
+                found.insert(node.id());
+            }
+            if let Some(around) = open.last_mut() {
+                *around += chars;
+            }
+        }
+    });
+    found
 }
 
-/// Whether two elements are of one named kind: the same name and a class
-/// in common. Elements without a class are everywhere and say nothing.
-fn same_kind(a: NodeRef<'_>, b: NodeRef<'_>) -> bool {
-    as_element(a).is_some_and(|element| {
-        element
-            .attr("class")
-            .is_some_and(|class| !class.trim().is_empty())
-    }) && alike(a, b)
+/// The shape of an element: its name and its classes.
+#[derive(Debug)]
+struct Shape<'a> {
+    name: &'a str,
+    classes: HashSet<&'a str>,
+}
+
+impl<'a> Shape<'a> {
+    fn of(node: NodeRef<'a>) -> Option<Self> {
+        let element = as_element(node)?;
+        Some(Self {
+            name: element.name(),
+            classes: classes_of(element).collect(),
+        })
+    }
+
+    /// Whether an element has this shape: the same name, and a class in
+    /// common or none at all.
+    fn is_of(&self, node: NodeRef<'_>) -> bool {
+        as_element(node).is_some_and(|element| {
+            let mut classes = classes_of(element).peekable();
+            element.name() == self.name
+                && if classes.peek().is_none() {
+                    self.classes.is_empty()
+                } else {
+                    classes.any(|class| self.classes.contains(class))
+                }
+        })
+    }
+
+    /// Whether it names a kind of element. Elements without a class are
+    /// everywhere and say nothing.
+    fn is_named(&self) -> bool {
+        self.classes.iter().any(|class| !class.trim().is_empty())
+    }
+}
+
+fn classes_of(element: &scraper::node::Element) -> impl Iterator<Item = &str> {
+    naming(element, "class")
+        .unwrap_or_default()
+        .split_ascii_whitespace()
 }
 
 /// The elements that repeat the shape of the chosen one beside it: when
@@ -426,19 +470,22 @@ fn repeated<'a>(
 ) -> Option<Vec<NodeRef<'a>>> {
     let live = |node: &NodeRef<'a>| as_element(*node).is_some() && !dropped.contains(&node.id());
     // From the chosen element up to the child of the one that repeats.
-    let mut path: Vec<NodeRef<'a>> = Vec::new();
+    let mut path: Vec<Shape<'a>> = Vec::new();
     let mut one = top;
+    let mut shape = Shape::of(top)?;
     for _ in 0..REPEATED_LEVELS {
         let holder = one.parent().filter(|node| as_element(*node).is_some())?;
-        path.push(one);
+        path.push(shape);
         one = holder;
+        shape = Shape::of(one)?;
         let around = one.parent().filter(|node| as_element(*node).is_some())?;
-        if around
-            .children()
-            .filter(live)
-            .filter(|other| same_kind(*other, one))
-            .count()
-            < 3
+        if !shape.is_named()
+            || around
+                .children()
+                .filter(live)
+                .filter(|other| shape.is_of(*other))
+                .count()
+                < 3
         {
             continue;
         }
@@ -446,7 +493,7 @@ fn repeated<'a>(
         for other in around
             .children()
             .filter(live)
-            .filter(|other| same_kind(*other, one))
+            .filter(|other| shape.is_of(*other))
         {
             if other.id() == one.id() {
                 parts.push(top);
@@ -454,11 +501,7 @@ fn repeated<'a>(
             }
             let mut at = Some(other);
             for step in path.iter().rev() {
-                at = at.and_then(|at| {
-                    at.children()
-                        .filter(live)
-                        .find(|child| alike(*child, *step))
-                });
+                at = at.and_then(|at| at.children().filter(live).find(|child| step.is_of(*child)));
             }
             if let Some(found) = at.filter(|found| {
                 measures
@@ -478,7 +521,7 @@ fn repeated<'a>(
 /// What is left out before anything is scored: what a reader never sees,
 /// what the markup says is furniture, a byline, and, under the rule for
 /// it, what has an unlikely name.
-fn strip(root: NodeRef<'_>, rules: Rules) -> Dropped {
+fn strip(root: NodeRef<'_>, rules: Rules, bylines: &HashSet<NodeId>) -> Dropped {
     let mut dropped = Dropped::new();
     // Depth under a dropped element; under a table; under code.
     let (mut under, mut in_table, mut in_code) = (0_usize, 0_usize, 0_usize);
@@ -501,7 +544,11 @@ fn strip(root: NodeRef<'_>, rules: Rules) -> Dropped {
                     && has_any(&names, &UNLIKELY)
                     && !has_any(&names, &MAYBE)
             };
-            if unseen(element) || is_furniture(element) || unlikely() || is_byline(node, element) {
+            if unseen(element)
+                || is_furniture(element)
+                || unlikely()
+                || bylines.contains(&node.id())
+            {
                 dropped.insert(node.id());
                 under = 1;
                 return;
@@ -552,10 +599,7 @@ fn measure(root: NodeRef<'_>, dropped: &Dropped) -> HashMap<NodeId, Measure> {
             };
             let name = element.name();
             if name == "a" {
-                let in_page = element
-                    .attr("href")
-                    .is_some_and(|href| href.trim_start().starts_with('#'));
-                own.linked = to_f64(own.chars) * if in_page { 0.3 } else { 1.0 };
+                own.linked = to_f64(own.chars) * if leads_within(element) { 0.3 } else { 1.0 };
             }
             let block = is_block(name);
             own.blocky = own.blocky || block;
@@ -756,7 +800,7 @@ fn choose<'a>(
 
     // When several of the best candidates stand under one element, that
     // element is the content rather than the best of them.
-    let rivals: Vec<Vec<NodeId>> = ranked
+    let rivals: Vec<HashSet<NodeId>> = ranked
         .iter()
         .skip(1)
         .filter(|id| top_points > 0.0 && points(**id).unwrap_or(0.0) / top_points >= 0.75)
@@ -974,60 +1018,86 @@ impl Held {
     }
 }
 
-/// Whether a table holds data rather than laying out a page: Readability's
-/// own signs of one.
-pub(crate) fn is_data_table(table: NodeRef<'_>, dropped: &Dropped) -> bool {
-    let Some(element) = as_element(table) else {
-        return false;
-    };
-    if role_of(element).as_deref() == Some("presentation") || element.attr("datatable") == Some("0")
-    {
-        return false;
+/// What an open table holds, without the tables in it.
+#[derive(Debug, Clone, Copy, Default)]
+struct Cells {
+    rows: usize,
+    columns: usize,
+    in_row: usize,
+    /// Whether another table stands in it.
+    nested: bool,
+    /// Whether something under it is markup only a table of data has.
+    marked: bool,
+}
+
+impl Cells {
+    /// Whether they are data rather than the layout of a page:
+    /// Readability's own signs of it.
+    fn are_data(&self, table: &scraper::node::Element) -> bool {
+        if role_of(table).as_deref() == Some("presentation") || table.attr("datatable") == Some("0")
+        {
+            return false;
+        }
+        if table.attr("summary").is_some() || self.marked {
+            return true;
+        }
+        !self.nested
+            && (self.rows >= 10 || self.columns > 4 || self.rows.saturating_mul(self.columns) > 10)
     }
-    if element.attr("summary").is_some() {
-        return true;
-    }
-    let (mut rows, mut columns, mut in_row, mut nested, mut marked) =
-        (0_usize, 0_usize, 0_usize, false, false);
-    let mut depth = 0_usize;
-    walk(table, dropped, |step| match step {
+}
+
+/// The tables under `root` that hold data rather than lay out the page,
+/// told in one walk: what a table holds is counted once, for the innermost
+/// table it stands in.
+pub(crate) fn data_tables(root: NodeRef<'_>, dropped: &Dropped) -> HashSet<NodeId> {
+    let mut found = HashSet::new();
+    let mut open: Vec<Cells> = Vec::new();
+    walk(root, dropped, |step| match step {
         Step::Open(node) => {
             let Some(element) = as_element(node) else {
                 return;
             };
-            depth += 1;
-            match element.name() {
-                "table" if depth > 1 => nested = true,
-                "col" | "colgroup" | "tfoot" | "thead" | "th" => marked = true,
-                "caption" if node.has_children() => marked = true,
-                "tr" => {
-                    rows += 1;
-                    in_row = 0;
+            if let Some(table) = open.last_mut() {
+                match element.name() {
+                    "table" => table.nested = true,
+                    "col" | "colgroup" | "tfoot" | "thead" | "th" => table.marked = true,
+                    "caption" if node.has_children() => table.marked = true,
+                    "tr" => {
+                        table.rows += 1;
+                        table.in_row = 0;
+                    }
+                    "td" => {
+                        let span = element
+                            .attr("colspan")
+                            .and_then(|span| span.trim().parse::<usize>().ok())
+                            .unwrap_or(1)
+                            .max(1);
+                        table.in_row = table.in_row.saturating_add(span);
+                        table.columns = table.columns.max(table.in_row);
+                    }
+                    _ => {}
                 }
-                "td" => {
-                    in_row += element
-                        .attr("colspan")
-                        .and_then(|span| span.trim().parse::<usize>().ok())
-                        .unwrap_or(1)
-                        .max(1);
-                    columns = columns.max(in_row);
-                }
-                _ => {}
+            }
+            if element.name() == "table" {
+                open.push(Cells::default());
             }
         }
         Step::Close(node) => {
-            if as_element(node).is_some() {
-                depth = depth.saturating_sub(1);
+            let Some(element) = as_element(node).filter(|element| element.name() == "table") else {
+                return;
+            };
+            let Some(cells) = open.pop() else {
+                return;
+            };
+            if cells.are_data(element) {
+                found.insert(node.id());
+            }
+            if let Some(around) = open.last_mut() {
+                around.marked = around.marked || cells.marked;
             }
         }
     });
-    if marked {
-        return true;
-    }
-    if nested {
-        return false;
-    }
-    rows >= 10 || columns > 4 || rows * columns > 10
+    found
 }
 
 /// Whether the names of an element say it is for sharing the page.
@@ -1103,20 +1173,22 @@ fn judged_out(
 }
 
 /// Cleans what was chosen: what is never content goes, and so does what is
-/// mostly links, images or inputs. Adds to `dropped`.
+/// mostly links, images or inputs. `before` is what was left out already;
+/// what goes is added to `dropped`.
 #[allow(clippy::too_many_lines)] // One pass from the leaves up, with everything it counts.
 fn clean(
     part: NodeRef<'_>,
+    before: &Dropped,
     dropped: &mut Dropped,
     measures: &HashMap<NodeId, Measure>,
     rules: Rules,
 ) {
-    let before = dropped.clone();
+    let tables = data_tables(part, before);
     let mut held: Vec<Held> = vec![Held::default()];
     // Depth under a figure, under a table of data, under code.
     let (mut in_figure, mut in_data, mut in_code) = (0_usize, 0_usize, 0_usize);
     let mut data_tables: Vec<bool> = Vec::new();
-    walk(part, &before, |step| match step {
+    walk(part, before, |step| match step {
         Step::Open(node) => {
             if let Some(element) = as_element(node) {
                 held.push(Held::default());
@@ -1124,7 +1196,7 @@ fn clean(
                     "figure" => in_figure += 1,
                     "code" => in_code += 1,
                     "table" => {
-                        let data = is_data_table(node, &before);
+                        let data = tables.contains(&node.id());
                         data_tables.push(data);
                         if data {
                             in_data += 1;
@@ -1159,17 +1231,14 @@ fn clean(
                 _ => {}
             }
             if name == "a" {
-                let in_page = element
-                    .attr("href")
-                    .is_some_and(|href| href.trim_start().starts_with('#'));
-                own.linked = to_f64(own.chars) * if in_page { 0.3 } else { 1.0 };
+                own.linked = to_f64(own.chars) * if leads_within(element) { 0.3 } else { 1.0 };
             }
             let known = measures.get(&node.id()).copied().unwrap_or_default();
             // Loose text of a `div`, and of a cell, is its paragraphs, as
             // it was scored.
             if matches!(name, "div" | "td") {
                 if known.more_than_a_paragraph || name == "td" {
-                    let (runs, _) = runs_of(node, &before, measures);
+                    let (runs, _) = runs_of(node, before, measures);
                     own.paragraphs += runs.len();
                     own.textish = own.textish || !runs.is_empty();
                 } else if own.chars > 0 {
@@ -1231,13 +1300,15 @@ fn clean(
 }
 
 /// One pass under one set of rules.
-fn pass(root: NodeRef<'_>, rules: Rules) -> Content<'_> {
-    let mut dropped = strip(root, rules);
+fn pass<'a>(root: NodeRef<'a>, rules: Rules, bylines: &HashSet<NodeId>) -> Content<'a> {
+    let mut dropped = strip(root, rules, bylines);
     let measures = measure(root, &dropped);
     let scores = score(root, &dropped, &measures, rules);
     let parts = choose(root, &dropped, &measures, scores);
+    // No part stands in another, so what goes of one is nothing to the next.
+    let before = dropped.clone();
     for part in &parts {
-        clean(*part, &mut dropped, &measures, rules);
+        clean(*part, &before, &mut dropped, &measures, rules);
     }
     Content { parts, dropped }
 }
@@ -1271,7 +1342,7 @@ fn main_element(root: NodeRef<'_>) -> Option<NodeRef<'_>> {
 /// A `<main>` as the content, whatever it holds: without what the markup
 /// hides, the furniture in it and its bylines, and not cleaned, for a
 /// table or a list of links is what such a page is.
-fn whole(main: NodeRef<'_>) -> Content<'_> {
+fn whole<'a>(main: NodeRef<'a>, bylines: &HashSet<NodeId>) -> Content<'a> {
     let dropped = strip(
         main,
         Rules {
@@ -1279,6 +1350,7 @@ fn whole(main: NodeRef<'_>) -> Content<'_> {
             weigh_names: false,
             clean: false,
         },
+        bylines,
     );
     Content {
         parts: vec![main],
@@ -1305,6 +1377,7 @@ pub(crate) fn find(root: NodeRef<'_>) -> Content<'_> {
         (false, false, true),
         (false, false, false),
     ];
+    let bylines = bylines(root);
     let mut best: Option<(usize, Content<'_>)> = None;
     for (strip_unlikely, weigh_names, clean) in attempts {
         let content = pass(
@@ -1314,6 +1387,7 @@ pub(crate) fn find(root: NodeRef<'_>) -> Content<'_> {
                 weigh_names,
                 clean,
             },
+            &bylines,
         );
         let chars = content.chars();
         if chars >= ENOUGH_CHARS {
@@ -1324,7 +1398,7 @@ pub(crate) fn find(root: NodeRef<'_>) -> Content<'_> {
         }
     }
     let (chars, found) = best.unwrap_or_default();
-    match main_element(root).map(whole) {
+    match main_element(root).map(|main| whole(main, &bylines)) {
         Some(main) if main.chars() > chars => main,
         _ => found,
     }

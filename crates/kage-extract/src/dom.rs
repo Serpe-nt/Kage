@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 
 use ego_tree::NodeId;
-use kage_crawl::html::{NOT_TEXT, hides};
+use kage_crawl::html::{NOT_TEXT, cut_to, hides};
 use scraper::Node;
 use scraper::node::Element;
 
@@ -178,11 +178,26 @@ pub(crate) fn chars_of(text: &str) -> usize {
         .sum()
 }
 
+/// How much of an element's class, id or other names is read, in bytes.
+const MAX_NAMES: usize = 2 * 1024;
+
+/// An attribute that names an element: its class, its id, its `rel`.
+pub(crate) fn naming<'a>(element: &'a Element, attribute: &str) -> Option<&'a str> {
+    element
+        .attr(attribute)
+        .map(|names| cut_to(names, MAX_NAMES))
+}
+
+/// Whether a link leads to a place in its own page.
+pub(crate) fn leads_within(element: &Element) -> bool {
+    naming(element, "href").is_some_and(|href| href.trim_start().starts_with('#'))
+}
+
 /// The class and the id of an element in lower case, as one string to look
 /// for names in.
 pub(crate) fn names_of(element: &Element) -> String {
     let mut names = String::new();
-    for value in [element.attr("class"), element.attr("id")]
+    for value in [naming(element, "class"), naming(element, "id")]
         .into_iter()
         .flatten()
     {
@@ -221,7 +236,8 @@ mod tests {
     use scraper::Html;
 
     use super::{
-        Dropped, Step, as_element, chars_of, is_block, names_of, text_under, unseen, walk,
+        Dropped, MAX_NAMES, Step, as_element, chars_of, is_block, names_of, naming, text_under,
+        unseen, walk,
     };
 
     fn names(html: &Html, dropped: &Dropped) -> Vec<String> {
@@ -236,6 +252,21 @@ mod tests {
             }
         });
         seen
+    }
+
+    #[test]
+    fn the_names_of_an_element_are_read_from_their_start() {
+        let first = "b".repeat(MAX_NAMES - 3);
+        let html = Html::parse_document(&format!("<p class=\"{first} éa\" id=\"main\">x</p>"));
+        let p = html
+            .tree
+            .nodes()
+            .find_map(|node| as_element(node).filter(|element| element.name() == "p"))
+            .unwrap();
+        // Cut at a character, and each attribute on its own.
+        assert_eq!(naming(p, "class"), Some(format!("{first} é").as_str()));
+        assert_eq!(names_of(p), format!("{first} é main "));
+        assert_eq!(naming(p, "rel"), None);
     }
 
     #[test]

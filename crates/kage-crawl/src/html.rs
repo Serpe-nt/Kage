@@ -324,16 +324,13 @@ impl Reader<'_> {
             self.room = self.room.saturating_sub(href.len());
             return;
         }
-        let tokens = || {
-            element
-                .attr("rel")
-                .unwrap_or_default()
-                .split_ascii_whitespace()
-        };
+        let rel = element.attr("rel").unwrap_or_default();
+        let tokens = || rel.split_ascii_whitespace();
         let holds = url.as_str().len().max(href.len())
             + tokens()
                 .map(|token| token.len() + size_of::<String>())
-                .sum::<usize>();
+                .sum::<usize>()
+                .max(rel.len());
         let fits = holds <= self.room;
         // One that is left out counts as well.
         self.room = self.room.saturating_sub(holds);
@@ -893,6 +890,11 @@ mod tests {
         assert_eq!(read(first + second - 1), ("one tw".to_owned(), true));
         assert_eq!(read(first + 1), ("one".to_owned(), true));
         assert_eq!(read(0), (String::new(), true));
+        // A `rel` counts as it is written.
+        let spaced = r#"<a href="/1" rel="    ">one</a>"#;
+        let spaced = Document::parse(spaced, &loaded_from);
+        assert!(!spaced.page_within(first + 4).links_truncated);
+        assert!(spaced.page_within(first + 3).links_truncated);
     }
 
     #[test]

@@ -273,8 +273,9 @@ leaves either out.
   `extract.truncated: "extract_size"` says what is extracted reached the
   most an extraction holds.
 - The markdown says what the page says: marks in the text are escaped, so
-  is a parenthesis in an address. Quotes and lists nested deeper than
-  sixteen are written as the paragraphs they hold, in the sixteenth.
+  is a parenthesis in an address. Quotes, lists and tables nested deeper
+  than sixteen are written as the paragraphs they hold, in the sixteenth,
+  and emphasis nested as deep as its text.
 - `title` is the document's `<title>`, as written; the headline is in
   `headings`, what the page says to social networks in `opengraph`.
 - A time with a zone is given in UTC; one without is given as the page
