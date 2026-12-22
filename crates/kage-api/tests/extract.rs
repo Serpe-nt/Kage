@@ -1033,12 +1033,18 @@ async fn at_level_zero_the_plain_clients_files_are_read_and_its_pages_decoded() 
         )),
     )
     .await;
-    // A page in Shift_JIS that says so in its <meta> only.
+    // A page in Shift_JIS that says so in its <meta> only, and is long
+    // enough to be read off the async threads.
     let mut sjis = b"<!doctype html><html><head><meta charset=\"shift_jis\"><title>".to_vec();
     sjis.extend_from_slice(&[0x93, 0xfa, 0x96, 0x7b, 0x8c, 0xea]);
     sjis.extend_from_slice(
-        format!("</title></head><body><article><p>{words}</p></article></body></html>").as_bytes(),
+        format!(
+            "</title></head><body><article>{}</article></body></html>",
+            format!("<p>{words}</p>").repeat(40)
+        )
+        .as_bytes(),
     );
+    assert!(sjis.len() > kage_http::aside::READ_IN_PLACE_BYTES);
     serve(&api, "/f%C3%BCr", "text/html", sjis).await;
     serve(
         &api,
@@ -1129,6 +1135,11 @@ async fn at_level_zero_the_plain_clients_files_are_read_and_its_pages_decoded() 
             // result says the same.
             let raw = result["raw_body"].as_str().unwrap();
             assert!(raw.contains("<title>Café</title>"), "{raw}");
+        }
+        if at == "/f%C3%BCr" {
+            let raw = result["raw_body"].as_str().unwrap();
+            assert!(raw.contains("<title>日本語</title>"), "{raw}");
+            assert!(raw.ends_with("</article></body></html>"), "{raw}");
         }
     }
     assert_eq!(

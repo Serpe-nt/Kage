@@ -39,7 +39,9 @@ use kage_persona::sessions::Pinned;
 use kage_scheduler::{SESSION_PERSONA_CONFLICT, SchedulerError, Synchronous};
 
 use self::request::{FetchRequest, Planned, kept_spec, plan, url_refused};
-use self::result::{FetchAccepted, FetchResult, Viewer, from_report, from_stored};
+use self::result::{
+    FetchAccepted, FetchResult, Viewer, bodies_of_report, from_report, from_stored,
+};
 use self::terms::{CacheUse, settle};
 use crate::advisory::{Advisory, Counting, Horizon, Readers, Volumes, before_on, site_of};
 use crate::auth::Caller;
@@ -454,9 +456,17 @@ pub(crate) async fn fetch(
                     .limits()
                     .tally()
                     .attempts(caller.key.id, &counts_on, &report.attempts);
+                let (report, bodies) = bodies_of_report(report).await;
                 FetchResult {
                     advisories,
-                    ..from_report(&report, planned.level, &planned.include, session, &viewer)
+                    ..from_report(
+                        &report,
+                        bodies,
+                        planned.level,
+                        &planned.include,
+                        session,
+                        &viewer,
+                    )
                 }
             };
             Ok(Json(result).into_response())

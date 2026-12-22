@@ -1,6 +1,7 @@
 //! The http path (spec §9): fetching pages with wreq so that the request is
 //! a browser's at every layer a server can see without running JavaScript.
 //!
+//! - [`aside`]: reading a large body off the async threads.
 //! - [`charset`]: how a body is read as text, by the encoding a browser
 //!   would take for it (its byte order mark, its `Content-Type`, its
 //!   `<meta>`, the fallback).
@@ -32,6 +33,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod aside;
 pub mod charset;
 pub mod client;
 pub mod cookies;

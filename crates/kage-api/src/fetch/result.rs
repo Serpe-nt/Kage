@@ -1086,14 +1086,25 @@ fn visit_of(
     }
 }
 
-/// The result of a fetch the pipeline just made.
-pub(crate) fn from_report(
-    report: &FetchReport,
-    level: Level,
-    include: &Included,
-    session: Option<&str>,
-    viewer: &Viewer<'_>,
-) -> FetchResult {
+/// The document and body of a fetch the pipeline just made, as text: a
+/// large body is decoded off the async threads. The report is handed back.
+pub(crate) async fn bodies_of_report(report: Box<FetchReport>) -> (Box<FetchReport>, Bodies) {
+    let last = report.last.as_ref();
+    let fetched = last.and_then(|last| last.fetched.as_deref());
+    let sent = last
+        .and_then(|last| last.page.as_deref())
+        .and_then(|page| page.raw_body.as_ref());
+    let bytes =
+        fetched.map_or(0, |fetched| fetched.body.len()) + sent.map_or(0, |body| body.data.len());
+    kage_http::aside::read(bytes, move || {
+        let bodies = read_bodies(&report);
+        (report, bodies)
+    })
+    .await
+}
+
+/// The bodies of [`bodies_of_report`].
+fn read_bodies(report: &FetchReport) -> Bodies {
     let last = report.last.as_ref();
     let page = last.and_then(|last| last.page.as_deref());
     let fetched = last.and_then(|last| last.fetched.as_deref());
@@ -1119,6 +1130,21 @@ pub(crate) fn from_report(
             fetched.truncated,
         );
     }
+    bodies
+}
+
+/// The result of a fetch the pipeline just made, with the bodies that
+/// [`bodies_of_report`] read of it.
+pub(crate) fn from_report(
+    report: &FetchReport,
+    bodies: Bodies,
+    level: Level,
+    include: &Included,
+    session: Option<&str>,
+    viewer: &Viewer<'_>,
+) -> FetchResult {
+    let last = report.last.as_ref();
+    let fetched = last.and_then(|last| last.fetched.as_deref());
     let wants_raw = include.has(Include::Raw) || (include.has(Include::Dom) && fetched.is_some());
     let visit = visit_of(&report.visit, &report.attempts, include, viewer);
     FetchResult {
