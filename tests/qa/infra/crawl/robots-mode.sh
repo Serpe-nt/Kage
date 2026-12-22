@@ -16,4 +16,6 @@ awk -v host="  ${host}:" -v mode="${mode}" '
 cat "${file}.tmp" > "${file}"
 rm -f "${file}.tmp"
 token="$(cat "/target/qa/runs/${stack}/admin.token")"
-QA_MAX_TIME=30 bash /scripts/qa/stack.sh call "${stack}" POST /v1/admin/policies/reload "${token}" | head -n 1
+# Not through `| head -n 1`: see add-domains in stack.sh (F275).
+answer="$(QA_MAX_TIME=30 bash /scripts/qa/stack.sh call "${stack}" POST /v1/admin/policies/reload "${token}")"
+echo "${answer%%$'\n'*}"

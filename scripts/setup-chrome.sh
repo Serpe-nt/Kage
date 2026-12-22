@@ -8,6 +8,7 @@
 # A machine that already has that version is left alone.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/apt.sh
 
 dockerfile="deploy/docker/sidecar.Dockerfile"
 version="$(sed -n 's/^ARG CHROME_VERSION=//p' "${dockerfile}")"
@@ -44,8 +45,8 @@ curl --fail --silent --show-error --location --retry 3 --output "${deb}" \
 echo "${checksum}  ${deb}" | sha256sum --check --strict
 
 echo "==> installing Chrome ${version}, Xvfb, Mesa and certutil"
-${sudo} apt-get update --quiet
-${sudo} env DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends --allow-downgrades \
+apt_update
+apt_install --allow-downgrades \
     "${deb}" xvfb libgl1-mesa-dri libegl1 libnss3-tools fonts-liberation
 # The package adds Google's apt source so that the browser updates itself
 # with the system. The pin is the point: a bump is a deliberate change.

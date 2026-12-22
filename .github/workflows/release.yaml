@@ -184,16 +184,7 @@ jobs:
       - name: The pushed image is the scanned one, layer for layer
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
-        run: |
-          scanned="$(docker image inspect --format '{{json .RootFS.Layers}}' "${SCANNED}")"
-          docker pull --quiet "${IMAGE}@${DIGEST}"
-          pushed="$(docker image inspect --format '{{json .RootFS.Layers}}' "${IMAGE}@${DIGEST}")"
-          if [ "${scanned}" != "${pushed}" ]; then
-            echo "::error::${IMAGE}@${DIGEST} has other layers than the image Trivy passed"
-            echo "scanned: ${scanned}"
-            echo "pushed:  ${pushed}"
-            exit 1
-          fi
+        run: scripts/check-pushed-layers.sh "${IMAGE}@${DIGEST}" "${SCANNED}"
 
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
         with:
