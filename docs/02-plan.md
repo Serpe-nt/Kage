@@ -2901,7 +2901,13 @@ What the round's fixes, reviews and runs found:
   pinned build's `omni.ja` at install (ADR 0021, as ADR 0010 once did),
   the engine runs the changed archive only, and the context's first page
   is a tab the driver opens, so that a page has the focus from its first
-  script. Chrome still tells only the pointer (§10.5).
+  script. With the focus real, a page did not get it back from a window of
+  its own size: Camoufox lets such a window's page take the focus, and the
+  window before forgets what had it. One statement is added to the driver
+  (the owner, 2026-12-22), and the session puts the page in front again,
+  three times at most, while it has no focus. The page then hears one
+  `blur` and one `focus` each of such a window, as a stock Firefox's does
+  under a window manager. Chrome still tells only the pointer (§10.5).
 - **F283 (low):** of F264's fix (#122's reviews): level 0 fetches queued
   before a site's scout changed leave by the old scout's address; a
   reader's row stays after a turn given back; a caller who leaves while a

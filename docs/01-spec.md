@@ -1864,7 +1864,8 @@ for a focus, 2 s at the launch; a fresh tab's window is waited for up to
 1.5 s). With the focus real, the driver's `fill` and
 `bringToFront` act on the X focus, no longer on Juggler's emulated one.
 Since ADR 0021 Juggler no longer keeps every page focused and shown
-whatever is true (F282), so the page must have the focus a person's has:
+whatever is true, and gives the page the focus as it puts its tab in front
+(F282), so the page must have the focus a person's has:
 the window the browser starts with has it in its address bar, and a page
 loaded there never had it; the context's first page is therefore a tab
 the driver opens, as every later one is, which has it in the page, and
@@ -2573,10 +2574,18 @@ window above it, where it took the persona's click and typed text while
 every step said `ok`; the Firefox context now raises the page's window and
 gives it the focus as the persona goes back (§10.4), and the text reaches
 the page there too, with or without `noopener`, its site answered or not.
-No window manager runs on the persona's display, so such a window never
-takes the focus as it opens, as a stock Firefox's does not on a display
-without one (measured); on a person's desktop the window manager gives it
-the focus, and the page hears a `blur` then.
+Since ADR 0021 Firefox's page hears of such a window what a stock Firefox
+156 tells it on a person's desktop, under a window manager (F282): at the
+press a `blur` at the pressed element, the document and the window, and as
+the persona is back, or the window closed itself, a `focus` at the
+document, the window and the element, each once, and no
+`visibilitychange`. The window's page may take the focus once more just
+after the persona went back; while the flow's page has no focus the
+session therefore puts it in front again, after every 200 ms and three
+times at most, each bounded by 1 s (the first time by 5 s), and the step
+fails where the page still has none (`a tab the page opened (…) stays in
+front of the flow's page`). A page that has the focus is never put in
+front anew. Chrome's page hears nothing of the window, as of a tab.
 
 Before 2.0.3 the tab stayed in front and open: the
 persona's later clicks and typed text went into it while every step said

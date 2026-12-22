@@ -4,7 +4,13 @@ import { FirefoxEngine } from './engine.js';
 import { DEFAULT_CAMOUFOX_DIR, detectHost } from './host.js';
 import { dropLeftPrintDirs } from './print-dir.js';
 
-export { CAMOUFOX_WRAPPER, FirefoxEngine, profilePaths, type ProfilePaths } from './engine.js';
+export {
+  CAMOUFOX_WRAPPER,
+  FirefoxEngine,
+  matchProfileToBuild,
+  profilePaths,
+  type ProfilePaths,
+} from './engine.js';
 export { FirefoxContext, classifyNavigationError, joinedHeaders } from './context.js';
 export * from './fingerprint.js';
 export * from './fontconfig.js';

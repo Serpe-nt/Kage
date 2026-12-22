@@ -725,6 +725,10 @@ let was = ''; setInterval(() => { const now = document.visibilityState + String(
       ),
     );
   },
+  // A page that closes its own window `ms` milliseconds after it loaded, as
+  // a sign-in or a share window does once it is done (F282).
+  '/closes': (_req, res, url) =>
+    html(res, page('Closes', `<h1>Done</h1><script>addEventListener('load', () => setTimeout(() => window.close(), ${Number(url.searchParams.get('ms') ?? '900')}));</script>`)),
   // A page that has its browser render the next one ahead, and a link to it.
   // With `go`, the page goes there by itself once it is rendered.
   '/prerenders': (_req, res, url) =>

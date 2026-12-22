@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -54,15 +54,11 @@ export interface ProfilePaths {
   readonly fontconfig: string;
   /** The heads of the pages the browser keeps, as the engine noted them (F178). */
   readonly keptHeads: string;
+  /** A note of the build the profile last started under: the checksum of its `omni.ja`. */
+  readonly build: string;
 }
 
-/**
- * Where the parts of a persona's profile live.
- *
- * A profile directory may also hold an `omni.sha256` file: profiles that
- * ran the Camoufox 152 build with the Juggler backport (ADR 0010) noted
- * there which archive they last started under. Nothing reads it any more.
- */
+/** Where the parts of a persona's profile live. */
 export function profilePaths(profileDir: string): ProfilePaths {
   const home = path.join(profileDir, 'home');
   return {
@@ -70,7 +66,48 @@ export function profilePaths(profileDir: string): ProfilePaths {
     home,
     fontconfig: path.join(home, 'fontconfig'),
     keptHeads: path.join(profileDir, 'kept-heads.json'),
+    build: path.join(profileDir, 'omni.sha256'),
   };
+}
+
+/** Where Firefox keeps the compiled scripts of its own code, below its profile. */
+const STARTUP_CACHE = 'startupCache';
+
+/**
+ * Makes a profile fit for the build it is about to start under (ADR 0010,
+ * ADR 0021).
+ *
+ * Firefox keeps the compiled scripts of its own code in the profile and
+ * trusts that cache for as long as the build's version and place are the
+ * same. The driver's focus change alters its scripts and neither of the
+ * two, so a profile that last started under another archive goes on running
+ * the scripts that are no longer there: measured, its page still reads that
+ * it has the focus behind another window, on every open. The profile
+ * therefore remembers the archive it last started under, and its cache is
+ * removed when that is not the one the engine runs. Firefox builds the
+ * cache anew; nothing else in the profile depends on it.
+ *
+ * @returns whether a cache was removed.
+ */
+export async function matchProfileToBuild(
+  paths: ProfilePaths,
+  omniSha256: string,
+): Promise<boolean> {
+  const last = await readFile(paths.build, 'utf8').then(
+    (text) => text.trim(),
+    () => null,
+  );
+  if (last === omniSha256) {
+    return false;
+  }
+  const cache = path.join(paths.userData, STARTUP_CACHE);
+  const cached = await stat(cache).then(
+    () => true,
+    () => false,
+  );
+  await rm(cache, { recursive: true, force: true });
+  await writeFile(paths.build, `${omniSha256}\n`, { mode: 0o600 });
+  return cached;
 }
 
 /**
@@ -166,6 +203,12 @@ export class FirefoxEngine implements Engine {
     // Where a browser printed before F262: nothing of a page stays there.
     await rm(path.join(paths.home, 'print'), { recursive: true, force: true });
     await writeFile(path.join(paths.fontconfig, 'fonts.conf'), plan.fontconfig, { mode: 0o600 });
+    if (await matchProfileToBuild(paths, this.host.omniSha256)) {
+      this.options.log.info(
+        { persona_id: request.persona_id },
+        'the profile last started under another build: its startup cache was removed',
+      );
+    }
 
     let displayNumber: number | null = null;
     let display: VirtualDisplay | null = null;

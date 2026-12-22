@@ -2808,7 +2808,7 @@ describe('a tab a flow’s page opens (F184)', () => {
   const session = () => {
     const { driver, tabs } = scriptedDriver();
     const parts = { driver, personaSeed: PERSONA_SEED, selftestPages: [], log: silentLog };
-    return { session: new PageSession(parts), tabs };
+    return { session: new PageSession(parts), tabs, driver };
   };
   const flow = async (on: PageSession, actions: FlowRequest['actions']) => {
     const events: FlowEvent[] = [];
@@ -2844,6 +2844,74 @@ describe('a tab a flow’s page opens (F184)', () => {
     expect(tabs.opened).toEqual([expect.objectContaining({ url: site('/terms'), closed: true })]);
     expect(run.final.ok).toBe(true);
   });
+
+  it('puts the page in front again where a window took its focus once more, three times a go at most (F282)', async () => {
+    const click = async (gets: number, again?: 'fails' | 'hangs') => {
+      const { driver, tabs } = scriptedDriver();
+      const front = driver.front.bind(driver);
+      driver.front = () => {
+        tabs.frontable = tabs.fronts + 1 >= gets;
+        const fronted = front();
+        // Only the times more are spoilt: the third and what follows it are of either go.
+        if (again === undefined || tabs.fronts <= 2) {
+          return fronted;
+        }
+        return again === 'fails'
+          ? Promise.reject(new Error('the browser did not answer'))
+          : new Promise(() => undefined);
+      };
+      const on = new PageSession({
+        driver,
+        personaSeed: PERSONA_SEED,
+        selftestPages: [],
+        log: silentLog,
+      });
+      const began = Date.now();
+      const run = await flow(on, [
+        { action: 'goto', url: site('/a') },
+        { action: 'click', selector: '#blank-ad', human: false },
+      ]);
+      return { fronts: tabs.fronts, step: run.steps[1], took: Date.now() - began };
+    };
+    // Back at the first go: the page is not put in front a second time.
+    expect(await click(1)).toMatchObject({ fronts: 1, step: { ok: true } });
+    const stays = `a tab the page opened (${site('/ad')}) stays in front of the flow's page`;
+    const [second, fourth, ...nevers] = await Promise.all([
+      click(2),
+      click(4),
+      click(Infinity),
+      click(Infinity, 'fails'),
+      click(Infinity, 'hangs'),
+    ]);
+    expect(second).toMatchObject({ step: { ok: true } });
+    expect(fourth).toMatchObject({ step: { ok: true } });
+    for (const never of nevers) {
+      expect(never.step?.error).toBe(stays);
+      // Two goes, as the browser reports the tab and as the step ends: each
+      // puts it in front once and three times more, its looks take 1 s and
+      // each time more 1 s at most.
+      expect(never.fronts).toBeGreaterThanOrEqual(4);
+      expect(never.fronts).toBeLessThanOrEqual(8);
+      expect(never.took).toBeLessThan(9000);
+    }
+  }, 20_000);
+
+  it('fails the step where the browser never says that the page is in front', async () => {
+    const { session: on, tabs, driver } = session();
+    driver.front = () => {
+      tabs.focused = false;
+      return new Promise(() => undefined);
+    };
+    const began = Date.now();
+    const run = await flow(on, [
+      { action: 'goto', url: site('/a') },
+      { action: 'click', selector: '#blank-ad', human: false },
+    ]);
+    expect(run.steps[1]?.error).toBe(
+      `a tab the page opened (${site('/ad')}) stays in front of the flow's page`,
+    );
+    expect(Date.now() - began).toBeLessThan(7000);
+  }, 20_000);
 
   it('fails the step whose input could not reach the flow’s page, and is closed all the same', async () => {
     const { session: on, tabs } = session();
@@ -5873,6 +5941,35 @@ describe('a flow whose page opened a tab no site has answered (F280)', () => {
     expect(steps[0]?.duration_ms).toBeLessThan(300);
     expect(tabs.opened).toEqual([]);
   });
+
+  it('puts the page in front again where the empty tab’s window took its focus once more, three times at most (F282)', async () => {
+    for (const [gets, fronts, ok] of [
+      [1, 1, true],
+      [2, 2, true],
+      [4, 4, true],
+      [Infinity, 4, false],
+    ] as const) {
+      const { driver, tabs, run } = rig();
+      const front = driver.front.bind(driver);
+      let calls = 0;
+      driver.front = () => {
+        calls += 1;
+        tabs.frontable = calls >= gets;
+        return front();
+      };
+      const { steps } = await run([
+        { action: 'click', selector: 'a[href="https://www.example.org/b"]', human: false },
+      ]);
+      expect([gets, calls, steps[0]?.ok, steps[0]?.error]).toEqual([
+        gets,
+        fronts,
+        ok,
+        ok
+          ? null
+          : "a tab the page opened, whose site has not answered, stays in front of the flow's page",
+      ]);
+    }
+  }, 20_000);
 
   it('fails a step whose time is over before the look is', async () => {
     const { tabs, run } = rig();

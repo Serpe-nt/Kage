@@ -133,7 +133,11 @@ version's date is the day, in UTC, its tag was made.
   focused and shown: a page heard no `blur` and no `visibilitychange` and
   read `document.hasFocus()` true behind another tab. The two statements
   are taken out of the pinned build at install; the page now hears what a
-  stock Firefox 156 tells it, and has the focus from its first script.
+  stock Firefox 156 tells it, and has the focus from its first script. One
+  statement is added, and the engine puts the page in front again where it
+  must, so that a page also has its focus back from a window it opened and
+  hears of it once, as in a stock Firefox. A profile that ran the build
+  as released has its `startupCache` removed at its next start.
   **After the update, run `just setup-camoufox` once on every machine and
   in every development container that has the build at `/opt/camoufox`,
   and rebuild the Firefox image:** the engine refuses the released archive

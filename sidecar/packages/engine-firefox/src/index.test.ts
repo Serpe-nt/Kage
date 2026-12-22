@@ -44,6 +44,7 @@ import {
   parseRemovedProperties,
   personaFontconfig,
   plausibleRenderer,
+  matchProfileToBuild,
   preferenceEnvironment,
   profileMajor,
   profilePaths,
@@ -861,7 +862,64 @@ describe('the engine before it launches anything', () => {
       home: '/var/lib/kage/personas/p1/home',
       fontconfig: '/var/lib/kage/personas/p1/home/fontconfig',
       keptHeads: '/var/lib/kage/personas/p1/kept-heads.json',
+      build: '/var/lib/kage/personas/p1/omni.sha256',
     });
+  });
+
+  it('removes the startup cache of a profile that last started under another build', async () => {
+    const profile = await mkdtemp(path.join(tmpdir(), 'kage-firefox-profile-'));
+    const paths = profilePaths(profile);
+    const cache = path.join(paths.userData, 'startupCache');
+    // A new profile: nothing to remove, and it notes the build.
+    await mkdir(paths.userData, { recursive: true });
+    expect(await matchProfileToBuild(paths, 'a'.repeat(64))).toBe(false);
+    expect(await readFile(paths.build, 'utf8')).toBe(`${'a'.repeat(64)}\n`);
+
+    // The browser ran: it left compiled scripts and everything else.
+    await mkdir(cache);
+    await writeFile(path.join(cache, 'scriptCache-child.bin'), 'the script that was patched');
+    await writeFile(path.join(paths.userData, 'cookies.sqlite'), 'cookies');
+    // The same build again: the cache is the browser's to keep.
+    expect(await matchProfileToBuild(paths, 'a'.repeat(64))).toBe(false);
+    expect(await exists(path.join(cache, 'scriptCache-child.bin'))).toBe(true);
+
+    // Another archive at the same place: the cache goes, the rest stays.
+    expect(await matchProfileToBuild(paths, 'b'.repeat(64))).toBe(true);
+    expect(await exists(cache)).toBe(false);
+    expect(await readFile(path.join(paths.userData, 'cookies.sqlite'), 'utf8')).toBe('cookies');
+    expect(await readFile(paths.build, 'utf8')).toBe(`${'b'.repeat(64)}\n`);
+    expect(await matchProfileToBuild(paths, 'b'.repeat(64))).toBe(false);
+
+    // A profile from before the note existed has a cache and no note.
+    const old = profilePaths(await mkdtemp(path.join(tmpdir(), 'kage-firefox-old-')));
+    await mkdir(path.join(old.userData, 'startupCache'), { recursive: true });
+    expect(await matchProfileToBuild(old, 'b'.repeat(64))).toBe(true);
+    expect(await exists(path.join(old.userData, 'startupCache'))).toBe(false);
+  });
+
+  it('removes that cache as it opens a context, before the browser starts', async () => {
+    const personas = await mkdtemp(path.join(tmpdir(), 'kage-firefox-cache-'));
+    const engine = new FirefoxEngine(
+      {
+        personasDir: personas,
+        allowCrossOsClaims: false,
+        gl: 'llvmpipe',
+        selftestPages: [],
+        log: silentLog,
+      },
+      // A browser that ends at once: what was there before it started is what counts.
+      { ...host, binary: '/bin/false' },
+    );
+    const paths = profilePaths(path.join(personas, 'personas', 'p1'));
+    const cache = path.join(paths.userData, 'startupCache');
+    await mkdir(cache, { recursive: true });
+    await writeFile(paths.build, `${'a'.repeat(64)}\n`);
+    await expect(engine.openContext(request(generate('windows')))).rejects.toMatchObject({
+      code: 'browser_launch_failed',
+    });
+    expect(await exists(cache)).toBe(false);
+    expect(await readFile(paths.build, 'utf8')).toBe(`${CAMOUFOX_OMNI_SHA256}\n`);
+    await engine.close();
   });
 
   it('generates through the engine, and refuses to open what is not its own', async () => {
