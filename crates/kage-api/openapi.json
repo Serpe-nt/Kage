@@ -4510,7 +4510,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/TruncatedField",
-                "description": "Why this is not the whole document, when it is not: `max_body_bytes`\n(the body was cut at the limit) or `parse_time` (the parse stopped\nat its time). Null for a whole one. Read what such a result says of\nthe page as said of its first part: `thin_content` and\n`word_count` count what was read."
+                "description": "Why this is not the whole document, when it is not: `max_body_bytes`\n(the body was cut at the limit), `parse_time` (the parse stopped at\nits time) or `extract_size` (what is extracted reached the most an\nextraction holds). Null for a whole one. Read what the first two say\nof the page as said of its first part: `thin_content` and\n`word_count` count what was read."
               },
               {
                 "type": "null"
@@ -7958,7 +7958,8 @@
         "description": "Why an extraction is not of the whole document.",
         "enum": [
           "max_body_bytes",
-          "parse_time"
+          "parse_time",
+          "extract_size"
         ]
       },
       "TypeStep": {

@@ -16,10 +16,14 @@
 //! [`MAX_NESTING`] quotes and lists in one another a quote or a list is
 //! written as the blocks it holds, so no line carries more than that many
 //! prefixes and no block is copied more than that many times.
+//!
+//! What is written has a limit ([`Limits`]). Past it nothing more is taken
+//! from the page, what is open is closed, and the result says it was cut.
 
 use std::collections::HashSet;
 
 use ego_tree::NodeId;
+use kage_crawl::html::{MAX_ADDRESS, cut_to, names_no_page};
 use url::Url;
 
 use crate::content::{Content, is_data_table};
@@ -33,6 +37,40 @@ use crate::dom::{
 /// shows a hundred, and a line of a page nested fifty thousand quotes deep
 /// would otherwise carry fifty thousand `> `.
 pub(crate) const MAX_NESTING: usize = 16;
+
+/// The most columns a table is written with; the last holds the cells past
+/// it.
+pub(crate) const MAX_COLUMNS: usize = 1000;
+
+/// The most headings listed.
+pub(crate) const MAX_HEADINGS: usize = 5000;
+
+/// The longest text of a listed heading, in bytes. The content holds the
+/// whole of it.
+pub(crate) const MAX_HEADING_TEXT: usize = 8 * 1024;
+
+/// How much is written of a page's content.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Limits {
+    /// The most bytes written in one mode, the listed headings among them.
+    pub(crate) written: usize,
+    /// The most bytes the addresses of links and images hold together. A
+    /// link past it is written as its text.
+    pub(crate) addresses: usize,
+    /// The most bytes the marks before the lines of quotes and lists hold
+    /// together. A quote or an item past it is written without.
+    pub(crate) marks: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            written: 16 * 1024 * 1024,
+            addresses: 8 * 1024 * 1024,
+            marks: 8 * 1024 * 1024,
+        }
+    }
+}
 
 /// What is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +100,8 @@ pub(crate) struct Rendered {
     pub(crate) text: String,
     /// The headings met, in order.
     pub(crate) headings: Vec<Heading>,
+    /// Whether something was left out at a limit.
+    pub(crate) cut: bool,
 }
 
 /// What an open element is to the writer.
@@ -231,6 +271,12 @@ struct Writer<'a> {
     /// [`MAX_NESTING`].
     nesting: usize,
     capped: usize,
+    /// How many headings are open.
+    open_headings: usize,
+    /// What may still be written.
+    left: Limits,
+    /// Whether something was left out at a limit.
+    cut: bool,
 }
 
 /// Characters that would be read as markdown where they are text: the
@@ -447,6 +493,23 @@ impl Writer<'_> {
         }
     }
 
+    /// Counts what was written. At the limit nothing more is taken.
+    fn count(&mut self, bytes: usize) {
+        self.left.written = self.left.written.saturating_sub(bytes);
+    }
+
+    /// A block with `first` before its first line and `rest` before the
+    /// others ([`indent`]), or as it is when that would be past their limit.
+    fn indented(&mut self, block: String, first: &str, rest: &str) -> String {
+        let adds = first.len() + rest.len() * block.lines().count().saturating_sub(1);
+        let Some(left) = self.left.marks.checked_sub(adds) else {
+            self.cut = true;
+            return block;
+        };
+        self.left.marks = left;
+        indent(&block, first, rest)
+    }
+
     /// Puts a frame on the stack, and on the lists of what is open.
     fn push_frame(&mut self, frame: Frame) {
         let at = self.stack.len();
@@ -459,6 +522,7 @@ impl Writer<'_> {
             Kind::Table => self.open_tables.push(at),
             Kind::Code => self.open_code += 1,
             Kind::Cell => self.open_cells += 1,
+            Kind::Heading(_) => self.open_headings += 1,
             _ => {}
         }
         if matches!(frame.kind, Kind::Quote | Kind::List { .. }) {
@@ -490,6 +554,7 @@ impl Writer<'_> {
             }
             Kind::Code => self.open_code = self.open_code.saturating_sub(1),
             Kind::Cell => self.open_cells = self.open_cells.saturating_sub(1),
+            Kind::Heading(_) => self.open_headings = self.open_headings.saturating_sub(1),
             _ => {}
         }
         if matches!(frame.kind, Kind::Quote | Kind::List { .. }) {
@@ -502,9 +567,33 @@ impl Writer<'_> {
     }
 
     /// Where an address in the page leads, when that is a web address.
-    fn address(&self, written: &str) -> Option<String> {
-        let url = (self.resolve)(written.trim())?;
-        matches!(url.scheme(), "http" | "https").then(|| url.to_string())
+    /// `None` in text, which says no addresses, and past the limits on
+    /// them.
+    fn address(&mut self, written: &str) -> Option<String> {
+        if self.mode == Mode::Text || names_no_page(written) {
+            return None;
+        }
+        if self.left.addresses == 0 {
+            self.cut = true;
+            return None;
+        }
+        let url =
+            (self.resolve)(written.trim()).filter(|url| matches!(url.scheme(), "http" | "https"));
+        let Some(url) = url else {
+            self.left.addresses = self.left.addresses.saturating_sub(written.len());
+            return None;
+        };
+        let address = String::from(url);
+        let fits = address.len() <= self.left.addresses;
+        // One that is left out counts as well.
+        let read = address.len().max(written.len());
+        self.left.addresses = self.left.addresses.saturating_sub(read);
+        if !fits || address.len() > MAX_ADDRESS {
+            self.cut = true;
+            return None;
+        }
+        self.count(address.len());
+        Some(address)
     }
 
     fn open(&mut self, node: NodeRef<'_>, element: &scraper::node::Element, blocky: bool) {
@@ -516,6 +605,11 @@ impl Writer<'_> {
     fn begin(&mut self, node: NodeRef<'_>, element: &scraper::node::Element, blocky: bool) -> bool {
         let name = element.name();
         let mode = self.mode;
+        if self.left.written == 0 {
+            // At the limit nothing more is taken; what is open closes.
+            self.cut = self.cut || (mode == Mode::Markdown && matches!(name, "img" | "hr"));
+            return false;
+        }
         if self.in_pre {
             // Inside text that keeps its white space nothing is a block:
             // a line break is one, everything else is its text.
@@ -589,7 +683,10 @@ impl Writer<'_> {
         // Past the nesting a writer keeps, a quote or a list is the blocks
         // it holds, and so is an item of a list that is.
         let capped = matches!(kind, Kind::Quote | Kind::List { .. }) && self.nesting >= MAX_NESTING;
-        let kind = if capped || (kind == Kind::Item && self.capped > 0) {
+        // So is a heading in a heading, which is a part of the one around
+        // it.
+        let capped_heading = matches!(kind, Kind::Heading(_)) && self.open_headings > 0;
+        let kind = if capped || capped_heading || (kind == Kind::Item && self.capped > 0) {
             Kind::Container
         } else {
             kind
@@ -670,19 +767,22 @@ impl Writer<'_> {
         written.push_str("](");
         written.push_str(&destination(&src));
         written.push(')');
+        self.count(alt.len());
         if let Some(top) = self.top() {
             top.push(&written, false, false);
         }
     }
 
     fn text(&mut self, text: &str) {
-        let (mode, in_pre) = (self.mode, self.in_pre);
+        let (mode, in_pre, most) = (self.mode, self.in_pre, self.left.written);
         let in_code = self.open_code > 0;
-        let Some(top) = self.top() else {
-            return;
-        };
         if in_pre {
-            top.inline.push_str(text);
+            let kept = cut_to(text, most);
+            self.cut = self.cut || kept.len() < text.len();
+            self.count(text.len());
+            if let Some(top) = self.top() {
+                top.inline.push_str(kept);
+            }
             return;
         }
         // A zero-width space is where a line may break, and a byte order
@@ -698,6 +798,11 @@ impl Writer<'_> {
         let trailed = text.ends_with(char::is_whitespace);
         let mut words = String::new();
         for word in text.split_whitespace() {
+            if words.len() + word.len() > most {
+                self.cut = true;
+                self.count(usize::MAX);
+                break;
+            }
             if !words.is_empty() {
                 words.push(' ');
             }
@@ -707,7 +812,10 @@ impl Writer<'_> {
                 words.push_str(word);
             }
         }
-        top.push(&words, led, trailed);
+        self.count(words.len());
+        if let Some(top) = self.top() {
+            top.push(&words, led, trailed);
+        }
     }
 
     /// Hands a finished block to the frame that keeps the blocks of what
@@ -780,6 +888,12 @@ impl Writer<'_> {
                 }
                 _ => inner.to_owned(),
             };
+            // Its address was counted when it began, its text as it came.
+            self.count(if matches!(frame.kind, Kind::Link(Some(_))) {
+                4
+            } else {
+                written.len().saturating_sub(inner.len())
+            });
             if let Some(top) = self.top() {
                 // A `!` right before a link would make an image of it
                 // (`CommonMark` §6.4, QA round three's extract-02).
@@ -802,6 +916,23 @@ impl Writer<'_> {
         }
         let block = self.finish(frame, markdown);
         self.hand_on(block);
+    }
+
+    /// Lists a heading of the content.
+    fn list_heading(&mut self, level: u8, title: &str, id: Option<String>) {
+        if self.headings.len() >= MAX_HEADINGS {
+            self.cut = true;
+            return;
+        }
+        let text = cut_to(title, MAX_HEADING_TEXT).trim_end();
+        self.cut = self.cut || title.len() > MAX_HEADING_TEXT;
+        let id = id.filter(|id| !id.is_empty());
+        self.count(text.len() + id.as_ref().map_or(0, String::len));
+        self.headings.push(Heading {
+            level,
+            text: text.to_owned(),
+            id,
+        });
     }
 
     /// What a block that closed wrote. A block that hands itself to
@@ -836,18 +967,14 @@ impl Writer<'_> {
                         guard_heading_end(title)
                     )
                 } else {
-                    self.headings.push(Heading {
-                        level,
-                        text: title.clone(),
-                        id: frame.id.take().filter(|id| !id.is_empty()),
-                    });
+                    self.list_heading(level, &title, frame.id.take());
                     title
                 }
             }
             Kind::Quote => {
                 let quoted = joined(&frame.blocks);
                 if markdown {
-                    indent(&quoted, "> ", "> ")
+                    self.indented(quoted, "> ", "> ")
                 } else {
                     quoted
                 }
@@ -861,11 +988,8 @@ impl Writer<'_> {
                         } else {
                             "- ".to_owned()
                         };
-                        items.push(indent(
-                            &row.join("\n\n"),
-                            &marker,
-                            &" ".repeat(marker.len()),
-                        ));
+                        let rest = " ".repeat(marker.len());
+                        items.push(self.indented(row.join("\n\n"), &marker, &rest));
                     } else {
                         items.push(row.join("\n"));
                     }
@@ -900,7 +1024,16 @@ impl Writer<'_> {
                     .and_then(|at| self.stack.get_mut(at))
                 {
                     row.header = row.header || frame.header;
-                    row.blocks.push(cell);
+                    let full = row.blocks.len() >= MAX_COLUMNS;
+                    match row.blocks.last_mut() {
+                        Some(last) if full => {
+                            if !last.is_empty() && !cell.is_empty() {
+                                last.push(' ');
+                            }
+                            last.push_str(&cell);
+                        }
+                        _ => row.blocks.push(cell),
+                    }
                     return String::new();
                 }
                 cell
@@ -926,7 +1059,12 @@ impl Writer<'_> {
                 for (number, row) in frame.rows.iter().enumerate() {
                     if markdown {
                         let mut cells: Vec<&str> = row.iter().map(String::as_str).collect();
-                        cells.resize(width, "");
+                        if number == 0 {
+                            // The header is as wide as the widest row, so
+                            // that no reader drops a cell; a shorter row
+                            // stays short (GFM).
+                            cells.resize(width, "");
+                        }
                         lines.push(format!("| {} |", cells.join(" | ")));
                         if number == 0 {
                             lines.push(format!("|{}", " --- |".repeat(width)));
@@ -986,16 +1124,22 @@ fn blocky(root: NodeRef<'_>, dropped: &Dropped) -> HashSet<NodeId> {
 /// against `base`.
 #[cfg(test)]
 pub(crate) fn render(content: &Content<'_>, base: &Url, mode: Mode) -> Rendered {
-    render_with(content, &|href| base.join(href).ok(), mode)
+    render_with(
+        content,
+        &|href| base.join(href).ok(),
+        mode,
+        Limits::default(),
+    )
 }
 
 /// Writes the content of a page in one mode. Addresses in it are resolved
 /// by `resolve`: as the document resolves them, against its base and with
-/// a query in its encoding (F161).
+/// a query in its encoding (F161). No more is written than `limits` say.
 pub(crate) fn render_with(
     content: &Content<'_>,
     resolve: &dyn Fn(&str) -> Option<Url>,
     mode: Mode,
+    limits: Limits,
 ) -> Rendered {
     let mut writer = Writer {
         mode,
@@ -1015,6 +1159,9 @@ pub(crate) fn render_with(
         open_cells: 0,
         nesting: 0,
         capped: 0,
+        open_headings: 0,
+        left: limits,
+        cut: false,
     };
     for part in &content.parts {
         let blocky = blocky(*part, &content.dropped);
@@ -1052,6 +1199,7 @@ pub(crate) fn render_with(
     Rendered {
         text,
         headings: writer.headings,
+        cut: writer.cut,
     }
 }
 

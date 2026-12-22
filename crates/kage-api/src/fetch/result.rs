@@ -752,6 +752,8 @@ pub(crate) enum TruncatedField {
     /// nested hundreds of thousands of elements deep): the document is what
     /// was parsed until then.
     ParseTime,
+    /// What is extracted reached the most an extraction holds.
+    ExtractSize,
 }
 
 /// What a page says (spec §14): read from the document the visit captured,
@@ -808,9 +810,10 @@ pub(crate) struct ExtractView {
     /// On the http path that usually means scripts or a wall.
     pub(crate) thin_content: bool,
     /// Why this is not the whole document, when it is not: `max_body_bytes`
-    /// (the body was cut at the limit) or `parse_time` (the parse stopped
-    /// at its time). Null for a whole one. Read what such a result says of
-    /// the page as said of its first part: `thin_content` and
+    /// (the body was cut at the limit), `parse_time` (the parse stopped at
+    /// its time) or `extract_size` (what is extracted reached the most an
+    /// extraction holds). Null for a whole one. Read what the first two say
+    /// of the page as said of its first part: `thin_content` and
     /// `word_count` count what was read.
     #[serde(default)]
     pub(crate) truncated: Option<TruncatedField>,
@@ -1419,6 +1422,17 @@ mod tests {
 
         assert_eq!(serde_json::to_value(&view).unwrap(), stored);
         assert_eq!(view.title.as_deref(), Some("A page"));
+        for why in [
+            kage_extract::Truncated::MaxBodyBytes,
+            kage_extract::Truncated::ParseTime,
+            kage_extract::Truncated::ExtractSize,
+        ] {
+            let mut cut = extract.clone();
+            cut.truncated = Some(why);
+            let stored = serde_json::to_value(&cut).unwrap();
+            let view = extract_of(Some(&stored)).unwrap();
+            assert_eq!(serde_json::to_value(&view).unwrap(), stored);
+        }
         assert_eq!(view.canonical.as_deref(), Some("https://example.org/a"));
         assert_eq!(view.published_at.as_deref(), Some("2026-10-01T06:00:00Z"));
         assert_eq!(view.opengraph["og:title"], ["A page, shared"]);

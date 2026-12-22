@@ -10,7 +10,8 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, SecondsFormat, Utc};
-use kage_crawl::html::{Document, text_of};
+use ego_tree::iter::Edge;
+use kage_crawl::html::{Document, MAX_ADDRESS, cut_to, text_of};
 use scraper::ElementRef;
 use serde_json::Value;
 
@@ -70,7 +71,8 @@ pub struct Meta {
     pub title: Option<String>,
     /// `<meta name="description">`.
     pub description: Option<String>,
-    /// `<link rel="canonical">`, as an absolute address.
+    /// `<link rel="canonical">`, as an absolute address; one longer than a
+    /// request may name is none.
     pub canonical: Option<String>,
     /// The `lang` of the document, or its `content-language`.
     pub lang: Option<String>,
@@ -100,15 +102,7 @@ fn squeeze(text: &str) -> String {
 
 /// A value of at most [`MAX_META_VALUE`] bytes, cut at a character.
 fn bounded(value: &str) -> String {
-    let value = value.trim();
-    if value.len() <= MAX_META_VALUE {
-        return value.to_owned();
-    }
-    let mut end = MAX_META_VALUE;
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    value[..end].to_owned()
+    cut_to(value.trim(), MAX_META_VALUE).to_owned()
 }
 
 /// A time as a page wrote it, in one spelling: with a zone, in UTC as
@@ -208,7 +202,19 @@ fn rel_has(element: ElementRef<'_>, wanted: &str) -> bool {
 pub fn read(document: &Document) -> Meta {
     let mut meta = Meta::default();
     let mut seen = 0_usize;
-    for element in document.tree().root_element().descendent_elements() {
+    // The JSON-LD block the walk is in.
+    let mut block_open = None;
+    for edge in document.tree().root_element().traverse() {
+        let element = match edge {
+            Edge::Open(node) => ElementRef::wrap(node),
+            Edge::Close(node) => {
+                block_open = block_open.filter(|open| *open != node.id());
+                None
+            }
+        };
+        let Some(element) = element else {
+            continue;
+        };
         let value = element.value();
         match value.name() {
             "title" if meta.title.is_none() => {
@@ -233,7 +239,8 @@ pub fn read(document: &Document) -> Meta {
                     .attr("href")
                     .and_then(|href| document.resolve(href))
                     .filter(|url| matches!(url.scheme(), "http" | "https"))
-                    .map(|url| url.to_string());
+                    .map(String::from)
+                    .filter(|address| address.len() <= MAX_ADDRESS);
             }
             "meta" => {
                 let Some(content) = value.attr("content") else {
@@ -269,6 +276,11 @@ pub fn read(document: &Document) -> Meta {
                         .eq_ignore_ascii_case("application/ld+json")
                 }) =>
             {
+                if block_open.is_some() {
+                    // A part of the block around it.
+                    continue;
+                }
+                block_open = Some(element.id());
                 let block: String = element.text().collect();
                 let parsed = (block.len() <= MAX_JSONLD_BYTES)
                     .then(|| serde_json::from_str::<Value>(block.trim()).ok())
@@ -315,7 +327,7 @@ pub fn read(document: &Document) -> Meta {
 mod tests {
     use std::fmt::Write as _;
 
-    use kage_crawl::html::Document;
+    use kage_crawl::html::{Document, MAX_ADDRESS};
     use serde_json::json;
     use url::Url;
 
@@ -361,6 +373,12 @@ mod tests {
         // The language of a page that says it only in a header-like meta.
         let german = meta(r#"<meta http-equiv="Content-Language" content="de">"#);
         assert_eq!(german.lang.as_deref(), Some("de"));
+        // An address no request can name is none.
+        let long = meta(&format!(
+            r#"<link rel="canonical" href="/{}">"#,
+            "a".repeat(MAX_ADDRESS)
+        ));
+        assert_eq!(long.canonical, None);
         // A base element moves what the canonical link resolves against.
         let based =
             meta(r#"<base href="https://cdn.example/dir/"><link rel="canonical" href="page">"#);
@@ -462,6 +480,15 @@ mod tests {
         let read = meta(&many);
         assert_eq!(read.jsonld.len(), MAX_JSONLD);
         assert_eq!(read.jsonld_skipped, 3);
+
+        // A block in a block is a part of it.
+        let nested = meta(
+            r#"<svg><script type="application/ld+json">[1,<script type="application/ld+json">2]</script></script></svg>"#,
+        );
+        assert_eq!(
+            (nested.jsonld, nested.jsonld_skipped),
+            (vec![json!(1), json!(2)], 0)
+        );
     }
 
     #[test]

@@ -37,6 +37,7 @@
 
 use std::time::{Duration, Instant};
 
+use ego_tree::NodeId;
 use ego_tree::iter::Edge;
 use encoding_rs::Encoding;
 use html5ever::driver::{self, ParseOpts};
@@ -60,13 +61,27 @@ const PARSE_SLICE: usize = 4096;
 /// The most links read from one page; a page with more is cut there.
 pub const MAX_LINKS: usize = 5000;
 
+/// The longest address a request may name, in bytes. A longer `<base href>`
+/// is none. A link to a longer one is read, so that a crawl can say it
+/// skipped it, and is none of an extraction's.
+pub const MAX_ADDRESS: usize = 8 * 1024;
+
+/// The longest text of a link, in bytes; a longer one is cut at a
+/// character.
+pub const MAX_LINK_TEXT: usize = 8 * 1024;
+
+/// The most bytes the links of one page hold together (their addresses,
+/// texts and `rel` tokens); a page with more is cut there.
+pub const MAX_LINK_BYTES: usize = 8 * 1024 * 1024;
+
 /// One link of a page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link {
     /// Where it leads: the `href` resolved against the page's base address,
     /// as it is written, fragment included.
     pub url: Url,
-    /// The text of the link, white space collapsed.
+    /// The text of the link, white space collapsed, at most
+    /// [`MAX_LINK_TEXT`] of it.
     pub text: String,
     /// The tokens of its `rel` attribute, in lower case.
     pub rel: Vec<String>,
@@ -85,7 +100,8 @@ pub struct Page {
     /// Every link to an `http` or `https` address, in document order. A
     /// link that occurs twice is listed twice.
     pub links: Vec<Link>,
-    /// Whether the page held more links than [`MAX_LINKS`].
+    /// Whether the page held more links than are listed: more than
+    /// [`MAX_LINKS`], or than [`MAX_LINK_BYTES`] hold.
     pub links_truncated: bool,
     /// The text a reader sees, white space collapsed.
     pub text: String,
@@ -163,6 +179,34 @@ pub fn text_of(element: ElementRef<'_>) -> String {
     out
 }
 
+/// The start of a text, at most `most` bytes of it, cut at a character.
+pub fn cut_to(text: &str, most: usize) -> &str {
+    if text.len() <= most {
+        return text;
+    }
+    let mut end = most;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// Whether an address written in a page names a scheme that is no web
+/// page's (`mailto:`, `javascript:`, `data:`), told from its start alone:
+/// `false` for one whose scheme does not end there.
+pub fn names_no_page(href: &str) -> bool {
+    let href = cut_to(href, 64).trim_start();
+    let in_a_scheme = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.');
+    let Some(end) = href.find(|c: char| !in_a_scheme(c)) else {
+        return false;
+    };
+    let (scheme, rest) = href.split_at(end);
+    rest.starts_with(':')
+        && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && !scheme.eq_ignore_ascii_case("http")
+        && !scheme.eq_ignore_ascii_case("https")
+}
+
 /// What the walk through the document carries from an element to what is
 /// inside it.
 #[derive(Clone, Copy)]
@@ -184,10 +228,26 @@ impl Inherited {
     };
 }
 
+/// A link the walk is inside of.
+struct OpenLink {
+    element: NodeId,
+    /// Its place in the page's links.
+    index: usize,
+    /// Where its text begins in [`Reader::said`].
+    from: usize,
+}
+
 struct Reader<'a> {
     base: &'a Url,
     encoding: &'static Encoding,
     page: Page,
+    /// The links open around where the walk is, the outermost first.
+    open_links: Vec<OpenLink>,
+    /// The text read since the outermost open link began: the text of
+    /// every open link is a part of it, so none is read twice.
+    said: String,
+    /// How many bytes the page's links may still hold.
+    room: usize,
 }
 
 impl Reader<'_> {
@@ -213,13 +273,15 @@ impl Reader<'_> {
                         };
                         if (name == "a" || name == "area")
                             && let Some(href) = value.attr("href")
-                            && let Some(element) = ElementRef::wrap(node)
                         {
-                            self.link(element, href, here);
+                            self.link(node.id(), value, href, here);
                         }
                         open.push(here);
                     }
                     Node::Text(text) => {
+                        if !self.open_links.is_empty() {
+                            push_text(&mut self.said, text);
+                        }
                         // Text stands in the element that is open around it.
                         let Some(here) = open.last() else {
                             continue;
@@ -236,14 +298,18 @@ impl Reader<'_> {
                 Edge::Close(node) => {
                     if matches!(node.value(), Node::Element(_)) {
                         open.pop();
+                        self.end_link(node.id());
                     }
                 }
             }
         }
     }
 
-    fn link(&mut self, element: ElementRef<'_>, href: &str, here: Inherited) {
-        if self.page.links.len() >= MAX_LINKS {
+    fn link(&mut self, id: NodeId, element: &scraper::node::Element, href: &str, here: Inherited) {
+        if names_no_page(href) {
+            return;
+        }
+        if self.page.links.len() >= MAX_LINKS || self.room == 0 {
             self.page.links_truncated = true;
             return;
         }
@@ -251,33 +317,68 @@ impl Reader<'_> {
         // not part of the address, and its query is written in the
         // document's encoding (F161).
         let Some(url) = join_in(self.base, href.trim(), self.encoding) else {
+            self.room = self.room.saturating_sub(href.len());
             return;
         };
         if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+            self.room = self.room.saturating_sub(href.len());
             return;
         }
-        let rel = element
-            .value()
-            .attr("rel")
-            .map(|rel| {
-                rel.split_ascii_whitespace()
-                    .map(str::to_ascii_lowercase)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let tokens = || {
+            element
+                .attr("rel")
+                .unwrap_or_default()
+                .split_ascii_whitespace()
+        };
+        let holds = url.as_str().len().max(href.len())
+            + tokens()
+                .map(|token| token.len() + size_of::<String>())
+                .sum::<usize>();
+        let fits = holds <= self.room;
+        // One that is left out counts as well.
+        self.room = self.room.saturating_sub(holds);
+        if !fits {
+            self.page.links_truncated = true;
+            return;
+        }
+        self.open_links.push(OpenLink {
+            element: id,
+            index: self.page.links.len(),
+            from: self.said.len(),
+        });
         self.page.links.push(Link {
             url,
-            text: text_of(element),
-            rel,
+            // Known when the link ends.
+            text: String::new(),
+            rel: tokens().map(str::to_ascii_lowercase).collect(),
             hidden: here.hidden,
             furniture: here.furniture,
         });
     }
+
+    /// Gives a link that ends its text.
+    fn end_link(&mut self, element: NodeId) {
+        let Some(ended) = self.open_links.pop_if(|link| link.element == element) else {
+            return;
+        };
+        let text = self.said.get(ended.from..).unwrap_or_default().trim();
+        let kept = cut_to(text, MAX_LINK_TEXT.min(self.room)).trim_end();
+        if text.len().min(MAX_LINK_TEXT) > self.room {
+            self.page.links_truncated = true;
+        }
+        self.room -= kept.len();
+        if let Some(link) = self.page.links.get_mut(ended.index) {
+            kept.clone_into(&mut link.text);
+        }
+        if self.open_links.is_empty() {
+            self.said.clear();
+        }
+    }
 }
 
 /// The address relative links of a document resolve against: its first
-/// `<base href>` when that is an `http` or `https` address, else the address
-/// the document was loaded from.
+/// `<base href>` when that is an `http` or `https` address no longer than
+/// [`MAX_ADDRESS`], else the address the document was loaded from.
 fn base_of(document: &Html, loaded_from: &Url, encoding: &'static Encoding) -> Url {
     document
         .tree
@@ -287,6 +388,7 @@ fn base_of(document: &Html, loaded_from: &Url, encoding: &'static Encoding) -> U
         .and_then(|element| element.value().attr("href"))
         .and_then(|href| join_in(loaded_from, href.trim(), encoding))
         .filter(|base| matches!(base.scheme(), "http" | "https"))
+        .filter(|base| base.as_str().len() <= MAX_ADDRESS)
         .unwrap_or_else(|| loaded_from.clone())
 }
 
@@ -405,10 +507,19 @@ impl Document {
 
     /// What a crawl reads from the page: its links and its text.
     pub fn page(&self) -> Page {
+        self.page_within(MAX_LINK_BYTES)
+    }
+
+    /// [`Document::page`] with another limit on what its links hold
+    /// together.
+    fn page_within(&self, link_bytes: usize) -> Page {
         let mut reader = Reader {
             base: &self.base,
             encoding: self.encoding,
             page: Page::default(),
+            open_links: Vec::new(),
+            said: String::new(),
+            room: link_bytes,
         };
         let root = self.tree.root_element();
         reader.page.title = root
@@ -440,7 +551,10 @@ mod tests {
 
     use scraper::Html;
 
-    use super::{Document, MAX_LINKS, PARSE_BUDGET, Page, read};
+    use super::{
+        Document, MAX_ADDRESS, MAX_LINK_TEXT, MAX_LINKS, PARSE_BUDGET, Page, cut_to, names_no_page,
+        read,
+    };
 
     fn page(html: &str) -> Page {
         read(
@@ -685,6 +799,100 @@ mod tests {
             read.links.last().unwrap().url.path(),
             format!("/p{}", MAX_LINKS - 1)
         );
+    }
+
+    #[test]
+    fn an_address_longer_than_a_request_may_name_is_a_link_and_no_base() {
+        let start = "https://shop.example/";
+        let fits = "a".repeat(MAX_ADDRESS - start.len());
+        // A crawl counts a link it cannot follow as skipped, so it is told
+        // of it (F139).
+        let read = page(&format!(
+            "<a href=\"/{fits}a\">long</a><a href=\"/b\">b</a>"
+        ));
+        let lengths: Vec<usize> = hrefs(&read).iter().map(|href| href.len()).collect();
+        assert_eq!(lengths, [MAX_ADDRESS + 1, start.len() + 1]);
+        assert!(!read.links_truncated);
+        let based = page(&format!("<base href=\"/{fits}a/\"><a href=\"x\">x</a>"));
+        assert_eq!(hrefs(&based), ["https://shop.example/catalogue/x"]);
+        assert!(!based.links_truncated);
+    }
+
+    #[test]
+    fn a_scheme_that_is_no_web_pages_is_told_from_the_start_of_an_address() {
+        for other in [
+            "mailto:a@b.example",
+            " JavaScript:void(0)",
+            "data:,x",
+            "a.b+c-d:e",
+        ] {
+            assert!(names_no_page(other), "{other}");
+        }
+        for page in [
+            "http://a.example/",
+            " HTTPS://a.example/",
+            "/a:b",
+            "a/b:c",
+            "?q=a:b",
+            "#a:b",
+            "a",
+            "",
+            ":a",
+            "1a:b",
+        ] {
+            assert!(!names_no_page(page), "{page}");
+        }
+    }
+
+    #[test]
+    fn a_links_text_is_what_stands_in_it() {
+        let read = page(
+            r#"<p>before <a href="/outer"> the <b>out</b>er
+            <span><svg><a href="/inner">inner  one</a></svg></span> end </a> after
+            <a href="/empty"></a><a href="/last">la<i>st</i></a><map><area href="/area"></map>"#,
+        );
+        let texts: Vec<(&str, &str)> = read
+            .links
+            .iter()
+            .map(|link| (link.url.path(), link.text.as_str()))
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                ("/outer", "the out er inner one end"),
+                ("/inner", "inner one"),
+                ("/empty", ""),
+                ("/last", "la st"),
+                ("/area", ""),
+            ]
+        );
+        let long = page(&format!(
+            "<a href=\"/a\">{}</a>",
+            "\u{e9}".repeat(MAX_LINK_TEXT)
+        ));
+        assert_eq!(long.links[0].text, "\u{e9}".repeat(MAX_LINK_TEXT / 2));
+        assert!(!long.links_truncated);
+        assert_eq!(cut_to("a\u{e9}", 2), "a");
+        assert_eq!(cut_to("a\u{e9}", 3), "a\u{e9}");
+    }
+
+    #[test]
+    fn the_links_of_a_page_hold_so_much_together_and_no_more() {
+        let loaded_from = Url::parse("https://a.example/").unwrap();
+        let html = r#"<a href="/1">one</a><a href="/2" rel="x">two</a><a href="/3">three</a>"#;
+        let document = Document::parse(html, &loaded_from);
+        let first = "https://a.example/1".len() + "one".len();
+        let second = first + 1 + size_of::<String>();
+        let read = |most: usize| {
+            let page = document.page_within(most);
+            let texts = page.links.into_iter().map(|link| link.text);
+            (texts.collect::<Vec<_>>().join(" "), page.links_truncated)
+        };
+        assert_eq!(read(1000), ("one two three".to_owned(), false));
+        assert_eq!(read(first + second), ("one two".to_owned(), true));
+        assert_eq!(read(first + second - 1), ("one tw".to_owned(), true));
+        assert_eq!(read(first + 1), ("one".to_owned(), true));
+        assert_eq!(read(0), (String::new(), true));
     }
 
     #[test]

@@ -3320,7 +3320,8 @@ most 5000, with `links_truncated`), `headings` (`level`, `text`, `id`),
 `text` and `markdown` (the main content), `word_count`, `thin_content`,
 `truncated` (null for a whole document; `max_body_bytes` when the body
 was cut at the limit, §9, `parse_time` when the parse stopped at its time:
-what is said of the page is said of its first part, F122). The request's
+what is said of the page is said of its first part, F122; `extract_size`
+when what is extracted reached the most an extraction holds). The request's
 `extract: { markdown, links }`, both true unless said, leaves either out.
 What a reader can see is the browser's word at levels 2 and 3: the
 browser is asked for the links of its document with whether each is shown
@@ -3353,7 +3354,8 @@ chosen element is one of three or more alike (the posts of a thread) the
 others are content too, and a figure between two parts of the content
 belongs to it. The markdown is written by the same walk as the text:
 headings, nested lists, fenced code with its language, GFM tables with a
-header row, absolute links. It says what the page says: every character
+header row as wide as the widest one (a shorter row stays short), absolute
+links. It says what the page says: every character
 that would be read as markdown where it is text is escaped (`~` and an
 `&` that would read as an entity among them), a parenthesis or a
 backslash in a link's or an image's address is escaped, and a `|` in code

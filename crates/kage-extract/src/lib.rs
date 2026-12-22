@@ -22,11 +22,12 @@ mod render;
 pub mod robots;
 
 pub use kage_crawl::html::Document;
+use kage_crawl::html::MAX_ADDRESS;
 use kage_crawl::site;
 use serde::{Deserialize, Serialize};
 
 use crate::meta::Named;
-use crate::render::Mode;
+use crate::render::{Limits, Mode, Rendered};
 
 /// Name of this crate as recorded in its manifest.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
@@ -57,6 +58,9 @@ pub enum Truncated {
     /// The parse stopped at its time (F147): the document is what was
     /// parsed until then.
     ParseTime,
+    /// What is extracted reached the most an extraction holds: the
+    /// document is whole.
+    ExtractSize,
 }
 
 /// A link of a page that a reader can see.
@@ -137,7 +141,8 @@ pub struct Extract {
     /// The links a reader can see, in document order; `None` when they
     /// were not asked for.
     pub links: Option<Vec<Link>>,
-    /// Whether the page held more links than are listed.
+    /// Whether the page held more links than are listed: too many, too much
+    /// together, or one to an address that is too long.
     pub links_truncated: bool,
     /// The headings of the main content, in order.
     pub headings: Vec<Heading>,
@@ -152,7 +157,8 @@ pub struct Extract {
     /// is a page scripts would have filled, or a wall.
     pub thin_content: bool,
     /// Why this is not the whole document, when it is not: its body was
-    /// cut, or its parse stopped at its time. `None` for a whole one.
+    /// cut, its parse stopped at its time, or the extraction reached the
+    /// most it holds. `None` for a whole one.
     #[serde(default)]
     pub truncated: Option<Truncated>,
 }
@@ -235,15 +241,24 @@ fn same_address(url: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn found(content: &content::Content<'_>, document: &Document, markdown: bool) -> MainContent {
+/// Writes the main content, and says whether something of it was left out
+/// at a limit.
+fn found(
+    content: &content::Content<'_>,
+    document: &Document,
+    markdown: bool,
+) -> (MainContent, bool) {
     let resolve = |href: &str| document.resolve(href);
-    let text = render::render_with(content, &resolve, Mode::Text);
-    MainContent {
-        markdown: if markdown {
-            render::render_with(content, &resolve, Mode::Markdown).text
-        } else {
-            String::new()
-        },
+    let write = |mode| render::render_with(content, &resolve, mode, Limits::default());
+    let text = write(Mode::Text);
+    let markdown = if markdown {
+        write(Mode::Markdown)
+    } else {
+        Rendered::default()
+    };
+    let cut = text.cut || markdown.cut;
+    let main = MainContent {
+        markdown: markdown.text,
         text: text.text,
         headings: text
             .headings
@@ -254,27 +269,34 @@ fn found(content: &content::Content<'_>, document: &Document, markdown: bool) ->
                 id: heading.id,
             })
             .collect(),
-    }
+    };
+    (main, cut)
 }
 
 /// Finds the main content of a page and writes it as text and as markdown.
 pub fn main_content(document: &Document) -> MainContent {
     let content = content::find(document.tree().tree.root());
-    found(&content, document, true)
+    found(&content, document, true).0
 }
 
 /// Extracts everything `include: ["extract"]` returns from a page.
 pub fn extract(document: &Document, options: &Options) -> Extract {
     let meta = meta::read(document);
     let content = content::find(document.tree().tree.root());
-    let main = found(&content, document, options.markdown);
+    let (main, cut) = found(&content, document, options.markdown);
     let (links, links_truncated) = if options.links {
         let page = document.page();
+        let mut left_out = page.links_truncated;
         let links = page
             .links
             .into_iter()
-            // A link the markup hides is one nobody can follow.
-            .filter(|link| !link.hidden)
+            // A link the markup hides is one nobody can follow, and so is
+            // one to an address no request can name.
+            .filter(|link| {
+                let fits = link.url.as_str().len() <= MAX_ADDRESS;
+                left_out = left_out || !(link.hidden || fits);
+                !link.hidden && fits
+            })
             .map(|link| Link {
                 same_site: site::same(&link.url, document.loaded_from()),
                 url: link.url.into(),
@@ -282,7 +304,7 @@ pub fn extract(document: &Document, options: &Options) -> Extract {
                 rel: link.rel,
             })
             .collect();
-        (Some(links), page.links_truncated)
+        (Some(links), left_out)
     } else {
         (None, false)
     };
@@ -306,7 +328,11 @@ pub fn extract(document: &Document, options: &Options) -> Extract {
         markdown: options.markdown.then_some(main.markdown),
         word_count: u64::try_from(word_count).unwrap_or(u64::MAX),
         thin_content: word_count < options.thin_words,
-        truncated: document.cut().then_some(Truncated::ParseTime),
+        truncated: if document.cut() {
+            Some(Truncated::ParseTime)
+        } else {
+            cut.then_some(Truncated::ExtractSize)
+        },
     }
 }
 
@@ -314,7 +340,9 @@ pub fn extract(document: &Document, options: &Options) -> Extract {
 mod tests {
     use url::Url;
 
-    use super::{CRATE_NAME, Document, Options, Truncated, extract, main_content};
+    use super::{
+        CRATE_NAME, Document, MAX_ADDRESS, Options, Truncated, extract, main_content, render,
+    };
 
     fn document(html: &str) -> Document {
         Document::parse(
@@ -581,6 +609,32 @@ mod tests {
             super::same_address("https://a.example/%5e%7C%2f%zz%"),
             "https://a.example/^|%2F%zz%"
         );
+    }
+
+    #[test]
+    fn an_extraction_that_reached_its_limit_says_so() {
+        let words = "word ".repeat(render::MAX_HEADING_TEXT / 5 + 1);
+        let page = format!("{}<h2>{words}</h2></main>", "<main><p>a</p>");
+        let extracted = extract(&document(&page), &Options::default());
+        assert_eq!(extracted.truncated, Some(Truncated::ExtractSize));
+        assert!(extracted.text.ends_with(words.trim_end()));
+        let json = serde_json::to_value(&extracted).unwrap();
+        assert_eq!(json["truncated"], "extract_size");
+    }
+
+    #[test]
+    fn a_link_no_request_can_name_is_left_out_and_said() {
+        let path = "a".repeat(MAX_ADDRESS);
+        let links = |attribute: &str| {
+            let page = format!("<a href=\"/{path}\"{attribute}>long</a> <a href=\"/b\">b</a>");
+            let extracted = extract(&document(&page), &Options::default());
+            let urls = extracted.links.unwrap().into_iter().map(|link| link.url);
+            (urls.collect::<Vec<_>>(), extracted.links_truncated)
+        };
+        let kept = vec!["https://www.shop.example/b".to_owned()];
+        assert_eq!(links(""), (kept.clone(), true));
+        // A hidden one was none to begin with.
+        assert_eq!(links(" hidden"), (kept, false));
     }
 
     /// F147: a document whose parse stopped at its time says so; a whole
