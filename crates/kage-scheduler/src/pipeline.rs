@@ -596,6 +596,24 @@ async fn waited<T>(
     }
 }
 
+/// How an attempt arrives. A browser's first one clicks the link its request
+/// names. Any later one has its address typed: the attempt before it may
+/// have left the page that holds the link, and to go back to it asks the
+/// site for the address a script of it wrote last, which nobody looked at
+/// (F53). The http path has no tab to go back in, and leaves a browser's
+/// where it was.
+fn arrival_of(course: &Course, render: Render) -> Option<Arrival> {
+    let moved = render == Render::Browser
+        && course
+            .attempts
+            .iter()
+            .any(|attempt| attempt.render == Render::Browser);
+    match &course.order.arrival {
+        Some(Arrival::Link { .. }) if moved => Some(Arrival::Typed),
+        arrival => arrival.clone(),
+    }
+}
+
 /// The addresses an attempt went through before its `final_url`, as it is
 /// stored: what a request taken up again judges before it asks anything
 /// (F53). Empty when no response came, or none but to the address asked
@@ -2648,7 +2666,7 @@ impl Pipeline {
             max_body_bytes: Some(self.body_limit(course.order.max_body_bytes)),
             hop_rules: self.hop_rules(course, Some(persona.id)),
             flow: course.order.flow.clone(),
-            arrival: course.order.arrival.clone(),
+            arrival: arrival_of(course, dispatch.render),
             tab: course.order.tab.clone(),
             // The recognisers in force now: a reload reaches the next
             // attempt (F89).

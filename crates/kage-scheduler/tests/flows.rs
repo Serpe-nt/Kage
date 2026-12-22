@@ -894,15 +894,22 @@ async fn a_persona_that_cools_at_a_flows_later_site_does_not_run_the_flow() {
 /// attempt is under way, after the executor took its mark of the
 /// forwarder's denials, and before the flow is answered (F102).
 fn refuse_hidden(lab: &Lab) -> OnFlow {
+    refuses(lab, false)
+}
+
+/// [`refuse_hidden`], or the refusal of that name for having no address.
+fn refuses(lab: &Lab, unresolved: bool) -> OnFlow {
     let denials = std::sync::Arc::clone(lab.forwarder.denials());
     let personas: Vec<_> = lab.personas.iter().map(|persona| persona.id).collect();
     OnFlow(Box::new(move || {
         for persona in personas {
-            denials.record(
-                kage_scheduler::Caller::Persona(persona),
-                "hidden.kage.test",
-                "hidden.kage.test resolves to 10.0.0.9, in Private",
-            );
+            let caller = kage_scheduler::Caller::Persona(persona);
+            if unresolved {
+                denials.record_unresolved(caller, HIDDEN, "hidden.kage.test has no address");
+            } else {
+                let reason = "hidden.kage.test resolves to 10.0.0.9, in Private";
+                denials.record(caller, HIDDEN, reason);
+            }
         }
     }))
 }
@@ -968,6 +975,81 @@ async fn a_flow_whose_address_the_forwarder_refused_is_ssrf_denied_at_once() {
     assert_eq!(failed.attempts[0].outcome, Outcome::ProviderError);
     assert_eq!(failed.attempts.len(), 2);
     lab.shut_down().await;
+}
+
+/// F53: a name with no address, as the forwarder refuses it under
+/// `security.resolve_on_host`, is the guard's refusal where the request
+/// asked for it, and a site that is not there where a page only led to it.
+/// One refused for its address is the guard's either way.
+#[tokio::test]
+async fn a_name_with_no_address_is_a_refusal_only_where_the_request_itself_asked_for_it() {
+    let start = site("/start");
+    let hidden = format!("http://{HIDDEN}/admin");
+    let gone = json!({
+        "final_url": hidden, "status": null, "dom_html": null,
+        "error": {
+            "code": "navigation_failed", "message": "net::ERR_CONNECTION_CLOSED",
+            "net_error": "ERR_CONNECTION_CLOSED",
+        },
+    });
+    let mut led = gone.clone();
+    led["documents"] = json!([start, hidden]);
+    led["documents_unanswered"] = json!([1]);
+    let page = |url: &str| FetchOrder::get(url::Url::parse(url).unwrap(), Priority::Sync);
+    let ends = |mut at: Value| {
+        at["url"] = json!(start);
+        json!({ "fail": { "index": 1, "error": "navigation_failed: gone" }, "final": at })
+    };
+    let goes = |step: Value| flow(&json!([{ "action": "goto", "url": start }, step]));
+    let click = json!({ "action": "click", "selector": "a.admin" });
+    let goto = json!({ "action": "goto", "url": hidden });
+    for (what, unresolved, order, answer, denied) in [
+        ("a page led there", true, page(&start), led.clone(), false),
+        (
+            "a page led to an address",
+            false,
+            page(&start),
+            led.clone(),
+            true,
+        ),
+        ("the request's own", true, page(&hidden), gone.clone(), true),
+        (
+            "a click led there",
+            true,
+            goes(click.clone()),
+            ends(led.clone()),
+            false,
+        ),
+        (
+            "a click led to an address",
+            false,
+            goes(click),
+            ends(led.clone()),
+            true,
+        ),
+        ("the flow's own goto", true, goes(goto), ends(led), true),
+    ] {
+        let mut lab = Lab::start(2, 149, BROWSER_FAST).await;
+        let refusing = refuses(&lab, unresolved);
+        let of_flow = order.flow.is_some();
+        lab.chromium.with(|sidecar| {
+            if of_flow {
+                sidecar.next_flows.push_back(answer);
+            } else {
+                sidecar.next_pages.push_back(answer);
+            }
+            sidecar.on_flow = Some(refusing);
+        });
+        let report = lab.pipeline.fetch(order).await.unwrap();
+        let first = report.attempts[0].outcome;
+        let expected = if denied {
+            Outcome::SsrfDenied
+        } else {
+            Outcome::ProviderError
+        };
+        assert_eq!(first, expected, "{what}: {:?}", report.attempts[0].reason);
+        lab.shut_down().await;
+    }
 }
 
 #[tokio::test]

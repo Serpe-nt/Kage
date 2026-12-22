@@ -1050,6 +1050,10 @@ document.getElementById('f').addEventListener('submit', (event) => {
   // What the site answers where the browser asks for that address after all:
   // it goes back to the page and kept nothing of it.
   '/pushes/private': (_req, res) => html(res, page('Private', '<p><a href="/landing">On from here</a></p>')),
+  // A page that sends the tab to an address slow to answer, and to another
+  // one before it did: the first never answers.
+  '/breaks-off': (_req, res) =>
+    html(res, page('Breaks off', '<h1>Breaks off</h1><script>addEventListener("load", () => setTimeout(() => { location.href = "/slow?ms=20000"; setTimeout(() => { location.href = "/landing"; }, 500); }, 100));</script>')),
   // A page that goes back to the one before it in the tab.
   '/goes-back': (_req, res) =>
     html(res, page('Goes back', '<h1>Goes back</h1><script>addEventListener("load", () => setTimeout(() => history.back(), 300));</script>')),

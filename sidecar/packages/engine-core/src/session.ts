@@ -625,6 +625,16 @@ const READ_SHOWN = `(() => {
   const from = entry && typeof entry.name === 'string' && entry.name !== '' ? entry.name : null;
   return { from, born: performance.timeOrigin };
 })()`;
+
+/** A document the main frame asked for, or shows, and whether an answer to it was heard. */
+interface AskedDocument {
+  readonly url: string;
+  answered: boolean;
+}
+
+/** Stands in `documents` for an address the list cannot name: no address, so that Kage refuses the page. */
+const OVERLONG_DOCUMENT = `an address of more than ${String(MAX_URL_LENGTH)} characters`;
+
 /** Words of the text nodes inside the viewport; a few thousand nodes at most are looked at. */
 const READ_WORDS = `(() => {
   if (!document.body) return 0;
@@ -1439,7 +1449,9 @@ export class PageSession {
    * browser asked the site for, and none that only a script wrote into the
    * address bar (F53).
    */
-  private documentsSince: string[] = [];
+  private documentsSince: AskedDocument[] = [];
+  /** The document each request of the main frame asked for, to note its answer. */
+  private readonly documentOf = new WeakMap<DriverRequest, AskedDocument>();
   /** Whether the tab asked for more documents since the request began than are kept. */
   private documentsCut = false;
   /**
@@ -1999,11 +2011,14 @@ export class PageSession {
         try {
           if (asked.isNavigationRequest() && asked.frame() === this.page.mainFrame()) {
             this.documentsAsked += 1;
-            this.askedForDocument(asked.url());
-            this.document.sentTo = asked.url();
             // A redirect's next hop goes on with the wait of its chain: the
             // hops of one navigation are one wait (review of #112).
             const before = asked.redirectedFrom();
+            const document = this.askedForDocument(asked.url());
+            if (document !== null) {
+              this.documentOf.set(asked, document);
+            }
+            this.document.sentTo = asked.url();
             const sending = this.sending;
             const carried = sending !== null && before !== null && before === sending.request;
             this.sending = carried
@@ -2169,6 +2184,7 @@ export class PageSession {
    */
   private saves(address: string): void {
     this.arrived(address);
+    this.answeredDocument(address);
     const state = this.document;
     if (state.settled === this.documentsAsked) {
       // The tab was sent nowhere since it shows the page: a frame's file,
@@ -2789,23 +2805,85 @@ export class PageSession {
   }
 
   /**
-   * Notes a document the main frame asked for, or the one it shows. One
-   * the result could not name (too many, or too long an address) marks the
-   * list as cut, and Kage judges the address shown as asked for besides.
+   * Notes a document the main frame asked for, or the one it shows; `null`
+   * for none the list names: a page Kage loads to start from, and what is no
+   * web address. A link to an app (`tel:`, `whatsapp:`) is announced as a
+   * document by Chrome, which hands it on or drops it: nobody was asked. The
+   * latest document always has its place, since the page is read from it: it
+   * takes that of the one before where the list is full, and an address
+   * longer than a result may name gives way to the next one. Either marks
+   * the list as cut.
    */
-  private askedForDocument(address: string): void {
+  private askedForDocument(address: string): AskedDocument | null {
     const asked = withoutFragment(address);
-    if (this.entering === 'loads') {
-      return;
+    if (this.entering === 'loads' || !/^https?:\/\//i.test(asked)) {
+      return null;
     }
-    if (this.documentsSince.at(-1) === asked) {
-      return;
+    const list = this.documentsSince;
+    const latest = list.at(-1);
+    if (latest?.url === asked) {
+      return latest;
     }
-    if (this.documentsSince.length >= MAX_PAGE_DOCUMENTS || asked.length > MAX_URL_LENGTH) {
+    if (
+      latest !== undefined &&
+      (latest.url.length > MAX_URL_LENGTH || list.length >= MAX_PAGE_DOCUMENTS)
+    ) {
+      list.pop();
+      this.documentsCut = true;
+      const before = list.at(-1);
+      if (before?.url === asked) {
+        return before;
+      }
+    }
+    const document = { url: asked, answered: false };
+    list.push(document);
+    return document;
+  }
+
+  /** Notes that the document last asked for at `address` was answered. */
+  private answeredDocument(address: string): void {
+    const document = this.documentsSince.filter((one) => one.url === address).at(-1);
+    if (document !== undefined) {
+      document.answered = true;
+    }
+  }
+
+  /** Notes the document the page shows by the browser's own record: it was answered, whoever asked. */
+  private showsDocument(from: string | null): void {
+    if (from === null) {
       this.documentsCut = true;
       return;
     }
-    this.documentsSince.push(asked);
+    const document = this.askedForDocument(from);
+    if (document !== null) {
+      document.answered = true;
+    }
+  }
+
+  /**
+   * The documents as a result names them, whose address is `finalUrl`. The
+   * document that was read may have an address longer than the result may
+   * name: `final_url` names it, or, where a script wrote another one over
+   * it, words Kage reads as no address and refuses.
+   */
+  private namedDocuments(
+    finalUrl: string,
+  ): Pick<PageResult, 'documents' | 'documents_truncated' | 'documents_unanswered'> {
+    const list = [...this.documentsSince];
+    const latest = list.at(-1);
+    let cut = this.documentsCut;
+    if (latest !== undefined && latest.url.length > MAX_URL_LENGTH) {
+      cut = true;
+      list.pop();
+      if (latest.answered && withoutFragment(finalUrl) !== latest.url) {
+        list.push({ url: OVERLONG_DOCUMENT, answered: true });
+      }
+    }
+    return {
+      documents: list.map((document) => document.url),
+      documents_truncated: cut,
+      documents_unanswered: list.flatMap((document, at) => (document.answered ? [] : [at])),
+    };
   }
 
   private onResponse(response: DriverResponse): void {
@@ -2826,6 +2904,10 @@ export class PageSession {
     }
     if (navigation) {
       this.hopAnswers.set(asked, response);
+      const document = this.documentOf.get(asked);
+      if (document !== undefined) {
+        document.answered = true;
+      }
       const address = plainAddress(response.url());
       if (address !== null) {
         // Said again, an address moves to the end: the latest stay.
@@ -4328,18 +4410,16 @@ export class PageSession {
     // page where the document it asked for was a file. No script can change
     // where a document was loaded from, so that an address the page shows
     // besides is one a script only wrote (F53).
-    if (loaded && this.entering === null) {
-      const from = await this.read<{ from: string | null }>(READ_SHOWN, hold).then(
-        (document) => document.from ?? null,
-        () => null,
-      );
-      if (from === null) {
-        this.documentsCut = true;
-      } else {
-        this.askedForDocument(from);
-      }
+    const whichShown = () =>
+      this.read<{ from: string | null; born: number }>(READ_SHOWN, hold).catch(() => null);
+    const listing = loaded && this.entering === null;
+    const latest = this.documentsSince.at(-1);
+    const readFrom = listing ? await whichShown() : null;
+    const movedAlready = this.documentsSince.at(-1) !== latest;
+    if (listing) {
+      this.showsDocument(readFrom?.from ?? null);
     }
-    const documents = [...this.documentsSince];
+    const listed = this.documentsSince.at(-1);
     let domHtml: string | null = null;
     let domTruncated = false;
     if (options.dom && loaded) {
@@ -4449,6 +4529,18 @@ export class PageSession {
         );
       }
     }
+    // The page may have moved while it was read: what was read is then of a
+    // document this cannot tell from the others (the review of #124's
+    // follow-up).
+    if (listing && (movedAlready || this.documentsSince.at(-1) !== listed)) {
+      this.documentsCut = true;
+    } else if (listing && this.unreadable(hold) === null) {
+      const still = await whichShown();
+      if (still?.born !== readFrom?.born || still?.from !== readFrom?.from) {
+        this.documentsCut = true;
+        this.showsDocument(still?.from ?? null);
+      }
+    }
     // Why the page went unread by the end of the capture: it stopped
     // answering (F103), or the tab waits for a document that did not come
     // in time, which is that address's timeout (flow-01).
@@ -4458,17 +4550,28 @@ export class PageSession {
     const unread = unanswering ?? this.unreadable(hold);
     // A file the browser saved did answer, and what failed since is the
     // page's: it is not booked to the file's site (the review of #119).
-    const savedThere =
-      savedAt !== null && unansweredUrl !== null && withoutFragment(unansweredUrl) === savedAt;
     const answeredByFile =
-      (extra.error !== null || extra.failed === true || unread !== null) && savedThere;
+      (extra.error !== null || extra.failed === true || unread !== null) &&
+      savedAt !== null &&
+      unansweredUrl !== null &&
+      withoutFragment(unansweredUrl) === savedAt;
+    const finalUrl =
+      failedThere || refusedTo !== null
+        ? (sentTo ?? url)
+        : (unshownAt ??
+          (empty || unseen ? withoutFragment(response?.url() ?? url) : loaded ? shown : url));
+    // Answers only the browser's debugger heard, whose driver names no
+    // response: a redirect, an error the browser replaced with its own page
+    // (F204) and a `304` it kept no page for.
+    for (const hop of redirects) {
+      this.answeredDocument(withoutFragment(hop.url));
+    }
+    if (unshownAt !== null || replacedStatus !== null) {
+      this.answeredDocument(unshownAt ?? withoutFragment(sentTo ?? url));
+    }
     return {
       url,
-      final_url:
-        failedThere || refusedTo !== null
-          ? (sentTo ?? url)
-          : (unshownAt ??
-            (empty || unseen ? withoutFragment(response?.url() ?? url) : loaded ? shown : url)),
+      final_url: finalUrl,
       status: shownHead?.status ?? response?.status() ?? replacedStatus ?? unshown?.status ?? null,
       http_version:
         response === null || unanswering !== null
@@ -4531,14 +4634,11 @@ export class PageSession {
       behavior: extra.behavior,
       links: unread === null ? (links?.links ?? null) : null,
       links_truncated: unread === null && (links?.truncated ?? false),
-      documents,
-      documents_truncated: this.documentsCut,
+      ...this.namedDocuments(finalUrl),
       // The address a step was failed for wins over where the page sent the
       // tab since, still unanswered: the timeout is booked to the address
       // that ran out, not to the next (F265).
       unanswered_url: namedStill ?? (answeredByFile ? null : unansweredUrl),
-      // Said of the address above alone: a step's own never answered.
-      unanswered_saved: namedStill === null && savedThere && !answeredByFile,
     };
   }
 

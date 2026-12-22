@@ -670,23 +670,27 @@ describe('findBreakingChanges', () => {
     // its last document, and no document a script or a refresh asked for.
     const before = structuredClone(now);
     const schemas = before.components['schemas'] as Record<string, JsonObject>;
-    delete properties(schemas['PageResult'])['documents'];
-    delete properties(schemas['PageResult'])['documents_truncated'];
-    delete properties(schemas['PageResult'])['unanswered_saved'];
+    const added = ['documents', 'documents_truncated', 'documents_unanswered'];
+    for (const field of added) {
+      Reflect.deleteProperty(properties(schemas['PageResult']), field);
+    }
     before.info['version'] = '1.10.0';
     const current = now.components['schemas'] as Record<string, JsonObject>;
     // Optional in an answer, so that a Kage of 1.11.0 reads a page of a
     // sidecar of before: it judges the address shown then (F53).
     const page = named(current, 'PageResult');
-    expect(page['required'] ?? []).not.toContain('documents');
-    expect(page['required'] ?? []).not.toContain('documents_truncated');
-    expect(page['required'] ?? []).not.toContain('unanswered_saved');
+    for (const field of added) {
+      expect(properties(page)).toHaveProperty(field);
+      expect(page['required'] ?? []).not.toContain(field);
+    }
     expect(properties(page)['documents']).toMatchObject({ type: 'array', maxItems: 64 });
     expect(checkBreaking(before, now)).toEqual({ changes: [], majorBumped: false, ok: true });
     const removed = findBreakingChanges(now, before).map(
       (change) => `${change.where}: ${change.what}`,
     );
-    expect(removed.some((line) => line.endsWith('documents: is no longer returned'))).toBe(true);
+    for (const field of added) {
+      expect(removed.some((line) => line.endsWith(`${field}: is no longer returned`))).toBe(true);
+    }
   });
 
   it('compares a schema used twice only once per direction', () => {

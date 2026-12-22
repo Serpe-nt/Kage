@@ -119,7 +119,8 @@ pub fn check_capture(
         .find(|url| !is_local(url));
     match first {
         Some(first) => check_from(first, result, policy, max_redirects),
-        None => Ok(()),
+        // What it shows is local, but the tab may have been elsewhere.
+        None => check_documents(result, policy, 0),
     }
 }
 
@@ -185,12 +186,19 @@ fn check_from(
             reason: SsrfDenial::InvalidUrl(UNSAID_LOCATION.to_owned()),
         });
     }
-    let listed = result.documents.iter().flatten();
-    if let Some(unread) = listed.into_iter().find(|url| Url::parse(url).is_err()) {
-        // The browser went there, and nobody can say where that is.
+    check_documents(result, policy, hop + 1)
+}
+
+/// Checks the documents a page's tab went through ([`document_hops`]),
+/// whatever came of them: each was asked for. `hop` numbers one that is no
+/// address: the browser went there, and nobody can say where that is.
+fn check_documents(result: &PageResult, policy: SsrfPolicy, hop: usize) -> Result<(), DeniedHop> {
+    let mut listed = result.documents.iter().flatten();
+    if let Some(unread) = listed.find(|url| Url::parse(url).is_err()) {
         return Err(DeniedHop {
-            hop: hop + 1,
-            url: unread.clone(),
+            hop,
+            // The page whose tab it was: what is listed names nothing.
+            url: result.url.clone(),
             reason: SsrfDenial::InvalidUrl(unread.clone()),
         });
     }
@@ -284,19 +292,21 @@ fn hops_from(start: &str, result: &PageResult) -> Vec<(usize, Url)> {
 
 /// The documents a page's tab asked for (`documents`, since contract
 /// 1.11.0) and that are no hop of the page's chain, numbered after those: a
-/// page a script sent the tab through may be none of them. They are checked one by one
-/// and are no redirects, so that none counts against their limit. A local
-/// document asked the network for nothing, and one that is no address is
-/// refused by the check of the chain. Under
-/// `security.resolve_on_host` the attempt executor resolves them as it does
-/// the chain's.
+/// page a script sent the tab through may be none of them. They are checked
+/// one by one and are no redirects, so that none counts against their
+/// limit. Only web addresses: a local document asked the network for
+/// nothing, and neither did a link to an app (`tel:`, `whatsapp:`), which
+/// Chrome announces and then hands on or drops; a server's redirect to
+/// another scheme is refused as a hop of the chain. One that is no address
+/// is refused by the check itself. Under `security.resolve_on_host` the
+/// attempt executor resolves them as it does the chain's.
 pub fn document_hops(result: &PageResult) -> Vec<(usize, Url)> {
     let mut hops = capture_hops(result);
     let chain = hops.len();
     let listed = result.documents.iter().flatten();
     for url in listed.filter_map(|url| Url::parse(url).ok()) {
         let known = hops.iter().any(|(_, hop)| same_document(hop, &url));
-        if !known && !LOCAL_SCHEMES.contains(&url.scheme()) {
+        if !known && is_web(&url) {
             hops.push((hops.len(), url));
         }
     }
@@ -310,7 +320,52 @@ pub fn document_hops(result: &PageResult) -> Vec<(usize, Url)> {
 /// as it does the chain's.
 pub fn unanswered_hop(result: &PageResult) -> Option<(usize, Url)> {
     let url = Url::parse(result.unanswered_url.as_deref()?).ok()?;
-    matches!(url.scheme(), "http" | "https").then(|| (capture_hops(result).len(), url))
+    is_web(&url).then(|| (capture_hops(result).len(), url))
+}
+
+/// Whether a URL is one a site can be asked for.
+fn is_web(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+}
+
+/// The addresses a page's tab asked for and that never answered, besides
+/// the one that was asked for, each once: the documents the sidecar heard
+/// no answer to (`documents_unanswered`, since contract 1.11.0), the one
+/// under way at the capture (`unanswered_url`), and the address of a page
+/// the browser could not load, which failed with no status. An address a
+/// document of the list was answered at is none of them. Nothing was read
+/// there: only what is known already speaks of it (spec §14, F53), and a
+/// name of its that does not resolve is a site that does not answer. The
+/// guard judges it like any other.
+pub fn unanswered_addresses(result: &PageResult) -> Vec<Url> {
+    let silent_at = |at: usize| {
+        let mut places = result.documents_unanswered.iter().flatten();
+        places.any(|place| usize::try_from(*place).is_ok_and(|place| place == at))
+    };
+    let mut answered = Url::parse(&result.url).ok().into_iter().collect::<Vec<_>>();
+    let mut silent = Vec::new();
+    for (at, url) in result.documents.iter().flatten().enumerate() {
+        if let Ok(url) = Url::parse(url) {
+            if silent_at(at) {
+                &mut silent
+            } else {
+                &mut answered
+            }
+            .push(url);
+        }
+    }
+    silent.extend(unanswered_hop(result).map(|(_, url)| url));
+    if result.error.is_some() && result.status.is_none() {
+        silent.extend(Url::parse(&result.final_url));
+    }
+    let mut addresses: Vec<Url> = Vec::new();
+    for url in silent.into_iter().filter(is_web) {
+        let mut known = answered.iter().chain(&addresses);
+        if !known.any(|known| same_document(known, &url)) {
+            addresses.push(url);
+        }
+    }
+    addresses
 }
 
 /// Checks the address a page's tab was sent to and that never answered
@@ -370,8 +425,11 @@ mod tests {
 
     use super::{
         DeniedHop, check_capture, check_chain, check_unanswered, document_hops, drop_captures,
+        unanswered_addresses,
     };
-    use crate::contract::{PageLink, PageResult, RedirectHop};
+    use crate::contract::{
+        NavigationError, NavigationErrorCode, PageLink, PageResult, RedirectHop,
+    };
 
     fn result(url: &str, redirects: &[(&str, &str)], final_url: &str) -> PageResult {
         let examples: serde_json::Value =
@@ -422,6 +480,112 @@ mod tests {
             denied.unwrap_err().reason,
             SsrfDenial::InvalidUrl(_)
         ));
+    }
+
+    #[test]
+    fn a_link_to_an_app_is_no_document_and_a_redirect_to_one_is_refused() {
+        // Chrome announces the document of a link to an app, breaks it off
+        // and leaves the tab on its page.
+        let start = "https://example.com/";
+        for app in [
+            "zoommtg://join?id=1",
+            "whatsapp:send",
+            "mailto:a@b",
+            "tel:1",
+        ] {
+            let mut page = result(start, &[], start);
+            page.documents = Some(vec![start.to_owned(), app.to_owned(), start.to_owned()]);
+            page.documents_unanswered = Some(vec![1]);
+            for judged in [
+                check_chain(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
+                check_capture(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
+            ] {
+                assert_eq!(judged, Ok(()), "{app}");
+            }
+            assert_eq!(unanswered_addresses(&page), []);
+            // A site's own redirect there is a hop of the chain.
+            let mut led = result(start, &[(start, app)], start);
+            led.documents = Some(vec![start.to_owned()]);
+            let denied = check_chain(&led, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS);
+            assert_eq!(denied.unwrap_err().url, app);
+        }
+    }
+
+    #[test]
+    fn a_flow_page_that_ended_on_a_local_document_names_where_its_tab_was() {
+        let local = "blob:https://example.org/3f1c";
+        let judged = |documents: &[&str]| {
+            let mut page = result("about:blank", &[], local);
+            page.documents = Some(documents.iter().map(|&url| url.to_owned()).collect());
+            check_capture(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS)
+        };
+        assert_eq!(judged(&["https://example.org/", local]), Ok(()));
+        let hidden = "http://169.254.169.254/latest";
+        let denied = judged(&["https://example.org/", hidden, local]);
+        assert_eq!(denied.unwrap_err().url, hidden);
+        let unread = judged(&["an address of more than 8192 characters"]);
+        assert!(matches!(
+            unread.unwrap_err().reason,
+            SsrfDenial::InvalidUrl(_)
+        ));
+    }
+
+    #[test]
+    fn the_addresses_that_never_answered_are_those_nothing_was_read_at() {
+        let [start, off, gone, next] = [
+            "https://example.com/",
+            "https://example.com/off",
+            "https://gone.example/",
+            "https://example.com/next",
+        ];
+        let silent = |over: &dyn Fn(&mut PageResult)| {
+            let mut page = result(start, &[], next);
+            page.documents = Some([start, off, next].map(str::to_owned).to_vec());
+            over(&mut page);
+            let urls = unanswered_addresses(&page);
+            urls.iter().map(ToString::to_string).collect::<Vec<_>>()
+        };
+        assert_eq!(silent(&|_| {}), [""; 0]);
+        assert_eq!(
+            silent(&|page| page.documents_unanswered = Some(vec![1])),
+            [off]
+        );
+        // Named twice, and answered once: it is no silent one.
+        assert_eq!(
+            silent(&|page| {
+                page.documents = Some([start, off, next, off].map(str::to_owned).to_vec());
+                page.documents_unanswered = Some(vec![3]);
+                page.unanswered_url = Some(off.to_owned());
+            }),
+            [""; 0]
+        );
+        // The page the browser could not load, whoever reports it.
+        let failed = |page: &mut PageResult| {
+            gone.clone_into(&mut page.final_url);
+            page.status = None;
+            page.error = Some(NavigationError {
+                code: NavigationErrorCode::NavigationFailed,
+                message: "net::ERR_CONNECTION_REFUSED".to_owned(),
+                net_error: None,
+            });
+        };
+        assert_eq!(silent(&failed), [gone]);
+        // One that did say a status was there.
+        assert_eq!(
+            silent(&|page| {
+                failed(page);
+                page.status = Some(403);
+            }),
+            [""; 0]
+        );
+        // The address that was asked for is the page's own.
+        assert_eq!(
+            silent(&|page| {
+                failed(page);
+                start.clone_into(&mut page.final_url);
+            }),
+            [""; 0]
+        );
     }
 
     #[test]

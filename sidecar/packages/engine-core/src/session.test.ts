@@ -230,6 +230,8 @@ interface Tabs {
   brings: (url: string) => void;
   /** Has the page write another address into the bar (`history.pushState`): no request and no other document. */
   writes: (url: string) => void;
+  /** What happens while the document's text is read, once. */
+  whileRead: (() => void) | null;
   /** Reports an event of the open tab as the driver does. */
   reports: (event: string, value: unknown) => void;
   /** Every stop of what the open tab loads, and whether it was of a load that failed (F261). */
@@ -352,6 +354,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     fetches: () => undefined,
     brings: () => undefined,
     writes: () => undefined,
+    whileRead: null,
     reports: () => undefined,
     stops: [],
     stop: () => Promise.resolve(),
@@ -568,6 +571,9 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
       content: () => {
         tabs.evaluated += 1;
         tabs.reads.push({ tab: number, what: 'content' });
+        const happens = tabs.whileRead;
+        tabs.whileRead = null;
+        happens?.();
         return reading('<html><body><p>A page</p></body></html>');
       },
       mainFrame: () => mainFrame,
@@ -1621,7 +1627,8 @@ describe('the tab a request runs in (F96)', () => {
         error: null,
         title: 'A page',
         unanswered_url: how === 'frame' || how.startsWith('own') ? null : site('/file.zip'),
-        unanswered_saved: !(how === 'frame' || how.startsWith('own')),
+        // A file is an answer: every document listed has one.
+        documents_unanswered: [],
       });
       // What the page fetches while the file is answered is the page's too.
       expect(
@@ -1663,7 +1670,7 @@ describe('the tab a request runs in (F96)', () => {
         title: 'A page',
         error: { code: 'timeout' },
         unanswered_url: null,
-        unanswered_saved: false,
+        documents_unanswered: [],
       });
     }
     const run = await flow(on, [
@@ -1713,6 +1720,8 @@ describe('the tab a request runs in (F96)', () => {
     const result = await many;
     expect(result.documents).toHaveLength(MAX_PAGE_DOCUMENTS);
     expect(result.documents?.[0]).toBe(site('/a'));
+    // The one that was read has its place whatever is left out.
+    expect(result.documents?.at(-1)).toBe(site(`/p${String(MAX_PAGE_DOCUMENTS + 4)}`));
     expect(result.documents_truncated).toBe(true);
     // An address longer than a result may name is none it lists either.
     const long = navigate(on, site('/a'), { wait: { until: 'load', extra_ms: 200 } });
@@ -1721,6 +1730,82 @@ describe('the tab a request runs in (F96)', () => {
     }, 50);
     const cut = await long;
     expect([cut.documents, cut.documents_truncated]).toEqual([[site('/a')], true]);
+    // Where a script wrote another address over it, nothing else would say
+    // that the page came from there: what stands for it is no address.
+    const hidden = navigate(on, site('/a'), { wait: { until: 'load', extra_ms: 200 } });
+    setTimeout(() => {
+      tabs.goes(site(`/${'x'.repeat(MAX_URL_LENGTH)}`));
+      tabs.writes(site('/short'));
+    }, 50);
+    const over = await hidden;
+    expect(over.final_url).toBe(site('/short'));
+    expect(over.documents).toHaveLength(2);
+    expect(over.documents_truncated).toBe(true);
+    expect(URL.canParse(over.documents?.[1] ?? '')).toBe(false);
+    expect(PageResultSchema.parse(over)).toEqual(over);
+    // One the tab went on from is left out, and what follows it is listed.
+    const passed = navigate(on, site('/a'), { wait: { until: 'load', extra_ms: 200 } });
+    setTimeout(() => {
+      tabs.goes(site(`/${'x'.repeat(MAX_URL_LENGTH)}`));
+      tabs.goes(site('/b'));
+    }, 50);
+    const went = await passed;
+    expect([went.documents, went.documents_truncated]).toEqual([[site('/a'), site('/b')], true]);
+  });
+
+  it('says which documents no answer came for, and lists no app a link opened (F53)', async () => {
+    const { session: on, tabs } = session();
+    const moving = navigate(on, site('/a'), { wait: { until: 'load', extra_ms: 200 } });
+    setTimeout(() => {
+      // Chrome announces a document for an app's link and breaks it off.
+      tabs.sendOn('zoommtg://join', true, true);
+      // The page breaks the first address off by going to the next.
+      tabs.sendOn(site('/off'));
+      tabs.goes(site('/b'));
+    }, 50);
+    expect(await moving).toMatchObject({
+      final_url: site('/b'),
+      documents: [site('/a'), site('/off'), site('/b')],
+      documents_truncated: false,
+      documents_unanswered: [1],
+      unanswered_url: null,
+    });
+  });
+
+  it('names where the tab went while the page was read, and that the list cannot say which was (F53)', async () => {
+    const { session: on, tabs } = session();
+    for (const [how, moves] of [
+      // A script sends the tab on, or goes back to a page the browser kept.
+      [
+        'asks',
+        () => {
+          tabs.goes(site('/b'));
+        },
+      ],
+      [
+        'kept',
+        () => {
+          tabs.brings(site('/b'));
+        },
+      ],
+    ] as const) {
+      tabs.whileRead = moves;
+      const moved = await navigate(on, site('/a'));
+      expect(moved.documents, how).toEqual([site('/a'), site('/b')]);
+      expect(moved.documents_truncated, how).toBe(true);
+    }
+    // It leaves for an address still to answer, and the page answers its
+    // reads meanwhile, as Firefox's does: it says that it is the same one.
+    tabs.readsWait = false;
+    tabs.whileRead = () => {
+      tabs.sendOn(site('/slow'));
+    };
+    const left = await navigate(on, site('/a'));
+    expect(left.documents).toEqual([site('/a'), site('/slow')]);
+    expect([left.documents_truncated, left.documents_unanswered]).toEqual([true, [1]]);
+    tabs.goes(site('/a'));
+    const still = await navigate(on, site('/a'));
+    expect([still.documents, still.documents_truncated]).toEqual([[site('/a')], false]);
   });
 
   it('takes a file named again for nothing new (the second review of #119)', async () => {
@@ -3709,7 +3794,8 @@ describe('a page that stops answering (F103)', () => {
       // The timeout is booked where it ran out; the page's own error is
       // the later address's, which the tab still waits for.
       expect(result?.unanswered_url, String(readsWait)).toBe(dead);
-      expect(result?.unanswered_saved, String(readsWait)).toBe(false);
+      const unheard = result?.documents_unanswered?.map((at) => result.documents?.[at]);
+      expect(unheard, String(readsWait)).toEqual([dead, later]);
       expect(result?.error?.message).toContain(later);
     }
   });
@@ -4352,7 +4438,7 @@ describe('the load a request leaves behind in its tab (F261)', () => {
     expect(result).toMatchObject({
       error: { code: 'timeout' },
       unanswered_url: site('/dead'),
-      unanswered_saved: false,
+      documents_unanswered: [1],
     });
     expect(tabs.stops).toEqual([false]);
     expect(readBefore).toBe(tabs.reads.length);

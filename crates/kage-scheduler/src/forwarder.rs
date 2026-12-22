@@ -1425,6 +1425,8 @@ pub struct Denial {
     pub host: String,
     /// Why the guard refused it.
     pub reason: String,
+    /// Whether it was refused for having no address at all.
+    pub unresolved: bool,
 }
 
 /// The targets the forwarder refused by the SSRF guard, per caller (F102).
@@ -1459,6 +1461,15 @@ impl Denials {
 
     /// Records a refusal of `host` for `caller`.
     pub fn record(&self, caller: Caller, host: &str, reason: &str) {
+        self.keep(caller, host, reason, false);
+    }
+
+    /// Records the refusal of a name that has no address.
+    pub fn record_unresolved(&self, caller: Caller, host: &str, reason: &str) {
+        self.keep(caller, host, reason, true);
+    }
+
+    fn keep(&self, caller: Caller, host: &str, reason: &str, unresolved: bool) {
         let seq = self.next.fetch_add(1, Ordering::SeqCst);
         let now = Instant::now();
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1478,6 +1489,7 @@ impl Denials {
             seq,
             host: host.trim_end_matches('.').to_ascii_lowercase(),
             reason: reason.to_owned(),
+            unresolved,
         });
     }
 
@@ -1491,16 +1503,30 @@ impl Denials {
 
     /// The first refusal for `caller` since `mark` of one of `hosts`.
     pub fn since(&self, caller: Caller, mark: u64, hosts: &[String]) -> Option<Denial> {
+        self.since_of(caller, mark, hosts, &[])
+    }
+
+    /// [`Self::since`], but for a name of `silent` that was refused for
+    /// having no address: the hosts where nothing answered.
+    pub fn since_of(
+        &self,
+        caller: Caller,
+        mark: u64,
+        hosts: &[String],
+        silent: &[String],
+    ) -> Option<Denial> {
+        let named = |hosts: &[String], denial: &Denial| {
+            let mut names = hosts.iter().map(|host| host.trim_end_matches('.'));
+            names.any(|host| host.eq_ignore_ascii_case(&denial.host))
+        };
         let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         kept.get(&caller)?
             .list
             .iter()
             .find(|denial| {
                 denial.seq >= mark
-                    && hosts.iter().any(|host| {
-                        host.trim_end_matches('.')
-                            .eq_ignore_ascii_case(&denial.host)
-                    })
+                    && named(hosts, denial)
+                    && !(denial.unresolved && named(silent, denial))
             })
             .cloned()
     }
@@ -2105,7 +2131,7 @@ impl Forwarder {
             }
             AddressRefusal::Unresolved(reason) => {
                 if self.settings.resolve_names {
-                    self.denials.record(caller, host, &reason);
+                    self.denials.record_unresolved(caller, host, &reason);
                 }
                 reason
             }

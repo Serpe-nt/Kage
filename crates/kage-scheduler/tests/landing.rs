@@ -20,9 +20,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use common::lab::{Lab, SITE, article};
-use common::{World, blocked, file, id, network, page_with, persona, server_error, timed_out};
+use common::{
+    Seen, World, blocked, file, id, network, page_with, persona, server_error, timed_out,
+};
 use kage_browser::contract::FlowAction;
-use kage_core::domain::Level;
+use kage_core::domain::{Level, Render};
 use kage_core::ids::RequestId;
 use kage_core::outcome::Outcome;
 use kage_core::schedule::planner::Refusal;
@@ -31,7 +33,7 @@ use kage_core::schedule::queue::Priority;
 use kage_core::urlnorm::NormalizeOptions;
 use kage_crawl::scope::{DenyRules, Scope, ScopeRequest};
 use kage_scheduler::{
-    AttemptOutput, Backend, FetchOrder, FetchReport, FlowPlan, FlowRun, JobFetch,
+    Arrival, AttemptOutput, Backend, FetchOrder, FetchReport, FlowPlan, FlowRun, JobFetch,
     ROBOTS_UNAVAILABLE, RobotsWish, SESSION_PERSONA_CONFLICT,
 };
 use serde_json::{Value, json};
@@ -891,7 +893,7 @@ fn sent_on(saved: bool) -> AttemptOutput {
             "documents": [OPEN, SILENT, OPEN],
             "final_url": OPEN,
             "unanswered_url": SILENT,
-            "unanswered_saved": saved,
+            "documents_unanswered": if saved { vec![] } else { vec![1] },
         }),
     )
 }
@@ -950,7 +952,7 @@ async fn a_document_that_never_answered_asks_for_no_file_and_books_no_page() {
         OPEN,
         &json!({
             "documents": [OPEN, SILENT], "documents_truncated": false,
-            "final_url": OPEN, "unanswered_url": SILENT, "unanswered_saved": false,
+            "final_url": OPEN, "unanswered_url": SILENT, "documents_unanswered": [1],
         }),
     ));
     let read = world.pipeline.fetch(get(Level::Human, OPEN)).await.unwrap();
@@ -1035,6 +1037,204 @@ async fn the_policy_of_a_document_that_never_answered_refuses_nothing() {
         assert_eq!(read.reason.as_deref(), reason, "saved: {saved}");
         world.shut_down().await;
     }
+}
+
+/// The roads to [`SILENT`] on which nothing said so but the documents or the
+/// failure: broken off by the page that went on to another one, and a host
+/// that refused the connection, where a script or a redirect led.
+fn unsaid() -> [(&'static str, AttemptOutput); 3] {
+    let on = "https://enforced.example/next";
+    let refused = |over: Value| {
+        let mut output = page_with(OPEN, &over);
+        output.classification.outcome = Outcome::ProviderError;
+        output.classification.retryable = false;
+        output.reason = Some("connection_failed".to_owned());
+        output.status = None;
+        output
+    };
+    let error = json!({
+        "code": "navigation_failed",
+        "message": "net::ERR_CONNECTION_REFUSED",
+        "net_error": "ERR_CONNECTION_REFUSED",
+    });
+    [
+        (
+            "broken off",
+            page_with(
+                OPEN,
+                &json!({
+                    "documents": [OPEN, SILENT, on], "documents_unanswered": [1],
+                    "final_url": on,
+                }),
+            ),
+        ),
+        (
+            "a script",
+            refused(json!({
+                "documents": [OPEN, SILENT], "documents_unanswered": [1],
+                "final_url": SILENT, "status": null, "dom_html": null, "error": error,
+            })),
+        ),
+        (
+            "a redirect",
+            // As a sidecar of before 1.11.0 says it: only the failure does.
+            refused(json!({
+                "documents": null, "documents_unanswered": null,
+                "redirects": [{ "url": OPEN, "status": 302, "location": SILENT }],
+                "final_url": SILENT, "status": null, "dom_html": null, "error": error,
+            })),
+        ),
+    ]
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_address_broken_off_or_refused_asks_for_no_file_and_books_no_page() {
+    for at in 0..unsaid().len() {
+        let (how, output) = unsaid().into_iter().nth(at).unwrap();
+        let expected = output.classification.outcome;
+        let mut world = World::new(2, SILENTS);
+        let now = world.now();
+        // The file could be had, and would refuse it.
+        files_of(&world, |url| file(url, 200, RULES));
+        for (site, scout) in [("enforced.example", 1), ("silent.example", 0)] {
+            world.backend.set_scout(site, id(scout), now).await.unwrap();
+        }
+        world.script.then(output);
+        let read = world.pipeline.fetch(get(Level::Human, OPEN)).await.unwrap();
+        assert_eq!(read.outcome, expected, "{how}: {:?}", read.reason);
+        assert_eq!(asked_of_silent(&world), 0, "{how}");
+        assert!(
+            world
+                .backend
+                .domain_state(id(0), "silent.example")
+                .is_none(),
+            "{how}"
+        );
+        assert_eq!(
+            world.backend.scout_of("silent.example"),
+            Some(id(0)),
+            "{how}"
+        );
+        world.shut_down().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_address_broken_off_or_refused_is_judged_by_deny_and_by_a_file_that_is_held() {
+    for at in 0..unsaid().len() {
+        let mut world = World::new(4, SILENTS);
+        files_of(&world, |url| file(url, 200, RULES));
+        let (how, output) = unsaid().into_iter().nth(at).unwrap();
+        world.script.then(output);
+        let denied = world
+            .pipeline
+            .fetch(FetchOrder {
+                deny: Some(denying("^https://silent")),
+                ..get(Level::Human, OPEN)
+            })
+            .await
+            .unwrap();
+        assert_eq!(denied.reason.as_deref(), Some("redirect_denied"), "{how}");
+        assert_eq!(asked_of_silent(&world), 0, "{how}");
+
+        let other = "https://silent.example/open";
+        world
+            .script
+            .when(move |job| (job.url.as_str() == other).then(|| page_with(other, &json!({}))));
+        world
+            .pipeline
+            .fetch(get(Level::Human, other))
+            .await
+            .unwrap();
+        let asked = asked_of_silent(&world);
+        let (_, output) = unsaid().into_iter().nth(at).unwrap();
+        world.script.then(output);
+        let denied = world.pipeline.fetch(get(Level::Human, OPEN)).await.unwrap();
+        assert_eq!(denied.outcome, Outcome::RobotsDenied, "{how}");
+        assert_eq!(robots(&denied)["url"], SILENT, "{how}");
+        assert_eq!(asked_of_silent(&world), asked, "{how}");
+        world.shut_down().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_job_taken_up_again_asks_for_no_file_of_an_address_that_refused_its_last_attempt() {
+    let mut world = World::new(4, SILENTS);
+    files_of(&world, |url| file(url, 200, RULES));
+    let request = RequestId::new();
+    let (_keep, stop) = watch::channel(false);
+    let (_, output) = unsaid().into_iter().nth(1).unwrap();
+    world.script.then(output);
+    world
+        .pipeline
+        .fetch_for_job(request, get(Level::Human, OPEN), None, stop.clone())
+        .await
+        .unwrap();
+    let mut earlier = world.backend.attempts();
+    earlier.retain(|attempt| attempt.request_id == request);
+    earlier.truncate(1);
+    assert_eq!(earlier[0].final_url.as_deref(), Some(SILENT));
+    let again = world
+        .pipeline
+        .fetch_for_job(request, get(Level::Human, OPEN), Some(earlier), stop)
+        .await
+        .unwrap();
+    let JobFetch::Finished(report) = again else {
+        panic!("the page did not end: {again:?}");
+    };
+    assert_ne!(report.outcome, Outcome::RobotsDenied, "{:?}", report.reason);
+    assert_eq!(asked_of_silent(&world), 0);
+    world.shut_down().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_sent_again_is_typed_and_not_reached_by_the_open_pages_link() {
+    let mut world = World::new(4, SITES);
+    rules(&world);
+    let order = || FetchOrder {
+        arrival: Some(Arrival::Link {
+            from: Url::parse(OPEN).unwrap(),
+            max_backs: 3,
+        }),
+        tab: Some("crawl".to_owned()),
+        ..get(Level::Human, START)
+    };
+    let arrivals = |world: &World| {
+        let mut seen = world.script.seen();
+        seen.retain(|seen| seen.job.url.as_str() == START);
+        let typed = |seen: &Seen| seen.job.arrival == Some(Arrival::Typed);
+        seen.iter().map(typed).collect::<Vec<_>>()
+    };
+    // A retry.
+    world.script.then(timed_out());
+    let request = RequestId::new();
+    let (_keep, stop) = watch::channel(false);
+    world
+        .pipeline
+        .fetch_for_job(request, order(), None, stop.clone())
+        .await
+        .unwrap();
+    assert_eq!(arrivals(&world), [false, true]);
+    // And the page of a job that is taken up again.
+    let mut earlier = world.backend.attempts();
+    earlier.retain(|attempt| attempt.request_id == request);
+    earlier.truncate(1);
+    let mut plain = earlier.clone();
+    world
+        .pipeline
+        .fetch_for_job(request, order(), Some(earlier), stop.clone())
+        .await
+        .unwrap();
+    assert_eq!(arrivals(&world), [false, true, true]);
+    // An attempt of the http path left the tab where it was.
+    plain[0].render = Render::Http;
+    world
+        .pipeline
+        .fetch_for_job(request, order(), Some(plain), stop)
+        .await
+        .unwrap();
+    assert_eq!(arrivals(&world), [false, true, true, false]);
+    world.shut_down().await;
 }
 
 #[tokio::test(start_paused = true)]

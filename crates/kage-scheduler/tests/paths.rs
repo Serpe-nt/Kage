@@ -920,6 +920,52 @@ async fn with_resolve_on_host_a_browsers_chain_is_judged_by_its_addresses() {
     lab.shut_down().await;
 }
 
+/// F53: a name with no address is the guard's refusal where the site was
+/// read, and a site that does not answer where nothing was: a page is not
+/// refused for a link of it that went nowhere. An address of the operator's
+/// network is refused whether or not it answered.
+#[tokio::test]
+async fn with_resolve_on_host_a_silent_address_is_refused_for_its_address_alone() {
+    let mut lab = Box::pin(Lab::start_with(2, 149, FAST, |config| {
+        config.security.resolve_on_host = true;
+    }))
+    .await;
+    let hidden = format!("http://{HIDDEN}:8091/secret");
+    let nowhere = "http://nowhere.example/gone";
+    let mut roads = Vec::new();
+    for (to, silent) in [(nowhere, true), (nowhere, false), (hidden.as_str(), true)] {
+        for (how, over) in [
+            ("off", json!({ "documents": ["", to, ""] })),
+            (
+                "waits",
+                json!({ "documents": ["", to, ""], "unanswered_url": to }),
+            ),
+        ] {
+            let path = format!("/{how}-{}", roads.len());
+            let url = Lab::url(&path).to_string();
+            let mut over = over;
+            over["documents"][0] = json!(url);
+            over["documents"][2] = json!(url);
+            over["documents_unanswered"] = if silent { json!([1]) } else { json!([]) };
+            over["dom_html"] = json!("<html><body>Hello</body></html>");
+            lab.chromium.with(|sidecar| {
+                sidecar.pages.insert(url, over);
+            });
+            roads.push((path, to == nowhere && silent));
+        }
+    }
+    for (path, read) in roads {
+        let report = lab.pipeline.fetch(get(&path)).await.unwrap();
+        let expected = if read {
+            Outcome::Ok
+        } else {
+            Outcome::SsrfDenied
+        };
+        assert_eq!(report.outcome, expected, "{path}: {:?}", report.reason);
+    }
+    lab.shut_down().await;
+}
+
 /// Without the setting the proxy resolves: a browser's chain is judged by
 /// its URL alone, and nothing is looked up on the host.
 #[tokio::test]

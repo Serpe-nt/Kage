@@ -251,7 +251,7 @@ pub struct SidecarState {
     pub next_flows: VecDeque<Value>,
     /// How long the next flows take to answer.
     pub flow_delay: Option<Duration>,
-    /// Run when the next flow is asked for, then dropped.
+    /// Run when the next page or flow is asked for, then dropped.
     pub on_flow: Option<OnFlow>,
     pub exported: Vec<Value>,
     pub imported: Vec<Value>,
@@ -507,6 +507,9 @@ impl SidecarResponder {
     }
 
     fn navigate(state: &mut SidecarState, context: &str, body: Value) -> ResponseTemplate {
+        if let Some(OnFlow(hook)) = state.on_flow.take() {
+            hook();
+        }
         let url = body["url"].as_str().unwrap_or_default().to_owned();
         let mut page = Self::served(&url);
         // A page has the links it was asked for and no others.

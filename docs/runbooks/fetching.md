@@ -178,20 +178,22 @@ policy of its own.
 What a browser's page went through is the list of its tab's documents
 (`documents` of the sidecar's page result, contract 1.11.0): each
 redirect's hop, each page a script, a `meta` refresh or a form sent the
-tab to, and the one the page shows. An address a page's script only wrote
-into the address bar (`history.pushState`) asked for nothing and is not
-judged, with three exceptions, where a single-page site that moves its
-address to a disallowed path is refused: a sidecar of before 1.11.0 names
-no documents (upgrade the sidecar with Kage); a list that was cut
-(`documents_truncated`: more than 64 documents, an address of more than
-8192 characters, or a page that did not say which document it is) may
-leave that address out; and a job's page that is taken up again is judged
-by the address its last attempt stored, which does not say who wrote it.
-An address the tab was sent to and that never answered (`unanswered_url`)
-is judged by `deny` and a `robots.txt` that is held, and its file is not
-asked for. A crawl whose log says at `debug` that a page "is not gone back
-to" typed the next address: going back would have asked the site for one
-that may not be read.
+tab to, and the one the page was read from. An address a page's script
+only wrote into the address bar (`history.pushState`) asked for nothing
+and is not judged, with three exceptions, where a single-page site that
+moves its address to a disallowed path is refused: a sidecar of before
+1.11.0 names no documents (upgrade the sidecar with Kage); a list that was
+cut (`documents_truncated`: more than 64 documents, an address of more
+than 8192 characters, a page that did not say which document it is, or one
+that moved on while it was read) may leave that address out; and a job's
+page that is taken up again is judged by the address its last attempt
+stored, which does not say who wrote it. An address the tab was sent to
+and that never answered (`documents_unanswered`: still under way, broken
+off by the page, or a host that refused the connection) is judged by
+`deny` and a `robots.txt` that is held, and its file is not asked for. A
+crawl whose log says at `debug` that a page "is not gone back to" typed
+the next address: going back would have asked the site for one that may
+not be read.
 
 `too_many_redirects` is a chain longer than `http.max_redirects` (10): the
 same at every level and in both engines, not tried again, nothing of it
