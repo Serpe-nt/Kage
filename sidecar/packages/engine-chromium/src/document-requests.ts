@@ -91,11 +91,12 @@ function headerLines(headers: Readonly<Record<string, string>>): { name: string;
  * (`headersText`): the status line first, then one line per field in the
  * order sent, a repeated name on lines of its own. A line folded onto the
  * next (obsolete, RFC 9112 §5.2) is one value, its fold a space. `null`
- * where the text holds no status line.
+ * where the text does not begin with the status line of `status`: it is
+ * then the head of another answer than the one asked about (F231).
  */
-export function wireLines(text: string): { name: string; value: string }[] | null {
-  const [status, ...rest] = text.split(/\r?\n/);
-  if (!status?.startsWith('HTTP/')) {
+export function wireLines(text: string, status: number): { name: string; value: string }[] | null {
+  const [first = '', ...rest] = text.split(/\r?\n/);
+  if (/^HTTP\/\S+[ \t]+(\d{3})(?!\S)/.exec(first)?.[1] !== String(status)) {
     return null;
   }
   const lines: { name: string; value: string }[] = [];
@@ -209,7 +210,8 @@ export class DocumentRequests {
       return;
     }
     latest.wireStatus = status === 0 ? null : status;
-    latest.wireLines = event.headersText === undefined ? null : wireLines(event.headersText);
+    latest.wireLines =
+      event.headersText === undefined ? null : wireLines(event.headersText, status);
     latest.wireHeaders = headerLines(event.headers);
     if (status < 300 || status > 399) {
       return;

@@ -16,6 +16,13 @@ export interface KeptHead {
   readonly at: number;
 }
 
+/**
+ * What a file of heads is written as. Up to version 1 a sidecar put the
+ * `Content-Type` a `304` named into the head it kept, and no head of such
+ * a file says whether its type is the page's or a `304`'s (F231).
+ */
+const FILE_VERSION = 2;
+
 /** A proxy's request for credentials, which the browser answers and asks again. */
 const PROXY_CHALLENGE = 407;
 
@@ -122,16 +129,27 @@ export class KeptHeads {
 
   /**
    * Reads what {@link KeptHeads.serialize} wrote. Anything else, or nothing,
-   * is no heads at all: the cost is the wire's `304`, never a failure.
+   * is no heads at all: the cost is the wire's `304`, never a failure. The
+   * heads of a file of before version 2 are read without their
+   * `Content-Type`: until the page is answered whole again its type is not
+   * known, which is no wrong one (F231).
    */
   static parse(text: string | null): KeptHeads {
     if (text === null) {
       return new KeptHeads();
     }
     try {
-      const parsed = JSON.parse(text) as { heads?: unknown };
+      const parsed = JSON.parse(text) as { version?: unknown; heads?: unknown };
+      const typed = typeof parsed.version === 'number' && parsed.version >= FILE_VERSION;
       const heads = Array.isArray(parsed.heads) ? parsed.heads.filter(isKeptHead) : [];
-      return new KeptHeads(heads.map((head) => ({ ...head, headers: asLines(head.headers) })));
+      return new KeptHeads(
+        heads.map((head) => ({
+          ...head,
+          headers: asLines(head.headers).filter(
+            (line) => typed || line.name.toLowerCase() !== 'content-type',
+          ),
+        })),
+      );
     } catch {
       return new KeptHeads();
     }
@@ -140,7 +158,7 @@ export class KeptHeads {
   /** What is kept, as a file holds it, without the heads older than the bound. */
   serialize(now: number): string {
     this.forget(now);
-    return `${JSON.stringify({ version: 1, heads: [...this.heads.values()] })}\n`;
+    return `${JSON.stringify({ version: FILE_VERSION, heads: [...this.heads.values()] })}\n`;
   }
 
   /** How many heads are kept. */
