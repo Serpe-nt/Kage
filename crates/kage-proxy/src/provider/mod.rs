@@ -158,7 +158,8 @@ pub struct ProviderProxy {
     pub host: String,
     /// Proxy port.
     pub port: u16,
-    /// Proxy user name.
+    /// Proxy user name; empty, as the password is, for a proxy that knows
+    /// the host by its address and takes no login (F73).
     pub username: Secret,
     /// Proxy password.
     pub password: Secret,

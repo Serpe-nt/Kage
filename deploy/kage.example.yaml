@@ -19,7 +19,9 @@
 #   KAGE__REPUTATION__ABUSEIPDB_KEY   optional  enables IP reputation lookups
 #   KAGE__PROXIES__STATIC_LIST        optional  the declared proxy list, one
 #                                               host:port:username:password[:country[:locale]]
-#                                               per line or a YAML list; selects the static provider;
+#                                               per line (host:port[:::country[:locale]] for a
+#                                               proxy that takes no login) or a YAML list;
+#                                               selects the static provider;
 #                                               as _FILE it is read again at every sync
 #
 # `kage config check` validates everything and prints the effective

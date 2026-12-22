@@ -687,3 +687,63 @@ async fn under_direct_the_idle_pool_is_not_probed() {
         "{said}"
     );
 }
+
+/// F72, F73: a declared list of proxies that take no login, cut to a fifth
+/// in one edit. The sync believes it and says how many entries went, in the
+/// table and in `--json`; nothing shows a login where there is none.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shorter_declared_list_says_what_went() {
+    let db = TestDb::migrated().await;
+    let dir = tempfile::TempDir::new().unwrap();
+    let file = dir.path().join("proxies.txt");
+    let entries: Vec<String> = (10..15)
+        .map(|last| format!("198.51.100.{last}:8080:::AT\n"))
+        .collect();
+    std::fs::write(&file, entries.concat()).unwrap();
+    let mut env = base_env(&db);
+    env.push((
+        "KAGE__PROXIES__STATIC_LIST_FILE".to_owned(),
+        file.to_str().unwrap().to_owned(),
+    ));
+
+    let first = json(&env, &["proxy", "list", "--sync"]).await;
+    assert_eq!(first["sync"]["added"], 5);
+    assert_eq!(first["sync"]["gone"], 0);
+    let shown = json(&env, &["proxy", "list", "--reveal-username"]).await;
+    assert_eq!(shown["sync"], Value::Null);
+    let revealed = shown["proxies"][0].as_object().unwrap();
+    assert_eq!(revealed.get("username"), Some(&Value::Null));
+    let table = ok(&env, &["proxy", "list", "--reveal-username"]).await;
+    assert_eq!(table.matches("(no login)").count(), 5, "{table}");
+
+    std::fs::write(&file, &entries[0]).unwrap();
+    let table = ok(&env, &["proxy", "list", "--sync"]).await;
+    assert!(
+        table.contains(
+            "synced: 1 listed, 0 added, 0 updated, 0 retired; 4 gone from the list, \
+             retired once missing from proxies.missing_syncs syncs in a row"
+        ),
+        "{table}"
+    );
+    // The syncs in a row are the server's; a command that needs one retires
+    // them itself.
+    let mut at_once = env.clone();
+    at_once.push(("KAGE__PROXIES__MISSING_SYNCS".to_owned(), "1".to_owned()));
+    let last = json(&at_once, &["proxy", "list", "--sync"]).await;
+    assert_eq!(last["sync"]["listed"], 1);
+    assert_eq!(last["sync"]["gone"], 4);
+    assert_eq!(last["sync"]["retired"], 4);
+    assert_eq!(last["sync"]["suspect"], false);
+    assert_eq!(last["proxies"].as_array().unwrap().len(), 1);
+
+    // Half a login is an error that names the line and quotes nothing.
+    std::fs::write(&file, "198.51.100.10:8080:hunter2\n").unwrap();
+    let refused = run(&env, &["proxy", "list", "--sync"]).await;
+    assert!(!refused.status.success());
+    let said = [text(&refused.stdout), text(&refused.stderr)].concat();
+    assert!(
+        said.contains("line 1: a user name and a password go together"),
+        "{said}"
+    );
+    assert!(!said.contains("hunter2"), "{said}");
+}

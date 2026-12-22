@@ -164,10 +164,7 @@ impl ClientFactory {
     pub fn plain(&self, proxy: &ProxyEndpoint, user_agent: &str) -> Result<PlainClient, HttpError> {
         let user_agent = HeaderValue::from_str(user_agent)
             .map_err(|_| HttpError::Build("the plain user agent cannot be sent".to_owned()))?;
-        // The address holds no credentials; they are added as a header.
-        let through = wreq::Proxy::all(proxy.url())
-            .map_err(|_| HttpError::Build("the proxy address is not valid".to_owned()))?
-            .basic_auth(proxy.username.expose(), proxy.password.expose());
+        let through = crate::client::proxied(proxy)?;
         let settings = *self.settings();
         let mut builder = wreq::Client::builder()
             // No emulation: wreq's own TLS and HTTP/2 settings.

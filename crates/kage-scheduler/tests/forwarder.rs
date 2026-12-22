@@ -1484,6 +1484,21 @@ async fn every_persona_is_handed_the_forwarder_under_its_own_credential() {
     }
     let other = egress.endpoint(&persona(5, false), &upstream, Via::Browser);
     assert_ne!(other.password.expose(), browser.password.expose());
+    // In front of a proxy that takes no login (F73) as well: neither a
+    // browser nor a client ever talks to the forwarder without one.
+    let open = ProxyEndpoint {
+        username: kage_core::secret::Secret::new(""),
+        password: kage_core::secret::Secret::new(""),
+        ..upstream
+    };
+    for via in [Via::Browser, Via::Http] {
+        let handed = egress.endpoint(&persona(4, false), &open, via);
+        let (username, password) = handed.login().unwrap();
+        assert_eq!(
+            rig.tokens.verify(username.expose(), password.expose()),
+            Some(id(4))
+        );
+    }
     rig.stop().await;
 }
 

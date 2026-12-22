@@ -10,7 +10,7 @@
 //!
 //! | Rule | What it holds |
 //! |---|---|
-//! | [`listing`] | the list is complete, its references are stable and unique, every entry is a proxy one can log in to |
+//! | [`listing`] | the list is complete, its references are stable and unique, every entry is a proxy with a whole login or, where the proxy knows the host by its address, none |
 //! | [`credentials`] | no credential and no key reaches a log line, a `Debug` output, or an error's text, whatever happens |
 //! | [`state_machine`] | through a real pool on Postgres: an unchanged list changes nothing, `new` → `healthy`, a proxy that leaves is retired, and where replacement is offered a due proxy is replaced or, refused, back in `backoff`; where it is not, nothing is ever asked |
 //! | [`replaced_log`] | where offered, a swap the provider made by itself is in its log; where not, the answer is `Unsupported` |
@@ -173,8 +173,8 @@ async fn listing(world: &dyn World) -> Vec<String> {
         if item.port == 0 {
             found.push("a listed proxy has port 0".to_owned());
         }
-        if item.username.expose().is_empty() {
-            found.push("a listed proxy has no user name".to_owned());
+        if item.username.is_empty() != item.password.is_empty() {
+            found.push("a listed proxy has half a login".to_owned());
         }
     }
     found
