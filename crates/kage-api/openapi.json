@@ -2574,7 +2574,7 @@
           "sessions"
         ],
         "summary": "Open a session, or return the open one.",
-        "description": "`201` for a new session, `200` for one that is open under the id. The\npersona is the ready one with the fewest open sessions among those the\nhints and the domain's policy allow, and never the `robots.txt` scout of\nthe domain's site, which reads none of its pages (`robots.scout`). Where\nthe domain's policy enforces `robots.txt` and its site has no scout, one\nis chosen first, so that a session never takes the last persona that\ncould ask. While a session for a domain is open its persona becomes the\nscout of the domain's site only if the site cannot do without one (its\nfile is enforced, or level 0 leaves by the scout's proxy) and nobody\nelse is left; it is then one the fewest keys hold, the key with the most\nsessions for the site not counted, so where that key puts its sessions\ndoes not move the draw (other keys can still raise the odds against one\npersona by opening sessions on the others: its session is then refused\nonce, and another is opened). One that was open keeps the domain it\nwas opened for, if any. A key has at most `sessions.max_open_per_key`\nsessions open; naming one that is open is never refused for it.",
+        "description": "`201` for a new session, `200` for one that is open under the id. The\npersona is the ready one with the fewest open sessions among those the\nhints and the domain's policy allow, and never the `robots.txt` scout of\nthe domain's site, which reads none of its pages (`robots.scout`), nor\none whose address was the site's level 0 exit before\n(`egress.plain_exit`). Where\nthe domain's policy enforces `robots.txt` and its site has no scout, one\nis chosen first, so that a session never takes the last persona that\ncould ask. While a session for a domain is open its persona becomes the\nscout of the domain's site only if the site cannot do without one (its\nfile is enforced, or level 0 leaves by the scout's proxy) and nobody\nelse is left; it is then one the fewest keys hold, the key with the most\nsessions for the site not counted, so where that key puts its sessions\ndoes not move the draw (other keys can still raise the odds against one\npersona by opening sessions on the others: its session is then refused\nonce, and another is opened). One that was open keeps the domain it\nwas opened for, if any. A key has at most `sessions.max_open_per_key`\nsessions open; naming one that is open is never refused for it.",
         "operationId": "open_session",
         "requestBody": {
           "content": {
@@ -3003,7 +3003,7 @@
               "string",
               "null"
             ],
-            "description": "Why it ended as it did when the site did not say, for example\n`proxy_failed`, `proxy_refused` (the persona's proxy refused the\ntunnel to the target, as a provider that will not carry a site\ndoes: neither the site's answer nor a failure of the proxy),\n`forwarder_refused` (Kage's own forwarder refused the credential\nthe persona's client presented: neither the site's answer nor the\nproxy's), `too_many_redirects` (more redirects than\n`http.max_redirects`, at every level), `redirect_denied` (a\nredirect to an address a crawl's `deny` names: not followed at\nlevels 0 and 1), `robots_unavailable` (a redirect to a site whose\nenforced `robots.txt` was not known: not followed, and the attempt\nmade again once it is), `redirect_scout` (a level-1 redirect to a\nsite whose `robots.txt` scout the persona is: not followed, and the\nattempt made again by another persona), or\n`hop_exit_unavailable` (a level-0 redirect to another site whose\nown plain exit could not carry traffic: the hop was not asked for)."
+            "description": "Why it ended as it did when the site did not say, for example\n`proxy_failed`, `proxy_refused` (the persona's proxy refused the\ntunnel to the target, as a provider that will not carry a site\ndoes: neither the site's answer nor a failure of the proxy),\n`forwarder_refused` (Kage's own forwarder refused the credential\nthe persona's client presented: neither the site's answer nor the\nproxy's), `too_many_redirects` (more redirects than\n`http.max_redirects`, at every level), `redirect_denied` (a\nredirect to an address a crawl's `deny` names: not followed at\nlevels 0 and 1), `robots_unavailable` (a redirect to a site whose\nenforced `robots.txt` was not known: not followed, and the attempt\nmade again once it is), `redirect_scout` (a level-1 redirect to a\nsite whose `robots.txt` scout the persona is, or that knows its\naddress as a plain exit: not followed, and the attempt made again by\nanother persona), or\n`hop_exit_unavailable` (a level-0 redirect to another site whose\nown plain exit could not carry traffic: the hop was not asked for)."
           },
           "render": {
             "$ref": "#/components/schemas/RenderTaken",
@@ -5093,7 +5093,7 @@
               "string",
               "null"
             ],
-            "description": "Why it ended without the site's verdict, as a stable name:\n`no_persona` (no persona can start in time), `level_unavailable`\n(level 1 that only personas of a browser major without a verified\nhttp profile may serve, never asked again; ADR 0017),\n`domain_paused`,\n`server_errors` (the site paused itself with its own 5xx and\ntimeouts, at any level: the pause ends after the fetch would have\nwaited; `retry_at` is its end), `crawl_delay` (level 0 keeps to\nthe `Crawl-delay` of the site's enforced robots.txt, and the next\npage may start only after the fetch would have waited),\n`egress_unsafe`,\n`bandwidth_exhausted`, `proxy_failed`, `proxy_refused` (the\npersona's proxy refused the tunnel to the target: nothing was\nasked of the site, and the proxy is not set aside for it),\n`forwarder_refused` (Kage's own forwarder refused the credential\nthe persona's client presented), `too_many_redirects` (more\nredirects than `http.max_redirects`, at every level),\n`redirect_denied` (a crawl's page redirected to an address its\n`deny` names, `final_url`: nothing of it is kept),\n`robots_unavailable` (the `robots.txt` of an address the request\nreached, `final_url`, could not be had; a `POST` that a redirect\nled to one whose file nobody had ends so at once: it is never sent\nagain), `redirect_scout` (a redirect led to a site whose\n`robots.txt` scout the persona is: the request was a `POST`, or no\nother persona could make it),\n`timeout`, `interrupted`\n(the server stopped while the page was being read),\n`hop_exit_unavailable` (a level-0 redirect to another site whose own\nplain exit could not carry traffic now: the hop was not asked for,\nand never from another address) and others."
+            "description": "Why it ended without the site's verdict, as a stable name:\n`no_persona` (no persona can start in time), `level_unavailable`\n(level 1 that only personas of a browser major without a verified\nhttp profile may serve, never asked again; ADR 0017),\n`known_as_plain_exit` (the site knows the address of every persona\nthat could read it as a plain exit of level 0, never asked again:\nadd a proxy with an address of its own),\n`domain_paused`,\n`server_errors` (the site paused itself with its own 5xx and\ntimeouts, at any level: the pause ends after the fetch would have\nwaited; `retry_at` is its end), `crawl_delay` (level 0 keeps to\nthe `Crawl-delay` of the site's enforced robots.txt, and the next\npage may start only after the fetch would have waited),\n`egress_unsafe`,\n`bandwidth_exhausted`, `proxy_failed`, `proxy_refused` (the\npersona's proxy refused the tunnel to the target: nothing was\nasked of the site, and the proxy is not set aside for it),\n`forwarder_refused` (Kage's own forwarder refused the credential\nthe persona's client presented), `too_many_redirects` (more\nredirects than `http.max_redirects`, at every level),\n`redirect_denied` (a crawl's page redirected to an address its\n`deny` names, `final_url`: nothing of it is kept),\n`robots_unavailable` (the `robots.txt` of an address the request\nreached, `final_url`, could not be had; a `POST` that a redirect\nled to one whose file nobody had ends so at once: it is never sent\nagain), `redirect_scout` (a redirect led to a site whose\n`robots.txt` scout the persona is, or that knows its address as a\nplain exit: the request was a `POST`, or no other persona could make\nit),\n`timeout`, `interrupted`\n(the server stopped while the page was being read),\n`hop_exit_unavailable` (a level-0 redirect to another site whose own\nplain exit could not carry traffic now: the hop was not asked for,\nand never from another address) and others."
           },
           "redirects": {
             "type": "array",
@@ -7041,6 +7041,8 @@
           "declared",
           "carries_persona",
           "plain_exit",
+          "kept_from",
+          "kept_from_count",
           "state",
           "consecutive_failures",
           "created_at",
@@ -7112,6 +7114,19 @@
             "type": "string",
             "format": "uuid",
             "description": "The proxy's id."
+          },
+          "kept_from": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The sites its persona never reads, because they know its address as\na plain exit: this entry served them at level 0 before it was given a\ncountry, or another did that left by the same address. The first 100\nby name; `kage persona show` lists them all."
+          },
+          "kept_from_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many such sites there are.",
+            "minimum": 0
           },
           "last_health": {
             "oneOf": [

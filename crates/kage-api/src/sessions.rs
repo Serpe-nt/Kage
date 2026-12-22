@@ -145,6 +145,9 @@ struct Wanted {
     /// The `robots.txt` scout of the domain's site, which reads none of
     /// its pages (spec §14; QA round four's pool0-04).
     scout: Option<PersonaId>,
+    /// The personas whose address the domain's site knows as a plain exit:
+    /// they read none of its pages either (spec §25, F74).
+    former_exits: Vec<PersonaId>,
     /// The domain, normalized: what a new session records, so that its
     /// persona is the last the site's scout is chosen from (F248, F264).
     host: Option<String>,
@@ -166,17 +169,23 @@ impl Wanted {
                 )
             })?);
         }
-        let (policy, scout, host) = match &request.domain {
-            None => (None, None, None),
+        let (policy, scout, former_exits, host) = match &request.domain {
+            None => (None, None, Vec::new(), None),
             Some(domain) => {
                 let host = normalize_host(domain)
                     .ok_or_else(|| ApiError::field("domain", "a host name, without a scheme"))?;
                 let site = url::Url::parse(&format!("https://{host}/"))
                     .map_err(|_| ApiError::field("domain", "a host name, without a scheme"))?;
                 let scout = scout_of(engine, &site).await?;
+                let former_exits = engine
+                    .pipeline
+                    .former_exits_at(&site)
+                    .await
+                    .map_err(|error| scout_not_looked_up(&error))?;
                 (
                     Some(state.policies().current().domains.resolve(&host)),
                     scout,
+                    former_exits,
                     Some(host),
                 )
             }
@@ -186,6 +195,7 @@ impl Wanted {
             engines: hints.engines.iter().copied().map(Engine::from).collect(),
             policy,
             scout,
+            former_exits,
             host,
         })
     }
@@ -196,8 +206,9 @@ impl Wanted {
             .or_else(|| (self.scout == Some(persona.id)).then_some("robots.scout"))
     }
 
-    /// The first condition of the hints and the domain's policy a persona
-    /// fails: what does not move while a session is opened. Whether it is
+    /// The first condition of the hints, the domain's policy and the
+    /// address it has that a persona fails: what does not move while a
+    /// session is opened. Whether it is
     /// the site's scout is decided under the site's lock (review of #113).
     fn asked_by(&self, persona: &Persona) -> Option<&'static str> {
         if !self.countries.is_empty()
@@ -217,6 +228,9 @@ impl Wanted {
             if !policy.allows_country(persona.country) {
                 return Some("policy.countries");
             }
+        }
+        if self.former_exits.contains(&persona.id) {
+            return Some(crate::fetch::FORMER_EXIT);
         }
         None
     }
@@ -248,7 +262,9 @@ fn too_many(open: u64, most: u32) -> ApiError {
 /// `201` for a new session, `200` for one that is open under the id. The
 /// persona is the ready one with the fewest open sessions among those the
 /// hints and the domain's policy allow, and never the `robots.txt` scout of
-/// the domain's site, which reads none of its pages (`robots.scout`). Where
+/// the domain's site, which reads none of its pages (`robots.scout`), nor
+/// one whose address was the site's level 0 exit before
+/// (`egress.plain_exit`). Where
 /// the domain's policy enforces `robots.txt` and its site has no scout, one
 /// is chosen first, so that a session never takes the last persona that
 /// could ask. While a session for a domain is open its persona becomes the
@@ -290,7 +306,8 @@ pub(crate) async fn open(
         SessionError::NoPersona => ApiError::new(
             ErrorCode::NoMatchingPersona,
             "no persona that is ready matches the hints and the domain's policy, other \
-             than the robots.txt scout of the domain's site",
+             than the robots.txt scout of the domain's site and those whose address the site \
+             knows as a plain exit",
         ),
         SessionError::TooMany { open, most } => too_many(open, most),
         SessionError::Store(error) => ApiError::internal(&error),
@@ -466,6 +483,7 @@ mod tests {
                     .resolve("example.org")
             }),
             scout: None,
+            former_exits: Vec::new(),
             host: None,
         };
 

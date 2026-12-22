@@ -680,9 +680,10 @@ const fn waits(refused: &crate::scheduler::Refused) -> bool {
         // Nobody can serve it at all, unless the scheduler named the
         // moment somebody can.
         Refusal::NoPersona => refused.retry_at.is_some(),
-        // Only browser-only personas may serve it at level 1: waiting
-        // changes nothing.
-        Refusal::LevelUnavailable => false,
+        // Only browser-only personas may serve it at level 1, or only ones
+        // whose address the site knows as a plain exit: waiting changes
+        // nothing.
+        Refusal::LevelUnavailable | Refusal::KnownAsPlainExit => false,
     }
 }
 
@@ -972,6 +973,9 @@ struct Course {
     site: String,
     /// The site's scout, which reads none of its pages.
     site_scout: Option<PersonaId>,
+    /// The personas whose address a site the request reaches knows as a
+    /// plain exit, and the site: they read none of its pages either (F74).
+    former_exits: Vec<(String, PersonaId)>,
     /// The requests for a `robots.txt` that follow this fetch, where the
     /// file is reported and nothing of it is known: the site's own, and
     /// that of every site a redirect led to.
@@ -1389,7 +1393,14 @@ impl Pipeline {
                 .map(|view| view.network)
                 .collect()
         };
+        let sites = std::iter::once(&site).chain(legs.iter().map(|leg| &leg.site));
+        let former_exits = if order.scout {
+            Vec::new()
+        } else {
+            self.former_exits(sites.cloned().collect()).await?
+        };
         let course = Course {
+            former_exits,
             progress,
             order,
             request,
@@ -1698,7 +1709,15 @@ impl Pipeline {
             };
             let grant = match granted {
                 Ok(grant) => grant,
-                Err(refused) => {
+                Err(mut refused) => {
+                    // Its last persona may have been given such an address
+                    // while the request waited.
+                    if refused.reason == Refusal::NoPersona && self.kept_off(&course).await? {
+                        refused = crate::scheduler::Refused {
+                            reason: Refusal::KnownAsPlainExit,
+                            retry_at: None,
+                        };
+                    }
                     return Box::pin(self.refused(course, &refused)).await;
                 }
             };
@@ -1818,6 +1837,15 @@ impl Pipeline {
                     return Box::pin(self.refused(course, &refused)).await;
                 }
             };
+            // The turn may have come minutes later: the exit may carry a
+            // persona by now, or leave by an address a persona read the
+            // site from (F74). Then the turn is given back, with nothing
+            // asked of the site, and the request goes the way there is now.
+            if self.plain_route(&course).await? != Some(route) {
+                course.waited += grant.dispatch().waited.to_std().unwrap_or(Duration::ZERO);
+                grant.complete(Courtesy::NotTheSite);
+                continue;
+            }
             let ruling = self.attempt_plain(&mut course, grant, route).await?;
             if course.was_cut() {
                 return Box::pin(self.after_cut(course)).await;
@@ -1887,20 +1915,50 @@ impl Pipeline {
     /// it cannot now (wait, never another address), and `None` when the
     /// pool has no plain exit of its own for the site, so that the scout's
     /// proxy serves. A site without one gets one of the usable ones now,
-    /// by a draw seeded by the site, and keeps it until its proxy retires.
+    /// by a draw seeded by the site, and keeps it until its proxy retires;
+    /// never one whose address a persona read the site from (F74), unless
+    /// the reader is its own scout, where one address does both by design.
     pub(crate) async fn own_plain_exit(
         &self,
         site: &str,
     ) -> Result<Option<Option<ProxyId>>, SchedulerError> {
         let backend = self.backend();
+        let own_scout = self.robots.own_scout;
         if let Some((proxy, usable)) = backend.site_exit(site).await? {
-            return Ok(Some(usable.then_some(proxy)));
+            if !usable {
+                return Ok(Some(None));
+            }
+            // Weighed each time, as when it was chosen: a vendor may have
+            // moved it, and a version before F74 chose without looking.
+            if own_scout || backend.read_by_persona(site, Some(proxy)).await?.is_empty() {
+                // The site is about to meet the address it has now.
+                if !backend.met_exit(site, proxy).await? {
+                    backend.set_site_exit(site, proxy, self.now()).await?;
+                }
+                return Ok(Some(Some(proxy)));
+            }
+            backend.clear_site_exit(site, proxy).await?;
         }
-        let exits = backend.plain_exits().await?;
+        let mut exits = backend.plain_exits().await?;
+        if exits.is_empty() {
+            return Ok(None);
+        }
+        if !own_scout {
+            let read = backend.read_by_persona(site, None).await?;
+            exits.retain(|exit| !read.contains(exit));
+        }
         let Some(proxy) = pick_plain_exit(site, &exits) else {
             return Ok(None);
         };
         backend.set_site_exit(site, proxy, self.now()).await?;
+        // A persona that is on its last request while its proxy loses its
+        // country is written down as the site's reader before it looks at
+        // the exits ([`Self::still_reads`]): with this look after the
+        // choice, one of the two sees the other.
+        if !own_scout && !backend.read_by_persona(site, Some(proxy)).await?.is_empty() {
+            backend.clear_site_exit(site, proxy).await?;
+            return Ok(Some(None));
+        }
         tracing::info!(site, %proxy, "a site has a plain exit of its own");
         // Drawn by its state; whether it carries traffic now is the
         // recorded exit's own answer (a suspected outage holds it, F193).
@@ -1976,6 +2034,14 @@ impl Pipeline {
                 Boarded::Stopped => return Ok(Err(Box::pin(self.stopped_run(course)).await?)),
                 Boarded::Go => {}
             }
+        }
+        // Nobody will ever read it: no scout asks for its file first.
+        if course.attempts.is_empty() && self.kept_off(&course).await? {
+            let refused = crate::scheduler::Refused {
+                reason: Refusal::KnownAsPlainExit,
+                retry_at: None,
+            };
+            return Ok(Err(Box::pin(self.refused(course, &refused)).await?));
         }
         let mut gate = self.robots_gate(&mut course, stop).await?;
         if matches!(gate, Gate::Open) {
@@ -2091,7 +2157,9 @@ impl Pipeline {
 
     /// The scouts of every site a request reaches, which read none of its
     /// pages: the one known when the request began, or one chosen since;
-    /// those of the sites its redirects led to as well (F53).
+    /// those of the sites its redirects led to as well (F53). With them
+    /// whoever has the address of a former plain exit of such a site, which
+    /// is kept from its pages by the same rule (F74).
     fn scouts_of(&self, course: &Course) -> Vec<PersonaId> {
         std::iter::once((&course.site, course.site_scout))
             .chain(course.legs.iter().map(|leg| (&leg.site, leg.scout)))
@@ -2102,7 +2170,45 @@ impl Pipeline {
                     .and_then(|scouted| scouted.0)
                     .or(known)
             })
+            .chain(course.former_exits.iter().map(|(_, persona)| *persona))
             .collect()
+    }
+
+    /// Whether nobody may ever make the request because a site it reaches
+    /// knows the address of a persona that could as a plain exit (F74):
+    /// everyone else of the engines and countries it asks for is a site's
+    /// scout, set aside by the caller, or, at level 1, of a browser without
+    /// an http profile. Said as what it is, not as a pool without personas,
+    /// and before the site's `robots.txt` is asked for.
+    async fn kept_off(&self, course: &Course) -> Result<bool, SchedulerError> {
+        if course.former_exits.is_empty()
+            || course.order.scout
+            || course.order.pin.is_some()
+            || course.order.level == Level::Plain
+        {
+            return Ok(false);
+        }
+        let work = self.work(course);
+        let kept = self.scouts_of(course);
+        let personas = self.backend().personas().await?;
+        let fitting: Vec<PersonaId> = personas
+            .iter()
+            .filter(|view| {
+                work.engines.contains(&view.engine)
+                    && !course.order.exclude.contains(&view.id)
+                    && (course.order.level != Level::Emulated || view.level_one)
+                    && work.countries.as_ref().is_none_or(|countries| {
+                        view.country
+                            .is_some_and(|country| countries.contains(&country))
+                    })
+            })
+            .map(|view| view.id)
+            .collect();
+        Ok(fitting.iter().all(|persona| kept.contains(persona))
+            && course
+                .former_exits
+                .iter()
+                .any(|(_, persona)| fitting.contains(persona)))
     }
 
     /// Whether a session's request names the scout of a site it reaches.
@@ -2116,7 +2222,8 @@ impl Pipeline {
     }
 
     /// The turn of a request, unless its persona is by now the scout of a
-    /// site the request reaches: a scout may have been chosen while the
+    /// site the request reaches, or was made since on the address of its
+    /// former plain exit (F74): a scout may have been chosen while the
     /// request waited, when nobody knew who would read (F264). Such a turn
     /// is given back, with nothing asked of any site, and the course knows
     /// the scout.
@@ -2147,13 +2254,21 @@ impl Pipeline {
             hop.scout = self.settled_scout(&hop.site).await?;
             became |= hop.scout == Some(persona);
         }
+        // As the scouts above: an exit chosen after this look finds the
+        // persona among the site's readers.
+        let sites = std::iter::once(&course.site)
+            .chain(course.legs.iter().map(|leg| &leg.site))
+            .chain(course.hops.iter().map(|hop| &hop.site));
+        course.former_exits = self.former_exits(sites.cloned().collect()).await?;
+        became |= course.former_exits.iter().any(|(_, id)| *id == persona);
         if !became {
             return Ok(Some(grant));
         }
         tracing::info!(
             request = %course.request.id,
             %persona,
-            "the persona became the site's scout while the request waited: it reads nothing there"
+            "the persona is by now one that reads nothing of the site: its scout, or one with \
+             the address of its former plain exit"
         );
         let dispatch = grant.dispatch().clone();
         course.waited += dispatch.waited.to_std().unwrap_or(Duration::ZERO);
@@ -2162,7 +2277,11 @@ impl Pipeline {
             courtesy: Courtesy::NotTheSite,
             // It reads nothing more of its own site: its visit there is
             // over, and its seat is free for whoever makes the attempt.
-            blocked: course.site_scout == Some(persona),
+            blocked: course.site_scout == Some(persona)
+                || course
+                    .former_exits
+                    .iter()
+                    .any(|(site, id)| *site == course.site && *id == persona),
             proxy_failed: false,
         });
         Ok(None)

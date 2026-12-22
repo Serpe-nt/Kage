@@ -1757,6 +1757,7 @@ fn refusal_names_are_the_reasons_callers_get() {
             "server_errors",
             "crawl_delay",
             "level_unavailable",
+            "known_as_plain_exit",
         ],
     );
 }

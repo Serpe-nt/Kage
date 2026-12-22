@@ -17,8 +17,8 @@ use kage_store::{Store, StoreError};
 
 /// Every table spec §18 names. Milestone M6 added columns, no table; M7
 /// added `bandwidth_usage`, M9 the two tables of the webhook deliveries,
-/// M15 `site_exits`, 2.2.0 `http_cookie_changes`.
-const SPEC_TABLES: [&str; 25] = [
+/// M15 `site_exits`, 2.2.0 `http_cookie_changes`, F74 `plain_exit_sites`.
+const SPEC_TABLES: [&str; 26] = [
     "api_keys",
     "artifacts",
     "attempts",
@@ -33,6 +33,7 @@ const SPEC_TABLES: [&str; 25] = [
     "jobs",
     "persona_domain_state",
     "personas",
+    "plain_exit_sites",
     "proxies",
     "requests",
     "response_cache",
@@ -395,6 +396,52 @@ async fn the_upgrade_clears_the_empty_robots_files_2_0_1_kept_and_nothing_else()
     store.migrate().await.unwrap();
     assert_eq!(robots_origins(store).await.len(), 5);
     assert!(store.migration_status().await.unwrap().is_clean());
+}
+
+/// F74: the sites that have a plain exit when the upgrade comes have seen
+/// its address as one, and that is remembered from then on.
+#[tokio::test]
+async fn the_upgrade_remembers_the_plain_exits_the_sites_have() {
+    let db = TestDb::migrated().await;
+    let store = &db.store;
+    for back in [
+        "DROP TABLE plain_exit_sites",
+        "DELETE FROM _sqlx_migrations WHERE version = 26",
+    ] {
+        sqlx::query(back).execute(store.pool()).await.unwrap();
+    }
+    let mut proxy = common::proxy("ref-1");
+    proxy.country = None;
+    proxy.last_health = serde_json::from_value(serde_json::json!({
+        "checked_at": now(), "reachable": true, "exit_ip": "203.0.113.7",
+    }))
+    .unwrap();
+    store.proxies().insert(&proxy).await.unwrap();
+    sqlx::query("INSERT INTO site_exits (site, proxy_id, chosen_at) VALUES ($1, $2, $3)")
+        .bind("shop.example")
+        .bind(proxy.id.as_uuid())
+        .bind(now())
+        .execute(store.pool())
+        .await
+        .unwrap();
+
+    store.migrate().await.unwrap();
+
+    let persona = common::persona(proxy.id);
+    store.personas().insert(&persona).await.unwrap();
+    let sites = ["other.example", "shop.example"].map(str::to_owned);
+    assert_eq!(
+        store.site_exits().former(&sites).await.unwrap(),
+        [("shop.example".to_owned(), persona.id)]
+    );
+    let address: String =
+        sqlx::query_scalar("SELECT exit_ip FROM plain_exit_sites WHERE site = 'shop.example'")
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+    assert_eq!(address, "203.0.113.7");
+    let exit = store.site_exits().get("shop.example").await.unwrap();
+    assert_eq!(exit, Some(proxy.id));
 }
 
 /// The migrations that build an index on a table they did not create

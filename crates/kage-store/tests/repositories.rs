@@ -27,8 +27,8 @@ use kage_core::secret::SealedSecret;
 use kage_core::seed::Seed;
 use kage_store::StoreError;
 use kage_store::repo::{
-    BrowserUpgrade, HeldPersona, Inserted, Lease, OpenOfKey, ResponseCacheEntry, RobotsCacheEntry,
-    Upgraded,
+    BrowserUpgrade, HeldPersona, Inserted, KeptFrom, Lease, OpenOfKey, ResponseCacheEntry,
+    RobotsCacheEntry, Upgraded,
 };
 
 // One proxy followed through its whole life: each step needs the one before.
@@ -3488,4 +3488,371 @@ async fn a_level_zero_attempt_names_its_exit_and_no_persona() {
             "attempt {n}"
         );
     }
+}
+
+/// F74: the sites that saw a proxy as a plain exit are remembered when the
+/// exit is released, and no persona on that address may read them: not the
+/// one its proxy gets, not the next one of the same proxy, and not one on
+/// another row that leaves by the same address.
+#[tokio::test]
+async fn the_sites_a_plain_exit_served_are_kept_from_every_persona_on_its_address() {
+    let db = TestDb::migrated().await;
+    let exits = db.store.site_exits();
+    let sites = |names: &[&str]| -> Vec<String> { names.iter().map(|&n| n.to_owned()).collect() };
+    let both = sites(&["shop.example", "news.example"]);
+    let health = |address: &str| -> ProxyHealth {
+        serde_json::from_value(serde_json::json!({
+            "checked_at": now(), "reachable": true, "exit_ip": address,
+        }))
+        .unwrap()
+    };
+    let mut exit = common::proxy("exit");
+    exit.country = None;
+    exit.last_health = Some(health("198.51.100.77"));
+    db.store.proxies().insert(&exit).await.unwrap();
+    exits.set("shop.example", exit.id, now()).await.unwrap();
+    assert_eq!(exits.get("shop.example").await.unwrap(), Some(exit.id));
+    // It carries no persona: nobody is kept from anything.
+    assert_eq!(exits.former(&both).await.unwrap(), []);
+
+    // Its entry is given a country, and the proxy a persona.
+    db.store
+        .proxies()
+        .modify(exit.id, |proxy| proxy.country = "AT".parse().ok())
+        .await
+        .unwrap();
+    assert_eq!(exits.release(exit.id).await.unwrap(), 1);
+    assert_eq!(exits.get("shop.example").await.unwrap(), None);
+    let first = common::persona(exit.id);
+    db.store.personas().insert(&first).await.unwrap();
+    let kept = |persona: PersonaId| vec![("shop.example".to_owned(), persona)];
+    assert_eq!(exits.former(&both).await.unwrap(), kept(first.id));
+    for (host, was) in [
+        ("shop.example", true),
+        ("www.shop.example", true),
+        ("news.example", false),
+        ("myshop.example", false),
+        ("shop.example.org", false),
+    ] {
+        assert_eq!(
+            exits.was_exit_of(first.id, host).await.unwrap(),
+            was,
+            "{host}"
+        );
+    }
+
+    // A choice that comes late, by a request that read the list of exits
+    // before the country was given, is none.
+    exits.set("news.example", exit.id, now()).await.unwrap();
+    assert_eq!(exits.get("news.example").await.unwrap(), None);
+    assert_eq!(exits.former(&both).await.unwrap(), kept(first.id));
+
+    // The proxy's next persona is kept from the site like the first.
+    db.store
+        .personas()
+        .modify(first.id, |persona| {
+            persona.state = PersonaState::Retired;
+            persona.retired_at = Some(now());
+        })
+        .await
+        .unwrap();
+    let second = common::persona(exit.id);
+    db.store.personas().insert(&second).await.unwrap();
+    assert_eq!(exits.former(&both).await.unwrap(), kept(second.id));
+
+    // The entry taken off the list and put back, with a country, is another
+    // row with the same address: under its name, where nothing was seen
+    // through it yet, or under another. A gateway's other session is not:
+    // it shares the host and the port and has an exit of its own. Nor is a
+    // proxy that never answered.
+    db.store
+        .proxies()
+        .modify(exit.id, |proxy| {
+            proxy.state = ProxyState::Retired;
+            proxy.retired_at = Some(now());
+        })
+        .await
+        .unwrap();
+    let again = common::proxy("exit");
+    let mut renamed = common::proxy("renamed");
+    renamed.host = "gateway.example".to_owned();
+    renamed.last_health = Some(health("198.51.100.77"));
+    let mut session = common::proxy("session");
+    session.last_health = Some(health("198.51.100.78"));
+    let silent = common::proxy("silent");
+    let mut personas = Vec::new();
+    for proxy in [&again, &renamed, &session, &silent] {
+        db.store.proxies().insert(proxy).await.unwrap();
+        let persona = common::persona(proxy.id);
+        db.store.personas().insert(&persona).await.unwrap();
+        personas.push(persona.id);
+    }
+    let mut expected = [kept(second.id), kept(personas[0]), kept(personas[1])].concat();
+    expected.sort_by_key(|(_, persona)| *persona);
+    assert_eq!(exits.former(&both).await.unwrap(), expected);
+    let mut was = Vec::new();
+    for persona in personas {
+        was.push(exits.was_exit_of(persona, "shop.example").await.unwrap());
+    }
+    assert_eq!(was, [true, true, false, false]);
+}
+
+/// F74: what an operator is shown: the sites each persona is kept from, the
+/// first by name and how many there are.
+#[tokio::test]
+async fn the_sites_a_persona_is_kept_from_are_named_and_counted() {
+    let db = TestDb::migrated().await;
+    let exits = db.store.site_exits();
+    let mut proxies = Vec::new();
+    for (name, address) in [
+        ("exit", "203.0.113.1"),
+        ("moved-there", "203.0.113.1"),
+        ("other", "203.0.113.2"),
+        ("nobodys", "203.0.113.3"),
+    ] {
+        let mut proxy = common::proxy(name);
+        proxy.country = None;
+        proxy.last_health = serde_json::from_value(serde_json::json!({
+            "checked_at": now(), "reachable": true, "exit_ip": address,
+        }))
+        .unwrap();
+        db.store.proxies().insert(&proxy).await.unwrap();
+        proxies.push(proxy.id);
+    }
+    for site in ["c.example", "a.example", "b.example"] {
+        exits.set(site, proxies[0], now()).await.unwrap();
+    }
+    exits.set("d.example", proxies[3], now()).await.unwrap();
+    for proxy in &proxies[..3] {
+        let persona = common::persona(*proxy);
+        db.store.personas().insert(&persona).await.unwrap();
+    }
+    let kept = |proxy: usize, sites: &[&str]| KeptFrom {
+        proxy: proxies[proxy],
+        sites: sites.iter().map(|&site| site.to_owned()).collect(),
+        count: 3,
+    };
+    let mut all = vec![
+        kept(0, &["a.example", "b.example"]),
+        kept(1, &["a.example", "b.example"]),
+    ];
+    all.sort_by_key(|kept| kept.proxy);
+    assert_eq!(exits.kept_from(None, 2).await.unwrap(), all);
+    assert_eq!(
+        exits.kept_from(Some(proxies[1]), u32::MAX).await.unwrap(),
+        [kept(1, &["a.example", "b.example", "c.example"])]
+    );
+    assert_eq!(exits.kept_from(Some(proxies[2]), 2).await.unwrap(), []);
+}
+
+/// F74: the vendor moves a plain exit to another address. The site has met
+/// both, whoever leaves by them later; an address the exit only got after
+/// it served the site is nobody's.
+#[tokio::test]
+async fn a_plain_exit_is_remembered_by_the_addresses_the_site_met() {
+    let db = TestDb::migrated().await;
+    let exits = db.store.site_exits();
+    let sites = ["shop.example".to_owned()];
+    let seen_at = |address: &str| -> ProxyHealth {
+        serde_json::from_value(serde_json::json!({
+            "checked_at": now(), "reachable": true, "exit_ip": address,
+        }))
+        .unwrap()
+    };
+    let mut exit = common::proxy("exit");
+    exit.country = None;
+    exit.last_health = Some(seen_at("203.0.113.1"));
+    db.store.proxies().insert(&exit).await.unwrap();
+    exits.set("shop.example", exit.id, now()).await.unwrap();
+    let mut personas = Vec::new();
+    for last in 1..=3 {
+        let mut proxy = common::proxy(&format!("proxy-{last}"));
+        proxy.host = format!("198.51.100.{}", 50 + last);
+        proxy.last_health = Some(seen_at(&format!("203.0.113.{last}")));
+        db.store.proxies().insert(&proxy).await.unwrap();
+        let persona = common::persona(proxy.id);
+        db.store.personas().insert(&persona).await.unwrap();
+        personas.push(persona.id);
+    }
+    let kept = async || -> Vec<PersonaId> {
+        let mut kept: Vec<PersonaId> = exits
+            .former(&sites)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(_, persona)| persona)
+            .collect();
+        kept.sort();
+        kept
+    };
+    assert_eq!(kept().await, [personas[0]]);
+
+    // Moved, and used again: both. Moved once more and not used: no third.
+    for (address, used) in [("203.0.113.2", true), ("203.0.113.3", false)] {
+        db.store
+            .proxies()
+            .modify(exit.id, |proxy| proxy.last_health = Some(seen_at(address)))
+            .await
+            .unwrap();
+        assert!(!exits.met("shop.example", exit.id).await.unwrap());
+        if used {
+            for _ in 0..2 {
+                exits.set("shop.example", exit.id, now()).await.unwrap();
+            }
+            assert!(exits.met("shop.example", exit.id).await.unwrap());
+        }
+    }
+    let mut both = vec![personas[0], personas[1]];
+    both.sort();
+    assert_eq!(kept().await, both);
+    // Nor is there one when the exit is given a country.
+    assert_eq!(exits.release(exit.id).await.unwrap(), 1);
+    assert_eq!(kept().await, both);
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM plain_exit_sites")
+        .fetch_one(db.store.pool())
+        .await
+        .unwrap();
+    assert_eq!(rows, 2);
+}
+
+/// F74, the other order: what a persona read is told by its proxy's
+/// address, for good, so that the proxy never becomes the site's plain
+/// exit once its entry loses its country.
+#[tokio::test]
+async fn the_proxies_a_site_met_as_a_person_are_known_after_their_personas() {
+    let db = TestDb::migrated().await;
+    let exits = db.store.site_exits();
+    let carried = common::proxy("carried");
+    // Taken off the list and put back without a country, and another one
+    // behind the same host and port, as a gateway's sessions are.
+    let mut again = common::proxy("carried");
+    again.country = None;
+    let mut other = common::proxy("other");
+    other.country = None;
+    db.store.proxies().insert(&carried).await.unwrap();
+    db.store
+        .proxies()
+        .modify(carried.id, |proxy| {
+            proxy.state = ProxyState::Retired;
+            proxy.retired_at = Some(now());
+        })
+        .await
+        .unwrap();
+    for proxy in [&again, &other] {
+        db.store.proxies().insert(proxy).await.unwrap();
+    }
+    let persona = common::persona(carried.id);
+    db.store.personas().insert(&persona).await.unwrap();
+    // A row that was never a request says nothing.
+    let states = db.store.persona_domain_state();
+    states
+        .modify(persona.id, "news.example", |_| ())
+        .await
+        .unwrap();
+    states
+        .modify(persona.id, "www.shop.example", |state| {
+            state.record_request(now(), now().date_naive());
+        })
+        .await
+        .unwrap();
+    db.store
+        .personas()
+        .modify(persona.id, |persona| {
+            persona.state = PersonaState::Retired;
+            persona.retired_at = Some(now());
+        })
+        .await
+        .unwrap();
+
+    let met = exits.read_by_persona("shop.example", None).await.unwrap();
+    assert_eq!(met, [again.id]);
+    for (only, found) in [(again.id, true), (other.id, false)] {
+        let met = exits.read_by_persona("shop.example", Some(only)).await;
+        assert_eq!(!met.unwrap().is_empty(), found);
+    }
+    for site in ["news.example", "op.example", "shop.example.org"] {
+        assert_eq!(
+            exits.read_by_persona(site, None).await.unwrap(),
+            [],
+            "{site}"
+        );
+    }
+
+    // An exit taken back is the site's no more; another's stays.
+    exits.set("shop.example", other.id, now()).await.unwrap();
+    exits.clear("shop.example", again.id).await.unwrap();
+    let kept = exits.get("shop.example").await.unwrap();
+    assert_eq!(kept, Some(other.id));
+    exits.clear("shop.example", other.id).await.unwrap();
+    assert_eq!(exits.get("shop.example").await.unwrap(), None);
+}
+
+/// F74: an exit chosen at the very moment its entry is given a country. The
+/// choice waits for the country, and is none.
+#[tokio::test]
+async fn an_exit_chosen_while_its_proxy_is_given_a_country_is_none() {
+    let db = TestDb::migrated().await;
+    let mut exit = common::proxy("exit");
+    exit.country = None;
+    db.store.proxies().insert(&exit).await.unwrap();
+    let mut giving = db.store.pool().begin().await.unwrap();
+    sqlx::query("UPDATE proxies SET country = 'AT' WHERE id = $1")
+        .bind(exit.id.as_uuid())
+        .execute(&mut *giving)
+        .await
+        .unwrap();
+
+    let store = db.store.clone();
+    let choosing = tokio::spawn(async move {
+        store
+            .site_exits()
+            .set("shop.example", exit.id, now())
+            .await
+            .unwrap();
+    });
+    // Until it waits for the row; without the lock it does not, and ends.
+    loop {
+        let waits: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted)")
+                .fetch_one(db.store.pool())
+                .await
+                .unwrap();
+        if waits || choosing.is_finished() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    giving.commit().await.unwrap();
+    choosing.await.unwrap();
+
+    let exits = db.store.site_exits();
+    assert_eq!(exits.get("shop.example").await.unwrap(), None);
+    let persona = common::persona(exit.id);
+    db.store.personas().insert(&persona).await.unwrap();
+    let sites = ["shop.example".to_owned()];
+    assert_eq!(exits.former(&sites).await.unwrap(), []);
+}
+
+/// F74: a server of the version before chose the exit after the migration
+/// had run. Its release writes down what is not on record.
+#[tokio::test]
+async fn a_released_exit_leaves_its_record_whoever_chose_it() {
+    let db = TestDb::migrated().await;
+    let exit = common::proxy("exit");
+    db.store.proxies().insert(&exit).await.unwrap();
+    sqlx::query("INSERT INTO site_exits (site, proxy_id, chosen_at) VALUES ($1, $2, $3)")
+        .bind("shop.example")
+        .bind(exit.id.as_uuid())
+        .bind(now())
+        .execute(db.store.pool())
+        .await
+        .unwrap();
+    let exits = db.store.site_exits();
+    // It has a country by now: nothing leaves by it, released or not.
+    assert_eq!(exits.get("shop.example").await.unwrap(), None);
+    assert_eq!(exits.release(exit.id).await.unwrap(), 1);
+    assert_eq!(exits.release(exit.id).await.unwrap(), 0);
+    let persona = common::persona(exit.id);
+    db.store.personas().insert(&persona).await.unwrap();
+    assert!(exits.was_exit_of(persona.id, "shop.example").await.unwrap());
 }

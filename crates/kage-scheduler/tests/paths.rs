@@ -8,11 +8,12 @@
 
 mod common;
 
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use common::lab::{FAST, HIDDEN, Lab, SITE, article, cookie};
-use common::proxy::{PROXY_PASS, PROXY_USER, basic};
+use common::proxy::{PROXY_PASS, PROXY_USER, TestProxy, basic};
 use kage_core::alert::{Alert, AlertKind, AlertSeverity, AlertSink};
 use kage_core::config::DEFAULT_PLAIN_USER_AGENT;
 use kage_core::domain::{
@@ -1390,6 +1391,99 @@ async fn a_plain_clients_hop_to_another_site_leaves_from_that_sites_own_exit() {
         header(&received[0], "user-agent"),
         Some(DEFAULT_PLAIN_USER_AGENT.to_owned())
     );
+    lab.shut_down().await;
+}
+
+/// F74: a client of level 1 does not follow a redirect to a site that knows
+/// its persona's address as a plain exit: nothing is asked of it, and a
+/// session, which never moves, ends there.
+#[tokio::test]
+async fn a_persona_is_not_led_to_a_site_that_had_its_address_as_a_plain_exit() {
+    const OTHER: &str = "shop.other.test";
+    let mut lab = Lab::start(1, 149, FAST).await;
+    let other = wiremock::MockServer::start().await;
+    lab.proxies[0].route(&format!("{OTHER}:80"), *other.address());
+    Mock::given(path("/land"))
+        .respond_with(page("Landed"))
+        .mount(&other)
+        .await;
+    serve(
+        &lab,
+        "/leave",
+        ResponseTemplate::new(302).insert_header("location", format!("http://{OTHER}/land")),
+    )
+    .await;
+    let persona = lab.personas[0].clone();
+    let order = || FetchOrder {
+        pin: Some(persona.id),
+        ..at(Level::Emulated, "/leave")
+    };
+    // It is, before the site ever had the address as its exit.
+    let led = lab.pipeline.fetch(order()).await.unwrap();
+    assert_eq!(led.outcome, Outcome::Ok, "{:?}", led.reason);
+    assert_eq!(other.received_requests().await.unwrap().len(), 1);
+
+    sqlx::query("INSERT INTO plain_exit_sites VALUES ($1, $2, '', now())")
+        .bind(kage_crawl::site::of_host(OTHER))
+        .bind(persona.proxy_id.as_uuid())
+        .execute(lab.store().pool())
+        .await
+        .unwrap();
+    let stopped = lab.pipeline.fetch(order()).await.unwrap();
+    assert_eq!(stopped.outcome, Outcome::ProviderError);
+    assert_eq!(
+        stopped.reason.as_deref(),
+        Some(kage_scheduler::SESSION_PERSONA_CONFLICT)
+    );
+    assert_eq!(other.received_requests().await.unwrap().len(), 1);
+    lab.shut_down().await;
+}
+
+/// F74, on the real store and pool: a vendor moves the site's plain exit
+/// onto the address a persona read the site from. The address is looked at
+/// before the exit is used, and nothing leaves by it.
+#[tokio::test]
+async fn an_exit_moved_onto_a_readers_address_sends_nothing_more() {
+    let mut lab = Lab::start(0, 149, FAST).await;
+    serve(&lab, "/plain", page("The shop")).await;
+    // Older than the persona's proxy, so that it is the one that stays when
+    // the two are found to share an address.
+    let exit = TestProxy::start().await;
+    exit.route(&format!("{SITE}:80"), *lab.site.address());
+    let provider_ref = lab.provider.add("", &exit);
+    lab.pool.reconcile().await.unwrap();
+    let live = lab.pool.live().await.unwrap();
+    let row = live
+        .iter()
+        .find(|proxy| proxy.provider_ref == provider_ref)
+        .unwrap();
+    lab.probe_ok(row.id, 77).await;
+    let reader = lab.add_persona().await;
+    let read = lab
+        .pipeline
+        .fetch(at(Level::Emulated, "/plain"))
+        .await
+        .unwrap();
+    assert_eq!(read.outcome, Outcome::Ok, "{:?}", read.reason);
+    let plain = async || {
+        lab.pipeline
+            .fetch(at(Level::Plain, "/plain"))
+            .await
+            .unwrap()
+    };
+    assert_eq!(plain().await.outcome, Outcome::Ok);
+    assert_eq!(exit.plain().len(), 1);
+
+    let there = lab.store().proxies().get(reader.proxy_id).await.unwrap();
+    let address = there.unwrap().last_health.unwrap().exit_ip.unwrap();
+    let IpAddr::V4(address) = address else {
+        panic!("the lab's addresses are IPv4");
+    };
+    let moved = lab.probe_ok(row.id, address.octets()[2]).await;
+    assert!(moved.state.is_usable() && !moved.exit_shared());
+    let report = plain().await;
+    assert_eq!(report.reason.as_deref(), Some("plain_exit_unavailable"));
+    assert_eq!(exit.plain().len(), 1);
     lab.shut_down().await;
 }
 

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n                 SELECT 1 FROM personas persona\n                 JOIN proxies proxy ON proxy.id = persona.proxy_id\n                 JOIN plain_exit_sites seen ON seen.site = ANY($2)\n                 JOIN proxies exit ON exit.id = seen.proxy_id\n                 WHERE persona.id = $1\n                   AND ((proxy.provider = exit.provider\n                         AND proxy.provider_ref = exit.provider_ref)\n                        OR proxy.last_health ->> 'exit_ip' = seen.exit_ip)\n             ) AS \"was!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "was!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "16f260ae239f2171fbd4f9b291f87099f0891dc46b94a762eb9012035464629b"
+}

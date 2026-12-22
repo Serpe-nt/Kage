@@ -605,7 +605,9 @@ export interface paths {
          * @description `201` for a new session, `200` for one that is open under the id. The
          *     persona is the ready one with the fewest open sessions among those the
          *     hints and the domain's policy allow, and never the `robots.txt` scout of
-         *     the domain's site, which reads none of its pages (`robots.scout`). Where
+         *     the domain's site, which reads none of its pages (`robots.scout`), nor
+         *     one whose address was the site's level 0 exit before
+         *     (`egress.plain_exit`). Where
          *     the domain's policy enforces `robots.txt` and its site has no scout, one
          *     is chosen first, so that a session never takes the last persona that
          *     could ask. While a session for a domain is open its persona becomes the
@@ -718,8 +720,9 @@ export interface components {
              *     levels 0 and 1), `robots_unavailable` (a redirect to a site whose
              *     enforced `robots.txt` was not known: not followed, and the attempt
              *     made again once it is), `redirect_scout` (a level-1 redirect to a
-             *     site whose `robots.txt` scout the persona is: not followed, and the
-             *     attempt made again by another persona), or
+             *     site whose `robots.txt` scout the persona is, or that knows its
+             *     address as a plain exit: not followed, and the attempt made again by
+             *     another persona), or
              *     `hop_exit_unavailable` (a level-0 redirect to another site whose
              *     own plain exit could not carry traffic: the hop was not asked for).
              */
@@ -1928,6 +1931,9 @@ export interface components {
              *     `no_persona` (no persona can start in time), `level_unavailable`
              *     (level 1 that only personas of a browser major without a verified
              *     http profile may serve, never asked again; ADR 0017),
+             *     `known_as_plain_exit` (the site knows the address of every persona
+             *     that could read it as a plain exit of level 0, never asked again:
+             *     add a proxy with an address of its own),
              *     `domain_paused`,
              *     `server_errors` (the site paused itself with its own 5xx and
              *     timeouts, at any level: the pause ends after the fetch would have
@@ -1947,8 +1953,9 @@ export interface components {
              *     reached, `final_url`, could not be had; a `POST` that a redirect
              *     led to one whose file nobody had ends so at once: it is never sent
              *     again), `redirect_scout` (a redirect led to a site whose
-             *     `robots.txt` scout the persona is: the request was a `POST`, or no
-             *     other persona could make it),
+             *     `robots.txt` scout the persona is, or that knows its address as a
+             *     plain exit: the request was a `POST`, or no other persona could make
+             *     it),
              *     `timeout`, `interrupted`
              *     (the server stopped while the page was being read),
              *     `hop_exit_unavailable` (a level-0 redirect to another site whose own
@@ -2803,6 +2810,18 @@ export interface components {
              * @description The proxy's id.
              */
             id: string;
+            /**
+             * @description The sites its persona never reads, because they know its address as
+             *     a plain exit: this entry served them at level 0 before it was given a
+             *     country, or another did that left by the same address. The first 100
+             *     by name; `kage persona show` lists them all.
+             */
+            kept_from: string[];
+            /**
+             * Format: int64
+             * @description How many such sites there are.
+             */
+            kept_from_count: number;
             last_health: components["schemas"]["FreeForm"] | null;
             /** @description The declared locale (BCP 47), when one is declared. */
             locale: string | null;

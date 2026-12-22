@@ -162,13 +162,41 @@ pub trait Backend: Send + Sync + fmt::Debug {
     /// or not, and whether it can carry traffic now is [`Self::site_exit`]'s.
     async fn plain_exits(&self) -> Result<Vec<ProxyId>, SchedulerError>;
 
-    /// Records the plain exit of a site, its own from then on.
+    /// Whether the site is known to have met `proxy` as a plain exit at the
+    /// address it leaves by now; not after a vendor moved it (F74).
+    async fn met_exit(&self, site: &str, proxy: ProxyId) -> Result<bool, SchedulerError>;
+
+    /// Records the plain exit of a site, its own from then on, with the
+    /// address it leaves by now. Nothing is
+    /// recorded for a proxy that stopped being one of the pool's plain
+    /// exits meanwhile: the site has none then, and chooses again.
     async fn set_site_exit(
         &self,
         site: &str,
         proxy: ProxyId,
         at: DateTime<Utc>,
     ) -> Result<(), SchedulerError>;
+
+    /// Takes a site's plain exit back, when it still is `proxy`.
+    async fn clear_site_exit(&self, site: &str, proxy: ProxyId) -> Result<(), SchedulerError>;
+
+    /// The proxies whose address a persona ever read the site from: none of
+    /// them becomes its plain exit, so that no address a person came from
+    /// turns into a program's (F74, the other order). With `only`, whether
+    /// that proxy is one of them.
+    async fn read_by_persona(
+        &self,
+        site: &str,
+        only: Option<ProxyId>,
+    ) -> Result<Vec<ProxyId>, SchedulerError>;
+
+    /// The personas that may read nothing of a site, for each of `sites`:
+    /// the site saw their address as a plain exit before the proxy was
+    /// given a country (F74). For good, and known before the persona is.
+    async fn former_exits(
+        &self,
+        sites: &[String],
+    ) -> Result<Vec<(String, PersonaId)>, SchedulerError>;
 
     /// Makes a persona the scout of a site.
     async fn set_scout(
@@ -577,6 +605,29 @@ impl Backend for StoreBackend {
         at: DateTime<Utc>,
     ) -> Result<(), SchedulerError> {
         Ok(self.store.site_exits().set(site, proxy, at).await?)
+    }
+
+    async fn met_exit(&self, site: &str, proxy: ProxyId) -> Result<bool, SchedulerError> {
+        Ok(self.store.site_exits().met(site, proxy).await?)
+    }
+
+    async fn clear_site_exit(&self, site: &str, proxy: ProxyId) -> Result<(), SchedulerError> {
+        Ok(self.store.site_exits().clear(site, proxy).await?)
+    }
+
+    async fn read_by_persona(
+        &self,
+        site: &str,
+        only: Option<ProxyId>,
+    ) -> Result<Vec<ProxyId>, SchedulerError> {
+        Ok(self.store.site_exits().read_by_persona(site, only).await?)
+    }
+
+    async fn former_exits(
+        &self,
+        sites: &[String],
+    ) -> Result<Vec<(String, PersonaId)>, SchedulerError> {
+        Ok(self.store.site_exits().former(sites).await?)
     }
 
     async fn set_scout(

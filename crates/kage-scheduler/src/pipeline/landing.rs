@@ -96,7 +96,8 @@ pub(super) struct HopRuler {
     wish: RobotsWish,
     deny: Option<Arc<DenyRules>>,
     /// The persona that makes the attempt (level 1): it is never led to a
-    /// page of a site whose scout it is.
+    /// page of a site whose scout it is, or that knows its address as a
+    /// plain exit (F74).
     persona: Option<PersonaId>,
 }
 
@@ -116,6 +117,14 @@ impl HopRules for HopRuler {
                     // Whose scout the persona is cannot be told: it is not
                     // led there, and the pipeline looks again.
                     tracing::warn!(%error, "the scout of a redirect's site could not be read");
+                    return Err(ROBOTS_UNAVAILABLE);
+                }
+            }
+            match self.pipeline.former_exits_at(url).await {
+                Ok(former) if former.contains(&persona) => return Err(REDIRECT_SCOUT),
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(%error, "the former exits of a redirect's site could not be read");
                     return Err(ROBOTS_UNAVAILABLE);
                 }
             }
@@ -387,6 +396,8 @@ impl Pipeline {
                 continue;
             }
             let scout = self.site_scout(&site).await?;
+            let former = self.former_exits(vec![site.clone()]).await?;
+            course.former_exits.extend(former);
             course.hops.push(HopSite { site, scout });
         }
         Ok(())

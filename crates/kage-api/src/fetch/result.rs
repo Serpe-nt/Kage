@@ -223,8 +223,9 @@ pub(crate) struct AttemptView {
     /// levels 0 and 1), `robots_unavailable` (a redirect to a site whose
     /// enforced `robots.txt` was not known: not followed, and the attempt
     /// made again once it is), `redirect_scout` (a level-1 redirect to a
-    /// site whose `robots.txt` scout the persona is: not followed, and the
-    /// attempt made again by another persona), or
+    /// site whose `robots.txt` scout the persona is, or that knows its
+    /// address as a plain exit: not followed, and the attempt made again by
+    /// another persona), or
     /// `hop_exit_unavailable` (a level-0 redirect to another site whose
     /// own plain exit could not carry traffic: the hop was not asked for).
     pub(crate) reason: Option<String>,
@@ -556,6 +557,9 @@ pub(crate) struct FetchResult {
     /// `no_persona` (no persona can start in time), `level_unavailable`
     /// (level 1 that only personas of a browser major without a verified
     /// http profile may serve, never asked again; ADR 0017),
+    /// `known_as_plain_exit` (the site knows the address of every persona
+    /// that could read it as a plain exit of level 0, never asked again:
+    /// add a proxy with an address of its own),
     /// `domain_paused`,
     /// `server_errors` (the site paused itself with its own 5xx and
     /// timeouts, at any level: the pause ends after the fetch would have
@@ -575,8 +579,9 @@ pub(crate) struct FetchResult {
     /// reached, `final_url`, could not be had; a `POST` that a redirect
     /// led to one whose file nobody had ends so at once: it is never sent
     /// again), `redirect_scout` (a redirect led to a site whose
-    /// `robots.txt` scout the persona is: the request was a `POST`, or no
-    /// other persona could make it),
+    /// `robots.txt` scout the persona is, or that knows its address as a
+    /// plain exit: the request was a `POST`, or no other persona could make
+    /// it),
     /// `timeout`, `interrupted`
     /// (the server stopped while the page was being read),
     /// `hop_exit_unavailable` (a level-0 redirect to another site whose own

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH exit AS (\n                 SELECT id, coalesce(last_health ->> 'exit_ip', '') AS exit_ip FROM proxies\n                 WHERE id = $2 AND country IS NULL AND state <> 'retired'\n                 FOR SHARE\n             ), seen AS (\n                 INSERT INTO plain_exit_sites (site, proxy_id, exit_ip, since)\n                 SELECT $1, id, exit_ip, $3 FROM exit\n                 ON CONFLICT (site, proxy_id, exit_ip) DO NOTHING\n             )\n             INSERT INTO site_exits (site, proxy_id, chosen_at)\n             SELECT $1, id, $3 FROM exit\n             ON CONFLICT (site) DO UPDATE\n             SET proxy_id = EXCLUDED.proxy_id, chosen_at = EXCLUDED.chosen_at\n             WHERE site_exits.proxy_id <> EXCLUDED.proxy_id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b18b73c05384308b5a784b219f1c85ace7093962f908f0c16c33eabafc70a286"
+}

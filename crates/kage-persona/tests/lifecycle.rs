@@ -17,7 +17,7 @@ use std::time::Duration;
 use chrono::Duration as Span;
 use common::{Harness, capital, geo, tally};
 use kage_core::alert::AlertKind;
-use kage_core::config::EgressMode;
+use kage_core::config::{EgressMode, WarmupSite};
 use kage_core::domain::{
     ClaimedOs, CoolingReason, Declaration, Engine, Persona, PersonaState, ProxyProviderKind,
     ProxyState, SessionId,
@@ -1356,4 +1356,65 @@ async fn a_declared_list_makes_personas_of_what_it_declares() {
     let gone = harness.reload(&personas[1]).await;
     assert_eq!(gone.retire_reason.as_deref(), Some("undeclared"));
     assert!(entry(&harness, &geneva).await.is_plain_exit());
+}
+
+/// F74: a plain exit whose entry is given a country carries a persona, and
+/// the sites it served at level 0 choose another exit. The persona warms up
+/// on none of them: the site would see one address first as a program and
+/// then as a person. The event says how many sites there were.
+#[tokio::test]
+async fn a_former_plain_exits_persona_does_not_visit_the_sites_it_served() {
+    let harness = Harness::declared(|config| {
+        let warmup = &mut config.personas.warmup;
+        warmup.enabled = true;
+        warmup.sites = vec![WarmupSite {
+            url: "https://www.shop.example/".to_owned(),
+            countries: Vec::new(),
+        }];
+    })
+    .await;
+    let exit = harness.provider.add_declared(None, None, None);
+    let fresh = harness.provider.add_declared(Some("AT"), None, None);
+    harness.pool.reconcile().await.unwrap();
+    let proxy = entry(&harness, &exit).await;
+    harness.probe_ok(proxy.id, None).await;
+    let exits = harness.store().site_exits();
+    let now = harness.clock.now();
+    exits.set("shop.example", proxy.id, now).await.unwrap();
+
+    harness.provider.change(&exit, |entry| {
+        entry.country = "AT".parse().ok();
+    });
+    harness.pool.reconcile().await.unwrap();
+    let persona = harness.manager.ensure(proxy.id).await.unwrap().unwrap();
+    assert_eq!(exits.get("shop.example").await.unwrap(), None);
+    let released: serde_json::Value = sqlx::query_scalar(
+        "SELECT details FROM health_events WHERE kind = 'plain_exit_released' AND subject_id = $1",
+    )
+    .bind(proxy.id.as_uuid())
+    .fetch_one(harness.store().pool())
+    .await
+    .unwrap();
+    assert_eq!(released, json!({ "sites": 1 }));
+
+    // Every visit of its plan is due, and none is made.
+    let visits = harness.manager.warmup_plan(&persona);
+    harness.clock.set(visits.last().unwrap().due_at);
+    for _ in &visits {
+        harness.manager.warm_up_due().await.unwrap();
+    }
+    let navigated = |persona: &Persona| {
+        let sidecar = harness.sidecar(persona.engine);
+        sidecar.with(|state| state.navigated.len())
+    };
+    assert_eq!(navigated(&persona), 0);
+
+    // A persona the list had from the start visits the site.
+    let proxy = entry(&harness, &fresh).await;
+    harness.probe_ok(proxy.id, None).await;
+    let other = harness.manager.ensure(proxy.id).await.unwrap().unwrap();
+    let visits = harness.manager.warmup_plan(&other);
+    harness.clock.set(visits.last().unwrap().due_at);
+    harness.manager.warm_up_due().await.unwrap();
+    assert!(navigated(&other) > 0);
 }

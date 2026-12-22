@@ -453,6 +453,33 @@ impl Pipeline {
         self.site_scout(&kage_crawl::site::of_host(&host)).await
     }
 
+    /// The personas that read nothing of `sites` for the address they
+    /// have: the site named beside each knows it as a plain exit (F74).
+    /// None where the reader is its own scout ([`RobotsSettings::own_scout`]):
+    /// there one address does both by design.
+    pub(super) async fn former_exits(
+        &self,
+        sites: Vec<String>,
+    ) -> Result<Vec<(String, PersonaId)>, SchedulerError> {
+        if self.robots.own_scout {
+            return Ok(Vec::new());
+        }
+        self.backend().former_exits(&sites).await
+    }
+
+    /// The personas that read nothing of the site of `url` because it knows
+    /// the address they have as a plain exit (spec §25, F74): what
+    /// [`Self::scout_at`] is for its scout.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the backend fails.
+    pub async fn former_exits_at(&self, url: &Url) -> Result<Vec<PersonaId>, SchedulerError> {
+        let site = kage_crawl::site::of_host(&host_of(url));
+        let former = self.former_exits(vec![site]).await?;
+        Ok(former.into_iter().map(|(_, persona)| persona).collect())
+    }
+
     /// Holds the choice of `site`'s scout: while the guard lives, the site
     /// is given no scout, and every other site may be. A new session for a
     /// host of the site is stored under it, so that the scout looked up
@@ -501,9 +528,15 @@ impl Pipeline {
     /// What the scout of a site is chosen from now, under the policy of
     /// `host`.
     async fn candidates(&self, site: &str, host: &str) -> Result<Candidates, SchedulerError> {
+        // A scout asks in its browser: not from an address the site knows
+        // as a plain exit (F74).
+        // Read after the personas: one that is ready by then is on record.
+        let mut personas = self.backend().personas().await?;
+        let former = self.former_exits(vec![site.to_owned()]).await?;
+        personas.retain(|view| !former.iter().any(|(_, persona)| *persona == view.id));
         Ok(Candidates {
             remembered: self.backend().scout(site).await?,
-            personas: self.backend().personas().await?,
+            personas,
             readers: self.backend().readers(site, self.lately()).await?,
             in_sessions: self.backend().session_personas(site, self.now()).await?,
             policy: self.verdicts.policies().current().domains.resolve(host),

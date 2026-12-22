@@ -636,16 +636,20 @@ impl PersonaManager {
     }
 
     /// A proxy that is about to carry a persona stops being any site's
-    /// plain exit: each of those sites chooses another (spec §25). A site
-    /// it served at level 0 may then see one address do both; the event
-    /// says how many, and the runbook says to give the list a new entry
-    /// instead of a country to a plain exit.
+    /// plain exit: each of those sites chooses another (spec §25), and none
+    /// that it ever served at level 0 is read by the persona, so that no
+    /// site sees one address do both (F74; the other order, a persona's
+    /// proxy that becomes a plain exit, is the exit's choice). The event says how many sites
+    /// it was released from; the runbook says to give the list a new entry
+    /// instead of a country to a plain exit, whose persona has no such
+    /// sites.
     async fn release_plain_exit(&self, proxy: &Proxy) -> Result<(), PersonaError> {
         let released = self.store.site_exits().release(proxy.id).await?;
         if released > 0 {
             tracing::warn!(
                 proxy = %proxy.id, sites = released,
-                "a plain exit now carries a persona; its sites choose another plain exit"
+                "a plain exit now carries a persona; its sites choose another plain exit and \
+                 are never read by that persona"
             );
             let event = HealthEvent {
                 id: HealthEventId::new(),

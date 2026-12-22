@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n                 SELECT 1 FROM plain_exit_sites seen\n                 JOIN proxies proxy ON proxy.id = seen.proxy_id\n                 WHERE seen.site = $1 AND proxy.id = $2\n                   AND seen.exit_ip = coalesce(proxy.last_health ->> 'exit_ip', '')\n             ) AS \"met!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "met!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "dd12ad09fe9287727c75707efb708270f90d067dee46e355abb000e43ac3eb16"
+}

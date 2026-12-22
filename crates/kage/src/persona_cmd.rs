@@ -407,6 +407,13 @@ pub(crate) async fn show(
         Ok(Shown {
             runs: store.selftest_runs().recent(id, 10).await?,
             domains: store.persona_domain_state().list_for_persona(id).await?,
+            kept_from: if persona.is_live() {
+                let exits = store.site_exits();
+                let kept = exits.kept_from(Some(persona.proxy_id), u32::MAX).await?;
+                kept.into_iter().flat_map(|kept| kept.sites).collect()
+            } else {
+                Vec::new()
+            },
             sessions: store
                 .sessions()
                 .count_for_persona(id, chrono::Utc::now())
@@ -431,6 +438,8 @@ struct Shown {
     persona: Persona,
     runs: Vec<SelftestRun>,
     domains: Vec<PersonaDomainState>,
+    /// The sites that know its address as a plain exit (F74).
+    kept_from: Vec<String>,
     sessions: u64,
 }
 
@@ -445,6 +454,7 @@ impl Shown {
             object.insert("fingerprint".to_owned(), persona.fingerprint.clone());
         }
         object.insert("open_sessions".to_owned(), json!(self.sessions));
+        object.insert("kept_from".to_owned(), json!(self.kept_from));
         object.insert(
             "http_path_off".to_owned(),
             json!(http_spec(persona).err().map(|off| off.to_string())),
@@ -582,6 +592,13 @@ impl Shown {
                 })
                 .collect();
             table(out, &["SELF-TEST", "PATH", "VERDICT", "SCORE"], &rows)?;
+        }
+        if !self.kept_from.is_empty() {
+            writeln!(
+                out,
+                "\nnever reads, because they know its address as a plain exit (level 0): {}",
+                self.kept_from.join(", ")
+            )?;
         }
         if !self.domains.is_empty() {
             writeln!(out)?;
