@@ -1018,6 +1018,12 @@ impl Course {
             .is_some_and(|last| last.reason.as_deref() == Some(INTERRUPTED))
     }
 
+    /// Whether the crawl's `deny` patterns name `url`.
+    fn lists(&self, url: &Url) -> bool {
+        let deny = self.order.deny.as_ref();
+        deny.is_some_and(|deny| deny.names(url))
+    }
+
     /// Drops what the last attempt read, whose way to it led over `hop`,
     /// which `gate` bars (F53).
     fn bar(&mut self, before: &[Url], hop: &Url, gate: &Gate) {
