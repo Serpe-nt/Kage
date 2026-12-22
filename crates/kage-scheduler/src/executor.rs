@@ -1461,6 +1461,12 @@ pub fn navigation_for(
         capture: CaptureOptions {
             // The classifier reads the document, whatever the caller wants.
             dom: true,
+            // But a file only where the caller asked for a body: the persona
+            // waits for no archive nobody reads (F225).
+            file: job
+                .capture
+                .file
+                .or((!job.capture.dom && !job.capture.raw).then_some(false)),
             ..job.capture.clone()
         },
         challenge_wait_ms: Some(browser.challenge_wait_ms),
@@ -1581,6 +1587,7 @@ pub const fn default_wait() -> Wait {
 /// What a navigation captures when the request does not say: the document.
 pub const fn default_capture() -> CaptureOptions {
     CaptureOptions {
+        file: None,
         console: false,
         dom: true,
         links: None,

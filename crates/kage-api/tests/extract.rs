@@ -2167,13 +2167,17 @@ async fn a_file_the_browser_saved_is_the_result() {
             ),
         );
         sidecar.pages.insert(
-            Api::url("/late.bin"),
+            Api::url("/held.bin"),
             saved(
-                json!({ "file_name": "late.bin" }),
+                json!({ "file_name": null }),
                 Value::Null,
-                json!([{ "what": "raw_body", "reason": "timeout" }]),
+                json!([{ "what": "raw_body", "reason": "download_held" }]),
             ),
         );
+        // One that had not come whole in time: a load that failed.
+        let mut late = saved(Value::Null, Value::Null, json!([]));
+        late["error"] = json!({ "code": "timeout", "message": "late", "net_error": null });
+        sidecar.pages.insert(Api::url("/late.bin"), late);
     });
     let read = async |path: &str, include: Value, ttl: u64| {
         let mut asked = json!({
@@ -2222,6 +2226,28 @@ async fn a_file_the_browser_saved_is_the_result() {
             .collect();
         assert_eq!(got["missing"], json!(missing), "{include}: {got}");
     }
+    // The browser is asked to hand a file over only where a body is wanted.
+    read("/whole.bin", json!(["screenshot"]), 0).await;
+    read("/whole.bin", json!(["extract"]), 0).await;
+    let asked = api.lab.chromium.with(|sidecar| {
+        let files = sidecar
+            .navigated
+            .iter()
+            .filter(|asked| asked["url"] == Api::url("/whole.bin"));
+        files
+            .map(|asked| asked["capture"]["file"].clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        asked,
+        [
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            json!(false),
+            json!(false)
+        ]
+    );
     let cut = read("/long.csv", json!(["dom"]), 600).await;
     assert_eq!(cut["truncated"], true, "{cut}");
     assert_eq!(cut["raw_body"], "abc", "{cut}");
@@ -2240,13 +2266,23 @@ async fn a_file_the_browser_saved_is_the_result() {
     assert!(again["artifacts"]["raw_body"].is_string(), "{again}");
     let recut = read("/long.csv", json!(["dom"]), 600).await;
     assert_eq!(recut["cached"], false, "{recut}");
-    read("/late.bin", json!(["raw"]), 600).await;
-    let late = read("/late.bin", json!(["raw"]), 600).await;
-    assert_eq!(late["cached"], false, "{late}");
-    assert_eq!(late["raw_body"], Value::Null, "{late}");
+    read("/held.bin", json!(["raw"]), 600).await;
+    let held = read("/held.bin", json!(["raw"]), 600).await;
+    assert_eq!(held["cached"], false, "{held}");
+    assert_eq!(held["raw_body"], Value::Null, "{held}");
     assert_eq!(
-        late["missing"],
-        json!([{ "what": "raw_body", "reason": "timeout" }]),
+        held["missing"],
+        json!([{ "what": "raw_body", "reason": "download_held" }]),
+        "{held}"
+    );
+    // As level 1 ends with a body it did not get in time.
+    let late = json!({
+        "url": Api::url("/late.bin"), "level": 2, "max_retries": 0, "include": ["raw"],
+    });
+    let late = api.post(&token, "/v1/fetch", &late).await.json();
+    assert_eq!(
+        (&late["outcome"], &late["reason"], &late["download"]),
+        (&json!("timeout"), &json!("timeout"), &Value::Null),
         "{late}"
     );
     api.shut_down().await;

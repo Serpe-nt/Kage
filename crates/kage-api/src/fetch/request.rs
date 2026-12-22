@@ -1066,6 +1066,8 @@ fn capture_of(request: &FetchRequest, include: &Included) -> ApiResult<CaptureOp
         None
     };
     Ok(CaptureOptions {
+        // There is nothing to extract from a file.
+        file: (!include.has(Include::Dom) && !include.has(Include::Raw)).then_some(false),
         console: include.has(Include::Console),
         // The extraction is read from the document the visit captured.
         dom: include.has(Include::Dom) || include.has(Include::Extract),

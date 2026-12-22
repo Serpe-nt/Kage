@@ -173,6 +173,7 @@ fn an_optional_field_is_left_out_and_a_nullable_one_is_written_as_null() {
             extra_ms: None,
         },
         capture: CaptureOptions {
+            file: None,
             dom: true,
             raw: false,
             xhr: None,
