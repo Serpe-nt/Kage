@@ -519,6 +519,11 @@ cannot be set (`header_denied` names the header): `User-Agent`,
 `Accept-Language`, `Accept-Encoding`, `Cookie`, `Origin`, `Host`, every
 `Sec-*` and `Proxy-*`, and the rest of spec §9's list. To speak another
 language, ask for a persona of another country (`persona.countries`).
+`Authorization` is refused the same way: a credential of your own is sent
+at level 0 only. When a redirect leads to another origin (`http` to
+`https` and `example.org` to `www.example.org` are others too), a header
+that could be a credential, `X-Api-Key` or any name Kage does not know,
+stays behind: ask for the final address.
 
 At level 0 there is no persona to protect: the headers are the caller's
 request as given, `User-Agent`, `Cookie` and `Authorization` included.

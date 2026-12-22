@@ -171,6 +171,15 @@ version's date is the day, in UTC, its tag was made.
 
 ### Fixed
 
+- **A caller's `Authorization` is refused above level 0.** Level 1 took it
+  and sent it to every site a redirect led to, though a caller's own
+  credential is sent at level 0 only and never across origins (D50). It is
+  now refused like `Cookie` (`422 header_denied`, naming the header and
+  level 0), for fetches, sessions, jobs and crawls. Behind that check, a
+  level-1 redirect to another origin takes along only headers known to
+  carry no credential: `X-Api-Key`, and any name Kage does not know, stays
+  with the origin it was given for. `http` and `https` of one host, and a
+  host and its `www.`, are different origins: ask for the final address.
 - **A window a page opens at a size of its own no longer takes a Firefox
   flow's typed text (F281).** Such a window opens at the screen's corner,
   above the page, and with no window manager on the persona's display

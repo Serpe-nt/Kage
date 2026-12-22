@@ -854,6 +854,73 @@ async fn a_redirect_changes_the_method_the_way_a_browser_does() {
     );
 }
 
+/// D50: a header that could be the caller's credential goes to the origin
+/// it was given for and to no other, nor back from there. `Authorization`
+/// and `Cookie` themselves are refused before anything is sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_callers_own_header_stops_where_a_redirect_leaves_the_origin() {
+    let world = World::start().await;
+    page(&world.site, "/go", redirect(302, "/near")).await;
+    page(
+        &world.site,
+        "/near",
+        redirect(307, "http://other.kage.test/land"),
+    )
+    .await;
+    page(
+        &world.other,
+        "/land",
+        redirect(302, "http://site.kage.test/back"),
+    )
+    .await;
+    page(&world.site, "/back", ResponseTemplate::new(200)).await;
+    let with = |headers: &[(&str, &str)]| {
+        let mut spec = get("http://site.kage.test/go");
+        spec.headers = headers
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        spec
+    };
+
+    for name in ["Authorization", "Cookie"] {
+        let error = world
+            .firefox()
+            .fetch(&with(&[(name, "t0ken")]))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, HttpError::Header(HeaderError::Denied { name: found, .. }) if found == name),
+            "{error:?}"
+        );
+    }
+    assert!(received(&world.site).await.is_empty());
+
+    let fetched = world
+        .firefox()
+        .fetch(&with(&[
+            ("X-Api-Key", "t0ken"),
+            ("X-Requested-With", "XMLHttpRequest"),
+        ]))
+        .await
+        .unwrap();
+    assert_eq!(fetched.final_url.as_str(), "http://site.kage.test/back");
+    let site = received(&world.site).await;
+    let other = received(&world.other).await;
+    // The origin it was given for, and a redirect within it.
+    for request in &site[..2] {
+        assert_eq!(header(request, "x-api-key").as_deref(), Some("t0ken"));
+    }
+    // Another origin, and the way back from there.
+    for request in [&other[0], &site[2]] {
+        assert_eq!(header(request, "x-api-key"), None);
+        assert_eq!(
+            header(request, "x-requested-with").as_deref(),
+            Some("XMLHttpRequest")
+        );
+    }
+}
+
 /// F53: whoever makes the request says whether a redirect's target may be
 /// asked for. The first address is not asked about; a hop that is refused
 /// is never sent, and the error names it and why.

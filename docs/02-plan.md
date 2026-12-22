@@ -630,7 +630,8 @@ real work has open).
   path, so that a script's request a browser would preflight
   (`preflight_required` today) can be sent; and capture what real Chrome
   and Camoufox send for a `fetch()` with headers a script sets
-  (`X-Requested-With`, `Authorization`, an `Accept` of its own) to another
+  (`X-Requested-With`, an `Accept` of its own; `Authorization` is refused
+  above level 0, D50) to another
   origin, so that more caller headers get a place in a script's request
   (`header_not_placeable` today for everything but `Referer`, `Accept` and
   `Content-Type`). Still open after [Serpe-nt/Kage#131](https://github.com/Serpe-nt/Kage/pull/131), which captures and

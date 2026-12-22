@@ -499,6 +499,36 @@ pub(crate) const fn version_name(version: Version) -> &'static str {
     }
 }
 
+/// The caller's headers that go on when a redirect leads to another origin:
+/// the ones known to carry no credential. Any other name may be one
+/// (`X-Api-Key`, a site's own token header) and stays with the origin it was
+/// given for.
+const CARRIED_ACROSS_ORIGINS: [&str; 9] = [
+    "accept",
+    "cache-control",
+    "content-language",
+    "content-type",
+    "dnt",
+    "pragma",
+    "range",
+    "referer",
+    "x-requested-with",
+];
+
+/// What goes on of a caller's headers to another origin than the one they
+/// were given for: nothing that could be a credential, whatever the denylist
+/// let through (D50).
+fn across_origins(caller: CallerHeaders) -> CallerHeaders {
+    let left_behind: Vec<HeaderName> = caller
+        .names()
+        .filter(|name| !CARRIED_ACROSS_ORIGINS.contains(&name.as_str()))
+        .cloned()
+        .collect();
+    left_behind
+        .iter()
+        .fold(caller, |caller, name| caller.without(name))
+}
+
 /// The content types a script may send to another origin without the
 /// browser asking first (the Fetch standard's CORS-safelisted values).
 const SIMPLE_CONTENT_TYPES: [&str; 3] = [
@@ -922,6 +952,11 @@ impl HttpClient {
                 // it one a browser would have asked about first.
                 check_preflight(page, &next, &method, &caller)?;
             }
+            // Nor does anything that could be a caller's credential go on
+            // to another origin, or come back from there (D50).
+            if !site::same_origin(&previous, &next) {
+                caller = across_origins(caller);
+            }
             // 303 always, and 301 and 302 for a POST, continue as a GET
             // without the body; 307 and 308 repeat the request as it was.
             let to_get = match status {
@@ -1063,7 +1098,34 @@ mod tests {
     use kage_core::domain::{Header, Timing};
     use url::Url;
 
-    use super::{Fetched, TextCache};
+    use super::{CallerHeaders, Fetched, TextCache, across_origins};
+
+    /// D50, the second line behind the denylist: even headers no persona's
+    /// request can be given stop at another origin, and so does every name
+    /// nobody knows.
+    #[test]
+    fn nothing_that_could_be_a_credential_goes_on_to_another_origin() {
+        let given = CallerHeaders::parse_plain(&[
+            ("Accept", "application/json"),
+            ("Authorization", "Bearer t"),
+            ("Cookie", "sid=1"),
+            ("X-Api-Key", "k"),
+            ("X-CSRF-Token", "c"),
+            ("If-None-Match", "\"v1\""),
+            ("Range", "bytes=0-1"),
+            ("X-Requested-With", "XMLHttpRequest"),
+            ("X-Trace", "7"),
+        ])
+        .unwrap();
+        let carried = across_origins(given);
+        assert_eq!(
+            carried
+                .names()
+                .map(http::HeaderName::as_str)
+                .collect::<Vec<_>>(),
+            ["accept", "range", "x-requested-with"]
+        );
+    }
 
     fn page(body: &'static [u8]) -> Fetched {
         Fetched {

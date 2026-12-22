@@ -1864,11 +1864,16 @@ mod tests {
         assert_eq!(half.problem().extensions["item"], 1);
 
         // A caller's credential is a fetch's to send, never a job's to keep.
-        for name in ["Cookie", "authorization"] {
+        for (level, name) in [
+            (0, "Cookie"),
+            (0, "authorization"),
+            (1, "Cookie"),
+            (1, "authorization"),
+        ] {
             let kept = plan_batch(
                 &as_written(json!({
                     "type": "batch",
-                    "items": [{ "url": "https://shop.example/a", "level": 0, "headers": { name: "x" } }],
+                    "items": [{ "url": "https://shop.example/a", "level": level, "headers": { name: "x" } }],
                 })),
                 checks,
             )
