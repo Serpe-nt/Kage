@@ -15,6 +15,7 @@ import {
   hasEnded,
   isResult,
   KageProblemError,
+  listJobs,
   readArtifact,
   readCrawlPages,
   readJob,
@@ -377,6 +378,13 @@ describe('the generated client', () => {
             });
             response.end(JSON.stringify(job({})));
           }
+        } else if (request.method === 'GET' && (request.url ?? '').startsWith('/v1/jobs?')) {
+          // Two pages: the crawl, which is newer, and the batch.
+          const second = (request.url ?? '').includes('cursor=');
+          json(200, {
+            jobs: [second ? job({}) : job({ id: CRAWL, type: 'crawl', crawl: progress({}) })],
+            next_cursor: second ? null : `1760184000000000_${CRAWL}`,
+          });
         } else if (request.method === 'GET' && request.url === `/v1/jobs/${JOB}`) {
           readings += 1;
           json(
@@ -719,6 +727,28 @@ describe('the generated client', () => {
       defaults: { level: 3 },
     });
     assert.equal(seen.at(-1)?.idempotencyKey, undefined);
+  });
+
+  it('lists the jobs of the key page by page, all of them or the newest', async () => {
+    const client = createKageClient({ baseUrl, token: TOKEN });
+
+    const all = await listJobs(client, { pageSize: 1 });
+    assert.deepEqual(
+      all.map((listed) => listed.id),
+      [CRAWL, JOB],
+    );
+    assert.equal(all[0]?.crawl?.max_pages, 50);
+    assert.deepEqual(
+      seen.slice(-2).map((request) => request.url),
+      ['/v1/jobs?limit=1', `/v1/jobs?limit=1&cursor=1760184000000000_${CRAWL}`],
+    );
+
+    const newest = await listJobs(client, { max: 1 });
+    assert.deepEqual(
+      newest.map((listed) => listed.id),
+      [CRAWL],
+    );
+    assert.equal(seen.at(-1)?.url, '/v1/jobs?limit=50');
   });
 
   it('reads the items of a job page by page, with or without their results', async () => {

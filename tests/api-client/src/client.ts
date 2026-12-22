@@ -284,6 +284,39 @@ export async function readJob(client: KageClient, id: string): Promise<Job> {
 }
 
 /**
+ * The jobs of the key, newest first, read page by page (`GET /v1/jobs`): at
+ * most `max`, or every one. Jobs accepted meanwhile move none from its page.
+ *
+ * @throws KageProblemError when the key may not read jobs.
+ */
+export async function listJobs(
+  client: KageClient,
+  options: { readonly max?: number; readonly pageSize?: number } = {},
+): Promise<Job[]> {
+  const jobs: Job[] = [];
+  const max = options.max ?? Number.POSITIVE_INFINITY;
+  let cursor: string | undefined;
+  for (;;) {
+    const { data, error, response } = await client.GET('/v1/jobs', {
+      params: {
+        query: {
+          limit: options.pageSize ?? 50,
+          ...(cursor === undefined ? {} : { cursor }),
+        },
+      },
+    });
+    if (data === undefined) {
+      throw new KageProblemError(response.status, error);
+    }
+    jobs.push(...data.jobs);
+    if (jobs.length >= max || data.next_cursor === undefined || data.next_cursor === null) {
+      return jobs.slice(0, max);
+    }
+    cursor = data.next_cursor;
+  }
+}
+
+/**
  * Every item of a job, in the job's order, read page by page
  * (`GET /v1/jobs/{id}/items`).
  *

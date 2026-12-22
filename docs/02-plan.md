@@ -751,10 +751,19 @@ overflow as a job).
   server stops is cut and not recorded; the job is taken up after its
   lease (`jobs.lease`, 1 min) and the page is fetched again, so the site
   sees it twice. Record the cut attempt, or wait for it on shutdown.
-- **F40 (when a consumer asks):** no `GET /v1/jobs` (a key's jobs) and no
-  `kage job` at the command line; the API is the only way and a job is
-  found by its id. `GET /v1/jobs/{id}/items` reads each item's result with
-  three queries (a page of 200 items is 600); a join when it matters.
+- **F40 (built after 2.2.0 by the jobs lane):** no `GET /v1/jobs` (a key's
+  jobs) and no `kage job` at the command line; the API was the only way and
+  a job was found by its id. `GET /v1/jobs/{id}/items` read each item's
+  result with three queries (a page of 200 items was 600). Built:
+  `GET /v1/jobs`, the key's own jobs newest first and page by page, never
+  another key's, not for an `admin` key either; `kage job list` for the
+  operator, every key's or one's; and a page of items with their results in
+  one query. The cursor is the last job's moment and id, so the pages hold
+  while jobs are added or deleted. No migration: `jobs_key_created_idx`
+  (0013) serves a key's list; the operator's reads the whole table, which
+  retention bounds. The deliveries of a webhook are left out of it.
+  `kage-api` `job_list.rs` counts the statements, `kage-store` `jobs.rs`
+  reads the plan.
 - **F41 (M13, measure):** Chrome sends one `mousemove` of its own about
   110 ms after a load in a paced flow (the pointer resting over a fresh
   page); Kage sends nothing before the dwell ends. Compare with a person's
@@ -2317,9 +2326,14 @@ Rounds D to F and their reviews found these:
   a hold, as lending at the press does where it is left.
   X11 tests and parity cases in both engines, one with dead keys composing
   while keys are lent again.
-- **F230 (low):** L2's acceptance takes one lock for every key and checks
-  the key's limits after the planning and its DNS lookups; a per-key lock
-  and a cheap check first would refuse a key at its limit sooner.
+- **F230 (low, fixed after 2.2.0 by the jobs lane):** L2's acceptance takes
+  one lock for every key and checks the key's limits after the planning and
+  its DNS lookups; a per-key lock and a cheap check first would refuse a key
+  at its limit sooner. Fixed: the limits are looked at as soon as the
+  request is read, with the items it asks for, and decided as before under
+  a lock that is the key's own. A job that is wrong and over the limits is
+  told of the limits first; the same `Idempotency-Key` sent twice at once
+  is still one job and a replay.
 - **F231 (low):** small sidecar items of #85's review: `wireLines` does not
   check the status line against the status, a Firefox download cut at
   `max_body_bytes` says `truncated` with no `raw_body`, and a

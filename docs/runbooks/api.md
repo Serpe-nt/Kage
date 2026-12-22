@@ -53,7 +53,7 @@ Scopes are independent. `admin` opens the admin endpoints, `/metrics` and
 |---|---|
 | `fetch` | `POST /v1/fetch`, `GET /v1/results/{id}`, `GET /v1/artifacts/{id}`, `GET /v1/policies/domains/{domain}` |
 | `sessions` | `/v1/sessions`, and `session_id` in a fetch (beside `fetch`) |
-| `jobs` | `POST /v1/jobs` for a batch or a flow, `GET /v1/jobs/{id}`, its items, `POST /v1/jobs/{id}/cancel` |
+| `jobs` | `POST /v1/jobs` for a batch or a flow, `GET /v1/jobs` (the key's own), `GET /v1/jobs/{id}`, its items, `POST /v1/jobs/{id}/cancel` |
 | `crawl` | `POST /v1/jobs` for a crawl (beside `jobs`) |
 | `admin` | `/v1/admin/…`, `/metrics`, `/docs` |
 
@@ -554,7 +554,8 @@ must not be kept goes in `Authorization` or `Cookie`, in a fetch at level 0.
 
 `POST /v1/jobs` accepts work and answers at once; the work is done in the
 background and read with `GET /v1/jobs/{id}` and
-`GET /v1/jobs/{id}/items`. It needs the `jobs` scope. A job is a `batch`
+`GET /v1/jobs/{id}/items`; `GET /v1/jobs` lists the jobs of the key. It
+needs the `jobs` scope. A job is a `batch`
 (pages you name), a `flow` (steps in one browser) or a `crawl` (a site
 read along its links).
 
@@ -574,6 +575,24 @@ fetch refuses the job (`item` in the problem says which, `step` for a
 flow's step, and `field` the member as written: `items[1].timeout_ms`,
 `defaults.level`, `actions[2].selector`), and nothing is stored. A member
 given twice is refused, never the last one taken.
+
+`GET /v1/jobs?limit=50` returns the key's own jobs, newest first, at most
+200 a page; pass `next_cursor` as `cursor` for the page after, until it is
+null. Jobs accepted meanwhile do not shift the pages: read the list from
+the start again for them. A job's place is the moment it was asked for, so
+one that took long to be accepted appears below the ones asked for since. A job is listed as `GET /v1/jobs/{id}` shows it, without the
+deliveries of its webhook. The list is the key's own even for a key with the
+`admin` scope. The operator sees every key's jobs at the command line:
+
+```bash
+kage job list                              # every key's jobs, newest first
+kage job list --key <key id> --limit 20    # one key's
+kage job list --json                       # one document, with next_cursor for --cursor
+```
+
+It prints what a job is, whose, its state, how many of its items are over
+and what it waits for; no page's address and no webhook. It only reads and
+may run next to the server.
 
 A job is its key's: another key reads `404 job_not_found`. A key with the
 `admin` scope beside `jobs` is an operator's and reads and cancels any

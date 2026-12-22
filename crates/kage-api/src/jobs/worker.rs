@@ -46,8 +46,7 @@
 //! fail with what they were waiting for.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-use std::sync::Arc;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -55,7 +54,7 @@ use kage_core::domain::{
     ApiKey, Job, JobItem, JobItemState, JobKind, JobOrigin, JobState, Level, SessionId,
     WebhookEvent,
 };
-use kage_core::ids::{JobId, JobItemId, PersonaId, RequestId};
+use kage_core::ids::{ApiKeyId, JobId, JobItemId, PersonaId, RequestId};
 use kage_core::outcome::Outcome;
 use kage_core::schedule::planner::{Refusal, Visitors};
 use kage_core::schedule::queue::Priority;
@@ -67,7 +66,7 @@ use kage_scheduler::{
 use kage_store::StoreError;
 use kage_store::repo::Lease;
 use serde_json::{Value, json};
-use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
+use tokio::sync::{Notify, OwnedMutexGuard, OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::JoinSet;
 use tracing::Instrument;
 use uuid::Uuid;
@@ -141,8 +140,9 @@ pub(crate) struct JobsHub {
     /// waits for them as it waits for its runners.
     carried: std::sync::atomic::AtomicUsize,
     carried_changed: Notify,
-    /// Held from the check of a key's open jobs to the job's insert (L2).
-    pub(crate) accepting: tokio::sync::Mutex<()>,
+    /// Per key with a job being accepted: the lock of [`Self::accepting`],
+    /// kept by those who hold it or wait for it.
+    accepting: Mutex<HashMap<ApiKeyId, Weak<tokio::sync::Mutex<()>>>>,
 }
 
 /// One fetch that is carried on, counted until it is written back.
@@ -186,8 +186,30 @@ impl JobsHub {
             sender: Mutex::new(None),
             carried: std::sync::atomic::AtomicUsize::new(0),
             carried_changed: Notify::new(),
-            accepting: tokio::sync::Mutex::new(()),
+            accepting: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Waits until no other job of `key` is being accepted. Held from the
+    /// check of the key's open jobs to the job's insert (L2), so that jobs
+    /// asked for at once cannot pass the key's limits together. A lock per
+    /// key: one key's insert holds up no other key (F230).
+    pub(crate) async fn accepting(&self, key: ApiKeyId) -> OwnedMutexGuard<()> {
+        let lock = {
+            let mut locks = self
+                .accepting
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            // A lock that nobody holds and nobody waits for is gone.
+            locks.retain(|_, lock| lock.strong_count() > 0);
+            let known = locks.get(&key).and_then(Weak::upgrade);
+            known.unwrap_or_else(|| {
+                let lock = Arc::new(tokio::sync::Mutex::new(()));
+                locks.insert(key, Arc::downgrade(&lock));
+                lock
+            })
+        };
+        lock.lock_owned().await
     }
 
     /// Resolves when no fetch is carried on by this server any more.

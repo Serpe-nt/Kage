@@ -18,6 +18,7 @@ mod echo_cmd;
 mod engine;
 mod fetch_cmd;
 mod healthcheck;
+mod job_cmd;
 mod key_cmd;
 mod migrate;
 mod persona_cmd;
@@ -37,6 +38,7 @@ use kage_core::config::process_env;
 use kage_core::domain::{ClaimedOs, Engine, Level, PersonaState, ProxyState, Scope};
 use kage_core::duration::HumanDuration;
 use kage_core::ids::{ApiKeyId, PersonaId, ProxyId};
+use kage_store::repo::JobCursor;
 
 /// Library crates composed into this binary, reported once at startup.
 const COMPONENTS: [&str; 10] = [
@@ -128,6 +130,11 @@ enum Command {
     Key {
         #[command(subcommand)]
         command: KeyCommand,
+    },
+    /// Look at the jobs of every API key. May run next to the server.
+    Job {
+        #[command(subcommand)]
+        command: JobCommand,
     },
     /// List and clear the http path's cookie jars, one per proxy. A
     /// browser's cookies are in the persona's profile, not here. `list`
@@ -530,6 +537,26 @@ enum ProxyCommand {
 }
 
 #[derive(Debug, Subcommand)]
+enum JobCommand {
+    /// List the jobs, newest first: every key's, or one key's.
+    List {
+        /// Only the jobs of this API key.
+        #[arg(long, value_name = "KEY_ID")]
+        key: Option<ApiKeyId>,
+        /// How many, 1 to 200.
+        #[arg(long, value_name = "N", default_value_t = 50,
+              value_parser = clap::value_parser!(u32).range(1..=200))]
+        limit: u32,
+        /// Go on after a page: what it named at its end.
+        #[arg(long, value_name = "CURSOR")]
+        cursor: Option<JobCursor>,
+        /// Print one JSON document instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum CookiesCommand {
     /// List the cookies of every jar, or of one proxy's, or of one domain
     /// and its subdomains. Never prints a value unless `--show-values`
@@ -565,6 +592,30 @@ enum CookiesCommand {
         #[arg(long)]
         json: bool,
     },
+}
+
+/// `kage job`.
+async fn job(
+    config: &kage_core::config::Config,
+    command: JobCommand,
+    out: &mut Vec<u8>,
+) -> anyhow::Result<()> {
+    match command {
+        JobCommand::List {
+            key,
+            limit,
+            cursor,
+            json,
+        } => {
+            let options = job_cmd::ListOptions {
+                key,
+                limit,
+                cursor,
+                json,
+            };
+            job_cmd::list(config, &options, out).await
+        }
+    }
 }
 
 /// `kage cookies`.
@@ -881,6 +932,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             | Command::Selftest { .. }
             | Command::Fetch(_)
             | Command::Key { .. }
+            | Command::Job { .. }
             | Command::Cookies { .. }
     ))?;
     match cli.command {
@@ -919,6 +971,12 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             let config = config_cmd::load(config_file.as_deref(), process_env())?;
             let mut out = Vec::new();
             let result = key(&config, command, &mut out).await;
+            shown(&out, result)
+        }
+        Command::Job { command } => {
+            let config = config_cmd::load(config_file.as_deref(), process_env())?;
+            let mut out = Vec::new();
+            let result = job(&config, command, &mut out).await;
             shown(&out, result)
         }
         Command::Cookies { command } => {

@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use kage_core::domain::{Attempt, Engine, Exit, FetchRecord, Level, RequestRecord, SessionId};
 use kage_core::ids::{ApiKeyId, AttemptId, JobId, PersonaId, RequestId, ResultId};
 use kage_core::outcome::Outcome;
+use serde::Deserialize;
 use uuid::Uuid;
 
 use super::repository;
@@ -34,6 +35,22 @@ struct RequestRow {
     outcome: Option<String>,
 }
 
+/// A request's level as the table keeps it.
+pub(super) fn level_of(level: Option<i16>) -> Result<Option<Level>, StoreError> {
+    level
+        .map(|level| {
+            u64::try_from(level)
+                .ok()
+                .and_then(Level::from_number)
+                .ok_or_else(|| StoreError::Corrupt {
+                    table: "requests",
+                    column: "level",
+                    reason: format!("{level} is not a level"),
+                })
+        })
+        .transpose()
+}
+
 impl TryFrom<RequestRow> for RequestRecord {
     type Error = StoreError;
 
@@ -48,19 +65,7 @@ impl TryFrom<RequestRow> for RequestRecord {
             method: row.method,
             domain: row.domain,
             render: parse((TABLE, "render"), &row.render)?,
-            level: row
-                .level
-                .map(|level| {
-                    u64::try_from(level)
-                        .ok()
-                        .and_then(Level::from_number)
-                        .ok_or_else(|| StoreError::Corrupt {
-                            table: TABLE,
-                            column: "level",
-                            reason: format!("{level} is not a level"),
-                        })
-                })
-                .transpose()?,
+            level: level_of(row.level)?,
             spec: row.spec,
             created_at: row.created_at,
             finished_at: row.finished_at,
@@ -254,7 +259,9 @@ repository!(
     AttemptRepo
 );
 
-struct AttemptRow {
+/// A row of `attempts`, as a query's columns or as `to_jsonb` writes it.
+#[derive(Deserialize)]
+pub(super) struct AttemptRow {
     id: Uuid,
     request_id: Uuid,
     n: i32,
@@ -381,7 +388,9 @@ repository!(
     ResultRepo
 );
 
-struct ResultRow {
+/// A row of `results`, as a query's columns or as `to_jsonb` writes it.
+#[derive(Deserialize)]
+pub(super) struct ResultRow {
     id: Uuid,
     request_id: Uuid,
     outcome: String,

@@ -196,7 +196,7 @@ pub(crate) struct WebhookView {
     /// `job.progress` every so many items; null for none.
     pub(crate) progress_every: Option<u32>,
     /// The newest events and how their delivery stands; empty in a
-    /// webhook's own body.
+    /// webhook's own body and in a list of jobs.
     pub(crate) deliveries: Vec<DeliveryView>,
 }
 
@@ -419,6 +419,15 @@ impl JobItemView {
 pub(crate) struct JobItemsPage {
     /// The items, in the job's order.
     pub(crate) items: Vec<JobItemView>,
+    /// What to pass as `cursor` for the next page; null on the last.
+    pub(crate) next_cursor: Option<String>,
+}
+
+/// A page of a key's jobs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub(crate) struct JobsPage {
+    /// The jobs, newest first.
+    pub(crate) jobs: Vec<JobView>,
     /// What to pass as `cursor` for the next page; null on the last.
     pub(crate) next_cursor: Option<String>,
 }

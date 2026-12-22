@@ -3,7 +3,8 @@
 //!
 //! | Path | |
 //! |---|---|
-//! | `POST /v1/jobs` | accept a `batch` or a `flow` |
+//! | `POST /v1/jobs` | accept a `batch`, a `flow` or a `crawl` |
+//! | `GET /v1/jobs` | the key's own jobs, page by page |
 //! | `GET /v1/jobs/{id}` | its state, its counters, its webhook's deliveries |
 //! | `GET /v1/jobs/{id}/items` | its items with their results, page by page |
 //! | `POST /v1/jobs/{id}/cancel` | stop it |
@@ -35,7 +36,8 @@ pub(crate) mod view;
 pub mod webhook;
 pub(crate) mod worker;
 
-use std::collections::HashSet;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -50,7 +52,7 @@ use kage_core::domain::{
 use kage_core::ids::{JobId, JobItemId};
 use kage_core::policy::{PacingRequest, PolicySet};
 use kage_persona::sessions::Pinned;
-use kage_store::repo::Created;
+use kage_store::repo::{Created, JobCursor, ReadItem};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::Sha256;
@@ -62,13 +64,13 @@ use self::request::{
     Checks, JobRequest, MAX_IDEMPOTENCY_KEY, PlannedWebhook, canonical, parse_job, plan_batch,
     plan_flow, plan_webhook, stored_spec,
 };
-use self::view::{DeliveryView, JobItemView, JobItemsPage, JobView};
+use self::view::{DeliveryView, JobItemView, JobItemsPage, JobView, JobsPage};
 use crate::advisory::{Advisory, Counting, Horizon, Readers, Volumes, before_on, site_of};
 use crate::auth::Caller;
 use crate::error::{ApiError, ApiResult, ErrorCode, Problem};
 use crate::extract::{Body, Params};
 use crate::fetch::request::{FetchRequest, Included, Planned};
-use crate::fetch::result::{Bodies, Viewer, from_stored};
+use crate::fetch::result::{Bodies, FetchResult, Viewer, from_stored};
 use crate::fetch::{conflict_of, gotos_of, pinned, scout_conflict};
 use crate::state::ApiState;
 
@@ -83,6 +85,12 @@ const MAX_ITEMS_PAGE: u32 = 200;
 
 /// Items a page holds when the request does not say.
 const DEFAULT_ITEMS_PAGE: u32 = 50;
+
+/// Most jobs one page of a key's jobs holds.
+const MAX_JOBS_PAGE: u32 = 200;
+
+/// Jobs a page holds when the request does not say.
+const DEFAULT_JOBS_PAGE: u32 = 50;
 
 /// Deliveries of its webhook a job shows.
 const SHOWN_DELIVERIES: u32 = 20;
@@ -376,6 +384,27 @@ pub(crate) async fn create(
         return replayed(&state, &existing, hash).await;
     }
 
+    // A key that is at its limit already is refused here, before the job's
+    // checks and the names they look up (F230). Whether the job is within
+    // the limits is decided below, under the key's lock.
+    let asked = request.asked_items(state.config());
+    if within_key_limits(&state, &caller, asked).await.is_err() {
+        // Another job of the key may be half stored: a crawl counts for as
+        // many pages as a job may have until its own number is written. A
+        // refusal is what the limits say once it is through.
+        let accepting = state.jobs().accepting(caller.key.id).await;
+        // The same key sent twice at once: the job counted here may be the
+        // one the other request made since the key was looked up.
+        if let Some(existing) = made_by_key(&state, &caller, key.as_deref(), now).await? {
+            drop(accepting);
+            return replayed(&state, &existing, hash).await;
+        }
+        within_key_limits(&state, &caller, asked)
+            .await
+            .map_err(counted)?;
+        drop(accepting);
+    }
+
     let policies = state.policies().current();
     let checks = Checks {
         config: state.config(),
@@ -557,7 +586,7 @@ pub(crate) async fn create(
     // One key's open jobs and the items of them that wait are bounded (the
     // security review's L2): checked and stored under one lock, so that
     // two jobs of a key asked for at once cannot both slip past the bound.
-    let accepting = state.jobs().accepting.lock().await;
+    let accepting = state.jobs().accepting(caller.key.id).await;
     // The same key sent twice at once: the second waited here for the
     // first, which made the job; it is a replay, not a job beyond the
     // key's limits.
@@ -570,7 +599,9 @@ pub(crate) async fn create(
     let adding = crawl_start.as_ref().map_or(items.len(), |start| {
         usize::try_from(start.progress.max_pages).unwrap_or(usize::MAX)
     });
-    within_key_limits(&state, &caller, adding).await?;
+    within_key_limits(&state, &caller, adding)
+        .await
+        .map_err(counted)?;
     let created = state
         .store()
         .jobs()
@@ -669,10 +700,19 @@ async fn made_by_key(
         .filter(|job| job.idempotency_until.is_none_or(|until| until > now)))
 }
 
+/// A refusal of a job as it is answered: `jobs_limited` is counted in
+/// `kage_api_refusals_total{code}`.
+fn counted(refusal: ApiError) -> ApiError {
+    if refusal.code() == ErrorCode::JobsLimited {
+        crate::metrics::refusal(ErrorCode::JobsLimited.as_str());
+    }
+    refusal
+}
+
 /// Refuses a job of `adding` items for a key that has as many open jobs as
 /// `jobs.max_open_per_key`, or whose waiting items would pass
 /// `jobs.max_queued_items_per_key` (the security review's L2): `429
-/// jobs_limited`, counted in `kage_api_refusals_total{code}`. A crawl
+/// jobs_limited`, for the caller to count ([`counted`]). A crawl
 /// counts its `max_pages`, from its acceptance until it ends, less the
 /// pages it has begun: what it may still add.
 async fn within_key_limits(state: &ApiState, caller: &Caller, adding: usize) -> ApiResult<()> {
@@ -690,7 +730,6 @@ async fn within_key_limits(state: &ApiState, caller: &Caller, adding: usize) -> 
     if !jobs_full && !items_full {
         return Ok(());
     }
-    crate::metrics::refusal(ErrorCode::JobsLimited.as_str());
     let detail = if jobs_full {
         format!(
             "this key has {} open job(s), as many as it may have ({}): ask again when one ended",
@@ -749,6 +788,102 @@ pub(crate) async fn within_carried_limit(state: &ApiState, caller: &Caller) -> A
     .retry_after(JOBS_LIMITED_RETRY))
 }
 
+/// Which of the key's jobs to read.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct JobsQuery {
+    /// `next_cursor` of the page before; left out for the newest jobs.
+    #[serde(default)]
+    pub(crate) cursor: Option<String>,
+    /// Jobs per page: 50 unless said, at most 200.
+    #[serde(default)]
+    #[param(minimum = 1, maximum = 200)]
+    pub(crate) limit: Option<u32>,
+}
+
+/// The jobs this key made, newest first.
+///
+/// Each as `GET /v1/jobs/{id}` shows it, but for the deliveries of its
+/// webhook, which are left out here (`webhook.deliveries` is empty). A
+/// fetch of the key that is carried on as a job is among them (`origin`
+/// `sync_overflow`). Only the key's own jobs are listed, whatever its
+/// scopes: an operator lists every key's with `kage job list`. A job
+/// accepted while the pages are read moves no other job from its page.
+#[utoipa::path(
+    get,
+    path = "/v1/jobs",
+    tag = "jobs",
+    operation_id = "list_jobs",
+    params(JobsQuery),
+    responses(
+        (status = 200, description = "A page of jobs.", body = JobsPage),
+        (status = 422, description = "The cursor or the limit is not one.", body = Problem, content_type = "application/problem+json"),
+    ),
+    security(("api_key" = ["jobs"]))
+)]
+pub(crate) async fn list(
+    State(state): State<ApiState>,
+    caller: Caller,
+    Params(query): Params<JobsQuery>,
+) -> ApiResult<Json<JobsPage>> {
+    caller.require(Scope::Jobs)?;
+    let before = query
+        .cursor
+        .as_deref()
+        .map(|cursor| {
+            cursor
+                .parse::<JobCursor>()
+                .map_err(|_| ApiError::field("cursor", "the next_cursor of the page before"))
+        })
+        .transpose()?;
+    let limit = query.limit.unwrap_or(DEFAULT_JOBS_PAGE);
+    if !(1..=MAX_JOBS_PAGE).contains(&limit) {
+        return Err(ApiError::field(
+            "limit",
+            format!("between 1 and {MAX_JOBS_PAGE}"),
+        ));
+    }
+    let store = state.store().jobs();
+    // One more than asked for says whether there is a next page.
+    let mut listed = store
+        .list_of_key(caller.key.id, before, limit + 1)
+        .await
+        .map_err(|error| ApiError::internal(&error))?;
+    let more = listed.len() > usize::try_from(limit).unwrap_or(usize::MAX);
+    listed.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+    let crawls: Vec<JobId> = listed
+        .iter()
+        .filter(|job| job.kind == JobKind::Crawl)
+        .map(|job| job.id)
+        .collect();
+    let mut kept = if crawls.is_empty() {
+        HashMap::new()
+    } else {
+        store
+            .crawls(&crawls)
+            .await
+            .map_err(|error| ApiError::internal(&error))?
+    };
+    Ok(Json(JobsPage {
+        next_cursor: listed
+            .last()
+            .filter(|_| more)
+            .map(|job| JobCursor::of(job).to_string()),
+        jobs: listed
+            .iter()
+            .map(|job| {
+                let crawl = (job.kind == JobKind::Crawl).then(|| {
+                    kept.remove(&job.id)
+                        .and_then(crawl::Kept::view)
+                        .unwrap_or_default()
+                });
+                JobView::of(job, &[], crawl)
+            })
+            .collect(),
+    }))
+}
+
 /// A job: its state, how far it has come, and how the deliveries of its
 /// webhook stand.
 #[utoipa::path(
@@ -800,52 +935,30 @@ pub(crate) struct ItemsQuery {
 }
 
 /// The stored result of an item, as its job's key sees it.
-async fn result_of(
-    state: &ApiState,
-    item: &JobItem,
-    viewer: &Viewer<'_>,
-) -> ApiResult<Option<crate::fetch::result::FetchResult>> {
-    let Some(request) = item.request_id else {
-        return Ok(None);
-    };
-    let store = state.store();
-    let kept = store
-        .results()
-        .get_by_request(request)
-        .await
-        .map_err(|error| ApiError::internal(&error))?;
+fn result_of(read: &ReadItem, viewer: &Viewer<'_>) -> Option<FetchResult> {
+    let item = &read.item;
+    let request = item.request_id?;
     // An item that ended without its page has ended with what ended it, as
     // `GET /v1/results/{id}` answers for its request (F109, F155).
-    let Some(record) = kept.or_else(|| crate::results::ended_with(item, request)) else {
-        return Ok(None);
+    let record = match &read.result {
+        Some(record) => Cow::Borrowed(record),
+        None => Cow::Owned(crate::results::ended_with(item, request)?),
     };
-    let attempts = store
-        .attempts()
-        .list_for_request(request)
-        .await
-        .map_err(|error| ApiError::internal(&error))?;
     // What the item asked for; a capture of a flow asked for what was
     // kept of it.
     let include = serde_json::from_value::<FetchRequest>(item.input.clone())
         .ok()
         .and_then(|request| Included::of(&request))
         .unwrap_or_else(Included::everything);
-    let stored = store
-        .requests()
-        .get(request)
-        .await
-        .map_err(|error| ApiError::internal(&error))?;
-    let level = stored.as_ref().and_then(|request| request.level);
-    let session = stored.and_then(|request| request.session_id);
     // The document and the body stay artifacts: a page of items is a list.
-    Ok(Some(from_stored(
-        (&record, level),
-        &attempts,
+    Some(from_stored(
+        (&record, read.level),
+        &read.attempts,
         Bodies::default(),
         &include,
-        session.as_ref().map(SessionId::as_str),
+        read.session_id.as_ref().map(SessionId::as_str),
         viewer,
-    )))
+    ))
 }
 
 /// The items of a job, in the job's order, each with its stored result.
@@ -901,37 +1014,36 @@ pub(crate) async fn items(
             format!("between 1 and {MAX_ITEMS_PAGE}"),
         ));
     }
-    // One more than asked for says whether there is a next page.
-    let mut listed = state
-        .store()
-        .job_items()
-        .list(job.id, after, limit + 1)
-        .await
-        .map_err(|error| ApiError::internal(&error))?;
+    let with_results = query.results.unwrap_or(true);
+    let store = state.store().job_items();
+    // One more than asked for says whether there is a next page. The results
+    // come with their items, in one query however long the page is (F40).
+    let mut listed = if with_results {
+        store.list_read(job.id, after, limit + 1).await
+    } else {
+        let items = store.list(job.id, after, limit + 1).await;
+        items.map(|items| items.into_iter().map(ReadItem::from).collect())
+    }
+    .map_err(|error| ApiError::internal(&error))?;
     let more = listed.len() > usize::try_from(limit).unwrap_or(usize::MAX);
     listed.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+    let next_cursor = listed
+        .last()
+        .filter(|_| more)
+        .map(|read| read.item.seq.to_string());
     let viewer = Viewer {
         key: caller.key.id,
         admin: caller.has(Scope::Admin),
         handles: state.handles(),
     };
-    let with_results = query.results.unwrap_or(true);
-    let mut items = Vec::with_capacity(listed.len());
-    for item in &listed {
-        let result = if with_results {
-            result_of(&state, item, &viewer).await?
-        } else {
-            None
-        };
-        items.push(JobItemView::of(item, job.kind, result));
-    }
-    Ok(Json(JobItemsPage {
-        next_cursor: listed
-            .last()
-            .filter(|_| more)
-            .map(|item| item.seq.to_string()),
-        items,
-    }))
+    let items = listed
+        .iter()
+        .map(|read| {
+            let result = with_results.then(|| result_of(read, &viewer)).flatten();
+            JobItemView::of(&read.item, job.kind, result)
+        })
+        .collect();
+    Ok(Json(JobItemsPage { items, next_cursor }))
 }
 
 /// Stop a job.

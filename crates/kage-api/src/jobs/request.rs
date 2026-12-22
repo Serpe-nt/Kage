@@ -610,6 +610,23 @@ impl JobRequest {
             Self::Crawl(crawl) => crawl.session_id.as_deref(),
         }
     }
+
+    /// How many items the job would add to its key's, read from the request
+    /// alone, before anything of it is checked: never more than a job may
+    /// have, so that a key with room for as many is told by the job's own
+    /// check that it has too many, not that the key has.
+    pub(crate) fn asked_items(&self, config: &Config) -> usize {
+        let most = usize::try_from(config.jobs.max_items).unwrap_or(usize::MAX);
+        let asked = match self {
+            Self::Batch(batch) => batch.urls.len().saturating_add(batch.items.len()),
+            // Its steps, and the page it ends on.
+            Self::Flow(flow) => flow.actions.len().saturating_add(1),
+            Self::Crawl(crawl) => {
+                usize::try_from(super::crawl::asked_pages(crawl, config)).unwrap_or(usize::MAX)
+            }
+        };
+        asked.min(most)
+    }
 }
 
 /// The name of a job's types, as a refusal lists them.

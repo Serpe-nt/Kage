@@ -1833,6 +1833,93 @@
       }
     },
     "/v1/jobs": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "The jobs this key made, newest first.",
+        "description": "Each as `GET /v1/jobs/{id}` shows it, but for the deliveries of its\nwebhook, which are left out here (`webhook.deliveries` is empty). A\nfetch of the key that is carried on as a job is among them (`origin`\n`sync_overflow`). Only the key's own jobs are listed, whatever its\nscopes: an operator lists every key's with `kage job list`. A job\naccepted while the pages are read moves no other job from its page.",
+        "operationId": "list_jobs",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "`next_cursor` of the page before; left out for the newest jobs.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jobs per page: 50 unless said, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 200,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of jobs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "414": {
+            "$ref": "#/components/responses/UriTooLong"
+          },
+          "422": {
+            "description": "The cursor or the limit is not one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "431": {
+            "$ref": "#/components/responses/HeadersTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "jobs"
+            ]
+          }
+        ]
+      },
       "post": {
         "tags": [
           "jobs"
@@ -6093,6 +6180,30 @@
           }
         }
       },
+      "JobsPage": {
+        "type": "object",
+        "description": "A page of a key's jobs.",
+        "required": [
+          "jobs",
+          "next_cursor"
+        ],
+        "properties": {
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobView"
+            },
+            "description": "The jobs, newest first."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What to pass as `cursor` for the next page; null on the last."
+          }
+        }
+      },
       "KeyCreated": {
         "type": "object",
         "description": "A key with its token, which is shown this once.",
@@ -8133,7 +8244,7 @@
             "items": {
               "$ref": "#/components/schemas/DeliveryView"
             },
-            "description": "The newest events and how their delivery stands; empty in a\nwebhook's own body."
+            "description": "The newest events and how their delivery stands; empty in a\nwebhook's own body and in a list of jobs."
           },
           "host": {
             "type": "string",

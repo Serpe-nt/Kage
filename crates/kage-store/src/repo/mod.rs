@@ -24,8 +24,8 @@ pub use cookies::{HttpCookieRepo, JarCookie};
 pub use events::{BreakerRepo, HealthEventRepo, SelftestRepo};
 pub use fetch::{AttemptRepo, RequestRepo, ResultRepo};
 pub use jobs::{
-    Created, Deleted, FrontierRepo, JobCount, JobItemRepo, JobRepo, Lease, OpenCrawl, OpenOfKey,
-    Tally,
+    Created, Deleted, FrontierRepo, JobCount, JobCursor, JobItemRepo, JobRepo, Lease, NoJobCursor,
+    OpenCrawl, OpenOfKey, ReadItem, Tally,
 };
 pub use personas::{BrowserUpgrade, PersonaDomainStateRepo, PersonaRepo, Upgraded};
 pub use proxies::ProxyRepo;
