@@ -22,12 +22,9 @@ version's date is the day, in UTC, its tag was made.
   Nothing is refused and nothing is fetched differently: the daily cap
   stays a default the caller may replace. The member is absent when there
   is nothing to say (spec §16.7).
-  **Going back to an earlier release:** a job accepted with an advisory
-  keeps it in its stored request, which an earlier release does not know
-  and fails the job on. Before you go back, let the jobs that are queued,
-  running or paused end, or cancel them, or restore the backup taken
-  before the upgrade. (2.0.4 and earlier do not start on this schema at
-  all: see `fetching.md`, "Upgrading Kage".)
+  **Going back to an earlier release:** 2.1.0 and earlier do not start on
+  this release's schema, so the only way back is the backup taken before
+  the upgrade: see `fetching.md`, "Upgrading Kage".
 - **Level 1 for Firefox personas (D55, ADR 0017).** `level: 1` (and
   `kage fetch --level 1`) is served by a Firefox persona's own http
   client. It runs on `firefox_156`, a profile Kage builds from wreq-util's
@@ -109,7 +106,12 @@ version's date is the day, in UTC, its tag was made.
   `behavior.consent`, and
   `kage_consent_dialogs_total{engine,platform,outcome,layer}` counts it. The
   sidecar contract is 1.10.0 (an addition); Kage and its sidecars are
-  upgraded together as always. A page without a dialog is visited as
+  upgraded together as always. A sidecar of 2.1.0 refuses every level 3
+  page and warm-up visit that may answer a dialog, and `/readyz` does not
+  show it: build the Firefox image, which is not published, with the
+  upgrade (`fetching.md`, "Upgrading Kage"). A policy directory of your
+  own needs a copy of the new file, or no dialog is answered. A page
+  without a dialog is visited as
   before. Still visits (level 2) and flows answer nothing; dialogs in
   frames are not seen ([ADR
   0018](docs/adr/0018-consent-dialogs-answered-by-hand.md), D56).
@@ -384,7 +386,8 @@ version's date is the day, in UTC, its tag was made.
   `security.resolve_on_host`, a browser's page is no longer `ssrf_denied`
   because a script or a redirect sent its tab to a name that does not
   resolve. The address shown is still judged in three cases: a sidecar of
-  before 1.11.0 names no documents, a list can be cut (more than 64
+  before 1.11.0 names no documents (one of before 1.10.0 refuses most
+  level 3 pages altogether), a list can be cut (more than 64
   documents, an address that is too long, or a page that moved on while it
   was read), and the attempt of a job's page that is taken up again does not
   store who wrote the address.

@@ -358,7 +358,7 @@ recorded from Camoufox only. The http path matches the browser that Kage's
 Firefox personas run. M5's capture of Firefox 152
 (`t13d1617h2_86a278354501_3cbfd9057e0d`) was removed with the 152 build.
 
-One header value differed until 2.1: `accept-language`. For `en-US, en`
+One header value differed until 2.2: `accept-language`. For `en-US, en`
 both the stock Firefox and the Camoufox build send `en-US,en;q=0.9`.
 Firefox 147 and later weight languages the way Chrome does (Mozilla bug
 2000765, in `FIREFOX_147_0_RELEASE`, not in 146.0.1). The http path now
