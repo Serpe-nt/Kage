@@ -5790,11 +5790,13 @@ export function defineParitySuite(subject: ParitySubject): void {
     /** What a page is told of its focus as it loads: in Firefox that it has it (a stock one too). */
     const loaded = subject.name === 'firefox' ? ['focus@#document', 'focus@window'] : [];
 
-    it('tells the page once that a window took its focus, and once that it has it again (F282)', async () => {
+    it('tells the page once that a window or a tab took its focus, and once that it has it again (F282)', async () => {
       // A stock Firefox 156 that nothing drives, under a window manager, says
       // exactly this of a window of its own size a person goes back from and
-      // of one that closes itself (measured). Chrome's page is told of
-      // neither: its driver has it believe that it keeps the focus (§10.5).
+      // of one that closes itself (measured), and of a tab too, with a
+      // `visibilitychange` each way where it was in front for long enough.
+      // Chrome's page is told of none: its driver has it believe that it
+      // keeps the focus (§10.5).
       const both = ['#document', 'BUTTON', 'window'];
       const told =
         subject.name === 'firefox'
@@ -5805,7 +5807,12 @@ export function defineParitySuite(subject: ParitySubject): void {
         ['sized', '/landing', false],
         ['sized', '/held', true],
         ['sized-noopener', '/held?ms=300', true],
+        // Behind the page again by then, and at once, as the persona goes back.
         ['sized', '/closes?ms=900', true],
+        ['sized', '/closes?ms=0', true],
+        ['window', '/landing', true],
+        ['window', '/held', true],
+        ['window', '/closes?ms=0', true],
       ] as const) {
         await withContext(`told-once-${how}`, async (context) => {
           await site.reset();
@@ -5816,11 +5823,25 @@ export function defineParitySuite(subject: ParitySubject): void {
           ]);
           // The window is closed with the flow: that tells the page nothing more.
           await nap(300);
-          const all = await focusTold();
-          measured('what a page is told of a window it opened', { how, to, human, told: all });
+          const heard = await focusTold();
+          measured('what a page is told of a window it opened', { how, to, human, told: heard });
+          const all = heard.filter((event) => event.includes('@'));
+          // Hidden and shown again behind a tab, or neither; never behind a window.
+          const shown = heard.filter((event) => !event.includes('@'));
+          if (how !== 'window' || shown.length > 0) {
+            expect([how, to, shown]).toEqual([
+              how,
+              to,
+              how === 'window' ? ['hidden', 'visible'] : [],
+            ]);
+          }
           // The three of each come at one time, in no order that counts.
           const pressed = all.indexOf('focus@BUTTON');
           const back = pressed + 1 + (told[0]?.length ?? 0);
+          // A window that closes as it loads may be gone before its page
+          // took the focus: the page then never lost it (1 of about 45 in
+          // Camoufox, on a busy machine; never in a stock Firefox, ADR 0021).
+          const gone = to.endsWith('ms=0') && all.length === pressed + 1;
           expect({
             how,
             to,
@@ -5828,7 +5849,14 @@ export function defineParitySuite(subject: ParitySubject): void {
             loaded: all.slice(0, pressed).sort(),
             went: all.slice(pressed + 1, back).sort(),
             came: all.slice(back).sort(),
-          }).toEqual({ how, to, human, loaded, went: told[0], came: told[1] });
+          }).toEqual({
+            how,
+            to,
+            human,
+            loaded,
+            went: gone ? [] : told[0],
+            came: gone ? [] : told[1],
+          });
         });
       }
     });
@@ -5840,14 +5868,15 @@ export function defineParitySuite(subject: ParitySubject): void {
       await withContext('told-ordinary', async (context) => {
         await site.reset();
         await flowOf(context, [
-          { action: 'goto', url: named(opens('window', '/landing')) },
+          { action: 'goto', url: named(`${opens('window', '/landing')}&tall=1`) },
           { action: 'click', selector: '#q' },
           { action: 'type', selector: '#q', text: 'hello' },
           { action: 'click', selector: '#q', human: false },
           { action: 'hover', selector: '#onward', human: false },
           { action: 'scroll', depth: 0.5, human: false },
           { action: 'screenshot', options: { full_page: false, format: 'png' } },
-          { action: 'type', selector: '#q', text: 'more' },
+          // A key alone, which goes to whatever has the focus.
+          { action: 'press', key: 'z' },
           rest(300),
         ]);
         const told = await focusTold();
@@ -5858,7 +5887,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           .join('');
         measured('what a page with no other window is told', { told, keys });
         expect([told.slice(0, -1).sort(), told.at(-1)]).toEqual([loaded, 'focus@INPUT']);
-        expect(keys).toBe('hellomore');
+        expect(keys).toBe('helloz');
       });
     });
 

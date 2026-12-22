@@ -41,6 +41,22 @@ export const CAMOUFOX_WRAPPER = fileURLToPath(
   new URL('../bin/camoufox-affinity.sh', import.meta.url),
 );
 
+/** How long the browser may take to open its first tab, as for every later one. */
+const OPEN_LIMIT_MS = 20_000;
+
+/** What `work` gives, or an error where it takes longer than `limitMs`. */
+async function inTime<T>(work: Promise<T>, limitMs: number, otherwise: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const over = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`${otherwise} in ${String(limitMs)} ms`));
+    }, limitMs);
+  });
+  return Promise.race([work, over]).finally(() => {
+    clearTimeout(timer);
+  });
+}
+
 /** How long the browser may take to start. */
 const LAUNCH_TIMEOUT_MS = 90_000;
 
@@ -58,6 +74,9 @@ export interface ProfilePaths {
   readonly build: string;
 }
 
+/** Where Firefox keeps the compiled scripts of its own code, below its profile. */
+const STARTUP_CACHE = 'startupCache';
+
 /** Where the parts of a persona's profile live. */
 export function profilePaths(profileDir: string): ProfilePaths {
   const home = path.join(profileDir, 'home');
@@ -70,9 +89,6 @@ export function profilePaths(profileDir: string): ProfilePaths {
   };
 }
 
-/** Where Firefox keeps the compiled scripts of its own code, below its profile. */
-const STARTUP_CACHE = 'startupCache';
-
 /**
  * Makes a profile fit for the build it is about to start under (ADR 0010,
  * ADR 0021).
@@ -81,11 +97,12 @@ const STARTUP_CACHE = 'startupCache';
  * trusts that cache for as long as the build's version and place are the
  * same. The driver's focus change alters its scripts and neither of the
  * two, so a profile that last started under another archive goes on running
- * the scripts that are no longer there: measured, its page still reads that
- * it has the focus behind another window, on every open. The profile
- * therefore remembers the archive it last started under, and its cache is
- * removed when that is not the one the engine runs. Firefox builds the
- * cache anew; nothing else in the profile depends on it.
+ * scripts that are no longer there: measured for `TargetRegistry.js`, on
+ * every open. The profile therefore remembers the archive it last started
+ * under, and its cache is removed when that is not the one the engine runs.
+ * The note lies beside the Firefox profile: Firefox clears what it does not
+ * know out of the cache (measured). Firefox builds the cache anew; nothing
+ * else in the profile depends on it.
  *
  * @returns whether a cache was removed.
  */
@@ -269,10 +286,14 @@ export class FirefoxEngine implements Engine {
       // opens has it in the page, so the first page is such a tab, opened
       // before any site is asked for (F282).
       const launched = browser.pages();
-      const page = await browser.newPage();
-      for (const blank of launched) {
-        await blank.close();
-      }
+      const first = async (opened: BrowserContext) => {
+        const tab = await opened.newPage();
+        for (const blank of launched) {
+          await blank.close();
+        }
+        return tab;
+      };
+      const page = await inTime(first(browser), OPEN_LIMIT_MS, 'it did not open its first tab');
       // No window manager gives the window the keyboard focus: the engine
       // does, as one does to a window that opens. Firefox composes dead
       // keys once `focusmanager.testmode` is off (`basePreferences`); the

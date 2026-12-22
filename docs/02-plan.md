@@ -2905,7 +2905,7 @@ What the round's fixes, reviews and runs found:
   its own size: Camoufox lets such a window's page take the focus, and the
   window before forgets what had it. One statement is added to the driver
   (the owner, 2026-12-22), and the session puts the page in front again,
-  three times at most, while it has no focus. The page then hears one
+  three times a go at most, while it has no focus. The page then hears one
   `blur` and one `focus` each of such a window, as a stock Firefox's does
   under a window manager. Chrome still tells only the pointer (§10.5).
 - **F283 (low):** of F264's fix (#122's reviews): level 0 fetches queued
@@ -3205,7 +3205,9 @@ every F number on 2026-12-21 corrected it:
 - **F282's means:** stock Firefox's events come from removing the two lines
   of Camoufox's Juggler that keep every page focused and visible. They are
   removed from the pinned `omni.ja` at install, in a pull request of its
-  own with ADR 0021, as ADR 0010 patched Juggler before.
+  own with ADR 0021, as ADR 0010 patched Juggler before. On 2026-12-22 the
+  owner added one line, which gives a page its focus back from a window it
+  opened ("Add the statement"; ADR 0021).
 - **F277's retries:** Firefox's own retries at a site that hangs up stay as
   a real Firefox makes them, and are documented. Nothing a site sees
   changes.

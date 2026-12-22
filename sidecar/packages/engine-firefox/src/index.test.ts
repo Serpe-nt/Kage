@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -890,11 +890,12 @@ describe('the engine before it launches anything', () => {
     expect(await readFile(paths.build, 'utf8')).toBe(`${'b'.repeat(64)}\n`);
     expect(await matchProfileToBuild(paths, 'b'.repeat(64))).toBe(false);
 
-    // A profile from before the note existed has a cache and no note.
-    const old = profilePaths(await mkdtemp(path.join(tmpdir(), 'kage-firefox-old-')));
-    await mkdir(path.join(old.userData, 'startupCache'), { recursive: true });
-    expect(await matchProfileToBuild(old, 'b'.repeat(64))).toBe(true);
-    expect(await exists(path.join(old.userData, 'startupCache'))).toBe(false);
+    // A profile of a release that knows no note.
+    await rm(paths.build);
+    await mkdir(cache);
+    await writeFile(path.join(cache, 'scriptCache-child.bin'), 'the released script');
+    expect(await matchProfileToBuild(paths, 'b'.repeat(64))).toBe(true);
+    expect(await exists(cache)).toBe(false);
   });
 
   it('removes that cache as it opens a context, before the browser starts', async () => {
@@ -913,11 +914,11 @@ describe('the engine before it launches anything', () => {
     const paths = profilePaths(path.join(personas, 'personas', 'p1'));
     const cache = path.join(paths.userData, 'startupCache');
     await mkdir(cache, { recursive: true });
-    await writeFile(paths.build, `${'a'.repeat(64)}\n`);
+    await writeFile(path.join(cache, 'scriptCache.bin'), 'the released script');
     await expect(engine.openContext(request(generate('windows')))).rejects.toMatchObject({
       code: 'browser_launch_failed',
     });
-    expect(await exists(cache)).toBe(false);
+    expect(await exists(path.join(cache, 'scriptCache.bin'))).toBe(false);
     expect(await readFile(paths.build, 'utf8')).toBe(`${CAMOUFOX_OMNI_SHA256}\n`);
     await engine.close();
   });

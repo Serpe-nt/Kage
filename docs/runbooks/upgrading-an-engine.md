@@ -92,6 +92,16 @@ its runbook; this page is what they share and the order to keep.
 recreate the sidecar from the previous release's image. Check first that
 the count above is zero.
 
+**From a release with ADR 0021 to one before it** (both run Camoufox
+156.0.1), remove the notes of the archive each Firefox profile last
+started under. The older release neither reads nor writes them, and a note
+it left would keep its cached driver scripts at the next upgrade:
+
+```sh
+docker compose --file deploy/compose.yaml run --rm --no-deps --entrypoint sh browser-firefox -c '
+  find /var/lib/kage/personas -name omni.sha256 -not -path "*/user-data/*" -delete'
+```
+
 **Within `personas.upgrade_backup_days` of the deploy** a Firefox
 deployment goes back to the previous release as a whole (kage and both
 sidecars from the previous tag: this release's kage refuses the previous

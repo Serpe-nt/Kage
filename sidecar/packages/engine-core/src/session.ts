@@ -630,7 +630,7 @@ const FRONT_REST_MS = 50;
  */
 const FRONT_AGAIN = 3;
 const FRONT_AGAIN_LOOKS = 4;
-/** How long a browser may take to put the flow's page in front of a tab that was reported (F282). */
+/** How long it may take to put the flow's page in front of a tab that was reported, the times more included (F282). */
 const FRONT_LIMIT_MS = 5000;
 /**
  * How often in a row the persona goes back to a flow's page from a tab
@@ -1857,8 +1857,9 @@ export class PageSession {
         // nothing here in Chrome, whose pages say that they have the focus
         // whatever is in front of them (the driver has it emulated).
         // Firefox's page has it back once it is in front (ADR 0021), which
-        // the waits after this read. Only a browser that does not put the
-        // page in front in time fails the step.
+        // the waits after this read: a step fails where the browser does
+        // not put the page in front in time, and where the page has no
+        // focus then.
         refused = await Promise.race([
           this.parts.driver.front().then(
             () => false,
@@ -1919,7 +1920,7 @@ export class PageSession {
           await sleep(FRONT_REST_MS);
         }
         if (seen === 0 && !stuck() && !looking()) {
-          await this.frontAgain(look);
+          await this.frontAgain(tabs, look);
         }
       }
       this.mine();
@@ -1990,22 +1991,21 @@ export class PageSession {
     for (const tab of others) {
       tabs.fronted.add(tab);
     }
-    this.mine();
+    this.ofFlow(tabs);
     // The look at an empty tab is over too: the page comes in front of all.
     tabs.look?.end();
     // A browser that never answers ends the step as one that refuses does.
-    const answered = await Promise.race([
-      driver.front().then(() => true),
-      sleep(FRONT_LIMIT_MS).then(() => false),
-    ]);
+    const until = Date.now() + FRONT_LIMIT_MS;
+    await Promise.race([driver.front(), sleep(FRONT_LIMIT_MS)]);
     tabs.refused = false;
     tabs.looks = 0;
-    for (let look = 0; answered && look < FRONT_LOOKS; look += 1) {
+    for (let look = 0; look < FRONT_LOOKS && Date.now() < until; look += 1) {
+      this.ofFlow(tabs);
       if (await this.focused()) {
         return;
       }
       await sleep(FRONT_REST_MS);
-      await this.frontAgain(look);
+      await this.frontAgain(tabs, look, until);
     }
     throw new FlowStepError(
       `a tab the page opened (${others.map((tab) => tab.url()).join(', ')}) stays in front of the flow's page`,
@@ -2013,27 +2013,44 @@ export class PageSession {
   }
 
   /**
+   * Throws where the flow the tabs are of has the tab no more: a go that a
+   * report of the browser began runs on when that flow ends, and the open
+   * tab is then another request's (F282). Such a go is no step's work, so
+   * {@link PageSession.mine} alone does not tell.
+   */
+  private ofFlow(tabs: FlowTabs): void {
+    this.mine();
+    if (this.flowTabs !== tabs) {
+      throw new TabGivenUp('the flow whose page this put in front is over');
+    }
+  }
+
+  /**
    * Puts the flow's page in front once more where it still has not the focus
    * (F282). In Firefox a window that opens is shown first and its page takes
    * the focus a moment later: a persona back before that loses it again,
    * and no wait brings it back. {@link FRONT_AGAIN} times a go at most, each
-   * bounded in time; a page that has the focus is never put in front anew,
-   * so it hears of no focus it did not lose. Chrome's page always says that
-   * it has it.
+   * bounded in time, and only where the page just said that it has not the
+   * focus. Chrome's page always says that it has it.
    *
    * @param look which look at the focus this follows, from 0.
+   * @param until when the go is over.
    */
-  private async frontAgain(look: number): Promise<void> {
+  private async frontAgain(
+    tabs: FlowTabs,
+    look: number,
+    until = Number.POSITIVE_INFINITY,
+  ): Promise<void> {
     const nth = (look + 1) / FRONT_AGAIN_LOOKS;
     if (!Number.isInteger(nth) || nth > FRONT_AGAIN) {
       return;
     }
-    // Not for a step the flow gave up on: the tab may be another request's.
-    this.mine();
-    await Promise.race([
-      this.parts.driver.front().catch(() => undefined),
-      sleep(FRONT_LOOKS * FRONT_REST_MS),
-    ]);
+    const within = Math.min(FRONT_LOOKS * FRONT_REST_MS, until - Date.now());
+    if (within <= 0) {
+      return;
+    }
+    this.ofFlow(tabs);
+    await Promise.race([this.parts.driver.front().catch(() => undefined), sleep(within)]);
   }
 
   /** The addresses of the tabs the flow's page opened that no step has reported yet (F184). */

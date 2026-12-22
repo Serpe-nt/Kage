@@ -707,7 +707,7 @@ setInterval(() => {
       res,
       page(
         'Opens',
-        `${opener}<p><a id="onward" href="${asked('next', '/landing')}">Onward</a></p><p><input id="q" style="width:520px;height:48px"></p>${openerRecorder('opener')}<script>
+        `${opener}<p><a id="onward" href="${asked('next', '/landing')}">Onward</a></p><p><input id="q" style="width:520px;height:48px"></p>${asked('tall', '') === '' ? '' : '<div style="height:3000px"></div>'}${openerRecorder('opener')}<script>
 const open = () => window.open(${JSON.stringify(to)}, '_blank'${FEATURES[how] === undefined ? '' : `, '${FEATURES[how]}'`});
 ${asked('on', '') === 'key' ? "document.querySelector('#q').addEventListener('keydown', open, { once: true });" : ''}
 const opens = () => ${after > 0 ? `setTimeout(open, ${after})` : 'open()'};

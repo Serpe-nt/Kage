@@ -36,7 +36,7 @@
 // (docs/runbooks/engine-firefox.md). With `--check` it changes nothing and
 // says whether the archive is the changed one.
 import { createHash } from 'node:crypto';
-import { chmodSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { crc32 } from 'node:zlib';
 
@@ -226,9 +226,14 @@ function main(argv) {
   // It keeps the archive's mode whatever the umask (a root's under sudo).
   const beside = `${file}.kage-${process.pid}`;
   const { mode } = statSync(file);
-  writeFileSync(beside, patched, { mode });
-  chmodSync(beside, mode);
-  renameSync(beside, file);
+  try {
+    writeFileSync(beside, patched, { mode });
+    chmodSync(beside, mode);
+    renameSync(beside, file);
+  } catch (error) {
+    rmSync(beside, { force: true });
+    fail(`cannot write ${file}: ${error.message}`);
+  }
   console.log(`${file}: the driver's focus change applied (${from} -> ${to})`);
 }
 

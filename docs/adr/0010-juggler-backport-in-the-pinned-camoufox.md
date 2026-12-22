@@ -2,7 +2,8 @@
 
 Status: superseded on 2026-10-18 by [ADR 0011](0011-camoufox-156-line.md):
 the pin moved to `v156.0.1-beta.39`, which has the fix natively, and the
-backport, its tool and its two checksums are gone. Accepted on
+backport, its tool and its two checksums are gone (ADR 0021 has a tool of
+the same name for another change of the 156 build). Accepted on
 2026-10-09, by the planning session on the owner's standing delegation
 (consult 1 of M5.1, `m5-1-consults.md`). It did not change the pin of
 D29: the build was still `v152.0.4-beta.30`, fetched by URL and checksum.

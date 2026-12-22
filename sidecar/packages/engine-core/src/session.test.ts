@@ -2896,6 +2896,36 @@ describe('a tab a flow’s page opens (F184)', () => {
     }
   }, 20_000);
 
+  it('puts no page in front any more once the flow is over (F282)', async () => {
+    const { session: on, tabs, driver } = session();
+    const front = driver.front.bind(driver);
+    // Slow, so that the go outlives the flow.
+    driver.front = async () => {
+      tabs.frontable = false;
+      await front();
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    };
+    // The click opens the tab and never ends.
+    const click = driver.page.click.bind(driver.page);
+    driver.page.click = async (...asked) => {
+      await click(...asked);
+      await new Promise(() => undefined);
+    };
+    const run = await flow(on, [
+      { action: 'goto', url: site('/a') },
+      // Given up on long before the go that the tab's report began is over.
+      { action: 'click', selector: '#blank-ad', human: false, timeout_ms: 100 },
+    ]);
+    expect(run.steps).toHaveLength(2);
+    // The next request's page, which has no focus for reasons of its own.
+    tabs.focused = false;
+    const fronts = tabs.fronts;
+    expect(fronts).toBeGreaterThanOrEqual(1);
+    expect(fronts).toBeLessThan(4);
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    expect(tabs.fronts).toBe(fronts);
+  }, 20_000);
+
   it('fails the step where the browser never says that the page is in front', async () => {
     const { session: on, tabs, driver } = session();
     driver.front = () => {
