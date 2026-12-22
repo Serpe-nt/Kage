@@ -8,9 +8,11 @@ app.update.channel	"release"	"default"	build default (not in camoufox.cfg)	none 
 app.update.checkInstallTime	true	false	camoufox.cfg	none (only Mozilla sees the missing background requests)	background service off	keep
 app.update.checkInstallTime.days	63	(absent)	absent in Camoufox	none (only Mozilla sees the missing background requests)	background service off	keep
 app.update.disabledForTesting	(absent)	true	only in Camoufox	none (only Mozilla sees the missing background requests)	background service off	keep
+app.update.download.attempts	1	(absent)	absent in Camoufox	none	the updater's own counter: the build has no updater	keep
 app.update.interval	21600	(absent)	absent in Camoufox	none (only Mozilla sees the missing background requests)	background service off	keep
-app.update.lastUpdateTime.recipe-client-addon-run	1792356864	(absent)	absent in Camoufox	none (only Mozilla sees the missing background requests)	background service off	keep
-app.update.lastUpdateTime.rs-experiment-loader-timer	1792356864	(absent)	absent in Camoufox	none (only Mozilla sees the missing background requests)	background service off	keep
+app.update.lastUpdateTime.recipe-client-addon-run	1797974567	(absent)	absent in Camoufox	none (only Mozilla sees the missing background requests)	background service off	keep
+app.update.lastUpdateTime.rs-experiment-loader-timer	1797974567	(absent)	absent in Camoufox	none (only Mozilla sees the missing background requests)	background service off	keep
+app.update.lockedOut.count	0	(absent)	absent in Camoufox	none	the updater's own counter: the build has no updater	keep
 app.update.promptWaitTime	691200	(absent)	absent in Camoufox	none (only Mozilla sees the missing background requests)	background service off	keep
 app.update.service.enabled	(absent)	false	only in Camoufox	none (only Mozilla sees the missing background requests)	background service off	keep
 app.update.url.details	"https://www.mozilla.org/%LOCALE%/firefox/notes"	(absent)	absent in Camoufox	none (only Mozilla sees the missing background requests)	background service off	keep
@@ -26,8 +28,6 @@ browser.discovery.enabled	true	false	camoufox.cfg	none	browser UI only	keep
 browser.dom.window.dump.enabled	false	true	camoufox.cfg	none	what the driver or the build needs	keep
 browser.download.panel.shown	false	true	camoufox.cfg	none	browser UI only	keep
 browser.formfill.enable	true	false	camoufox.cfg	none (Kage fills no forms from memory, D13)	password manager, form history and autofill off	keep
-browser.ml.chat.nimbus	"copilot-chatbot-sunset:control"	(absent)	absent in Camoufox	none	browser UI only	keep
-browser.ml.chat.providers	"claude,chatgpt,gemini,lechat"	(absent)	absent in Camoufox	none	browser UI only	keep
 browser.newtabpage.activity-stream.activationWindow.variant	""	(absent)	absent in Camoufox	none	browser UI only	keep
 browser.newtabpage.activity-stream.asrouter.devtoolsEnabled	false	(absent)	absent in Camoufox	none	browser UI only	keep
 browser.newtabpage.activity-stream.asrouter.userprefs.cfr.addons	true	false	camoufox.cfg	none	browser UI only	keep
@@ -219,7 +219,7 @@ browser.newtabpage.activity-stream.widgets.sportsWidget.enabled	false	(absent)	a
 browser.newtabpage.activity-stream.widgets.sportsWidget.interaction	false	(absent)	absent in Camoufox	none	browser UI only	keep
 browser.newtabpage.activity-stream.widgets.sportsWidget.live.enabled	false	(absent)	absent in Camoufox	none	browser UI only	keep
 browser.newtabpage.activity-stream.widgets.sportsWidget.pollIdleMs	21600000	(absent)	absent in Camoufox	none	browser UI only	keep
-browser.newtabpage.activity-stream.widgets.sportsWidget.pollLiveMs	60000	(absent)	absent in Camoufox	none	browser UI only	keep
+browser.newtabpage.activity-stream.widgets.sportsWidget.pollLiveMs	180000	(absent)	absent in Camoufox	none	browser UI only	keep
 browser.newtabpage.activity-stream.widgets.sportsWidget.pollMatchDayMs	1800000	(absent)	absent in Camoufox	none	browser UI only	keep
 browser.newtabpage.activity-stream.widgets.sportsWidget.pollPregameLeadMs	600000	(absent)	absent in Camoufox	none	browser UI only	keep
 browser.newtabpage.activity-stream.widgets.sportsWidget.size	""	(absent)	absent in Camoufox	none	browser UI only	keep
@@ -245,7 +245,6 @@ browser.newtabpage.activity-stream.widgets.weather.size	"small"	(absent)	absent 
 browser.newtabpage.activity-stream.widgets.weatherForecast.enabled	true	(absent)	absent in Camoufox	none	browser UI only	keep
 browser.newtabpage.activity-stream.widgets.weatherForecast.interaction	false	(absent)	absent in Camoufox	none	browser UI only	keep
 browser.newtabpage.enabled	true	false	camoufox.cfg	none	browser UI only	keep
-browser.newtabpage.trainhopAddonDeployment.version	"158.1.20260920.214645"	(absent)	absent in Camoufox	none	browser UI only	keep
 browser.pagethumbnails.capturing_disabled	(absent)	true	only in Camoufox	none	browser UI, macOS screen picker, printing target	keep
 browser.places.interactions.enabled	true	false	camoufox.cfg	none	browser UI only	keep
 browser.preferences.defaultPerformanceSettings.enabled	true	false	camoufox.cfg	none	browser UI only	keep
@@ -267,6 +266,7 @@ browser.sessionstore.restore_on_demand	true	false	camoufox.cfg	none	session rest
 browser.sessionstore.restore_tabs_lazily	true	false	camoufox.cfg	none	session restore and startup (history.length measured equal to stock)	keep
 browser.sessionstore.resume_from_crash	true	false	camoufox.cfg	none	session restore and startup (history.length measured equal to stock)	keep
 browser.sessionstore.upgradeBackup.maxUpgradeBackups	3	0	camoufox.cfg	none	session restore and startup (history.length measured equal to stock)	keep
+browser.startup.couldRestoreSession.count	1	-1	Kage launch plan	none	no offer to restore the last session (launch-plan.ts)	keep
 browser.startup.homepage	"about:home"	"about:blank"	camoufox.cfg	none	session restore and startup (history.length measured equal to stock)	keep
 browser.startup.page	1	0	camoufox.cfg	none	session restore and startup (history.length measured equal to stock)	keep
 browser.tabs.crashReporting.sendReport	true	false	camoufox.cfg	none (only Mozilla sees the missing background requests)	background service off	keep
@@ -342,7 +342,6 @@ extensions.webcompat-reporter.enabled	false	true	build default (not in camoufox.
 extensions.webcompat-reporter.newIssueEndpoint	"https://webcompat.com/issues/new"	""	camoufox.cfg	none	browser UI only	keep
 fission.bfcacheInParent	true	false	camoufox.cfg	page	same as max_total_viewers	document
 fission.webContentIsolationStrategy	1	0	camoufox.cfg	page (timing)	cross-site iframes share the page process (no OOPIF): timing and memory side channels differ from stock 1	document (Playwright requirement per upstream)
-focusmanager.testmode	false	false	camoufox.cfg (true), Kage's user pref (false)	page (focus events)	focus emulation: hasFocus() stays true, blur into an iframe is suppressed (upstream PR 852 notes); with it on Firefox's input method never has the focus and composes no dead key	set back to stock (the review of #115; the driver loses Juggler's focus emulation)
 general.config.filename	"kage-dump.cfg"	"camoufox.cfg"	build default (not in camoufox.cfg)	none	what the driver or the build needs	keep
 geo.provider.testing	(absent)	true	only in Camoufox	none (the position is the persona's, from the configuration)	geolocation through the test provider	keep
 gfx.blacklist.webgpu	(absent)	4	only in Camoufox	page (navigator.gpu)	as dom.webgpu.enabled	keep (identity of the claimed system)
