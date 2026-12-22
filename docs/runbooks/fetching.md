@@ -85,7 +85,7 @@ The outcome is `provider_error` and the reason says why:
 | `bandwidth_exhausted` | The bandwidth budget of the term is used up and `bandwidth.hard_stop` is on. | Below. |
 | `domain_paused` | The domain's circuit breaker is open; the answer names when to ask again. | Below. |
 | `no_persona` | No persona can serve the request: none is ready, none matches the engines and countries of the policy and the request, or none has an http path for level 1 (level 1 where every persona that matches is browser-only ends with `level_unavailable` instead). When one would match but none is ready (every proxy in backoff, the personas cooling), `retry_at` is the moment the first backoff of such a persona's proxy ends, else a minute on when nobody knows (a warm-up, a proxy held by a suspected outage), and a job's page waits instead of failing (F107, F156). A job's retry that may not have the personas that tried its page waits for one of them to end its visit (the site's one visitor under `domain_concurrency: 1`), which the site's other pages of the job make longer: it waits by itself, the site's other pages go on to that visitor, and it is asked again early when a page of the site, in a crawl of the retry's own place, says the visit may be over (a persona that did not try the retry read it successfully, or one that tried it was blocked on it, in that page's attempts since it was last sent). A job that keeps its site busy past its `deadline` fails the retry `expired: …` (F240). | `kage persona list`, `kage proxy list`. |
-| `session_persona_conflict` | The persona of the request's session is the `robots.txt` scout of a site the request reaches, and became it after the request was accepted: it reads nothing there, and nothing was asked of the site. A waiting `POST /v1/fetch` answers `409 session_persona_conflict` (`robots.scout`) instead; a job's item has it as its `error`. | Open another session for the site, with its `domain`. |
+| `session_persona_conflict` | The persona of the request's session is the `robots.txt` scout of a site the request reaches: it became it after the request was accepted, or a redirect at level 1 led to its site. It reads nothing there, and nothing was asked of that site. After a redirect the request's own address had been asked, with its `body` where it had one. A waiting `POST /v1/fetch` answers `409 session_persona_conflict` (`robots.scout`) instead; a job's item has it as its `error`. | Open another session for the site, with its `domain`. |
 | `plain_exit_unavailable` | Level 0 under the pool: the site's one plain exit (one of the pool's own plain exits, else its scout's proxy) cannot carry traffic now, or nobody may scout the site. Nothing is sent from another address; `retry_at` says when to ask again, and a job's page waits. | [levels-and-egress.md](levels-and-egress.md#under-the-pool-egressmode-proxies). |
 | `server_errors` | The site paused itself: server errors in a row (its own 5xx and timeouts, at any level, §8.3) started the domain's pause, and the pause ends after the request would have waited (a job: after its item's wait). `retry_at` (a job's `paused.until`) is the end of the pause. Nothing of Kage's is wrong. | Wait, or look at the site. Nothing to change in `kage persona list` or in `policies/domains.yaml`. |
 | `level_unavailable` | Level 1, and every persona that may serve the request (the one it is pinned to, or each one of the engines and countries it allows) is browser-only: a Chrome persona, since Chrome 155 has no verified http profile (ADR 0017). Never asked again: waiting changes nothing. | Allow a Firefox persona, or name level 2 or 3. |
@@ -182,7 +182,8 @@ tab to, and the one the page was read from. An address a page's script
 only wrote into the address bar (`history.pushState`) asked for nothing
 and is not judged, with three exceptions, where a single-page site that
 moves its address to a disallowed path is refused: a sidecar of before
-1.11.0 names no documents (upgrade the sidecar with Kage); a list that was
+1.11.0 names no documents (upgrade the sidecar with Kage: one of before
+1.10.0 refuses most level 3 pages altogether, "Upgrading Kage"); a list that was
 cut (`documents_truncated`: more than 64 documents, an address of more
 than 8192 characters, a page that did not say which document it is, or one
 that moved on while it was read) may leave that address out (a page that
@@ -264,7 +265,32 @@ applies them before `kage` starts, and a release never runs on a database
 that a newer one migrated: the way back is a backup taken before the
 upgrade (QA round three, ops-03).
 
-1. Read the release's notes in `CHANGELOG.md`.
+**With an override file, every command here names both files**:
+`docker compose --file deploy/compose.yaml --file
+deploy/compose.override.yaml ...` ([first-start.md](first-start.md)). One
+that names only `compose.yaml`, as they are written here, starts Kage
+without your settings and without a policy directory of your own.
+
+1. Read the release's notes in `CHANGELOG.md`, and for 2.2 the list
+   below. Then check out the new tag and build its images. Kage goes on
+   serving meanwhile:
+
+   ```bash
+   git checkout <new tag>
+   docker compose --file deploy/compose.yaml build
+   ```
+
+   With the published images, set `KAGE_IMAGE` and
+   `KAGE_BROWSER_CHROMIUM_IMAGE` to the digests of the tag's GitHub
+   release, in `deploy/.env` or the environment (git refuses the checkout
+   over a `compose.yaml` you edited). Build the Firefox sidecar alone,
+   which is not published
+   ([ADR 0008](../adr/0008-agpl-ua-parser-js-in-firefox-engine.md)):
+
+   ```bash
+   docker compose --file deploy/compose.yaml build browser-firefox
+   ```
+
 2. Stop Kage (above), and back up the database while nothing writes to
    it:
 
@@ -276,9 +302,48 @@ upgrade (QA round three, ops-03).
    `artifacts`, `<project>_personas` and `<project>_artifacts` in
    `docker volume ls`) are not touched by a migration; copy them too for
    the same moment in time.
-3. Check out the new tag (or set the image digests it records) and start
-   the stack as at the first start: `migrate` applies what is new (a
-   second or so), then `kage` starts.
+
+3. Start the stack. `migrate` applies what is new (a second or so), then
+   `kage` starts:
+
+   ```bash
+   docker compose --file deploy/compose.yaml up --detach --wait
+   ```
+
+**Never keep a sidecar of the old release.** Without the build of step 1,
+`up` starts the `:dev` images that are there, whatever is checked out. A
+sidecar with a contract of before 1.10.0 (2.1.0 has 1.9.0) refuses every
+level 3 page and warm-up visit for which Kage may answer a consent
+dialog, which is all of them unless the site's policy says `consent: leave` or the policy
+directory has no recognisers. Each such attempt ends `provider_error`
+with `sidecar_error`, and so does the page, unless a persona of the other
+engine, whose sidecar is new, takes a retry. The visits count as made, so
+a new persona is `ready` without having visited anything. `/readyz` stays
+`ready` all the while: it asks whether a sidecar is up, not which contract
+it has.
+
+**Before the first start of 2.2** (step 3):
+
+- **Audit events older than 400 days are deleted at that start** (F227).
+  To keep them on the trail, set `server.audit_retention_days` first (up
+  to 3650), in `kage.yaml` or, with compose, as
+  `KAGE__SERVER__AUDIT_RETENTION_DAYS` of the `kage` service in an
+  override file. The command of step 3 must then name that file too, or
+  the events go all the same. To keep them elsewhere, export
+  them while Kage is stopped and Postgres runs (the backup of step 2 has
+  them too):
+
+  ```bash
+  docker compose --file deploy/compose.yaml exec -T postgres psql --username kage --dbname kage --command "COPY (SELECT * FROM audit_events WHERE at < now() - interval '400 days') TO STDOUT CSV HEADER" > audit.csv
+  ```
+
+- **A policy directory of your own** needs a copy of
+  `policies/consent-dialogs.yaml`. Without the file no consent dialog is
+  answered, and nothing at the start says so; `kage config check` shows
+  `consent_platforms: 0`. The images carry the shipped directory.
+- **A caller's `Authorization` header goes at level 0 only.** Level 1,
+  where an installation had it, took the header; it now refuses it
+  (`422 header_denied`). Send such a request at level 0.
 
 **A migration holds writes while it builds an index.** `docker compose up`
 of a new release without step 2 runs `migrate` while the old `kage` still
@@ -302,7 +367,7 @@ store checks every migration after 0022). An upgrade from 1.x also runs
 `bandwidth_usage`: those hold reads of the table as well while the index
 is built, one more reason to stop `kage` first.
 
-Going back. The older release's `migrate` refuses the newer schema and
+**Going back.** The older release's `migrate` refuses the newer schema and
 the stack does not start:
 
 ```
@@ -311,17 +376,40 @@ migration error: migration 20 was previously applied but is missing in the resol
 
 (`kage serve` of the older release says "the database has migrations
 [20] that this version of kage does not know; it was migrated by a newer
-version".) Restore the backup into an empty database and start the older
-release:
+version".) The backup is the only way back.
+
+First take out of your own files what the older release does not know, or
+it does not start. 2.1.0 refuses a configuration with
+`server.audit_retention_days` (in `kage.yaml` or the environment) and a
+`domains.yaml` with `consent:`. The shipped policies need nothing: they
+are in the image, and the older image has its own.
+
+Then restore the backup into an empty database and start the older
+release with its own images. Do not leave out the build: without it the
+newer release's `:dev` images start again, and their `migrate` takes the
+restored database forward. Keep this page open, too: the older tag's copy
+of it lacks that step.
 
 ```bash
 docker compose --file deploy/compose.yaml down
 docker volume rm <project>_pgdata
 git checkout <older tag>
+docker compose --file deploy/compose.yaml build
 docker compose --file deploy/compose.yaml up --detach --wait postgres
 docker compose --file deploy/compose.yaml exec -T postgres pg_restore --username kage --dbname kage --clean --if-exists < kage-before-upgrade.dump
 docker compose --file deploy/compose.yaml up --detach --wait
 ```
+
+With the published images, set `KAGE_IMAGE` and
+`KAGE_BROWSER_CHROMIUM_IMAGE` back to the older release's digests before
+the first of these commands, and in place of the `build` line build
+`browser-firefox` alone, as in step 1. Take the digests from the older
+tag's GitHub release: the `compose.yaml` of a tag still names those of the
+release before it.
+
+If you copied `personas` and `artifacts` in step 2, put the copies back
+before the last command. Without them the browser profiles and the stored
+pages stay as the newer release left them.
 
 What was fetched after the upgrade is not in the backup.
 
@@ -450,7 +538,9 @@ policy files: it is checked and reloaded on save, an invalid version keeps
 the last good one and raises an alert, and `kage config check` reports
 how many platforms it names. A directory without the file recognises no
 dialog and raises no alert, also when the file is deleted while Kage
-runs; to turn answers off, set `consent: leave`. Dialogs inside frames and in closed shadow roots are not seen.
+runs; to turn answers off, set `consent: leave`. A policy directory of
+your own that was made before 2.2 has no such file: copy the shipped one
+into it. Dialogs inside frames and in closed shadow roots are not seen.
 
 ## The forwarder
 

@@ -307,13 +307,14 @@ kage serve          # the API, the pool, the personas and the scheduler
 ```
 
 Per-site behaviour is data in [policies/](policies/) (`domains.yaml`,
-`pacing-profiles.yaml`, `block-signatures.yaml`), reloaded on change. An
-invalid file keeps the last good policy and raises an alert.
+`pacing-profiles.yaml`, `block-signatures.yaml`, `consent-dialogs.yaml`),
+reloaded on change. An invalid file keeps the last good policy and raises an
+alert.
 
 ## Docs
 
 - [Spec](docs/01-spec.md), the contract, and [decisions](docs/00-decisions.md)
-  D1–D53, with the reasons in [ADRs](docs/adr/)
+  D1–D56, with the reasons in [ADRs](docs/adr/)
 - [Plan](docs/02-plan.md), [pinned versions](docs/versions.md) and the
   [changelog](CHANGELOG.md)
 - [Runbooks](docs/runbooks/) for operators: first start, proxies, personas,

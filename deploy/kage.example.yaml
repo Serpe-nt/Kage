@@ -75,7 +75,9 @@ server:
   # Serve Swagger UI at /docs to keys with the admin scope.
   docs: true
   # Days an event of the audit trail is kept, 1 to 3650. Older events are
-  # deleted by the retention job every artifacts.sweep_interval.
+  # deleted by the retention job at start and every
+  # artifacts.sweep_interval. Releases before 2.2 do not know this key and
+  # do not start with it.
   audit_retention_days: 400
 
 database:
@@ -629,7 +631,7 @@ webhooks:
 policies:
   # Directory with domains.yaml, block-signatures.yaml, pacing-profiles.yaml,
   # and consent-dialogs.yaml (optional: without it no consent dialog is
-  # recognised, F89).
+  # recognised, F89; copy the shipped one into a directory of your own).
   dir: policies
   # Reload the files when they change. An invalid file keeps the last good
   # policy and raises an alert.

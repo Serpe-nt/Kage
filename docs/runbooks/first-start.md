@@ -82,11 +82,14 @@ curl http://127.0.0.1:8080/healthz
 curl http://127.0.0.1:8080/readyz
 ```
 
-`migrate` applies the schema and exits; `kage` starts after it. On an
-upgrade it runs while the old `kage` still serves, and a migration that
+`migrate` applies the schema and exits; `kage` starts after it. For an
+upgrade, follow [fetching.md](fetching.md#upgrading-kage) instead of this
+command: it has the backup, which is the only way back, the audit events
+older than 400 days, which the first start of 2.2 deletes, and the
+Firefox image, which is not published and has to be built again. On an
+upgrade `migrate` runs while the old `kage` still serves, and a migration that
 builds an index holds the writes to its table for that time: 2.1.0's
-0021 on `jobs`, about 0.35 s per million jobs on an SSD
-([fetching.md](fetching.md#upgrading-kage), F269). The API
+0021 on `jobs`, about 0.35 s per million jobs on an SSD (F269). The API
 is published on `127.0.0.1:8080` only; to serve other machines, put a
 reverse proxy that terminates TLS in front of it
 ([api.md](api.md#where-it-listens)). `/readyz` says `ready` once the
@@ -155,8 +158,8 @@ curl http://127.0.0.1:8080/v1/fetch \
 
 Pick a site you may fetch. Every request names its `level`: 3 is a
 persona's browser as a person, 2 a browser that loads the page and
-leaves, 0 a plain HTTP client that says it is Kage (1 is not available in
-this release); below 3 Kage is not pretending to be a person. Under
+leaves, 1 a Firefox persona's own HTTP client, 0 a plain HTTP client that
+says it is Kage; below 3 Kage is not pretending to be a person. Under
 `direct` both requests leave from the host's address: on a real site
 choose one level, and give the site a floor (`min_level`) so that nobody
 reads it both ways ([levels-and-egress.md](levels-and-egress.md)). The
@@ -194,6 +197,11 @@ traces of every request ([observability.md](observability.md)).
 The database is the volume `pgdata`: back it up with `docker compose --file
 deploy/compose.yaml exec postgres pg_dump --username kage kage`, from
 the repository's root as every command here.
+
+A policy directory of your own (`policies.dir`) takes the place of the
+shipped one as a whole: start from a copy of `policies/`, all four files.
+Without `consent-dialogs.yaml` no consent dialog is answered, and nothing
+is raised.
 
 Settings of your own beside the shipped files go into
 `deploy/compose.override.yaml` (`deploy/.env` holds the variables the

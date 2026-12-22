@@ -73,7 +73,7 @@ and `http.engines.<engine>.level_one`.
 A Firefox persona generated before this release, while Firefox 156 was
 browser-only, is stored without a profile. It gains `firefox_156` at the
 next start of `kage serve`, with no engine upgrade and no migration (log
-line `persona gained the http path of its browser's major`).
+line `persona event` with `event=persona_http_profile_gained`).
 
 Which level to ask for:
 
@@ -83,7 +83,8 @@ Which level to ask for:
   but does not watch how they are read.
 - **3** for a site that watches. A site that turned level 2 away is read
   at 3 or not at all.
-- **1** waits for a verified major.
+- **1** for a page that needs no scripts but is answered only to a
+  browser's connection and headers. Firefox personas serve it (above).
 
 What a level never changes: persona handles, sessions, jobs, crawls,
 flows, webhooks, extraction, `robots.txt`, the cache (its key includes the
@@ -532,8 +533,8 @@ caller.
    (its own or `defaults.level`), a crawl's `defaults.level`, a flow's
    `level` (2 or 3), and `kage fetch --level` (`--render` is refused).
    1.x's `render: browser` was level 3; `render: http` was level 1, which
-   is not available, so such a request becomes 0 or 2; `render: auto` has
-   no equivalent: choose.
+   only Firefox personas serve (above): where none may, such a request
+   becomes 0 or 2; `render: auto` has no equivalent: choose.
 5. **Rename the error codes your clients match on:**
 
    | 1.x | 2.0 |
