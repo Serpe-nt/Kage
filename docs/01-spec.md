@@ -1179,12 +1179,18 @@ one job's, begun once and ended once (QA round three's flows-03).
   (the persona's; `en-US, en` for a client without one).
 - **Caller headers** are checked against a denylist, and a denied header is
   a typed error that names it, never a silent drop. Denied: `User-Agent`,
-  `Accept-Language`, `Accept-Encoding`, `Cookie`, `Origin`, every `Sec-*`
-  (so `Sec-CH-*` and `Sec-Fetch-*`), every `Proxy-*` and
+  `Accept-Language`, `Accept-Encoding`, `Cookie`, `Authorization` (a
+  credential of the caller's own is sent at level 0 only, D50), `Origin`,
+  every `Sec-*` (so `Sec-CH-*` and `Sec-Fetch-*`), every `Proxy-*` and
   `Access-Control-Request-*`, `Upgrade-Insecure-Requests`, `Priority`,
   `Host`, and the connection and framing headers. An allowed header takes
   the slot the browser family gives it; a name the tables do not know goes
-  just before `cookie`. At most 64.
+  just before `cookie`. At most 64. When a redirect leads to another
+  origin, only headers known to carry no credential go on (`Accept`,
+  `Cache-Control`, `Content-Language`, `Content-Type`, `DNT`, `Pragma`,
+  `Range`, `X-Requested-With`; the `Referer` by its own policy); every
+  other name could be one and is dropped for the rest of the chain, also
+  where it leads back.
 - **Fetch metadata.** A typed navigation sends `Dest: document`, `Mode:
   navigate`, `Site: none`, `User: ?1`. A request with a `Referer` sends
   `Site: same-origin`, `same-site` or `cross-site`, schemeful and decided by
@@ -5186,7 +5192,8 @@ are gzip-compressed on disk.
   and 100 steps per flow. A caller's headers pass a denylist: what is the persona's identity or the
   transport's (`User-Agent`, `Accept-Language`, `Accept-Encoding`,
   `Cookie`, `Origin`, `Host`, `Sec-*`, `Proxy-*` and the rest of §9's
-  list) cannot be set.
+  list) cannot be set, nor can the caller's own `Authorization` above
+  level 0.
 - **Rate limiting.** Per key and global; `429` with `Retry-After` (§16.2).
 - **The API's surface.** Loopback by default; plain HTTP, so a deployment
   that serves other machines puts a TLS-terminating reverse proxy in

@@ -456,6 +456,9 @@ pub fn denied_reason(name: &str) -> Option<&'static str> {
         }
         "accept-encoding" => Some("it is part of the browser fingerprint"),
         "cookie" | "cookie2" => Some("cookies come only from the persona's cookie jar"),
+        "authorization" => {
+            Some("it is a credential of the caller's own, and a persona has none; level 0 sends it")
+        }
         "origin" => Some("it is derived from the Referer"),
         "upgrade-insecure-requests" | "priority" => Some("it is set by the kind of request"),
         "host" | "connection" | "keep-alive" | "content-length" | "transfer-encoding" | "te"
@@ -1708,7 +1711,6 @@ mod tests {
     fn caller_headers_go_to_the_familys_place_and_unknown_names_before_the_cookies() {
         let caller = CallerHeaders::parse(&[
             ("X-Requested-With", "XMLHttpRequest"),
-            ("Authorization", "Bearer abc"),
             ("accept", "application/json"),
             ("If-None-Match", "\"v1\""),
             ("x-trace", "7"),
@@ -1724,7 +1726,6 @@ mod tests {
         assert_eq!(
             case.http2(true),
             [
-                "authorization",
                 "sec-ch-ua",
                 "sec-ch-ua-mobile",
                 "sec-ch-ua-platform",
@@ -1754,7 +1755,6 @@ mod tests {
         assert!(position("X-Requested-With").is_some());
         assert!(position("x-trace").is_some());
         assert!(position("x-trace") < position("Cookie"));
-        assert!(position("Authorization") < position("sec-ch-ua"));
 
         let firefox = firefox();
         let mut case = Case::navigation(&firefox, "https://example.org/api");
@@ -1762,7 +1762,6 @@ mod tests {
         let order = case.http2(true);
         let position = |name: &str| order.iter().position(|found| found == name).unwrap();
         assert!(position("x-requested-with") < position("cookie"));
-        assert!(position("authorization") > position("sec-fetch-user"));
         assert!(position("if-none-match") < position("priority"));
     }
 
@@ -1798,6 +1797,7 @@ mod tests {
             "Accept-Encoding",
             "Accept-Language",
             "Cookie",
+            "Authorization",
             "Host",
             "Connection",
             "Content-Length",
@@ -1826,7 +1826,6 @@ mod tests {
             "Accept",
             "Referer",
             "Content-Type",
-            "Authorization",
             "Cache-Control",
             "Pragma",
             "If-None-Match",
@@ -1840,6 +1839,21 @@ mod tests {
         ] {
             assert_eq!(denied_reason(name), None, "{name} should be allowed");
         }
+    }
+
+    /// D50: a credential of the caller's own is level 0's to send, and the
+    /// refusal says so.
+    #[test]
+    fn a_callers_authorization_is_refused_and_the_refusal_names_level_0() {
+        for name in ["Authorization", "authorization", "AUTHORIZATION"] {
+            let error = CallerHeaders::parse(&[(name, "Bearer t")]).unwrap_err();
+            assert!(
+                matches!(&error, HeaderError::Denied { name: found, .. } if found == name),
+                "{error:?}"
+            );
+            assert!(error.to_string().contains("level 0"), "{error}");
+        }
+        assert!(CallerHeaders::parse_plain(&[("Authorization", "Bearer t")]).is_ok());
     }
 
     /// One test per forwarding header (follow-up F34): it is refused by

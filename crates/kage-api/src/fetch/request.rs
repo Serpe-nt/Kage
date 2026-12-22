@@ -571,8 +571,11 @@ pub(crate) struct FetchRequest {
     /// page noticing. At level 1 headers that are the persona's identity or
     /// the transport's are refused by name (`User-Agent`,
     /// `Accept-Language`, `Accept-Encoding`, `Cookie`, `Origin`, `Sec-*`,
-    /// `Proxy-*`, `Host` and others), and a `Referer` names the page the
-    /// request comes from. At level 0 they are the caller's request as
+    /// `Proxy-*`, `Host` and others), and so is `Authorization`, a
+    /// credential of the caller's own, which level 0 sends; a `Referer`
+    /// names the page the request comes from. A redirect to another origin
+    /// takes along only headers known to carry no credential (`Accept`,
+    /// `Content-Type`, `X-Requested-With` and the like). At level 0 they are the caller's request as
     /// given, `User-Agent`, `Cookie` and `Authorization` included: only the
     /// transport's, `Proxy-*`, the forwarding family and `Accept-Encoding`
     /// are refused. A caller's `Cookie` and `Authorization` go to the
@@ -1731,6 +1734,8 @@ fast:
             "accept-language",
             "Accept-Encoding",
             "Cookie",
+            "Authorization",
+            "authorization",
             "Origin",
             "Sec-Fetch-Site",
             "sec-ch-ua",
@@ -1775,8 +1780,19 @@ fast:
         // What is neither is sent.
         planned_ok(json!({
             "url": "https://example.org/", "level": 1,
-            "headers": { "X-Requested-With": "XMLHttpRequest", "Authorization": "Bearer t" },
+            "headers": { "X-Requested-With": "XMLHttpRequest", "X-Api-Key": "k" },
         }));
+        // A caller's credential is level 0's to send (D50), and the refusal
+        // says so, whatever the kind of the request, in a session too.
+        for kind in ["navigation", "fetch", "xhr"] {
+            let refused = refused(json!({
+                "url": "https://example.org/", "level": 1, "request_kind": kind, "session_id": "s1",
+                "headers": { "Referer": "https://example.org/a", "Authorization": "Bearer t" },
+            }));
+            assert_eq!(refused.code(), ErrorCode::HeaderDenied, "{kind}");
+            let problem = refused.problem();
+            assert!(problem.detail.contains("level 0"), "{problem:?}");
+        }
     }
 
     #[test]

@@ -838,8 +838,11 @@ export interface components {
              *     page noticing. At level 1 headers that are the persona's identity or
              *     the transport's are refused by name (`User-Agent`,
              *     `Accept-Language`, `Accept-Encoding`, `Cookie`, `Origin`, `Sec-*`,
-             *     `Proxy-*`, `Host` and others), and a `Referer` names the page the
-             *     request comes from. At level 0 they are the caller's request as
+             *     `Proxy-*`, `Host` and others), and so is `Authorization`, a
+             *     credential of the caller's own, which level 0 sends; a `Referer`
+             *     names the page the request comes from. A redirect to another origin
+             *     takes along only headers known to carry no credential (`Accept`,
+             *     `Content-Type`, `X-Requested-With` and the like). At level 0 they are the caller's request as
              *     given, `User-Agent`, `Cookie` and `Authorization` included: only the
              *     transport's, `Proxy-*`, the forwarding family and `Accept-Encoding`
              *     are refused. A caller's `Cookie` and `Authorization` go to the
@@ -1732,8 +1735,11 @@ export interface components {
              *     page noticing. At level 1 headers that are the persona's identity or
              *     the transport's are refused by name (`User-Agent`,
              *     `Accept-Language`, `Accept-Encoding`, `Cookie`, `Origin`, `Sec-*`,
-             *     `Proxy-*`, `Host` and others), and a `Referer` names the page the
-             *     request comes from. At level 0 they are the caller's request as
+             *     `Proxy-*`, `Host` and others), and so is `Authorization`, a
+             *     credential of the caller's own, which level 0 sends; a `Referer`
+             *     names the page the request comes from. A redirect to another origin
+             *     takes along only headers known to carry no credential (`Accept`,
+             *     `Content-Type`, `X-Requested-With` and the like). At level 0 they are the caller's request as
              *     given, `User-Agent`, `Cookie` and `Authorization` included: only the
              *     transport's, `Proxy-*`, the forwarding family and `Accept-Encoding`
              *     are refused. A caller's `Cookie` and `Authorization` go to the

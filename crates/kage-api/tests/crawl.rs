@@ -837,7 +837,12 @@ async fn a_crawl_is_accepted_whole_or_not_at_all_and_needs_its_scope() {
     }
     // A job keeps its pages' requests until they run, and Kage holds no
     // caller's credential: a crawl takes none.
-    for (level, name) in [(0, "Cookie"), (0, "authorization"), (1, "Cookie")] {
+    for (level, name) in [
+        (0, "Cookie"),
+        (0, "authorization"),
+        (1, "Cookie"),
+        (1, "authorization"),
+    ] {
         let problem = api
             .post(
                 &token,
