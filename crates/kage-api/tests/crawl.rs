@@ -2075,11 +2075,13 @@ async fn the_tab_is_what_the_browser_says_of_the_way_back() {
 /// Chrome's own try of https.
 #[tokio::test]
 async fn nothing_is_gone_back_over_after_a_page_that_sent_the_tab_on() {
-    let [one, other] = ["/one", "/other"].map(Api::url);
+    let [one, other, nothing] = ["/one", "/other", "/nc204"].map(Api::url);
     let secure = one.replace("http://", "https://");
     let hop = |from: &str, to: &str, status: u16| json!({ "url": from, "status": status, "location": to });
     for (documents, redirects, cut, certain) in [
         (vec![&one, &other], json!([]), false, false),
+        // It ends on an answer with no content: the tab still shows the page.
+        (vec![&one, &nothing], json!([]), false, false),
         (
             vec![&one, &other],
             json!([hop(&one, "/other", 302)]),
@@ -2109,6 +2111,10 @@ async fn nothing_is_gone_back_over_after_a_page_that_sent_the_tab_on() {
             page["documents"] = json!(documents);
             page["documents_truncated"] = json!(cut);
             page["redirects"] = redirects;
+            if documents.last() == Some(&&nothing) {
+                page["status"] = json!(204);
+                page["dom_html"] = Value::Null;
+            }
         });
         let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
         let body = json!({

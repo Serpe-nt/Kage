@@ -211,17 +211,15 @@ fn reached_of(report: &FetchReport) -> (ReachedField, Option<u32>) {
 }
 
 /// How the attempt that read a page came to it, `linked` where the crawl
-/// sent it to click a link, `file` where the browser saved a file, and
-/// `stays` where the tab still shows what it showed.
-fn came_of(report: &FetchReport, linked: bool, file: bool, stays: bool) -> Came {
+/// sent it to click a link, and `file` where the browser saved a file.
+fn came_of(report: &FetchReport, linked: bool, file: bool) -> Came {
     let earlier = report.attempts.split_last();
     if earlier.is_some_and(|(_, before)| tried_in_a_browser(before)) {
         return Came::Unknown;
     }
     let last = report.last.as_ref();
     let page = last.and_then(|last| last.page.as_deref());
-    // A file or no content: no page came that could send the tab on.
-    if !stays && page.is_some_and(moved_itself_on) {
+    if !file && page.is_some_and(moved_itself_on) {
         return Came::Unknown;
     }
     let entry = page
@@ -1892,7 +1890,7 @@ impl Crawl {
             let reached = reached_of(report);
             let landed = TabLanding {
                 from: flight.from,
-                came: came_of(report, flight.from.is_some(), file, stays),
+                came: came_of(report, flight.from.is_some(), file),
                 stays,
             };
             tab_after(&mut slot.tab, seq, landed, back_limit);
