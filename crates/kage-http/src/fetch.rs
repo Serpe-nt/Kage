@@ -515,13 +515,22 @@ const CARRIED_ACROSS_ORIGINS: [&str; 9] = [
     "x-requested-with",
 ];
 
+/// Whether a caller's header of this name goes on to another origin than the
+/// one it was given for: only one known to carry no credential does. A
+/// redirect at level 1 and the pages of a crawl keep to the same names.
+pub fn carried_across_origins(name: &str) -> bool {
+    CARRIED_ACROSS_ORIGINS
+        .iter()
+        .any(|carried| name.eq_ignore_ascii_case(carried))
+}
+
 /// What goes on of a caller's headers to another origin than the one they
 /// were given for: nothing that could be a credential, whatever the denylist
 /// let through (D50).
 fn across_origins(caller: CallerHeaders) -> CallerHeaders {
     let left_behind: Vec<HeaderName> = caller
         .names()
-        .filter(|name| !CARRIED_ACROSS_ORIGINS.contains(&name.as_str()))
+        .filter(|name| !carried_across_origins(name.as_str()))
         .cloned()
         .collect();
     left_behind

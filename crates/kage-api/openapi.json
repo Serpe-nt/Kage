@@ -3889,7 +3889,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/FreeForm",
-                "description": "What every page is fetched with: any field of a fetch request but\n`url`, `session_id`, `method`, `body` and `request_kind`. Its\n`level` is required (`level_required`). At level 0 the links are\nread from the page's markup and every page is typed, with no\n`Referer`; a caller's `Cookie` and `Authorization` are not taken in\na job, which would have to keep them."
+                "description": "What every page is fetched with: any field of a fetch request but\n`url`, `session_id`, `method`, `body` and `request_kind`. Its\n`level` is required (`level_required`). At level 0 the links are\nread from the page's markup and every page is typed, with no\n`Referer`; a caller's `Cookie` and `Authorization` are not taken in\na job, which would have to keep them. Its `headers` go to the origins\nof the seeds; a page of another origin (`http` and `https`, a host and\nits `www.`, and two ports are others) gets only those known to carry\nno credential (`Accept`, `Content-Type`, `X-Requested-With` and the\nlike): name the address a seed redirects to."
               },
               {
                 "type": "null"

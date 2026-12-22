@@ -540,6 +540,11 @@ the stored request keeps `[redacted]` in their place; a job refuses them
 (`header_denied`). See
 [levels-and-egress.md](levels-and-egress.md#a-callers-cookie-and-authorization-at-level-0).
 
+The value of every other header, `X-Api-Key` included, is kept readable
+with the stored request, and with the job and its items when a job made it:
+in the database and its backups, until they are deleted. A credential that
+must not be kept goes in `Authorization` or `Cookie`, in a fetch at level 0.
+
 ## Jobs
 
 `POST /v1/jobs` accepts work and answers at once; the work is done in the
@@ -868,6 +873,23 @@ the reason and the time. A faster `pacing` in `defaults` and more `visitors` buy
 as in a batch. A crawl has no breadth-first mode: on a shop or a blog that
 order types four addresses of five, each arriving from nowhere, which no
 reader does.
+
+**The headers of `defaults` go to the origins of the seeds.** At level 0
+and 1 a page of any other origin that a link or a sitemap names is asked
+for with only the headers known to carry no credential (`Accept`,
+`Cache-Control`, `Content-Language`, `Content-Type`, `DNT`, `Pragma`,
+`Range`, `Referer`, `X-Requested-With`). Every other name stays behind:
+`X-Api-Key`, and at level 0 a `User-Agent` or an `Accept-Language` of your
+own too (F306). `http` and `https` of one host, a host and its `www.`, and
+two ports are different origins. Name the final address as the seed: where
+`http://example.org/` leads to `https://www.example.org/`, the pages linked
+from there are of another origin than the seed. Where several origins may
+have the headers, name a seed on each. A redirect follows the rule of its
+level: at level 1 only the headers above go on to another origin, at level 0
+all but `Cookie` and `Authorization` do. What a crawl asks for by itself, a
+`robots.txt` or a sitemap, has none of the headers. A batch is different:
+you name each of its addresses, and each item has `defaults.headers` unless
+it has `headers` of its own, which take their place whole.
 
 **What a job shows.** A crawl has no items when it is accepted; one is
 added for every page it asks for, in that order, so `items.total` grows

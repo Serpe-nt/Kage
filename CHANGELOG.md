@@ -200,6 +200,18 @@ version's date is the day, in UTC, its tag was made.
   carry no credential: `X-Api-Key`, and any name Kage does not know, stays
   with the origin it was given for. `http` and `https` of one host, and a
   host and its `www.`, are different origins: ask for the final address.
+- **A crawl's headers stay with the origins of its seeds (F306).** The
+  `headers` of a crawl's `defaults` went to every page it found, so a link
+  or a sitemap took a caller's `X-Api-Key` to another port of the host,
+  another host of the site and, with `same_site_only: false`, to other
+  sites. A page whose origin is no seed's now gets only the headers known to
+  carry no credential, the ones a level-1 redirect takes to another origin.
+  That leaves out a `User-Agent` or an `Accept-Language` of the caller's own
+  at level 0 too. `http` and
+  `https` of one host, and a host and its `www.`, are different origins:
+  name the final address as the seed. The items of a batch name their own
+  addresses and have `defaults.headers` as before. The runbook now says that
+  the values of such headers are kept readable with the request and the job.
 - **A persona opens although its first virtual display is slow to start
   (F296).** The first X server on a machine reads some 180 MB from the disk,
   nearly all of it Mesa and LLVM; where that took longer than 10 seconds the

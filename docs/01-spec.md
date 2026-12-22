@@ -3037,7 +3037,9 @@ but `url`, `session_id`, `method`, `body` and `request_kind`, so `include`,
 `pacing`, `level` (required) and `behavior` are a crawl's as they are a
 fetch's; at level 0 every page is typed, its links are read from the
 markup, `visitors` is refused, and robots.txt and sitemaps are asked for
-by the plain client from the site's plain exit),
+by the plain client from the site's plain exit; `headers` go to the
+origins of the seeds, and a page of any other origin gets only those that
+cross origins on a level-1 redirect, §9, F306),
 `visitors`, `session_id`, `webhook`. It needs the `crawl` scope besides
 `jobs`. (`personas` of the first draft is `visitors`: a count, as in a
 batch. No request names a persona.)

@@ -128,7 +128,11 @@ pub(crate) struct CrawlJob {
     /// `level` is required (`level_required`). At level 0 the links are
     /// read from the page's markup and every page is typed, with no
     /// `Referer`; a caller's `Cookie` and `Authorization` are not taken in
-    /// a job, which would have to keep them.
+    /// a job, which would have to keep them. Its `headers` go to the origins
+    /// of the seeds; a page of another origin (`http` and `https`, a host and
+    /// its `www.`, and two ports are others) gets only those known to carry
+    /// no credential (`Accept`, `Content-Type`, `X-Requested-With` and the
+    /// like): name the address a seed redirects to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<FreeForm>)]
     pub(crate) defaults: Option<Map<String, Value>>,
@@ -189,13 +193,32 @@ const fn field_of(error: &ScopeError) -> &'static str {
     }
 }
 
-/// The complete fetch request of one page of a crawl.
+/// Leaves in a page's request only the headers that may go to its address.
+/// The headers of a crawl's defaults are given for the origins of its seeds;
+/// a page of any other origin, which a link or a sitemap named and not the
+/// caller, gets only those known to carry no credential, as a redirect to
+/// another origin does at level 1 (F306).
+pub(crate) fn keep_headers_home(request: &mut Map<String, Value>, url: &Url, seeds: &[Url]) {
+    if seeds
+        .iter()
+        .any(|seed| kage_http::site::same_origin(seed, url))
+    {
+        return;
+    }
+    if let Some(Value::Object(headers)) = request.get_mut("headers") {
+        headers.retain(|name, _| kage_http::carried_across_origins(name));
+    }
+}
+
+/// The complete fetch request of one page of a crawl with these `seeds`.
 pub(crate) fn page_request(
     defaults: Option<&Map<String, Value>>,
     url: &Url,
+    seeds: &[Url],
     session: Option<&str>,
 ) -> Value {
     let mut request = defaults.cloned().unwrap_or_default();
+    keep_headers_home(&mut request, url, seeds);
     request.insert("url".to_owned(), json!(url.as_str()));
     if let Some(session) = session {
         request.insert("session_id".to_owned(), json!(session));
@@ -385,7 +408,12 @@ async fn plan_seeds(crawl: &CrawlJob, checks: Checks<'_>) -> ApiResult<PlannedCr
     };
     let mut planned = Vec::with_capacity(rules.seeds.len());
     for (index, seed) in rules.seeds.iter().enumerate() {
-        let input = page_request(crawl.defaults.as_ref(), seed, crawl.session_id.as_deref());
+        let input = page_request(
+            crawl.defaults.as_ref(),
+            seed,
+            &rules.seeds,
+            crawl.session_id.as_deref(),
+        );
         let request: FetchRequest =
             crate::extract::typed_value(input).map_err(|error| at(error, index))?;
         let mut one = plan(&request, &checks.policies.pacing).map_err(|error| at(error, index))?;
@@ -776,7 +804,7 @@ mod tests {
     use kage_core::policy::{DomainPolicies, PolicySet};
     use serde_json::{Value, json};
 
-    use super::{CrawlItemView, CrawlJob, Kept, ReachedField, plan_crawl, rules};
+    use super::{CrawlItemView, CrawlJob, Kept, ReachedField, page_request, plan_crawl, rules};
     use crate::error::{ApiError, ErrorCode};
     use crate::jobs::request::Checks;
 
@@ -889,6 +917,46 @@ mod tests {
         assert_eq!(run.visitors, 1);
         // An unknown member is refused, as everywhere.
         assert!(serde_json::from_value::<CrawlJob>(json!({ "seeds": [], "depth": 3 })).is_err());
+    }
+
+    #[test]
+    fn a_pages_request_has_the_defaults_headers_at_the_seeds_origins_only() {
+        let url = |text: &str| url::Url::parse(text).unwrap();
+        let seeds = [
+            url("https://example.org/a"),
+            url("http://shop.example:8080/"),
+        ];
+        let defaults = json!({
+            "level": 0,
+            "headers": {
+                "X-Api-Key": "k", "User-Agent": "mine", "x-unknown": "u",
+                "Accept": "text/html", "X-REQUESTED-WITH": "me", "cache-control": "no-cache",
+            },
+        });
+        let defaults = defaults.as_object().unwrap();
+        for (page, home) in [
+            ("https://example.org/b?c=d", true),
+            ("https://EXAMPLE.org:443/", true),
+            ("http://shop.example:8080/x", true),
+            ("http://example.org/a", false),
+            ("https://example.org:8443/a", false),
+            ("https://www.example.org/a", false),
+            ("https://example.org.evil.example/a", false),
+            ("http://shop.example/", false),
+        ] {
+            let request = page_request(Some(defaults), &url(page), &seeds, Some("s1"));
+            assert_eq!(request["level"], 0, "{page}");
+            assert_eq!(request["session_id"], "s1", "{page}");
+            let expected = if home {
+                defaults["headers"].clone()
+            } else {
+                json!({ "Accept": "text/html", "X-REQUESTED-WITH": "me", "cache-control": "no-cache" })
+            };
+            assert_eq!(request["headers"], expected, "{page}");
+        }
+        // Defaults without headers get none.
+        let request = page_request(None, &url("http://other.example/"), &seeds, None);
+        assert_eq!(request, json!({ "url": "http://other.example/" }));
     }
 
     /// QA round four, api-06: a seed with a password is refused as a fetch
