@@ -237,11 +237,31 @@ describe('the field lines of a document in the order the site sent them (browser
   ];
 
   it('reads the head the debugger quoted from the wire', () => {
-    expect(wireLines(text)).toEqual(inOrder);
-    expect(wireLines(text.split('\r\n').join('\n'))).toEqual(inOrder);
-    expect(wireLines('')).toBeNull();
-    expect(wireLines('Content-Type: text/html\r\n')).toBeNull();
-    expect(wireLines('HTTP/1.1 204 No Content\r\n\r\n')).toEqual([]);
+    expect(wireLines(text, 200)).toEqual(inOrder);
+    expect(wireLines(text.split('\r\n').join('\n'), 200)).toEqual(inOrder);
+    expect(wireLines('', 200)).toBeNull();
+    expect(wireLines('Content-Type: text/html\r\n', 200)).toBeNull();
+    expect(wireLines('HTTP/1.1 204 No Content\r\n\r\n', 204)).toEqual([]);
+    expect(wireLines('HTTP/1.0 204\r\n\r\n', 204)).toEqual([]);
+  });
+
+  it('is of the answer whose status it names, or none (F231)', () => {
+    expect(wireLines(text, 304)).toBeNull();
+    expect(wireLines('HTTP/1.1 100 Continue\r\nX-Interim: 1\r\n\r\n', 200)).toBeNull();
+    expect(wireLines('HTTP/1.1 2000 OK\r\nX: 1\r\n\r\n', 200)).toBeNull();
+    // The debugger's sorted lines stay the page's then.
+    const requests = new DocumentRequests();
+    requests.requested(asked('W', 'http://site.test/wire'));
+    requests.seen({
+      ...seen('W', 200),
+      headersText: 'HTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\n\r\n',
+    });
+    requests.answered({
+      requestId: 'W',
+      type: 'Document',
+      response: { url: 'http://site.test/wire', status: 200, headers: { b: '1' } },
+    });
+    expect(requests.asSent('http://site.test/wire', 200)).toBeNull();
   });
 
   it('is the document’s head where the debugger had its text, and nothing else', () => {

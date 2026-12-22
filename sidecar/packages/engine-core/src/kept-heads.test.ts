@@ -175,13 +175,43 @@ describe('the heads of the pages a persona’s browser keeps (F178)', () => {
     ]);
   });
 
+  it('does not trust the type in a file of before version 2, which may be a 304’s (F231)', () => {
+    const heads = new KeptHeads();
+    heads.note(page, 200, full, 0);
+    const written = heads.serialize(0);
+    const types = (text: string) =>
+      KeptHeads.parse(text)
+        .shown(page, [], 0)
+        ?.headers.filter((line) => line.name.toLowerCase() === 'content-type');
+    expect(types(written)).toEqual([full[0]]);
+    const file = JSON.parse(written) as Record<string, unknown>;
+    for (const version of [1, undefined]) {
+      const old = JSON.stringify({ ...file, version });
+      expect(types(old)).toEqual([]);
+      // The rest of the head is the page's.
+      expect(KeptHeads.parse(old).shown(page, [], 0)).toMatchObject({
+        status: 200,
+        headers: [
+          { name: 'ETag', value: '"v1"' },
+          { name: 'Cache-Control', value: 'no-cache' },
+          {},
+          {},
+        ],
+      });
+      // Answered whole again, its type is known again, in the file too.
+      const again = KeptHeads.parse(old);
+      again.note(page, 200, full, 1);
+      expect(types(again.serialize(1))).toEqual([full[0]]);
+    }
+  });
+
   it('keeps no state the page set and nothing of one connection', () => {
     const heads = new KeptHeads();
     heads.note(page, 200, full, 0);
     const names = heads.shown(page, [], 0)?.headers.map((line) => line.name.toLowerCase());
     expect(names).not.toContain('set-cookie');
     expect(names).not.toContain('connection');
-    expect(JSON.parse(heads.serialize(0))).toMatchObject({ version: 1 });
+    expect(JSON.parse(heads.serialize(0))).toMatchObject({ version: 2 });
     expect(heads.serialize(0)).not.toContain('visit=1');
   });
 
