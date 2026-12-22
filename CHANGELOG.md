@@ -221,6 +221,8 @@ version's date is the day, in UTC, its tag was made.
   server came (lock, socket, answer) and its last line. A server that was
   killed no longer leaves files behind that kept its number from being used
   again. One that is missing or ends with an error fails at once, as before.
+- **The classifier looks for each closing tag once.** What it counts is
+  unchanged.
 - **A window a page opens at a size of its own no longer takes a Firefox
   flow's typed text (F281).** Such a window opens at the screen's corner,
   above the page, and with no window manager on the persona's display

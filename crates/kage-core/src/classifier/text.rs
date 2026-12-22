@@ -14,6 +14,7 @@ const NON_TEXT_ELEMENTS: [&str; 5] = ["script", "style", "template", "head", "ti
 pub(crate) fn visible_text(html: &str) -> String {
     let mut out = String::with_capacity(html.len() / 4);
     let mut rest = html;
+    let mut skip = Skip::default();
 
     while let Some(open) = rest.find('<') {
         out.push_str(&rest[..open]);
@@ -21,15 +22,8 @@ pub(crate) fn visible_text(html: &str) -> String {
 
         if let Some(after) = tag.strip_prefix("<!--") {
             rest = after.find("-->").map_or("", |end| &after[end + 3..]);
-        } else if let Some(name) = non_text_element(tag) {
-            match after_closing_tag(tag, name) {
-                Some(after) => rest = after,
-                // A script or style that never closes swallows the rest of
-                // the document in a browser too. An unclosed <head> does
-                // not, so only its own tag is dropped.
-                None if name == "head" || name == "title" => rest = after_tag(tag),
-                None => rest = "",
-            }
+        } else if let Some(name) = element_named(tag, &NON_TEXT_ELEMENTS) {
+            rest = skip.element(tag, name);
         } else if looks_like_tag(tag) {
             rest = after_tag(tag);
         } else {
@@ -70,16 +64,13 @@ const NO_FRAME_ELEMENTS: [&str; 6] = ["script", "style", "template", "head", "ti
 pub(crate) fn shown_frames(html: &str) -> usize {
     let mut shown = 0;
     let mut rest = html;
+    let mut skip = Skip::default();
     while let Some(open) = rest.find('<') {
         let tag = &rest[open..];
         if let Some(after) = tag.strip_prefix("<!--") {
             rest = after.find("-->").map_or("", |end| &after[end + 3..]);
         } else if let Some(name) = element_named(tag, &NO_FRAME_ELEMENTS) {
-            rest = match after_closing_tag(tag, name) {
-                Some(after) => after,
-                None if name == "head" || name == "title" => after_tag(tag),
-                None => "",
-            };
+            rest = skip.element(tag, name);
         } else if element_named(tag, &["iframe", "frame"]).is_some() {
             let end = tag.find('>').unwrap_or(tag.len());
             if !hidden_frame(&tag[..end].to_ascii_lowercase()) {
@@ -177,20 +168,37 @@ fn element_named(tag: &str, names: &[&'static str]) -> Option<&'static str> {
     })
 }
 
-/// The non-text element that starts at `tag` (which begins with `<`), if any.
-fn non_text_element(tag: &str) -> Option<&'static str> {
-    let body = &tag[1..];
-    NON_TEXT_ELEMENTS.into_iter().find(|name| {
-        starts_with_ignore_case(body, name)
-            && body[name.len()..]
-                .chars()
-                .next()
-                .is_none_or(|c| c == '>' || c == '/' || c.is_ascii_whitespace())
-    })
+/// Steps over the elements of one document whose contents do not count.
+#[derive(Default)]
+struct Skip {
+    /// The elements no closing tag is left for: each is looked for once.
+    unclosed: Vec<&'static str>,
+}
+
+impl Skip {
+    /// The text after the element `name` that starts at `tag`.
+    fn element<'a>(&mut self, tag: &'a str, name: &'static str) -> &'a str {
+        if !self.unclosed.contains(&name) {
+            if let Some(after) = after_closing_tag(tag, name) {
+                return after;
+            }
+            self.unclosed.push(name);
+        }
+        // A script or style that never closes swallows the rest of the
+        // document in a browser too. An unclosed <head> does not, so only
+        // its own tag is dropped.
+        if matches!(name, "head" | "title") {
+            after_tag(tag)
+        } else {
+            ""
+        }
+    }
 }
 
 /// The text after `</name ...>`, searching from the start of the open tag.
 fn after_closing_tag<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    #[cfg(test)]
+    tests::SEARCHES.with(|searches| searches.set(searches.get() + 1));
     let mut search = tag;
     while let Some(position) = search.find("</") {
         let candidate = &search[position + 2..];
@@ -223,7 +231,33 @@ fn starts_with_ignore_case(text: &str, prefix: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::visible_text;
+    use std::cell::Cell;
+
+    use super::{shown_frames, visible_text};
+
+    thread_local! {
+        /// How often this thread looked for a closing tag.
+        pub(super) static SEARCHES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[test]
+    fn each_closing_tag_is_looked_for_once() {
+        let html = "<title>a<head>b<title>c<iframe><head>d<title>e<head>f";
+        let searches = |count: &dyn Fn()| {
+            SEARCHES.set(0);
+            count();
+            SEARCHES.get()
+        };
+        // One for `</title>`, one for `</head>`.
+        assert_eq!(
+            searches(&|| assert_eq!(visible_text(html), "a b c d e f")),
+            2
+        );
+        assert_eq!(searches(&|| assert_eq!(shown_frames(html), 1)), 2);
+        // One that is there is found from each of its elements.
+        let html = "<title>a</title>b<title>c</title>d<title>e";
+        assert_eq!(searches(&|| assert_eq!(visible_text(html), "b d e")), 3);
+    }
 
     #[test]
     fn tags_are_dropped_and_whitespace_collapsed() {
@@ -302,7 +336,7 @@ mod tests {
             r#"<iframe src="/pixel" width="1" style="height:0"></iframe>"#,
             "<iframes>not one</iframes> <frameset-like>",
         ] {
-            assert_eq!(super::shown_frames(&blank(hidden)), 0, "{hidden}");
+            assert_eq!(shown_frames(&blank(hidden)), 0, "{hidden}");
         }
         for (shown, count) in [
             (
@@ -330,10 +364,10 @@ mod tests {
                 1,
             ),
         ] {
-            assert_eq!(super::shown_frames(&blank(shown)), count, "{shown}");
+            assert_eq!(shown_frames(&blank(shown)), count, "{shown}");
         }
-        assert_eq!(super::shown_frames("<iframe"), 1);
-        assert_eq!(super::shown_frames("<noscript><iframe src=/a>"), 0);
+        assert_eq!(shown_frames("<iframe"), 1);
+        assert_eq!(shown_frames("<noscript><iframe src=/a>"), 0);
     }
 
     #[test]
