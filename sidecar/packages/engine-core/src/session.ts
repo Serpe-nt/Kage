@@ -1466,6 +1466,8 @@ export class PageSession {
    * there on: any of them may be the one that was read.
    */
   private readingFrom: number | null = null;
+  /** Whether more documents came since {@link readingFrom} than a result names. */
+  private readingCut = false;
   /**
    * How an entry is on its way to the click that asks for the target, and
    * `null` from the click on (F53). `loads`: the page to start from is
@@ -2815,6 +2817,7 @@ export class PageSession {
     this.documentsSince = [];
     this.documentsCut = false;
     this.readingFrom = null;
+    this.readingCut = false;
   }
 
   /**
@@ -2841,8 +2844,9 @@ export class PageSession {
     const crowded =
       this.readingFrom === null
         ? (latest?.url.length ?? 0) > MAX_URL_LENGTH || list.length >= MAX_PAGE_DOCUMENTS
-        : list.length > this.readingFrom + MAX_PAGE_DOCUMENTS;
+        : list.length >= this.readingFrom + MAX_PAGE_DOCUMENTS;
     if (crowded) {
+      this.readingCut ||= this.readingFrom !== null;
       list.pop();
       this.documentsCut = true;
       const before = list.at(-1);
@@ -2891,17 +2895,16 @@ export class PageSession {
     const from = this.readingFrom ?? Math.max(0, this.documentsSince.length - 1);
     this.readingFrom = null;
     const before = this.documentsSince.slice(0, from);
-    const read = this.documentsSince.slice(from);
-    const list = [
-      ...before.slice(0, Math.max(0, MAX_PAGE_DOCUMENTS - read.length)),
-      ...(read.length <= MAX_PAGE_DOCUMENTS
-        ? read
-        : [
-            ...read.slice(0, MAX_PAGE_DOCUMENTS - 2),
-            { url: UNLISTED_DOCUMENTS, answered: true },
-            ...read.slice(-1),
-          ]),
-    ];
+    let read = this.documentsSince.slice(from);
+    if (this.readingCut) {
+      read = [
+        ...read.slice(0, MAX_PAGE_DOCUMENTS - 2),
+        { url: UNLISTED_DOCUMENTS, answered: true },
+        ...read.slice(-1),
+      ];
+      this.readingCut = false;
+    }
+    const list = [...before.slice(0, MAX_PAGE_DOCUMENTS - read.length), ...read];
     let cut = this.documentsCut || list.length < this.documentsSince.length;
     this.documentsSince = list;
     this.documentsCut = cut;
@@ -4465,8 +4468,15 @@ export class PageSession {
     const latest = this.documentsSince.at(-1);
     const readFrom = listing ? await whichShown() : null;
     const movedAlready = this.documentsSince.at(-1) !== latest;
-    if (listing) {
+    if (listing && movedAlready) {
       this.showsDocument(readFrom?.from ?? null);
+    } else if (listing) {
+      // The tab rested while it was asked: the page it shows is the first
+      // that can be read, and what it asked for before gives way to it as
+      // ever (a file with an address longer than a result names).
+      this.readingFrom = null;
+      this.showsDocument(readFrom?.from ?? null);
+      this.readingFrom = Math.max(0, this.documentsSince.length - 1);
     }
     const listed = this.documentsSince.at(-1);
     let domHtml: string | null = null;

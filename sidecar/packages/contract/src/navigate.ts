@@ -575,7 +575,7 @@ export const EntryReportSchema = z
       .nonnegative()
       .nullable()
       .describe(
-        'With `from_open_page`: how many entries the persona went back in the tab before it clicked, 0 when the page that was open held the link. Since 1.11.0 also where it stood on the page and the page held no such link (`link_not_found`, `fell_back`; null before 1.11.0). Null for these two outcomes where what the tab holds is not known: the persona did not find the page, whether or not it went back to look for it, or it clicked a link that led nowhere, which the page may have answered with entries of its own. Null for every other entry and outcome.',
+        'With `from_open_page`: how many entries the persona went back in the tab before it clicked, 0 when the page that was open held the link. Since 1.11.0 also where it stood on the page and the page held no such link (`link_not_found`, `fell_back`; null before 1.11.0). Null for these two outcomes where what the tab holds is not known: the persona did not find the page, whether or not it went back to look for it, or its hand went to a link there, which the page may have answered with entries of its own: the link led nowhere, or the hand did not come to rest on it and did not click. Null for every other entry and outcome.',
       ),
   })
   .meta({ id: 'EntryReport', description: 'How a navigation arrived at its target.' });
