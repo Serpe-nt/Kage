@@ -1999,3 +1999,460 @@ async fn a_caller_that_hung_up_while_the_file_of_where_it_was_led_was_had_is_tol
     assert_eq!(record.reason.as_deref(), Some(ROBOTS_UNAVAILABLE));
     world.shut_down().await;
 }
+
+// How many files a request asks for because of where it was led.
+
+/// Every site keeps to its file, and every site's is reported.
+const ALL_ENFORCED: &str =
+    "defaults: { pacing: fast, active_hours: ignore, robots: enforce }\ndomains: {}\n";
+const ALL_REPORTED: &str =
+    "defaults: { pacing: fast, active_hours: ignore, robots: report }\ndomains: {}\n";
+
+/// A page of the `n`th of many sites.
+fn nth(n: usize) -> String {
+    format!("https://s{n}.example/open")
+}
+
+/// [`START`], whose tab went through a page of each of `sites` by no HTTP
+/// redirect: a script, a `meta` refresh or a form that sent itself, which the
+/// browser reports as documents of the tab and nothing else.
+fn through(sites: std::ops::RangeInclusive<usize>) -> AttemptOutput {
+    let on_the_way: Vec<String> = sites.map(nth).collect();
+    let documents: Vec<&str> = std::iter::once(START)
+        .chain(on_the_way.iter().map(String::as_str))
+        .collect();
+    shown(START, &documents, documents.last().unwrap(), false)
+}
+
+/// The hosts whose `robots.txt` was asked for, besides [`START`]'s own.
+fn asked_elsewhere(world: &World) -> Vec<String> {
+    let mut hosts: Vec<String> = world
+        .script
+        .urls()
+        .iter()
+        .filter(|url| url.ends_with("/robots.txt"))
+        .map(|url| Url::parse(url).unwrap().host_str().unwrap().to_owned())
+        .filter(|host| host != "free.example")
+        .collect();
+    hosts.sort();
+    hosts
+}
+
+fn hosts(sites: std::ops::RangeInclusive<usize>) -> Vec<String> {
+    sites.map(|n| format!("s{n}.example")).collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_asks_for_five_files_of_where_it_was_led_and_for_no_more() {
+    for (policy, wish) in [
+        (ALL_ENFORCED, RobotsWish::Policy),
+        (ALL_REPORTED, RobotsWish::Enforce),
+        (ALL_REPORTED, RobotsWish::Policy),
+    ] {
+        let enforced = (policy, wish) != (ALL_REPORTED, RobotsWish::Policy);
+        let mut world = World::new(4, policy);
+        rules(&world);
+        world.script.then(through(1..=60));
+        let order = FetchOrder {
+            robots: wish,
+            ..get(Level::Human, START)
+        };
+        let report = world.pipeline.fetch(order).await.unwrap();
+        tokio::time::sleep(Duration::from_mins(10)).await;
+
+        assert_eq!(asked_elsewhere(&world), hosts(1..=5), "{wish:?}");
+        for n in 1..=60 {
+            let scout = world.backend.scout_of(&format!("s{n}.example"));
+            assert_eq!(scout.is_some(), n <= 5, "{wish:?}: the scout of site {n}");
+        }
+        // Nobody asked about the sixth, and the result says so of it.
+        let told = robots(&report);
+        assert_eq!(told["url"], nth(6), "{wish:?}");
+        assert_eq!(told["fetched"], false, "{wish:?}");
+        assert_eq!(told["allowed"], !enforced, "{wish:?}");
+        assert_eq!(report.attempts.len(), 1);
+        let kept = report
+            .last
+            .as_ref()
+            .and_then(|last| last.page.as_ref())
+            .is_some_and(|page| page.dom_html.is_some());
+        assert_eq!(kept, !enforced, "{wish:?}");
+        if enforced {
+            assert_eq!(report.outcome, Outcome::RobotsDenied);
+            assert_eq!(report.reason.as_deref(), Some(ROBOTS_UNAVAILABLE));
+            assert_eq!(report.retry_at, None);
+        } else {
+            assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+        }
+        world.shut_down().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn five_sites_on_the_way_are_judged_by_their_files() {
+    for policy in [ALL_ENFORCED, ALL_REPORTED] {
+        let mut world = World::new(4, policy);
+        rules(&world);
+        world.script.then(through(1..=5));
+        let report = world
+            .pipeline
+            .fetch(get(Level::Human, START))
+            .await
+            .unwrap();
+        assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+        assert_eq!(robots(&report).get("url"), None);
+        tokio::time::sleep(Duration::from_mins(10)).await;
+        assert_eq!(asked_elsewhere(&world), hosts(1..=5));
+
+        // Known by now, they leave room for five others.
+        world.script.then(through(1..=10));
+        let more = world
+            .pipeline
+            .fetch(get(Level::Human, START))
+            .await
+            .unwrap();
+        assert_eq!(more.outcome, Outcome::Ok, "{:?}", more.reason);
+        assert_eq!(robots(&more).get("url"), None);
+        tokio::time::sleep(Duration::from_mins(10)).await;
+        let mut ten = hosts(1..=10);
+        ten.sort();
+        assert_eq!(asked_elsewhere(&world), ten);
+        world.shut_down().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_disallowed_address_is_named_before_one_nobody_asked_about() {
+    let mut world = World::new(4, ALL_REPORTED);
+    rules(&world);
+    world.script.then(led(START, "https://known.example/open"));
+    let first = get(Level::Human, START);
+    world.pipeline.fetch(first).await.unwrap();
+    tokio::time::sleep(Duration::from_mins(2)).await;
+
+    let private = "https://known.example/private/a";
+    let on_the_way: Vec<String> = (1..=6).map(nth).collect();
+    let mut documents = vec![START];
+    documents.extend(on_the_way.iter().map(String::as_str));
+    documents.push(private);
+    world.script.then(shown(START, &documents, private, false));
+    let report = world
+        .pipeline
+        .fetch(get(Level::Human, START))
+        .await
+        .unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    assert_eq!(robots(&report)["url"], private);
+    assert_eq!(robots(&report)["matched_rule"], "Disallow: /private");
+    world.shut_down().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_retry_goes_on_with_the_count_of_the_attempt_before_it() {
+    for policy in [ALL_ENFORCED, ALL_REPORTED] {
+        // Enough of them: the scout of no site on the way makes the retry.
+        let mut world = World::new(12, policy);
+        rules(&world);
+        let mut failed = through(1..=3);
+        failed.classification = timed_out().classification;
+        world.script.then(failed);
+        world.script.then(through(3..=8));
+        let report = world
+            .pipeline
+            .fetch(get(Level::Human, START))
+            .await
+            .unwrap();
+        assert_eq!(report.attempts.len(), 2);
+        let outcome = if policy == ALL_ENFORCED {
+            Outcome::RobotsDenied
+        } else {
+            Outcome::Ok
+        };
+        assert_eq!(report.outcome, outcome, "{:?}", report.reason);
+        assert_eq!(robots(&report)["url"], nth(6));
+        tokio::time::sleep(Duration::from_mins(10)).await;
+        assert_eq!(asked_elsewhere(&world), hosts(1..=5));
+        world.shut_down().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_jobs_page_led_to_more_sites_than_are_asked_about_ends_and_does_not_wait() {
+    let mut world = World::new(4, ALL_ENFORCED);
+    // The first site cannot give its file at first: the page waits for it.
+    let failed = AtomicBool::new(false);
+    world.script.when(move |job| {
+        (job.url.path() == "/robots.txt").then(|| {
+            let first = job.url.host_str() == Some("s1.example");
+            if first && !failed.swap(true, Ordering::SeqCst) {
+                server_error(503)
+            } else {
+                file(job.url.as_str(), 200, RULES)
+            }
+        })
+    });
+    // Over redirects, which are what is stored with an attempt.
+    let on_the_way: Vec<String> = std::iter::once(START.to_owned())
+        .chain((1..=20).map(nth))
+        .collect();
+    let redirects: Vec<Value> = on_the_way
+        .windows(2)
+        .map(|hop| json!({ "url": hop[0], "status": 302, "location": hop[1] }))
+        .collect();
+    world.script.then(page_with(
+        START,
+        &json!({ "final_url": on_the_way.last().unwrap(), "redirects": redirects }),
+    ));
+    let request = RequestId::new();
+    let (_keep, stop) = watch::channel(false);
+    let first = world
+        .pipeline
+        .fetch_for_job(request, get(Level::Human, START), None, stop.clone())
+        .await
+        .unwrap();
+    let JobFetch::Deferred(deferred) = first else {
+        panic!("the page did not wait: {first:?}");
+    };
+    let wait = (deferred.retry_at.unwrap() - world.now()).to_std().unwrap();
+    tokio::time::sleep(wait + Duration::from_secs(1)).await;
+    let mut earlier = world.backend.attempts();
+    earlier.retain(|attempt| attempt.request_id == request);
+
+    // Taken up again, it judges the way of that attempt; and another job's
+    // page is judged as it comes back.
+    let again = world
+        .pipeline
+        .fetch_for_job(
+            request,
+            get(Level::Human, START),
+            Some(earlier),
+            stop.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        asked_elsewhere(&world).len(),
+        6,
+        "five, and one of them twice"
+    );
+    world.script.then(through(21..=40));
+    let other = world
+        .pipeline
+        .fetch_for_job(RequestId::new(), get(Level::Human, START), None, stop)
+        .await
+        .unwrap();
+    assert_eq!(asked_elsewhere(&world).len(), 11);
+    for (ended, at) in [(again, nth(6)), (other, nth(26))] {
+        let JobFetch::Finished(report) = ended else {
+            panic!("the page waits: {ended:?}");
+        };
+        assert_eq!(report.outcome, Outcome::RobotsDenied);
+        assert_eq!(report.reason.as_deref(), Some(ROBOTS_UNAVAILABLE));
+        assert_eq!(report.retry_at, None);
+        assert_eq!(robots(&report)["url"], at);
+        assert_eq!(report.attempts.len(), 1);
+    }
+    world.shut_down().await;
+}
+
+/// [`START`], whose tab went through `on_the_way`, the last of which it shows.
+fn by_way_of(on_the_way: &[&str]) -> AttemptOutput {
+    let mut documents = vec![START];
+    documents.extend(on_the_way);
+    shown(START, &documents, documents.last().unwrap(), false)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_chain_of_four_hosts_of_one_site_is_judged_in_full() {
+    let open = "https://account.free.example/open";
+    let private = "https://account.free.example/private/a";
+    for (last, outcome) in [(open, Outcome::Ok), (private, Outcome::RobotsDenied)] {
+        let mut world = World::new(4, ALL_ENFORCED);
+        rules(&world);
+        world.script.then(by_way_of(&[
+            "https://www.free.example/",
+            "https://login.free.example/open",
+            // Back at the address's own host, which is free.
+            "https://free.example/again",
+            "https://shop.free.example/open",
+            last,
+        ]));
+        let report = world
+            .pipeline
+            .fetch(get(Level::Human, START))
+            .await
+            .unwrap();
+        assert_eq!(report.outcome, outcome, "{:?}", report.reason);
+        assert_eq!(report.reason, None);
+        let named = (last == private).then(|| json!(private));
+        assert_eq!(robots(&report).get("url"), named.as_ref());
+        assert_eq!(asked_elsewhere(&world).len(), 4);
+        world.shut_down().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_file_of_the_address_asked_for_is_not_counted() {
+    // Where it is reported nobody knows it yet when the tab comes back to it.
+    let mut world = World::new(4, ALL_REPORTED);
+    rules(&world);
+    let on_the_way: Vec<String> = std::iter::once("https://free.example/again".to_owned())
+        .chain((1..=5).map(nth))
+        .collect();
+    let on_the_way: Vec<&str> = on_the_way.iter().map(String::as_str).collect();
+    world.script.then(by_way_of(&on_the_way));
+    let report = world
+        .pipeline
+        .fetch(get(Level::Human, START))
+        .await
+        .unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    assert_eq!(robots(&report).get("url"), None);
+    tokio::time::sleep(Duration::from_mins(10)).await;
+    assert_eq!(asked_elsewhere(&world), hosts(1..=5));
+    world.shut_down().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn hosts_of_the_requests_own_site_count_like_any_other() {
+    for policy in [ALL_ENFORCED, ALL_REPORTED] {
+        let mut world = World::new(4, policy);
+        rules(&world);
+        let host = |n: usize| format!("https://h{n}.free.example/open");
+        let on_the_way: Vec<String> = (1..=9).map(host).collect();
+        let on_the_way: Vec<&str> = on_the_way.iter().map(String::as_str).collect();
+        world.script.then(by_way_of(&on_the_way));
+        let report = world
+            .pipeline
+            .fetch(get(Level::Human, START))
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_mins(10)).await;
+        assert_eq!(
+            asked_elsewhere(&world),
+            [1, 2, 3, 4, 5].map(|n| format!("h{n}.free.example"))
+        );
+        assert_eq!(robots(&report)["url"], host(6));
+        assert_eq!(robots(&report)["fetched"], false);
+        if policy == ALL_ENFORCED {
+            assert_eq!(report.outcome, Outcome::RobotsDenied);
+            assert_eq!(report.reason.as_deref(), Some(ROBOTS_UNAVAILABLE));
+        } else {
+            assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+        }
+        world.shut_down().await;
+    }
+}
+
+/// The `n`th of the sites that each send a client on to the next.
+fn stop_of(n: usize) -> String {
+    format!("way{n}.test")
+}
+
+/// A lab whose site's `/0` leads over [`stop_of`] 1 to 7 to a page of the
+/// eighth. Each has [`RULES`], for a plain client and for a scout's browser.
+async fn long_way(lab: &Lab) -> MockServer {
+    let other = MockServer::start().await;
+    let robots_txt = ResponseTemplate::new(200).set_body_raw(RULES, "text/plain");
+    Mock::given(path("/robots.txt"))
+        .respond_with(robots_txt)
+        .mount(&other)
+        .await;
+    for n in 0..8 {
+        let to = format!("http://{}/{}", stop_of(n + 1), n + 1);
+        Mock::given(path(format!("/{n}")))
+            .respond_with(ResponseTemplate::new(302).insert_header("location", to))
+            .mount(if n == 0 { &lab.site } else { &other })
+            .await;
+    }
+    Mock::given(path("/8"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(article("Last"), "text/html"))
+        .mount(&other)
+        .await;
+    for host in (1..=8).map(stop_of) {
+        for proxy in &lab.proxies {
+            proxy.route(&format!("{host}:80"), *other.address());
+        }
+        let shown = json!({
+            "status": 200,
+            "dom_html": format!("<html><body><pre>{RULES}</pre></body></html>"),
+            "raw_body": {
+                "data": RULES, "encoding": "utf8", "bytes": RULES.len(), "truncated": false,
+            },
+        });
+        let file = format!("http://{host}/robots.txt");
+        lab.chromium.with(|state| state.pages.insert(file, shown));
+    }
+    other
+}
+
+/// How many files of the sites of [`long_way`] were asked for.
+async fn files_of_the_way(lab: &Lab, other: &MockServer) -> usize {
+    let typed = lab.chromium.with(|state| {
+        let urls = state.navigated.iter().filter_map(|one| one["url"].as_str());
+        urls.filter(|url| url.starts_with("http://way") && url.ends_with("/robots.txt"))
+            .count()
+    });
+    typed + count(other, "/robots.txt").await
+}
+
+#[tokio::test]
+async fn kages_own_clients_ask_for_five_files_of_where_they_were_led_and_for_no_more() {
+    for level in [Level::Plain, Level::Emulated] {
+        let mut lab = Lab::start(3, 149, ALL_REPORTED).await;
+        let other = long_way(&lab).await;
+        let report = lab
+            .pipeline
+            .fetch(get(level, &format!("http://{SITE}/0")))
+            .await
+            .unwrap();
+        assert_eq!(
+            report.outcome,
+            Outcome::Ok,
+            "{level:?}: {:?}",
+            report.reason
+        );
+        assert_eq!(report.last.as_ref().unwrap().redirects.len(), 8);
+        assert_eq!(robots(&report)["url"], format!("http://{}/6", stop_of(6)));
+        assert_eq!(robots(&report)["fetched"], false);
+
+        // They are asked for after the fetch.
+        for _ in 0..400 {
+            if files_of_the_way(&lab, &other).await >= 5 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(files_of_the_way(&lab, &other).await, 5, "{level:?}");
+        // Level 0 leaves by the proxy of each site's scout in this pool, and
+        // so has one of each; level 1 has them for the files alone.
+        for n in 1..=8 {
+            let scout = lab.backend.scout(&stop_of(n)).await.unwrap();
+            let expected = level == Level::Plain || n <= 5;
+            assert_eq!(scout.is_some(), expected, "{level:?}: site {n}");
+        }
+        lab.shut_down().await;
+    }
+}
+
+#[tokio::test]
+async fn kages_own_clients_led_on_where_files_are_enforced_ask_for_no_more_than_five() {
+    // Each file nobody had stops the client, which goes again a few times
+    // only: the request ends before the limit, and the page is not read.
+    for level in [Level::Plain, Level::Emulated] {
+        let mut lab = Lab::start(3, 149, ALL_ENFORCED).await;
+        let other = long_way(&lab).await;
+        let report = lab
+            .pipeline
+            .fetch(get(level, &format!("http://{SITE}/0")))
+            .await
+            .unwrap();
+        assert_eq!(report.outcome, Outcome::RobotsDenied, "{level:?}");
+        assert_eq!(report.reason.as_deref(), Some(ROBOTS_UNAVAILABLE));
+        let asked = files_of_the_way(&lab, &other).await;
+        assert!((1..=5).contains(&asked), "{level:?}: {asked}");
+        assert_eq!(count(&other, "/8").await, 0, "{level:?}");
+        lab.shut_down().await;
+    }
+}

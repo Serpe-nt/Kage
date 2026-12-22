@@ -171,6 +171,11 @@ version's date is the day, in UTC, its tag was made.
 
 ### Fixed
 
+- **A request asks for at most five `robots.txt` files because of where its
+  redirects led (F53).** Files known already and that of the address asked
+  for do not count. Beyond that `report` asks for no more, and the result's
+  `robots` names the first address nobody asked about; `enforce` ends the
+  request `robots_unavailable`, a job's page too, which does not wait.
 - **A caller's `Authorization` is refused above level 0.** Level 1 took it
   and sent it to every site a redirect led to, though a caller's own
   credential is sent at level 0 only and never across origins (D50). It is
