@@ -727,14 +727,16 @@ let was = ''; setInterval(() => { const now = document.visibilityState + String(
   },
   // A page whose button has the browser show a dialog of its own, in a window
   // of the display's that is no page's: a file (`file`) or a colour to choose
-  // (F282). It reports as `/opens` does.
+  // (F282); a link and a button open a tab or a window (`/landing`) besides. It
+  // reports as `/opens` does.
   '/chooses': (_req, res, url) => {
     const what = url.searchParams.get('what') === 'color' ? 'color' : 'file';
     html(
       res,
       page(
         'Chooses',
-        `<button id="open" style="display:block;width:420px;height:90px;background:#ddd">Choose</button><p><input type="${what}" id="chosen"></p><p><input id="q" style="width:520px;height:48px"></p>${openerRecorder('opener')}<script>
+        `<button id="open" style="display:block;width:420px;height:90px;background:#ddd">Choose</button><p><input type="${what}" id="chosen"></p><p><input id="q" style="width:520px;height:48px"></p><p><a id="tab" href="/landing" target="_blank" rel="noopener" style="display:inline-block;padding:20px">a tab</a> <button id="window" style="padding:20px">a window</button></p>${openerRecorder('opener')}<script>
+document.querySelector('#window').addEventListener('click', () => open('/landing', '_blank', 'width=500,height=400'));
 document.querySelector('#open').addEventListener('click', () => document.querySelector('#chosen').showPicker());
 for (const type of ['blur', 'focus']) addEventListener(type, (event) => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'opener', who: 'seen', type, at: Date.now(), target: event.target === window ? 'window' : event.target.nodeName })), true);
 </script>`,

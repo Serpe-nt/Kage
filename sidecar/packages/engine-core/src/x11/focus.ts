@@ -177,18 +177,24 @@ function largest(windows: readonly ShownWindow[]): number | null {
  * focus, and never above the browser's own menus and lists
  * (override-redirect windows), which stay where they are, above it.
  *
+ * @param held whether a modal dialog keeps it from input: it is raised, and no window has the focus.
  * @throws {X11Error} when the connection fails.
  */
 export async function activateWindowOn(
   connection: X11Connection,
   window: number,
+  held = false,
 ): Promise<boolean> {
   try {
     const top = (await shownWindowsOn(connection)).at(-1)?.window ?? null;
     if (top !== null && top !== window) {
       connection.raiseWindow(window, top);
     }
-    connection.setInputFocus(window);
+    if (held) {
+      connection.setInputFocus(0, 'none');
+    } else {
+      connection.setInputFocus(window);
+    }
     await connection.sync();
     return true;
   } catch (error) {
@@ -313,6 +319,9 @@ export class WindowFocus {
         (error) => {
           if (this.watching !== null) {
             this.watching = null;
+            // Nothing tells of their end any more.
+            this.opened.clear();
+            this.modals.clear();
             this.warn(error, 'the windows of the display are watched no more');
           }
         },
@@ -342,11 +351,10 @@ export class WindowFocus {
   /**
    * Whether a modal dialog of the browser's keeps the open tab's window from
    * input: a window manager gives that window no focus while it is open, and
-   * its page hears of none (F282). Where a page's window opened besides, the
-   * persona goes back from that one all the same.
+   * its page hears of none (F282).
    */
-  private get held(): boolean {
-    return this.opened.size === 0 && [...this.modals.values()].some((of) => of === this.window);
+  get held(): boolean {
+    return [...this.modals.values()].some((of) => of === this.window);
   }
 
   private async changed(
@@ -374,7 +382,12 @@ export class WindowFocus {
         // hear all of that (measured). A modal dialog keeps the keys from
         // the page, and must not have them itself: a flow's text and its
         // Enter would choose a file. No window has them while it is open.
-        connection.setInputFocus(blocks === null ? change.window : 0, 'none');
+        // One of another window, a tab's before, takes nothing from this one.
+        if (blocks === null) {
+          connection.setInputFocus(change.window, 'none');
+        } else if (blocks === this.window || (await connection.inputFocus()) === blocks) {
+          connection.setInputFocus(0, 'none');
+        }
         await connection.sync().catch(() => undefined);
         // It may have gone before that, and been told of as gone already.
         const there = await connection.windowState(change.window).then(
@@ -382,36 +395,40 @@ export class WindowFocus {
           () => false,
         );
         if (!there) {
-          this.opened.delete(change.window);
-          this.modals.delete(change.window);
+          await this.gone(connection, change.window);
         }
         return;
       }
-      this.opened.delete(change.window);
-      this.modals.delete(change.window);
-      // One restore at a time. An answer of the display's may be older than
-      // the window's end just heard: the one that runs looks once more.
-      this.again = true;
-      if (this.restoring) {
-        return;
-      }
-      this.restoring = true;
-      try {
-        for (let nth = 0; nth < RESTORES && this.again; nth += 1) {
-          this.again = false;
-          // Whatever was meant to have the focus: where no window has it, the
-          // one that just went had, and the open tab's is next.
-          if (await this.nobodyHas(connection)) {
-            // None to be had: only a window that went meanwhile is a reason to look again.
-            this.again = (await this.activate()) !== null || this.goneSince();
-          }
-        }
-      } finally {
-        this.restoring = false;
-      }
+      await this.gone(connection, change.window);
     } catch {
       // The window went before anything could be read of it; or the
       // connection ended, which is said once where it ends.
+    }
+  }
+
+  /** Gives the focus back to the open tab's window where the one that went leaves it to none. */
+  private async gone(connection: X11Connection, window: number): Promise<void> {
+    this.opened.delete(window);
+    this.modals.delete(window);
+    // One restore at a time. An answer of the display's may be older than
+    // the window's end just heard: the one that runs looks once more.
+    this.again = true;
+    if (this.restoring) {
+      return;
+    }
+    this.restoring = true;
+    try {
+      for (let nth = 0; nth < RESTORES && this.again; nth += 1) {
+        this.again = false;
+        // Whatever was meant to have the focus: where no window has it, the
+        // one that just went had, and the open tab's is next.
+        if (await this.nobodyHas(connection)) {
+          // None to be had: only a window that went meanwhile is a reason to look again.
+          this.again = (await this.activate()) !== null || this.goneSince();
+        }
+      }
+    } finally {
+      this.restoring = false;
     }
   }
 
@@ -492,22 +509,24 @@ export class WindowFocus {
    * is not known, or went, the largest window shown takes its place, as at
    * a launch, waited for up to `withinMs`. Returns the window that has the
    * focus; `null` when none could be given it, or where a modal dialog
-   * keeps the open tab's from it.
+   * keeps the open tab's from it: that one is raised only, above the
+   * dialog too, so that no click meant for the page chooses a file.
    */
   async activate(withinMs = 500): Promise<number | null> {
-    if (this.held) {
-      return null;
-    }
+    const { held } = this;
     const known = this.window;
     try {
       const window = await onDisplay(this.display, withinMs, async (connection, until) => {
-        if (known !== null && (await activateWindowOn(connection, known))) {
+        if (known !== null && (await activateWindowOn(connection, known, held))) {
           return known;
         }
         return focusTopWindowOn(connection, until - Date.now());
       });
       if (window === null) {
         this.none(null, 'no window was shown to give the keyboard focus');
+        return null;
+      }
+      if (held && window === known) {
         return null;
       }
       this.without = false;

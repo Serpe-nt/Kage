@@ -2846,15 +2846,19 @@ describe('a tab a flow’s page opens (F184)', () => {
   });
 
   it('puts the page in front where it lost the focus to a window of no page, once a loss, and goes on either way (F282)', async () => {
-    for (const [answers, fronts] of [
-      [true, 2],
-      [false, 1],
+    for (const [answers, withheld, fronts, reports] of [
+      // Lost twice, and back each time.
+      [true, false, 2, 2],
+      // Never back: tried a few times, by one step each.
+      [false, false, 3, 1],
+      // As where a modal dialog keeps the page from it: raised above it once.
+      [false, true, 1, 0],
     ] as const) {
       const { session: on, tabs, driver } = session();
+      driver.withheld = () => withheld && !tabs.focused;
       const front = driver.front.bind(driver);
       driver.front = async () => {
         await front();
-        // As where the dialog of a file to choose keeps the page from it.
         tabs.focused = answers;
       };
       const events: FlowEvent[] = [];
@@ -2883,10 +2887,45 @@ describe('a tab a flow’s page opens (F184)', () => {
       );
       const steps = events.flatMap((event) => (event.type === 'step' ? [event.ok] : []));
       expect(steps).toEqual(Array(7).fill(true));
-      expect([answers, tabs.fronts]).toEqual([answers, fronts]);
+      expect([answers, withheld, tabs.fronts]).toEqual([answers, withheld, fronts]);
       // The report of a tab is waited for once a loss (1.5 s), not by every step.
-      expect(Date.now() - began).toBeLessThan(fronts * 1500 + 1200);
+      expect(Date.now() - began).toBeLessThan(reports * 1500 + 1200);
     }
+  });
+
+  it('takes a page that a modal dialog keeps the focus from for one in front, with a tab behind it too (F282)', async () => {
+    const { session: on, tabs, driver } = session();
+    let withheld = false;
+    driver.withheld = () => withheld;
+    const events: FlowEvent[] = [];
+    let fronts = 0;
+    const began = Date.now();
+    await on.flow(
+      {
+        actions: [
+          { action: 'goto', url: site('/a') },
+          { action: 'click', selector: '#blank-terms', human: false },
+          ...Array.from({ length: 4 }, () => ({ action: 'wait_for', ms: 10 }) as const),
+        ],
+        capture,
+      },
+      env,
+      (event) => {
+        events.push(event);
+        if (event.type === 'step' && event.action === 'wait_for' && !withheld) {
+          ({ fronts } = tabs);
+          withheld = true;
+          tabs.focused = false;
+          tabs.frontable = false;
+        }
+      },
+    );
+    expect(events.flatMap((event) => (event.type === 'step' ? [event.error] : []))).toEqual(
+      Array(6).fill(null),
+    );
+    // Raised above the dialog once, and not waited for.
+    expect(tabs.fronts - fronts).toBe(1);
+    expect(Date.now() - began).toBeLessThan(2500);
   });
 
   it('puts the page in front again where a window took its focus once more, three times a go at most (F282)', async () => {

@@ -186,7 +186,7 @@ export interface FirefoxContextParts {
   /** Name of the context's own X display. */
   readonly display: string;
   /** The window of the open tab, which the context raises and gives the keyboard focus (F271, F281). */
-  readonly windows: Pick<WindowFocus, 'shown' | 'adopt' | 'activate' | 'beside' | 'end'>;
+  readonly windows: Pick<WindowFocus, 'shown' | 'adopt' | 'activate' | 'beside' | 'held' | 'end'>;
   readonly selftestPages: readonly SelftestPage[];
   readonly log: EngineLog;
   /** Stops the display and releases what the context held. */
@@ -550,6 +550,10 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     }
     await tab.bringToFront();
     await this.refocus();
+  }
+
+  withheld(): boolean {
+    return this.parts.windows.held;
   }
 
   /**
