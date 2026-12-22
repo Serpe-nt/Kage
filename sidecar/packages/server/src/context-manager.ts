@@ -38,6 +38,9 @@ export interface ContextLimits {
   readonly closeBoundMs?: number;
 }
 
+/** {@link ContextLimits.closeBoundMs} where nothing is said. */
+const DEFAULT_CLOSE_BOUND_MS = 15_000;
+
 /** An operation, or a browser's close, that outlasted its bound and has not ended since. */
 interface Abandoned {
   readonly what: 'an operation on' | 'the browser of';
@@ -163,7 +166,7 @@ export class ContextManager {
   /**
    * Opens the persona's context, or returns the one that is open.
    *
-   * @throws {EngineError} `context_limit`, `context_conflict`, or what the engine throws.
+   * @throws {EngineError} `context_limit`, `context_conflict`, `context_busy` while the browser the persona had before still closes, or what the engine throws.
    */
   async open(request: OpenContextRequest): Promise<{ managed: ManagedContext; reused: boolean }> {
     const requestHash = hashRequest(request);
@@ -218,10 +221,12 @@ export class ContextManager {
     const opened =
       before === undefined
         ? this.engine.openContext(request)
-        : before.inTime.then((ended) => {
+        : this.endsInTime(before).then((ended) => {
             if (!ended) {
+              // Nothing was opened and nothing failed: the persona is busy
+              // with the browser it had, and may be asked for again (F266).
               throw new EngineError(
-                'internal',
+                'context_busy',
                 `the browser persona ${request.persona_id} had before has not closed yet`,
               );
             }
@@ -284,7 +289,7 @@ export class ContextManager {
    * profile and under the same id. The context is busy meanwhile; one whose
    * browser could not be replaced is closed.
    *
-   * @throws {EngineError} `internal` when the old browser did not close in time, or what the engine throws.
+   * @throws {EngineError} `context_busy` when the old browser did not close in time, or what the engine throws.
    */
   private replace(entry: Entry, reason: string): Promise<void> {
     const { id, personaId } = entry;
@@ -297,7 +302,7 @@ export class ContextManager {
         );
         if (!(await this.shut(entry).inTime)) {
           throw new EngineError(
-            'internal',
+            'context_busy',
             'the browser to be replaced did not close in time; its context was closed',
           );
         }
@@ -486,7 +491,7 @@ export class ContextManager {
     if (before?.context === context) {
       return before;
     }
-    const boundMs = this.limits.closeBoundMs ?? 15_000;
+    const boundMs = this.limits.closeBoundMs ?? DEFAULT_CLOSE_BOUND_MS;
     const ended = context.close().catch((error: unknown) => {
       this.log.warn({ err: error, context_id: id }, 'closing a context failed');
     });
@@ -515,6 +520,23 @@ export class ContextManager {
     const closing: Closing = { context, ended, inTime };
     this.closing.set(personaId, closing);
     return closing;
+  }
+
+  /**
+   * Whether a browser that is closing ends within `closeBoundMs` from now:
+   * every open waits for it anew, however long ago it began to close, so
+   * that a caller that asks again is not refused at once each time (F266).
+   */
+  private async endsInTime({ ended }: Closing): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => {
+        resolve(false);
+      }, this.limits.closeBoundMs ?? DEFAULT_CLOSE_BOUND_MS);
+    });
+    return Promise.race([ended.then(() => true), late]).finally(() => {
+      clearTimeout(timer);
+    });
   }
 
   /**

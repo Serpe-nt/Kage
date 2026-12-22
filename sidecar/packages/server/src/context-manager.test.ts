@@ -304,11 +304,12 @@ describe('ContextManager', () => {
       worn.closes += 1;
       return new Promise((resolve) => (end = resolve));
     };
-    await expect(manager.open(request())).rejects.toMatchObject({ code: 'internal' });
+    // Refused as busy, which costs Kage's request no attempt (F266).
+    await expect(manager.open(request())).rejects.toMatchObject({ code: 'context_busy' });
     expect(worn.closes).toBe(1);
     expect(events).toEqual(['opened:opened', 'closed:failed', 'opened:failed']);
     // Its profile is still its own: no browser is started on it.
-    await expect(manager.open(request())).rejects.toMatchObject({ code: 'internal' });
+    await expect(manager.open(request())).rejects.toMatchObject({ code: 'context_busy' });
     expect(engine.contexts).toHaveLength(1);
     // Another persona's is.
     await expect(manager.open(request(2))).resolves.toMatchObject({ reused: false });
@@ -362,6 +363,34 @@ describe('ContextManager', () => {
     await expect(reopened).resolves.toMatchObject({ reused: false });
     await expect(beside).resolves.toMatchObject({ reused: true });
     expect(engine.contexts).toHaveLength(2);
+  });
+
+  it('waits anew at every open for the browser that still closes, and refuses it as busy (F266)', async () => {
+    vi.useFakeTimers();
+    try {
+      const { engine, manager } = setup({ closeBoundMs: 1000 });
+      const { managed } = await manager.open(request());
+      let end: () => void = () => undefined;
+      browser(engine, 0).close = () => new Promise((resolve) => (end = resolve));
+      const closed = expect(manager.close(managed.id)).rejects.toMatchObject({ code: 'internal' });
+      await vi.advanceTimersByTimeAsync(1000);
+      await closed;
+      // The bound of the close itself passed: an open is given its own.
+      const refused = expect(manager.open(request())).rejects.toMatchObject({
+        code: 'context_busy',
+      });
+      await vi.advanceTimersByTimeAsync(1000);
+      await refused;
+      const reopened = manager.open(request());
+      await vi.advanceTimersByTimeAsync(999);
+      expect(engine.contexts).toHaveLength(1);
+      end();
+      await expect(reopened).resolves.toMatchObject({ reused: false });
+      expect(engine.contexts).toHaveLength(2);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('replaces the browser of a page that always swallows the print once per operation (the third review of #116)', async () => {
