@@ -1863,7 +1863,8 @@ window manager. A dialog of the browser's own does, and a flow's page that
 lost the focus to one (a colour to choose) is put in front again, once no
 tab was reported for 1.5 s. While a modal one (a file to choose) is open,
 the page's window has no focus, as in a stock Firefox, and no window has
-the keys (F282). A display that cannot be watched is logged.
+the keys. A step whose page does not get the focus back from another window
+fails, and a PDF's keys go out only once the page has it (F282). A display that cannot be watched is logged.
 The open tab's window is raised just above the highest window a window
 manager would focus, so that the browser's own menus and lists (a
 `select`'s) stay above it.
