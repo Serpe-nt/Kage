@@ -19,7 +19,8 @@ use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
 use common::sched::lab::{FAST, OnFlow};
-use common::{Api, request};
+use common::sched::proxy::TestProxy;
+use common::{Api, SITE, request};
 use kage_core::config::Config;
 use kage_core::domain::{KeyLimits, Scope};
 use kage_core::duration::HumanDuration;
@@ -2780,13 +2781,17 @@ async fn a_level_0_crawl_reads_the_sitemap_whoever_holds_sessions() {
             .respond_with(ResponseTemplate::new(200).set_body_raw(map, "application/xml"))
             .mount(&api.lab.site)
             .await;
+        let exit = TestProxy::start().await;
         if own_exit {
-            let exit = api.lab.personas[0].proxy_id;
-            let exits = api.lab.store().site_exits();
-            exits
-                .set("kage.test", exit, chrono::Utc::now())
-                .await
+            exit.route(&format!("{SITE}:80"), *api.lab.site.address());
+            let provider_ref = api.lab.provider.add("", &exit);
+            api.lab.pool.reconcile().await.unwrap();
+            let live = api.lab.pool.live().await.unwrap();
+            let row = live
+                .iter()
+                .find(|proxy| proxy.provider_ref == provider_ref)
                 .unwrap();
+            api.lab.probe_ok(row.id, 77).await;
         }
         let token = api.key(&[Scope::Jobs, Scope::Crawl, Scope::Sessions]).await;
         for _ in 0..3 {
@@ -2813,6 +2818,7 @@ async fn a_level_0_crawl_reads_the_sitemap_whoever_holds_sessions() {
             i64::from(!own_exit),
             "own exit: {own_exit}"
         );
+        assert_eq!(!exit.plain().is_empty(), own_exit);
         work.stop().await;
         api.shut_down().await;
     }

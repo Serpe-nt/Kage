@@ -168,6 +168,13 @@ string_enum! {
         /// engines and countries it allows, is browser-only (ADR 0017).
         /// Never with a moment to ask again: waiting changes nothing.
         LevelUnavailable => "level_unavailable",
+        /// Everyone who could serve the request has an address the site
+        /// knows as a plain exit (level 0, before its entry was given a
+        /// country), and never reads the site (spec §25). Never with a
+        /// moment to ask again: it takes a proxy with an address the site
+        /// has not met. Never the planner's own answer: the pipeline gives
+        /// it.
+        KnownAsPlainExit => "known_as_plain_exit",
     }
 }
 

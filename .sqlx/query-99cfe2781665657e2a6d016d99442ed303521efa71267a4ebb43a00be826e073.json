@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT seen.site, persona.id\n             FROM plain_exit_sites seen\n             JOIN proxies exit ON exit.id = seen.proxy_id\n             JOIN proxies proxy\n                 ON (proxy.provider = exit.provider AND proxy.provider_ref = exit.provider_ref)\n                 OR proxy.last_health ->> 'exit_ip' = seen.exit_ip\n             JOIN personas persona ON persona.proxy_id = proxy.id\n             WHERE seen.site = ANY($1) AND persona.state <> 'retired'\n             ORDER BY seen.site, persona.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "site",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "plain_exit_sites",
+            "name": "site"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "personas",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "99cfe2781665657e2a6d016d99442ed303521efa71267a4ebb43a00be826e073"
+}

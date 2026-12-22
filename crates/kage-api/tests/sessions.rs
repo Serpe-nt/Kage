@@ -812,6 +812,12 @@ async fn a_session_refused_at_the_cap_chooses_no_scout() {
 /// a turn of it on the site was counted, as a choice that was made before
 /// then does: it holds the site's choice meanwhile.
 async fn choose_late(api: &Api, id: &str) {
+    let scout = "INSERT INTO site_scouts (site, persona_id, since) VALUES ('kage.test', $1, now())";
+    record_late(api, id, scout).await;
+}
+
+/// Writes `record` of the persona of the session `id`, as [`choose_late`].
+async fn record_late(api: &Api, id: &str, record: &'static str) {
     let choosing = api.lab.pipeline.choosing_scouts("kage.test").await;
     let persona = persona_of(api, id).await;
     let pool = api.lab.store().pool();
@@ -829,14 +835,37 @@ async fn choose_late(api: &Api, id: &str) {
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    sqlx::query(
-        "INSERT INTO site_scouts (site, persona_id, since) VALUES ('kage.test', $1, now())",
-    )
-    .bind(persona)
-    .execute(pool)
-    .await
-    .unwrap();
+    sqlx::query(record)
+        .bind(persona)
+        .execute(pool)
+        .await
+        .unwrap();
     drop(choosing);
+}
+
+/// F74: the address of a session's persona turns out to be one the site
+/// knows as a plain exit while the fetch waits for its turn. Nothing was
+/// asked, and the conflict names that and not a scout.
+#[tokio::test]
+async fn a_session_whose_address_is_found_to_be_a_plain_exits_meanwhile_is_told_so() {
+    let mut api = Api::start(3, 149, FAST).await;
+    let token = api.key(&[Scope::Fetch, Scope::Sessions]).await;
+    serve(&api, "/a").await;
+    open(&api, &token, "visit", "kage.test").await;
+    let fetch = json!({ "url": Api::url("/a"), "level": 1, "session_id": "visit" });
+    let (reply, ()) = tokio::join!(
+        api.post(&token, "/v1/fetch", &fetch),
+        record_late(
+            &api,
+            "visit",
+            "INSERT INTO plain_exit_sites (site, proxy_id, exit_ip, since)
+             SELECT 'kage.test', proxy_id, '', now() FROM personas WHERE id = $1",
+        )
+    );
+    let problem = reply.problem(StatusCode::CONFLICT, "session_persona_conflict");
+    assert_eq!(problem["constraint"], "egress.plain_exit");
+    assert!(api.lab.received("/a").await.is_empty());
+    api.shut_down().await;
 }
 
 /// Review of #122: a session's persona that becomes the site's scout while
@@ -882,5 +911,85 @@ async fn a_session_whose_persona_becomes_the_scout_meanwhile_is_a_conflict() {
     assert_eq!(items[0]["error"], "session_persona_conflict", "{items:?}");
     work.stop().await;
     assert!(api.lab.received("/a").await.is_empty());
+    api.shut_down().await;
+}
+
+/// F74: a persona on an address the site knows as a plain exit reads
+/// nothing of it (spec §25). No session for the site is pinned to it, an
+/// open one that is fetches nothing there, `egress.plain_exit`.
+#[tokio::test]
+async fn no_session_reads_a_site_from_the_address_that_was_its_plain_exit() {
+    let mut api = Api::start(2, 149, FAST).await;
+    let token = api.key(&[Scope::Fetch, Scope::Jobs, Scope::Sessions]).await;
+    serve(&api, "/a").await;
+    let early = api
+        .post(&token, "/v1/sessions", &json!({ "id": "early" }))
+        .await;
+    assert_eq!(early.status, StatusCode::CREATED, "{:?}", early.json());
+    let former = persona_of(&api, "early").await;
+    sqlx::query(
+        "INSERT INTO plain_exit_sites (site, proxy_id, exit_ip, since)
+         SELECT 'kage.test', proxy_id, '', now() FROM personas WHERE id = $1",
+    )
+    .bind(former)
+    .execute(api.lab.store().pool())
+    .await
+    .unwrap();
+
+    for (at, body) in [
+        (
+            "/v1/fetch",
+            json!({ "url": Api::url("/a"), "level": 1, "session_id": "early" }),
+        ),
+        (
+            "/v1/jobs",
+            json!({
+                "type": "batch",
+                "urls": [Api::url("/a")],
+                "defaults": { "level": 1 },
+                "session_id": "early",
+            }),
+        ),
+        (
+            "/v1/sessions",
+            json!({ "id": "early", "domain": "shop.kage.test" }),
+        ),
+    ] {
+        let reply = api.post(&token, at, &body).await;
+        let problem = reply.problem(StatusCode::CONFLICT, "session_persona_conflict");
+        assert_eq!(problem["constraint"], "egress.plain_exit", "{at}");
+    }
+    // Led there by a page of another site: the same, and nothing is asked.
+    for proxy in &api.lab.proxies {
+        proxy.route("shop.other.test:80", *api.lab.site.address());
+    }
+    Mock::given(method("GET"))
+        .and(path("/go"))
+        .respond_with(ResponseTemplate::new(302).insert_header("location", Api::url("/a")))
+        .mount(&api.lab.site)
+        .await;
+    let led = json!({
+        "url": "http://shop.other.test/go", "level": 1, "session_id": "early",
+    });
+    let reply = api.post(&token, "/v1/fetch", &led).await;
+    let problem = reply.problem(StatusCode::CONFLICT, "session_persona_conflict");
+    assert_eq!(problem["constraint"], "egress.plain_exit");
+    assert_eq!(api.lab.received("/go").await.len(), 1);
+    assert!(api.lab.received("/a").await.is_empty());
+
+    for id in ["s1", "s2", "s3"] {
+        let session = json!({ "id": id, "domain": "www.kage.test" });
+        let opened = api.post(&token, "/v1/sessions", &session).await;
+        assert_eq!(opened.status, StatusCode::CREATED, "{:?}", opened.json());
+        assert_ne!(persona_of(&api, id).await, former, "{id}");
+    }
+    let reply = api
+        .post(
+            &token,
+            "/v1/fetch",
+            &json!({ "url": Api::url("/a"), "level": 1, "session_id": "s1" }),
+        )
+        .await;
+    assert_eq!(reply.json()["outcome"], "ok", "{:?}", reply.json());
     api.shut_down().await;
 }

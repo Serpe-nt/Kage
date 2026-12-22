@@ -590,6 +590,22 @@ impl World {
         }
     }
 
+    /// Gives a site a plain exit of the pool's own, and then the exit a
+    /// persona, `number`: its entry was given a country (F74).
+    pub async fn persona_on_former_exit_of(&self, site: &str, number: u8) -> PersonaId {
+        let persona = persona(number, true);
+        let exit = persona.proxy_id;
+        self.backend.put_plain_exit(exit, true);
+        self.backend
+            .set_site_exit(site, exit, self.now())
+            .await
+            .unwrap();
+        self.backend.release_plain_exit(exit);
+        let id = persona.id;
+        self.backend.put_persona(persona, true, network(number));
+        id
+    }
+
     /// The time on the world's clock.
     pub fn now(&self) -> DateTime<Utc> {
         self.clock.now()

@@ -177,6 +177,24 @@ async fn the_persona_commands_inspect_test_replace_and_retire_personas() {
     let sheet = cli.ok(&["persona", "show", &german_id]).await;
     assert!(sheet.contains("time zone      Europe/Berlin"), "{sheet}");
     assert!(sheet.contains(&german.user_agent), "{sheet}");
+    // The sites it never reads because its proxy was their plain exit
+    // before (F74), and why.
+    assert_eq!(one["kept_from"], json!([]));
+    assert!(!sheet.contains("never reads"), "{sheet}");
+    sqlx::query("INSERT INTO plain_exit_sites VALUES ('shop.example', $1, '', now())")
+        .bind(german_proxy.id.as_uuid())
+        .execute(harness.store().pool())
+        .await
+        .unwrap();
+    let kept = cli.json(&["persona", "show", &german_id]).await;
+    assert_eq!(kept["kept_from"], json!(["shop.example"]));
+    let sheet = cli.ok(&["persona", "show", &german_id]).await;
+    assert!(
+        sheet.contains(
+            "never reads, because they know its address as a plain exit (level 0): shop.example"
+        ),
+        "{sheet}"
+    );
     let nobody = "0199c2f0-0000-7000-8000-000000000001";
     let missing = cli.run(&["persona", "show", nobody]).await;
     assert!(!missing.status.success());

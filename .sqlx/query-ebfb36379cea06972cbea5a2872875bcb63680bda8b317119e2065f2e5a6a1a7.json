@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH gone AS (\n                 DELETE FROM site_exits WHERE proxy_id = $1\n                 RETURNING site, proxy_id, chosen_at\n             ), seen AS (\n                 INSERT INTO plain_exit_sites (site, proxy_id, exit_ip, since)\n                 SELECT gone.site, proxy.id, coalesce(proxy.last_health ->> 'exit_ip', ''),\n                        gone.chosen_at\n                 FROM gone JOIN proxies proxy ON proxy.id = gone.proxy_id\n                 WHERE NOT EXISTS (\n                     SELECT FROM plain_exit_sites met\n                     WHERE met.site = gone.site AND met.proxy_id = gone.proxy_id\n                 )\n                 ON CONFLICT (site, proxy_id, exit_ip) DO NOTHING\n             )\n             SELECT count(*) AS \"gone!\" FROM gone",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "gone!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ebfb36379cea06972cbea5a2872875bcb63680bda8b317119e2065f2e5a6a1a7"
+}

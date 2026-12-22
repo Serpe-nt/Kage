@@ -369,6 +369,14 @@ async fn proxies_the_pool_and_the_policies_are_an_admins_to_see_and_to_act_on() 
     // The policy preview is the `fetch` scope's.
     let admin = api.key(&[Scope::Admin, Scope::Fetch]).await;
     let proxy = api.lab.personas[0].proxy_id;
+    sqlx::query(
+        "INSERT INTO plain_exit_sites (site, proxy_id, exit_ip, since)
+         SELECT site, $1, '', now() FROM unnest(ARRAY['shop.example', 'news.example']) site",
+    )
+    .bind(proxy.as_uuid())
+    .execute(api.lab.store().pool())
+    .await
+    .unwrap();
 
     // The proxies, without what they are logged in with.
     let listed = api.get(&admin, "/v1/admin/proxies").await;
@@ -387,6 +395,16 @@ async fn proxies_the_pool_and_the_policies_are_an_admins_to_see_and_to_act_on() 
     assert_eq!(shown["carries_persona"], true);
     assert_eq!(shown["plain_exit"], false);
     assert_eq!(shown["locale"], Value::Null);
+    // It was a plain exit before its entry had a country, and says which
+    // sites its persona never reads for it (F74).
+    assert_eq!(shown["kept_from"], json!(["news.example", "shop.example"]));
+    assert_eq!(shown["kept_from_count"], 2);
+    let other = proxies
+        .iter()
+        .find(|shown| shown["id"] != json!(proxy))
+        .unwrap();
+    assert_eq!(other["kept_from"], json!([]));
+    assert_eq!(other["kept_from_count"], 0);
     let text = String::from_utf8_lossy(&listed.body).into_owned();
     for secret in [
         common::sched::proxy::PROXY_USER,

@@ -84,11 +84,16 @@ pub(crate) fn conflict_of(
     None
 }
 
+/// The constraint a session's persona fails whose address the domain's
+/// site knows as a plain exit (spec §25, F74).
+pub(crate) const FORMER_EXIT: &str = "egress.plain_exit";
+
 /// The constraint a session's persona fails as the `robots.txt` scout of
 /// a site the request reaches (its page, or a `goto` of its flow):
 /// `robots.scout`. The scout reads none of the site's pages, and its
 /// address may be the site's level 0 exit, which never reads it as a
-/// person (spec §14, §25; QA round four's pool0-04). The scheduler's
+/// person (spec §14, §25; QA round four's pool0-04). [`FORMER_EXIT`] for
+/// one whose address was that exit before (F74). The scheduler's
 /// failure as it is, for the caller to tell a stop, a database out of reach
 /// and its own fault apart (review of #98).
 pub(crate) async fn scout_conflict(
@@ -96,10 +101,30 @@ pub(crate) async fn scout_conflict(
     persona: &Persona,
     planned: &Planned,
 ) -> Result<Option<&'static str>, SchedulerError> {
-    for url in std::iter::once(planned.order.url.clone()).chain(gotos_of(planned)) {
-        let scout = engine.pipeline.scout_at(&url).await?;
+    conflict_at(engine, persona, &reached_by(planned)).await
+}
+
+/// The pages a request names: its own, and the `goto` steps of its flow.
+fn reached_by(planned: &Planned) -> Vec<url::Url> {
+    std::iter::once(planned.order.url.clone())
+        .chain(gotos_of(planned))
+        .collect()
+}
+
+/// [`scout_conflict`] of the pages at `urls`.
+async fn conflict_at(
+    engine: &EngineParts,
+    persona: &Persona,
+    urls: &[url::Url],
+) -> Result<Option<&'static str>, SchedulerError> {
+    for url in urls {
+        let scout = engine.pipeline.scout_at(url).await?;
         if scout == Some(persona.id) {
             return Ok(Some("robots.scout"));
+        }
+        let former = engine.pipeline.former_exits_at(url).await?;
+        if former.contains(&persona.id) {
+            return Ok(Some(FORMER_EXIT));
         }
     }
     Ok(None)
@@ -173,6 +198,9 @@ fn excluded(
     let way_out = if constraint == "robots.scout" {
         "open another session for the site (POST /v1/sessions with its domain), which is \
          never pinned to its scout"
+    } else if constraint == FORMER_EXIT {
+        "open another session for the site (POST /v1/sessions with its domain), which is \
+         never pinned to a persona whose address the site knows as a plain exit"
     } else {
         "drop the constraint, or open another session"
     };
@@ -404,6 +432,7 @@ pub(crate) async fn fetch(
     // A plain client's requests are nobody's day.
     let counts_on =
         Vec::from_iter(site_of(&planned.order.url).filter(|_| planned.level != Level::Plain));
+    let reached = reached_by(&planned);
     let mut order = planned.order;
     order.api_key = Some(caller.key.id);
     // The request as it was accepted, for the record. It holds no secret:
@@ -434,7 +463,28 @@ pub(crate) async fn fetch(
             if report.reason.as_deref() == Some(SESSION_PERSONA_CONFLICT)
                 && let (Some(session), Some(found)) = (&session, &found)
             {
-                return Err(excluded(session, &found.persona, "robots.scout", &viewer));
+                // Or a redirect led it to a site that knows its address as
+                // a plain exit (F74): the one its last attempt stopped at.
+                let led_to = report
+                    .attempts
+                    .last()
+                    .and_then(|attempt| attempt.final_url.as_deref())
+                    .and_then(|url| url::Url::parse(url).ok());
+                let constraint = match led_to {
+                    Some(url) => engine
+                        .pipeline
+                        .former_exits_at(&url)
+                        .await
+                        .map_err(|error| failed(&error))?
+                        .contains(&found.persona.id)
+                        .then_some(FORMER_EXIT),
+                    // Nothing was asked: it is the request's own sites.
+                    None => conflict_at(engine, &found.persona, &reached)
+                        .await
+                        .map_err(|error| failed(&error))?,
+                }
+                .unwrap_or("robots.scout");
+                return Err(excluded(session, &found.persona, constraint, &viewer));
             }
             let session = session.as_ref().map(SessionId::as_str);
             // Served from the cache: the stored result of the visit that

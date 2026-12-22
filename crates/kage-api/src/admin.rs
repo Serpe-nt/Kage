@@ -20,7 +20,7 @@
 // its trait, with the span of the name given here.
 #![allow(unused_qualifications)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -36,6 +36,7 @@ use kage_core::ids::{ApiKeyId, AuditEventId, PersonaId, ProxyId};
 use kage_persona::selftest::{Verdict, pages};
 use kage_persona::{PersonaError, manager::REASON_OPERATOR};
 use kage_proxy::{PoolError, ReplacementOutcome};
+use kage_store::repo::KeptFrom;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use url::Url;
@@ -691,6 +692,13 @@ pub(crate) struct ProxyAdminView {
     pub(crate) carries_persona: bool,
     /// Whether it is one of the pool's plain exits only (level 0).
     pub(crate) plain_exit: bool,
+    /// The sites its persona never reads, because they know its address as
+    /// a plain exit: this entry served them at level 0 before it was given a
+    /// country, or another did that left by the same address. The first 100
+    /// by name; `kage persona show` lists them all.
+    pub(crate) kept_from: Vec<String>,
+    /// How many such sites there are.
+    pub(crate) kept_from_count: u64,
     /// The city the provider states; informational.
     pub(crate) city: Option<String>,
     /// `new`, `healthy`, `degraded`, `backoff`, `replacing` or `retired`.
@@ -713,8 +721,14 @@ pub(crate) struct ProxyAdminView {
     pub(crate) retired_at: Option<DateTime<Utc>>,
 }
 
-fn proxy_view(proxy: &Proxy) -> ProxyAdminView {
+/// How many sites [`ProxyAdminView::kept_from`] names.
+const KEPT_FROM_SHOWN: u32 = 100;
+
+/// `kept_from` is the sites its persona is kept from (F74).
+fn proxy_view(proxy: &Proxy, kept_from: Option<&KeptFrom>) -> ProxyAdminView {
     ProxyAdminView {
+        kept_from: kept_from.map(|kept| kept.sites.clone()).unwrap_or_default(),
+        kept_from_count: kept_from.map_or(0, |kept| kept.count),
         id: proxy.id,
         provider: proxy.provider.as_str().to_owned(),
         host: proxy.host.clone(),
@@ -780,13 +794,29 @@ pub(crate) async fn list_proxies(
         .list(None)
         .await
         .map_err(|error| ApiError::internal(&error))?;
+    let kept = kept_from(&state, None).await?;
     Ok(Json(ProxyList {
         proxies: proxies
             .iter()
             .filter(|proxy| query.all || proxy.retired_at.is_none())
-            .map(proxy_view)
+            .map(|proxy| proxy_view(proxy, kept.get(&proxy.id)))
             .collect(),
     }))
+}
+
+/// The sites the personas of the live proxies are kept from, by proxy: of
+/// `proxy`, or of all.
+async fn kept_from(
+    state: &ApiState,
+    proxy: Option<ProxyId>,
+) -> ApiResult<BTreeMap<ProxyId, KeptFrom>> {
+    let kept = state
+        .store()
+        .site_exits()
+        .kept_from(proxy, KEPT_FROM_SHOWN)
+        .await
+        .map_err(|error| ApiError::internal(&error))?;
+    Ok(kept.into_iter().map(|kept| (kept.proxy, kept)).collect())
 }
 
 fn pool_failed(error: &PoolError) -> ApiError {
@@ -932,7 +962,8 @@ pub(crate) async fn check_proxy(
         )
         .with("reason", "not_probed"));
     };
-    let view = proxy_view(&result.proxy);
+    let kept = kept_from(&state, Some(id)).await?;
+    let view = proxy_view(&result.proxy, kept.get(&id));
     let note = AuditNote::about(id).with(json!({ "state": view.state }));
     Ok(noted(Json(view), note))
 }

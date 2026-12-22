@@ -44,6 +44,14 @@ struct State {
     /// The pool's own plain exits, and whether each can carry traffic.
     plain_exits: Vec<(ProxyId, bool)>,
     site_exits: HashMap<String, ProxyId>,
+    /// Every exit a site ever had, released or not.
+    exits_seen: Vec<(String, ProxyId)>,
+    /// The plain exits a vendor moved, each to the address of another proxy.
+    moved: HashMap<ProxyId, ProxyId>,
+    /// A move that comes with the next choice of an exit.
+    moves_when_chosen: Option<(ProxyId, ProxyId)>,
+    /// The proxy of every persona there ever was.
+    carried: HashMap<PersonaId, ProxyId>,
     cache: HashMap<String, ResponseCacheEntry>,
     /// Sessions opened for a host: the key, the host, the persona and when the
     /// session ends.
@@ -71,7 +79,9 @@ impl MemoryBackend {
     /// Adds a persona, or replaces it. `usable` says whether its proxy can
     /// carry traffic; `network` where its address sits.
     pub fn put_persona(&self, persona: Persona, usable: bool, network: Network) {
-        self.state()
+        let mut state = self.state();
+        state.carried.insert(persona.id, persona.proxy_id);
+        state
             .personas
             .insert(persona.id, (persona, usable, network));
     }
@@ -87,6 +97,27 @@ impl MemoryBackend {
         let mut state = self.state();
         state.plain_exits.retain(|(known, _)| *known != proxy);
         state.plain_exits.push((proxy, usable));
+    }
+
+    /// A plain exit leaves by the address of proxy `to` from now on, as
+    /// when a vendor moves it.
+    pub fn move_plain_exit(&self, exit: ProxyId, to: ProxyId) {
+        self.state().moved.insert(exit, to);
+    }
+
+    /// As [`MemoryBackend::move_plain_exit`], at the moment the exit is next
+    /// chosen for a site.
+    pub fn move_plain_exit_when_chosen(&self, exit: ProxyId, to: ProxyId) {
+        self.state().moves_when_chosen = Some((exit, to));
+    }
+
+    /// Takes a plain exit away, as when its entry is given a country: its
+    /// sites choose again. A persona added with this proxy carries on with
+    /// the address.
+    pub fn release_plain_exit(&self, proxy: ProxyId) {
+        let mut state = self.state();
+        state.plain_exits.retain(|(known, _)| *known != proxy);
+        state.site_exits.retain(|_, exit| *exit != proxy);
     }
 
     /// The plain exit recorded for a site.
@@ -432,8 +463,79 @@ impl Backend for MemoryBackend {
         proxy: ProxyId,
         _at: DateTime<Utc>,
     ) -> Result<(), SchedulerError> {
-        self.state().site_exits.insert(site.to_owned(), proxy);
+        let mut state = self.state();
+        state.site_exits.insert(site.to_owned(), proxy);
+        let address = state.moved.get(&proxy).copied().unwrap_or(proxy);
+        for seen in [proxy, address] {
+            let seen = (site.to_owned(), seen);
+            if !state.exits_seen.contains(&seen) {
+                state.exits_seen.push(seen);
+            }
+        }
+        if let Some((exit, to)) = state.moves_when_chosen.take() {
+            state.moved.insert(exit, to);
+        }
         Ok(())
+    }
+
+    async fn met_exit(&self, site: &str, proxy: ProxyId) -> Result<bool, SchedulerError> {
+        let state = self.state();
+        let address = state.moved.get(&proxy).copied().unwrap_or(proxy);
+        Ok(state
+            .exits_seen
+            .iter()
+            .any(|(seen, exit)| seen == site && *exit == address))
+    }
+
+    async fn clear_site_exit(&self, site: &str, proxy: ProxyId) -> Result<(), SchedulerError> {
+        let mut state = self.state();
+        if state.site_exits.get(site) == Some(&proxy) {
+            state.site_exits.remove(site);
+        }
+        Ok(())
+    }
+
+    async fn read_by_persona(
+        &self,
+        site: &str,
+        only: Option<ProxyId>,
+    ) -> Result<Vec<ProxyId>, SchedulerError> {
+        let state = self.state();
+        let below = format!(".{site}");
+        let carried: Vec<ProxyId> = state
+            .facts
+            .iter()
+            .filter(|(domain, _)| domain.as_str() == site || domain.ends_with(&below))
+            .flat_map(|(_, facts)| facts.states.values())
+            .filter(|domain| domain.last_request_at.is_some())
+            .filter_map(|domain| state.carried.get(&domain.persona_id).copied())
+            .collect();
+        let moved = state.moved.iter();
+        let there = moved.filter(|(_, to)| carried.contains(to));
+        Ok(there
+            .map(|(exit, _)| *exit)
+            .chain(carried.iter().copied())
+            .filter(|proxy| only.is_none_or(|only| only == *proxy))
+            .collect())
+    }
+
+    async fn former_exits(
+        &self,
+        sites: &[String],
+    ) -> Result<Vec<(String, PersonaId)>, SchedulerError> {
+        let state = self.state();
+        Ok(state
+            .exits_seen
+            .iter()
+            .filter(|(site, _)| sites.contains(site))
+            .flat_map(|(site, proxy)| {
+                state
+                    .personas
+                    .values()
+                    .filter(move |(persona, _, _)| persona.proxy_id == *proxy)
+                    .map(move |(persona, _, _)| (site.clone(), persona.id))
+            })
+            .collect())
     }
 
     async fn scout(&self, site: &str) -> Result<Option<PersonaId>, SchedulerError> {

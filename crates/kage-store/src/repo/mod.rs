@@ -17,8 +17,8 @@ pub use access::{ApiKeyRepo, AuditRepo, HeldPersona, Inserted, OpenSessions, Ses
 pub use artifacts::ArtifactRepo;
 pub use bandwidth::{BandwidthRepo, Traffic};
 pub use caches::{
-    ResponseCacheEntry, ResponseCacheRepo, RobotsCacheEntry, RobotsCacheRepo, SiteExitRepo,
-    SiteScoutRepo,
+    KeptFrom, ResponseCacheEntry, ResponseCacheRepo, RobotsCacheEntry, RobotsCacheRepo,
+    SiteExitRepo, SiteScoutRepo,
 };
 pub use cookies::{HttpCookieRepo, JarCookie};
 pub use events::{BreakerRepo, HealthEventRepo, SelftestRepo};

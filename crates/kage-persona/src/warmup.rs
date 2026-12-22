@@ -242,7 +242,8 @@ impl PersonaManager {
     }
 
     /// Makes one warm-up visit. `Ok(true)` when the visit is done (made,
-    /// or skipped because the site cools for this persona), `Ok(false)`
+    /// or skipped because the site cools for this persona or knows its
+    /// address as a plain exit), `Ok(false)`
     /// when it has to wait.
     async fn warmup_visit(
         &self,
@@ -258,10 +259,17 @@ impl PersonaManager {
         };
         let domain = visit.domain().to_owned();
         let domains = self.domains();
-        if !domains
-            .eligibility(persona, &domain, None)
+        // A site that knows the address as a plain exit is not visited from
+        // it as a person either (F74).
+        if self
+            .store
+            .site_exits()
+            .was_exit_of(persona.id, &domain)
             .await?
-            .is_eligible()
+            || !domains
+                .eligibility(persona, &domain, None)
+                .await?
+                .is_eligible()
         {
             self.visit_done(persona, visit, "skipped", None).await?;
             return Ok(true);
