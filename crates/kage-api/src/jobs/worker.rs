@@ -61,7 +61,8 @@ use kage_core::schedule::queue::Priority;
 use kage_crawl::scope::DenyRules;
 use kage_proxy::CredentialCipher;
 use kage_scheduler::{
-    Arrival, Capture, FetchOrder, FetchReport, INTERRUPTED, JobFetch, Running, SchedulerError, Stop,
+    Arrival, Capture, FetchOrder, FetchReport, INTERRUPTED, JobFetch, Running, SchedulerError,
+    Stop, at_the_proxy,
 };
 use kage_store::StoreError;
 use kage_store::repo::Lease;
@@ -440,7 +441,7 @@ fn later(now: DateTime<Utc>, wait: Duration) -> DateTime<Utc> {
 /// visitor while the others read on (follow-up F54). A hold for anything
 /// else keeps its time: the budget, the bandwidth, the breaker and the
 /// robots file have clocks of their own.
-fn page_ended_on(held: &mut HashMap<String, (DateTime<Utc>, String)>, site: &str) {
+fn page_ended_on(held: &mut HashMap<String, Hold>, site: &str) {
     if held
         .get(site)
         .is_some_and(|(_, reason)| reason == Refusal::NoPersona.as_str())
@@ -511,16 +512,100 @@ fn alone_until<'a>(
         .min_by_key(|(until, _)| *until)
 }
 
+/// A site that is left alone: until when, and what for.
+type Hold = (DateTime<Utc>, String);
+
+/// Leaves `site` alone for an item of it that is taken up again and waits
+/// with it: until the item's time, unless that is over. What an earlier
+/// item said of the site stands: a wait that is as good as over is not to
+/// take the place of a day that is spent.
+fn holds_again(
+    held: &mut HashMap<String, Hold>,
+    site: &str,
+    (until, reason): Hold,
+    now: DateTime<Utc>,
+) {
+    if until > now {
+        held.entry(site.to_owned()).or_insert((until, reason));
+    }
+}
+
+/// Whether a site is left alone because its key's pages of the day are
+/// spent. That stands in the way of a page that is not counted yet, not of
+/// one whose request began: its retry goes on ([`is_counted`], F268).
+fn is_spent((_, reason): &Hold) -> bool {
+    reason == ErrorCode::BudgetExhausted.as_str()
+}
+
+/// Whether the page of `item` was counted against its key's day when its
+/// request began, and it may go at `now`. An item that was itself told that
+/// the day is spent (its request was never written) has a time to come back
+/// that is not over.
+fn is_counted(item: &JobItem, now: DateTime<Utc>) -> bool {
+    item.request_id.is_some() && item.not_before.is_none_or(|until| until <= now)
+}
+
+/// What the items that were put off were told they wait for, until each
+/// comes back from being sent again: as the store keeps it (F268), but for
+/// one that is in the scheduler, which still waits.
+type Told = HashMap<JobItemId, String>;
+
+/// When the first of those of `items` that were counted, and are put off,
+/// may go, and what it was told: what a site whose key's day is spent has
+/// before the day turns.
+fn first_counted<'a>(
+    told: &'a Told,
+    items: impl Iterator<Item = &'a JobItem>,
+    now: DateTime<Utc>,
+) -> Option<(DateTime<Utc>, &'a str)> {
+    items
+        .filter(|item| item.request_id.is_some())
+        .filter_map(|item| {
+            let until = item.not_before.filter(|until| *until > now)?;
+            Some((until, told.get(&item.id).map_or("waiting", String::as_str)))
+        })
+        .min_by_key(|(until, _)| *until)
+}
+
+/// What `item`, which waits to be sent, was told it waits for. One whose
+/// wait was lifted ([`page_lifts_alone`]) waits for that no more.
+fn told_to<'a>(told: &'a Told, item: &JobItem) -> Option<&'a String> {
+    told.get(&item.id).filter(|_| item.not_before.is_some())
+}
+
+/// What an item that is left at its job's deadline says it waited for: what
+/// it was told itself, else what its site is left alone for, else nothing
+/// but its turn (F268: every item said what one wait of the job was for).
+fn expired(told: Option<&String>, held: Option<&Hold>) -> String {
+    let waited_for = told
+        .or(held.map(|(_, reason)| reason))
+        .map_or("waiting", String::as_str);
+    format!("expired: {waited_for}")
+}
+
+/// The same of an item that came back from the scheduler after the
+/// deadline: what the scheduler told it, else what it was told before it
+/// was sent there again.
+fn expired_in_flight(end: &ItemEnd, told: Option<&String>) -> String {
+    match end {
+        ItemEnd::Deferred { reason, .. } => format!("expired: {reason}"),
+        _ => expired(told, None),
+    }
+}
+
 /// A page of a site ended: an item of the site that waits by itself for
 /// the visit of a persona that tried it asks again when the page says that
 /// visit may be over before its time: a persona that did not try it read
 /// the page successfully (the site's pages went to another visitor), or
-/// one that tried it was turned away on it (a block ends that persona's
-/// visit and cools it). Only the attempts made since the page was sent
+/// one that tried it left the site on it: it was turned away (a block ends
+/// that persona's visit and cools it), or its proxy failed, which ends its
+/// visits as well (F268). Only the attempts made since the page was sent
 /// count ([`PageEnd::of`]). A page that one that tried it read, or that
 /// failed for anything else, asks nothing (review of #109). A crawl passes
-/// the pages of the page's own place only. The lift clears the item's `not_before` in memory only: a
-/// worker that takes the job up again finds the stored time.
+/// the pages of the page's own place only; the job's other pages hear of a
+/// failed proxy alone ([`PageEnd::elsewhere`]). The lift clears the item's
+/// `not_before` in memory only: a worker that takes the job up again finds
+/// the stored time.
 fn page_lifts_alone<'a>(
     alone: &mut Alone,
     items: impl Iterator<Item = &'a mut JobItem>,
@@ -532,10 +617,7 @@ fn page_lifts_alone<'a>(
                 && (page
                     .reader
                     .is_some_and(|reader| !wait.tried.contains(&reader))
-                    || page
-                        .blocked
-                        .iter()
-                        .any(|persona| wait.tried.contains(persona)))
+                    || page.gone.iter().any(|persona| wait.tried.contains(persona)))
         });
         if lifted {
             alone.remove(&item.id);
@@ -544,14 +626,18 @@ fn page_lifts_alone<'a>(
     }
 }
 
-/// Who read a page that ended, and who was turned away on it, in the
+/// Who read a page that ended, and who left the site on it, in the
 /// attempts made since it was sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PageEnd {
     /// The persona whose attempt read it, when the last one did.
     reader: Option<PersonaId>,
-    /// The personas whose attempt of it was blocked.
-    blocked: Vec<PersonaId>,
+    /// The personas whose visit ended with their attempt of it: it was
+    /// blocked, or failed at their proxy.
+    gone: Vec<PersonaId>,
+    /// Those of them that failed at their proxy: that ends their visits of
+    /// every site, not of this page's alone.
+    at_proxy: Vec<PersonaId>,
 }
 
 /// The personas that made `attempts`, each once, in their order.
@@ -581,16 +667,30 @@ impl PageEnd {
             .iter()
             .filter(|attempt| attempt.n > since)
             .collect();
+        let of = |ended: &dyn Fn(&kage_core::domain::Attempt) -> bool| -> Vec<PersonaId> {
+            sent.iter()
+                .filter(|attempt| ended(attempt))
+                .filter_map(|attempt| attempt.persona_id)
+                .collect()
+        };
+        let proxy = |attempt: &kage_core::domain::Attempt| at_the_proxy(attempt.reason.as_deref());
         Self {
             reader: sent
                 .last()
                 .filter(|attempt| attempt.outcome.is_success())
                 .and_then(|attempt| attempt.persona_id),
-            blocked: sent
-                .iter()
-                .filter(|attempt| attempt.outcome.is_block())
-                .filter_map(|attempt| attempt.persona_id)
-                .collect(),
+            gone: of(&|attempt| attempt.outcome.is_block() || proxy(attempt)),
+            at_proxy: of(&proxy),
+        }
+    }
+
+    /// What the page says of the job's other sites, and of a crawl's other
+    /// places: that the visits of a persona whose proxy failed are over.
+    fn elsewhere(&self) -> Self {
+        Self {
+            reader: None,
+            gone: self.at_proxy.clone(),
+            at_proxy: self.at_proxy.clone(),
         }
     }
 }
@@ -1438,6 +1538,21 @@ impl Runner {
         self.store().jobs().release(self.lease(), paused).await
     }
 
+    /// Puts an item back in the queue: until the moment given with what it
+    /// was told it waits for, or for its turn alone.
+    async fn defer(
+        &self,
+        item: JobItemId,
+        wait: Option<(DateTime<Utc>, &str)>,
+    ) -> Result<(), StoreError> {
+        let (until, reason) = wait.unzip();
+        self.store()
+            .job_items()
+            .defer(self.lease(), item, until, reason)
+            .await?;
+        Ok(())
+    }
+
     /// Waits until `until`, unless something is said meanwhile. Returns
     /// whether the time passed undisturbed.
     async fn wait_until(&mut self, until: DateTime<Utc>) -> bool {
@@ -1480,22 +1595,31 @@ impl Runner {
     /// that waited for a persona or its site was given a request, and that
     /// request ends with it, so that its result says what ended it instead
     /// of `202 running` for ever (F109).
-    async fn end_queued(&self, state: JobItemState, reason: &str) -> Result<(), StoreError> {
+    ///
+    /// `own` holds what an item says instead of `reason`.
+    async fn end_queued(
+        &self,
+        state: JobItemState,
+        reason: &str,
+        own: &HashMap<JobItemId, String>,
+    ) -> Result<(), StoreError> {
         for item in self.store().job_items().open(self.job.id).await? {
             if item.state == JobItemState::Queued && item.request_id.is_some() {
+                let reason = own.get(&item.id).map_or(reason, String::as_str);
                 self.work.abandon(&item, reason).await?;
             }
         }
         self.store()
             .job_items()
-            .end_queued(self.lease(), state, Some(reason), self.now())
+            .end_queued(self.lease(), state, Some(reason), own, self.now())
             .await?;
         Ok(())
     }
 
     /// Fails everything that is left of a job for one reason.
     async fn fail_all(&mut self, reason: &str) -> Result<(), WorkError> {
-        self.end_queued(JobItemState::Failed, reason).await?;
+        self.end_queued(JobItemState::Failed, reason, &HashMap::new())
+            .await?;
         for item in self.store().job_items().open(self.job.id).await? {
             // Begun by a worker that is gone: its request ends with it.
             self.work.abandon(&item, reason).await?;
@@ -1556,7 +1680,7 @@ impl Runner {
                 // a cancel or a deadline ends it with the others (F109).
                 self.store()
                     .job_items()
-                    .defer(self.lease(), item.id, item.not_before)
+                    .defer(self.lease(), item.id, item.not_before, None)
                     .await?;
                 item.state = JobItemState::Queued;
             }
@@ -1572,11 +1696,14 @@ impl Runner {
             .unwrap_or_else(|| "waiting".to_owned());
         // A site whose next item is not to be taken up yet is left alone.
         // Items that wait by themselves, and what for: the site's other
-        // items go on meanwhile (F240). What an item waited for is not
-        // kept, so one that a persona tried before may have waited for
+        // items go on meanwhile (F240). Whether an item waited by itself is
+        // not kept, so one that a persona tried before may have waited for
         // what is its own: it waits by itself again, and the site's next
-        // item is asked, and told so when the site waits too.
-        let mut held: HashMap<String, (DateTime<Utc>, String)> = HashMap::new();
+        // item is asked, and told so when the site waits too. What it waited
+        // for is what it was told (F268); the job's own reason stands in for
+        // one that was put off before that was written down.
+        let mut told = self.store().job_items().waits(job).await?;
+        let mut held: HashMap<String, Hold> = HashMap::new();
         let mut alone: Alone = HashMap::new();
         let now = self.now();
         for (site, queue) in &queues {
@@ -1584,12 +1711,13 @@ impl Runner {
                 let Some(until) = item.not_before.filter(|until| *until > now) else {
                     continue;
                 };
+                let reason = told.get(&item.id).unwrap_or(&waited_for).clone();
                 let attempts = self.work.attempts_of(item.request_id).await?;
-                let Some(wait) = AloneWait::of(waited_for.clone(), &attempts) else {
-                    held.insert(site.clone(), (until, waited_for.clone()));
-                    break;
-                };
-                alone.insert(item.id, wait);
+                if let Some(wait) = AloneWait::of(reason.clone(), &attempts) {
+                    alone.insert(item.id, wait);
+                } else {
+                    holds_again(&mut held, site, (until, reason), now);
+                }
             }
         }
         let mut running: HashMap<String, u32> = HashMap::new();
@@ -1598,16 +1726,18 @@ impl Runner {
 
         loop {
             if let Some(ending) = self.ending() {
-                let reason = held
-                    .values()
-                    .map(|(_, reason)| reason.as_str())
-                    .chain(alone.values().map(|wait| wait.reason.as_str()))
-                    .next()
-                    .unwrap_or("waiting")
-                    .to_owned();
-                return self
-                    .end_batch(ending, set, &mut visitors, most, &reason)
-                    .await;
+                let mut own = HashMap::new();
+                if ending == Ending::Expired {
+                    for (site, item) in queues
+                        .iter()
+                        .flat_map(|(site, queue)| queue.iter().map(move |item| (site, item)))
+                    {
+                        let said = expired(told_to(&told, item), held.get(site));
+                        own.insert(item.id, said);
+                    }
+                }
+                let own = (&own, &told);
+                return self.end_batch(ending, set, &mut visitors, most, own).await;
             }
             let now = self.now();
             let mut starved = false;
@@ -1617,14 +1747,17 @@ impl Runner {
                     if in_flight >= most || queue.is_empty() {
                         break;
                     }
-                    if held.get(site).is_some_and(|(until, _)| *until > now) {
+                    let waits = held.get(site).filter(|(until, _)| *until > now);
+                    if waits.is_some_and(|wait| !is_spent(wait)) {
                         break;
                     }
-                    // The first item in order that does not wait by itself.
-                    let Some(next) = queue
-                        .iter()
-                        .position(|item| !waits_alone(&alone, item, now))
-                    else {
+                    // The first item in order that does not wait by itself;
+                    // while the key's day is spent, of those it was counted
+                    // on (F268).
+                    let spent = waits.is_some();
+                    let Some(next) = queue.iter().position(|item| {
+                        !waits_alone(&alone, item, now) && (!spent || is_counted(item, now))
+                    }) else {
                         break;
                     };
                     let Ok(place) = Arc::clone(&self.hub().in_flight).try_acquire_owned() else {
@@ -1635,7 +1768,9 @@ impl Runner {
                         break;
                     };
                     alone.remove(&item.id);
-                    held.remove(site);
+                    if !spent {
+                        held.remove(site);
+                    }
                     *running.entry(site.clone()).or_default() += 1;
                     let known = named.then(|| Visitors {
                         known: visitors.get(site).cloned().unwrap_or_default(),
@@ -1658,12 +1793,18 @@ impl Runner {
             // item waits by itself may go.
             // What it is told with it is what that first wait is for: a
             // held site's own, not that of an item of it that waits by
-            // itself for longer or shorter (review of #109).
+            // itself for longer or shorter (review of #109), but where the
+            // key's day is spent: one that was counted goes before the day
+            // turns (F268).
             let next = queues
                 .iter()
                 .filter(|(site, _)| running.get(*site).copied().unwrap_or(0) < most)
                 .filter_map(|(site, queue)| match held.get(site) {
-                    Some((until, reason)) => Some((*until, reason.as_str())),
+                    Some(wait) => {
+                        let own = first_counted(&told, queue.iter(), now)
+                            .filter(|(until, _)| is_spent(wait) && *until < wait.0);
+                        Some(own.unwrap_or((wait.0, wait.1.as_str())))
+                    }
                     None => alone_until(&alone, queue.iter(), now),
                 })
                 .min_by_key(|(until, _)| *until)
@@ -1697,7 +1838,7 @@ impl Runner {
                     if let Some(count) = running.get_mut(&ended.site) {
                         *count = count.saturating_sub(1);
                     }
-                    let waits = (&mut held, &mut alone);
+                    let waits = (&mut held, &mut alone, &mut told);
                     // A lease taken over ends the batch at the top of the
                     // loop, with what is in the scheduler waited for (F249).
                     let back = self.item_back(ended, &mut queues, waits, &mut visitors, most).await;
@@ -1714,7 +1855,7 @@ impl Runner {
         &self,
         ended: Ended,
         queues: &mut BTreeMap<String, VecDeque<JobItem>>,
-        (held, alone): (&mut HashMap<String, (DateTime<Utc>, String)>, &mut Alone),
+        (held, alone, told): (&mut HashMap<String, Hold>, &mut Alone, &mut Told),
         visitors: &mut HashMap<String, Vec<PersonaId>>,
         most: u32,
     ) -> Result<(), WorkError> {
@@ -1724,12 +1865,16 @@ impl Runner {
             end,
             since,
         } = ended;
+        told.remove(&item.id);
         match end {
             ItemEnd::Finished(report) => {
                 page_ended_on(held, &site);
+                let page = PageEnd::of(&report, since);
                 if let Some(queue) = queues.get_mut(&site) {
-                    page_lifts_alone(alone, queue.iter_mut(), &PageEnd::of(&report, since));
+                    page_lifts_alone(alone, queue.iter_mut(), &page);
                 }
+                let others = queues.values_mut().flatten();
+                page_lifts_alone(alone, others, &page.elsewhere());
                 let known = visitors.entry(site).or_default();
                 if Self::learn(known, &report, most) {
                     self.store()
@@ -1769,12 +1914,10 @@ impl Runner {
                 alone: own,
             } => {
                 let until = until.unwrap_or_else(|| later(self.now(), default_wait(&reason)));
-                self.store()
-                    .job_items()
-                    .defer(self.lease(), item.id, Some(until))
-                    .await?;
+                self.defer(item.id, Some((until, &reason))).await?;
                 item.state = JobItemState::Queued;
                 item.not_before = Some(until);
+                told.insert(item.id, reason.clone());
                 // Its retry waits for a persona the site's other items need
                 // not wait for (the end of the visit of the one that tried
                 // it): they go on, it keeps its place and goes once its
@@ -1797,10 +1940,7 @@ impl Runner {
             }
             ItemEnd::Stopped => {
                 // Nobody asked it to stop yet: it waits its turn again.
-                self.store()
-                    .job_items()
-                    .defer(self.lease(), item.id, None)
-                    .await?;
+                self.defer(item.id, None).await?;
                 item.state = JobItemState::Queued;
                 put_back(queues.entry(site).or_default(), item, |item| item.seq);
             }
@@ -1817,14 +1957,14 @@ impl Runner {
         mut set: JoinSet<Ended>,
         visitors: &mut HashMap<String, Vec<PersonaId>>,
         most: u32,
-        waited_for: &str,
+        (own, told): (&HashMap<JobItemId, String>, &Told),
     ) -> Result<(), WorkError> {
         let _ = self.stop.send(true);
         let lease = self.lease();
-        let expired = format!("expired: {waited_for}");
         let (state, reason) = match ending {
             Ending::Cancelled => (JobItemState::Cancelled, "cancelled"),
-            Ending::Expired => (JobItemState::Failed, expired.as_str()),
+            // What each waited for is in `own`.
+            Ending::Expired => (JobItemState::Failed, "expired: waiting"),
             Ending::Shutdown | Ending::Lost => (JobItemState::Queued, ""),
         };
         // A lease taken over while the batch ends turns the end into a
@@ -1833,7 +1973,7 @@ impl Runner {
         let mut ending = ending;
         if matches!(ending, Ending::Cancelled | Ending::Expired) {
             let ended = self
-                .end_queued(state, reason)
+                .end_queued(state, reason, own)
                 .await
                 .map_err(WorkError::from);
             if self.kept(ended)?.is_none() {
@@ -1884,19 +2024,21 @@ impl Runner {
                         self.finish_item(item, JobItemState::Failed, outcome, Some(error))
                             .await?;
                     }
-                    (Ending::Shutdown, ItemEnd::Deferred { until, .. }) => {
-                        self.store()
-                            .job_items()
-                            .defer(lease, item.id, until)
-                            .await?;
+                    (Ending::Shutdown, ItemEnd::Deferred { until, reason, .. }) => {
+                        // Told no time, it goes again at once: it waits for
+                        // nothing.
+                        let wait = until.map(|until| (until, reason.as_str()));
+                        self.defer(item.id, wait).await?;
                     }
                     (Ending::Shutdown, ItemEnd::Stopped) => {
-                        self.store().job_items().defer(lease, item.id, None).await?;
+                        self.defer(item.id, None).await?;
                     }
-                    (
-                        Ending::Cancelled | Ending::Expired,
-                        ItemEnd::Deferred { .. } | ItemEnd::Stopped,
-                    ) => {
+                    (Ending::Expired, end @ (ItemEnd::Deferred { .. } | ItemEnd::Stopped)) => {
+                        let said = expired_in_flight(&end, told.get(&item.id));
+                        self.work.abandon(&item, &said).await?;
+                        self.finish_item(item, state, None, Some(said)).await?;
+                    }
+                    (Ending::Cancelled, ItemEnd::Deferred { .. } | ItemEnd::Stopped) => {
                         self.work.abandon(&item, reason).await?;
                         self.finish_item(item, state, None, Some(reason.to_owned()))
                             .await?;
@@ -2001,6 +2143,12 @@ impl Runner {
     #[allow(clippy::too_many_lines)] // One flow from its stored steps to its written items.
     async fn flow(&mut self) -> Result<(), WorkError> {
         let job = self.job.id;
+        // A worker that went away in the middle of a wait gave the job back
+        // with no reason: its items have it (F268).
+        if self.job.paused_reason.is_none() {
+            let told = self.store().job_items().waits(job).await?;
+            self.job.paused_reason = told.into_values().next();
+        }
         loop {
             let open = self.store().job_items().open(job).await?;
             let Some(first) = open.first() else {
@@ -2096,10 +2244,7 @@ impl Runner {
                 ItemEnd::Deferred { reason, until, .. } => {
                     let until = until.unwrap_or_else(|| later(self.now(), default_wait(&reason)));
                     for item in &open {
-                        self.store()
-                            .job_items()
-                            .defer(self.lease(), item.id, Some(until))
-                            .await?;
+                        self.defer(item.id, Some((until, &reason))).await?;
                     }
                     if until > later(self.now(), HOLD) {
                         self.release(Some((until, &reason))).await?;
@@ -2129,10 +2274,7 @@ impl Runner {
             Ending::Lost => return Ok(()),
             Ending::Shutdown => {
                 for item in &open {
-                    self.store()
-                        .job_items()
-                        .defer(self.lease(), item.id, None)
-                        .await?;
+                    self.defer(item.id, None).await?;
                 }
                 return Ok(self.release(None).await?);
             }
@@ -2678,31 +2820,16 @@ async fn carried(
             let until = deferred
                 .retry_at
                 .filter(|_| deferred.reason != Refusal::ShuttingDown);
-            match runner
-                .store()
-                .job_items()
-                .defer(runner.lease(), item.id, until)
-                .await
-            {
-                Ok(_) => {
-                    runner
-                        .release(until.map(|until| (until, deferred.reason.as_str())))
-                        .await
-                }
+            let wait = until.map(|until| (until, deferred.reason.as_str()));
+            match runner.defer(item.id, wait).await {
+                Ok(()) => runner.release(wait).await,
                 Err(error) => Err(error),
             }
         }
-        Ok(JobFetch::Stopped) | Err(_) => {
-            match runner
-                .store()
-                .job_items()
-                .defer(runner.lease(), item.id, None)
-                .await
-            {
-                Ok(_) => runner.release(None).await,
-                Err(error) => Err(error),
-            }
-        }
+        Ok(JobFetch::Stopped) | Err(_) => match runner.defer(item.id, None).await {
+            Ok(()) => runner.release(None).await,
+            Err(error) => Err(error),
+        },
     };
     match written {
         Ok(()) => {}
@@ -2731,8 +2858,10 @@ mod tests {
     use std::collections::HashMap;
 
     use super::{
-        Alone, AloneWait, ItemEnd, JobsHub, PageEnd, Signal, alone_until, default_wait, error_of,
-        later, page_ended_on, page_lifts_alone, put_back, raise, scout_unknown, waits_alone,
+        Alone, AloneWait, Hold, ItemEnd, JobsHub, PageEnd, Signal, Told, alone_until, default_wait,
+        error_of, expired, expired_in_flight, first_counted, holds_again, is_counted, is_spent,
+        later, page_ended_on, page_lifts_alone, put_back, raise, scout_unknown, told_to,
+        waits_alone,
     };
     use kage_core::domain::{JobItem, JobItemState};
     use kage_core::ids::{JobId, JobItemId, PersonaId};
@@ -2934,13 +3063,14 @@ mod tests {
             alone.insert(retry.id, wait("no_persona", &[earlier, visitor]));
             (vec![retry, item(2, until)], alone)
         };
-        let page = |reader: Option<PersonaId>, blocked: &[PersonaId]| PageEnd {
+        let page = |reader: Option<PersonaId>, gone: &[PersonaId]| PageEnd {
             reader,
-            blocked: blocked.to_vec(),
+            gone: gone.to_vec(),
+            at_proxy: Vec::new(),
         };
 
         let (mut items, mut alone) = fresh();
-        for (reader, blocked) in [
+        for (reader, gone) in [
             // The visitor read the page: its visit goes on.
             (Some(visitor), &[][..]),
             // Another one that tried it read it.
@@ -2950,19 +3080,19 @@ mod tests {
             // One that never tried it was turned away.
             (Some(visitor), &[other][..]),
         ] {
-            page_lifts_alone(&mut alone, items.iter_mut(), &page(reader, blocked));
-            assert_eq!(alone.len(), 1, "{reader:?} {blocked:?}");
+            page_lifts_alone(&mut alone, items.iter_mut(), &page(reader, gone));
+            assert_eq!(alone.len(), 1, "{reader:?} {gone:?}");
             assert_eq!(items[0].not_before, until);
         }
 
-        for (reader, blocked) in [
+        for (reader, gone) in [
             (Some(other), &[][..]),
             (Some(visitor), &[visitor][..]),
             (Some(other), &[earlier][..]),
         ] {
             let (mut items, mut alone) = fresh();
-            page_lifts_alone(&mut alone, items.iter_mut(), &page(reader, blocked));
-            assert!(alone.is_empty(), "{reader:?} {blocked:?}");
+            page_lifts_alone(&mut alone, items.iter_mut(), &page(reader, gone));
+            assert!(alone.is_empty(), "{reader:?} {gone:?}");
             assert_eq!(items[0].not_before, None);
             // An item that waits with its site keeps its time.
             assert_eq!(items[1].not_before, until);
@@ -2970,15 +3100,97 @@ mod tests {
 
         // Review of #113: a request under way elsewhere waits for the other
         // worker's attempt, which no page here ends: nothing lifts it.
-        for (reader, blocked) in [(Some(other), &[][..]), (None, &[visitor][..])] {
+        for (reader, gone) in [(Some(other), &[][..]), (None, &[visitor][..])] {
             let retry = item(1, until);
             let mut alone: Alone = HashMap::new();
             alone.insert(retry.id, wait(super::UNDER_WAY, &[visitor]));
             let mut items = [retry];
-            page_lifts_alone(&mut alone, items.iter_mut(), &page(reader, blocked));
-            assert_eq!(alone.len(), 1, "{reader:?} {blocked:?}");
+            page_lifts_alone(&mut alone, items.iter_mut(), &page(reader, gone));
+            assert_eq!(alone.len(), 1, "{reader:?} {gone:?}");
             assert_eq!(items[0].not_before, until);
         }
+    }
+
+    /// F268: while a key's day is spent, only an item whose page was counted
+    /// may go, each at its own time, and an item left at the deadline says
+    /// what it was told itself, else what its site is left alone for.
+    #[test]
+    fn a_spent_day_holds_only_what_was_not_counted() {
+        let now = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
+        let at = |minutes| Some(now + chrono::Duration::minutes(minutes));
+        let counted = |seq, until| JobItem {
+            request_id: Some(kage_core::ids::RequestId::new()),
+            ..item(seq, until)
+        };
+        let (fresh, due, soon, late) = (
+            item(1, None),
+            counted(2, at(-1)),
+            counted(3, at(10)),
+            counted(4, at(20)),
+        );
+        assert!(!is_counted(&fresh, now));
+        assert!(is_counted(&due, now));
+        assert!(!is_counted(&soon, now));
+
+        let told: Told = HashMap::from([
+            (soon.id, "no_persona".to_owned()),
+            (late.id, "domain_paused".to_owned()),
+        ]);
+        let items = [fresh, due, late, soon];
+        assert_eq!(
+            first_counted(&told, items.iter(), now),
+            Some((at(10).unwrap(), "no_persona"))
+        );
+        assert_eq!(first_counted(&told, items[..2].iter(), now), None);
+
+        let spent = (now, "budget_exhausted".to_owned());
+        assert!(is_spent(&spent));
+        assert!(!is_spent(&(now, "no_persona".to_owned())));
+        let own = told.get(&items[3].id);
+        assert_eq!(expired(own, Some(&spent)), "expired: no_persona");
+        assert_eq!(expired(None, Some(&spent)), "expired: budget_exhausted");
+        assert_eq!(expired(None, None), "expired: waiting");
+
+        // A wait that was lifted is over; the time of one that is not may
+        // have passed.
+        let mut late = items[2].clone();
+        assert_eq!(told_to(&told, &late), told.get(&late.id));
+        assert!(told_to(&told, &late).is_some());
+        late.not_before = None;
+        assert_eq!(told_to(&told, &late), None);
+
+        // One that was in the scheduler at the deadline: what that said,
+        // else what it was told before it was sent there.
+        let own = told.get(&items[3].id);
+        let end = ItemEnd::Deferred {
+            reason: "domain_paused".to_owned(),
+            until: None,
+            alone: false,
+        };
+        assert_eq!(expired_in_flight(&end, own), "expired: domain_paused");
+        let end = ItemEnd::Stopped;
+        assert_eq!(expired_in_flight(&end, own), "expired: no_persona");
+        assert_eq!(expired_in_flight(&end, None), "expired: waiting");
+    }
+
+    /// F268: a job taken up again whose key's day is spent keeps to that,
+    /// whatever the site's other items were told: a crawl comes back for a
+    /// retry whose time is just over, and forgot the day for it.
+    #[test]
+    fn a_wait_that_is_over_does_not_take_the_place_of_a_spent_day() {
+        let now = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
+        let at = |minutes| now + chrono::Duration::minutes(minutes);
+        let spent = (at(600), "budget_exhausted".to_owned());
+        let mut held: HashMap<String, Hold> = HashMap::new();
+        for over in [at(-1), now] {
+            holds_again(&mut held, "a.test", (over, "no_persona".to_owned()), now);
+            assert!(held.is_empty(), "{held:?}");
+        }
+        holds_again(&mut held, "a.test", spent.clone(), now);
+        for wait in [at(-1), at(10)] {
+            holds_again(&mut held, "a.test", (wait, "no_persona".to_owned()), now);
+        }
+        assert_eq!(held, HashMap::from([("a.test".to_owned(), spent)]));
     }
 
     /// An attempt of a test request: its number, persona and outcome.
@@ -3020,7 +3232,8 @@ mod tests {
         let (first, second, third) = (PersonaId::new(), PersonaId::new(), PersonaId::new());
         let nobody = PageEnd {
             reader: None,
-            blocked: Vec::new(),
+            gone: Vec::new(),
+            at_proxy: Vec::new(),
         };
 
         let read = [
@@ -3030,7 +3243,9 @@ mod tests {
         ];
         let page = PageEnd::of_attempts(&read, 0);
         assert_eq!(page.reader, Some(third));
-        assert_eq!(page.blocked, [first]);
+        assert_eq!(page.gone, [first]);
+        // Neither says anything of another site.
+        assert_eq!(page.elsewhere(), nobody);
 
         // A last attempt that failed read nothing, a block or not.
         let page = PageEnd::of_attempts(
@@ -3041,15 +3256,33 @@ mod tests {
             0,
         );
         assert_eq!(page.reader, None);
-        assert_eq!(page.blocked, [second]);
+        assert_eq!(page.gone, [second]);
         let page = PageEnd::of_attempts(&[attempt(1, Some(first), Outcome::Timeout)], 0);
         assert_eq!(page, nobody);
+
+        // A failure at its proxy ends a persona's visit as a block does,
+        // one at the site does not (F268).
+        let failed = |persona, reason: &str| kage_core::domain::Attempt {
+            reason: Some(reason.to_owned()),
+            ..attempt(1, Some(persona), Outcome::ProviderError)
+        };
+        for reason in ["proxy_failed", "proxy_not_usable"] {
+            let page = PageEnd::of_attempts(&[failed(first, reason)], 0);
+            assert_eq!(page.reader, None);
+            assert_eq!(page.gone, [first], "{reason}");
+            // Its visits of every site are over.
+            assert_eq!(page.elsewhere(), page, "{reason}");
+        }
+        assert_eq!(
+            PageEnd::of_attempts(&[failed(first, "store_unavailable")], 0),
+            nobody
+        );
 
         // Sent again after two attempts: the block of the first send is
         // of before (review of #117).
         let page = PageEnd::of_attempts(&read, 2);
         assert_eq!(page.reader, Some(third));
-        assert_eq!(page.blocked, Vec::<PersonaId>::new());
+        assert_eq!(page.gone, Vec::<PersonaId>::new());
         // Sent again after all three, and refused before any attempt.
         assert_eq!(PageEnd::of_attempts(&read, 3), nobody);
 

@@ -2667,12 +2667,23 @@ What the round's fixes, reviews and runs found:
   keyed operation). Left as it was: a statement already sent on a
   connection in use, which the 8 s bound, and a TCP connect under way at
   the fence, which `database.connect_timeout` bounds.
-- **F268 (low):** of a job's retry that waits by itself: a proxy's failure
-  does not end the wait; a crawl whose visitor changes asks once more; a
+- **F268 (low, fixed after 2.2.0 by the jobs lane):** of a job's retry that
+  waits by itself: a proxy's failure does not end the wait; a crawl whose visitor changes asks once more; a
   counted retry waits with a site whose budget is held; the expired reason
   is the job's and not the item's; the attempt of a writer that lost its
   lease is missing from the metrics; a cached fetch is not counted to a
-  key's carried cap (#109's, #113's and #117's reviews).
+  key's carried cap (#109's, #113's and #117's reviews). *Fixed: a failure
+  at its visitor's proxy, on any site of the job, asks the retry again; a retry goes while its key's
+  day is spent, since its page was counted when it was first sent; what an
+  item waits for is stored with it (migration 0025) and is what it says at
+  the deadline and after the job changed hands; an attempt is counted before
+  its record is written. A crawl's retry is asked again once when its
+  visitor leaves, not twice: #117 had resolved it, and a test now holds it.
+  Left as it is: a fetch the cache answers is not checked against the
+  carried cap. It can be carried only when the entry goes away between the
+  acceptance and the fetch; it then counts for the key's next fetches as
+  any other, and to refuse it in the middle of its wait is what the owner
+  ruled out (L2).*
 - **F269 (low, documented and guarded by the server-store lane):** an index is created without `CONCURRENTLY` and holds the
   table's writes while the server starts, which matters on a large `jobs`
   (#109's review). `0021_jobs_open_carried_idx` stays as 2.1.0 shipped it
@@ -2926,12 +2937,14 @@ What the round's fixes, reviews and runs found:
 - **F288 (low, fixed after 2.1.0):** a unit test of Firefox's prints (F262)
   wanted two readings of one clock to be the same millisecond, and failed
   once on CI ([Serpe-nt/Kage#139](https://github.com/Serpe-nt/Kage/pull/139)). It wants them in order now, within a second.
-- **F289 (low):** a job's page that ends `redirect_scout` while no other
-  persona for it is ready makes the job hold every page of that site,
+- **F289 (low, fixed after 2.2.0 by the jobs lane):** a job's page that ends
+  `redirect_scout` while no other persona for it is ready makes the job hold every page of that site,
   though only this page has to avoid the scout: `alone` in the pipeline
   looks at the personas that tried the page, and a stop at a redirect
   names none. Pages wait longer; none goes to a wrong persona (found by
-  the level 1 lane, 2026-12-22, by reading).
+  the level 1 lane, 2026-12-22, by reading). *Fixed: a request with an
+  attempt that stopped so waits by itself, and the scout it stopped for
+  stays kept out of it whatever its later attempts came to.*
 - **F290 (low):** a page that opens an app's link (`tel:`, `zoommtg:`)
   before its own `load` never gets that `load`, in both engines, so the
   attempt runs to its timeout with the page's status 200 (found by the

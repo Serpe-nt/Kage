@@ -50,6 +50,21 @@ version's date is the day, in UTC, its tag was made.
   for its own key's. The limits hold as before when jobs arrive at once.
   A job that is wrong and also over a limit is now answered `429
   jobs_limited` instead of what is wrong with it.
+- **A job's retry waits no longer than it has to (F268, F289).** A retry
+  that waits for its visitor's visit to end is asked again when that
+  visitor's proxy fails, on whatever site of the job, as when the site
+  blocks it. A retry goes on while
+  its key's daily page budget is spent: its page was counted when it was
+  first sent. A page that stopped at a redirect to a site its persona
+  scouts (`redirect_scout`) waits by itself, and no longer holds the
+  site's other pages of the job. It never goes to that persona again;
+  before, it could after a later attempt of somebody else's had failed.
+- **An item says what it waited for itself (F268).** `expired: <reason>`
+  named what one wait of the job was for, whatever the item waited for. The
+  reason is now stored with each item (migration 0025, one column) and
+  survives a restart.
+- **`kage_attempts_total` counts an attempt whose record was refused
+  (F268)**, as that of a server whose job another had taken over.
 
 ## [2.2.0] - 2026-12-23
 

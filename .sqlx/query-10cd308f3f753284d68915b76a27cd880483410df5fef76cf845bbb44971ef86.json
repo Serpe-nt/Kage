@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE job_items\n             SET state = $2, request_id = $3, error = $4, started_at = $5, finished_at = $6,\n                 outcome = $7, output = $8, not_before = NULL,\n                 waits_for = NULL\n             WHERE id = $1 AND job_id = $9 AND state IN ('queued', 'running')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "Text",
+        "Jsonb",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "10cd308f3f753284d68915b76a27cd880483410df5fef76cf845bbb44971ef86"
+}

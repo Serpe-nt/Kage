@@ -64,7 +64,7 @@ pub use pipeline::{
     CANCELLED, CachePlan, Canceller, Capture, CrawlReading, Deferred, FetchOrder, FetchReport,
     INTERRUPTED, JOB_PATIENCE, JobFetch, Kept, NewScout, PacingReport, Peek, Pipeline,
     PipelineSettings, ROBOTS_NO_SCOUT, ROBOTS_UNAVAILABLE, ReadLink, RobotsRead, Running,
-    SESSION_PERSONA_CONFLICT, ScoutNeed, Stop, Synchronous, WoundDown,
+    SESSION_PERSONA_CONFLICT, ScoutNeed, Stop, Synchronous, WoundDown, at_the_proxy,
 };
 pub use robots::{Conflict, RobotsSettings, RobotsWish};
 pub use scheduler::{Grant, PlainGrant, Refused, Scheduler, SchedulerGate};

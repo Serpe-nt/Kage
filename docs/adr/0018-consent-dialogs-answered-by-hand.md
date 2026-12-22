@@ -97,8 +97,9 @@ essential unless the site's policy says to accept.
 5. **Where the answer is kept.** By the site, in the persona's own
    profile: the cookie or local storage entry the platform writes on the
    click lives in the persistent browser profile like every other cookie,
-   so the next visit sees no dialog. Kage keeps no table of answers;
-   migration 0025, reserved for one, stays unused.
+   so the next visit sees no dialog. Kage keeps no table of answers
+   (migration 0025, once set aside for one, went to F268: what a job's
+   item waits for).
 6. **Who answers.** Human visits at level 3 and warm-up visits, each as
    the site's own policy says (owner, 2026-12-21: "Level 3 only": human
    visits and warm-up visits answer the dialog; level 2 visits stay

@@ -9,6 +9,8 @@
 
 mod common;
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, Duration, Utc};
 use common::{TestDb, now};
 use kage_core::domain::{
@@ -438,15 +440,25 @@ async fn the_counters_of_a_job_move_with_its_items_and_never_twice() {
             .unwrap()
     );
     let wait_until = start + Duration::minutes(30);
-    assert!(repo.defer(held, all[0].id, Some(wait_until)).await.unwrap());
+    assert!(
+        repo.defer(held, all[0].id, Some(wait_until), Some("no_persona"))
+            .await
+            .unwrap()
+    );
     let deferred = &repo.open(parent.id).await.unwrap()[0];
     assert_eq!(
         (deferred.state, deferred.not_before, deferred.claims),
         (JobItemState::Queued, Some(wait_until), 1)
     );
     assert_eq!(deferred.request_id, Some(request.id));
+    // What it waits for is kept beside its time, until it is taken up.
+    assert_eq!(
+        repo.waits(parent.id).await.unwrap(),
+        HashMap::from([(all[0].id, "no_persona".to_owned())])
+    );
     let later = start + Duration::minutes(31);
     assert!(repo.start(held, all[0].id, None, later).await.unwrap());
+    assert_eq!(repo.waits(parent.id).await.unwrap(), HashMap::new());
     let running = &repo.open(parent.id).await.unwrap()[0];
     assert_eq!(
         (running.state, running.not_before, running.claims),
@@ -492,7 +504,13 @@ async fn the_counters_of_a_job_move_with_its_items_and_never_twice() {
     // A cancel ends what waits, and leaves what is being worked.
     assert!(repo.start(held, all[2].id, None, later).await.unwrap());
     let cancelled = repo
-        .end_queued(held, JobItemState::Cancelled, Some("cancelled"), later)
+        .end_queued(
+            held,
+            JobItemState::Cancelled,
+            Some("cancelled"),
+            &HashMap::new(),
+            later,
+        )
         .await
         .unwrap();
     assert_eq!(cancelled.items_cancelled, 2);
@@ -1356,7 +1374,7 @@ async fn a_worker_whose_lease_was_taken_over_writes_nothing_of_the_job() {
     grown.id = JobItemId::new();
     lost(items.append(old, &grown).await.unwrap_err());
     lost(items.start(old, all[1].id, None, after).await.unwrap_err());
-    lost(items.defer(old, all[0].id, None).await.unwrap_err());
+    lost(items.defer(old, all[0].id, None, None).await.unwrap_err());
     let mut done = items_before[0].clone();
     done.state = JobItemState::Succeeded;
     done.outcome = Some(Outcome::Ok);
@@ -1364,7 +1382,13 @@ async fn a_worker_whose_lease_was_taken_over_writes_nothing_of_the_job() {
     lost(items.finish(old, &done).await.unwrap_err());
     lost(
         items
-            .end_queued(old, JobItemState::Cancelled, Some("cancelled"), after)
+            .end_queued(
+                old,
+                JobItemState::Cancelled,
+                Some("cancelled"),
+                &HashMap::new(),
+                after,
+            )
             .await
             .unwrap_err(),
     );
@@ -1392,7 +1416,7 @@ async fn a_worker_whose_lease_was_taken_over_writes_nothing_of_the_job() {
             .unwrap()
             .is_some()
     );
-    assert!(items.defer(new, all[0].id, None).await.unwrap());
+    assert!(items.defer(new, all[0].id, None, None).await.unwrap());
     frontier.save(new, &[read]).await.unwrap();
     jobs.set_crawl(new, &serde_json::json!({ "begun": 1 }))
         .await
@@ -1488,7 +1512,7 @@ async fn a_write_under_way_when_the_lease_changes_hands_writes_nothing() {
                         .await
                 }
                 "begin an item" => items.start(old, queued.id, None, start).await.map(|_| ()),
-                "give an item back" => items.defer(old, running.id, None).await.map(|_| ()),
+                "give an item back" => items.defer(old, running.id, None, None).await.map(|_| ()),
                 "add an item" => {
                     let mut grown = queued;
                     grown.id = JobItemId::new();
@@ -2077,4 +2101,53 @@ async fn a_page_of_items_comes_with_all_that_is_stored_of_their_requests() {
         .await
         .unwrap();
     assert_eq!(page, expected[1..3]);
+}
+
+/// F268: items a job's deadline ends say each what it waited for itself;
+/// one nothing is said of says what the job says. What is not of the job,
+/// or not waiting, is not touched by what is said of it.
+#[tokio::test]
+async fn queued_items_end_each_with_its_own_error() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let start = now();
+    let parent = job(key.id, start, 4);
+    let all = items(
+        &parent,
+        &["a.example", "a.example", "b.example", "b.example"],
+    );
+    db.store.jobs().create(&parent, &all, start).await.unwrap();
+    let repo = db.store.job_items();
+    let held = common::hold(&db.store, parent.id, start).await;
+    assert!(repo.start(held, all[3].id, None, start).await.unwrap());
+    let own = HashMap::from([
+        (all[0].id, "expired: no_persona".to_owned()),
+        (all[1].id, "expired: budget_exhausted".to_owned()),
+        (all[3].id, "expired: domain_paused".to_owned()),
+        (JobItemId::new(), "expired: nobody's".to_owned()),
+    ]);
+    let after = repo
+        .end_queued(
+            held,
+            JobItemState::Failed,
+            Some("expired: waiting"),
+            &own,
+            start,
+        )
+        .await
+        .unwrap();
+    assert_eq!((after.items_failed, after.items_pending()), (3, 1));
+    let listed = repo.list(parent.id, None, 10).await.unwrap();
+    assert_eq!(
+        listed
+            .iter()
+            .map(|item| (item.state, item.error.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            (JobItemState::Failed, Some("expired: no_persona")),
+            (JobItemState::Failed, Some("expired: budget_exhausted")),
+            (JobItemState::Failed, Some("expired: waiting")),
+            (JobItemState::Running, None),
+        ]
+    );
 }
