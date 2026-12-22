@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 
-import type { DriverPage } from '@kage/engine-core';
+import { READ_TITLE, readDocument, type DriverPage } from '@kage/engine-core';
 import type { CDPSession, Page } from 'patchright';
 
 /**
@@ -76,14 +76,6 @@ export interface PageReaderOptions {
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 const firstLine = (text: string) => text.split('\n')[0] ?? '';
-
-/** The document as the driver serializes it: the doctype and the root element. */
-const READ_CONTENT = `(() => {
-  let html = '';
-  if (document.doctype) html = new XMLSerializer().serializeToString(document.doctype);
-  if (document.documentElement) html += document.documentElement.outerHTML;
-  return html;
-})()`;
 
 /**
  * Reads the main frame of one page over a debugger session of the engine's
@@ -210,14 +202,14 @@ export class PageReader {
     );
   }
 
-  /** The title of the document. */
+  /** The title of the document, up to the length the contract names. */
   title(): Promise<string> {
-    return this.evaluate<string>('document.title');
+    return this.evaluate<string>(READ_TITLE);
   }
 
-  /** The document as markup, doctype included. */
-  content(): Promise<string> {
-    return this.evaluate<string>(READ_CONTENT);
+  /** The document as markup, doctype included, or a first part of more than `maxBytes` bytes. */
+  content(maxBytes: number, signal?: AbortSignal): Promise<string> {
+    return readDocument((expression) => this.evaluate(expression), maxBytes, signal);
   }
 
   /**
@@ -289,7 +281,7 @@ export function pageWithReader(
   return {
     url: () => driver.url(),
     title: () => reader.title(),
-    content: () => reader.content(),
+    content: (maxBytes, signal) => reader.content(maxBytes, signal),
     evaluate: <T>(expression: string) => reader.evaluate<T>(expression),
     waitForSelector: (selector, options) => reader.waitForSelector(selector, options),
     mainFrame: () => driver.mainFrame(),

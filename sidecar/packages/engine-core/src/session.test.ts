@@ -33,6 +33,7 @@ import { SeededRandom } from './seeded-random.js';
 import {
   PageMoved,
   PageSession,
+  READ_DOCUMENT_URI,
   entriesToGoBack,
   errorPageTarget,
   plainAddress,
@@ -1236,7 +1237,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
         };
         tabs.evaluated += 1;
         tabs.reads.push({ tab: number, what: expression });
-        if (holdFor > 0 && expression === 'document.documentURI') {
+        if (holdFor > 0 && expression === READ_DOCUMENT_URI) {
           // The first look at the document takes its time (F252).
           const ms = holdFor;
           holdFor = 0;
@@ -1260,7 +1261,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
             return Promise.reject(new Error(readFailure));
           }
         }
-        if (expression === 'document.documentURI' && Date.now() < tabs.mute) {
+        if (expression === READ_DOCUMENT_URI && Date.now() < tabs.mute) {
           return Promise.reject(new Error('page.evaluate: Execution context was destroyed'));
         }
         if (expression.includes("getEntriesByType('navigation')")) {
@@ -1275,7 +1276,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
             ? complete
               ? 'complete'
               : 'interactive'
-            : expression === 'document.documentURI'
+            : expression === READ_DOCUMENT_URI
               ? lookedAt(documentUri ?? address)
               : expression === 'document.hasFocus()'
                 ? tabs.focused
@@ -3269,6 +3270,28 @@ describe('a page that stops answering (F103)', () => {
     expect(tabs.fresh).toBe(1);
     expect(next.error).toBeNull();
     expect(next.dom_html).toContain('A page');
+  });
+
+  it('tells the read of a document when nobody waits for it any more, and how much is asked for', async () => {
+    const { driver } = scriptedDriver();
+    const asked: { maxBytes: number; signal: AbortSignal | undefined }[] = [];
+    Object.assign(driver.page, {
+      content: (maxBytes: number, signal?: AbortSignal) => {
+        asked.push({ maxBytes, signal });
+        return new Promise<never>(() => undefined);
+      },
+    });
+    const on = new PageSession({
+      driver,
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: silentLog,
+      readLimitMs: 200,
+    });
+    const stuck = await navigate(on, site('/first'), { max_body_bytes: 5000 });
+    expect(stuck.dom_html).toBeNull();
+    expect(asked.map(({ maxBytes }) => maxBytes)).toEqual([5000]);
+    expect(asked[0]?.signal?.aborted).toBe(true);
   });
 
   it('books a page that stops answering after it sent the tab to a file to no file’s site (the third review of #119)', async () => {

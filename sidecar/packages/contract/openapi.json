@@ -1869,10 +1869,10 @@
           },
           "text": {
             "type": "string",
-            "description": "The message."
+            "description": "The message, up to its first 8192 characters."
           },
           "url": {
-            "description": "The resource it is about; null when unknown.",
+            "description": "The resource it is about, up to 8192 characters; null when unknown.",
             "type": [
               "string",
               "null"
@@ -4202,7 +4202,7 @@
             "description": "The redirects that were answered before the main response, in order. Kage checks every hop against its SSRF rules afterwards."
           },
           "title": {
-            "description": "The document title; null when nothing was loaded.",
+            "description": "The document title, up to its first 8192 characters; null when nothing was loaded.",
             "type": [
               "string",
               "null"
@@ -4248,7 +4248,7 @@
             "items": {
               "$ref": "#/components/schemas/ConsoleEntry"
             },
-            "description": "Browser log entries, when requested."
+            "description": "Browser log entries, when requested: the newest ones, at most 4000 of at most 8,000,000 characters together."
           },
           "console_capture": {
             "description": "What `console` holds.",
@@ -4326,7 +4326,7 @@
                 "type": "null"
               }
             ],
-            "description": "The links of the document to `http` and `https` addresses, in document order, a link that occurs twice listed twice; an address longer than a navigation takes (8192 characters) is left out. Null when not requested or nothing was loaded."
+            "description": "The links of the document to `http` and `https` addresses, in document order, a link that occurs twice listed twice: the first ones, at most 5000 of at most 8,000,000 characters together; an address longer than a navigation takes (8192 characters) is left out. Null when not requested or nothing was loaded."
           },
           "links_truncated": {
             "type": "boolean",

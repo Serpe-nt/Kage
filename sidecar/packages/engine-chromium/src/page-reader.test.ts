@@ -68,7 +68,7 @@ class FakeBrowser {
 
   /** A world of the current document; `marked` is what the registered script does. */
   private world(marked: boolean, top: boolean, document: object = this.document): vm.Context {
-    const sandbox: Record<string, unknown> = { document, XMLSerializer };
+    const sandbox: Record<string, unknown> = { document, XMLSerializer, TextEncoder };
     sandbox['self'] = sandbox;
     sandbox['top'] = top ? sandbox : {};
     const context = vm.createContext(sandbox);
@@ -264,14 +264,25 @@ describe('PageReader', () => {
     const reader = await attach(browser);
     browser.navigate(documentOf('Fixture home'));
     expect(await reader.title()).toBe('Fixture home');
-    expect(await reader.content()).toBe(
+    expect(await reader.content(10_000)).toBe(
       '<!DOCTYPE html><html><head><title>Fixture home</title></head></html>',
     );
     // A document without a doctype, and one that is being replaced.
     browser.navigate(documentOf('Quirks', { doctype: null }));
-    expect(await reader.content()).toBe('<html><head><title>Quirks</title></head></html>');
+    expect(await reader.content(10_000)).toBe('<html><head><title>Quirks</title></head></html>');
     browser.navigate(documentOf('Empty', { doctype: null, documentElement: null }));
-    expect(await reader.content()).toBe('');
+    expect(await reader.content(10_000)).toBe('');
+  });
+
+  it('brings back a title of up to 8192 characters, and little more of a document than was asked for', async () => {
+    const browser = new FakeBrowser();
+    const reader = await attach(browser);
+    const long = 'ä'.repeat(50_000);
+    browser.navigate(documentOf(long));
+    expect(await reader.title()).toBe('ä'.repeat(8192));
+    const part = Buffer.byteLength(await reader.content(1000));
+    expect(part).toBeGreaterThan(1000);
+    expect(part).toBeLessThanOrEqual(1004);
   });
 
   it('asks for the world again when the document went away', async () => {
@@ -323,6 +334,7 @@ describe('PageReader', () => {
     expect(vm.runInContext('Object.keys(globalThis)', pageWorld)).toEqual([
       'document',
       'XMLSerializer',
+      'TextEncoder',
       'self',
       'top',
     ]);
@@ -563,7 +575,7 @@ describe('pageWithReader', () => {
     const page = pageWithReader(driver.page, reader);
 
     expect(await page.title()).toBe('Read here');
-    expect(await page.content()).toContain('<title>Read here</title>');
+    expect(await page.content(10_000)).toContain('<title>Read here</title>');
     expect(await page.evaluate<number>('1 + 1')).toBe(2);
     await page.waitForSelector('#x', { state: 'attached', timeout: 1000 });
     expect(driver.asked).toEqual([]);

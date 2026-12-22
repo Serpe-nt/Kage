@@ -102,6 +102,7 @@ import {
   type PageMark,
 } from './flow/executor.js';
 import { urlMatcher } from './flow/url-glob.js';
+import { ADDRESS_LIMIT, CUT, STORAGE_AREA_LIMIT } from './page-text.js';
 import { SeededRandom } from './seeded-random.js';
 import { SEEN } from './seen.js';
 import {
@@ -166,8 +167,14 @@ type LoadState = 'commit' | 'domcontentloaded' | 'load' | 'networkidle';
  */
 export interface DriverPage {
   url(): string;
+  /** The title of the document, up to `MAX_TITLE_LENGTH` characters. */
   title(): Promise<string>;
-  content(): Promise<string>;
+  /**
+   * The document as markup, doctype included: whole where it takes at most
+   * `maxBytes` bytes as UTF-8, else a first part that takes a little more.
+   * `signal` says that nobody waits for it any more.
+   */
+  content(maxBytes: number, signal?: AbortSignal): Promise<string>;
   mainFrame(): DriverFrame;
   frames(): DriverFrame[];
   goto(
@@ -616,6 +623,22 @@ const SCROLL_REST_MS = 60;
 const LINK_TEXT_LIMIT = 200;
 const LINK_REL_TOKENS = 16;
 const LINK_REL_TOKEN_LIMIT = 64;
+/** Most cells of a table's row a self-test reads, and the longest text and class of one. */
+const ROW_CELLS = 32;
+const CELL_TEXT_LIMIT = 1000;
+const CELL_CLASS_LIMIT = 200;
+/** Most characters of all cells and classes a self-test reads of a page. */
+const ROWS_TEXT_LIMIT = 1_000_000;
+/** Longest report of a page a self-test reads. */
+const PUBLISHED_LIMIT = 1_000_000;
+/** Most entries of a tab's history that are read by their address: more than a browser keeps. */
+const TAB_ENTRIES = 64;
+/** Most entries of a storage area that are read. */
+const STORAGE_ENTRIES = 200_000;
+/** Longest address of one, without its fragment: longer than any address it is compared with. */
+const TAB_ADDRESS_LIMIT = 128 * 1024;
+/** Most characters of all links of a page result together. */
+const LINKS_LIMIT = 8_000_000;
 
 const WAIT_UNTIL: Readonly<Record<WaitUntil, LoadState>> = {
   commit: 'commit',
@@ -626,15 +649,48 @@ const WAIT_UNTIL: Readonly<Record<WaitUntil, LoadState>> = {
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
 
-const READ_TEXT = `(document.body ? document.body.innerText : '').slice(0, ${TEXT_LIMIT})`;
-const READ_ROWS = `Array.from(document.querySelectorAll('tr')).slice(0, 2000).map((row) => {
-  const cells = Array.from(row.querySelectorAll('td, th'));
-  return { cells: cells.map((cell) => cell.innerText), classes: cells.map((cell) => cell.className) };
-})`;
-const READ_STORAGE = `({
-  local: Object.keys(localStorage).map((name) => ({ name, value: localStorage.getItem(name) ?? '' })),
-  session: Object.keys(sessionStorage).map((name) => ({ name, value: sessionStorage.getItem(name) ?? '' })),
-})`;
+export const READ_TEXT = `(document.body ? document.body.innerText : '').slice(0, ${TEXT_LIMIT})`;
+export const READ_ROWS = `(() => {
+  ${CUT}
+  let left = ${ROWS_TEXT_LIMIT};
+  const take = (text, length) => {
+    const taken = cut(text, Math.min(length, left));
+    left -= taken.length;
+    return taken;
+  };
+  return Array.from(document.querySelectorAll('tr')).slice(0, 2000).map((row) => {
+    const cells = Array.from(row.querySelectorAll('td, th')).slice(0, ${ROW_CELLS});
+    return {
+      cells: cells.map((cell) => take(cell.innerText, ${CELL_TEXT_LIMIT})),
+      classes: cells.map((cell) => take(cell.className, ${CELL_CLASS_LIMIT})),
+    };
+  });
+})()`;
+/** The text of the element a page publishes its report in; `null` without one. */
+export const publishedExpression = (selector: string) => `(() => {
+  ${CUT}
+  const element = document.querySelector(${JSON.stringify(selector)});
+  return element ? cut(element.textContent, ${PUBLISHED_LIMIT}) : null;
+})()`;
+/**
+ * The storage of the page's origin, never a part of it: a value that is
+ * cut is another value, so that an area larger than a browser keeps for a
+ * site is not read at all.
+ */
+export const READ_STORAGE = `(() => {
+  const area = (storage) => {
+    let left = ${STORAGE_AREA_LIMIT};
+    const names = Object.keys(storage);
+    if (names.length > ${STORAGE_ENTRIES}) throw new Error('the storage is larger than a browser keeps for a site');
+    return names.map((name) => {
+      const value = storage.getItem(name) ?? '';
+      left -= name.length + value.length;
+      if (left < 0) throw new Error('the storage is larger than a browser keeps for a site');
+      return { name, value };
+    });
+  };
+  return { local: area(localStorage), session: area(sessionStorage) };
+})()`;
 const READ_METRICS = `({
   iw: innerWidth, ih: innerHeight, ow: outerWidth, oh: outerHeight,
   sy: Math.round(scrollY), sh: document.documentElement.scrollHeight,
@@ -645,9 +701,9 @@ const READ_METRICS = `({
  * a page and makes no other document of it), and the moment it began,
  * which no two documents share.
  */
-const READ_SHOWN = `(() => {
+export const READ_SHOWN = `(() => {
   const entry = performance.getEntriesByType('navigation')[0];
-  const from = entry && typeof entry.name === 'string' && entry.name !== '' ? entry.name : null;
+  const from = entry && typeof entry.name === 'string' && entry.name !== '' ? entry.name.slice(0, ${ADDRESS_LIMIT}) : null;
   return { from, born: performance.timeOrigin };
 })()`;
 
@@ -763,30 +819,29 @@ const HREF = `(anchor) => new URL(typeof anchor.href === 'string' ? anchor.href 
  * moment. An address longer than a navigation takes is left out: nobody
  * could ask for it.
  */
-const READ_LINKS = `(() => {
+export const READ_LINKS = `(() => {
   if (!document.documentElement) return { links: [], truncated: false };
   ${SEEN}
   const href = ${HREF};
   const furniture = 'nav, header, footer, aside, [role~="navigation" i], [role~="banner" i], [role~="contentinfo" i], [role~="complementary" i]';
-  // Text as JSON can carry it: no half of a character pair, at the end or anywhere.
-  const cut = (text, length) => {
-    const sound = typeof text.toWellFormed === 'function' ? text.toWellFormed() : text;
-    const short = sound.slice(0, length);
-    const last = short.charCodeAt(short.length - 1);
-    return sound.length > length && last >= 0xd800 && last <= 0xdbff ? short.slice(0, -1) : short;
-  };
+  ${CUT}
   const links = [];
+  let left = ${LINKS_LIMIT};
   let truncated = false;
   for (const anchor of document.querySelectorAll('a[href]')) {
     let url;
     try { url = href(anchor); } catch (error) { continue; }
     if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.href.length > ${MAX_URL_LENGTH}) continue;
     if (links.length === ${MAX_PAGE_LINKS}) { truncated = true; break; }
+    const text = cut((anchor.textContent || '').replace(/\\s+/g, ' ').trim(), ${LINK_TEXT_LIMIT}).trimEnd();
+    const rel = (anchor.getAttribute('rel') || '').toLowerCase().split(/\\s+/).filter(Boolean)
+      .slice(0, ${LINK_REL_TOKENS}).map((token) => cut(token, ${LINK_REL_TOKEN_LIMIT}));
+    left -= url.href.length + text.length + rel.join('').length;
+    if (left < 0) { truncated = true; break; }
     links.push({
       url: url.href,
-      text: cut((anchor.textContent || '').replace(/\\s+/g, ' ').trim(), ${LINK_TEXT_LIMIT}).trimEnd(),
-      rel: (anchor.getAttribute('rel') || '').toLowerCase().split(/\\s+/).filter(Boolean)
-        .slice(0, ${LINK_REL_TOKENS}).map((token) => cut(token, ${LINK_REL_TOKEN_LIMIT})),
+      text,
+      rel,
       visible: boxes(anchor).length > 0,
       furniture: anchor.closest(furniture) !== null,
     });
@@ -846,20 +901,20 @@ function linkAtExpression(target: string, mode: LinkMode, at: Point): string {
  * What the tab holds before the page that is open, as far as the page can
  * say without moving. The Navigation API lists the entries of the page's
  * own origin around the open one, with their addresses: `before` holds
- * those before it, the oldest first. An entry of another origin is not
+ * those before it, the oldest first, without their fragments. An entry of another origin is not
  * listed, and the address of one whose document hides its referrer is
  * `null`. `listed` is how many entries the API lists and `total` how many
  * the tab has in all. `api` is false in a browser without the Navigation
  * API, which then knows the number only.
  */
-const READ_TAB = `(() => {
+export const READ_TAB = `(() => {
   const total = history.length;
   try {
     const api = globalThis.navigation;
     if (api && typeof api.entries === 'function' && api.currentEntry && api.currentEntry.index >= 0) {
       const entries = Array.from(api.entries());
-      const before = entries.slice(0, api.currentEntry.index)
-        .map((entry) => (typeof entry.url === 'string' ? entry.url : null));
+      const before = entries.slice(0, api.currentEntry.index).slice(-${TAB_ENTRIES})
+        .map((entry) => (typeof entry.url === 'string' ? entry.url.split('#', 1)[0].slice(0, ${TAB_ADDRESS_LIMIT}) : null));
       return { api: true, total, listed: entries.length, before };
     }
   } catch (error) {}
@@ -1161,7 +1216,9 @@ export function isBrowserErrorPage(url: string): boolean {
  * and only the document's URI says what it is (`about:neterror?...`,
  * F167); Chrome's error page has an address of its own.
  */
-const READ_DOCUMENT_URI = 'document.documentURI';
+export const READ_DOCUMENT_URI = `document.documentURI.slice(0, ${ADDRESS_LIMIT})`;
+/** The address of the open page as the page itself has it. */
+export const READ_ADDRESS = `location.href.slice(0, ${ADDRESS_LIMIT})`;
 
 /**
  * How often a load whose document was answered with an error status looks
@@ -4351,7 +4408,7 @@ export class PageSession {
     const wanted = plainAddress(from);
     const left = () => Math.max(1, deadline - Date.now());
     // The page says where it is: a script may have given it another address than it was loaded from.
-    const address = () => this.read<string>('location.href').catch(() => this.page.url());
+    const address = () => this.read<string>(READ_ADDRESS).catch(() => this.page.url());
 
     const open = await address();
     // The tab shows a document from before this request. Marked as one, the
@@ -4634,10 +4691,12 @@ export class PageSession {
     let domHtml: string | null = null;
     let domTruncated = false;
     if (options.dom && loaded) {
+      const reading = new AbortController();
       const cut = truncateText(
-        await this.answer(() => page.content(), 1, hold).catch(() => ''),
+        await this.answer(() => page.content(maxBody, reading.signal), 1, hold).catch(() => ''),
         maxBody,
       );
+      reading.abort();
       domHtml = cut.text;
       domTruncated = cut.truncated;
     }
@@ -5812,15 +5871,12 @@ export class PageSession {
         throw new NavigationFailed(error, thrown);
       });
     let published: string | null = null;
-    if (options.publishedSelector !== null) {
+    const selector = options.publishedSelector;
+    if (selector !== null) {
       const left = Math.max(1, started + options.timeoutMs - Date.now());
       published = await page
-        .waitForSelector(options.publishedSelector, { state: 'attached', timeout: left })
-        .then(() =>
-          this.read<string | null>(
-            `(document.querySelector(${JSON.stringify(options.publishedSelector)}) || {}).textContent ?? null`,
-          ),
-        )
+        .waitForSelector(selector, { state: 'attached', timeout: left })
+        .then(() => this.read<string | null>(publishedExpression(selector)))
         .catch(() => null);
     }
     if (options.settleMs > 0) {

@@ -133,6 +133,16 @@ version's date is the day, in UTC, its tag was made.
   heading around it, and leaves no `#` inside the title.
 - **Tables and inline marks nest sixteen deep in markdown**, as quotes and
   lists do; what is deeper is written as the text it holds.
+- **A page's texts are read up to a length each.** A result's `title` is
+  the document's title up to its first 8192 characters, and a log entry in
+  `console` has at most 8192 characters of text and of address; `console`
+  lists the newest entries, up to 8,000,000 characters together. `dom_html`
+  and `dom_truncated` are what they were: a document longer than
+  `max_body_bytes` is now cut in the page, so that only the part that is
+  kept is read, and a long one is read in several parts of one moment.
+  `links` ends at 8,000,000 characters together, which `links_truncated`
+  says. The self-test reads a table's first 32 cells of a row, 1000
+  characters of each, and a report of up to a million characters.
 - **Refusals made before the scheduler is asked are counted (F67).**
   `kage_scheduler_refusals_total` now has level 0's
   `plain_exit_unavailable`, an enforced `robots.txt` that cannot be had,

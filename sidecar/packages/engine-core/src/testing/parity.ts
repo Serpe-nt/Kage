@@ -35,6 +35,7 @@ import { afterAll, beforeAll, describe, expect, it as everyIt, vi } from 'vitest
 import { ArtifactWriter } from '../artifacts.js';
 import { HUMAN_BOUNDS, motorProfile } from '../behavior/profile.js';
 import { REPRESS_MS } from '../behavior/typing.js';
+import { truncateText } from '../capture.js';
 import { allowedCpus } from '../cpus.js';
 import {
   silentLog,
@@ -580,6 +581,74 @@ export function defineParitySuite(subject: ParitySubject): void {
         await sleep(300);
         expect(await events('printed')).toEqual(['ready', 'beforeprint', 'afterprint']);
         expect(await events('plain')).toEqual(['ready']);
+      });
+    });
+
+    it('reads a document of more than 8,000,000 characters whole', async () => {
+      await withContext('long-document', async (context) => {
+        const result = await go(context, named('/long-document'), {
+          capture: DOM,
+          max_body_bytes: 20_000_000,
+        });
+        expect(result.error).toBeNull();
+        expect(result.dom_truncated).toBe(false);
+        const [before = '', after = ''] = (result.dom_html ?? '').split(
+          '\u{1F600}'.repeat(4_100_000),
+        );
+        expect(before.endsWith('<p id="long">'), before.slice(-40)).toBe(true);
+        expect(after.startsWith('</p>'), after.slice(0, 40)).toBe(true);
+        expect(after.trimEnd().endsWith('</html>')).toBe(true);
+      });
+    });
+
+    it('reads a title up to 8192 characters, a document as its whole is cut, and long cells and log lines by their first characters', async () => {
+      await withContext('long-texts', async (context) => {
+        const whole = await go(context, named('/long-texts'), {
+          capture: { ...DOM, console: true },
+        });
+        expect(whole.error).toBeNull();
+        // The character at the limit is a pair, and is left out whole.
+        expect(whole.title).toBe('t'.repeat(8191));
+        const document = whole.dom_html ?? '';
+        expect(document).toContain('aä漢\u{1F600}');
+        expect(whole.dom_truncated).toBe(false);
+        for (const entry of whole.console) {
+          expect(entry.text.length).toBeLessThanOrEqual(8192);
+        }
+        if (subject.name === 'firefox') {
+          const texts = whole.console.map((entry) => entry.text);
+          expect(texts).toContain('m'.repeat(8192));
+          expect(texts).toContain('after');
+          expect(texts.some((text) => text.includes('e'.repeat(8000)))).toBe(true);
+        }
+
+        // At every byte of the characters that take several, and at the
+        // document's own size.
+        const start = Buffer.byteLength(document.slice(0, document.indexOf('aä漢')));
+        const size = Buffer.byteLength(document);
+        for (const limit of [start + 2, start + 5, start + 8, size - 1, size]) {
+          const part = await go(context, named('/long-texts'), {
+            capture: DOM,
+            max_body_bytes: limit,
+          });
+          expect({ text: part.dom_html, truncated: part.dom_truncated }, String(limit)).toEqual(
+            truncateText(document, limit),
+          );
+        }
+
+        const { findings } = await context.selftest(
+          {
+            pages: [{ id: 'table', url: named('/long-texts'), kind: 'sannysoft', settle_ms: 0 }],
+            expected: {
+              claimed_os: subject.claimedOs,
+              browser_major: subject.browserMajor,
+              timezone: 'Europe/Berlin',
+              languages: LANGUAGES,
+            },
+          },
+          env,
+        );
+        expect(findings.map((finding) => finding.check)).toContain(`sannysoft.${'n'.repeat(1000)}`);
       });
     });
 
