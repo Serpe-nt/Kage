@@ -79,18 +79,35 @@ const stepsOf = (file) => [
   ...Object.values(file.jobs ?? {}).flatMap((job) => job.steps ?? []),
 ];
 
+/** Every text in a value, however deep, with a shell's continued lines joined. */
+const textsIn = (value) =>
+  value !== null && typeof value === 'object'
+    ? Object.values(value).flatMap(textsIn)
+    : [String(value).replaceAll('\\\n', ' ')];
+
+/** The ways a command takes an image, or a build's layers, out of a job. */
+const TAKES_OUT = [
+  // docker save, docker image push, docker compose push, docker --log-level x save
+  /\bdocker\b[^\n;|&]*\s(?:save|push|export|commit)\b/,
+  // docker build --push, --output type=..., -o type=..., --cache-to type=...
+  /--push\b|\B(?:--output|-o)[ =]["']?type=|--cache-to\b/,
+  /\b(?:skopeo|crane|regctl|oras)\b/,
+  // `just save-images` saves the published images: not with another list.
+  /\bpublished_images\b/,
+];
+
 /**
- * The steps that could hand an image on by themselves: one that saves,
- * exports or pushes with docker, and one that pushes with docker's action.
- * `just save-images` is the way out, and saves the published ones only.
+ * The steps that could hand an image on by themselves, whether the command
+ * is what they run or an input of theirs, and those that push with docker's
+ * action. `just save-images` is the way out, and saves the published ones
+ * only. It reads the commands it knows: a tool of another name gets by.
  */
 function handedOn(file) {
   return stepsOf(file)
     .filter(
-      (step) =>
-        /\bdocker\s+(?:(?:image|container)\s+)?(?:save|push|export|commit)\b|--push\b|\b(?:skopeo|crane)\b/.test(
-          (step.run ?? '').replaceAll('\\\n', ' '),
-        ) || /^docker\/(?:build-push|bake)-action@/.test(step.uses ?? ''),
+      ({ name: _, ...step }) =>
+        textsIn(step).some((text) => TAKES_OUT.some((way) => way.test(text))) ||
+        /^docker\/(?:build-push|bake)-action@/.test(step.uses ?? ''),
     )
     .map((step) => step.name ?? step.id ?? step.run ?? step.uses);
 }
@@ -137,6 +154,10 @@ test('the images are loaded or built, whatever became of the artifact', () => {
   assert.match(steps[1].run, /^just load-images$/m);
   const built = ci.jobs.images.steps.find((step) => step.run?.startsWith('just build-images')).run;
   assert.ok(steps[2].run.split('\n').includes(built), `${built} is not what is built instead`);
+  // Under another name nothing would ever be found, and every job would
+  // build the images itself, with a warning only.
+  const uploaded = ci.jobs.images.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
+  assert.equal(steps[0].with.name, uploaded.with.name);
   for (const job of ['image-checks', 'e2e']) {
     const uses = ci.jobs[job].steps.map((step) => step.uses);
     assert.ok(uses.includes('./.github/actions/load-images'), `${job} does not load the images`);
@@ -150,6 +171,12 @@ test('no image leaves its job but those a release publishes (ADR 0008)', () => {
   );
   assert.match(read('justfile'), /^    docker save \{\{ published_images \}\} \|/m);
   assert.equal(read('justfile').match(/docker save/g).length, 1);
+  // What a step calls instead of docker itself.
+  for (const script of list('scripts').filter((name) => /\.(?:sh|mjs)$/.test(name))) {
+    if (script === 'ci-workflow.test.mjs') continue;
+    const text = read(`scripts/${script}`).replaceAll('\\\n', ' ');
+    assert.ok(!TAKES_OUT.some((way) => way.test(text)), `scripts/${script}`);
+  }
   for (const [path, file] of files) {
     // The release pushes the images of its matrix, compared above.
     const allowed =
@@ -162,8 +189,18 @@ test('no image leaves its job but those a release publishes (ADR 0008)', () => {
     'docker save kage-browser-firefox:dev | zstd -o target/more.tar.zst',
     'docker image save \\\n  kage-browser-firefox:dev > firefox.tar',
     'docker buildx build --push --tag ghcr.io/x/kage-browser-firefox .',
+    'docker compose --file deploy/compose.yaml push browser-firefox',
+    'docker --log-level error save kage-browser-firefox:dev > firefox.tar',
+    'docker buildx build --output type=registry,name=ghcr.io/x/firefox .',
+    'docker buildx build --output=type=oci,dest=firefox.tar .',
+    'docker build -o type=docker,dest=firefox.tar .',
+    'docker buildx build --cache-to type=gha,mode=max .',
+    'just published_images="kage-browser-firefox:dev" save-images',
+    'just --set published_images kage-browser-firefox:dev save-images',
   ]) {
     assert.deepEqual(handedOn({ jobs: { scan: { steps: [{ run }] } } }), [run]);
+    const input = { id: 'input', uses: 'someone/retry@v1', with: { command: run } };
+    assert.deepEqual(handedOn({ jobs: { scan: { steps: [input] } } }), ['input']);
   }
 });
 

@@ -24,6 +24,9 @@ runs:
     - name: Install BoringSSL build dependencies
       if: inputs.build-deps == 'true'
       shell: bash
+      env:
+        # Small packages, and steps bounded to 15 minutes.
+        APT_INSTALL_LIMIT: 4m
       run: scripts/apt.sh cmake clang libclang-dev nasm
 
     # A cache download that stalls is given up after five minutes per

@@ -2879,7 +2879,9 @@ What the round's fixes, reviews and runs found:
   builds of the Firefox image stay: whatever would hand the image or its
   layers on is a copy that leaves the job, which ADR 0008 rules out
   (`repo.md`). Seen only on GitHub: the fallback for a missing artifact at
-  the first rerun after a day, the layer check at the next release.
+  the first rerun after a day, the layer check at the next release. The
+  check pulls nothing any more; the SBOM step after it reads the pushed image
+  again, and whether that needs the disk is not known.
 - **F285 (low):** small things the round met: a flow's `Tab` into Chrome's
   address bar fails a flow whose popup answered (F184's path); a Chrome
   that dies about 190 ms after it started makes `launchPersistentContext`
