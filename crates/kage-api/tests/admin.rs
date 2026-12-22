@@ -91,6 +91,30 @@ async fn personas_are_listed_shown_retired_and_made_again() {
         .json();
     assert_eq!(one["id"], json!(first.id));
     assert!(one.get("fingerprint").is_none());
+    assert_eq!(one["cooldowns"], json!([]));
+
+    // A site that refused it: until when it stays away, and it is active
+    // for every other site (F94).
+    sqlx::query(
+        "INSERT INTO persona_domain_state (persona_id, domain, cooldown_until) \
+         VALUES ($1, 'refused.example', '2100-01-02T03:04:05Z'), \
+                ($1, 'forgiven.example', now() - interval '1 second')",
+    )
+    .bind(first.id.as_uuid())
+    .execute(api.lab.store().pool())
+    .await
+    .unwrap();
+    let cooling = api
+        .get(&admin, &format!("/v1/admin/personas/{}", first.id))
+        .await
+        .json();
+    assert_eq!(
+        cooling["cooldowns"],
+        json!([{ "domain": "refused.example", "cooling_until": "2100-01-02T03:04:05Z" }])
+    );
+    assert_eq!(cooling["state"], "active");
+    let list = api.get(&admin, "/v1/admin/personas").await.json();
+    assert!(list["personas"][0].get("cooldowns").is_none());
     let whole = api
         .get(
             &admin,

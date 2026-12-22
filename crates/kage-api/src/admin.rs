@@ -30,7 +30,8 @@ use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
 use kage_core::config::EgressMode;
 use kage_core::domain::{
-    ApiKey, AuditActor, AuditEvent, KeyLimits, Persona, PersonaState, Proxy, ReplaceReason, Scope,
+    ApiKey, AuditActor, AuditEvent, KeyLimits, Persona, PersonaDomainState, PersonaState, Proxy,
+    ReplaceReason, Scope,
 };
 use kage_core::ids::{ApiKeyId, AuditEventId, PersonaId, ProxyId};
 use kage_persona::selftest::{Verdict, pages};
@@ -267,10 +268,39 @@ pub(crate) struct PersonaAdminView {
     pub(crate) retired_at: Option<DateTime<Utc>>,
     /// Why it was retired.
     pub(crate) retire_reason: Option<String>,
+    /// The sites it stays away from now, by domain, each until its own
+    /// moment: what a site's refusal cost it. Only where one persona is
+    /// asked for by its id. A site it may go to is not listed, and neither
+    /// this nor a cooldown's end changes `state`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) cooldowns: Option<Vec<PersonaCooldownView>>,
     /// The stored fingerprint document; only when asked for.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<FreeForm>)]
     pub(crate) fingerprint: Option<Value>,
+}
+
+/// A site a persona stays away from after a refusal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub(crate) struct PersonaCooldownView {
+    /// The site, as a policy names it.
+    pub(crate) domain: String,
+    /// When the persona may be sent there again.
+    pub(crate) cooling_until: DateTime<Utc>,
+}
+
+/// The cooldowns of a persona that are not over at `now`, by domain.
+fn cooldowns_at(states: &[PersonaDomainState], now: DateTime<Utc>) -> Vec<PersonaCooldownView> {
+    states
+        .iter()
+        .filter_map(|state| {
+            let until = state.cooldown_until.filter(|until| *until > now)?;
+            Some(PersonaCooldownView {
+                domain: state.domain.clone(),
+                cooling_until: stored(until),
+            })
+        })
+        .collect()
 }
 
 fn persona_view(persona: &Persona, open: &[PersonaId], fingerprint: bool) -> PersonaAdminView {
@@ -298,6 +328,7 @@ fn persona_view(persona: &Persona, open: &[PersonaId], fingerprint: bool) -> Per
         created_at: stored(persona.created_at),
         retired_at: persona.retired_at.map(stored),
         retire_reason: persona.retire_reason.clone(),
+        cooldowns: None,
         fingerprint: fingerprint.then(|| persona.fingerprint.clone()),
     }
 }
@@ -400,12 +431,21 @@ pub(crate) async fn show_persona(
         .await
         .map_err(|error| ApiError::internal(&error))?
         .ok_or_else(|| ApiError::new(ErrorCode::PersonaNotFound, "there is no such persona"))?;
+    let states = state
+        .store()
+        .persona_domain_state()
+        .list_for_persona(id)
+        .await
+        .map_err(|error| ApiError::internal(&error))?;
     let open = state
         .engine()
         .map(|engine| engine.personas.contexts().open())
         .unwrap_or_default();
     Ok(noted(
-        Json(persona_view(&persona, &open, query.fingerprint)),
+        Json(PersonaAdminView {
+            cooldowns: Some(cooldowns_at(&states, Utc::now())),
+            ..persona_view(&persona, &open, query.fingerprint)
+        }),
         AuditNote::about(id).with(json!({ "fingerprint": query.fingerprint })),
     ))
 }
@@ -1625,7 +1665,7 @@ mod tests {
 
     use chrono::Utc;
     use kage_core::domain::{
-        ApiKey, AuditActor, AuditEvent, AuditOutcome, Engine, KeyLimits, Scope,
+        ApiKey, AuditActor, AuditEvent, AuditOutcome, Engine, KeyLimits, PersonaDomainState, Scope,
     };
     use kage_core::ids::{ApiKeyId, AuditEventId, PersonaId, ProxyId};
     use kage_persona::PersonaError;
@@ -1633,7 +1673,7 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        audit_view, key_view, persona_failed, persona_view, pool_failed, replacement_view,
+        audit_view, cooldowns_at, key_view, persona_failed, persona_view, pool_failed, replacement_view,
     };
     use crate::error::ErrorCode;
     use crate::test_support::persona;
@@ -1661,6 +1701,34 @@ mod tests {
         let with = serde_json::to_value(persona_view(&chrome, &[], true)).unwrap();
         assert_eq!(with["fingerprint"]["engine"], "chromium");
         assert_eq!(with["browser_open"], false);
+    }
+
+    #[test]
+    fn a_persona_shows_the_sites_it_stays_away_from_until_their_moment() {
+        let id = PersonaId::new();
+        let now = Utc::now();
+        let state = |domain: &str, until| {
+            let mut state = PersonaDomainState::new(id, domain);
+            state.cooldown_until = until;
+            state
+        };
+        let later = now + chrono::Duration::hours(3);
+
+        let shown = cooldowns_at(
+            &[
+                state("cooling.example", Some(later)),
+                state("over.example", Some(now)),
+                state("never.example", None),
+            ],
+            now,
+        );
+
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].domain, "cooling.example");
+        assert_eq!(shown[0].cooling_until, super::stored(later));
+        // A list of personas says nothing of them, rather than "none".
+        let listed = serde_json::to_value(persona_view(&persona(Engine::Chromium, 155), &[], false));
+        assert!(listed.unwrap().get("cooldowns").is_none());
     }
 
     #[test]
