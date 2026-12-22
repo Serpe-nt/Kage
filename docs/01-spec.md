@@ -618,9 +618,12 @@ Implementations: `WebshareProvider` (everything, its own echo) and
 `StaticListProvider`, the operator's **declared list** (lists only). The
 list is a secret (`KAGE__PROXIES__STATIC_LIST`, env or `_FILE`, never the
 config file) because it holds passwords. Its line form is
-`host:port:username:password[:country[:locale]]`; its YAML form a
+`host:port:username:password[:country[:locale]]`, and `host:port` or
+`host:port:::country[:locale]` for a proxy that knows the host by its
+address and takes no login (F73); its YAML form a
 `proxies:` list of entries with `host`, `port`, `username`, `password` (or
-`url: http://user:pass@host:port`, percent-decoded, `http` only), `id`
+`url: http://user:pass@host:port`, percent-decoded, `http` only; user name
+and password both or neither: half a login is refused), `id`
 (default `host:port`; entries that share a host and port, a gateway's
 sessions, need one each), `country` (ISO 3166-1 alpha-2), `locale` (BCP
 47, its region the country), `timezone` (IANA), `city` and `asn`
@@ -628,7 +631,11 @@ sessions, need one each), `country` (ISO 3166-1 alpha-2), `locale` (BCP
 locale whose language they know, a locale without a country or in another
 region, a zone that is no IANA zone, a scheme other than `http`, and two
 entries with the same proxy and login are refused, naming the entry and
-never its content. A list from a `_FILE` is read again at every sync; a
+never its content. A proxy without a login is sent no
+`Proxy-Authorization` by the forwarder, a probe or a self-test, never an
+empty one; what a browser is given is the forwarder's credential, as for
+any proxy (§7.5), so nothing a site sees differs. A list from a `_FILE` is
+read again at every sync; a
 version that does not parse is `ProviderError::InvalidList`, the pool keeps
 what it has, and `static_list_invalid` is raised once. The entries are
 **declared identities** (§6.1): an entry without a country carries no
@@ -700,7 +707,7 @@ terms when the reported start is stale), and the UTC month otherwise.
   (default 10 min): new IPs → `new`. A missing IP is `retired` at once only
   when the replaced-proxy list confirms it, otherwise after
   `proxies.missing_syncs` (default 3) syncs in a row without it, and never on
-  the word of a list that is empty or shorter than half the pool.
+  the word of a list that is empty or shorter than half the pool (§7.3).
 
 ### 7.3 Pool state machine
 
@@ -782,7 +789,13 @@ budget leaves the proxy usable as `degraded` with an alert.
 
 Retirement from the provider list: at once only when the replaced-proxy log
 confirms it; otherwise after `proxies.missing_syncs` (default 3) syncs in a
-row without it; never when the list is empty or shorter than half the pool.
+row without it; never when the list is empty, nor when a list that came
+over the network is shorter than half the pool (`provider_list_suspect`).
+The declared list is the operator's own word, read from the host's own
+file: however short it got, it is believed (F72), and only an empty one is
+not. One that cannot be read or parsed fails the sync (§7.1). A sync that
+misses entries logs how many are gone and how many it retired, and says so
+in its result (`kage proxy list --sync`).
 
 ### 7.4 Health checks
 
@@ -3419,7 +3432,9 @@ never fetch what the file disallows, keep to its `Crawl-delay`).
   too: a session opened for the site is not pinned to it, and a session
   whose persona it is, or has become since, fetches nothing of the site
   (`409 session_persona_conflict`, constraint `robots.scout`; QA round
-  four's pool0-04). Nor does the persona of a session opened for a host
+  four's pool0-04). A persona whose address the site knows as a plain
+  exit is kept out in the same way, and is never the scout (§25, F74).
+  Nor does the persona of a session opened for a host
   of the site become its scout while the session is open, as long as
   anybody else can ask: the session records its host
   (`sessions.domain`), and the scout is chosen, by a fetch or on the
@@ -4011,7 +4026,8 @@ else. A fetch that names one that is not open is `404 session_not_found`,
 so a caller always knows when the persona behind an id is a new one. A
 session never moves: a fetch whose persona hints, or whose domain's
 policy, exclude the session's persona, or that reaches a site whose
-`robots.txt` scout the session's persona is (`robots.scout`, §14), is
+`robots.txt` scout the session's persona is (`robots.scout`, §14) or that
+knows its address as a plain exit (`egress.plain_exit`, §25), is
 `409 session_persona_conflict` naming the constraint, and nothing is
 fetched; a job is refused so when it is accepted, and its item when it
 is run. A session opened with a `domain` keeps its persona from becoming
@@ -5033,6 +5049,7 @@ says the same and is not refused, so that the other files reload.
 Tables: `proxies`, `personas`, `persona_domain_state`, `sessions`,
 `requests`, `attempts`, `results`, `artifacts`, `jobs`, `job_items`,
 `crawl_frontier`, `robots_cache`, `site_scouts`, `site_exits`,
+`plain_exit_sites`,
 `response_cache`, `api_keys`,
 `audit_events`, `health_events`, `selftest_runs`, `domain_breakers`
 (with how often the breaker opened since the domain last answered well,
@@ -5071,8 +5088,14 @@ when it is due again) and is never swept by age: a row that is due says
 domain) that asks for what no reader asks for; the row goes with the
 persona. `site_exits` names the proxy a site's plain traffic leaves from
 when it is one of the pool's own plain exits (§25): chosen once, the
-site's from then on; a row whose proxy is retired means "choose again",
-and the rows of a plain exit that is given a country are deleted. The
+site's from then on; a row whose proxy is retired, or has a country,
+means "choose again", and the rows of a plain exit that is given a country are deleted.
+`plain_exit_sites` (migration 0026) keeps every site a proxy was ever
+chosen for, with the exit address it left by, and no end, so that a persona
+on that address reads none of them (§25, F74); it is written with the
+choice, while the proxy has no country, and again before the exit is used
+from another address; a site that has no record of the proxy at all gets one
+when the exit is released. The
 `proxies` row keeps what was declared besides the country: `locale` and
 `timezone` (migration 0018). `response_cache` points from a cache key to the result it
 serves, with the normalized URL, the API key the entry is for (null where
@@ -5664,7 +5687,34 @@ for at all and the attempt ends `provider_error` with the reason
 `kage/<version>` to a site is never one that reads it as a person while
 it is the site's plain exit or its scout's (under `direct` the host's one
 address does both; the site's floor is the guard there,
-`levels-and-egress.md`). A scout that was replaced (`POST
+`levels-and-egress.md`). Nor is one of the pool's own plain exits that is
+given a country later: its sites choose another exit (`plain_exit_released`),
+and the persona its proxy carries from then on, or a later one of that
+proxy, reads nothing of a site it was ever chosen for (F74). The address
+counts and not the row: so it is for another row of the same entry (its
+`id`; taken off the list and put back), and for any proxy that leaves by an
+address the exit had when the site was read through it. A shared
+`host:port` alone says nothing: behind a gateway every login has its own
+exit. The scheduler keeps
+it out as it keeps out the site's scout: from a request's attempts, from
+every later site of a flow, from a hop a client of level 1 would follow
+(`redirect_scout`), from the scout's place, from warm-up visits, and from
+sessions (`409 session_persona_conflict`, constraint `egress.plain_exit`).
+A request that nobody else could make ends with the reason
+`known_as_plain_exit`, with no moment to ask again; the proxy's admin view
+(`kept_from`) and `kage persona show` name the sites. The other order is
+closed too: a proxy whose entry loses its country becomes a plain exit, and
+is never chosen for a site a persona ever read from its address
+(`persona_domain_state` says so, the rows of retired personas included);
+the site gets another exit, or its scout's. The exit a site has is weighed
+the same way before each request, and once more when the request's turn
+comes: a vendor may have moved it. The record has no end, unlike §14's
+quarantine. A browser follows a redirect before
+anybody can tell where it leads, as for a scout (§14); and under
+`robots.own_scout`, where one address does both by design, the rule is off
+as the scout's is. An exit released or retired before migration 0026 left
+no record. A scout
+that was replaced (`POST
 /v1/admin/sites/{site}/scout`, or its persona retired, as by
 `exit_shared`) is an exception: its address may have said `kage`
 to the site at level 0, and its persona, or one its proxy carries later,

@@ -173,8 +173,19 @@ one proxy per line, `#` for a comment:
 198.51.100.10:8080:username:password
 198.51.100.11:8080:username:password:DE
 198.51.100.12:8080:username:password:CH:fr-CH
+198.51.100.13:8080
+198.51.100.14:8080:::DE
 ```
 
+- **A proxy without a login**, which your vendor lets this host use by its
+  address: leave user name and password both out (`host:port`, or in YAML
+  neither field, or a `url` without them). With a country the line form
+  keeps their two places, empty: `host:port:::DE`. Kage then sends the
+  proxy no login at all. Half a login is refused: a user name goes with a
+  password. The vendor must allow the address Kage leaves the host by; a
+  proxy that does not know it answers `407`, and `kage proxy health` says
+  `proxy_auth`, as for a wrong password. Whoever else leaves by that
+  address can use the proxy too.
 - **`country`** is the claim a persona is made from. **An entry without one
   gets no persona and serves as a plain exit only** (level 0, below);
   `kage serve` warns about such entries at start and `kage config check`
@@ -227,9 +238,14 @@ container's user read it: `sudo chown 65532 <file> && sudo chmod 0400
   Mend the file; the next sync takes it.
 - A list in the variable needs a restart:
   `docker compose --file deploy/compose.yaml up --detach --wait kage`.
-- A list that came back empty or shorter than half the pool retires
-  nothing on its word (`provider_list_suspect`): take more than half out in
-  two edits.
+- **A shorter list is believed, however much shorter**: the file is your
+  word. `kage proxy list --sync` says how many entries went and how many
+  proxies were retired (`"sync"` in `--json`), and the log has the same
+  line at every sync that misses some of a list it believes. Until the server's third sync
+  without them the entries are only waited for (a command counts its own
+  one sync): put back what went by mistake. An
+  **empty** list retires nothing (`provider_list_suspect`): a file that was
+  just truncated looks the same.
 
 ### Verification by the lookup
 
@@ -272,10 +288,46 @@ same way. Only when the pool has none does a site's level 0 leave by its
 scout's address (spec §25). While a site's plain exit cannot carry traffic
 its level 0 waits or is refused (`plain_exit_unavailable`), never sent from
 another address. An operator who wants level 0 at scale dedicates a few
-entries without a country to it. Do not give a plain exit a country later:
-it would read as a person the sites it served at level 0 (the event
-`plain_exit_released` says how many sites lost it); add a new entry
-instead.
+entries without a country to it.
+
+**Do not give a plain exit a country later; add a new entry instead.** The
+sites it served at level 0 know its address as a program's, so the persona
+it gets never reads them, for good, and neither does one on an entry with
+the same `id` (`host:port` when you give none), or with the same exit
+address, added later. The
+pool's other personas read them. With no other, a fetch ends with the
+reason `known_as_plain_exit`, a session for the site is
+`409 no_matching_persona`, and one opened before is `409
+session_persona_conflict` (`egress.plain_exit`). The persona is not the
+site's scout either, so in a pool without another plain exit such a site
+needs two other personas, one to scout and one to read: with one, level 0
+of it answers `plain_exit_unavailable`, and its pages cannot be had at any
+level where the policy enforces `robots.txt`. Every other site is read as
+usual. The event `plain_exit_released` says how many sites chose another
+exit; `kept_from` of the proxy in `GET /v1/admin/proxies`, and
+`kage persona show`, name the sites the persona never reads.
+
+**The other way round costs less, and is not free either.** An entry that
+loses its country becomes a plain exit, and its persona is retired. It is
+never the exit of a site that persona, or one before it, ever read; those
+sites take another exit, or their scout's address.
+
+What this rule cannot know (F74):
+
+- An exit that was released or retired before the upgrade that brought
+  migration 0026 left no record of its sites.
+- An entry that was taken out and put back is recognised by its `id` and by
+  the exit address. After `proxies.provider` changed, only the address is
+  left.
+- For an entry that loses its country, the address its persona had last
+  counts, not every address the vendor gave it before.
+- A browser follows a redirect before anybody can tell where it leads: a
+  page may take a persona to a site that knows its address as an exit's.
+- When an entry changes its role, a level 0 request that is already on its
+  way and one of the new persona's can reach a site in the same moment.
+- A persona whose turn at a site was given back counts as its reader, though
+  it asked nothing. In a rare race a site loses its plain exit for that and
+  gets another.
 
 ### The echo, and who sees the pool
 
@@ -474,7 +526,7 @@ restart, and a `kage proxy` command, raise a still-standing alert once more.
 | `egress_unsafe` | critical | A proxy let the host's own address through. See the next section |
 | `proxy_leak` | critical | The proxy it happened on; it is parked in backoff |
 | `pool_outage_suspected` | critical | More than half of the pool fails at once. Check the host's network, the provider's status, and the echo endpoints. Counters are frozen; nothing is replaced |
-| `provider_list_suspect` | critical | The provider's list came back empty or shorter than half the pool. Nothing was retired. Check the account, or take entries out of a declared list in two edits |
+| `provider_list_suspect` | critical | The provider's list came back empty or shorter than half the pool, or the declared list is empty. Nothing was retired. Check the account, or the file |
 | `replacement_budget_exhausted` | critical | A proxy qualifies for replacement but the monthly budget, or the plan's quota, is used up. It stays in backoff and recovers by itself if the address comes back |
 | `replacement_failed` | warning | A replacement was refused, failed at the provider or left no trace: the proxy is back in backoff and the budget slot is free. Also raised when a replacement has been pending at the provider for over an hour; that one is still waited for |
 | `pool_capacity_low` | warning | A quarter or more of the pool is in backoff or being replaced |
@@ -492,8 +544,8 @@ restart, and a `kage proxy` command, raise a still-standing alert once more.
 Events that are no alert: `replacement_unsupported` (info: a proxy
 qualifies for a replacement its provider does not offer),
 `proxy_declaration_changed` (info: a host row took another declared
-place), `plain_exit_released` (warning: a plain exit was given a country and
-its sites chose another exit), `proxy_updated` (info: the list changed
+place), `plain_exit_released` (warning: a plain exit was given a country;
+its sites choose another exit, and its persona never reads them), `proxy_updated` (info: the list changed
 credentials, country, locale, zone or city).
 
 ## A leak: `egress_unsafe`
@@ -532,7 +584,8 @@ under `KAGE__SECRETS__MASTER_KEY`: 32 random bytes written as 64 hexadecimal
 characters. `just setup` generates one; `openssl rand -hex 32` does too.
 
 - `kage proxy list` never shows a credential. `--reveal-username` decrypts
-  and shows the user name, and writes an audit event.
+  and shows the user name, and writes an audit event; a proxy without a
+  login shows `(no login)`, `null` in `--json`.
 - **Rotating the master key:** set the new key and restart. The stored
   credentials no longer open, so no proxy can be probed or used until the
   next sync with the provider (at start, or `kage proxy list --sync`), which

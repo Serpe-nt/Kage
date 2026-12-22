@@ -165,7 +165,9 @@ a person.** A persona that read a site from an address that also said
    no site as a person (ADR 0013). A site that has none yet gets one of
    the usable ones, by a draw seeded by the site, and keeps it while it
    lives (`site_exits`). An operator who wants level 0 at scale dedicates a
-   few such entries to it ([proxies.md](proxies.md#plain-exits));
+   few such entries to it ([proxies.md](proxies.md#plain-exits)). One that
+   is given a country later carries a persona, which never reads a site the
+   address served;
 2. else the proxy of the site's **scout**, the persona that asks for its
    `robots.txt` and never reads the site (chosen by the scout rule when the
    site has none, and its scout from then on). The scout's address is

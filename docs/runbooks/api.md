@@ -1128,7 +1128,10 @@ persona's, so a fetch at level 0 cannot name one
 - A session never moves. A fetch whose `persona` hints, or whose domain's
   policy, exclude the session's persona is `409 session_persona_conflict`
   with the `constraint` that failed; nothing is fetched. Drop the
-  constraint or open another session.
+  constraint or open another session. `egress.plain_exit` says that the
+  site knows the persona's address as a plain exit of level 0
+  ([proxies.md](proxies.md#plain-exits)): a session opened with the site's
+  `domain` never has such a persona.
 - Open a session for a site with its `domain`: the session records it,
   and while it is open its persona does not become the site's
   `robots.txt` scout, which reads nothing of the site (`robots.scout`),

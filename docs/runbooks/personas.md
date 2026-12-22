@@ -43,7 +43,8 @@ An entry of a declared list (and a host row with `egress.direct.country`)
 - **A lookup that disagrees twice** (`proxy_geo_mismatch`) leaves the
   persona as it is: it keeps the declared identity, the proxy is
   `degraded` and still serves. Correct the declaration, or leave the
-  country out to make the entry a plain exit, or switch the lookup off.
+  country out to make the entry a plain exit (of sites its persona never
+  read; [proxies.md](proxies.md#plain-exits)), or switch the lookup off.
 - **A corrected declaration** is followed at the next sync: a new country,
   or a locale in another language, retires the persona
   (`declaration_changed`) and the entry gets a new one; a new time zone or

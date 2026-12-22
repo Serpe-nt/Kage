@@ -1435,11 +1435,23 @@ and `CLAUDE.md` for the plain-exit rule.
 - **F72:** shrinking a declared list by more than half trips the
   `provider_list_suspect` guard; a declared list is the operator's own
   word, so trust the file (guarding an empty one) or add `kage proxy
-  retire`.
-- **F73:** IP-authorised entries without a username and password.
+  retire`. *Done (after 2.2.0):* the declared list is believed however
+  short it got; an empty one and one that does not parse are not, and a
+  list that came over the network keeps the guard. The log and the sync's
+  result say how many entries went.
+- **F73:** IP-authorised entries without a username and password. *Done
+  (after 2.2.0):* `host:port`, or `host:port:::country`, and YAML entries
+  without a login; the forwarder, the probes and the http self-test send
+  such a proxy no `Proxy-Authorization`; the browsers only ever have the
+  forwarder's credential. Half a login is an error that says so.
 - **F74:** a plain exit later given a country releases its sites and
   carries a persona; quarantine those sites for that persona as the
-  scout rule does.
+  scout rule does. *Done (after 2.2.0):* for good, by the address and not
+  the persona (`plain_exit_sites`, migration 0026), at every place the
+  scout is kept out, and in warm-up visits; a request nobody else could
+  make says so (`known_as_plain_exit`). In the other order, an entry that
+  loses its country is never the plain exit of a site a persona read from
+  its address.
 - **F75 (M16, first commit):** the `--language` error of the browser
   self-test command prints a literal line break.
 
