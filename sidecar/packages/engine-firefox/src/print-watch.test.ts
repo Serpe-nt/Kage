@@ -106,7 +106,12 @@ describe('the prints of a browser as they are seen (F262)', () => {
       text: () => `kage-print-${'0'.repeat(24)} begin 1 ${String(Date.now())}`,
     });
     expect(prints.heard).toHaveLength(1);
-    expect(await prints.own()).toEqual([{ at: prints.heard[0], inKey: false }]);
+    const own = await prints.own();
+    expect(own).toEqual([{ at: expect.any(Number) as number, inKey: false }]);
+    // The document reads its clock for its list, and again to tell of it (F288).
+    const told = (prints.heard[0] ?? Number.NaN) - (own[0]?.at ?? Number.NaN);
+    expect(told).toBeGreaterThanOrEqual(0);
+    expect(told).toBeLessThan(1000);
   });
 
   it('counts the print of a page once, whatever frames are in it', async () => {
