@@ -483,6 +483,48 @@ impl ConsoleEntry {
     }
 }
 
+/// Longest name of a saved file a result keeps, in characters.
+const MAX_FILE_NAME_CHARS: usize = 255;
+
+/// The file a browser saved instead of showing a page (F225). Its bytes
+/// are the result's raw body.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SavedFile {
+    /// The name the browser would save it under: the site's words, shown
+    /// and never used as a path. `None` when it named none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_name: Option<String>,
+}
+
+impl SavedFile {
+    /// A file of the name the site gave it, without the characters that
+    /// control a terminal or turn the direction of the text around, and cut
+    /// at 255 characters.
+    pub fn named(name: Option<&str>) -> Self {
+        let file_name = name
+            .map(|name| {
+                name.chars()
+                    .filter(|char| {
+                        !char.is_control()
+                            && !matches!(char, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                    })
+                    .take(MAX_FILE_NAME_CHARS)
+                    .collect::<String>()
+            })
+            .filter(|name| !name.is_empty());
+        Self { file_name }
+    }
+}
+
+/// A part of a page a request asked for and its result lacks (F266).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MissingPart {
+    /// The part: `dom_html`, `raw_body`, `screenshot` or `pdf`.
+    pub what: String,
+    /// A stable name for why.
+    pub reason: String,
+}
+
 /// What a result keeps of the visit that got its page, besides the page
 /// itself (spec §16.5, follow-up F36): the pacing that applied to the
 /// request, what the persona did on the page, the browser's log and the
@@ -506,6 +548,14 @@ pub struct Visit {
     /// `afterprint`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub side_effects: Vec<String>,
+    /// The file the browser saved, when the site answered with one instead
+    /// of a page (F225).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download: Option<SavedFile>,
+    /// What was asked for and is not in the result though the site
+    /// answered, and why (F266).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<MissingPart>,
 }
 
 impl Visit {
@@ -515,6 +565,8 @@ impl Visit {
             && self.behavior.is_none()
             && self.console.is_none()
             && self.side_effects.is_empty()
+            && self.download.is_none()
+            && self.missing.is_empty()
     }
 
     /// The log entries a result keeps of what a browser logged: the first
@@ -599,8 +651,8 @@ mod tests {
     use super::{
         ArtifactEncoding, ArtifactKind, ArtifactRef, BehaviorDone, ConsoleEntry, ContentHash,
         FetchRecord, Header, InvalidContentHash, MAX_CONSOLE_ENTRIES, MAX_CONSOLE_TEXT_BYTES,
-        PacingApplied, PersonaSummary, REDACTED_COOKIE, RobotsVerdict, Timing, Visit,
-        redact_set_cookie,
+        MissingPart, PacingApplied, PersonaSummary, REDACTED_COOKIE, RobotsVerdict, SavedFile,
+        Timing, Visit, redact_set_cookie,
     };
     use crate::domain::{ClaimedOs, Engine};
     use crate::ids::{ArtifactId, PersonaId, RequestId, ResultId};
@@ -825,6 +877,11 @@ mod tests {
                 Some("https://example.org/missing.js"),
             )]),
             side_effects: vec!["resize".to_owned()],
+            download: Some(SavedFile::named(Some("report.csv"))),
+            missing: vec![MissingPart {
+                what: "pdf".to_owned(),
+                reason: "print_unavailable".to_owned(),
+            }],
         };
         assert!(!visit.is_empty());
         let stored = serde_json::to_value(&visit).unwrap();
@@ -835,14 +892,38 @@ mod tests {
             "https://example.org/missing.js"
         );
         assert_eq!(stored["side_effects"], json!(["resize"]));
+        assert_eq!(stored["download"], json!({ "file_name": "report.csv" }));
+        assert_eq!(
+            stored["missing"],
+            json!([{ "what": "pdf", "reason": "print_unavailable" }])
+        );
         assert_eq!(serde_json::from_value::<Visit>(stored).unwrap(), visit);
+        // A site's name for a file is text: nothing that ends or turns a
+        // line, and no more than a name's length.
+        let named = |name: &str| SavedFile::named(Some(name)).file_name;
+        assert_eq!(
+            named("a\r\n\u{1b}[2Jb\u{202e}gpj.exe").as_deref(),
+            Some("a[2Jbgpj.exe")
+        );
+        assert_eq!(named(&"é".repeat(300)), Some("é".repeat(255)));
+        assert_eq!(named("\n\u{200f}"), None);
+        assert_eq!(SavedFile::named(None).file_name, None);
         // Each part alone makes a visit one that is kept.
-        for part in ["pacing", "behavior", "console", "side_effects"] {
+        for part in [
+            "pacing",
+            "behavior",
+            "console",
+            "side_effects",
+            "download",
+            "missing",
+        ] {
             let mut one = Visit::default();
             match part {
                 "pacing" => one.pacing.clone_from(&visit.pacing),
                 "behavior" => one.behavior.clone_from(&visit.behavior),
                 "console" => one.console = Some(Vec::new()),
+                "download" => one.download = Some(SavedFile::default()),
+                "missing" => one.missing.clone_from(&visit.missing),
                 _ => one.side_effects.clone_from(&visit.side_effects),
             }
             assert!(!one.is_empty(), "{part}");

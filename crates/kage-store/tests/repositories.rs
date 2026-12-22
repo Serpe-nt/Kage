@@ -13,10 +13,10 @@ use kage_core::domain::{
     BreakerState, ClaimedOs, ConsoleEntry, CookieChange, CookieSameSite, CoolingReason,
     DomainBreaker, Engine, Exit, FetchRecord, FrontierEntry, FrontierSource, FrontierState,
     GeoRecord, Header, HealthEvent, HealthFailure, HeldCookie, HttpCookie, Job, JobItem,
-    JobItemState, JobKind, JobOrigin, JobState, Level, OfferedCookie, PacingApplied, Persona,
-    PersonaDomainState, PersonaState, PersonaSummary, ProxyHealth, ProxyProviderKind,
-    ProxyReplacement, ProxyState, Render, ReplaceReason, RequestRecord, RobotsVerdict, Scope,
-    SelftestRun, Session, SessionId, SessionLimits, SubjectKind, Timing, Visit,
+    JobItemState, JobKind, JobOrigin, JobState, Level, MissingPart, OfferedCookie, PacingApplied,
+    Persona, PersonaDomainState, PersonaState, PersonaSummary, ProxyHealth, ProxyProviderKind,
+    ProxyReplacement, ProxyState, Render, ReplaceReason, RequestRecord, RobotsVerdict, SavedFile,
+    Scope, SelftestRun, Session, SessionId, SessionLimits, SubjectKind, Timing, Visit,
 };
 use kage_core::ids::{
     ApiKeyId, ArtifactId, AttemptId, AuditEventId, FrontierId, HealthEventId, JobId, JobItemId,
@@ -1669,6 +1669,11 @@ async fn requests_attempts_and_results_round_trip() {
                 Some("https://example.org/missing.js"),
             )]),
             side_effects: vec!["resize".to_owned()],
+            download: Some(SavedFile::named(Some("report.csv"))),
+            missing: vec![MissingPart {
+                what: "pdf".to_owned(),
+                reason: "print_unavailable".to_owned(),
+            }],
         },
         // What a crawl took from the page, until it recorded it (F49).
         reading: Some(serde_json::json!({

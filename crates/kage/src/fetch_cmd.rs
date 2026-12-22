@@ -509,8 +509,9 @@ fn cache_keeps(report: &FetchReport) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// The document a fetch returned: the DOM of a browser attempt, the body
-/// of an http one.
+/// The document a fetch returned: the DOM of a browser attempt, or the
+/// file its browser saved instead of a page (F225), and the body of an http
+/// one.
 fn document_of(report: &FetchReport) -> Vec<u8> {
     let Some(last) = &report.last else {
         return Vec::new();
@@ -519,9 +520,9 @@ fn document_of(report: &FetchReport) -> Vec<u8> {
         return page
             .dom_html
             .clone()
-            .or_else(|| page.raw_body.as_ref().map(|body| body.data.clone()))
-            .unwrap_or_default()
-            .into_bytes();
+            .map(String::into_bytes)
+            .or_else(|| last.sent_body())
+            .unwrap_or_default();
     }
     last.fetched
         .as_ref()

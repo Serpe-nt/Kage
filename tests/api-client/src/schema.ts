@@ -1529,6 +1529,15 @@ export interface components {
              */
             type: string;
         };
+        /** @description The file a browser saved instead of showing a page. */
+        DownloadView: {
+            /**
+             * @description The name the browser would save it under, at most 255 characters:
+             *     the site's words, not to be trusted as a path. Null when it named
+             *     none.
+             */
+            file_name: string | null;
+        };
         /**
          * @description What ends a request before all its pages can be read.
          * @enum {string}
@@ -1872,8 +1881,7 @@ export interface components {
              * @description What was stored of the page, by kind (`dom_html`, `raw_body`,
              *     `screenshot`, `pdf`): ids for `GET /v1/artifacts/{id}`. The page a
              *     flow ended on may have no `pdf` though one was asked for and the flow
-             *     succeeded: the browser could not print it, and the sidecar's log says
-             *     why.
+             *     succeeded: `missing` says why.
              */
             artifacts: {
                 [key: string]: string;
@@ -1909,6 +1917,7 @@ export interface components {
              *     document is `raw_body` there.
              */
             dom_html: string | null;
+            download: components["schemas"]["DownloadView"] | null;
             extract: components["schemas"]["ExtractView"] | null;
             /** @description The URL after redirects. */
             final_url: string | null;
@@ -1928,6 +1937,12 @@ export interface components {
              */
             level: number | null;
             /**
+             * @description What `include` asked for and the result does not have though the site
+             *     answered, each with why. Empty when nothing is missing, and for a
+             *     fetch that failed: `outcome` and `reason` say why then.
+             */
+            missing: components["schemas"]["MissingView"][];
+            /**
              * @description How the request ended. A block is an outcome, not an HTTP error:
              *     the status of this answer is 200 whenever a fetch was made.
              */
@@ -1940,8 +1955,10 @@ export interface components {
              *     `Content-Type`, its `<meta>`, else UTF-8 or windows-1252); with
              *     `include: ["raw"]`, and on the http path with `include: ["dom"]`
              *     too. Null when the body is not text: `artifacts.raw_body` has its
-             *     bytes, always. Null, with no artifact, for a file a browser saved
-             *     (the reason `download`), in either engine.
+             *     bytes, always. For a file a browser saved instead of showing a page
+             *     (the reason `download`, levels 2 and 3) it is that file, with
+             *     `include: ["dom"]` too: there is no document then, and `download`
+             *     names the file.
              */
             raw_body: string | null;
             /**
@@ -2503,6 +2520,23 @@ export interface components {
          * @enum {string}
          */
         LivenessStatus: "ok";
+        /** @description One part a request asked for and its result does not have. */
+        MissingView: {
+            /**
+             * @description Why, a stable name. `no_document`: the site answered with a file or
+             *     with no content, so there was no page to read, picture or print.
+             *     `unreadable`: the page did not let itself be read or pictured.
+             *     `not_kept`: the browser no longer held the body.
+             *     `print_unavailable`: the browser could not print the page.
+             *     `timeout`: the file had not come whole when the time of the request
+             *     was over. `download_failed`: the file broke off before its end.
+             *     `download_held`: the browser held the file back for a person to
+             *     decide on.
+             */
+            reason: string;
+            /** @description The part: `dom_html`, `raw_body`, `screenshot` or `pdf`. */
+            what: string;
+        };
         /** @description The page a page nearly repeats. */
         NearDuplicateView: {
             /**

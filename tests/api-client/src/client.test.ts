@@ -69,6 +69,8 @@ function result(over: Partial<FetchResult>): FetchResult {
     redirects: [],
     artifacts: {},
     side_effects: [],
+    download: null,
+    missing: [],
     timing: {
       total_ms: 12,
       connect_ms: null,
@@ -251,6 +253,18 @@ describe('the generated client', () => {
             );
           } else if (asked.url.endsWith('/slow')) {
             json(202, { id: ID, state: 'running', job_id: null, result: `/v1/results/${ID}` });
+          } else if (asked.url.endsWith('/report')) {
+            // A file the browser saved: no document, and the file's bytes.
+            json(
+              200,
+              result({
+                reason: 'download',
+                final_url: asked.url,
+                download: { file_name: 'report.pdf' },
+                artifacts: { raw_body: 'art_report' },
+                missing: [{ what: 'dom_html', reason: 'no_document' }],
+              }),
+            );
           } else if (asked.url.endsWith('/plain')) {
             // A plain client's: no persona, and the exit it left from.
             json(
@@ -618,6 +632,19 @@ describe('the generated client', () => {
     assert.equal(why?.rule, undefined);
     assert.equal(why?.reason, 'robots_unavailable');
     assert.equal(why?.retryAt?.toISOString(), '2026-10-11T13:00:00.000Z');
+  });
+
+  it('is told of a file the browser saved, and of what a result lacks', async () => {
+    const client = createKageClient({ baseUrl, token: TOKEN });
+    const file = await fetchPage(client, { url: 'https://example.org/report', level: 3 });
+    assert.ok(isResult(file));
+    assert.equal(file.reason, 'download');
+    assert.equal(file.download?.file_name, 'report.pdf');
+    assert.equal(file.artifacts['raw_body'], 'art_report');
+    assert.deepEqual(file.missing, [{ what: 'dom_html', reason: 'no_document' }]);
+    const page = await fetchPage(client, { url: 'https://example.org/plain', level: 0 });
+    assert.ok(isResult(page));
+    assert.deepEqual([page.download, page.missing], [null, []]);
   });
 
   it('fetches at level 0 with no persona, and is told what a level does not allow', async () => {

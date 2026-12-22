@@ -125,13 +125,15 @@ pub fn observe_page(page: &PageResult) -> Option<Observation> {
     // A page captured without its document (a flow's screenshot) has
     // nothing to judge, nor has an answer of no content (F86, F116). A 304
     // is no such answer here: the tab shows the page the browser kept
-    // (F178), a document like any other.
+    // (F178), a document like any other. Nor has a file the browser saved:
+    // nobody was shown its bytes, whatever they say (F225).
+    let raw = page.raw_body.as_ref().filter(|_| page.download.is_none());
     let captured = page
         .dom_html
         .clone()
-        .or_else(|| page.raw_body.as_ref().map(|body| body.data.clone()));
+        .or_else(|| raw.map(|body| body.data.clone()));
     // Of the body that is judged, not of the other one (F88).
-    let truncated = match (&page.dom_html, &page.raw_body) {
+    let truncated = match (&page.dom_html, raw) {
         (Some(_), _) => page.dom_truncated,
         (None, Some(body)) => body.truncated,
         (None, None) => false,
@@ -196,6 +198,11 @@ pub fn no_document(page: &PageResult) -> Option<NoDocument> {
     // what it holds.
     if message.contains("the tab closed") || message.contains("has been closed") {
         return None;
+    }
+    // The sidecar says so itself since contract 1.13.0 (F225); what follows
+    // is how one of before told.
+    if page.download.is_some() {
+        return Some(NoDocument::File);
     }
     // Chrome breaks a load off at a `304` it kept no page for as it does
     // at a `204`, and its engine reports the wire's `304`: the site's
@@ -753,6 +760,36 @@ mod tests {
         assert!(!read_nothing(&loaded));
         assert!(!read_nothing(&handed));
         assert!(!read_nothing(&shown));
+    }
+
+    /// F225: the sidecar names the file a browser saved (1.13.0), a click's
+    /// too, whose bytes came with it and whose entry is reported. Its bytes
+    /// are no page: a file that reads like a wall is none.
+    #[test]
+    fn a_file_the_sidecar_names_is_the_answer_whatever_it_holds() {
+        let mut named = page();
+        named.error = Some(NavigationError {
+            code: NavigationErrorCode::Aborted,
+            message: "the answer is a file".to_owned(),
+            net_error: None,
+        });
+        named.status = Some(200);
+        named.dom_html = None;
+        named.raw_body = serde_json::from_value(serde_json::json!({
+            "data": "<title>Just a moment...</title><script src=\"/cdn-cgi/challenge-platform/x\"></script>",
+            "encoding": "utf8", "bytes": 83, "truncated": false,
+        }))
+        .ok();
+        assert!(named.raw_body.is_some());
+        named.download = None;
+        assert_eq!(no_document(&named), None);
+        named.download = serde_json::from_value(serde_json::json!({ "file_name": null })).ok();
+        assert_eq!(no_document(&named), Some(NoDocument::File));
+        assert_eq!(page_failure(&named), None);
+        assert!(observe_page(&named).is_some_and(|seen| !seen.document && seen.body.is_empty()));
+        let verdict = judged(&named, None);
+        assert_eq!((verdict.outcome, verdict.retryable), (Outcome::Ok, false));
+        assert_eq!(verdict.evidence, ["failure:download"]);
     }
 
     /// QA round one's policy-08, crawl-06, jobs-02 and extract-07 (F116,

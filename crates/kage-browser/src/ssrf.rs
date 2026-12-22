@@ -408,6 +408,8 @@ pub fn drop_captures(result: &mut PageResult) {
     result.pdf = None;
     result.links = None;
     result.links_truncated = false;
+    result.download = None;
+    result.missing = None;
     result.challenge = ChallengeSignals {
         vendors: Vec::new(),
         script_hosts: Vec::new(),

@@ -34,8 +34,9 @@ use crate::urlnorm::{NormalizeOptions, normalize};
 /// level replaced the render mode (2.0); 3 since a body cut at
 /// `max_body_bytes` is no longer kept (F122): an entry an older version
 /// made may hold half a page, and nothing in it says so (QA round three's
-/// ops-02).
-const VERSION: u32 = 3;
+/// ops-02); 4 since a file a browser saved is the result's body (F225): an
+/// older entry of one has none.
+const VERSION: u32 = 4;
 
 /// Everything that makes two requests one to the cache.
 #[derive(Debug, Clone)]
@@ -260,8 +261,8 @@ mod tests {
         assert_eq!(request.key(), PINNED_KEY);
     }
 
-    /// [`Request::plain`] without a scope, under version 3.
-    const PINNED_KEY: &str = "34e7d90fbe0cb1dfb9c527b0e9e2e978d9cbf4932ee91760ab30ee12bfaa2247";
+    /// [`Request::plain`] without a scope, under version 4.
+    const PINNED_KEY: &str = "ce52a7a4b64bad7e96cf74c1d4b745e5d472e2d3b9ce9084e8196a75c5382861";
 
     #[test]
     fn what_a_crawl_calls_one_address_is_one_key() {

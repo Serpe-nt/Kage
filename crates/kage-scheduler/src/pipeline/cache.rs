@@ -47,10 +47,11 @@ fn young_enough(cached_at: DateTime<Utc>, ttl: Duration, now: DateTime<Utc>) -> 
 }
 
 /// Whether a result is one the cache keeps: a page that was fetched
-/// whole (never a block, a failure, a refused redirect, an error status or
-/// a body cut at `max_body_bytes`, F122) and whose reading, when there was
-/// one, found more than next to nothing of a whole document (`partial`: it
-/// was thin, or its parse stopped before its end, F147).
+/// whole (never a block, a failure, a refused redirect, an error status, a
+/// body cut at `max_body_bytes`, F122, or a result that lacks something
+/// asked for, for a reason that may pass, F266) and whose reading, when
+/// there was one, found more than next to nothing of a whole document
+/// (`partial`: it was thin, or its parse stopped before its end, F147).
 fn worth_keeping(record: &FetchRecord, partial: bool) -> bool {
     record.outcome.is_success()
         && record
@@ -59,6 +60,13 @@ fn worth_keeping(record: &FetchRecord, partial: bool) -> bool {
         && !partial
         && !record.truncated
         && !record.cached
+        // That a file has no document to show is what the address is; a
+        // print or a file that did not come may come the next time.
+        && record
+            .visit
+            .missing
+            .iter()
+            .all(|part| part.reason == "no_document")
 }
 
 /// Whether an order has anything to do with the cache at all: a flow is a
@@ -183,7 +191,9 @@ impl Pipeline {
             robots: stored.robots,
             cached: true,
             cached_at: Some(hit.entry.cached_at),
-            reason: None,
+            // A page that was read has none but `download`: a file is one
+            // from the cache too (F225).
+            reason: stored.reason,
             visit: visit::of_cached(stored.visit, visit::pacing(&pacing)),
             reading: None,
             created_at: now,
@@ -200,7 +210,7 @@ impl Pipeline {
             request: record.request_id,
             result: record.id,
             outcome: record.outcome,
-            reason: None,
+            reason: record.reason.clone(),
             retry_at: None,
             attempts: Vec::new(),
             last: None,
@@ -339,6 +349,16 @@ mod tests {
             ..record(Outcome::Ok, Some(200))
         };
         assert!(!worth_keeping(&cut, false));
+        // Nor is one that lacks what was asked for, unless the address has
+        // no such part to give (F266).
+        for (reason, kept) in [("print_unavailable", false), ("no_document", true)] {
+            let mut lacking = record(Outcome::Ok, Some(200));
+            lacking.visit.missing = vec![kage_core::domain::MissingPart {
+                what: "pdf".to_owned(),
+                reason: reason.to_owned(),
+            }];
+            assert_eq!(worth_keeping(&lacking, false), kept, "{reason}");
+        }
         // What came from the cache is not put into it again.
         let served = FetchRecord {
             cached: true,

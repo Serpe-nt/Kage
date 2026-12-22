@@ -618,8 +618,10 @@ pub(crate) struct FetchResult {
     /// `Content-Type`, its `<meta>`, else UTF-8 or windows-1252); with
     /// `include: ["raw"]`, and on the http path with `include: ["dom"]`
     /// too. Null when the body is not text: `artifacts.raw_body` has its
-    /// bytes, always. Null, with no artifact, for a file a browser saved
-    /// (the reason `download`), in either engine.
+    /// bytes, always. For a file a browser saved instead of showing a page
+    /// (the reason `download`, levels 2 and 3) it is that file, with
+    /// `include: ["dom"]` too: there is no document then, and `download`
+    /// names the file.
     pub(crate) raw_body: Option<String>,
     /// Whether the body of the main response was cut at `max_body_bytes`
     /// (the request's, or `http.max_body_bytes` of the configuration):
@@ -638,9 +640,17 @@ pub(crate) struct FetchResult {
     /// What was stored of the page, by kind (`dom_html`, `raw_body`,
     /// `screenshot`, `pdf`): ids for `GET /v1/artifacts/{id}`. The page a
     /// flow ended on may have no `pdf` though one was asked for and the flow
-    /// succeeded: the browser could not print it, and the sidecar's log says
-    /// why.
+    /// succeeded: `missing` says why.
     pub(crate) artifacts: BTreeMap<String, String>,
+    /// The file the browser saved, when the site answered with one instead
+    /// of a page (the reason `download`, levels 2 and 3): its bytes are
+    /// `artifacts.raw_body`, its first `max_body_bytes` when it is longer
+    /// (`truncated`). Null otherwise.
+    pub(crate) download: Option<DownloadView>,
+    /// What `include` asked for and the result does not have though the site
+    /// answered, each with why. Empty when nothing is missing, and for a
+    /// fetch that failed: `outcome` and `reason` say why then.
+    pub(crate) missing: Vec<MissingView>,
     /// Events a capture fired in the page (`resize` for a full-page
     /// screenshot on chromium, `beforeprint` and `afterprint` for a PDF), or
     /// may have fired, where a print was asked for and gave no file.
@@ -930,6 +940,32 @@ impl Viewer<'_> {
     }
 }
 
+/// The file a browser saved instead of showing a page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub(crate) struct DownloadView {
+    /// The name the browser would save it under, at most 255 characters:
+    /// the site's words, not to be trusted as a path. Null when it named
+    /// none.
+    pub(crate) file_name: Option<String>,
+}
+
+/// One part a request asked for and its result does not have.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub(crate) struct MissingView {
+    /// The part: `dom_html`, `raw_body`, `screenshot` or `pdf`.
+    pub(crate) what: String,
+    /// Why, a stable name. `no_document`: the site answered with a file or
+    /// with no content, so there was no page to read, picture or print.
+    /// `unreadable`: the page did not let itself be read or pictured.
+    /// `not_kept`: the browser no longer held the body.
+    /// `print_unavailable`: the browser could not print the page.
+    /// `timeout`: the file had not come whole when the time of the request
+    /// was over. `download_failed`: the file broke off before its end.
+    /// `download_held`: the browser held the file back for a person to
+    /// decide on.
+    pub(crate) reason: String,
+}
+
 /// The bodies of a result, when they are at hand.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Bodies {
@@ -1003,16 +1039,24 @@ fn bodies_of_page(page: &PageResult) -> Bodies {
     // (F160).
     let loaded_from = url::Url::parse(&page.final_url).ok();
     let raw_body = page.raw_body.as_ref().and_then(|body| match body.encoding {
-        BodyEncoding::Utf8 => kage_http::charset::text_of_from(
+        // A body cut at its limit ends at its last whole character, as a
+        // stored one does.
+        BodyEncoding::Utf8 => kage_http::charset::text_of_cut_from(
             loaded_from.as_ref(),
             content_type,
             body.data.as_bytes(),
+            body.truncated,
         ),
         BodyEncoding::Base64 => {
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(body.data.as_bytes())
                 .ok()?;
-            kage_http::charset::text_of_from(loaded_from.as_ref(), content_type, &bytes)
+            kage_http::charset::text_of_cut_from(
+                loaded_from.as_ref(),
+                content_type,
+                &bytes,
+                body.truncated,
+            )
         }
     });
     Bodies {
@@ -1075,6 +1119,8 @@ struct VisitViews {
     behavior: Option<BehaviorView>,
     console: Option<Vec<ConsoleView>>,
     side_effects: Vec<String>,
+    download: Option<DownloadView>,
+    missing: Vec<MissingView>,
 }
 
 fn visit_of(
@@ -1098,6 +1144,29 @@ fn visit_of(
             .filter(|_| include.has(Include::Console))
             .map(console_of),
         side_effects: kept.side_effects.clone(),
+        download: kept.download.as_ref().map(|file| DownloadView {
+            file_name: file.file_name.clone(),
+        }),
+        // The document is captured for an extraction as well: what the
+        // caller did not ask for is not missing.
+        missing: kept
+            .missing
+            .iter()
+            .filter(|part| match part.what.as_str() {
+                "dom_html" => include.has(Include::Dom),
+                "raw_body" => {
+                    include.has(Include::Raw)
+                        || (include.has(Include::Dom) && kept.download.is_some())
+                }
+                "screenshot" => include.has(Include::Screenshot),
+                "pdf" => include.has(Include::Pdf),
+                _ => true,
+            })
+            .map(|part| MissingView {
+                what: part.what.clone(),
+                reason: part.reason.clone(),
+            })
+            .collect(),
     }
 }
 
@@ -1129,9 +1198,9 @@ fn read_bodies(report: &FetchReport) -> Bodies {
         .filter(|_| readable)
         .map(bodies_of_page)
         .unwrap_or_default();
-    // A file the browser saved is no body of the result, in either engine
-    // (QA round three, crawl-04).
-    if last.is_some_and(kage_scheduler::AttemptOutput::saved_file) {
+    // What a sidecar of before contract 1.13.0 hands over of a saved file is
+    // no body of the result.
+    if last.is_some_and(kage_scheduler::AttemptOutput::withholds_file) {
         bodies.raw_body = None;
     }
     if let Some(fetched) = fetched.filter(|_| readable) {
@@ -1160,7 +1229,9 @@ pub(crate) fn from_report(
 ) -> FetchResult {
     let last = report.last.as_ref();
     let fetched = last.and_then(|last| last.fetched.as_deref());
-    let wants_raw = include.has(Include::Raw) || (include.has(Include::Dom) && fetched.is_some());
+    // A file stands where the document would (F225).
+    let wants_raw = include.has(Include::Raw)
+        || (include.has(Include::Dom) && (fetched.is_some() || report.visit.download.is_some()));
     let visit = visit_of(&report.visit, &report.attempts, include, viewer);
     FetchResult {
         id: report.request,
@@ -1182,6 +1253,8 @@ pub(crate) fn from_report(
         xhr: xhr_of(report.xhr.as_ref()),
         console: visit.console,
         artifacts: artifacts_of(&report.artifacts),
+        download: visit.download,
+        missing: visit.missing,
         side_effects: visit.side_effects,
         timing: last.map(|last| last.timing.into()).unwrap_or_default(),
         persona: report
@@ -1223,7 +1296,8 @@ pub(crate) fn from_stored(
         || level.is_some_and(|level| level.render() == Render::Http),
         |attempt| attempt.render == Render::Http,
     );
-    let wants_raw = include.has(Include::Raw) || (include.has(Include::Dom) && on_http);
+    let wants_raw = include.has(Include::Raw)
+        || (include.has(Include::Dom) && (on_http || record.visit.download.is_some()));
     let visit = visit_of(&record.visit, attempts, include, viewer);
     FetchResult {
         id: record.request_id,
@@ -1245,6 +1319,8 @@ pub(crate) fn from_stored(
         xhr: xhr_of(record.xhr.as_ref()),
         console: visit.console,
         artifacts: artifacts_of(&record.artifacts),
+        download: visit.download,
+        missing: visit.missing,
         side_effects: visit.side_effects,
         timing: last
             .map(|attempt| attempt.timing.into())

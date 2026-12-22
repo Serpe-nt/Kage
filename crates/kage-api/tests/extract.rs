@@ -2122,12 +2122,141 @@ async fn in_a_browser_a_304_with_no_kept_page_is_the_sites_answer() {
     api.shut_down().await;
 }
 
-/// QA round three's crawl-04: a typed address answered with a file
-/// (`ok`, reason `download`) carries no body in either engine, though
-/// `include` asks for it: Chrome hands over none of a file it saves, so
-/// the bytes Camoufox hands over are neither returned nor kept.
+/// F225: a typed address answered with a file returns the file, asked for as
+/// the document or as the raw body, cut and marked at its limit, with its
+/// name as text; read later and from the cache it is the same. What was asked
+/// for and cannot be had of a file is named with why (F266).
 #[tokio::test]
-async fn a_file_the_browser_saved_carries_no_body_in_either_engine() {
+async fn a_file_the_browser_saved_is_the_result() {
+    let mut api = Api::start(1, 155, BROWSER_FAST).await;
+    let token = api.key(&[Scope::Fetch]).await;
+    let saved = |file: Value, raw: Value, missing: Value| {
+        json!({
+            "status": 200,
+            "title": null,
+            "headers": [{ "name": "content-type", "value": "application/octet-stream" }],
+            "error": { "code": "aborted", "message": "the answer is a file", "net_error": null },
+            "dom_html": null,
+            "raw_body": raw,
+            "download": file,
+            "missing": missing,
+        })
+    };
+    let no_page = json!([
+        { "what": "dom_html", "reason": "no_document" },
+        { "what": "pdf", "reason": "no_document" },
+    ]);
+    // Bytes that are no text: 0x00 0xff 0x80.
+    let binary = json!({ "data": "AP+A", "encoding": "base64", "bytes": 3, "truncated": false });
+    api.lab.chromium.with(|sidecar| {
+        sidecar.pages.insert(
+            Api::url("/whole.bin"),
+            saved(
+                json!({ "file_name": "../../etc/\u{202e}cron\n.bin" }),
+                binary,
+                no_page.clone(),
+            ),
+        );
+        // Cut in the middle of the two bytes of an "é".
+        sidecar.pages.insert(
+            Api::url("/long.csv"),
+            saved(
+                json!({ "file_name": null }),
+                json!({ "data": "YWJjww==", "encoding": "base64", "bytes": 9_000, "truncated": true }),
+                no_page.clone(),
+            ),
+        );
+        sidecar.pages.insert(
+            Api::url("/late.bin"),
+            saved(
+                json!({ "file_name": "late.bin" }),
+                Value::Null,
+                json!([{ "what": "raw_body", "reason": "timeout" }]),
+            ),
+        );
+    });
+    let read = async |path: &str, include: Value, ttl: u64| {
+        let mut asked = json!({
+            "url": Api::url(path), "level": 2, "max_retries": 0, "include": include,
+        });
+        if ttl > 0 {
+            asked["cache_ttl_s"] = json!(ttl);
+        }
+        let got = api.post(&token, "/v1/fetch", &asked).await.json();
+        assert_eq!(
+            (&got["outcome"], &got["status"], &got["reason"]),
+            (&json!("ok"), &json!(200), &json!("download")),
+            "{path}: {got}"
+        );
+        let id = got["id"].as_str().unwrap().to_owned();
+        let stored = api.get(&token, &format!("/v1/results/{id}")).await.json();
+        for part in ["raw_body", "artifacts", "download", "missing", "truncated"] {
+            assert_eq!(stored[part], got[part], "{path} {part}: {stored}");
+        }
+        got
+    };
+    for include in [json!(["dom"]), json!(["raw"]), json!(["dom", "raw", "pdf"])] {
+        let got = read("/whole.bin", include.clone(), 0).await;
+        // The site's words, without what would turn a line around or end it.
+        assert_eq!(
+            got["download"],
+            json!({ "file_name": "../../etc/cron.bin" }),
+            "{got}"
+        );
+        assert_eq!(got["truncated"], false, "{got}");
+        // No text, so the body is the artifact's.
+        assert_eq!(got["raw_body"], Value::Null, "{got}");
+        let artifact = got["artifacts"]["raw_body"].as_str().unwrap().to_owned();
+        let bytes = api.get(&token, &format!("/v1/artifacts/{artifact}")).await;
+        assert_eq!(bytes.body.as_ref(), [0x00, 0xff, 0x80], "{include}");
+        // Only what was asked for is missing.
+        let missing: Vec<Value> = no_page
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|part| {
+                let part = part["what"].as_str().unwrap().trim_end_matches("_html");
+                include.as_array().unwrap().contains(&json!(part))
+            })
+            .cloned()
+            .collect();
+        assert_eq!(got["missing"], json!(missing), "{include}: {got}");
+    }
+    let cut = read("/long.csv", json!(["dom"]), 600).await;
+    assert_eq!(cut["truncated"], true, "{cut}");
+    assert_eq!(cut["raw_body"], "abc", "{cut}");
+    assert_eq!(cut["download"], json!({ "file_name": null }), "{cut}");
+    // The whole file is kept for the next caller, who gets it as the first
+    // did; the cut one is not, nor the one that did not come in time.
+    let first = read("/whole.bin", json!(["dom"]), 600).await;
+    let again = read("/whole.bin", json!(["dom"]), 600).await;
+    assert_eq!(
+        (&first["cached"], &again["cached"]),
+        (&json!(false), &json!(true))
+    );
+    for part in ["download", "missing"] {
+        assert_eq!(first[part], again[part], "{part}: {again}");
+    }
+    assert!(again["artifacts"]["raw_body"].is_string(), "{again}");
+    let recut = read("/long.csv", json!(["dom"]), 600).await;
+    assert_eq!(recut["cached"], false, "{recut}");
+    read("/late.bin", json!(["raw"]), 600).await;
+    let late = read("/late.bin", json!(["raw"]), 600).await;
+    assert_eq!(late["cached"], false, "{late}");
+    assert_eq!(late["raw_body"], Value::Null, "{late}");
+    assert_eq!(
+        late["missing"],
+        json!([{ "what": "raw_body", "reason": "timeout" }]),
+        "{late}"
+    );
+    api.shut_down().await;
+}
+
+/// QA round three's crawl-04: what a sidecar of before contract 1.13.0
+/// hands over of a file (nothing from Chrome, some files from Camoufox) is
+/// no body of the result in either engine, though `include` asks for it.
+#[tokio::test]
+async fn a_file_an_older_sidecar_names_no_download_for_carries_no_body() {
     let mut api = Api::start(1, 155, BROWSER_FAST).await;
     let token = api.key(&[Scope::Fetch]).await;
     let file = "name,value\nalpha,1\n";
