@@ -1798,6 +1798,135 @@ async fn the_scout_of_a_site_a_redirect_led_to_makes_no_later_attempt_of_the_req
     }
 }
 
+/// F289: a page that stopped at a redirect to a site whose scout its
+/// persona is, with nobody else ready, waits by itself: it is that page
+/// alone that may not have the persona. The site's other pages may, and
+/// the page never goes to it, however often it is taken up again. A page
+/// that finds nobody without a stop of its own waits with its site.
+#[tokio::test(start_paused = true)]
+async fn a_page_that_stopped_for_its_scout_waits_by_itself() {
+    let mut world = World::new(1, LOOSE);
+    // Somebody else could have the page, but is not ready.
+    world
+        .backend
+        .put_persona(persona(1, true), false, network(1));
+    let now = world.now();
+    world
+        .backend
+        .set_scout("other.example", id(0), now)
+        .await
+        .unwrap();
+    let of_job = |url: &str| FetchOrder {
+        priority: Priority::Job,
+        ..get(Level::Emulated, url)
+    };
+    world.script.then(stopped(START, ELSEWHERE, REDIRECT_SCOUT));
+    let (_keep, stop) = watch::channel(false);
+    let request = RequestId::new();
+    let mut earlier = None;
+    for sent in 0..3 {
+        let fetched = world
+            .pipeline
+            .fetch_for_job(request, of_job(START), earlier.take(), stop.clone())
+            .await
+            .unwrap();
+        let JobFetch::Deferred(waiting) = fetched else {
+            panic!("the page did not wait: {fetched:?}");
+        };
+        assert_eq!(waiting.reason, Refusal::NoPersona, "{sent}");
+        assert!(waiting.alone, "{sent}: it holds its whole site");
+        let mut stored = world.backend.attempts();
+        stored.retain(|attempt| attempt.request_id == request);
+        // It names who may not have it, for whoever takes it up again.
+        assert_eq!(stored.len(), 1, "{sent}: the scout had the page again");
+        assert_eq!(stored[0].persona_id, Some(id(0)));
+        earlier = Some(stored);
+
+        // The site's next page goes to the scout meanwhile.
+        let next = format!("https://free.example/next/{sent}");
+        let read = world
+            .pipeline
+            .fetch_for_job(RequestId::new(), of_job(&next), None, stop.clone())
+            .await
+            .unwrap();
+        let JobFetch::Finished(read) = read else {
+            panic!("the next page did not end: {read:?}");
+        };
+        assert_eq!(read.outcome, Outcome::Ok, "{:?}", read.reason);
+        assert_eq!(read.attempts[0].persona_id, Some(id(0)));
+    }
+    // With no persona ready at all, a page that nothing keeps out waits
+    // with its site.
+    world
+        .backend
+        .put_persona(persona(0, true), false, network(0));
+    let fetched = world
+        .pipeline
+        .fetch_for_job(
+            RequestId::new(),
+            of_job("https://free.example/last"),
+            None,
+            stop,
+        )
+        .await
+        .unwrap();
+    let JobFetch::Deferred(waiting) = fetched else {
+        panic!("the last page did not wait: {fetched:?}");
+    };
+    assert_eq!(waiting.reason, Refusal::NoPersona);
+    assert!(!waiting.alone);
+    world.shut_down().await;
+}
+
+/// Review of F289: a page that stopped for its scout stays out of that
+/// persona's hands however its later attempts end. The next one, another
+/// persona's, came to nothing before any redirect and says nothing of where
+/// the page leads; the worker that takes the page up again reads the first.
+#[tokio::test(start_paused = true)]
+async fn a_page_that_stopped_for_its_scout_is_never_the_scouts_again() {
+    let mut world = World::new(1, LOOSE);
+    // The third is never ready: the page has somebody left to wait for.
+    for number in [1, 2] {
+        world
+            .backend
+            .put_persona(persona(number, true), false, network(number));
+    }
+    let now = world.now();
+    world
+        .backend
+        .set_scout("other.example", id(0), now)
+        .await
+        .unwrap();
+    let order = || FetchOrder {
+        priority: Priority::Job,
+        max_retries: Some(5),
+        ..get(Level::Emulated, START)
+    };
+    world.script.then(stopped(START, ELSEWHERE, REDIRECT_SCOUT));
+    world.script.then(timed_out());
+    let (_keep, stop) = watch::channel(false);
+    let request = RequestId::new();
+    let mut earlier = None;
+    for tried in [&[id(0)][..], &[id(0), id(1)], &[id(0), id(1)]] {
+        let fetched = world
+            .pipeline
+            .fetch_for_job(request, order(), earlier.take(), stop.clone())
+            .await
+            .unwrap();
+        assert!(matches!(fetched, JobFetch::Deferred(_)), "{fetched:?}");
+        let mut stored = world.backend.attempts();
+        stored.retain(|attempt| attempt.request_id == request);
+        let by: Vec<_> = stored.iter().filter_map(|one| one.persona_id).collect();
+        assert_eq!(by, tried);
+        earlier = Some(stored);
+        // The second persona is ready from now on.
+        world
+            .backend
+            .put_persona(persona(1, true), true, network(1));
+    }
+    world.shut_down().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_scout_a_browser_was_led_to_its_site_by_is_its_scout_no_more() {
     let mut world = World::new(1, LOOSE);

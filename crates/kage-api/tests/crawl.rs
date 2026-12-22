@@ -24,6 +24,8 @@ use kage_core::config::Config;
 use kage_core::domain::{KeyLimits, Scope};
 use kage_core::duration::HumanDuration;
 use kage_core::ids::{JobId, RequestId};
+use kage_core::schedule::breaker::BreakerRules;
+use kage_scheduler::Backend;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, ResponseTemplate};
@@ -1348,12 +1350,141 @@ async fn a_crawls_retry_that_waits_by_itself_asks_again_when_its_visitor_leaves(
     let v1 = items.iter().find(|item| path_of(item) == "/v1").unwrap();
     let tried = personas_of(&api, v1["request_id"].as_str().unwrap()).await;
     assert_eq!(tried.len(), 2, "{tried:?}");
+    // Asked again once, when its visitor left: the next visitor's own
+    // pages ask nothing more (F268, resolved by #117).
+    let claims: i32 =
+        sqlx::query_scalar("SELECT claims FROM job_items WHERE request_id = $1::uuid")
+            .bind(v1["request_id"].as_str().unwrap())
+            .fetch_one(api.lab.store().pool())
+            .await
+            .unwrap();
+    assert_eq!(claims, 2);
     let read = asked(&api).await;
     assert_eq!(
         read.iter().filter(|page| *page == "/v1").count(),
         2,
         "{read:?}"
     );
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F268 for a crawl: a failure at a persona's proxy ends its visits of every
+/// site, so that it asks a page whose retry waits for one of them again,
+/// whatever site of the crawl the failure was on. The other site is paused
+/// until the retry waits; then the two personas that may read it (the third
+/// is its scout) fail at their proxies, the retry's visitor among them. The
+/// retry goes to the third at once instead of ten minutes later.
+#[tokio::test]
+async fn a_proxy_failure_on_another_site_asks_a_crawls_waiting_retry_again() {
+    const OTHER: &str = "shop.other.test";
+    const IGNORED: &str = "defaults: { pacing: fast, active_hours: ignore }\n\
+                           domains:\n  shop.other.test: { robots: ignore }\n";
+    let mut api = Api::start_with(3, 149, IGNORED, |config| {
+        quick(config);
+        config.scheduler.visit_idle = HumanDuration::new(Duration::from_mins(10));
+    })
+    .await;
+    let elsewhere = format!("http://{OTHER}/open");
+    show(&api, &[leaf("/v1", &[])]);
+    api.lab.chromium.with(|sidecar| {
+        sidecar
+            .next_pages
+            .push_back(json!({ "status": 503, "final_url": Api::url("/v1") }));
+        sidecar.pages.insert(
+            elsewhere.clone(),
+            json!({
+                "status": null,
+                "error": {
+                    "code": "proxy_failed",
+                    "message": "net::ERR_PROXY_CONNECTION_FAILED",
+                    "net_error": "ERR_PROXY_CONNECTION_FAILED",
+                },
+            }),
+        );
+    });
+    let site = kage_crawl::site::of_host(OTHER);
+    let rules = BreakerRules {
+        threshold: 1,
+        pause: Duration::from_hours(1),
+        max_pause: Duration::from_hours(6),
+        trial_timeout: Duration::from_mins(10),
+    };
+    api.lab
+        .backend
+        .breaker_block(OTHER, &rules, chrono::Utc::now())
+        .await
+        .unwrap();
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let body = json!({
+        "type": "crawl", "seeds": [Api::url("/v1"), elsewhere], "max_depth": 0,
+        "defaults": { "level": 3, "max_retries": 1, "pacing": crawl_one_seat() },
+    });
+    let reply = api.post(&token, "/v1/jobs", &body).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+
+    // Both wait: the retry for its visitor's visit, the other site's page
+    // for the pause.
+    let paused = api
+        .job_until(&token, &id, |job| job["state"] == "paused")
+        .await;
+    assert_eq!(paused["paused"]["reason"], "no_persona", "{paused}");
+    let items = api.job_items(&token, &id).await;
+    assert_eq!(items.len(), 2, "{items:?}");
+    assert!(items.iter().all(|item| item["state"] == "queued"));
+    let of_page = |items: &[Value], at: &str| {
+        let item = items.iter().find(|item| item["url"] == at).unwrap();
+        item.clone()
+    };
+    let retry = of_page(&items, &Api::url("/v1"));
+    let retry = retry["request_id"].as_str().unwrap().to_owned();
+    let visitor = personas_of(&api, &retry).await;
+    assert_eq!(visitor.len(), 1, "{visitor:?}");
+    let scout = api
+        .lab
+        .personas
+        .iter()
+        .find(|persona| persona.id.to_string() != visitor[0])
+        .unwrap()
+        .id;
+    api.lab
+        .backend
+        .set_scout(&site, scout, chrono::Utc::now())
+        .await
+        .unwrap();
+
+    // The pause is over, and the crawl comes back for the other site.
+    let pool = api.lab.store().pool().clone();
+    sqlx::query("DELETE FROM domain_breakers")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE job_items SET not_before = now() - interval '1 second'
+         WHERE job_id = $1::uuid AND waits_for = 'domain_paused'",
+    )
+    .bind(&id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE jobs SET paused_until = now() - interval '1 second' WHERE id = $1::uuid")
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let done = api.job_until(&token, &id, ended).await;
+    let items = api.job_items(&token, &id).await;
+    let other = of_page(&items, &elsewhere);
+    assert_eq!(other["error"], "proxy_failed", "{done} {items:?}");
+    let failed = personas_of(&api, other["request_id"].as_str().unwrap()).await;
+    assert_eq!(failed.len(), 2, "{failed:?}");
+    assert!(failed.contains(&visitor[0]), "{failed:?}");
+    let read = of_page(&items, &Api::url("/v1"));
+    assert_eq!(read["state"], "succeeded", "{done} {items:?}");
+    let tried = personas_of(&api, &retry).await;
+    assert_eq!(tried, [visitor[0].clone(), scout.to_string()]);
     work.stop().await;
     api.shut_down().await;
 }
@@ -1444,10 +1575,13 @@ async fn a_crawls_retry_is_not_asked_again_by_the_other_places_pages() {
     api.shut_down().await;
 }
 
-/// Review of #109 (F240) for a crawl: a crawl given back says the reason
-/// of the wait whose time it gives. A retry waits by itself for the
-/// visit's end, ten minutes ahead; then the key's pages for the day are
-/// spent and the site waits for midnight: the crawl waits for the budget.
+/// Review of #109 (F240) and F268 for a crawl: a crawl given back says the
+/// reason and the time of the first of its waits. A retry waits by itself
+/// for the visit's end, ten minutes ahead; then the key's pages for the day
+/// are spent, and the next page waits for midnight. The retry was counted
+/// already: the crawl comes back for it, the retry is sent while the day is
+/// spent and no other page is, and at the crawl's deadline each of the two
+/// says what it waited for.
 #[tokio::test]
 async fn a_crawl_given_back_gives_the_reason_of_the_time_it_gives() {
     let mut api = Api::start_with(2, 149, FAST, |config| {
@@ -1490,21 +1624,90 @@ async fn a_crawl_given_back_gives_the_reason_of_the_time_it_gives() {
     let paused = api
         .job_until(&token, &id, |job| job["state"] == "paused")
         .await;
-    assert_eq!(paused["paused"]["reason"], "budget_exhausted", "{paused}");
-    let until: chrono::DateTime<chrono::Utc> =
-        paused["paused"]["until"].as_str().unwrap().parse().unwrap();
-    assert_eq!(until.time(), chrono::NaiveTime::MIN, "{paused}");
+    let time = |value: &Value| -> chrono::DateTime<chrono::Utc> {
+        value.as_str().unwrap().parse().unwrap()
+    };
+    let left = |items: &[Value], page: &str| {
+        items
+            .iter()
+            .find(|item| path_of(item) == page)
+            .unwrap()
+            .clone()
+    };
+    let items = api.job_items(&token, &id).await;
+    let (retry, next) = (left(&items, "/v1"), left(&items, "/v2"));
+    let midnight = time(&next["not_before"]);
+    assert_eq!(midnight.time(), chrono::NaiveTime::MIN, "{items:?}");
+    // In the day's last ten minutes the budget comes back first.
+    let first = time(&retry["not_before"]);
+    let (until, reason) = if first < midnight {
+        (first, "no_persona")
+    } else {
+        (midnight, "budget_exhausted")
+    };
+    assert_eq!(time(&paused["paused"]["until"]), until, "{paused}");
+    assert_eq!(paused["paused"]["reason"], reason, "{paused}");
     let read = asked(&api).await;
     assert_eq!(read, ["/", "/v1"], "{read:?}");
 
-    api.call(
-        Method::POST,
-        &format!("/v1/jobs/{id}/cancel"),
-        Some(&token),
-        None,
+    // The retry's time comes, the day still spent.
+    let pool = api.lab.store().pool().clone();
+    let claims = async || -> Vec<i32> {
+        sqlx::query_scalar("SELECT claims FROM job_items WHERE job_id = $1::uuid ORDER BY seq")
+            .bind(&id)
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+    };
+    let before = claims().await;
+    assert_eq!(before.len(), 3, "{items:?}");
+    sqlx::query(
+        "UPDATE job_items SET not_before = now() - interval '1 second'
+         WHERE job_id = $1::uuid AND seq = 1",
     )
-    .await;
-    api.job_until(&token, &id, ended).await;
+    .bind(&id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE jobs SET paused_until = now() - interval '1 second' WHERE id = $1::uuid")
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut sent = before.clone();
+    for _ in 0..400 {
+        sent = claims().await;
+        if sent[1] > before[1] {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(sent, [before[0], before[1] + 1, before[2]]);
+
+    // The deadline: each says its own reason.
+    api.job_until(&token, &id, |job| job["state"] == "paused")
+        .await;
+    sqlx::query(
+        "UPDATE jobs SET deadline = now() - interval '1 second',
+                         paused_until = now() - interval '1 second'
+         WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let done = api.job_until(&token, &id, ended).await;
+    let items = api.job_items(&token, &id).await;
+    assert_eq!(
+        left(&items, "/v1")["error"],
+        "expired: no_persona",
+        "{done} {items:?}"
+    );
+    assert_eq!(
+        left(&items, "/v2")["error"],
+        "expired: budget_exhausted",
+        "{items:?}"
+    );
     work.stop().await;
     api.shut_down().await;
 }
@@ -1573,6 +1776,8 @@ async fn a_retry_that_waits_for_the_visit_waits_by_itself_after_the_crawl_change
         .job_until(&token, &id, |job| job["state"] == "paused")
         .await;
     assert_eq!(paused["items"]["succeeded"], 3, "{paused}");
+    // What it waits for was kept (F268).
+    assert_eq!(paused["paused"]["reason"], "no_persona", "{paused}");
     let items = api.job_items(&token, &id).await;
     let v1 = items.iter().find(|item| path_of(item) == "/v1").unwrap();
     assert_eq!(v1["state"], "queued", "{items:?}");

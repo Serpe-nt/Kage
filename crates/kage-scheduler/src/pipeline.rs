@@ -410,8 +410,10 @@ pub struct Deferred {
     pub retry_at: Option<DateTime<Utc>>,
     /// Whether what stands in the way may be this request's own: a retry
     /// that found no persona (`no_persona`) may not have the personas that
-    /// tried it (§8.3), and under `domain_concurrency: 1` one of them is
-    /// the site's one visitor, whose visit it waits to end. The site's
+    /// tried it (§8.3), nor the one that stopped at a redirect to a site
+    /// whose scout it is (`redirect_scout`, F289), and under
+    /// `domain_concurrency: 1` one of them is the site's one visitor, whose
+    /// visit it waits to end. The site's
     /// other pages may have that visitor, so a job does not hold them for
     /// it (QA round four, sched-03, F240). `false` for whatever holds every
     /// page of the site alike.
@@ -637,8 +639,9 @@ fn way_to(output: &AttemptOutput, start: &Url) -> Vec<String> {
 
 /// Whether an attempt that ended with `reason` failed at the persona's
 /// proxy, before the site had a say: the sidecar's or the forwarder's
-/// `proxy_failed`, or a proxy the persona manager would not use.
-fn at_the_proxy(reason: Option<&str>) -> bool {
+/// `proxy_failed`, or a proxy the persona manager would not use. Every
+/// visit of the persona is over with it (F108).
+pub fn at_the_proxy(reason: Option<&str>) -> bool {
     matches!(reason, Some("proxy_failed" | "proxy_not_usable"))
 }
 
@@ -1013,6 +1016,18 @@ impl Course {
         if self.attempts.is_empty() && !self.resumed && !self.order.scout {
             metrics::refused(reason);
         }
+    }
+
+    /// Whether the request has personas that may not make its next attempt
+    /// and may read its site's other pages all the same: those that tried
+    /// it, and the one that stopped at a redirect to a site whose scout it
+    /// is, which spends no try and is none of those (F289).
+    fn keeps_personas_out(&self) -> bool {
+        !self.progress.used().is_empty()
+            || self
+                .attempts
+                .iter()
+                .any(|attempt| attempt.reason.as_deref() == Some(REDIRECT_SCOUT))
     }
 
     /// Whether the fetch is a job's by now: made for one, or a
@@ -1737,7 +1752,7 @@ impl Pipeline {
                 // A session's persona is every page's: it excludes nobody.
                 alone: refused.reason == Refusal::NoPersona
                     && course.order.pin.is_none()
-                    && !course.progress.used().is_empty(),
+                    && course.keeps_personas_out(),
             }));
         }
         let (outcome, reason) = if course.attempts.is_empty() {
@@ -2525,7 +2540,9 @@ impl Pipeline {
                 .and_then(|behavior| behavior.patience)
                 .and_then(|patience| u64::try_from(patience.as_millis()).ok()),
         };
-        self.backend().save_attempt(&attempt).await?;
+        // Counted before it is written down: it was made whether its record
+        // is taken or not, as that of a worker whose job another claim took
+        // meanwhile is not (F268).
         note(
             &attempt,
             course.order.level,
@@ -2533,6 +2550,7 @@ impl Pipeline {
             Some(dispatch.page_of_visit),
             &output,
         );
+        self.backend().save_attempt(&attempt).await?;
         course.attempts.push(attempt);
         course.last = Some(output);
         course.last_persona = Some(persona);
@@ -2621,8 +2639,9 @@ impl Pipeline {
             reason: output.reason.clone(),
             patience_ms: None,
         };
-        self.backend().save_attempt(&attempt).await?;
+        // Counted whether its record is taken or not (F268).
         note(&attempt, Level::Plain, &course.domain, None, &output);
+        self.backend().save_attempt(&attempt).await?;
         course.attempts.push(attempt);
         course.last = Some(output);
         course.last_persona = None;

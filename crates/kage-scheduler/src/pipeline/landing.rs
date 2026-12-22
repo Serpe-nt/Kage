@@ -35,7 +35,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use kage_core::domain::Render;
+use kage_core::domain::{Attempt, Render};
 use kage_core::ids::PersonaId;
 use kage_core::outcome::Outcome;
 use kage_core::policy::RobotsMode;
@@ -332,22 +332,25 @@ impl Pipeline {
             return Ok(Gate::Open);
         };
         let start = course.order.url.clone();
-        let chain: Vec<Url> = std::iter::once(start.clone())
-            .chain(
-                attempt
-                    .redirects
-                    .iter()
-                    .chain(&attempt.final_url)
-                    .filter_map(|url| Url::parse(url).ok())
-                    .filter(|url| *url != start),
-            )
-            .collect();
+        let chain = led_through(&start, attempt);
         // A browser that failed with no status read nothing where it ended.
         let unread = attempt.render == Render::Browser
             && attempt.status.is_none()
             && !attempt.outcome.is_success();
         let silent = attempt.final_url.as_deref().filter(|_| unread);
         let silent = silent.and_then(|url| Url::parse(url).ok());
+        // An attempt that stopped for its scout says so for good: one after
+        // it that was led nowhere does not give the page back to that
+        // persona (F289).
+        let stopped: Vec<Vec<Url>> = course
+            .attempts
+            .iter()
+            .filter(|attempt| attempt.reason.as_deref() == Some(REDIRECT_SCOUT))
+            .map(|attempt| led_through(&start, attempt))
+            .collect();
+        for chain in &stopped {
+            self.note_hops(course, chain).await?;
+        }
         self.note_hops(course, &chain).await?;
         let asked = course.robots.clone();
         for hop in chain.iter().skip(1) {
@@ -474,4 +477,19 @@ impl Pipeline {
         }
         self.robots_gate_at(course, Whose::Hop(url), stop).await
     }
+}
+
+/// The addresses `attempt` of a page went through, `start` first: what was
+/// asked for, each redirect and where it ended.
+fn led_through(start: &Url, attempt: &Attempt) -> Vec<Url> {
+    std::iter::once(start.clone())
+        .chain(
+            attempt
+                .redirects
+                .iter()
+                .chain(&attempt.final_url)
+                .filter_map(|url| Url::parse(url).ok())
+                .filter(|url| url != start),
+        )
+        .collect()
 }

@@ -763,7 +763,9 @@ const JOBS_LIMITED_RETRY: std::time::Duration = std::time::Duration::from_secs(6
 /// the middle of its wait, and a key whose carried fetches pile up on a
 /// site that does not answer cannot add more (the owner's decision on QA
 /// round four's api-05, L2). A fetch the cache answers is not checked: it
-/// is never carried.
+/// is not carried, unless its entry goes away before it is read. Such a
+/// fetch waits and may be carried past the cap, and counts for the key's
+/// next one as any other does (F268).
 pub(crate) async fn within_carried_limit(state: &ApiState, caller: &Caller) -> ApiResult<()> {
     let most = state.config().jobs.max_open_carried_per_key;
     let open = state

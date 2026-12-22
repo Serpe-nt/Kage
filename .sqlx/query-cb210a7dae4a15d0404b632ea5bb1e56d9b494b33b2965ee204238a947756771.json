@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE job_items AS item\n             SET state = $2, error = COALESCE(own.error, $3), finished_at = $4,\n                 not_before = NULL, waits_for = NULL\n             FROM job_items AS left_over\n                  LEFT JOIN unnest($5::uuid[], $6::text[]) AS own (id, error)\n                         ON own.id = left_over.id\n             WHERE left_over.job_id = $1 AND left_over.state = 'queued'\n               AND item.id = left_over.id AND item.state = 'queued'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "UuidArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cb210a7dae4a15d0404b632ea5bb1e56d9b494b33b2965ee204238a947756771"
+}

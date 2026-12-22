@@ -764,10 +764,15 @@ site's other pages of the job make longer: they go on to the visitor
 meanwhile, and the retry is asked again early when a page of the site
 (in a crawl, of the retry's own place) says the visit may be over: a
 persona that did not try the retry read it successfully, or one that
-tried it was blocked on it, in the attempts that page made since it was
-last sent (F240). A job waits at most
+tried it was blocked on it or failed at its proxy, in the attempts that
+page made since it was last sent (F240). A failed proxy says so for the
+job's other sites and places too. A page that stopped at a
+redirect to a site its persona scouts (`redirect_scout`) waits by itself
+in the same way. A page is counted against the key's daily budget once,
+when it is first sent: its retry goes on while the budget is spent. A job waits at most
 `jobs.max_age` (7 days) from its acceptance (`deadline`); past it the
-items left fail with `expired: <reason>` and the job ends `partial`.
+items left fail with `expired: <reason>`, each with what it waited for
+itself, and the job ends `partial`.
 `POST /v1/jobs/{id}/cancel` ends it earlier: what waits is cancelled at
 once, the page that is being fetched is finished, and nothing more is
 begun. That holds for a job that is queued behind `jobs.max_running` or

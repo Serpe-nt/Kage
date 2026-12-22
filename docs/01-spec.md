@@ -4379,8 +4379,13 @@ item goes back into
 the queue with the time to come back,
 its site is left alone until then, and a job whose every remaining item
 waits is `paused` in the store (`paused.reason`, `paused.until`) and in
-nobody's hands until that time. A retry that finds no persona waits by
-itself: it may not have the personas that tried its page (§8.3), and
+nobody's hands until that time. The key's daily page budget holds a page
+that is not counted yet: a page is counted once, when its request begins,
+and its retry goes on while the budget is spent, on a later day too
+(F268). One case is counted nowhere: a page the response cache held when
+its request began is not counted, and where the entry goes away before it
+is served, the visit made instead is not either. A retry that finds no
+persona waits by itself: it may not have the personas that tried its page (§8.3), and
 under `domain_concurrency: 1` one of them is the site's one visitor,
 whose visit it waits to end; the site's other items go on to that
 visitor meanwhile (QA round four, sched-03, F240: one page's retry held
@@ -4390,11 +4395,17 @@ pages makes the visit longer, so under one seat, while
 `scheduler.visit_idle` is longer than a job's five minutes of patience,
 the retry is served after the job's last page of the site and
 `scheduler.visit_idle`, asked again and told a later time at every turn
-meanwhile; a job whose deadline comes first fails it `expired: …`. It is
+meanwhile; a job whose deadline comes first fails it `expired: …`. The
+same holds for a page that stopped at a redirect to a site whose scout
+its persona is (`redirect_scout`, §8.3): that persona may not have it
+again, and may have the site's other pages (F289). It is
 asked again before its time when a page of the site (in a crawl, of the
 retry's own place) says the visit may be over: a persona that did not
 try the retry read the page successfully, or one that tried it was
-blocked on it, which ends that persona's visit. Only the attempts that
+blocked on it or failed at its proxy, either of which ends that persona's
+visit (F268). A proxy that failed ends its persona's visits of every
+site, and so asks the job's retries that wait for that persona again on
+whatever site and in whatever place they are. Only the attempts that a
 page made since it was last sent count: those of its earlier sends (a
 block long before, a job taken up again) say nothing of the visit now.
 Who else the retry may not have (a crawl's scouts and other places'
@@ -4404,9 +4415,10 @@ It keeps its place in the job's order: a batch's item order, and in a
 crawl, ahead of the pages of its place that are asked again after it;
 a crawl's other places go on while a page waits for its own. A session's page excludes nobody, its persona is
 every page's, so its retry never waits by itself: it waits with the
-site. What an item waited for is not stored: a worker that takes the job
-up again lets an item whose request a persona tried wait by itself, and
-holds the site for any other. A job given back says the reason and the
+site. What an item waits for is stored with its time (F268), whether it
+waits by itself is not: a worker that takes the job up again lets an item
+whose request a persona tried wait by itself, and holds the site for any
+other. A job given back says the reason and the
 time of the first of its waits. An item waits in the scheduler for its
 visitor for up to five minutes and is told to come back only when nobody
 it may have could start in that time (a cooling, the daily cap, the
@@ -4421,7 +4433,10 @@ stands still for the long break of one of them while another reads
 of 146 minutes in the simulation of the release's load test, and take
 61, as long as when every page may wait as long as it must). A job may wait `jobs.max_age` (7 days)
 from its acceptance; past that deadline it ends with what it has, and the
-items left fail with `expired: <what they waited for>`.
+items left fail with `expired: <what it waited for>`, each its own: the
+reason it was given itself, also when its time had come and it was with
+the scheduler again, else that of the site it waits with, else
+`waiting` (F268). A flow is one unit and has one.
 
 **A flow** (§10.5) is one unit: one browser attempt of one persona. Its
 items are its steps, in order, and one last item for the page it ended on.
@@ -4495,10 +4510,9 @@ the claim that met the other's record ends from the stored result or,
 while there is none, waits by itself (`request_under_way`, a minute;
 within the claim nothing the site's other pages do ends the wait early,
 and they go on unless nobody is known to have tried it) to be taken up
-again from the attempts written. Which wait an item waits is not stored: a
-claim that takes the job up again gives each item that waits by itself
-the reason the job was given back with, and a page's end lifts the wait
-or not by that reason. A flow waits with its job, and a job whose every item
+again from the attempts written. A claim that takes the job up again finds
+the reason of each item's wait stored with it (F268), and a page's end
+lifts the wait or not by that reason. A flow waits with its job, and a job whose every item
 waits so for longer than it holds a wait is given back `paused`
 (`request_under_way`). Only an item whose request was stored before this
 claim ran it is ended so: a request it minted itself that meets a record

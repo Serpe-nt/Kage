@@ -18,6 +18,7 @@ mod counted;
 use std::time::Duration;
 
 use chrono::Duration as Span;
+use common::lab::{Lab, article};
 use common::{DEFAULT_DOMAINS, World, blocked, ok, server_error, timed_out};
 use kage_core::domain::{Attempt, BreakerState, Level};
 use kage_core::ids::{JobId, RequestId};
@@ -31,6 +32,8 @@ use kage_store::repo::Lease;
 use tokio::sync::watch;
 use url::Url;
 use uuid::Uuid;
+use wiremock::matchers::path;
+use wiremock::{Mock, ResponseTemplate};
 
 fn page(url: &str) -> FetchOrder {
     FetchOrder {
@@ -1040,4 +1043,48 @@ async fn a_refusal_of_a_jobs_page_is_counted_once_however_often_it_waits() {
     assert_eq!(answered.reason.as_deref(), Some("no_persona"));
     assert_eq!(refusals(), 2);
     world.shut_down().await;
+}
+
+/// F268: an attempt whose record is refused was made all the same, and is
+/// counted: that of a worker whose job another claim took meanwhile meets
+/// the other's record of the request's attempt.
+#[tokio::test]
+async fn an_attempt_whose_record_is_refused_is_counted() {
+    let counted = counted::Counted::default();
+    let _recording = metrics::set_default_local_recorder(&counted);
+    let fast = "defaults: { pacing: fast, active_hours: ignore }\ndomains: {}\n";
+    let mut lab = Box::pin(Lab::start(2, 149, fast)).await;
+    Mock::given(path("/page"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(article("A page"), "text/html"))
+        .mount(&lab.site)
+        .await;
+    let (_keep, stop) = never();
+    for level in [Level::Plain, Level::Emulated] {
+        let before = counted.all("kage_attempts_total");
+        let made = || counted.all("kage_attempts_total") - before;
+        let request = RequestId::new();
+        let order = || FetchOrder {
+            level,
+            ..FetchOrder::get(Lab::url("/page"), Priority::Job)
+        };
+        let first = Box::pin(
+            lab.pipeline
+                .fetch_for_job(request, order(), None, stop.clone()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(finished(first).attempts.len(), 1, "{level:?}");
+        assert_eq!(made(), 1, "{level:?}");
+        // Another worker took the request up before that attempt was
+        // written down: its own first attempt is the request's too.
+        let second =
+            Box::pin(
+                lab.pipeline
+                    .fetch_for_job(request, order(), Some(Vec::new()), stop.clone()),
+            )
+            .await;
+        assert!(second.is_err(), "{level:?}: {second:?}");
+        assert_eq!(made(), 2, "{level:?}: the attempt is missing");
+    }
+    lab.shut_down().await;
 }

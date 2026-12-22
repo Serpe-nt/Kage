@@ -61,8 +61,9 @@ use tokio::task::JoinSet;
 use url::Url;
 
 use super::{
-    Alone, AloneWait, Ended, Ending, HOLD, ItemEnd, PATIENCE, PageEnd, Runner, STARVED, Tune,
-    WorkError, default_wait, error_of, later, page_lifts_alone, put_back, waits_alone,
+    Alone, AloneWait, Ended, Ending, HOLD, Hold, ItemEnd, PATIENCE, PageEnd, Runner, STARVED, Told,
+    Tune, WorkError, default_wait, error_of, expired, expired_in_flight, first_counted,
+    holds_again, is_counted, is_spent, later, page_lifts_alone, put_back, told_to, waits_alone,
 };
 use crate::error::ErrorCode;
 use crate::fetch::request::{MAX_URL_BYTES, RobotsField};
@@ -585,10 +586,13 @@ struct Crawl {
     /// and what was under way when the crawl changed hands.
     again: BTreeMap<String, VecDeque<(JobItem, EntryId)>>,
     /// Sites left alone until a moment, and what they wait for.
-    held: HashMap<String, (DateTime<Utc>, String)>,
+    held: HashMap<String, Hold>,
     /// Pages of `again` that wait by themselves: their site's other pages
     /// go on meanwhile (F240).
     alone: Alone,
+    /// What the pages that were put off were told, until each comes back
+    /// from being sent again (F268).
+    told: Told,
     /// The visitors that are reading a page: a site and a place.
     busy: HashSet<(String, usize)>,
     /// The sites a scout is reading a sitemap of.
@@ -694,6 +698,7 @@ impl Crawl {
             again: BTreeMap::new(),
             held: HashMap::new(),
             alone: HashMap::new(),
+            told: HashMap::new(),
             busy: HashSet::new(),
             scouting: HashSet::new(),
             read_first: HashSet::new(),
@@ -877,6 +882,7 @@ impl Crawl {
     /// whose page is recorded is ended as the page ended; a page that was
     /// claimed and never asked for waits again.
     async fn resume(&mut self, runner: &Runner) -> Result<(), WorkError> {
+        self.told = runner.store().job_items().waits(runner.job.id).await?;
         let mut open: HashMap<JobItemId, JobItem> = runner
             .store()
             .job_items()
@@ -921,11 +927,12 @@ impl Crawl {
                 self.slot(&site, place).tab.clear();
             }
             if let Some(until) = item.not_before {
-                let reason = runner
-                    .job
-                    .paused_reason
-                    .clone()
-                    .unwrap_or_else(|| "waiting".to_owned());
+                // What it was told, else what its job was (F268).
+                let reason = self
+                    .told
+                    .get(&item.id)
+                    .or(runner.job.paused_reason.as_ref())
+                    .map_or_else(|| "waiting".to_owned(), String::clone);
                 // A page a persona tried before may have waited for what
                 // is its own: it waits by itself again, and the site's
                 // next page is asked, and told so when the site waits
@@ -940,7 +947,7 @@ impl Crawl {
                         self.alone.insert(item.id, wait);
                     }
                     None => {
-                        self.held.insert(site.clone(), (until, reason));
+                        holds_again(&mut self.held, &site, (until, reason), runner.now());
                     }
                 }
             }
@@ -972,17 +979,28 @@ impl Crawl {
     }
 
     /// When the first page that waits by itself may be sent, on a site
-    /// that is not held otherwise, and what it waits for.
+    /// that is not held otherwise, or only because its key's day is spent
+    /// (F268), and what it waits for.
     fn alone_until(&self, now: DateTime<Utc>) -> Option<(DateTime<Utc>, &str)> {
-        self.again
-            .iter()
-            .filter(|(site, _)| !self.held.contains_key(*site))
-            .flat_map(|(_, queue)| queue.iter())
-            .filter(|(item, _)| waits_alone(&self.alone, item, now))
-            .filter_map(|(item, _)| {
-                Some((item.not_before?, self.alone.get(&item.id)?.reason.as_str()))
-            })
-            .min_by_key(|(until, _)| *until)
+        let mut first: Option<(DateTime<Utc>, &str)> = None;
+        for (site, queue) in &self.again {
+            let items = queue.iter().map(|(item, _)| item);
+            let next = match self.held.get(site) {
+                Some(hold) if is_spent(hold) => first_counted(&self.told, items, now),
+                Some(_) => None,
+                None => items
+                    .filter(|item| waits_alone(&self.alone, item, now))
+                    .filter_map(|item| {
+                        Some((item.not_before?, self.alone.get(&item.id)?.reason.as_str()))
+                    })
+                    .min_by_key(|(until, _)| *until),
+            };
+            first = first
+                .into_iter()
+                .chain(next)
+                .min_by_key(|(until, _)| *until);
+        }
+        first
     }
 
     /// The visitors of a site: as many places as the crawl has visitors.
@@ -1338,9 +1356,13 @@ impl Crawl {
             }
         }
         for site in sites {
-            if self.held.get(&site).is_some_and(|(until, _)| *until > now) {
+            let waits = self.held.get(&site).filter(|(until, _)| *until > now);
+            if waits.is_some_and(|wait| !is_spent(wait)) {
                 continue;
             }
+            // The key's day is spent: only a page it was counted on goes
+            // (F268).
+            let spent = waits.is_some();
             // What was sent before goes first, into its own place; a page
             // that waits by itself is passed over until its time (F240).
             // A page to send again whose place is busy waits for it; the
@@ -1353,8 +1375,8 @@ impl Crawl {
                 .map(|(_, slot)| *slot)
                 .collect();
             while let Some(at) = self.again.get(&site).and_then(|queue| {
-                next_to_send(queue, &self.alone, now, |entry| {
-                    !busy.contains(&self.slot_of(entry))
+                next_to_send(queue, &self.alone, now, |item, entry| {
+                    !busy.contains(&self.slot_of(entry)) && (!spent || is_counted(item, now))
                 })
             }) {
                 let Ok(place) = Arc::clone(&runner.hub().in_flight).try_acquire_owned() else {
@@ -1366,12 +1388,14 @@ impl Crawl {
                     break;
                 };
                 self.alone.remove(&item.id);
-                self.held.remove(&site);
+                if !spent {
+                    self.held.remove(&site);
+                }
                 busy.insert(self.slot_of(entry));
                 self.settle_arrival(runner, &site, position(entry)).await?;
                 self.send(runner, set, item, entry, place);
             }
-            if self.sitemaps_open(&site) {
+            if spent || self.sitemaps_open(&site) {
                 continue;
             }
             let places = self.slots(&site).len();
@@ -2100,18 +2124,14 @@ impl Crawl {
         runner: &Runner,
         item: &JobItem,
         landed: Landed<'_>,
-        until: Option<DateTime<Utc>>,
+        wait: Option<(DateTime<Utc>, &str)>,
     ) -> Result<Vec<Attempt>, WorkError> {
         let attempts = runner.work.attempts_of(item.request_id).await?;
         if tried_in_a_browser(&attempts) {
             self.slot(landed.site, landed.flight.slot).tab.clear();
             self.persist(runner).await?;
         }
-        runner
-            .store()
-            .job_items()
-            .defer(runner.lease(), item.id, until)
-            .await?;
+        runner.defer(item.id, wait).await?;
         Ok(attempts)
     }
 
@@ -2130,6 +2150,7 @@ impl Crawl {
             since,
         } = ended;
         self.busy.remove(&(site.clone(), flight.slot));
+        self.told.remove(&item.id);
         let landed = Landed {
             entry,
             flight,
@@ -2141,10 +2162,14 @@ impl Crawl {
                 // Only a page of the same place says something of the
                 // visit a page there waits for: another place's visitor is
                 // one it may not have anyway (review of #109).
+                let page = PageEnd::of(&report, since);
                 if let Some(queue) = self.again.get_mut(&site) {
                     let items = in_place(queue, &self.kept.flights, flight.slot);
-                    page_lifts_alone(&mut self.alone, items, &PageEnd::of(&report, since));
+                    page_lifts_alone(&mut self.alone, items, &page);
                 }
+                // A proxy that failed ends its persona's visits everywhere.
+                let others = self.again.values_mut().flatten().map(|(item, _)| item);
+                page_lifts_alone(&mut self.alone, others, &page.elsewhere());
                 self.page_fetched(runner, item, landed, &report).await
             }
             ItemEnd::Stored {
@@ -2169,9 +2194,11 @@ impl Crawl {
                 alone,
             } => {
                 let until = until.unwrap_or_else(|| later(runner.now(), default_wait(&reason)));
-                let attempts = self.put_off(runner, &item, landed, Some(until)).await?;
+                let wait = Some((until, reason.as_str()));
+                let attempts = self.put_off(runner, &item, landed, wait).await?;
                 item.state = JobItemState::Queued;
                 item.not_before = Some(until);
+                self.told.insert(item.id, reason.clone());
                 // Its retry waits for the end of a visit the site's other
                 // pages need not wait for (F240); with nobody known to have
                 // tried it, it waits with its site.
@@ -2217,18 +2244,10 @@ impl Crawl {
         mut set: JoinSet<Back>,
     ) -> Result<(), WorkError> {
         let _ = runner.stop.send(true);
-        let waited_for = self
-            .held
-            .values()
-            .map(|(_, reason)| reason.as_str())
-            .chain(self.alone.values().map(|wait| wait.reason.as_str()))
-            .next()
-            .unwrap_or("waiting")
-            .to_owned();
-        let expired = format!("expired: {waited_for}");
         let (state, reason) = match ending {
             Ending::Cancelled => (JobItemState::Cancelled, "cancelled"),
-            Ending::Expired => (JobItemState::Failed, expired.as_str()),
+            // What it waited for is each page's own (F268).
+            Ending::Expired => (JobItemState::Failed, "expired: waiting"),
             Ending::Shutdown | Ending::Lost => (JobItemState::Queued, ""),
         };
         let over = matches!(ending, Ending::Cancelled | Ending::Expired);
@@ -2267,15 +2286,22 @@ impl Crawl {
                             self.page_back(runner, entry, &flight, *ended).await?;
                         } else if over {
                             // It was never asked for.
-                            runner.work.abandon(&ended.item, reason).await?;
+                            let said = if ending == Ending::Expired {
+                                expired_in_flight(&ended.end, self.told.get(&ended.item.id))
+                            } else {
+                                reason.to_owned()
+                            };
+                            runner.work.abandon(&ended.item, &said).await?;
                             self.kept.flights.remove(&position(entry));
                             self.frontier.put_back(entry);
                             runner
-                                .finish_item(ended.item, state, None, Some(reason.to_owned()))
+                                .finish_item(ended.item, state, None, Some(said))
                                 .await?;
                         } else {
-                            let until = match &ended.end {
-                                ItemEnd::Deferred { until, .. } => *until,
+                            let wait = match &ended.end {
+                                ItemEnd::Deferred { until, reason, .. } => {
+                                    until.map(|until| (until, reason.as_str()))
+                                }
                                 _ => None,
                             };
                             let landed = Landed {
@@ -2283,7 +2309,7 @@ impl Crawl {
                                 flight: &flight,
                                 site: &ended.site,
                             };
-                            self.put_off(runner, &ended.item, landed, until).await?;
+                            self.put_off(runner, &ended.item, landed, wait).await?;
                         }
                     }
                 }
@@ -2318,13 +2344,23 @@ impl Crawl {
             Ending::Cancelled | Ending::Expired => {
                 // What waited to go into the scheduler again was never
                 // asked for either.
-                for (item, entry) in std::mem::take(&mut self.again).into_values().flatten() {
-                    runner.work.abandon(&item, reason).await?;
+                let left = std::mem::take(&mut self.again)
+                    .into_iter()
+                    .flat_map(|(site, queue)| {
+                        queue
+                            .into_iter()
+                            .map(move |(item, entry)| (site.clone(), item, entry))
+                    });
+                for (site, item, entry) in left {
+                    let said = if ending == Ending::Expired {
+                        expired(told_to(&self.told, &item), self.held.get(&site))
+                    } else {
+                        reason.to_owned()
+                    };
+                    runner.work.abandon(&item, &said).await?;
                     self.kept.flights.remove(&position(entry));
                     self.frontier.put_back(entry);
-                    runner
-                        .finish_item(item, state, None, Some(reason.to_owned()))
-                        .await?;
+                    runner.finish_item(item, state, None, Some(said)).await?;
                 }
                 for one in &mut self.kept.progress.sitemaps {
                     if one.state == WAITING {
@@ -2506,18 +2542,20 @@ fn in_place<'a>(
 }
 
 /// Where in a site's `again` the first page is that may be sent now: one
-/// that does not wait by itself, whose place is `free`. A page whose place
-/// is busy is passed over with the others of its place, and the pages of
-/// the other places go (review of #109).
+/// that does not wait by itself and that is `free` to go, as its caller
+/// says: nobody reads in its place, and the key's day is not spent or it
+/// was counted on it (F268). A page whose place is busy is passed over with
+/// the others of its place, and the pages of the other places go (review of
+/// #109).
 fn next_to_send(
     queue: &VecDeque<(JobItem, EntryId)>,
     alone: &Alone,
     now: DateTime<Utc>,
-    free: impl Fn(EntryId) -> bool,
+    free: impl Fn(&JobItem, EntryId) -> bool,
 ) -> Option<usize> {
     queue
         .iter()
-        .position(|(item, entry)| !waits_alone(alone, item, now) && free(*entry))
+        .position(|(item, entry)| !waits_alone(alone, item, now) && free(item, *entry))
 }
 
 #[cfg(test)]
@@ -2769,7 +2807,7 @@ mod tests {
 
         let free = |busy: &[usize]| {
             let busy = busy.to_vec();
-            move |entry: usize| !busy.contains(&place(entry))
+            move |_: &JobItem, entry: usize| !busy.contains(&place(entry))
         };
         // Both places free: the first that does not wait by itself.
         assert_eq!(next_to_send(&queue, &alone, noon, free(&[])), Some(1));

@@ -1615,7 +1615,7 @@ impl JobItemRepo<'_> {
                    UPDATE job_items
                    SET state = 'running', request_id = COALESCE($2, request_id),
                        started_at = COALESCE(started_at, $3), claims = claims + 1,
-                       not_before = NULL
+                       not_before = NULL, waits_for = NULL
                    WHERE id = $1 AND job_id IN (SELECT id FROM held)
                      AND state IN ('queued', 'running')
                    RETURNING id
@@ -1638,7 +1638,8 @@ impl JobItemRepo<'_> {
 
     /// Puts an item of a job held under `lease` that could not be
     /// attempted back in the queue, not to be taken up before
-    /// `not_before`. Returns whether the item was open.
+    /// `not_before`, and writes down what it waits for
+    /// ([`Self::waits`]). Returns whether the item was open.
     ///
     /// # Errors
     ///
@@ -1649,12 +1650,13 @@ impl JobItemRepo<'_> {
         lease: Lease,
         id: JobItemId,
         not_before: Option<DateTime<Utc>>,
+        waits_for: Option<&str>,
     ) -> Result<bool, StoreError> {
         let row = sqlx::query!(
             r#"WITH held AS (
                    SELECT id FROM jobs WHERE id = $3 AND worker = $4 FOR SHARE
                ), deferred AS (
-                   UPDATE job_items SET state = 'queued', not_before = $2
+                   UPDATE job_items SET state = 'queued', not_before = $2, waits_for = $5
                    WHERE id = $1 AND job_id IN (SELECT id FROM held)
                      AND state IN ('queued', 'running')
                    RETURNING id
@@ -1665,6 +1667,7 @@ impl JobItemRepo<'_> {
             not_before,
             lease.job.as_uuid(),
             lease.token,
+            waits_for,
         )
         .fetch_one(self.pool)
         .await?;
@@ -1672,6 +1675,26 @@ impl JobItemRepo<'_> {
             return Err(lease.lost());
         }
         Ok(row.done)
+    }
+
+    /// What the items of a job that were put off wait for, as
+    /// [`Self::defer`] wrote it down.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the query fails.
+    pub async fn waits(&self, job_id: JobId) -> Result<HashMap<JobItemId, String>, StoreError> {
+        let rows = sqlx::query!(
+            r#"SELECT id, waits_for AS "waits_for!" FROM job_items
+             WHERE job_id = $1 AND state IN ('queued', 'running') AND waits_for IS NOT NULL"#,
+            job_id.as_uuid(),
+        )
+        .fetch_all(self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (JobItemId::from_uuid(row.id), row.waits_for))
+            .collect())
     }
 
     /// Writes back an item's state, request, outcome, output, error and
@@ -1717,7 +1740,8 @@ impl JobItemRepo<'_> {
         let ended = sqlx::query!(
             "UPDATE job_items
              SET state = $2, request_id = $3, error = $4, started_at = $5, finished_at = $6,
-                 outcome = $7, output = $8, not_before = NULL
+                 outcome = $7, output = $8, not_before = NULL,
+                 waits_for = NULL
              WHERE id = $1 AND job_id = $9 AND state IN ('queued', 'running')",
             item.id.as_uuid(),
             item.state.as_str(),
@@ -1767,9 +1791,10 @@ impl JobItemRepo<'_> {
     }
 
     /// Ends every item of a job held under `lease` that waits in the queue
-    /// as `state` with `error` (a cancel, or the job's deadline), and moves
-    /// the job's counters by them. Items that are being worked are left to
-    /// their worker. Returns the job as it stands afterwards.
+    /// as `state` with `error` (a cancel, or the job's deadline), or with
+    /// what `own` says of the item instead, and moves the job's counters by
+    /// them. Items that are being worked are left to their worker. Returns
+    /// the job as it stands afterwards.
     ///
     /// # Errors
     ///
@@ -1780,18 +1805,31 @@ impl JobItemRepo<'_> {
         lease: Lease,
         state: JobItemState,
         error: Option<&str>,
+        own: &HashMap<JobItemId, String>,
         at: DateTime<Utc>,
     ) -> Result<Job, StoreError> {
         let job_id = lease.job;
+        let (ids, errors): (Vec<Uuid>, Vec<String>) = own
+            .iter()
+            .map(|(id, error)| (id.as_uuid(), error.clone()))
+            .unzip();
         let mut transaction = self.pool.begin().await?;
         hold(&mut transaction, lease).await?;
         let ended = sqlx::query!(
-            "UPDATE job_items SET state = $2, error = $3, finished_at = $4, not_before = NULL
-             WHERE job_id = $1 AND state = 'queued'",
+            "UPDATE job_items AS item
+             SET state = $2, error = COALESCE(own.error, $3), finished_at = $4,
+                 not_before = NULL, waits_for = NULL
+             FROM job_items AS left_over
+                  LEFT JOIN unnest($5::uuid[], $6::text[]) AS own (id, error)
+                         ON own.id = left_over.id
+             WHERE left_over.job_id = $1 AND left_over.state = 'queued'
+               AND item.id = left_over.id AND item.state = 'queued'",
             job_id.as_uuid(),
             state.as_str(),
             error,
             at,
+            &ids,
+            &errors,
         )
         .execute(&mut *transaction)
         .await?
