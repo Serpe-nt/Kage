@@ -283,7 +283,8 @@ pub(crate) struct PersonaAdminView {
 /// A site a persona stays away from after a refusal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub(crate) struct PersonaCooldownView {
-    /// The site, as a policy names it.
+    /// The host whose page refused the persona, in lower case: one of the
+    /// site's, or the host a redirect led to.
     pub(crate) domain: String,
     /// When the persona may be sent there again.
     pub(crate) cooling_until: DateTime<Utc>,
@@ -1673,7 +1674,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        audit_view, cooldowns_at, key_view, persona_failed, persona_view, pool_failed, replacement_view,
+        audit_view, cooldowns_at, key_view, persona_failed, persona_view, pool_failed,
+        replacement_view,
     };
     use crate::error::ErrorCode;
     use crate::test_support::persona;
@@ -1727,7 +1729,8 @@ mod tests {
         assert_eq!(shown[0].domain, "cooling.example");
         assert_eq!(shown[0].cooling_until, super::stored(later));
         // A list of personas says nothing of them, rather than "none".
-        let listed = serde_json::to_value(persona_view(&persona(Engine::Chromium, 155), &[], false));
+        let listed =
+            serde_json::to_value(persona_view(&persona(Engine::Chromium, 155), &[], false));
         assert!(listed.unwrap().get("cooldowns").is_none());
     }
 
