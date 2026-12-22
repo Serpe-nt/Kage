@@ -1575,7 +1575,8 @@ describe('the keyboard focus of a display', () => {
       const chooser = await dialog(tab);
       await focused(0);
       expect(windows.held).toBe(true);
-      expect((await other.queryTree(other.setup.root)).at(-1)).toBe(chooser);
+      expect(await other.queryTree(other.setup.root)).toContain(chooser);
+      expect((await other.queryTree(other.setup.root)).at(-1)).toBe(tab);
       expect(await windows.activate()).toBeNull();
       expect(await other.inputFocus()).toBe(0);
       expect((await other.queryTree(other.setup.root)).at(-1)).toBe(tab);

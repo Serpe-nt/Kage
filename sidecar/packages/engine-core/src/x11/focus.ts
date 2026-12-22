@@ -385,7 +385,11 @@ export class WindowFocus {
         // One of another window, a tab's before, takes nothing from this one.
         if (blocks === null) {
           connection.setInputFocus(change.window, 'none');
-        } else if (blocks === this.window || (await connection.inputFocus()) === blocks) {
+        } else if (blocks === this.window) {
+          // The page's window comes above it at once: a click on its way to
+          // the page would land in the dialog.
+          await activateWindowOn(connection, blocks, true);
+        } else if ((await connection.inputFocus()) === blocks) {
           connection.setInputFocus(0, 'none');
         }
         await connection.sync().catch(() => undefined);
