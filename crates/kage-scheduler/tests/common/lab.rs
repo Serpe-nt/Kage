@@ -481,7 +481,7 @@ impl SidecarResponder {
             }
             ("link", None) if in_the_tab => json!({
                 "strategy": "link", "outcome": "fell_back", "from_url": from,
-                "referer": null, "backs": null,
+                "referer": null, "backs": 0,
             }),
             ("link", None) => json!({
                 "strategy": "link", "outcome": "arrived", "from_url": from,
@@ -523,8 +523,11 @@ impl SidecarResponder {
             .pop_front()
             .or_else(|| state.pages.get(&url).cloned());
         Self::lay(&mut page, over);
+        if page["error"]["code"] == "aborted" {
+            // A file, or an answer with no content: the tab stays on its page.
+            state.tabs.get_mut(context).and_then(Vec::pop);
         // The tab shows a page at the address it ended on.
-        if let (Some(shown), Some(at)) = (
+        } else if let (Some(shown), Some(at)) = (
             state.tabs.get_mut(context).and_then(|tab| tab.last_mut()),
             page["final_url"].as_str(),
         ) {

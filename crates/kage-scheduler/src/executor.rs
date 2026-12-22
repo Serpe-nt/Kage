@@ -51,7 +51,6 @@
 //! success postpones the next health probe of the proxy it went through.
 
 use std::collections::HashMap;
-use std::collections::HashSet;
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -80,8 +79,8 @@ use kage_core::schedule::politeness::Courtesy;
 use kage_core::seed::Seed;
 use kage_core::ssrf::{SsrfDenial, SsrfPolicy, check_url};
 use kage_http::{
-    CookieBackendError, FetchSpec, Fetched, Guard, HopExits, HopRules, HttpError, PlainClient,
-    PlainSpec, RequestKind,
+    CookieBackendError, FetchSpec, Fetched, Guard, HopExits, HopResolver, HopRules, HttpError,
+    PlainClient, PlainSpec, RequestKind,
 };
 use kage_persona::identity::http_spec;
 use kage_persona::{ContextRuns, PersonaError, PersonaManager, Via, probe_context};
@@ -1313,6 +1312,43 @@ fn entry_from(from: &Url, max_backs: u32) -> Entry {
     }
 }
 
+/// How long looking up the names of one page may take, all of them
+/// together: its persona is held meanwhile, and a page can send its tab to
+/// any number of names whose servers never answer.
+const NAMES_WITHIN: Duration = Duration::from_secs(10);
+
+/// What the guard says of the addresses of every name in `hops`, each looked
+/// up once and all of them `within` a time. The names of what answered come
+/// first, so that names nothing answered at take no time from them. One that
+/// is not looked up in that time counts as one with no address.
+async fn judged_names(
+    resolver: &dyn HopResolver,
+    hops: &[(usize, Url, bool)],
+    security: SsrfPolicy,
+    within: Duration,
+) -> HashMap<String, Result<(), SsrfDenial>> {
+    let until = tokio::time::Instant::now() + within;
+    let (silent, answered): (Vec<_>, Vec<_>) = hops.iter().partition(|(_, _, silent)| *silent);
+    let mut judged = HashMap::new();
+    for (_, url, _) in answered.into_iter().chain(silent) {
+        let Ok(target) = check_url(url, security) else {
+            continue;
+        };
+        let Some(name) = target.name().filter(|name| !judged.contains_key(*name)) else {
+            continue;
+        };
+        let verdict = if tokio::time::Instant::now() < until {
+            let looking = kage_http::check_target_addresses(resolver, &target);
+            tokio::time::timeout_at(until, looking).await.ok()
+        } else {
+            None
+        };
+        let verdict = verdict.unwrap_or_else(|| Err(SsrfDenial::Unresolved(name.to_owned())));
+        judged.insert(name.to_owned(), verdict);
+    }
+    judged
+}
+
 /// How a page the browser returned was reached, as its entry reports it.
 fn reached_of(page: &PageResult) -> Reached {
     let entry = page
@@ -2115,37 +2151,30 @@ impl PathExecutor {
     /// resolves.
     async fn denied_by_address(&self, hops: Vec<(usize, Url, bool)>) -> Option<DeniedHop> {
         let resolver = self.manager.http().resolver()?;
-        let mut judged = HashSet::new();
+        let names = judged_names(resolver.as_ref(), &hops, self.security, NAMES_WITHIN).await;
         for (hop, url, unanswered) in hops {
             // What the URL check refuses was refused before this.
             let Ok(target) = check_url(&url, self.security) else {
                 continue;
             };
-            let Some(name) = target.name() else {
+            let Some(Err(reason)) = target.name().and_then(|name| names.get(name)) else {
                 continue;
             };
-            if !judged.insert(name.to_owned()) {
+            if unanswered && matches!(reason, SsrfDenial::Unresolved(_)) {
+                // Another address of the name may have answered.
                 continue;
             }
-            if let Err(reason) = kage_http::check_target_addresses(resolver.as_ref(), &target).await
-            {
-                if unanswered && matches!(reason, SsrfDenial::Unresolved(_)) {
-                    // Another address of the name may have answered.
-                    judged.remove(name);
-                    continue;
-                }
-                tracing::warn!(
-                    hop,
-                    %url,
-                    %reason,
-                    "a browser reached a name the SSRF guard refuses by its addresses"
-                );
-                return Some(DeniedHop {
-                    hop,
-                    url: url.to_string(),
-                    reason,
-                });
-            }
+            tracing::warn!(
+                hop,
+                %url,
+                %reason,
+                "a browser reached a name the SSRF guard refuses by its addresses"
+            );
+            return Some(DeniedHop {
+                hop,
+                url: url.to_string(),
+                reason: reason.clone(),
+            });
         }
         None
     }
@@ -2978,8 +3007,11 @@ fn sent_origin(location: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::net::IpAddr;
+    use std::sync::Mutex;
     use std::time::Duration;
 
+    use async_trait::async_trait;
     use kage_browser::contract::{
         DwellMode, EXAMPLES_JSON, EntryFallback, EntryStrategy, PageResult,
     };
@@ -2988,15 +3020,68 @@ mod tests {
     use kage_core::policy::{DomainPolicies, EffectivePolicy, RefererStrategy};
     use kage_core::schedule::politeness::Courtesy;
     use kage_core::seed::Seed;
-    use kage_http::{HttpError, Stage};
+    use kage_core::ssrf::{SsrfDenial, SsrfPolicy};
+    use kage_http::{HopResolver, HttpError, Stage};
     use url::Url;
 
     use super::{
-        AttemptOutput, BehaviorWish, PathExecutor, Reached, behavior_for, blame_the_proxy,
-        denied_by_forwarder, draw_dwell, entry_from, hosts_of, origin_of, reached_of, step_failure,
-        whose_failure,
+        AttemptOutput, BehaviorWish, NAMES_WITHIN, PathExecutor, Reached, behavior_for,
+        blame_the_proxy, denied_by_forwarder, draw_dwell, entry_from, hosts_of, judged_names,
+        origin_of, reached_of, step_failure, whose_failure,
     };
     use crate::forwarder::{Caller, Denials, PlainRoute};
+
+    /// Names whose servers never answer (`dead-*`: five seconds each, as the
+    /// host's resolver waits), and others that are public at once.
+    #[derive(Debug, Default)]
+    struct SlowNames {
+        asked: Mutex<Vec<String>>,
+    }
+
+    #[async_trait]
+    impl HopResolver for SlowNames {
+        async fn resolve(&self, host: &str) -> Result<Vec<IpAddr>, String> {
+            self.asked.lock().unwrap().push(host.to_owned());
+            if host.starts_with("dead-") {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                return Err("no answer".to_owned());
+            }
+            Ok(vec![IpAddr::from([93, 184, 216, 34])])
+        }
+    }
+
+    /// The second review of #124's follow-up: a page that sent its tab to
+    /// sixty names no server answers for holds its persona for the time all
+    /// lookups of a page have, and not for theirs; what answered is looked
+    /// up all the same, and a name once.
+    #[tokio::test(start_paused = true)]
+    async fn the_names_of_a_page_are_looked_up_once_and_within_one_time() {
+        let names = SlowNames::default();
+        let hop = |at: usize, name: &str, silent: bool| {
+            let url = Url::parse(&format!("https://{name}.example.org/{at}")).unwrap();
+            (at, url, silent)
+        };
+        let mut hops: Vec<_> = (0..60)
+            .map(|at| hop(at, &format!("dead-{at}"), true))
+            .collect();
+        hops.extend((60..70).map(|at| hop(at, "dead-0", true)));
+        hops.push(hop(70, "landing", false));
+        hops.push(hop(71, "landing", false));
+        let begun = tokio::time::Instant::now();
+
+        let judged = judged_names(&names, &hops, SsrfPolicy::default(), NAMES_WITHIN).await;
+
+        assert_eq!(begun.elapsed(), NAMES_WITHIN);
+        assert_eq!(judged["landing.example.org"], Ok(()));
+        for at in 0..60 {
+            let name = format!("dead-{at}.example.org");
+            assert_eq!(judged[&name], Err(SsrfDenial::Unresolved(name.clone())));
+        }
+        let asked = names.asked.lock().unwrap().clone();
+        // Two take the ten seconds, and none is asked for after them.
+        let in_time = ["landing", "dead-0", "dead-1"].map(|name| format!("{name}.example.org"));
+        assert_eq!(asked, in_time);
+    }
 
     #[test]
     fn a_goto_that_stopped_at_the_sites_own_error_answer_is_the_sites() {

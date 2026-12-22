@@ -3251,7 +3251,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           clicks: 0,
           keys: 0,
           moves: 0,
-          entry: { outcome: 'link_not_found', referer: null, backs: null },
+          entry: { outcome: 'link_not_found', referer: null, backs: 0 },
         });
         expect(await askedFor('/site/')).toEqual(before);
         // The tab is where it was: a link of the page that was open is still a link of the open page.
@@ -3322,7 +3322,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             outcome: 'link_not_found',
             from_url: secure('/site/articles'),
             referer: null,
-            backs: null,
+            backs: 0,
           },
         });
         expect(stopped).toMatchObject({
@@ -3345,7 +3345,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(typed.behavior).toMatchObject({
           clicks: 0,
           keys: 0,
-          entry: { outcome: 'fell_back', referer: null, backs: null },
+          entry: { outcome: 'fell_back', referer: null, backs: 0 },
         });
         const request = await lastRequest('/site/b');
         expect(headerOf(request, 'referer')).toBeNull();
@@ -3363,7 +3363,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(stayed.behavior).toMatchObject({
           clicks: 0,
           keys: 0,
-          entry: { outcome: 'link_not_found', backs: null },
+          entry: { outcome: 'link_not_found', backs: 0 },
         });
         expect(await askedFor('/site/')).toEqual(before);
         // Allowed one entry, it goes: the page was there all along.
@@ -3387,7 +3387,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(linkless.behavior).toMatchObject({
           clicks: 0,
           keys: 0,
-          entry: { outcome: 'link_not_found', referer: null, backs: null },
+          entry: { outcome: 'link_not_found', referer: null, backs: 0 },
         });
         expect(await askedFor('/site/tall')).toEqual([]);
         const typedOn = await go(context, tall, {
@@ -3395,7 +3395,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           behavior: { seed: SEEDS.first, entry: from(notes, { fallback: 'none' }) },
         });
         expect(typedOn).toMatchObject({ status: 200, error: null });
-        expect(typedOn.behavior?.entry).toMatchObject({ outcome: 'fell_back', backs: null });
+        expect(typedOn.behavior?.entry).toMatchObject({ outcome: 'fell_back', backs: 0 });
         expect(headerOf(await lastRequest('/site/tall'), 'referer')).toBeNull();
         expect(headerOf(await lastRequest('/site/tall'), 'sec-fetch-site')).toBe('none');
 
@@ -3410,7 +3410,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(afterBack.behavior).toMatchObject({
           clicks: 0,
           keys: 4,
-          entry: { outcome: 'fell_back', referer: null, backs: null },
+          entry: { outcome: 'fell_back', referer: null, backs: 2 },
         });
         expect(headerOf(await lastRequest('/site/c'), 'referer')).toBeNull();
         expect(headerOf(await lastRequest('/site/c'), 'sec-fetch-site')).toBe('none');
@@ -6454,7 +6454,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           clicks: 0,
           keys: 0,
           moves: 0,
-          entry: { outcome: 'link_not_found', referer: null, backs: null },
+          entry: { outcome: 'link_not_found', referer: null, backs: 0 },
         });
         expect(await askedFor('/site/b')).toEqual([]);
       });

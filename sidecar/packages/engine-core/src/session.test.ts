@@ -1808,6 +1808,110 @@ describe('the tab a request runs in (F96)', () => {
     expect([still.documents, still.documents_truncated]).toEqual([[site('/a')], false]);
   });
 
+  it('names the document that was read whatever the tab asked for while it was read (F53)', async () => {
+    const { session: on, tabs } = session();
+    const long = (name: string) => site(`/${name}?${'x'.repeat(MAX_URL_LENGTH)}`);
+    const isWords = (listed: string | undefined) => !URL.canParse(listed ?? '');
+    // Its address is longer than a result may name, a script wrote another
+    // one over it, and an answer with no content comes while it is read.
+    const wrote = navigate(on, site('/start'), { wait: { until: 'load', extra_ms: 200 } });
+    setTimeout(() => {
+      tabs.goes(long('private'));
+      tabs.writes(site('/ok'));
+      tabs.whileRead = () => {
+        tabs.stalls(site('/204'), 204);
+      };
+    }, 50);
+    const over = await wrote;
+    expect(over.final_url).toBe(site('/ok'));
+    expect(over.dom_html).not.toBeNull();
+    expect(over.documents).toHaveLength(3);
+    expect([over.documents?.[0], over.documents?.[2]]).toEqual([site('/start'), site('/204')]);
+    expect(isWords(over.documents?.[1])).toBe(true);
+    expect([over.documents_truncated, over.documents_unanswered]).toEqual([true, []]);
+    expect(PageResultSchema.parse(over)).toEqual(over);
+    // It stands in the last place of a list that is full. (The page answers its reads
+    // while the tab waits for another, as Firefox's does.)
+    tabs.readsWait = false;
+    const full = navigate(on, site('/a'), { wait: { until: 'load', extra_ms: 200 } });
+    setTimeout(() => {
+      for (let page = 1; page < MAX_PAGE_DOCUMENTS; page += 1) {
+        tabs.goes(site(`/p${String(page)}`));
+      }
+      tabs.whileRead = () => {
+        tabs.sendOn(site('/one'));
+        tabs.stalls(site('/204'), 204);
+      };
+    }, 50);
+    const many = await full;
+    expect(many.documents).toHaveLength(MAX_PAGE_DOCUMENTS);
+    expect(many.documents?.[0]).toBe(site('/a'));
+    expect(many.documents?.slice(-3)).toEqual([
+      site(`/p${String(MAX_PAGE_DOCUMENTS - 1)}`),
+      site('/one'),
+      site('/204'),
+    ]);
+    expect([many.documents_truncated, many.documents_unanswered]).toEqual([
+      true,
+      [MAX_PAGE_DOCUMENTS - 2],
+    ]);
+    // The page went on to such an address and from there to the next: any of
+    // them may be the one that was read.
+    tabs.whileRead = () => {
+      tabs.goes(long('between'));
+      tabs.goes(site('/b'));
+    };
+    const between = await navigate(on, site('/a'));
+    expect(between.documents).toHaveLength(3);
+    expect(isWords(between.documents?.[1])).toBe(true);
+    // More of them than a result lists: the first, which was read, and the last.
+    tabs.whileRead = () => {
+      for (let page = 0; page < 3 * MAX_PAGE_DOCUMENTS; page += 1) {
+        tabs.goes(site(`/q${String(page)}`));
+      }
+    };
+    const wild = await navigate(on, site('/a'));
+    expect(wild.documents).toHaveLength(MAX_PAGE_DOCUMENTS);
+    expect(wild.documents?.[0]).toBe(site('/a'));
+    expect(wild.documents?.at(-1)).toBe(site(`/q${String(3 * MAX_PAGE_DOCUMENTS - 1)}`));
+    expect(wild.documents_truncated).toBe(true);
+    // So it is of a page the browser had kept and showed without a request.
+    const back = navigate(on, site('/a'), { wait: { until: 'load', extra_ms: 200 } });
+    setTimeout(() => {
+      tabs.brings(site('/kept'));
+      tabs.whileRead = () => {
+        for (let page = 0; page < 3 * MAX_PAGE_DOCUMENTS; page += 1) {
+          tabs.goes(site(`/q${String(page)}`));
+        }
+      };
+    }, 50);
+    const kept = await back;
+    expect(kept.documents).toHaveLength(MAX_PAGE_DOCUMENTS);
+    expect(kept.documents).toContain(site('/kept'));
+    // Nothing of it is left for the next page.
+    const next = await navigate(on, site('/a'));
+    expect([next.documents, next.documents_truncated]).toEqual([[site('/a')], false]);
+  });
+
+  it('says how far it had gone back where it typed an address answered with no page (F53)', async () => {
+    const { session: on } = session();
+    await navigate(on, site('/a'));
+    const empty = await navigate(on, site('/nocontent'), {
+      behavior: {
+        seed: PERSONA_SEED,
+        entry: {
+          strategy: 'link',
+          from_url: site('/elsewhere'),
+          from_open_page: true,
+          max_backs: 1,
+          fallback: 'none',
+        },
+      },
+    });
+    expect(empty.error?.code).toBe('aborted');
+    expect(empty.behavior?.entry).toMatchObject({ outcome: 'fell_back', backs: 0 });
+  });
+
   it('takes a file named again for nothing new (the second review of #119)', async () => {
     const { session: on, tabs } = session();
     const file = site('/file.zip');

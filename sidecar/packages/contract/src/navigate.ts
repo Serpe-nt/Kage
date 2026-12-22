@@ -575,7 +575,7 @@ export const EntryReportSchema = z
       .nonnegative()
       .nullable()
       .describe(
-        'With `from_open_page`: how many entries the persona went back in the tab before it clicked, 0 when the page that was open held the link; null for every other entry, and when the target was not reached by a click.',
+        'With `from_open_page`: how many entries the persona went back in the tab before it clicked, 0 when the page that was open held the link, or before it found no link to click (`link_not_found`, `fell_back`; null before 1.11.0, and where it clicked one that led nowhere: the page may have answered with entries of its own); null for every other entry and outcome.',
       ),
   })
   .meta({ id: 'EntryReport', description: 'How a navigation arrived at its target.' });
@@ -764,13 +764,13 @@ export const PageResultSchema = z
       .max(MAX_PAGE_DOCUMENTS)
       .optional()
       .describe(
-        "The documents the tab's main frame went through, in order, since the request began: each web address the frame asked for, by a redirect, a script, a `meta` refresh, a form or a step of a flow. With an entry by `link` or `search_engine` that loads the page it starts from, they begin with the click on its link, or with the typed navigation it fell back to. With an entry from a page the tab holds, the documents the browser asked for on the way back to it come first. The last is the document the page was read from, also where the browser showed one without asking for it (one it had prerendered, or kept in its cache) or stayed on its page (the document asked for was a file). Where nothing of the page was read because its tab waits for the next document, the last is that one, `unanswered_url`; where the page moved on while it was read, the last is where it went and `documents_truncated` is true. The same address twice in a row is listed once, and fragments are left out. A change of the address that makes no other document (`history.pushState`, `replaceState`) is not listed: `final_url` can then be none of them. A redirect Chrome refused to follow is not listed: its driver names no request for it, and `redirects` does (F167). Absent from a sidecar of before 1.11.0. Since 1.11.0 (F53).",
+        "The documents the tab's main frame went through, in order, since the request began: each web address the frame asked for, by a redirect, a script, a `meta` refresh, a form or a step of a flow. With an entry by `link` or `search_engine` that loads the page it starts from, they begin with the click on its link, or with the typed navigation it fell back to. With an entry from a page the tab holds, the documents the browser asked for on the way back to it come first. The last is the document the page was read from, also where the browser showed one without asking for it (one it had prerendered, or kept in its cache) or stayed on its page (the document asked for was a file). Where nothing of the page was read because its tab waits for the next document, the last is that one, `unanswered_url`; where the page moved on while it was read, the last is where it went, the document that was read stands before it and `documents_truncated` is true. The same address twice in a row is listed once, and fragments are left out. A change of the address that makes no other document (`history.pushState`, `replaceState`) is not listed: `final_url` can then be none of them. A redirect Chrome refused to follow is not listed: its driver names no request for it, and `redirects` does (F167). Absent from a sidecar of before 1.11.0. Since 1.11.0 (F53).",
       ),
     documents_truncated: z
       .boolean()
       .optional()
       .describe(
-        'Whether `documents` leaves any out or cannot say which of them was read: the tab went through more of them than it lists (the last one is always listed), one had an address longer than 8192 characters, the page did not say which document it is, or the tab moved on while the page was read. Where the document that was read has such an address and `final_url` is another, the last entry is words that are no address. Absent from a sidecar of before 1.11.0. Since 1.11.0 (F53).',
+        'Whether `documents` leaves any out or cannot say which of them was read: the tab went through more of them than it lists (the last one is always listed), one had an address longer than 8192 characters, the page did not say which document it is, or the tab moved on while the page was read. Where the document that was read has such an address and `final_url` is another, words that are no address stand in its place. Absent from a sidecar of before 1.11.0. Since 1.11.0 (F53).',
       ),
     documents_unanswered: z
       .array(
@@ -783,7 +783,7 @@ export const PageResultSchema = z
       .max(MAX_PAGE_DOCUMENTS)
       .optional()
       .describe(
-        'The places in `documents` (from 0) of those no answer came for: one that was still under way at the capture, one the page broke off by going elsewhere, and one the browser could not load. A redirect, an error status, an answer with no content and a file the browser saved are answers. Absent from a sidecar of before 1.11.0. Since 1.11.0 (F53).',
+        'The places in `documents` (from 0) of those no answer came for: one that was still under way at the capture, one the page broke off by going elsewhere, and one the browser could not load. A redirect, an error status, an answer with no content and a file the browser saved are answers. A `304` that Chrome had kept no page for is one only where the tab went nowhere after it: before another document it is listed here, though the site was heard. Absent from a sidecar of before 1.11.0. Since 1.11.0 (F53).',
       ),
   })
   .meta({ id: 'PageResult', description: 'What one page load produced.' });

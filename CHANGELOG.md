@@ -357,7 +357,16 @@ version's date is the day, in UTC, its tag was made.
   the site for the address its script wrote last. A crawl now types the next
   address instead of going back over one that `deny` names or an enforced
   `robots.txt` disallows, and a page sent again after an attempt in a
-  browser is typed too.
+  browser is typed too. After a page that took a second attempt, or was put
+  off after its first, the crawl no longer relies on what it knew of the tab:
+  it types the next address and goes back only over pages read since. The
+  browser is told exactly how many entries to go back, where it was told
+  `crawl.back_limit`.
+- **A page can no longer hold its persona by sending the tab to names that
+  never resolve (F53).** Under `security.resolve_on_host` the names of a
+  browser's page are looked up again once it is there; each took up to five
+  seconds, one after another, and the same one again for each address. Each
+  is now looked up once, and all of a page's within ten seconds.
 
 ## [2.1.0] - 2026-12-21
 

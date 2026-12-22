@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
-use common::sched::lab::FAST;
+use common::sched::lab::{FAST, OnFlow};
 use common::{Api, request};
 use kage_core::config::Config;
 use kage_core::domain::{KeyLimits, Scope};
@@ -536,7 +536,7 @@ async fn in_a_browser_a_crawl_clicks_its_way_and_never_follows_what_nobody_sees(
         navigated[1]["behavior"]["entry"],
         json!({
             "strategy": "link", "from_url": Api::url("/"), "from_open_page": true,
-            "max_backs": 3, "fallback": "none",
+            "max_backs": 0, "fallback": "none",
         })
     );
     assert_eq!(navigated[5]["url"], Api::url("/b"));
@@ -544,6 +544,12 @@ async fn in_a_browser_a_crawl_clicks_its_way_and_never_follows_what_nobody_sees(
         navigated[5]["behavior"]["entry"]["from_url"],
         Api::url("/a")
     );
+    // Where the link stands some entries back, exactly as many.
+    let near = navigated
+        .iter()
+        .find(|asked| asked["url"] == Api::url("/near"))
+        .unwrap();
+    assert_eq!(near["behavior"]["entry"]["max_backs"], 1);
     let patiences: BTreeSet<u64> = navigated
         .iter()
         .map(|asked| asked["behavior"]["patience_ms"].as_u64().unwrap())
@@ -1792,11 +1798,9 @@ async fn a_link_answered_with_a_file_is_one_request_and_the_tab_stays() {
         personas_of(&api, file["request_id"].as_str().unwrap()).await,
         reader
     );
-    // The page after it is clicked from the page the tab still shows (the
-    // lab's browser keeps the file as an entry of its tab, where a real one
-    // stays on the page: it goes back one), never typed.
+    // The page after it is clicked from the page the tab still shows.
     let after = items.iter().find(|item| path_of(item) == "/after").unwrap();
-    assert_ne!(after["crawl"]["reached"], "typed", "{after}");
+    assert_eq!(after["crawl"]["reached"], "click", "{after}");
     let asked_after = navigations
         .iter()
         .find(|asked| asked["url"] == Api::url("/after"))
@@ -1912,6 +1916,241 @@ async fn a_reader_does_not_go_back_over_an_address_that_may_not_be_read() {
             api.shut_down().await;
         }
     }
+}
+
+/// What the browser was told of how to come to a page, each time it was
+/// asked for it.
+fn entries_to(api: &Api, path: &str) -> Vec<Value> {
+    let at = Api::url(path);
+    api.lab.chromium.with(|sidecar| {
+        let asked = sidecar.navigated.iter().filter(|asked| asked["url"] == at);
+        asked
+            .map(|asked| asked["behavior"]["entry"].clone())
+            .collect()
+    })
+}
+
+/// Has the site answer the page the browser asks for after those of `before`
+/// with a server error, whose script writes an address nobody looked at.
+fn fails_once(api: &Api, before: &[&str]) {
+    api.lab.chromium.with(|sidecar| {
+        for path in before {
+            let page = sidecar.pages[&Api::url(path)].clone();
+            sidecar.next_pages.push_back(page);
+        }
+        sidecar
+            .next_pages
+            .push_back(json!({ "status": 503, "final_url": Api::url("/closed/view") }));
+    });
+}
+
+/// F53: the page before is still in the tab of a page that took two attempts,
+/// at an address nobody looked at: after it nothing is gone back over, and
+/// the next address is typed. (The persona that tried makes the next attempt
+/// too where the crawl reads in a session.)
+#[tokio::test]
+async fn nothing_is_gone_back_over_after_a_page_that_took_two_attempts() {
+    let mut api = Api::start_with(2, 149, BROWSER_FAST, quick).await;
+    let site = [
+        leaf("/", &["/list"]),
+        leaf("/list", &["/one", "/gone", "/two"]),
+        leaf("/one", &[]),
+        leaf("/gone", &[]),
+        leaf("/two", &[]),
+    ];
+    show(&api, &site);
+    fails_once(&api, &["/", "/list", "/one"]);
+    let token = api
+        .key(&[Scope::Jobs, Scope::Crawl, Scope::Fetch, Scope::Sessions])
+        .await;
+    let opened = api
+        .post(&token, "/v1/sessions", &json!({ "id": "reads" }))
+        .await;
+    assert_eq!(opened.status, StatusCode::CREATED, "{:?}", opened.json());
+    let body = json!({
+        "type": "crawl", "seeds": [Api::url("/")], "max_depth": 3, "session_id": "reads",
+        "defaults": { "level": 3, "max_retries": 1 },
+    });
+    let reply = api.post(&token, "/v1/jobs", &body).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+    let done = api.job_until(&token, &id, ended).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+
+    let items = api.job_items(&token, &id).await;
+    assert_eq!(paths(&items), ["/", "/list", "/one", "/gone", "/two"]);
+    let gone = items.iter().find(|item| path_of(item) == "/gone").unwrap();
+    let tried = personas_of(&api, gone["request_id"].as_str().unwrap()).await;
+    assert_eq!(tried.len(), 2, "{gone}");
+    assert_eq!(tried[0], tried[1], "the tab is another persona's: {gone}");
+    // The first attempt went back to the list, the second was typed.
+    let typed = json!({ "strategy": "direct" });
+    let to_gone = entries_to(&api, "/gone");
+    assert_eq!(to_gone[0]["from_url"], Api::url("/list"));
+    assert_eq!(to_gone[0]["max_backs"], 1);
+    assert_eq!(to_gone[1], typed);
+    assert_eq!(entries_to(&api, "/two"), [typed]);
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F53: nor after a page that was tried and put off: the pages that are read
+/// before its retry find its first attempt in the tab. So it is when another
+/// worker takes the crawl up, whatever the one before wrote down of the tab.
+#[tokio::test]
+async fn nothing_is_gone_back_over_after_a_page_that_was_tried_and_put_off() {
+    for handed_over in [false, true] {
+        let mut api = Api::start_with(2, 149, BROWSER_FAST, |config| {
+            quick(config);
+            config.scheduler.visit_idle = HumanDuration::new(Duration::from_mins(10));
+        })
+        .await;
+        let site = [
+            leaf("/", &["/gone", "/two", "/three"]),
+            leaf("/gone", &[]),
+            leaf("/two", &[]),
+            leaf("/three", &[]),
+        ];
+        show(&api, &site);
+        fails_once(&api, &["/"]);
+        let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+        let mut pacing = crawl_one_seat();
+        pacing["custom"]["gap_ms"] = json!({ "dist": "uniform", "min": 3000, "max": 3000 });
+        let body = json!({
+            "type": "crawl", "seeds": [Api::url("/")], "max_depth": 1,
+            "defaults": { "level": 3, "max_retries": 1, "pacing": pacing },
+        });
+        let reply = api.post(&token, "/v1/jobs", &body).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        let id = reply.json()["id"].as_str().unwrap().to_owned();
+        let mut work = api.work();
+        if handed_over {
+            let mut waiting = false;
+            for _ in 0..800 {
+                let items = api.job_items(&token, &id).await;
+                // It may have waited for its turn before it was tried; the
+                // next page is under way.
+                waiting = entries_to(&api, "/gone").len() == 1
+                    && paths(&items).contains(&"/two".to_owned())
+                    && items
+                        .iter()
+                        .any(|item| path_of(item) == "/gone" && item["not_before"].is_string());
+                if waiting {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(waiting, "the retry did not wait");
+            work.stop().await;
+            assert_eq!(entries_to(&api, "/two"), Vec::<Value>::new());
+            // As a worker leaves it that went away while it read a page.
+            let held: i64 = sqlx::query_scalar(
+                "UPDATE jobs SET crawl = jsonb_set(crawl, '{slots}', (SELECT jsonb_object_agg(site, \
+                 jsonb_build_array((places->0) || '{\"tab\": [0]}')) FROM \
+                 jsonb_each(crawl->'slots') AS slots(site, places))) WHERE id = $1::uuid \
+                 RETURNING (SELECT count(*) FROM jsonb_object_keys(crawl->'slots'))",
+            )
+            .bind(&id)
+            .fetch_one(api.lab.store().pool())
+            .await
+            .unwrap();
+            assert_eq!(held, 1);
+            work = common::Background::worker_only(&api.restarted_state());
+        }
+        let paused = api
+            .job_until(&token, &id, |job| job["state"] == "paused")
+            .await;
+        assert_eq!(paused["items"]["succeeded"], 3, "{paused}");
+
+        let items = api.job_items(&token, &id).await;
+        let request = |path: &str| {
+            let item = items.iter().find(|item| path_of(item) == path).unwrap();
+            item["request_id"].as_str().unwrap().to_owned()
+        };
+        let reader = personas_of(&api, &request("/gone")).await;
+        assert_eq!(entries_to(&api, "/gone").len(), 1);
+        // The worker that stopped had made up its mind about the first.
+        for path in ["/two", "/three"] {
+            let same_tab = personas_of(&api, &request(path)).await;
+            assert_eq!(same_tab, reader, "the tab is another persona's");
+            assert_eq!(
+                entries_to(&api, path),
+                [json!({ "strategy": "direct" })],
+                "{path}, handed over: {handed_over}"
+            );
+        }
+        api.call(
+            Method::POST,
+            &format!("/v1/jobs/{id}/cancel"),
+            Some(&token),
+            None,
+        )
+        .await;
+        api.job_until(&token, &id, ended).await;
+        work.stop().await;
+        api.shut_down().await;
+    }
+}
+
+/// F53: nor when the page was put off while its worker stopped, which had
+/// waited for the attempt under way. The next worker finds the record empty.
+#[tokio::test]
+async fn a_page_tried_while_its_worker_stops_leaves_no_record_of_the_tab() {
+    let mut api = Api::start_with(2, 149, BROWSER_FAST, |config| {
+        quick(config);
+        config.scheduler.visit_idle = HumanDuration::new(Duration::from_mins(10));
+    })
+    .await;
+    let site = [
+        leaf("/", &["/gone", "/two"]),
+        leaf("/gone", &[]),
+        leaf("/two", &[]),
+    ];
+    show(&api, &site);
+    fails_once(&api, &["/"]);
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let mut pacing = crawl_one_seat();
+    pacing["custom"]["gap_ms"] = json!({ "dist": "uniform", "min": 3000, "max": 3000 });
+    let body = json!({
+        "type": "crawl", "seeds": [Api::url("/")], "max_depth": 1,
+        "defaults": { "level": 3, "max_retries": 1, "pacing": pacing },
+    });
+    let reply = api.post(&token, "/v1/jobs", &body).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+    api.job_until(&token, &id, |job| {
+        job["items"]["succeeded"].as_u64() >= Some(1)
+    })
+    .await;
+    // The worker is told to stop while the browser is at the next page.
+    let (under_way, begun) = tokio::sync::oneshot::channel();
+    api.lab.chromium.with(|sidecar| {
+        sidecar.on_flow = Some(OnFlow(Box::new(move || {
+            let _ = under_way.send(());
+            std::thread::sleep(Duration::from_secs(1));
+        })));
+    });
+    begun.await.unwrap();
+    work.stop().await;
+
+    assert_eq!(entries_to(&api, "/gone").len(), 1);
+    let kept: Value = sqlx::query_scalar("SELECT crawl FROM jobs WHERE id = $1::uuid")
+        .bind(&id)
+        .fetch_one(api.lab.store().pool())
+        .await
+        .unwrap();
+    let slots: Vec<&Value> = kept["slots"]
+        .as_object()
+        .unwrap()
+        .values()
+        .flat_map(|places| places.as_array().unwrap())
+        .collect();
+    assert_eq!(slots.len(), 1, "{kept}");
+    assert!(slots[0]["persona"].is_string(), "{kept}");
+    assert_eq!(slots[0]["tab"], json!([]), "{kept}");
+    api.shut_down().await;
 }
 
 /// A crawl of a site whose page `/go` redirects to `/closed/door`, which
