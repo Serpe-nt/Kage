@@ -920,6 +920,30 @@ async fn with_resolve_on_host_a_browsers_chain_is_judged_by_its_addresses() {
     lab.shut_down().await;
 }
 
+/// The review of #141: a page whose tab waits for an address too long for a
+/// result has no `unanswered_url`, and words in its place among the
+/// documents. It is refused, not booked to the site as a timeout.
+#[tokio::test]
+async fn a_page_that_waits_for_an_address_nobody_can_name_is_refused() {
+    let mut lab = Box::pin(Lab::start_with(2, 149, FAST, |_| ())).await;
+    let start = Lab::url("/long").to_string();
+    lab.chromium.with(|sidecar| {
+        sidecar.pages.insert(
+            start.clone(),
+            json!({
+                "error": { "code": "timeout", "message": "no answer", "net_error": null },
+                "dom_html": null, "unanswered_url": null, "documents_truncated": true,
+                "documents": [start, "an address of more than 8192 characters"],
+                "documents_unanswered": [1],
+            }),
+        );
+    });
+    let report = lab.pipeline.fetch(get("/long")).await.unwrap();
+    assert_eq!(report.outcome, Outcome::SsrfDenied, "{:?}", report.reason);
+    assert_eq!(report.attempts.len(), 1, "never tried again");
+    lab.shut_down().await;
+}
+
 /// F53: a name with no address is the guard's refusal where the site was
 /// read, and a site that does not answer where nothing was: a page is not
 /// refused for a link of it that went nowhere. An address of the operator's

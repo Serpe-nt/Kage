@@ -187,7 +187,8 @@ cut (`documents_truncated`: more than 64 documents, an address of more
 than 8192 characters, a page that did not say which document it is, or one
 that moved on while it was read) may leave that address out (a page that
 moved on more than 64 times while it was read is `ssrf_denied`, since nobody
-can say which document was read); and a job's
+can say which document was read, and so is one whose tab waits for an
+address of more than 8192 characters or was sent to a file at one); and a job's
 page that is taken up again is judged by the address its last attempt
 stored, which does not say who wrote it. An address the tab was sent to
 and that never answered (`documents_unanswered`: still under way, broken

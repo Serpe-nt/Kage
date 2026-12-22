@@ -2046,7 +2046,10 @@ of a stream and keep the profile and its id (the review of #115 did, with
   browser kept the page); the report says how many (`backs`). A tab that
   does not hold the page, or a page without the link, and `fallback`
   decides; the report then says how many entries it had gone back only where
-  it stood on the page and the page held no such link (since 1.11.0). This is how a crawl reaches its next page (§13, F28).
+  it stood on the page and the page held no such link (since 1.11.0): not
+  where its hand did not come to rest on the link and it did not click, for
+  the page may have answered the hand with entries of its own. This is how
+  a crawl reaches its next page (§13, F28).
   Every entry clicks as a reader does, on a page it loaded or on the page
   that is open (F48): only a link a reader can see (as `capture.links`
   says it) that leads on in this tab (no `download` attribute, no other
@@ -3047,13 +3050,16 @@ is in the record afterwards, for the tab still holds what the earlier attempt
 opened. So is one that sent the tab on by itself, by a script, a `meta`
 refresh or a form (`documents` that no redirect joins, §14), or whose
 documents cannot all be named: it may have left an entry behind the page it
-ended on. A page that was tried and put off, or was under way when another worker took the crawl up, leaves
+ended on. Where it ended on an answer with no content, which is no page of
+the tab, the record is empty. A page that was tried and put off, or was under
+way when another worker took the crawl up, leaves
 the record empty. Where the persona stood on the page, found no such link and
 typed the address, the entries it went back over are dropped and no others
 (`backs` of the entry's report), also where a file answered. Where it did not
-find the page as far back as the record has it, or clicked a link that led
-nowhere, the tab holds entries the record lacks, and nothing of the record is
-kept. Of a click that a file answered the browser does not say how far back
+find the page as far back as the record has it, clicked a link that led
+nowhere, or did not click because its hand did not come to rest on the link,
+the tab holds or may hold entries the record lacks, and nothing of the record
+is kept. Of a click that a file answered the browser does not say how far back
 it was: where the page of the link was not the open one, that page alone is
 kept. The price is that the links left on a listing are typed after such a page.
 
@@ -3531,10 +3537,13 @@ never fetch what the file disallows, keep to its `Crawl-delay`).
     that was read is listed all the same, before where it went), or Kage
     cannot read one as an address, which the SSRF guard refuses besides
     (§19). A page that moved on more often than 64 times while it was read
-    is refused that way: nobody can say which document was read. So it is where a job's page is taken up
-    again: the attempt stores the address shown and not that a script
-    wrote it, and the last document as a hop where a script wrote over
-    another one than the address asked for.
+    is refused that way: nobody can say which document was read. So is one
+    that waits for an address longer than 8192 characters, or sent its tab
+    to a file at such an address, though the page itself was read: a known
+    limit. The address shown is judged as one asked for, too, where a job's
+    page is taken up again: the attempt stores the address shown and not
+    that a script wrote it, and the last document as a hop where a script
+    wrote over another one than the address asked for.
     *An address the tab was sent to and that never answered*, of which
     nothing was read, is judged by what is known alone, since the tab did
     ask for it: the crawl's `deny`, and a `robots.txt` Kage holds. Its file
@@ -5075,8 +5084,9 @@ are gzip-compressed on disk.
   to another scheme is refused. A document that cannot be read as an
   address is refused; the sidecar writes so in place of one longer than
   8192 characters where the page was read from it and shows another
-  address, and in place of those it cannot list where more than 64 came
-  while the page was read. Where nothing answered, a name with no address is a site that is
+  address, where the tab asked for it while the page was read, and where it
+  never answered (`unanswered_url` is then null), and in place of those it
+  cannot list where more than 64 came while the page was read. Where nothing answered, a name with no address is a site that is
   not there and no refusal, under the setting too; one with an address in a
   denied range is refused all the same (F53). This check looks each name up
   once, eight at a time, and has 10 seconds for all the names of one page, or

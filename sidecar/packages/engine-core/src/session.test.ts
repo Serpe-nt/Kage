@@ -1913,7 +1913,7 @@ describe('the tab a request runs in (F96)', () => {
     }, 50);
     const kept = await back;
     expect(kept.documents).toHaveLength(MAX_PAGE_DOCUMENTS);
-    expect(kept.documents?.slice(0, 2)).toEqual([site('/kept'), site('/q0')]);
+    expect(kept.documents?.slice(0, 3)).toEqual([site('/a'), site('/kept'), site('/q0')]);
     expect(isWords(kept.documents?.at(-2))).toBe(true);
     // Nothing of it is left for the next page.
     const next = await navigate(on, site('/a'));
@@ -1942,21 +1942,6 @@ describe('the tab a request runs in (F96)', () => {
       expect.arrayContaining([last, site('/first'), site('/second')]),
     );
     expect(moved.documents_truncated).toBe(true);
-  });
-
-  it('reads the page the tab stayed on when it was sent to a file with an address too long to name (F53)', async () => {
-    const { session: on, tabs } = session();
-    const file = site(`/file.zip?${'x'.repeat(MAX_URL_LENGTH)}`);
-    const stayed = navigate(on, site('/a'), { wait: { until: 'load', extra_ms: 200 } });
-    setTimeout(() => {
-      // The browser saves the answer and the tab stays on its page.
-      tabs.reports('requestfailed', tabs.stalls(file));
-      tabs.reports('download', { url: () => file });
-    }, 50);
-    const read = await stayed;
-    expect(read.dom_html).not.toBeNull();
-    expect(read.documents).toEqual([site('/a')]);
-    expect(read.documents_truncated).toBe(true);
   });
 
   it('does not say how far it had gone back where the tab does not hold the page (F53)', async () => {
@@ -4317,6 +4302,83 @@ describe('a page that stops answering (F103)', () => {
       // It is that request's: the next one names nothing of it.
       const next = await navigate(on, site('/b'), { tab: 'job' });
       expect(next.unanswered_url ?? null).toBeNull();
+    }
+  });
+
+  it('says of an address too long to name that it stands there, answered or not (the review of #141)', async () => {
+    const long = site(`/long?${'x'.repeat(MAX_URL_LENGTH)}`);
+    const words = `an address of more than ${String(MAX_URL_LENGTH)} characters`;
+    // What the sidecar itself checks before it answers (`PageResultSchema`).
+    const checked = (result: PageResult | undefined) => {
+      expect(PageResultSchema.parse(result)).toEqual(result);
+      expect([result?.unanswered_url, result?.documents_truncated]).toEqual([null, true]);
+      return [result?.documents, result?.documents_unanswered];
+    };
+    // A file the browser saves: the tab stays on the page, which is read.
+    const { session: on, tabs } = session(300);
+    const stayed = navigate(on, site('/a'), { wait: { until: 'load', extra_ms: 200 } });
+    setTimeout(() => {
+      tabs.reports('requestfailed', tabs.stalls(long));
+      tabs.reports('download', { url: () => long });
+    }, 50);
+    const read = await stayed;
+    expect(read.dom_html).not.toBeNull();
+    expect(checked(read)).toEqual([[site('/a'), words, site('/a')], []]);
+    // One that never answers, for a page and for a flow.
+    const sentTo = (address: string) => {
+      setTimeout(() => {
+        tabs.sendOn(address);
+      }, 50);
+    };
+    sentTo(long);
+    const waits = await navigate(on, site('/a'), { wait: { until: 'load', extra_ms: 200 } });
+    expect(checked(waits)).toEqual([[site('/a'), words], [1]]);
+    sentTo(long);
+    const { final } = await flowOn(on, [
+      { action: 'goto', url: site('/a') },
+      { action: 'wait_for', ms: 200 },
+    ]);
+    expect(final?.result.error?.code).toBe('timeout');
+    expect(checked(final?.result)).toEqual([[site('/a'), words], [1]]);
+    // Its fragment is sent to nobody: one too long only with it is named.
+    const short = site('/dead');
+    sentTo(`${short}#${'x'.repeat(MAX_URL_LENGTH)}`);
+    const named = await navigate(on, site('/a'), { wait: { until: 'load', extra_ms: 200 } });
+    expect(PageResultSchema.parse(named)).toEqual(named);
+    expect(named).toMatchObject({ unanswered_url: short, documents_unanswered: [1] });
+  });
+
+  it('says that a step waited for an address too long to name, wherever the tab went since (the review of #141)', async () => {
+    const dead = site(`/dead?${'x'.repeat(MAX_URL_LENGTH)}`);
+    const words = `an address of more than ${String(MAX_URL_LENGTH)} characters`;
+    const start = site('/a');
+    for (const pages of [1, 2 * MAX_PAGE_DOCUMENTS]) {
+      const { session: on, tabs } = session(300);
+      setTimeout(() => {
+        tabs.sendOn(dead);
+      }, 50);
+      const { failed, result } = await flowThen(
+        on,
+        [
+          { action: 'goto', url: start },
+          { action: 'wait_for', ms: 200 },
+          { action: 'wait_for', url: '**/never', timeout_ms: 600 },
+        ],
+        () => {
+          tabs.breakOff();
+          for (let page = 1; page <= pages; page += 1) {
+            tabs.goes(site(`/p${String(page)}`));
+          }
+        },
+      );
+      expect(failed).toMatch(/^timeout: /);
+      expect(PageResultSchema.parse(result)).toEqual(result);
+      expect(result).toMatchObject({ unanswered_url: null, documents_truncated: true });
+      const documents = result?.documents ?? [];
+      expect(documents).toHaveLength(Math.min(pages + 2, MAX_PAGE_DOCUMENTS));
+      expect(documents[0]).toBe(start);
+      expect(documents.slice(-2)).toEqual([words, site(`/p${String(pages)}`)]);
+      expect(result?.documents_unanswered).toEqual([documents.length - 2]);
     }
   });
 
