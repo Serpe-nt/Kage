@@ -202,13 +202,15 @@ fn rel_has(element: ElementRef<'_>, wanted: &str) -> bool {
 pub fn read(document: &Document) -> Meta {
     let mut meta = Meta::default();
     let mut seen = 0_usize;
-    // The JSON-LD block the walk is in.
-    let mut block_open = None;
+    // The JSON-LD block, the title and the drawing the walk is in.
+    let (mut block_open, mut title_open, mut svg_open) = (None, None, None);
     for edge in document.tree().root_element().traverse() {
         let element = match edge {
             Edge::Open(node) => ElementRef::wrap(node),
             Edge::Close(node) => {
-                block_open = block_open.filter(|open| *open != node.id());
+                for open in [&mut block_open, &mut title_open, &mut svg_open] {
+                    *open = open.filter(|open| *open != node.id());
+                }
                 None
             }
         };
@@ -217,15 +219,12 @@ pub fn read(document: &Document) -> Meta {
         };
         let value = element.value();
         match value.name() {
-            "title" if meta.title.is_none() => {
-                // The document's title: not the `<title>` of a drawing.
-                let in_svg = element
-                    .ancestors()
-                    .filter_map(ElementRef::wrap)
-                    .any(|ancestor| ancestor.value().name() == "svg");
-                if !in_svg {
-                    meta.title = Some(text_of(element)).filter(|title| !title.is_empty());
-                }
+            "svg" => svg_open = svg_open.or(Some(element.id())),
+            // The document's title: not the `<title>` of a drawing, nor one
+            // in another.
+            "title" if meta.title.is_none() && svg_open.is_none() && title_open.is_none() => {
+                title_open = Some(element.id());
+                meta.title = Some(text_of(element)).filter(|title| !title.is_empty());
             }
             "html" if meta.lang.is_none() => {
                 meta.lang = value

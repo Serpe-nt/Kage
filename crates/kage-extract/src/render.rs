@@ -13,9 +13,10 @@
 //! depth (F173): an element that only holds blocks (a `div`, a paragraph)
 //! writes them straight into the block that keeps them, so a block is
 //! moved once however many such elements stand around it; and past
-//! [`MAX_NESTING`] quotes and lists in one another a quote or a list is
+//! [`MAX_NESTING`] quotes, lists and tables in one another a further one is
 //! written as the blocks it holds, so no line carries more than that many
-//! prefixes and no block is copied more than that many times.
+//! prefixes and no block is copied more than that many times. Marks in one
+//! another are written to the same depth.
 //!
 //! What is written has a limit ([`Limits`]). Past it nothing more is taken
 //! from the page, what is open is closed, and the result says it was cut.
@@ -26,13 +27,13 @@ use ego_tree::NodeId;
 use kage_crawl::html::{MAX_ADDRESS, cut_to, names_no_page};
 use url::Url;
 
-use crate::content::{Content, is_data_table};
+use crate::content::{Content, data_tables};
 use crate::dom::{
-    Dropped, NodeRef, Step, as_element, as_text, heading_level, is_block, unseen, walk,
+    Dropped, NodeRef, Step, as_element, as_text, heading_level, is_block, naming, unseen, walk,
 };
 
-/// How many quotes and lists in one another are written as such. One
-/// deeper is written as the paragraphs it holds, in the innermost quote or
+/// How many quotes, lists, tables and terms in one another are written as
+/// such, and how many inline marks and links. One deeper is written as the paragraphs it holds, in the innermost quote or
 /// item that is: a markdown reader shows sixteen levels as well as it
 /// shows a hundred, and a line of a page nested fifty thousand quotes deep
 /// would otherwise carry fifty thousand `> `.
@@ -170,8 +171,10 @@ struct Frame {
     /// Whether a paragraph that would read as the start of a markdown
     /// block gets its first characters escaped.
     guarded: bool,
-    /// Whether this is a quote or a list nested past [`MAX_NESTING`],
-    /// written as a container.
+    /// Whether it counts towards [`MAX_NESTING`].
+    nests: bool,
+    /// Whether it is nested past [`MAX_NESTING`] and written as a
+    /// container.
     capped: bool,
 }
 
@@ -195,6 +198,7 @@ impl Frame {
             language: None,
             id: None,
             guarded,
+            nests: false,
             capped: false,
         }
     }
@@ -247,7 +251,6 @@ struct Writer<'a> {
     mode: Mode,
     /// Where an address written in the page leads.
     resolve: &'a dyn Fn(&str) -> Option<Url>,
-    dropped: &'a Dropped,
     stack: Vec<Frame>,
     /// For every open element, whether it has a frame of its own.
     framed: Vec<bool>,
@@ -267,12 +270,16 @@ struct Writer<'a> {
     /// How many code spans and cells are open.
     open_code: usize,
     open_cells: usize,
-    /// How many quotes and lists are open, and how many of those past
-    /// [`MAX_NESTING`].
+    /// How many frames are open that count towards [`MAX_NESTING`], and how
+    /// many past it.
     nesting: usize,
     capped: usize,
-    /// How many headings are open.
+    /// How many headings, inline marks and links are open.
     open_headings: usize,
+    open_marks: usize,
+    open_links: usize,
+    /// The tables that hold data.
+    data_tables: HashSet<NodeId>,
     /// What may still be written.
     left: Limits,
     /// Whether something was left out at a limit.
@@ -434,8 +441,7 @@ fn indent(block: &str, first: &str, rest: &str) -> String {
 /// the element or of the `code` directly in it.
 fn language_of(node: NodeRef<'_>) -> Option<String> {
     let named = |node: NodeRef<'_>| {
-        as_element(node)?
-            .attr("class")?
+        naming(as_element(node)?, "class")?
             .split_ascii_whitespace()
             .find_map(|class| {
                 class
@@ -525,8 +531,13 @@ impl Writer<'_> {
             Kind::Heading(_) => self.open_headings += 1,
             _ => {}
         }
-        if matches!(frame.kind, Kind::Quote | Kind::List { .. }) {
+        if frame.nests {
             self.nesting += 1;
+        }
+        match frame.kind {
+            Kind::Link(_) => self.open_links += 1,
+            Kind::Marked(_) | Kind::Code => self.open_marks += 1,
+            _ => {}
         }
         if frame.capped {
             self.capped += 1;
@@ -557,8 +568,13 @@ impl Writer<'_> {
             Kind::Heading(_) => self.open_headings = self.open_headings.saturating_sub(1),
             _ => {}
         }
-        if matches!(frame.kind, Kind::Quote | Kind::List { .. }) {
+        if frame.nests {
             self.nesting = self.nesting.saturating_sub(1);
+        }
+        match frame.kind {
+            Kind::Link(_) => self.open_links = self.open_links.saturating_sub(1),
+            Kind::Marked(_) | Kind::Code => self.open_marks = self.open_marks.saturating_sub(1),
+            _ => {}
         }
         if frame.capped {
             self.capped = self.capped.saturating_sub(1);
@@ -625,8 +641,13 @@ impl Writer<'_> {
         // no marks, links or code spans (`CommonMark` §6.1), and a span
         // written around every nested one would grow with the square of
         // the depth, its writing with the cube (QA round three's
-        // extract-01).
-        if self.open_code > 0 && !blocky && is_inline_mark(name) {
+        // extract-01). So is what is in more marks than are written.
+        let around = if name == "a" {
+            self.open_links
+        } else {
+            self.open_marks
+        };
+        if (self.open_code > 0 || around >= MAX_NESTING) && !blocky && is_inline_mark(name) {
             return false;
         }
         let kind = match name {
@@ -635,15 +656,7 @@ impl Writer<'_> {
                 return false;
             }
             "hr" => {
-                if let Some(holder) = self.holder_at() {
-                    self.flush_at(holder);
-                    if mode == Mode::Markdown {
-                        let keeper = self.keeper_of(holder);
-                        if let Some(frame) = self.stack.get_mut(keeper) {
-                            frame.blocks.push("---".to_owned());
-                        }
-                    }
-                }
+                self.rule();
                 return false;
             }
             "img" => {
@@ -658,7 +671,7 @@ impl Writer<'_> {
             "ol" => Kind::List { ordered: true },
             "li" => Kind::Item,
             "table" => {
-                let data = is_data_table(node, self.dropped);
+                let data = self.data_tables.contains(&node.id()) && self.nesting < MAX_NESTING;
                 self.tables.push(data);
                 if data { Kind::Table } else { Kind::Container }
             }
@@ -680,9 +693,13 @@ impl Writer<'_> {
                 None => return false,
             },
         };
-        // Past the nesting a writer keeps, a quote or a list is the blocks
-        // it holds, and so is an item of a list that is.
-        let capped = matches!(kind, Kind::Quote | Kind::List { .. }) && self.nesting >= MAX_NESTING;
+        // Past the nesting a writer keeps, what would copy the blocks it
+        // holds is those blocks, and so is an item of a list that is.
+        let nests = matches!(
+            kind,
+            Kind::Quote | Kind::List { .. } | Kind::Table | Kind::Term
+        ) || (kind == Kind::Item && self.open_lists.is_empty());
+        let capped = nests && self.nesting >= MAX_NESTING;
         // So is a heading in a heading, which is a part of the one around
         // it.
         let capped_heading = matches!(kind, Kind::Heading(_)) && self.open_headings > 0;
@@ -692,6 +709,7 @@ impl Writer<'_> {
             kind
         };
         let mut frame = Frame::new(kind, mode);
+        frame.nests = nests && !capped;
         frame.capped = capped;
         if !frame.is_inline()
             && let Some(at) = self.stack.len().checked_sub(1)
@@ -718,6 +736,20 @@ impl Writer<'_> {
         }
         self.push_frame(frame);
         true
+    }
+
+    /// An `<hr>`: what was being written ends, and markdown has a rule.
+    fn rule(&mut self) {
+        let Some(holder) = self.holder_at() else {
+            return;
+        };
+        self.flush_at(holder);
+        if self.mode == Mode::Markdown {
+            let keeper = self.keeper_of(holder);
+            if let Some(frame) = self.stack.get_mut(keeper) {
+                frame.blocks.push("---".to_owned());
+            }
+        }
     }
 
     /// A `<br>`: a line break, and after a second one a new paragraph.
@@ -1144,7 +1176,6 @@ pub(crate) fn render_with(
     let mut writer = Writer {
         mode,
         resolve,
-        dropped: &content.dropped,
         stack: vec![Frame::new(Kind::Container, mode)],
         framed: Vec::new(),
         headings: Vec::new(),
@@ -1160,11 +1191,15 @@ pub(crate) fn render_with(
         nesting: 0,
         capped: 0,
         open_headings: 0,
+        open_marks: 0,
+        open_links: 0,
+        data_tables: HashSet::new(),
         left: limits,
         cut: false,
     };
     for part in &content.parts {
         let blocky = blocky(*part, &content.dropped);
+        writer.data_tables = data_tables(*part, &content.dropped);
         // Depth under an element a reader never sees.
         let mut unseen_depth = 0_usize;
         walk(*part, &content.dropped, |step| match step {

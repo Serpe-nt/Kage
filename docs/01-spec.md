@@ -3303,8 +3303,9 @@ the parser is fed the page in slices of 4 KiB with the clock read between
 two: a parse that has taken ten seconds stops there, and the document is
 what was parsed until then, which `extract.truncated: "parse_time"` says
 (F147; a page nested fifty thousand deep is parsed in a few seconds). The
-markdown grows with the page as well: quotes and lists nested past sixteen
-are written as the blocks they hold, in the sixteenth, so that no line
+markdown grows with the page as well: quotes, lists, tables and definition
+terms nested past sixteen are written as the blocks they hold, in the
+sixteenth, and inline marks past sixteen as their text, so that no line
 carries more than sixteen prefixes and no block is copied once per level
 (F173).
 

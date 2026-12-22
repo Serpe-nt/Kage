@@ -4,8 +4,8 @@ use scraper::Html;
 use url::Url;
 
 use super::{
-    Limits, MAX_COLUMNS, MAX_HEADING_TEXT, MAX_HEADINGS, Mode, Rendered, guard_heading_end,
-    guard_start, indent, longest_run, render, render_with,
+    Limits, MAX_COLUMNS, MAX_HEADING_TEXT, MAX_HEADINGS, MAX_NESTING, Mode, Rendered,
+    guard_heading_end, guard_start, indent, longest_run, render, render_with,
 };
 use crate::content::Content;
 use crate::dom::Dropped;
@@ -260,7 +260,7 @@ fn what_would_start_a_markdown_block_is_escaped() {
 }
 
 /// QA round two's http-07 (F173): quotes and lists nested in one another
-/// past [`super::MAX_NESTING`] are written as the blocks they hold, so the
+/// past [`MAX_NESTING`] are written as the blocks they hold, so the
 /// markdown of a page grows with the page and not with the square of its
 /// depth, and its writing takes time in proportion.
 #[test]
@@ -291,7 +291,7 @@ fn nesting_grows_the_markdown_linearly() {
         assert!(written.ends_with("bottom"), "{kind}");
         assert_eq!(plain.matches("word").count(), 4_000, "{kind}");
         let widest = written.lines().map(str::len).max().unwrap_or(0);
-        assert!(widest <= 3 * super::MAX_NESTING + 8, "{kind}: {widest}");
+        assert!(widest <= 3 * MAX_NESTING + 8, "{kind}: {widest}");
         assert!(
             written.len() < 40 * page.len(),
             "{kind}: {} chars",
@@ -309,16 +309,13 @@ fn nesting_grows_the_markdown_linearly() {
         "<blockquote>a <blockquote>b <blockquote>c</blockquote></blockquote></blockquote>",
     );
     assert_eq!(shallow, "> a\n>\n> > b\n> >\n> > > c");
-    let deepest = markdown(&nested("quote", super::MAX_NESTING + 2));
+    let deepest = markdown(&nested("quote", MAX_NESTING + 2));
     let last = deepest.lines().last().unwrap_or_default();
-    assert_eq!(
-        last,
-        format!("{}word bottom", "> ".repeat(super::MAX_NESTING))
-    );
-    let nested_list = markdown(&nested("list", super::MAX_NESTING + 2));
+    assert_eq!(last, format!("{}word bottom", "> ".repeat(MAX_NESTING)));
+    let nested_list = markdown(&nested("list", MAX_NESTING + 2));
     let long: Vec<&str> = nested_list
         .lines()
-        .filter(|line| line.len() > 2 * super::MAX_NESTING + 12)
+        .filter(|line| line.len() > 2 * MAX_NESTING + 12)
         .collect();
     assert_eq!(long, Vec::<&str>::new(), "{nested_list}");
 }
@@ -604,4 +601,34 @@ fn what_is_written_stops_at_its_limit_and_what_is_open_closes() {
     assert!(of("<p>ab</p><img src=\"/c\">", Mode::Markdown, 2).cut);
     // Nothing but white space is not something left out.
     assert!(!of("<p>ab</p> <p> </p>", Mode::Text, 2).cut);
+}
+
+#[test]
+fn marks_and_tables_are_written_as_deep_as_lists_are() {
+    let nested = |open: &str, inner: &str, close: &str, depth: usize| {
+        format!("{}{inner}{}", open.repeat(depth), close.repeat(depth))
+    };
+    let marks = |depth| markdown(&nested("<del>", "x", "</del>", depth));
+    let written = nested("~~", "x", "~~", MAX_NESTING);
+    assert_eq!(marks(MAX_NESTING), written);
+    assert_eq!(marks(MAX_NESTING + 1), written);
+    // What follows them is marked again.
+    let after = format!(
+        "{} <b>y</b>",
+        nested("<del>", "x", "</del>", MAX_NESTING + 1)
+    );
+    assert_eq!(markdown(&after), format!("{written} **y**"));
+
+    // A link in them keeps its address.
+    let link = nested("<del>", "<a href=\"/a\">x</a>", "</del>", MAX_NESTING + 1);
+    assert!(markdown(&link).contains("[x](https://docs.example/a)"));
+
+    let tables = |depth| markdown(&nested("<table><tr><th>", "x", "</th></tr></table>", depth));
+    assert_eq!(tables(2).matches("---").count(), 2);
+    assert_eq!(tables(MAX_NESTING).matches("---").count(), MAX_NESTING);
+    assert_eq!(tables(MAX_NESTING + 1), tables(MAX_NESTING));
+
+    let terms = |depth| markdown(&nested("<dt><section>", "x", "</section></dt>", depth));
+    assert_eq!(terms(MAX_NESTING).matches("**").count(), 2 * MAX_NESTING);
+    assert_eq!(terms(MAX_NESTING + 1), terms(MAX_NESTING));
 }

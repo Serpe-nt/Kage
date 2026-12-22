@@ -3,7 +3,7 @@
 use scraper::Html;
 
 use super::{
-    Rules, alike, clean, commas_in, find, has_hid, is_byline, is_data_table, is_share, measure,
+    Rules, Shape, bylines, clean, commas_in, data_tables, find, has_hid, is_share, measure,
     name_weight, runs_of, strip,
 };
 use crate::dom::{Dropped, as_element, text_under};
@@ -159,7 +159,7 @@ fn elements_with_unlikely_names_are_left_out_unless_a_name_keeps_them() {
         r#"<body><table><tr><td class="comment">kept</td></tr></table><code><span class="comment">// kept</span></code>
         <a class="social">kept link</a><p class="comment">dropped</p></body>"#,
     );
-    let dropped = strip(html.tree.root(), ALL);
+    let dropped = strip(html.tree.root(), ALL, &bylines(html.tree.root()));
     assert_eq!(
         text_under(html.tree.root(), &dropped),
         "kept // kept kept link"
@@ -200,7 +200,7 @@ fn bylines_are_not_content() {
             .find(|node| as_element(*node).is_some_and(|element| element.name() == name))
             .unwrap();
         assert_eq!(
-            is_byline(node, as_element(node).unwrap()),
+            bylines(html.tree.root()).contains(&node.id()),
             expected,
             "{markup}"
         );
@@ -252,11 +252,12 @@ fn what_repeats_the_shape_of_the_content_is_content() {
             as_element(*node).is_some_and(|element| matches!(element.name(), "div" | "p"))
         })
         .collect();
-    assert!(alike(nodes[0], nodes[1]));
-    assert!(!alike(nodes[0], nodes[2]));
-    assert!(!alike(nodes[2], nodes[3]));
-    assert!(!alike(nodes[2], nodes[4]));
-    assert!(alike(nodes[4], nodes[5]));
+    let alike = |a: usize, b: usize| Shape::of(nodes[a]).unwrap().is_of(nodes[b]);
+    assert!(alike(0, 1));
+    assert!(!alike(0, 2));
+    assert!(!alike(2, 3));
+    assert!(!alike(2, 4));
+    assert!(alike(4, 5));
 }
 
 #[test]
@@ -330,7 +331,7 @@ fn a_table_of_data_is_told_from_one_that_lays_a_page_out() {
             .nodes()
             .find(|node| as_element(*node).is_some_and(|element| element.name() == "table"))
             .unwrap();
-        is_data_table(table, &Dropped::new())
+        data_tables(html.tree.root(), &Dropped::new()).contains(&table.id())
     };
     let rows = |rows: usize, columns: usize| {
         format!(
@@ -445,7 +446,7 @@ fn small_rules() {
         .unwrap();
     let mut dropped = Dropped::new();
     let measures = measure(html.tree.root(), &dropped);
-    clean(part, &mut dropped, &measures, ALL);
+    clean(part, &Dropped::new(), &mut dropped, &measures, ALL);
     assert!(dropped.contains(&part.id()));
 }
 
@@ -517,4 +518,37 @@ fn a_main_is_the_content_whatever_it_holds() {
     // A page without one keeps what the rules find: nothing, for text in no
     // paragraph.
     assert_eq!(content_of("<body>Loading</body>"), Vec::<String>::new());
+}
+
+#[test]
+fn a_table_in_a_table_is_told_for_itself() {
+    let html = Html::parse_document(
+        r#"<body><table id="layout"><tr><td>
+        <table id="fees" summary="Fees"><tr><td>1</td></tr></table>
+        <table id="menu"><tr><td>2</td></tr></table></td></tr></table>
+        <table id="marked"><tr><td><table id="years"><tr><th>Year</th></tr></table></td></tr></table>
+        <table id="wide"><tr><td colspan="3">a</td><td colspan="2">b</td></tr></table></body>"#,
+    );
+    let found = data_tables(html.tree.root(), &Dropped::new());
+    let mut named: Vec<&str> = found
+        .iter()
+        .filter_map(|id| html.tree.get(*id).and_then(as_element)?.attr("id"))
+        .collect();
+    named.sort_unstable();
+    assert_eq!(named, ["fees", "marked", "wide", "years"]);
+}
+
+#[test]
+fn a_byline_is_as_long_as_what_a_reader_sees_of_it() {
+    let html = Html::parse_document(&format!(
+        r#"<body><div id="a" class="byline">By <b id="b" class="author">Ada</b> <i hidden>{PARAGRAPH}</i></div>
+        <div id="c" class="author"><p>{PARAGRAPH}</p><p id="d" class="byline">By Ada</p></div></body>"#
+    ));
+    let found = bylines(html.tree.root());
+    let mut named: Vec<&str> = found
+        .iter()
+        .filter_map(|id| html.tree.get(*id).and_then(as_element)?.attr("id"))
+        .collect();
+    named.sort_unstable();
+    assert_eq!(named, ["a", "b", "d"]);
 }
