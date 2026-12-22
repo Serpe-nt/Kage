@@ -2845,42 +2845,47 @@ describe('a tab a flow’s page opens (F184)', () => {
     expect(run.final.ok).toBe(true);
   });
 
-  it('puts the page in front where it lost the focus to a window of no page, once, and goes on either way (F282)', async () => {
-    for (const answers of [true, false]) {
+  it('puts the page in front where it lost the focus to a window of no page, once a loss, and goes on either way (F282)', async () => {
+    for (const [answers, fronts] of [
+      [true, 2],
+      [false, 1],
+    ] as const) {
       const { session: on, tabs, driver } = session();
       const front = driver.front.bind(driver);
       driver.front = async () => {
         await front();
-        if (!answers) {
-          // As where the dialog of a file to choose keeps the focus.
-          tabs.focused = false;
-          throw new Error('the browser did not');
-        }
+        // As where the dialog of a file to choose keeps the page from it.
+        tabs.focused = answers;
       };
       const events: FlowEvent[] = [];
+      let waits = 0;
+      const began = Date.now();
       await on.flow(
         {
+          // None of them loads a page: one that does counts as focused meanwhile.
           actions: [
             { action: 'goto', url: site('/a') },
-            { action: 'wait_for', ms: 10 },
-            { action: 'click', selector: 'a[href="https://www.example.org/b"]', human: false },
+            ...Array.from({ length: 6 }, () => ({ action: 'wait_for', ms: 10 }) as const),
           ],
           capture,
         },
         env,
         (event) => {
           events.push(event);
+          // Lost twice: after the first wait and after the fourth.
           if (event.type === 'step' && event.action === 'wait_for') {
-            tabs.focused = false;
+            waits += 1;
+            if (waits === 1 || waits === 4) {
+              tabs.focused = false;
+            }
           }
         },
       );
-      expect(events.flatMap((event) => (event.type === 'step' ? [event.ok] : []))).toEqual([
-        true,
-        true,
-        true,
-      ]);
-      expect(tabs.fronts).toBe(1);
+      const steps = events.flatMap((event) => (event.type === 'step' ? [event.ok] : []));
+      expect(steps).toEqual(Array(7).fill(true));
+      expect([answers, tabs.fronts]).toEqual([answers, fronts]);
+      // The report of a tab is waited for once a loss (1.5 s), not by every step.
+      expect(Date.now() - began).toBeLessThan(fronts * 1500 + 1200);
     }
   });
 

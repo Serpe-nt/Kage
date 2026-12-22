@@ -1515,6 +1515,74 @@ describe('the keyboard focus of a display', () => {
       const kept = make(200, 100, false);
       await set(kept, '_NET_WM_USER_TIME_WINDOW', units(keeper));
       expect(await show(kept)).toEqual([false, false]);
+      // One that names a window that went is read without it.
+      const stale = make(200, 100, false);
+      await set(stale, '_NET_WM_USER_TIME_WINDOW', units(keeper + 1000));
+      expect(await show(stale)).toEqual([true, true]);
+    } finally {
+      windows.end();
+      other.close();
+      await started.display.stop();
+      pool.release(started.number);
+    }
+  });
+
+  it('gives a window no focus while a modal dialog of its own is open, nor the dialog the keys (F282)', async () => {
+    const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout: 'de' });
+    const other = await X11Connection.connect(started.display.name);
+    const { warned, log } = warnedLog();
+    const windows = new WindowFocus(started.display.name, log);
+    const units = (value: number) => {
+      const data = Buffer.alloc(4);
+      data.writeUInt32LE(value, 0);
+      return data;
+    };
+    const focused = async (window: number) => {
+      await vi.waitFor(async () => {
+        expect(await other.inputFocus()).toBe(window);
+      });
+    };
+    const atom = (name: string) => other.internAtom(name);
+    try {
+      const make = windowMaker(other);
+      const tab = make(400, 300, true);
+      await other.sync();
+      expect(await windows.activate()).toBe(tab);
+      await windows.watch();
+      const dialog = async (of: number) => {
+        const window = make(200, 100, false);
+        const type = await atom('_NET_WM_WINDOW_TYPE_DIALOG');
+        other.changeProperty(window, await atom('_NET_WM_WINDOW_TYPE'), 4, 32, units(type));
+        const modal = await atom('_NET_WM_STATE_MODAL');
+        other.changeProperty(window, await atom('_NET_WM_STATE'), 4, 32, units(modal));
+        other.changeProperty(window, await atom('WM_TRANSIENT_FOR'), 33, 32, units(of));
+        other.send(8, 0, units(window));
+        return window;
+      };
+      const chooser = await dialog(tab);
+      await focused(0);
+      expect(await windows.activate()).toBeNull();
+      expect(await other.inputFocus()).toBe(0);
+      expect(windows.beside).toBe(false);
+      // From a page's window the persona goes back all the same.
+      const popup = make(300, 100, true);
+      await focused(popup);
+      expect(await windows.activate()).toBe(tab);
+      other.send(4, 0, units(popup));
+      await vi.waitFor(() => {
+        expect(windows.beside).toBe(false);
+      });
+      // As the dialog goes, the tab's window has the focus again.
+      other.setInputFocus(0, 'none');
+      other.send(4, 0, units(chooser));
+      await focused(tab);
+      // One of another window keeps nothing from the open tab's.
+      const elsewhere = make(210, 100, true);
+      await focused(elsewhere);
+      await dialog(elsewhere);
+      await focused(0);
+      expect(await windows.activate()).toBe(tab);
+      expect(warned).toEqual([]);
     } finally {
       windows.end();
       other.close();

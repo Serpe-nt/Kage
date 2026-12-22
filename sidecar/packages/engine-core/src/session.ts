@@ -1538,6 +1538,8 @@ interface FlowTabs {
   readonly reported: Set<DriverTab>;
   /** Whether one whose site has not answered is in front of the page, as far as anybody asked the page since (F280). */
   covered: boolean;
+  /** Whether the page lost the focus to a window of no page, and the persona went back for it already (F282). */
+  lost: boolean;
   /** The look at such a tab that goes on. */
   look: EmptyTabLook | null;
   /** Whether the browser did not put the page in front after the last look. */
@@ -1972,6 +1974,11 @@ export class PageSession {
     let others = driver.otherTabs();
     if (others.length === 0) {
       if (await this.focused()) {
+        tabs.lost = false;
+        return;
+      }
+      if (tabs.lost) {
+        // Known from before, and no tab since: not waited for by every step.
         return;
       }
       const until = Date.now() + TAB_REPORT_MS;
@@ -1984,8 +1991,9 @@ export class PageSession {
           // Lost to a window that is no page's, such as the dialog a file or
           // a colour is chosen in: the persona goes back to its page, as a
           // click on it does for a person (F282). One that keeps the focus
-          // all the same is no reason to end the step.
+          // all the same (a file to choose) is no reason to end the step.
           this.ofFlow(tabs);
+          tabs.lost = true;
           await Promise.race([driver.front().catch(() => undefined), sleep(FRONT_LIMIT_MS)]);
         }
         return;
@@ -5619,6 +5627,7 @@ export class PageSession {
       fronted: new Set(),
       reported: new Set(),
       covered: false,
+      lost: false,
       look: null,
       refused: false,
       looks: 0,

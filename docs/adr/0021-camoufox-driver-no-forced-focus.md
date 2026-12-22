@@ -121,7 +121,7 @@ with the statement and without it: one `focus` at the field it works in
 screenshot, and a key alone, which still reaches the field; a reload was
 measured by hand).
 
-Five things followed from the focus being real, all measured:
+Six things followed from the focus being real, all measured:
 
 - **The first page is a tab the driver opens.** The window the browser
   starts with has the keyboard focus in its address bar, so a page loaded
@@ -180,15 +180,18 @@ Five things followed from the focus being real, all measured:
 - **The persona goes back from a dialog of the browser's own.** The dialog
   in which a file or a colour is chosen is a window like any other, and
   takes the focus: a stock Firefox under a window manager tells the page a
-  `blur`, and a `focus` with the person's next click on the page
-  (measured for both). No tab explains that loss, so where the flow's page
-  has no focus and the browser reports no tab within 1.5 s, the page is put
-  in front once. The colour's dialog then lets the clicks and the text
-  through. The file's is modal: no click and no key reaches the page while
-  it is open, in a stock Firefox and here, before this decision too. One
-  difference is left there: the page hears its `focus` as the persona goes
-  back, a stock Firefox's only once the dialog is closed, which no persona
-  does.
+  `blur` (measured for both). No tab explains that loss, so where the
+  flow's page has no focus and the browser reports no tab within 1.5 s, the
+  page is put in front, once a loss. The colour's dialog lets the clicks and
+  the text through then, and the page has heard one `blur` and one `focus`,
+  as where a person goes back; that `focus` comes before the next click, as
+  after a window the page opened. The file's is modal
+  (`_NET_WM_STATE_MODAL`, `WM_TRANSIENT_FOR`): while it is open no click, no
+  key and no `focus` reaches the page, in a stock Firefox and here, and
+  before this decision no click and no key did either. The page stays
+  without the focus until the dialog goes, which it does with its tab. The
+  dialog is not given the keys, which a page cannot see: a flow's text and
+  its Enter would choose a file of the container's for the site.
 - **A profile's startup cache is removed when the archive changed**, as ADR
   0010 had it. Firefox keeps the compiled scripts of its own code in the
   profile and trusts them while the build's version and place stay the
