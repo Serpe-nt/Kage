@@ -460,8 +460,14 @@ out (60 s by default). Over plain `http` Chrome holds the download for the
 person to allow and the driver hears of no download at all; the debugger's
 answer for the main frame (`Content-Disposition: attachment`) says it was a
 file there. The result is `ok` with the reason `download` (fetching.md).
-Nothing is cancelled: the browser saves the file as it would for a person,
-and it goes with the context.
+The file itself is read from the browser's own download (F225): the driver
+has Chrome save it into a directory of the driver's own as `<id>`, and as
+`<id>.crdownload` while it comes, which is a prefix of the file at any
+time. The sidecar reads it from there (`engine-core`'s `downloads.ts`,
+`driver-download.ts`), has Chrome cancel one that is longer than
+`max_body_bytes` or that its request no longer waits for, and removes each
+when its request is over. That place is not in the driver's public face: a
+bump of patchright that moves it fails the parity tests of a file.
 
 ## A page that stops the engine
 

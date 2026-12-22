@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Kage browser sidecar",
-    "version": "1.12.0",
+    "version": "1.13.0",
     "description": "Internal contract between Kage and its browser sidecars (spec §10.2). Generated from the zod schemas in sidecar/packages/contract; do not edit by hand. Regenerate with `just openapi`.",
     "license": {
       "name": "MIT OR Apache-2.0",
@@ -323,7 +323,7 @@
             }
           },
           "409": {
-            "description": "Error codes: `context_limit`, `context_conflict`.",
+            "description": "Error codes: `context_limit`, `context_conflict`, `context_busy`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1394,6 +1394,16 @@
         "additionalProperties": false,
         "description": "What a navigation captures."
       },
+      "CapturePart": {
+        "type": "string",
+        "enum": [
+          "dom_html",
+          "raw_body",
+          "screenshot",
+          "pdf"
+        ],
+        "description": "A part of a page result a request can ask for."
+      },
       "CapturedBody": {
         "type": "object",
         "properties": {
@@ -1401,7 +1411,7 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991,
-            "description": "Size of the whole decoded body in bytes."
+            "description": "Size of the whole decoded body in bytes. Of a file the browser saved (`download`) that was cut: how much of it the browser had written when it was cut, more than `data` holds; nobody waited for its whole size."
           },
           "truncated": {
             "type": "boolean",
@@ -1983,6 +1993,29 @@
         ],
         "description": "Why a cookie was not imported. `foreign_domain`: it does not belong to the origin. `expired`: its expiry is in the past, and the browser still holds the cookie it was to delete. `refused_by_browser`: the browser's own cookie rules refused it."
       },
+      "Download": {
+        "type": "object",
+        "properties": {
+          "file_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The name the browser would save the file under: the site's words (its `Content-Disposition`, a link's `download` or the address), without control characters and cut at 255 characters. Never a path: no part of it names a place on a disk, and whoever writes the file picks a name of its own. Null when the browser named none."
+          }
+        },
+        "required": [
+          "file_name"
+        ],
+        "additionalProperties": false,
+        "description": "The file a browser saved instead of showing a page."
+      },
       "DwellMode": {
         "type": "string",
         "enum": [
@@ -2163,7 +2196,7 @@
           "payload_too_large",
           "internal"
         ],
-        "description": "Stable error code of a refused or failed request. `unauthorized`: the shared secret is missing or wrong. `invalid_request`: the body, a parameter or the URL does not match the contract. `not_found`: no such route. `context_not_found`: no open context has this id. `context_limit`: the container already runs its maximum number of contexts. `context_conflict`: the persona has an open context that was opened with different parameters. `context_busy`: the context is running another operation. `cross_os_claim_disabled`: the engine may only claim the operating system it runs on. `browser_major_mismatch`: the request names a browser major the engine does not bundle. `browser_launch_failed`: the browser or its display did not start. `not_implemented`: the engine does not implement this endpoint yet. `payload_too_large`: the request body is over the limit. `internal`: an unexpected failure, see the logs."
+        "description": "Stable error code of a refused or failed request. `unauthorized`: the shared secret is missing or wrong. `invalid_request`: the body, a parameter or the URL does not match the contract. `not_found`: no such route. `context_not_found`: no open context has this id. `context_limit`: the container already runs its maximum number of contexts. `context_conflict`: the persona has an open context that was opened with different parameters. `context_busy`: the context is running another operation, or, at an open, the browser the persona had before is still closing (since 1.13.0, F266): nothing was opened, and the same call may be made again. `cross_os_claim_disabled`: the engine may only claim the operating system it runs on. `browser_major_mismatch`: the request names a browser major the engine does not bundle. `browser_launch_failed`: the browser or its display did not start. `not_implemented`: the engine does not implement this endpoint yet. `payload_too_large`: the request body is over the limit. `internal`: an unexpected failure, see the logs."
       },
       "ErrorResponse": {
         "type": "object",
@@ -3612,6 +3645,38 @@
         ],
         "description": "How a persisted fingerprint reaches a page. `none`: nothing is injected, launch parameters make the persona. `window`: one script built from the fingerprint runs in every document before the page (cross-OS claims only)."
       },
+      "MissingPart": {
+        "type": "object",
+        "properties": {
+          "what": {
+            "description": "The part: the field of the page result that is null.",
+            "$ref": "#/components/schemas/CapturePart"
+          },
+          "reason": {
+            "description": "Why it is missing.",
+            "$ref": "#/components/schemas/MissingReason"
+          }
+        },
+        "required": [
+          "what",
+          "reason"
+        ],
+        "additionalProperties": false,
+        "description": "A part of a page that was asked for and is not in the result, and why."
+      },
+      "MissingReason": {
+        "type": "string",
+        "enum": [
+          "no_document",
+          "unreadable",
+          "not_kept",
+          "print_unavailable",
+          "timeout",
+          "download_failed",
+          "download_held"
+        ],
+        "description": "Why a part of a page result is missing. `no_document`: the site answered with no page to show, a file or no content, so there was nothing to read, picture or print. `unreadable`: the page did not let itself be read or pictured. `not_kept`: the browser no longer held the body. `print_unavailable`: the browser could not print the page. `timeout`: the file the browser was saving had not come whole by the end of the request's time, and was below `max_body_bytes`. `download_failed`: the file broke off before its end. `download_held`: the browser held the file back for the person to decide on, and wrote nothing of it."
+      },
       "NavigateRequest": {
         "type": "object",
         "properties": {
@@ -4228,7 +4293,7 @@
                 "type": "null"
               }
             ],
-            "description": "The body of the main response; null when not requested or not available."
+            "description": "The body of the main response; null when not requested or not available (`missing` says why). Where `download` is set, the file the browser saved, its `Content-Encoding` undone: also when only `dom` was requested, as there is no document to give."
           },
           "xhr": {
             "type": "array",
@@ -4282,7 +4347,7 @@
                 "type": "null"
               }
             ],
-            "description": "The PDF file; null without one. Of the final page of a flow it may be null though one was asked for and the flow succeeded: the browser could not print the page, and the sidecar logs why (a warning, \"a flow ends without the PDF it asked for\")."
+            "description": "The PDF file; null without one. Of the final page of a flow it may be null though one was asked for and the flow succeeded: the browser could not print the page, and `missing` says so (`print_unavailable`, since 1.13.0; the sidecar logs the details)."
           },
           "side_effects": {
             "type": "array",
@@ -4365,6 +4430,25 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 63
+            }
+          },
+          "download": {
+            "description": "The file the browser saved, where the site answered with one instead of a page: `raw_body` then holds the file, its first `max_body_bytes` where it is longer (`truncated`), read from the browser's own download, which is asked of the site once. `error` is `aborted` as before. Null when no file answered. Absent from a sidecar of before 1.13.0, whose `raw_body` of a saved file is nothing to rely on. Since 1.13.0 (F225).",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Download"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missing": {
+            "description": "The parts that were asked for and are not in the result though the site answered, each once and with why (a final PDF the browser could not print, a page picture where a file came). Empty when nothing is missing. A navigation that failed lists none: `error` says why nothing came. Absent from a sidecar of before 1.13.0. Since 1.13.0 (F266).",
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MissingPart"
             }
           }
         },
@@ -4573,6 +4657,217 @@
             "behavior": null,
             "links": null,
             "links_truncated": false
+          },
+          {
+            "url": "https://example.org/report",
+            "final_url": "https://example.org/report",
+            "status": 200,
+            "http_version": "h2",
+            "headers": [
+              {
+                "name": "content-type",
+                "value": "text/csv"
+              },
+              {
+                "name": "content-disposition",
+                "value": "attachment; filename=\"report.csv\""
+              }
+            ],
+            "redirects": [],
+            "title": null,
+            "dom_html": null,
+            "dom_truncated": false,
+            "raw_body": {
+              "bytes": 65536,
+              "truncated": true,
+              "encoding": "utf8",
+              "data": "id,price\n1,10\n"
+            },
+            "xhr": [],
+            "xhr_dropped": 0,
+            "console": [],
+            "console_capture": "browser_log",
+            "timing": {
+              "ttfb_ms": 410,
+              "dom_content_loaded_ms": 980,
+              "load_ms": 2210,
+              "total_ms": 3400
+            },
+            "challenge": {
+              "vendors": [],
+              "script_hosts": [
+                "www.example.org"
+              ],
+              "iframe_hosts": [],
+              "interstitial": false,
+              "marker": null,
+              "resolved": null,
+              "waited_ms": 0
+            },
+            "screenshot": null,
+            "pdf": null,
+            "side_effects": [],
+            "error": {
+              "code": "aborted",
+              "message": "Download is starting",
+              "net_error": null
+            },
+            "behavior": null,
+            "links": null,
+            "links_truncated": false,
+            "download": {
+              "file_name": "report.csv"
+            },
+            "missing": [
+              {
+                "what": "dom_html",
+                "reason": "no_document"
+              },
+              {
+                "what": "screenshot",
+                "reason": "no_document"
+              }
+            ]
+          },
+          {
+            "url": "https://example.org/listing?page=2",
+            "final_url": "https://www.example.org/listing?page=2",
+            "status": 200,
+            "http_version": "h2",
+            "headers": [
+              {
+                "name": "content-type",
+                "value": "text/html; charset=utf-8"
+              },
+              {
+                "name": "set-cookie",
+                "value": "sid=abc; Path=/; Secure; HttpOnly"
+              }
+            ],
+            "redirects": [
+              {
+                "url": "https://example.org/listing?page=2",
+                "status": 301,
+                "location": "https://www.example.org/listing?page=2"
+              }
+            ],
+            "title": "Listing, page 2",
+            "dom_html": "<!DOCTYPE html><html><head><title>Listing, page 2</title></head><body></body></html>",
+            "dom_truncated": false,
+            "raw_body": {
+              "bytes": 71,
+              "truncated": false,
+              "encoding": "utf8",
+              "data": "<!doctype html><title>Listing, page 2</title><script src=\"/app.js\"></script>"
+            },
+            "xhr": [
+              {
+                "url": "https://www.example.org/api/items?page=2",
+                "method": "GET",
+                "kind": "fetch",
+                "status": 200,
+                "content_type": "application/json",
+                "body": {
+                  "bytes": 17,
+                  "truncated": false,
+                  "encoding": "utf8",
+                  "data": "{\"items\":[1,2,3]}"
+                }
+              }
+            ],
+            "xhr_dropped": 0,
+            "console": [
+              {
+                "level": "error",
+                "source": "network",
+                "text": "Failed to load resource: the server responded with a status of 404 ()",
+                "url": "https://www.example.org/missing.png"
+              }
+            ],
+            "console_capture": "browser_log",
+            "timing": {
+              "ttfb_ms": 410,
+              "dom_content_loaded_ms": 980,
+              "load_ms": 2210,
+              "total_ms": 3400
+            },
+            "challenge": {
+              "vendors": [],
+              "script_hosts": [
+                "www.example.org"
+              ],
+              "iframe_hosts": [],
+              "interstitial": false,
+              "marker": null,
+              "resolved": null,
+              "waited_ms": 0
+            },
+            "screenshot": {
+              "path": "sidecar/0199c1f3-0a1b-7d2c-8e3f-4a5b6c7d8e9f/0199c1f4-screenshot.webp",
+              "bytes": 48211,
+              "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+              "content_type": "image/webp"
+            },
+            "pdf": null,
+            "side_effects": [],
+            "error": null,
+            "behavior": {
+              "seed": "5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac",
+              "profile_id": "3451761c17e3a615",
+              "entry": {
+                "strategy": "link",
+                "outcome": "arrived",
+                "from_url": "https://www.example.org/",
+                "referer": "https://www.example.org/",
+                "backs": 1
+              },
+              "dwell_ms": 6840,
+              "moves": 3,
+              "positions": 141,
+              "overshoots": 1,
+              "clicks": 1,
+              "notches": 9,
+              "keys": 0,
+              "typos": 0,
+              "wanders": 1,
+              "patience_ms": 41200,
+              "scroll_reached": 0.62,
+              "scroll_ended_by": "depth",
+              "consent": {
+                "outcome": "answered",
+                "platform": "onetrust",
+                "asked": "reject",
+                "answered": "reject",
+                "layer": 1
+              }
+            },
+            "links": [
+              {
+                "url": "https://www.example.org/listing?page=3",
+                "text": "Next page",
+                "rel": [
+                  "next"
+                ],
+                "visible": true,
+                "furniture": false
+              },
+              {
+                "url": "https://www.example.org/do-not-follow",
+                "text": "",
+                "rel": [
+                  "nofollow"
+                ],
+                "visible": false,
+                "furniture": false
+              }
+            ],
+            "links_truncated": false,
+            "missing": [
+              {
+                "what": "pdf",
+                "reason": "print_unavailable"
+              }
+            ]
           }
         ]
       },

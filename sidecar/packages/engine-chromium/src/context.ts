@@ -24,9 +24,11 @@ import type {
 } from '@kage/contract';
 import {
   ConsoleLog,
+  Downloads,
   PageSession,
   X11Input,
   addressKey,
+  savedFile,
   toBrowserCookieParam,
   type BrowserCookie,
   type DriverDownload,
@@ -57,6 +59,9 @@ const LOG_LEVELS: Readonly<Record<string, ConsoleLevel>> = {
   info: 'info',
   verbose: 'verbose',
 };
+
+/** What Chrome adds to the name of a file while it writes it. */
+const PARTIAL_FILE = '.crdownload';
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -225,7 +230,15 @@ export class ChromiumContext implements EngineContext, SessionDriver {
   /** Whether {@link ChromiumContext.freshPage} is opening a tab: its report is no page's (F184). */
   private opening = false;
 
+  /** The files the browser saves (F225). */
+  readonly downloads: Downloads;
+
   constructor(private readonly parts: ChromiumContextParts) {
+    this.downloads = new Downloads(parts.log);
+    // From every tab, the open one and those pages opened.
+    parts.context.on('download', (download) => {
+      this.downloads.began(savedFile(download, PARTIAL_FILE));
+    });
     this.browserVersion = parts.browserVersion;
     this.applied = parts.applied;
     this.tab = parts.tab;
@@ -612,6 +625,9 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     } catch (error) {
       this.parts.log.warn({ err: error }, 'closing the browser failed');
     } finally {
+      // The driver removes its own directory with the browser; what was
+      // still being written is gone with it.
+      await this.downloads.close();
       await this.parts.release();
     }
   }

@@ -125,6 +125,7 @@ export const ENDPOINTS = {
     errors: [
       'context_limit',
       'context_conflict',
+      'context_busy',
       'cross_os_claim_disabled',
       'browser_launch_failed',
       'not_implemented',

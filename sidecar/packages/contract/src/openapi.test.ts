@@ -80,7 +80,7 @@ describe('the OpenAPI document', () => {
   });
 
   it('carries the examples and no dialect keywords of its source', () => {
-    expect((schemas['PageResult'] as JsonObject)['examples']).toHaveLength(2);
+    expect((schemas['PageResult'] as JsonObject)['examples']).toHaveLength(4);
     for (const schema of Object.values(schemas)) {
       expect(schema).not.toHaveProperty('$schema');
       expect(schema).not.toHaveProperty('$id');
