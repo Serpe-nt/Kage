@@ -2476,8 +2476,9 @@ impl tracing::Subscriber for AskedLines {
 /// scout once the kept file expired keeps the file and its rules for
 /// another day; before, the file was dropped and the site was
 /// `robots_unavailable` for an hour. A 304 with nothing kept tells
-/// nothing: the file cannot be had, as before, and the log does not say
-/// it was revalidated (#73's review).
+/// nothing: a site that gives no other answer when asked once more has no
+/// file to be had, and the log does not say it was revalidated (#73's
+/// review).
 #[tokio::test(start_paused = true)]
 async fn a_304_to_the_scout_keeps_the_file_it_had_for_another_ttl() {
     use std::sync::Arc;
@@ -2557,7 +2558,7 @@ async fn a_304_to_the_scout_keeps_the_file_it_had_for_another_ttl() {
         ]
     );
 
-    // An origin with nothing kept: the 304 is no answer.
+    // An origin with nothing kept: the 304 is no answer, nor is a second.
     let unknown = world
         .pipeline
         .fetch(plain("https://enforced.example:8443/a"))
@@ -2572,6 +2573,135 @@ async fn a_304_to_the_scout_keeps_the_file_it_had_for_another_ttl() {
     assert_eq!(none.status, Some(304));
     // Revalidated is the kept file's 304 only.
     assert_eq!(lines.read(), [false, true, false]);
+    world.shut_down().await;
+}
+
+/// F90's second half, at level 0: a `304` with nothing kept that it could
+/// be about has the file asked for once more, past the caches on the way.
+/// What the second request brings is kept; a second `304` leaves the file
+/// "unreachable" for the hour, there is no third request, and after the
+/// hour both are made again: "unreachable" is nothing a `304` could be
+/// about. One whose proxy failed asked the site nothing, and nothing is
+/// kept of either.
+#[tokio::test(start_paused = true)]
+async fn a_304_with_nothing_kept_is_asked_once_more_past_the_caches() {
+    /// Each request for the file of `origin`: the caller's headers it had.
+    fn asked_of(world: &World, origin: &str) -> Vec<Vec<(String, String)>> {
+        world
+            .script
+            .plain_seen()
+            .iter()
+            .filter(|seen| seen.job.url.as_str() == format!("{origin}/robots.txt"))
+            .map(|seen| seen.job.headers.clone())
+            .collect()
+    }
+
+    let mut world = World::new(4, SITES);
+    world.script.when_plain(|job| {
+        (job.url.path() == "/robots.txt").then(|| {
+            // The cache in front of the first origin answers what it is
+            // not told to ask for again; the second one's never does.
+            // The way to the third one's breaks at the second request, and
+            // the fourth one has no file.
+            if job.url.port() == Some(8445) && !job.headers.is_empty() {
+                plain_file(job.url.as_str(), 404, "")
+            } else if job.url.port() == Some(8444) && !job.headers.is_empty() {
+                AttemptOutput::failed(Outcome::ProviderError, "proxy_failed", Courtesy::NotTheSite)
+            } else if job.url.port() == Some(8443) || job.headers.is_empty() {
+                plain_file(job.url.as_str(), 304, "")
+            } else {
+                plain_file(job.url.as_str(), 200, RULES)
+            }
+        })
+    });
+    let plain = |url: &str| FetchOrder {
+        level: Level::Plain,
+        ..get(url)
+    };
+    let past_caches = vec![
+        ("Cache-Control".to_owned(), "no-cache".to_owned()),
+        ("Pragma".to_owned(), "no-cache".to_owned()),
+    ];
+
+    let origin = "https://enforced.example";
+    for path in ["/private/a", "/private/b"] {
+        let report = world
+            .pipeline
+            .fetch(plain(&format!("{origin}{path}")))
+            .await
+            .unwrap();
+        assert_eq!(report.outcome, Outcome::RobotsDenied, "{report:?}");
+    }
+    let kept = world.backend.robots_entry(origin).unwrap();
+    assert_eq!(kept.body.as_deref(), Some(RULES));
+    assert_eq!((kept.status, kept.unreachable), (Some(200), false));
+    assert_eq!(asked_of(&world, origin), [vec![], past_caches.clone()]);
+
+    let origin = "https://enforced.example:8443";
+    for path in ["/a", "/b"] {
+        let report = world
+            .pipeline
+            .fetch(plain(&format!("{origin}{path}")))
+            .await
+            .unwrap();
+        assert_eq!(report.reason.as_deref(), Some(ROBOTS_UNAVAILABLE));
+    }
+    let none = world.backend.robots_entry(origin).unwrap();
+    assert_eq!((none.status, none.unreachable), (Some(304), true));
+    let twice = [vec![], past_caches.clone()];
+    assert_eq!(asked_of(&world, origin), twice);
+    tokio::time::advance(Duration::from_hours(2)).await;
+    assert!(world.now() > none.expires_at);
+    let report = world
+        .pipeline
+        .fetch(plain(&format!("{origin}/c")))
+        .await
+        .unwrap();
+    assert_eq!(report.reason.as_deref(), Some(ROBOTS_UNAVAILABLE));
+    assert_eq!(asked_of(&world, origin), [twice.clone(), twice].concat());
+
+    let origin = "https://enforced.example:8444";
+    let report = world
+        .pipeline
+        .fetch(plain(&format!("{origin}/a")))
+        .await
+        .unwrap();
+    assert_eq!(report.reason.as_deref(), Some(ROBOTS_UNAVAILABLE));
+    assert!(world.backend.robots_entry(origin).is_none());
+    assert_eq!(asked_of(&world, origin), [vec![], past_caches.clone()]);
+
+    let origin = "https://enforced.example:8445";
+    let report = world
+        .pipeline
+        .fetch(plain(&format!("{origin}/a")))
+        .await
+        .unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{report:?}");
+    let none = world.backend.robots_entry(origin).unwrap();
+    assert_eq!((none.status, none.unreachable), (Some(404), false));
+    assert_eq!(asked_of(&world, origin), [vec![], past_caches]);
+    world.shut_down().await;
+}
+
+/// F90's second half is level 0's: in the scout's browser a `304` with
+/// nothing kept is "unreachable" at the first, and nothing more is asked.
+#[tokio::test(start_paused = true)]
+async fn a_304_in_the_scouts_browser_is_not_asked_about_again() {
+    let mut world = World::new(4, SITES);
+    robots_txt(&world, |url| file(url, 304, ""));
+    let origin = "https://enforced.example";
+
+    let report = world
+        .pipeline
+        .fetch(get(&format!("{origin}/a")))
+        .await
+        .unwrap();
+
+    assert_eq!(report.reason.as_deref(), Some(ROBOTS_UNAVAILABLE));
+    let none = world.backend.robots_entry(origin).unwrap();
+    assert_eq!((none.status, none.unreachable), (Some(304), true));
+    assert_eq!(world.script.urls(), [format!("{origin}/robots.txt")]);
+    assert!(world.script.plain_seen().is_empty());
     world.shut_down().await;
 }
 
