@@ -1897,6 +1897,14 @@ describe('the tab a request runs in (F96)', () => {
       expect([wild.documents_truncated, wild.documents_unanswered]).toEqual([true, []]);
       expect(PageResultSchema.parse(wild)).toEqual(wild);
     }
+    // Nor does it lose one unsaid where the tab goes back to the one before.
+    tabs.whileRead = () => {
+      wanders(MAX_PAGE_DOCUMENTS)();
+      tabs.goes(site(`/q${String(MAX_PAGE_DOCUMENTS - 3)}`));
+      tabs.goes(site(`/q${String(MAX_PAGE_DOCUMENTS - 2)}`));
+    };
+    const returned = await navigate(on, site('/a'));
+    expect(returned.documents?.filter(isWords)).toHaveLength(1);
     // So it is of a page the browser had kept and showed without a request.
     const back = navigate(on, site('/a'), { wait: { until: 'load', extra_ms: 200 } });
     setTimeout(() => {
@@ -1905,7 +1913,7 @@ describe('the tab a request runs in (F96)', () => {
     }, 50);
     const kept = await back;
     expect(kept.documents).toHaveLength(MAX_PAGE_DOCUMENTS);
-    expect(kept.documents?.slice(0, 3)).toEqual([site('/a'), site('/kept'), site('/q0')]);
+    expect(kept.documents?.slice(0, 2)).toEqual([site('/kept'), site('/q0')]);
     expect(isWords(kept.documents?.at(-2))).toBe(true);
     // Nothing of it is left for the next page.
     const next = await navigate(on, site('/a'));
@@ -1934,6 +1942,21 @@ describe('the tab a request runs in (F96)', () => {
       expect.arrayContaining([last, site('/first'), site('/second')]),
     );
     expect(moved.documents_truncated).toBe(true);
+  });
+
+  it('reads the page the tab stayed on when it was sent to a file with an address too long to name (F53)', async () => {
+    const { session: on, tabs } = session();
+    const file = site(`/file.zip?${'x'.repeat(MAX_URL_LENGTH)}`);
+    const stayed = navigate(on, site('/a'), { wait: { until: 'load', extra_ms: 200 } });
+    setTimeout(() => {
+      // The browser saves the answer and the tab stays on its page.
+      tabs.reports('requestfailed', tabs.stalls(file));
+      tabs.reports('download', { url: () => file });
+    }, 50);
+    const read = await stayed;
+    expect(read.dom_html).not.toBeNull();
+    expect(read.documents).toEqual([site('/a')]);
+    expect(read.documents_truncated).toBe(true);
   });
 
   it('does not say how far it had gone back where the tab does not hold the page (F53)', async () => {
