@@ -1857,8 +1857,12 @@ at its own size stays open behind the page (F271, F281). Where the open
 tab's window went, the largest shown takes its place, and it is logged.
 A window that opens has the display's focus as it is shown, and the open
 tab's window has it again where one goes and no window has the focus: the
-context watches the windows of its display until it closes, and menus and
-lists take no focus (F282). A display that cannot be watched is logged.
+context watches the windows of its display until it closes. Menus, lists,
+permission prompts and windows that ask for no focus take none, as under a
+window manager; a dialog of the browser's own (a file or a colour to
+choose) does, and a flow's page that lost the focus to one is put in front
+again at the next step, once no tab was reported for 1.5 s (F282). A
+display that cannot be watched is logged.
 The open tab's window is raised just above the highest window a window
 manager would focus, so that the browser's own menus and lists (a
 `select`'s) stay above it.

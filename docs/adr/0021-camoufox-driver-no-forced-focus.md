@@ -159,8 +159,10 @@ Five things followed from the focus being real, all measured:
   engine now watches the windows of the persona's display (X11's
   `SubstructureNotify` on the root) for as long as the context is open,
   gives a new one the focus as it is shown, and gives it to the open
-  tab's where one goes and no window has it. Menus and lists
-  (override-redirect) take none, as under a window manager. The focus of a
+  tab's where one goes and no window has it. Menus, lists and permission
+  prompts (override-redirect) take none, as under a window manager, nor
+  does a window that asks for none (`WM_HINTS`, `_NET_WM_USER_TIME` 0, a
+  type that is no window's, dialog's or tool's). The focus of a
   window that goes falls to none, not to the window under the pointer
   (X11's revert-to): that is mostly the open tab's, which then had the
   focus, lost it and had it again, and the page heard the pair twice (14
@@ -175,6 +177,18 @@ Five things followed from the focus being real, all measured:
   none at 60 ms). So the way back first asks the new window's page, in
   the driver's own world, which the page cannot see, whether it has the
   focus, for 500 ms at most.
+- **The persona goes back from a dialog of the browser's own.** The dialog
+  in which a file or a colour is chosen is a window like any other, and
+  takes the focus: a stock Firefox under a window manager tells the page a
+  `blur`, and a `focus` with the person's next click on the page
+  (measured for both). No tab explains that loss, so where the flow's page
+  has no focus and the browser reports no tab within 1.5 s, the page is put
+  in front once. The colour's dialog then lets the clicks and the text
+  through. The file's is modal: no click and no key reaches the page while
+  it is open, in a stock Firefox and here, before this decision too. One
+  difference is left there: the page hears its `focus` as the persona goes
+  back, a stock Firefox's only once the dialog is closed, which no persona
+  does.
 - **A profile's startup cache is removed when the archive changed**, as ADR
   0010 had it. Firefox keeps the compiled scripts of its own code in the
   profile and trusts them while the build's version and place stay the

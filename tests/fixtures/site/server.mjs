@@ -725,6 +725,22 @@ let was = ''; setInterval(() => { const now = document.visibilityState + String(
       ),
     );
   },
+  // A page whose button has the browser show a dialog of its own, in a window
+  // of the display's that is no page's: a file (`file`) or a colour to choose
+  // (F282). It reports as `/opens` does.
+  '/chooses': (_req, res, url) => {
+    const what = url.searchParams.get('what') === 'color' ? 'color' : 'file';
+    html(
+      res,
+      page(
+        'Chooses',
+        `<button id="open" style="display:block;width:420px;height:90px;background:#ddd">Choose</button><p><input type="${what}" id="chosen"></p><p><input id="q" style="width:520px;height:48px"></p>${openerRecorder('opener')}<script>
+document.querySelector('#open').addEventListener('click', () => document.querySelector('#chosen').showPicker());
+for (const type of ['blur', 'focus']) addEventListener(type, (event) => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'opener', who: 'seen', type, at: Date.now(), target: event.target === window ? 'window' : event.target.nodeName })), true);
+</script>`,
+      ),
+    );
+  },
   // A page that closes its own window `ms` milliseconds after it loaded, as
   // a sign-in or a share window does once it is done (F282).
   '/closes': (_req, res, url) =>

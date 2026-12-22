@@ -1320,7 +1320,7 @@ describe('the keyboard focus of a display', () => {
       const behind = make(200, 100, true);
       await focused(behind);
       expect(await windows.activate()).toBe(tab);
-      expect(windows.beside).toBe(false);
+      expect(windows.beside).toBe(true);
       destroy(behind);
       await other.sync();
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -1388,6 +1388,178 @@ describe('the keyboard focus of a display', () => {
       expect(await other.inputFocus()).toBe(0);
       expect(warned).toEqual([]);
     } finally {
+      other.close();
+      await started.display.stop();
+      pool.release(started.number);
+    }
+  });
+
+  it('looks again where a window goes while the focus of another is given back (F282)', async () => {
+    // Two windows, and a display whose answer about the focus is held until
+    // the second went: it says of the second that it has the focus.
+    const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout: 'de' });
+    const other = await X11Connection.connect(started.display.name);
+    const { warned, log } = warnedLog();
+    const windows = new WindowFocus(started.display.name, log);
+    try {
+      const make = windowMaker(other);
+      const tab = make(400, 300, true);
+      await other.sync();
+      expect(await windows.activate()).toBe(tab);
+      await windows.watch();
+      const destroy = (window: number) => {
+        const body = Buffer.alloc(4);
+        body.writeUInt32LE(window, 0);
+        other.send(4, 0, body);
+      };
+      const { watching } = windows as unknown as { watching: X11Connection };
+      const first = make(200, 100, true);
+      const second = make(300, 100, true);
+      await vi.waitFor(async () => {
+        expect(await other.inputFocus()).toBe(second);
+      });
+      const asks = vi.spyOn(watching, 'inputFocus');
+      const real = X11Connection.prototype.inputFocus.bind(watching);
+      asks.mockImplementationOnce(async () => {
+        const answer = await real();
+        destroy(second);
+        await other.sync();
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return answer;
+      });
+      destroy(first);
+      await vi.waitFor(async () => {
+        expect(asks).toHaveBeenCalled();
+        expect(await other.inputFocus()).toBe(tab);
+      });
+      expect(windows.beside).toBe(false);
+      // No window left at all: said once, not for every look.
+      const last = make(200, 100, true);
+      await vi.waitFor(async () => {
+        expect(await other.inputFocus()).toBe(last);
+      });
+      destroy(tab);
+      destroy(last);
+      await vi.waitFor(
+        () => {
+          expect(warned).toHaveLength(1);
+        },
+        { timeout: 3000 },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(warned).toHaveLength(1);
+    } finally {
+      windows.end();
+      other.close();
+      await started.display.stop();
+      pool.release(started.number);
+    }
+  });
+
+  it('reads of a window that opens what a window manager reads (F282)', async () => {
+    const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout: 'de' });
+    const other = await X11Connection.connect(started.display.name);
+    const windows = new WindowFocus(started.display.name, silentLog);
+    try {
+      const make = windowMaker(other);
+      const tab = make(400, 300, true);
+      await other.sync();
+      expect(await windows.activate()).toBe(tab);
+      await windows.watch();
+      const units = (...values: number[]) => {
+        const data = Buffer.alloc(values.length * 4);
+        values.forEach((value, index) => data.writeUInt32LE(value, index * 4));
+        return data;
+      };
+      const show = async (window: number) => {
+        // MapWindow (8).
+        other.send(8, 0, units(window));
+        await other.sync();
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const had = await other.inputFocus();
+        const { beside } = windows;
+        // DestroyWindow (4).
+        other.send(4, 0, units(window));
+        await vi.waitFor(async () => {
+          expect(await other.inputFocus()).toBe(tab);
+          expect(windows.beside).toBe(false);
+        });
+        return [had === window, beside];
+      };
+      const set = async (window: number, name: string, value: Buffer) => {
+        // CARDINAL (6), whatever it is: nobody here reads the type.
+        other.changeProperty(window, await other.internAtom(name), 6, 32, value);
+      };
+      const typed = async (type: string) => {
+        const window = make(200, 100, false);
+        await set(window, '_NET_WM_WINDOW_TYPE', units(await other.internAtom(type)));
+        return show(window);
+      };
+      expect(await show(make(200, 100, false))).toEqual([true, true]);
+      expect(await typed('_NET_WM_WINDOW_TYPE_NORMAL')).toEqual([true, true]);
+      // A dialog of the browser's is no page's: nobody waits for its page.
+      expect(await typed('_NET_WM_WINDOW_TYPE_DIALOG')).toEqual([true, false]);
+      expect(await typed('_NET_WM_WINDOW_TYPE_NOTIFICATION')).toEqual([false, false]);
+      const deaf = make(200, 100, false);
+      await set(deaf, 'WM_HINTS', units(1, 0));
+      expect(await show(deaf)).toEqual([false, false]);
+      const hears = make(200, 100, false);
+      await set(hears, 'WM_HINTS', units(1, 1));
+      expect(await show(hears)).toEqual([true, true]);
+      const quiet = make(200, 100, false);
+      await set(quiet, '_NET_WM_USER_TIME', units(0));
+      expect(await show(quiet)).toEqual([false, false]);
+      // As GTK has it: the time is a hidden window's.
+      const keeper = other.createHiddenWindow();
+      await set(keeper, '_NET_WM_USER_TIME', units(0));
+      const kept = make(200, 100, false);
+      await set(kept, '_NET_WM_USER_TIME_WINDOW', units(keeper));
+      expect(await show(kept)).toEqual([false, false]);
+    } finally {
+      windows.end();
+      other.close();
+      await started.display.stop();
+      pool.release(started.number);
+    }
+  });
+
+  it('knows of a page’s window for as long as it is there, whichever is raised (F282)', async () => {
+    const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout: 'de' });
+    const other = await X11Connection.connect(started.display.name);
+    const windows = new WindowFocus(started.display.name, silentLog);
+    const focused = async (window: number) => {
+      await vi.waitFor(async () => {
+        expect(await other.inputFocus()).toBe(window);
+      });
+    };
+    const destroy = (window: number) => {
+      const body = Buffer.alloc(4);
+      body.writeUInt32LE(window, 0);
+      other.send(4, 0, body);
+    };
+    try {
+      const make = windowMaker(other);
+      const tab = make(400, 300, true);
+      await other.sync();
+      expect(await windows.activate()).toBe(tab);
+      await windows.watch();
+      expect(windows.beside).toBe(false);
+      const first = make(200, 100, true);
+      await focused(first);
+      const second = make(300, 100, true);
+      await focused(second);
+      // The end of one gives the tab the focus, and leaves the other.
+      destroy(second);
+      await focused(tab);
+      expect(windows.beside).toBe(true);
+      expect(await windows.activate()).toBe(tab);
+      expect(windows.beside).toBe(true);
+      destroy(first);
+      await vi.waitFor(() => {
+        expect(windows.beside).toBe(false);
+      });
+    } finally {
+      windows.end();
       other.close();
       await started.display.stop();
       pool.release(started.number);
