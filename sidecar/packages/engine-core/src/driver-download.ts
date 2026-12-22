@@ -1,4 +1,6 @@
-import type { SavedFile } from './downloads.js';
+import path from 'node:path';
+
+import { PARTIAL, type SavedFile } from './downloads.js';
 
 /** A file the browser saves, as either driver reports it (`download` of a context). */
 export interface ReportedDownload {
@@ -17,9 +19,9 @@ export interface ReportedDownload {
  * drivers are pinned to one version each, and the tests in real browsers
  * fail where another keeps it elsewhere. `null` where it cannot be read.
  */
-function placeOf(download: ReportedDownload): string | null {
+function placeOf(download: object): string | null {
   try {
-    const artifact = (download as unknown as { _artifact: Artifact })._artifact;
+    const artifact = (download as { _artifact: Artifact })._artifact;
     const kept = artifact._connection.toImpl(artifact) as { localPath(): unknown };
     const place = kept.localPath();
     return typeof place === 'string' && place !== '' ? place : null;
@@ -32,18 +34,31 @@ interface Artifact {
   readonly _connection: { toImpl(of: object): unknown };
 }
 
+/** What the driver calls a file, which is its name in the directory; `null` where it cannot be read. */
+export function downloadId(download: object): string | null {
+  const place = placeOf(download);
+  return place === null ? null : path.basename(place);
+}
+
 /**
- * A file the browser saves, as {@link Downloads} takes it.
- *
- * @param partial what the browser adds to the name while it writes the
- *   file; nothing where it writes it in its place.
+ * Has the browser give up a file by the driver's id, as the driver's own
+ * `cancel` does: for one it reported no download of.
  */
-export function savedFile(download: ReportedDownload, partial = ''): SavedFile {
+export async function cancelById(context: object, id: string): Promise<void> {
+  const own = (context as Artifact)._connection.toImpl(context) as {
+    cancelDownload(id: string): Promise<void>;
+  };
+  await own.cancelDownload(id);
+}
+
+/** A file the browser saves, as {@link Downloads} takes it. */
+export function savedFile(download: ReportedDownload): SavedFile {
   const place = placeOf(download);
   return {
+    id: place === null ? '' : path.basename(place),
     url: download.url(),
     name: download.suggestedFilename(),
-    places: place === null ? [] : partial === '' ? [place] : [place, `${place}${partial}`],
+    places: place === null ? [] : [place, `${place}${PARTIAL}`],
     ended: download.failure().then(
       (failed) => failed === null,
       () => false,

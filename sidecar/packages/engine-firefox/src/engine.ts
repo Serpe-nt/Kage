@@ -27,6 +27,7 @@ import {
   type EngineStatus,
   type VirtualDisplay,
   WindowFocus,
+  makeDownloadDir,
 } from '@kage/engine-core';
 import { firefox, type BrowserContext } from 'playwright-core';
 
@@ -251,6 +252,7 @@ export class FirefoxEngine implements Engine {
     let browser: BrowserContext | null = null;
     let gone: (() => Promise<unknown>) | null = null;
     let windows: WindowFocus | null = null;
+    const downloadDir = await makeDownloadDir();
     const release = async () => {
       await gone?.();
       await display?.stop();
@@ -270,6 +272,7 @@ export class FirefoxEngine implements Engine {
         // No viewport override: the window is the plan's.
         viewport: null,
         timeout: LAUNCH_TIMEOUT_MS,
+        downloadsPath: downloadDir,
         firefoxUserPrefs: { ...plan.preferences },
         proxy: plan.proxy,
         // The browser's whole environment. Nothing of the sidecar's own
@@ -356,6 +359,7 @@ export class FirefoxEngine implements Engine {
         otherTabs: (page) => otherTabs(tabsOf, page),
         onTabOpened: (listener) => onTabOpened(tabsOf, listener),
         selftestPages: this.options.selftestPages,
+        downloadDir,
         log: this.options.log,
         release: async () => {
           this.open.delete(context);
@@ -371,6 +375,7 @@ export class FirefoxEngine implements Engine {
     } catch (error) {
       windows?.end();
       await browser?.close().catch(() => undefined);
+      await rm(downloadDir, { recursive: true, force: true }).catch(() => undefined);
       await dropPrintDir(printDir).catch(() => undefined);
       await release();
       if (error instanceof EngineError) {

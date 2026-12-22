@@ -20,6 +20,7 @@ export * from './cpus.js';
 export * from './display.js';
 export * from './driver-body.js';
 export * from './driver-pipe.js';
+export * from './download-dir.js';
 export * from './downloads.js';
 export * from './driver-download.js';
 export * from './engine.js';

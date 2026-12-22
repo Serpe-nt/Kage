@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import type { FlowRequest, NavigateRequest } from '@kage/contract';
-import { KeptHeads, silentLog, type OperationEnv } from '@kage/engine-core';
+import { KeptHeads, makeDownloadDir, silentLog, type OperationEnv } from '@kage/engine-core';
 import type { BrowserContext, Page } from 'playwright-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -242,6 +242,7 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
       display: ':0',
       windows,
       selftestPages: [],
+      downloadDir: await makeDownloadDir(),
       log: silentLog,
       release: async () => {
         released.push(await readdir(root));

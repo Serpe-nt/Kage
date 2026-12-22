@@ -159,6 +159,12 @@ export const CaptureOptionsSchema = z
       ),
     screenshot: ScreenshotOptionsSchema.nullable().describe('A screenshot; null for none.'),
     pdf: PdfOptionsSchema.nullable().describe('A PDF; null for none.'),
+    file: z
+      .boolean()
+      .optional()
+      .describe(
+        'Whether a file the site answers with is waited for and handed over as `raw_body`; default: when `dom` or `raw` is asked for. With false the result only names it (`download`), and the browser goes on saving it as any other file.',
+      ),
     links: z
       .boolean()
       .optional()
@@ -721,19 +727,11 @@ export type CapturePart = z.infer<typeof CapturePartSchema>;
 
 /** Why a part that was asked for is missing. */
 export const MissingReasonSchema = z
-  .enum([
-    'no_document',
-    'unreadable',
-    'not_kept',
-    'print_unavailable',
-    'timeout',
-    'download_failed',
-    'download_held',
-  ])
+  .enum(['no_document', 'unreadable', 'not_kept', 'print_unavailable', 'timeout', 'download_held'])
   .meta({
     id: 'MissingReason',
     description:
-      "Why a part of a page result is missing. `no_document`: the site answered with no page to show, a file or no content, so there was nothing to read, picture or print. `unreadable`: the page did not let itself be read or pictured. `not_kept`: the browser no longer held the body. `print_unavailable`: the browser could not print the page. `timeout`: the file the browser was saving had not come whole by the end of the request's time, and was below `max_body_bytes`. `download_failed`: the file broke off before its end. `download_held`: the browser held the file back for the person to decide on, and wrote nothing of it.",
+      "Why a part of a page result is missing. `no_document`: the site answered with no page to show, a file or no content, so there was nothing to read, picture or print. `unreadable`: the page did not let itself be read or pictured. `not_kept`: the browser no longer held the body. `print_unavailable`: the browser could not print the page. `timeout`: the request's time was over before the body was read. `download_held`: the browser held the file back for the person to decide on, and wrote nothing of it.",
   });
 export type MissingReason = z.infer<typeof MissingReasonSchema>;
 

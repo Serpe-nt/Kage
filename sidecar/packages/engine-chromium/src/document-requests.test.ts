@@ -352,6 +352,20 @@ describe('a 304 Chrome kept no page for (class-02)', () => {
     expect(requests.notModified('http://site.test/r')).toBeNull();
   });
 
+  it('is there before the kept page it may bring up to date: whether Chrome broke the load off tells them apart (F260)', () => {
+    const requests = new DocumentRequests(MAIN);
+    expect(requests.brokenOff).toBe(false);
+    requests.requested(asked('K', 'http://site.test/kept'));
+    requests.seen(seen('K', 304));
+    // The kept page is about to be shown.
+    expect(requests.notModified('http://site.test/kept')).not.toBeNull();
+    expect(requests.brokenOff).toBe(false);
+    requests.requested(asked('L', 'http://site.test/nm'));
+    requests.seen(seen('L', 304));
+    requests.failed({ requestId: 'L', canceled: true });
+    expect(requests.brokenOff).toBe(true);
+  });
+
   it('is nothing for a kept page brought up to date, or any other answer', () => {
     const requests = new DocumentRequests(MAIN);
     requests.requested(asked('V', 'http://site.test/kept'));

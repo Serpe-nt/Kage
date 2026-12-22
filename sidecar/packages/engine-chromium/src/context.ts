@@ -28,6 +28,7 @@ import {
   PageSession,
   X11Input,
   addressKey,
+  cancelById,
   savedFile,
   toBrowserCookieParam,
   type BrowserCookie,
@@ -59,9 +60,6 @@ const LOG_LEVELS: Readonly<Record<string, ConsoleLevel>> = {
   info: 'info',
   verbose: 'verbose',
 };
-
-/** What Chrome adds to the name of a file while it writes it. */
-const PARTIAL_FILE = '.crdownload';
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -193,6 +191,8 @@ export interface ChromiumContextParts {
   /** Where the browser window sits on that display. */
   readonly windowOrigin: Point;
   readonly selftestPages: readonly SelftestPage[];
+  /** The directory the browser saves files into, its own (F225). */
+  readonly downloadDir: string;
   readonly log: EngineLog;
   /** Stops the display and releases what the context held. */
   readonly release: () => Promise<void>;
@@ -234,10 +234,13 @@ export class ChromiumContext implements EngineContext, SessionDriver {
   readonly downloads: Downloads;
 
   constructor(private readonly parts: ChromiumContextParts) {
-    this.downloads = new Downloads(parts.log);
+    this.downloads = new Downloads(parts.log, {
+      directory: parts.downloadDir,
+      cancel: (id) => cancelById(parts.context, id),
+    });
     // From every tab, the open one and those pages opened.
     parts.context.on('download', (download) => {
-      this.downloads.began(savedFile(download, PARTIAL_FILE));
+      this.downloads.began(savedFile(download));
     });
     this.browserVersion = parts.browserVersion;
     this.applied = parts.applied;
@@ -420,10 +423,11 @@ export class ChromiumContext implements EngineContext, SessionDriver {
   /**
    * Why the browser is to be replaced: a tab that did not close stays open,
    * with its page, until it is (F261), and a browser that ended of itself
-   * serves no other request (F146).
+   * serves no other request (F146); a file it does not give up is written on
+   * until then (F225).
    */
   get worn(): string | null {
-    return this.wornBy;
+    return this.wornBy ?? this.downloads.worn;
   }
 
   /** Activates the open tab in its window, as a click on the tab does (F184). */
@@ -473,6 +477,10 @@ export class ChromiumContext implements EngineContext, SessionDriver {
   /** The wire's `304` Chrome broke the load off at, having kept no page for it (class-02). */
   unshownAnswer(url: string): ShownHead | null {
     return this.requests.notModified(url);
+  }
+
+  brokeOff(): boolean {
+    return this.requests.brokenOff;
   }
 
   /**

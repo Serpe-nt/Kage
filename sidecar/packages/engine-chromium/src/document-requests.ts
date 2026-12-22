@@ -201,6 +201,11 @@ export class DocumentRequests {
     }
   }
 
+  /** Whether Chrome gave the latest document request up. */
+  get brokenOff(): boolean {
+    return this.latest?.canceled === true;
+  }
+
   seen(event: AnswerSeen): void {
     const latest = this.latest;
     const status = event.statusCode ?? 0;
