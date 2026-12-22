@@ -380,7 +380,8 @@ export class WindowFocus {
   /**
    * Whether a modal dialog is all that keeps the open tab from the keys: it
    * is {@link WindowFocus.held}, and no window has the focus. Where another
-   * one took it, a page's popup say, a flow's text would go there. `false`
+   * one took it, a page's popup say, a flow's text would go there; where it
+   * is the pointer's or the root's, to the window under the pointer. `false`
    * too where the display does not say.
    */
   async withheld(): Promise<boolean> {
@@ -388,7 +389,10 @@ export class WindowFocus {
     if (connection === null || !this.held) {
       return false;
     }
-    const none = this.nobody(connection).catch(() => false);
+    const none = connection.inputFocus().then(
+      (focus) => focus === 0,
+      () => false,
+    );
     return (await Promise.race([none, sleep(FOCUS_ASK_MS).then(() => false)])) && this.held;
   }
 
@@ -424,7 +428,12 @@ export class WindowFocus {
         } else if (blocks === this.window) {
           // The page's window comes above it at once: a click on its way to
           // the page would land in the dialog.
-          await activateWindowOn(connection, blocks, () => this.holds(blocks));
+          const holds = () => this.holds(blocks);
+          let raised = false;
+          for (let nth = 0; nth < HELD_LOOKS && holds() && !raised; nth += 1) {
+            // Not where the window it was to come above went meanwhile.
+            raised = await activateWindowOn(connection, blocks, holds);
+          }
         } else if ((await connection.inputFocus()) === blocks) {
           connection.setInputFocus(0, 'none');
         }
@@ -467,6 +476,14 @@ export class WindowFocus {
           await sleep(LOOK_MS);
         }
         this.again = false;
+        if (this.held) {
+          // No window is to have the keys, the one under the pointer neither.
+          if (await this.nobody(connection)) {
+            connection.setInputFocus(0, 'none');
+            await connection.sync();
+          }
+          continue;
+        }
         // Whatever was meant to have the focus: where no window has it, the
         // one that just went had, and the open tab's is next.
         if (await this.nobodyHas(connection)) {

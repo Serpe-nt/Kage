@@ -1596,6 +1596,19 @@ describe('the keyboard focus of a display', () => {
       expect(await windows.activate()).toBeNull();
       expect(await other.inputFocus()).toBe(0);
       expect(await windows.withheld()).toBe(true);
+      // Of the pointer or the root, the window under the pointer has the keys.
+      for (const nobodys of [1, other.setup.root]) {
+        other.setInputFocus(nobodys);
+        await other.sync();
+        expect(await windows.withheld()).toBe(false);
+      }
+      // So it is as a window goes that took the focus itself: none has it then.
+      const taker = make(310, 100, true);
+      await focused(taker);
+      other.setInputFocus(taker, 'pointer');
+      other.send(4, 0, units(taker));
+      await focused(0);
+      expect(await windows.withheld()).toBe(true);
       // One that opens as the tab's window is given the focus is seen after.
       const holds = vi.spyOn(windows as unknown as { holds: () => boolean }, 'holds');
       holds.mockReturnValueOnce(false);
@@ -1618,6 +1631,21 @@ describe('the keyboard focus of a display', () => {
       await focused(0);
       expect(windows.held).toBe(true);
       other.send(4, 0, units(quiet));
+      await focused(tab);
+      // Raised above the dialog also where the window it was to come above went meanwhile.
+      const { watching: watched } = windows as unknown as { watching: X11Connection };
+      const raise = watched.raiseWindow.bind(watched);
+      const raises = vi.spyOn(watched, 'raiseWindow').mockImplementationOnce((window) => {
+        raise(window, quiet);
+      });
+      const above = await dialog(tab);
+      await vi.waitFor(async () => {
+        expect(raises).toHaveBeenCalledTimes(2);
+        expect(await other.queryTree(other.setup.root)).toContain(above);
+        expect((await other.queryTree(other.setup.root)).at(-1)).toBe(tab);
+      });
+      raises.mockRestore();
+      other.send(4, 0, units(above));
       await focused(tab);
       // Nothing tells of a dialog's end once the watch broke: it keeps nothing then.
       await dialog(tab);
