@@ -150,7 +150,10 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-      start_period: 30s
+      # Its first start makes its database in some 700 steps, each written
+      # to disk: seconds on a quiet machine, over a minute on a busy one.
+      # It counts as healthy at its first answer, however long this is.
+      start_period: 3m
     mem_limit: 768m
     cpus: 2
     # About 110 processes and threads at rest: one process per plugin.
