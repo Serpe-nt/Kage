@@ -7,7 +7,7 @@
 // serves, each with the usable proxies to try in turn, the day's first. The
 // day's pair moves through the pool by the day number, so that an echo run
 // by someone else sees each address about once in (pool size / 2) runs. The
-// others stand in for one that opens no tunnel
+// others stand in for one that gets no connection
 // (run-http-selftests.mjs): they are the pairs of the days before, because
 // the ones after are the browser self-test's today (pick-browser-proxy.mjs).
 import { readFileSync } from "node:fs";

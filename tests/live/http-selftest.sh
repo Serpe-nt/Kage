@@ -11,10 +11,13 @@
 # and not the pool: the pair moves through the pool by date, so with twenty
 # proxies each address is shown about once in ten runs.
 #
-# A proxy that does not open its tunnel is passed over for another, up to
-# two times a profile, and the output says which (F152): one dead proxy says
-# nothing of the fingerprint, and proxy-health.sh is the check that counts
-# it. The echo hears nothing of such a try, so it still sees two addresses.
+# A proxy through which no connection comes about is passed over for
+# another, up to two times a profile, and the output says which (F152,
+# F284): one dead proxy says nothing of the fingerprint, and proxy-health.sh
+# is the check that counts it. The echo hears nothing of a tunnel that did
+# not open. Where the time ran out while connecting it may have seen the
+# start of a handshake, and so the address of that proxy too: a run shows it
+# two addresses, and one more for each such try, six at most.
 #
 # It contacts the Webshare API (one read of the list and of the account) and
 # the echo, and nothing else: never a target site. It requests no

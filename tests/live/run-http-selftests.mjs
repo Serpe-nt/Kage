@@ -1,21 +1,30 @@
 // Runs the two http self-tests of one live run, each through the first of
-// its proxies that opens a tunnel (F152).
+// its proxies that reaches the echo (F152).
 //
 //   node run-http-selftests.mjs <pick-selftest-pair output> <directory> <kage command...>
 //
 // Writes `<directory>/<profile>.json`, the report of each profile. Only a
-// proxy that did not open its tunnel is passed over for the next one: the
-// echo never heard of that try, so it saw no address and judged nothing.
-// Whatever else goes wrong, a fingerprint that differs first of all, is the
-// result. Says which proxies were passed over, by their place in the
+// proxy through which no connection came about is passed over for the next
+// one: it did not open its tunnel, or the time ran out while the tunnel or
+// the TLS handshake through it was being made (F284). No request was sent
+// then, so the echo judged nothing. Whatever else goes wrong, a fingerprint
+// that differs first of all, is the result, and so is a time that ran out
+// once the connection was there. Says which proxies were passed over, by their place in the
 // provider's list and their country, never by address. Exits 1 when a
 // profile has no passing self-test.
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-/** What `kage` says when the proxy is the one that failed (kage-http's `HttpError::Connect`). */
-const NO_TUNNEL = "the proxy did not open the tunnel";
+/**
+ * What `kage` says when no connection came about (kage-http's
+ * `HttpError::Connect` and `HttpError::Timeout` at `Stage::Connecting`),
+ * and how the output of this script calls it.
+ */
+const NO_CONNECTION = [
+  [/the proxy did not open the tunnel/, "did not open the tunnel"],
+  [/timed out after \S+ while connecting/, "ran out of time before the connection was there"],
+];
 
 const [picksFile, directory, command, ...args] = process.argv.slice(2);
 if (!picksFile || !directory || !command) {
@@ -32,7 +41,7 @@ for (const line of readFileSync(picksFile, "utf8").split("\n").filter(Boolean)) 
 
 let failed = tries.size === 0;
 for (const [profile, proxies] of tries) {
-  let opened = false;
+  let connected = false;
   for (const { id, name } of proxies) {
     console.log(`    ${profile} through proxy ${name}`);
     const run = spawnSync(
@@ -41,18 +50,19 @@ for (const [profile, proxies] of tries) {
       { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 },
     );
     process.stderr.write(run.stderr ?? "");
-    if (run.status !== 0 && (run.stderr ?? "").includes(NO_TUNNEL)) {
-      console.log(`    proxy ${name} did not open the tunnel`);
+    const why = NO_CONNECTION.find(([said]) => said.test(run.stderr ?? ""))?.[1];
+    if (run.status !== 0 && why !== undefined) {
+      console.log(`    proxy ${name} ${why}`);
       continue;
     }
     // A failing self-test still prints its report; the judge reads it.
     writeFileSync(join(directory, `${profile}.json`), run.stdout ?? "");
-    opened = true;
+    connected = true;
     failed ||= run.status !== 0;
     break;
   }
-  if (!opened) {
-    console.error(`error: none of ${proxies.length} proxies opened a tunnel for ${profile}`);
+  if (!connected) {
+    console.error(`error: none of ${proxies.length} proxies got a connection to the echo for ${profile}`);
     failed = true;
   }
 }

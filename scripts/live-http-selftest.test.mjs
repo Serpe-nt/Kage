@@ -13,14 +13,21 @@ const live = (name) => fileURLToPath(new URL(`../tests/live/${name}`, import.met
 let dir;
 before(() => {
   dir = mkdtempSync(join(tmpdir(), 'live-http-selftest-'));
-  // Answers as `kage selftest http` does: `dead` ids open no tunnel, `bad`
+  // Answers as `kage selftest http` does: `dead` ids open no tunnel, `slow`
+  // ones run out of time while connecting and `late` ones after it, `bad`
   // ones report a difference.
   writeFileSync(
     join(dir, 'kage.mjs'),
     `const of = (flag) => process.argv[process.argv.indexOf(flag) + 1];
-     const [dead, bad] = [process.env.DEAD, process.env.BAD].map((ids) => (ids ?? '').split(','));
+     const { DEAD, SLOW, LATE, BAD } = process.env;
+     const [dead, slow, late, bad] = [DEAD, SLOW, LATE, BAD].map((ids) => (ids ?? '').split(','));
      if (dead.includes(of('--proxy'))) {
        console.error('Error: the self-test could not be judged: the proxy did not open the tunnel');
+       process.exit(1);
+     }
+     if ([...slow, ...late].includes(of('--proxy'))) {
+       const stage = slow.includes(of('--proxy')) ? 'connecting' : 'waiting for the response';
+       console.error('Error: the self-test could not be judged: timed out after 30.001s while ' + stage);
        process.exit(1);
      }
      console.log(JSON.stringify({ profile: of('--profile'), proxy: of('--proxy') }));
@@ -90,6 +97,20 @@ test('a proxy that opens no tunnel is passed over and named, without its address
   assert.doesNotMatch(run.stdout + run.stderr, /192\.0\.2\.1/);
 });
 
+test('a proxy whose connection does not come about in time is passed over too', () => {
+  const run = selftests({ SLOW: 'p11,p09' });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.proxyOf('chrome_149'), 'p10');
+  assert.equal(run.proxyOf('firefox_151'), 'p07');
+  assert.match(run.stdout, /proxy 12 of 20 \(DE\) ran out of time before the connection was there/);
+});
+
+test('a time that ran out once the connection was there is the result', () => {
+  const run = selftests({ LATE: 'p10' });
+  assert.equal(run.status, 1);
+  assert.doesNotMatch(run.stdout, /chrome_149 through proxy 9 of 20/);
+});
+
 test('a self-test that was judged is never asked again, whatever it found', () => {
   const run = selftests({ BAD: 'p10' });
   assert.equal(run.status, 1);
@@ -99,5 +120,5 @@ test('a self-test that was judged is never asked again, whatever it found', () =
 test('a profile none of whose proxies opens a tunnel fails the run', () => {
   const run = selftests({ DEAD: 'p11,p09,p07' });
   assert.equal(run.status, 1);
-  assert.match(run.stderr, /none of 3 proxies opened a tunnel for firefox_151/);
+  assert.match(run.stderr, /none of 3 proxies got a connection to the echo for firefox_151/);
 });
