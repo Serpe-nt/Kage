@@ -47,6 +47,7 @@ import type { BrowserContext, Page, Response } from 'playwright-core';
 import { keptBody as readKeptBody } from './cache-entry.js';
 import { keptTab, type OtherTab } from './other-tabs.js';
 import type { PageProcesses } from './page-processes.js';
+import { letGoOfError, letGoOfMessage, readInPage } from './page-reads.js';
 import { PdfPrinter, pressPrint } from './pdf-printer.js';
 import { PRINT_DIR_LIMIT_BYTES, dropPrintDir, printDirBytes } from './print-dir.js';
 import { PrintWatch, endsWithin } from './print-watch.js';
@@ -247,9 +248,11 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   /**
    * Listens to a tab's console. Firefox reports console calls and uncaught
    * errors to its driver from the browser side; a page cannot tell that
-   * somebody listens.
+   * somebody listens. From here on the tab's title and document are read by
+   * the engine's own expressions.
    */
   private listen(page: Page): void {
+    readInPage(page);
     // Every document's answer, for the page the browser will show when it
     // revalidates it (F178). Read from the driver, never from the page.
     page.on('response', (response) => {
@@ -275,18 +278,21 @@ export class FirefoxContext implements EngineContext, SessionDriver {
       }
     });
     page.on('console', (message) => {
-      if (this.watch?.tells(message.text()) === true) {
+      const text = message.text();
+      if (this.watch?.tells(text) === true) {
         return;
       }
       this.console.add({
         level: CONSOLE_LEVELS[message.type()] ?? 'info',
         source: 'console-api',
-        text: message.text(),
+        text,
         url: message.location().url || null,
       });
+      letGoOfMessage(page, message);
     });
     page.on('pageerror', (error) => {
       this.console.add({ level: 'error', source: 'javascript', text: error.message, url: null });
+      letGoOfError(page, error);
     });
   }
 

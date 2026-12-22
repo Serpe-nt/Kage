@@ -7,6 +7,12 @@ import { SeedSchema } from './personas.js';
 /** Longest URL the sidecar accepts (spec §16.4). */
 export const MAX_URL_LENGTH = 8192;
 
+/** Longest title of a page a result carries, in characters. */
+export const MAX_TITLE_LENGTH = 8192;
+
+/** Longest text of a browser log entry a result carries, in characters. */
+export const MAX_CONSOLE_TEXT_LENGTH = 8192;
+
 /** Default of `timeout_ms` (spec §8.4). */
 export const DEFAULT_NAVIGATE_TIMEOUT_MS = 60_000;
 /** Hard cap of `timeout_ms` (spec §8.4). */
@@ -449,8 +455,11 @@ export const ConsoleEntrySchema = z
     source: z
       .string()
       .describe('Where the browser says it came from: `network`, `security`, `deprecation`, ...'),
-    text: z.string().describe('The message.'),
-    url: z.string().nullable().describe('The resource it is about; null when unknown.'),
+    text: z.string().describe('The message, up to its first 8192 characters.'),
+    url: z
+      .string()
+      .nullable()
+      .describe('The resource it is about, up to 8192 characters; null when unknown.'),
   })
   .meta({ id: 'ConsoleEntry', description: 'One entry the browser itself logged about a page.' });
 export type ConsoleEntry = z.infer<typeof ConsoleEntrySchema>;
@@ -701,7 +710,12 @@ export const PageResultSchema = z
       .describe(
         'The redirects that were answered before the main response, in order. Kage checks every hop against its SSRF rules afterwards.',
       ),
-    title: z.string().nullable().describe('The document title; null when nothing was loaded.'),
+    title: z
+      .string()
+      .nullable()
+      .describe(
+        'The document title, up to its first 8192 characters; null when nothing was loaded.',
+      ),
     dom_html: z
       .string()
       .nullable()
@@ -722,7 +736,11 @@ export const PageResultSchema = z
       .describe(
         'Matching responses that were not kept because the page had more than `max_responses`.',
       ),
-    console: z.array(ConsoleEntrySchema).describe('Browser log entries, when requested.'),
+    console: z
+      .array(ConsoleEntrySchema)
+      .describe(
+        'Browser log entries, when requested: the newest ones, at most 4000 of at most 8,000,000 characters together.',
+      ),
     console_capture: ConsoleCaptureSchema.describe('What `console` holds.'),
     timing: TimingSchema.describe('Milestones of the navigation.'),
     challenge: ChallengeSignalsSchema.describe('Bot-protection signals.'),
@@ -746,7 +764,7 @@ export const PageResultSchema = z
       .max(MAX_PAGE_LINKS)
       .nullable()
       .describe(
-        'The links of the document to `http` and `https` addresses, in document order, a link that occurs twice listed twice; an address longer than a navigation takes (8192 characters) is left out. Null when not requested or nothing was loaded.',
+        'The links of the document to `http` and `https` addresses, in document order, a link that occurs twice listed twice: the first ones, at most 5000 of at most 8,000,000 characters together; an address longer than a navigation takes (8192 characters) is left out. Null when not requested or nothing was loaded.',
       ),
     links_truncated: z
       .boolean()

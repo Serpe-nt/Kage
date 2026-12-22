@@ -2894,6 +2894,12 @@ during the dwell (a meta refresh after a second) kept its old title beside
 the new page's address and document; whether a challenge was shown and
 resolved is still the challenge wait's.
 
+**How much of a page is read.** Every read cuts its text in the page: the
+title at 8192 characters, the visible text at 200,000, the document where
+it passes `max_body_bytes`, the links at 8,000,000 together. A document of
+more than 8,000,000 characters is read in parts, all of one moment. A log entry of the browser's is kept up to 8192
+characters, and the newest entries up to 8,000,000 together.
+
 ---
 
 ## 11. Pacing and scheduling

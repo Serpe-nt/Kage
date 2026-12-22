@@ -25,6 +25,7 @@ export * from './flow/executor.js';
 export * from './flow/url-glob.js';
 export * from './seeded-random.js';
 export * from './kept-heads.js';
+export * from './page-text.js';
 export * from './session.js';
 export * from './selftest/findings.js';
 export * from './selftest/pages.js';

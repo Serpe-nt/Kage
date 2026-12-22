@@ -910,6 +910,32 @@ let was = ''; setInterval(() => { const now = document.visibilityState + String(
   '/opener/new': (_req, res) => html(res, OPENER_NEW_PAGE),
   '/launch.html': (_req, res) => html(res, LAUNCH_PAGE.replace('<html lang="en">', '<html lang="de">')),
   '/cached.html': (_req, res) => html(res, page('Cached', '<h1>Cached for ten minutes</h1>'), { 'cache-control': 'max-age=600' }),
+  // A document of more characters than one read brings back.
+  '/long-document': (_req, res) =>
+    html(
+      res,
+      page(
+        'Long document',
+        `<p id="long"></p><script>document.getElementById('long').textContent = '\\u{1F600}'.repeat(4100000);</script>`,
+      ),
+    ),
+  // Texts longer than what is read of them: the title, a table's cells, a
+  // console message and an uncaught error; and a document whose characters
+  // take one to four bytes.
+  '/long-texts': (_req, res) =>
+    html(
+      res,
+      page(
+        'Long texts',
+        `<p id="mixed">aä漢\u{1F600}</p><table><tr><td>${'n'.repeat(1500)}</td><td class="passed">${'v'.repeat(1500)}</td></tr></table>`,
+        `<script>
+          document.title = 't'.repeat(8191) + '\\u{1F600}' + 'more';
+          console.log('m'.repeat(20000));
+          console.log('after');
+          setTimeout(() => { throw new Error('e'.repeat(20000)); });
+        </script>`,
+      ),
+    ),
   '/big.html': (_req, res) => html(res, page('Big', `<p>${'ä'.repeat(40_000)}</p>`)),
   '/set-cookies': (_req, res) =>
     html(res, page('Cookies', '<h1>Cookies set</h1>'), {
