@@ -477,26 +477,72 @@ async fn without_a_provider_the_commands_say_what_is_missing() {
     );
 }
 
-/// A server process that is killed when the test ends, pass or fail.
-struct Server(Child);
+/// A `kage serve` that is killed when the test ends, pass or fail.
+struct Server {
+    child: Child,
+    env: Vec<(String, String)>,
+    address: String,
+    /// What it printed, on either stream.
+    printed: tempfile::NamedTempFile,
+    /// Whether it was started again because a port was taken.
+    again: bool,
+}
 
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+impl Server {
+    /// Starts the server on ports that were free a moment ago.
+    fn start(env: &[(String, String)]) -> Self {
+        let address = format!("127.0.0.1:{}", free_port());
+        let printed = tempfile::NamedTempFile::new().unwrap();
+        let child = kage(env)
+            .env(
+                "KAGE__FORWARDER__BIND",
+                format!("127.0.0.1:{}", free_port()),
+            )
+            .args(["serve", "--bind", &address])
+            .stdout(printed.as_file().try_clone().unwrap())
+            .stderr(printed.as_file().try_clone().unwrap())
+            .spawn()
+            .unwrap();
+        Self {
+            child,
+            env: env.to_vec(),
+            address,
+            printed,
+            again: false,
+        }
+    }
+
+    /// The last lines it printed.
+    fn last_lines(&self) -> String {
+        let printed = text(&std::fs::read(self.printed.path()).unwrap());
+        let lines: Vec<&str> = printed.lines().collect();
+        lines[lines.len().saturating_sub(20)..].join("\n")
+    }
+
+    /// Fails the test at once if the server has ended, with what it said.
+    /// Something else may have taken a port since it was seen free: then the
+    /// server is started once more, on others.
+    fn must_run(&mut self) {
+        let Some(status) = self.child.try_wait().unwrap() else {
+            return;
+        };
+        let said = self.last_lines();
+        let taken = said.contains("failed to bind") || said.contains("cannot bind the forwarder");
+        assert!(
+            taken && !self.again,
+            "kage serve ended by itself ({status}):\n{said}"
+        );
+        let env = std::mem::take(&mut self.env);
+        *self = Self::start(&env);
+        self.again = true;
     }
 }
 
-/// Starts `kage serve`; the server stops when the value is dropped.
-fn serve(env: &[(String, String)], address: &str) -> Server {
-    Server(
-        kage(env)
-            .args(["serve", "--bind", address])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap(),
-    )
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 fn free_port() -> u16 {
@@ -530,12 +576,12 @@ async fn the_server_syncs_the_pool_and_checks_its_health_by_itself() {
         "KAGE__ARTIFACTS__DIR".to_owned(),
         dir.path().join("artifacts").to_str().unwrap().to_owned(),
     ));
-    let address = format!("127.0.0.1:{}", free_port());
-    let server = serve(&env, &address);
+    let mut server = Server::start(&env);
 
     // The pool adopts the proxy and the first probe makes it healthy.
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
+        server.must_run();
         let state: Option<String> = sqlx::query_scalar("SELECT state FROM proxies")
             .fetch_optional(db.store.pool())
             .await
@@ -545,7 +591,8 @@ async fn the_server_syncs_the_pool_and_checks_its_health_by_itself() {
         }
         assert!(
             Instant::now() < deadline,
-            "the proxy never became healthy; it is {state:?}"
+            "the proxy never became healthy; it is {state:?}; the server said:\n{}",
+            server.last_lines()
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
@@ -567,6 +614,7 @@ async fn the_server_syncs_the_pool_and_checks_its_health_by_itself() {
         let filter = format!("kind = '{kind}'");
         let deadline = Instant::now() + Duration::from_secs(30);
         while count(&db, "health_events", &filter).await == 0 {
+            server.must_run();
             assert!(Instant::now() < deadline, "no {kind} event");
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -576,6 +624,7 @@ async fn the_server_syncs_the_pool_and_checks_its_health_by_itself() {
     let probes = echo.count("/ip");
     let deadline = Instant::now() + Duration::from_secs(30);
     while echo.count("/ip") < probes + 2 {
+        server.must_run();
         assert!(Instant::now() < deadline, "the proxy was not probed again");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
@@ -584,7 +633,7 @@ async fn the_server_syncs_the_pool_and_checks_its_health_by_itself() {
 
     // The server answers while the pool works, and a CLI command next to it
     // sees the same pool.
-    let healthz = run(&[], &["healthcheck", "--addr", &address]).await;
+    let healthz = run(&[], &["healthcheck", "--addr", &server.address]).await;
     assert!(healthz.status.success());
     let listed = json(&env, &["proxy", "list"]).await;
     assert_eq!(listed["proxies"][0]["state"], "healthy");
@@ -607,10 +656,10 @@ async fn the_server_syncs_the_pool_and_checks_its_health_by_itself() {
     drop(server);
     env.retain(|(name, _)| name != "KAGE__PROXIES__STATIC_LIST");
     let probes = echo.count("/ip");
-    let address = format!("127.0.0.1:{}", free_port());
-    let _server = serve(&env, &address);
+    let mut server = Server::start(&env);
     let deadline = Instant::now() + Duration::from_secs(60);
     while echo.count("/ip") < probes + 2 {
+        server.must_run();
         assert!(
             Instant::now() < deadline,
             "the stored proxy was not probed without a provider"

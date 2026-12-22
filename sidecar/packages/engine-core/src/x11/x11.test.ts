@@ -23,14 +23,20 @@ import { announceWorkArea } from './workarea.js';
 const pool = new DisplayPool();
 let number: number;
 let display: VirtualDisplay;
+let started = false;
 
 beforeAll(async () => {
   number = pool.acquire();
   display = await startXvfb(number, { width: 1280, height: 800, depth: 24 }, { layout: 'de' });
-});
+  started = true;
+  // Longer than the start and the keyboard's setup may each take, so that a
+  // slow one fails with its own words.
+}, 30_000);
 
 afterAll(async () => {
-  await display.stop();
+  if (started) {
+    await display.stop();
+  }
   pool.release(number);
 });
 
