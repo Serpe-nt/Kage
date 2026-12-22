@@ -234,8 +234,11 @@ setting (spec §19, F57):
 - a browser navigation's chain and a flow's pages are resolved again after
   the fact with the http path's own check, so a hop that got past the
   forwarder is `ssrf_denied` all the same. Each name is looked up once for
-  that, and all of a page's within ten seconds: with a resolver slower than
-  that, a page that did answer ends `ssrf_denied` too.
+  that, eight at a time, and all the names of one page, or of all the pages
+  of one flow, within ten seconds. With a resolver slower than that, a page
+  that did answer ends `ssrf_denied` too: the log then has "the time for
+  looking up the names a browser reached ran out before this one" with the
+  name as `host`, which a name that does not exist never has.
 
 What it costs: the Kage host's resolver sees every name a page asks for
 (the host's lookups are the operating system's, `getaddrinfo`), and the

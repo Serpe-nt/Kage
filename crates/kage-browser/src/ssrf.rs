@@ -528,6 +528,23 @@ mod tests {
             unread.unwrap_err().reason,
             SsrfDenial::InvalidUrl(_)
         ));
+        // So is one that says in the middle that it leaves some out.
+        let [first, words, last] = [
+            "https://example.org/",
+            "more than 64 documents while the page was read",
+            "https://example.org/last",
+        ];
+        let mut page = result(first, &[], last);
+        page.documents = Some([first, words, last].map(str::to_owned).to_vec());
+        for judged in [
+            check_chain(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
+            check_capture(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
+        ] {
+            // The words are nobody's address: the page's own is named.
+            let denied = judged.unwrap_err();
+            assert_eq!(denied.url, first);
+            assert!(matches!(denied.reason, SsrfDenial::InvalidUrl(_)));
+        }
     }
 
     #[test]

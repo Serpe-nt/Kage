@@ -232,6 +232,8 @@ interface Tabs {
   writes: (url: string) => void;
   /** What happens while the document's text is read, once. */
   whileRead: (() => void) | null;
+  /** What happens while the page is asked which document it is, once. */
+  whileAsked: (() => void) | null;
   /** Reports an event of the open tab as the driver does. */
   reports: (event: string, value: unknown) => void;
   /** Every stop of what the open tab loads, and whether it was of a load that failed (F261). */
@@ -355,6 +357,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     brings: () => undefined,
     writes: () => undefined,
     whileRead: null,
+    whileAsked: null,
     reports: () => undefined,
     stops: [],
     stop: () => Promise.resolve(),
@@ -1195,6 +1198,9 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
         }
         if (expression.includes("getEntriesByType('navigation')")) {
           const from = cameFrom ?? (written?.to === address ? written.from : address);
+          const happens = tabs.whileAsked;
+          tabs.whileAsked = null;
+          happens?.();
           return reading({ from, born: 1 } as never);
         }
         return reading(
@@ -1864,36 +1870,73 @@ describe('the tab a request runs in (F96)', () => {
     const between = await navigate(on, site('/a'));
     expect(between.documents).toHaveLength(3);
     expect(isWords(between.documents?.[1])).toBe(true);
-    // More of them than a result lists: the first, which was read, and the last.
-    tabs.whileRead = () => {
-      for (let page = 0; page < 3 * MAX_PAGE_DOCUMENTS; page += 1) {
+    // As many of them as a result lists are all named. One more, and it says
+    // so in place of what it leaves out: the first ones, which the text was
+    // likeliest read from, and the last are named.
+    const wanders = (pages: number) => () => {
+      for (let page = 0; page < pages; page += 1) {
         tabs.goes(site(`/q${String(page)}`));
       }
     };
-    const wild = await navigate(on, site('/a'));
-    expect(wild.documents).toHaveLength(MAX_PAGE_DOCUMENTS);
-    expect(wild.documents?.[0]).toBe(site('/a'));
-    expect(wild.documents?.at(-1)).toBe(site(`/q${String(3 * MAX_PAGE_DOCUMENTS - 1)}`));
-    expect(wild.documents_truncated).toBe(true);
+    const walk = (from: number, to: number) =>
+      Array.from({ length: to - from }, (_, at) => site(`/q${String(from + at)}`));
+    tabs.whileRead = wanders(MAX_PAGE_DOCUMENTS - 1);
+    const all = await navigate(on, site('/a'));
+    expect(all.documents).toEqual([site('/a'), ...walk(0, MAX_PAGE_DOCUMENTS - 1)]);
+    expect(all.documents_truncated).toBe(true);
+    for (const pages of [MAX_PAGE_DOCUMENTS, 3 * MAX_PAGE_DOCUMENTS]) {
+      tabs.whileRead = wanders(pages);
+      const wild = await navigate(on, site('/a'));
+      expect(wild.documents, String(pages)).toHaveLength(MAX_PAGE_DOCUMENTS);
+      expect(wild.documents?.slice(0, -2)).toEqual([
+        site('/a'),
+        ...walk(0, MAX_PAGE_DOCUMENTS - 3),
+      ]);
+      expect(isWords(wild.documents?.at(-2)), String(pages)).toBe(true);
+      expect(wild.documents?.at(-1)).toBe(site(`/q${String(pages - 1)}`));
+      expect([wild.documents_truncated, wild.documents_unanswered]).toEqual([true, []]);
+      expect(PageResultSchema.parse(wild)).toEqual(wild);
+    }
     // So it is of a page the browser had kept and showed without a request.
     const back = navigate(on, site('/a'), { wait: { until: 'load', extra_ms: 200 } });
     setTimeout(() => {
       tabs.brings(site('/kept'));
-      tabs.whileRead = () => {
-        for (let page = 0; page < 3 * MAX_PAGE_DOCUMENTS; page += 1) {
-          tabs.goes(site(`/q${String(page)}`));
-        }
-      };
+      tabs.whileRead = wanders(3 * MAX_PAGE_DOCUMENTS);
     }, 50);
     const kept = await back;
     expect(kept.documents).toHaveLength(MAX_PAGE_DOCUMENTS);
-    expect(kept.documents).toContain(site('/kept'));
+    expect(kept.documents?.slice(0, 3)).toEqual([site('/a'), site('/kept'), site('/q0')]);
+    expect(isWords(kept.documents?.at(-2))).toBe(true);
     // Nothing of it is left for the next page.
     const next = await navigate(on, site('/a'));
     expect([next.documents, next.documents_truncated]).toEqual([[site('/a')], false]);
   });
 
-  it('says how far it had gone back where it typed an address answered with no page (F53)', async () => {
+  it('names every document from the first look at the page on (F53)', async () => {
+    const { session: on, tabs } = session();
+    // The list is full as the page is asked which document it is, and the tab
+    // is sent on before it says so and again after it.
+    tabs.readsWait = false;
+    const full = navigate(on, site('/a'), { wait: { until: 'load', extra_ms: 200 } });
+    setTimeout(() => {
+      for (let page = 1; page < MAX_PAGE_DOCUMENTS; page += 1) {
+        tabs.goes(site(`/p${String(page)}`));
+      }
+      tabs.whileAsked = () => {
+        tabs.goes(site('/first'));
+        tabs.goes(site('/second'));
+      };
+    }, 50);
+    const moved = await full;
+    expect(moved.documents).toHaveLength(MAX_PAGE_DOCUMENTS);
+    const last = site(`/p${String(MAX_PAGE_DOCUMENTS - 1)}`);
+    expect(moved.documents).toEqual(
+      expect.arrayContaining([last, site('/first'), site('/second')]),
+    );
+    expect(moved.documents_truncated).toBe(true);
+  });
+
+  it('does not say how far it had gone back where the tab does not hold the page (F53)', async () => {
     const { session: on } = session();
     await navigate(on, site('/a'));
     const empty = await navigate(on, site('/nocontent'), {
@@ -1909,7 +1952,7 @@ describe('the tab a request runs in (F96)', () => {
       },
     });
     expect(empty.error?.code).toBe('aborted');
-    expect(empty.behavior?.entry).toMatchObject({ outcome: 'fell_back', backs: 0 });
+    expect(empty.behavior?.entry).toMatchObject({ outcome: 'fell_back', backs: null });
   });
 
   it('takes a file named again for nothing new (the second review of #119)', async () => {

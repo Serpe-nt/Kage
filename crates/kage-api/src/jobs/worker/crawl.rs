@@ -35,7 +35,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use kage_browser::contract::{EntryOutcome, NavigationErrorCode, PageResult};
+use kage_browser::contract::{EntryOutcome, EntryStrategy, NavigationErrorCode, PageResult};
 use kage_core::domain::{
     Attempt, FrontierEntry, FrontierSource, FrontierState, JobItem, JobItemState, JobState, Level,
     Render,
@@ -210,16 +210,42 @@ fn reached_of(report: &FetchReport) -> (ReachedField, Option<u32>) {
     }
 }
 
-/// How many entries of its tab the persona had gone back when it typed the
-/// address for want of a link that leads there; `None` where it had clicked
-/// one, which the page may have answered with entries of its own.
-fn went_back(report: &FetchReport) -> Option<usize> {
-    let page = report.last.as_ref().and_then(|last| last.page.as_deref());
-    let entry = page
+/// How the attempt that read a page came to it, `linked` where the crawl
+/// sent it to click a link, and `file` where the browser saved a file.
+fn came_of(report: &FetchReport, linked: bool, file: bool) -> Came {
+    let earlier = report.attempts.split_last();
+    if earlier.is_some_and(|(_, before)| tried_in_a_browser(before)) {
+        return Came::Unknown;
+    }
+    let last = report.last.as_ref();
+    let entry = last
+        .and_then(|last| last.page.as_deref())
         .and_then(|page| page.behavior.as_ref())
-        .and_then(|behavior| behavior.entry.as_ref())
-        .filter(|entry| entry.outcome == EntryOutcome::FellBack);
-    entry.map_or(Some(0), |entry| usize::try_from(entry.backs?).ok())
+        .and_then(|behavior| behavior.entry.as_ref());
+    let Some(entry) = entry else {
+        let referred = matches!(
+            last.and_then(|last| last.reached),
+            Some(Reached::Link { .. })
+        );
+        // A click the browser answered by saving a file has no entry's
+        // report: a link of the page was clicked.
+        return if referred {
+            Came::Referred
+        } else if linked && file {
+            Came::Link { backs: None }
+        } else if linked && last.is_some_and(|last| last.page.is_some()) {
+            Came::Unknown
+        } else {
+            Came::Typed
+        };
+    };
+    match (entry.outcome, entry.backs) {
+        (EntryOutcome::Arrived | EntryOutcome::FellBack, Some(backs)) => {
+            usize::try_from(backs).map_or(Came::Unknown, |backs| Came::Link { backs: Some(backs) })
+        }
+        (EntryOutcome::Arrived, None) if entry.strategy == EntryStrategy::Direct => Came::Typed,
+        _ => Came::Unknown,
+    }
 }
 
 /// Whether a browser made one of the attempts: it may have moved its tab.
@@ -280,19 +306,24 @@ fn page_read(reading: Option<&CrawlReading>, asked: &Url) -> PageRead {
 }
 
 /// How the attempt that read a page came to it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Came {
-    /// By a click on its link.
-    Clicked,
-    /// Its address was typed.
-    Typed {
-        /// How many entries the persona had gone back by then; `None` where
-        /// nothing says what its tab held.
-        went_back: Option<usize>,
+    /// Its address was typed, and the persona had gone back for no link.
+    Typed,
+    /// From the page its link stands on: by a click, or typed after the
+    /// persona stood there and found no such link.
+    Link {
+        /// How many entries it went back to stand there, at most as many
+        /// as the record had between them; `None` where nothing says.
+        backs: Option<usize>,
     },
-    /// A browser had tried the page before: that attempt may have left the
-    /// tab anywhere.
-    TriedBefore,
+    /// By an http client that named the page as its `Referer`. It has no
+    /// tab: the record is what its reader's would hold.
+    Referred,
+    /// Nothing says what the tab held: a browser had tried the page before,
+    /// the persona did not find the page of the link where the record has it,
+    /// or it clicked a link that led nowhere.
+    Unknown,
 }
 
 /// How a page that was read came into its reader's tab.
@@ -302,35 +333,40 @@ struct TabLanding {
     from: Option<u64>,
     /// How it was come to.
     came: Came,
-    /// Whether the browser saved it as a file.
-    file: bool,
     /// Whether the tab still shows what it showed: a file, or an answer
     /// with no content (204, 205).
     stays: bool,
 }
 
-/// What a reader's tab holds after a page was read: a click on a page it
-/// went back to dropped what came after that page, and so did a file the
-/// browser saved from it (F120); a page the tab shows is its latest
-/// entry, and a file or no content is none (crawl-02). A typed address
-/// went back nowhere: answered with no content, the tab is as it was (the
-/// review of #84), but for the entries the persona had gone back over to
-/// look for the link. Nothing is known of the entries behind a page that
-/// took more than one attempt: the one before may have gone back, and what
-/// it opened is still in the tab, at an address nobody looked at (F53). At
-/// most `back_limit` entries behind the open one are kept.
+/// What a reader's tab holds after a page was read, as far as it is
+/// certain; where it is not, the record is empty but for the page itself
+/// (F53). A persona that stood on the page of the link dropped what came
+/// after that page, whether it clicked there, was given a file (F120) or
+/// typed the address for want of the link; where it went back another number
+/// of entries than the record has between them, the tab holds others than
+/// the record says, and where nothing says how many, that page alone is
+/// certain. A typed address drops nothing. A page the tab shows is
+/// its latest entry, and a file or no content is none (crawl-02, the review
+/// of #84). At most `back_limit` entries behind the open one are kept.
 fn tab_after(tab: &mut Vec<u64>, seq: u64, landed: TabLanding, back_limit: usize) {
     let stands = landed
         .from
         .and_then(|from| tab.iter().rposition(|held| *held == from));
-    match (landed.came, stands) {
-        (Came::TriedBefore, _) => tab.clear(),
-        (Came::Typed { went_back }, Some(_)) if !landed.file => {
-            let left = went_back.map(|backs| tab.len().saturating_sub(backs));
-            tab.truncate(left.unwrap_or(0));
+    match landed.came {
+        Came::Typed => {}
+        Came::Link { backs: Some(backs) } => {
+            let there = stands.filter(|at| at + backs + 1 == tab.len());
+            tab.truncate(there.map_or(0, |at| at + 1));
         }
-        (_, Some(at)) => tab.truncate(at + 1),
-        (_, None) => {}
+        Came::Link { backs: None } => {
+            if stands.is_none_or(|at| at + 1 != tab.len()) {
+                // That page is open; what is behind it is not certain.
+                tab.clear();
+                tab.extend(stands.and(landed.from));
+            }
+        }
+        Came::Referred => tab.truncate(stands.map_or(0, |at| at + 1)),
+        Came::Unknown => tab.clear(),
     }
     if !landed.stays {
         tab.push(seq);
@@ -1797,20 +1833,9 @@ impl Crawl {
         let stays = file || (read && matches!(status, Some(204 | 205)));
         let view = if read {
             let reached = reached_of(report);
-            let earlier = report.attempts.split_last();
-            let came = if earlier.is_some_and(|(_, before)| tried_in_a_browser(before)) {
-                Came::TriedBefore
-            } else if reached.0 == ReachedField::Typed {
-                Came::Typed {
-                    went_back: went_back(report),
-                }
-            } else {
-                Came::Clicked
-            };
             let landed = TabLanding {
                 from: flight.from,
-                came,
-                file,
+                came: came_of(report, flight.from.is_some(), file),
                 stays,
             };
             tab_after(&mut slot.tab, seq, landed, back_limit);
@@ -2409,64 +2434,64 @@ mod tests {
     /// A reader's tab after a page: a click from a page further back cuts
     /// what came after it; a page shown is pushed; a file or no content is
     /// none; a typed answer with no content leaves the tab as it was (the
-    /// review of #84); the oldest go past the back limit.
+    /// review of #84); what is not certain is not kept (F53); the oldest go
+    /// past the back limit.
     #[test]
     fn the_tab_holds_what_the_reader_sees() {
-        let land = |from: Option<u64>, typed: bool, file: bool, stays: bool| TabLanding {
-            from,
-            came: if typed {
-                Came::Typed { went_back: Some(0) }
-            } else {
-                Came::Clicked
-            },
-            file,
-            stays,
-        };
+        let land = |from: Option<u64>, came: Came, stays: bool| TabLanding { from, came, stays };
+        let link = |backs| Came::Link { backs: Some(backs) };
         let after = |tab: &[u64], seq: u64, landed: TabLanding| {
             let mut tab = tab.to_vec();
             tab_after(&mut tab, seq, landed, 3);
             tab
         };
+        let nothing = [0_u64; 0];
         // Clicked on the open page, and after going back one.
-        assert_eq!(
-            after(&[0, 1], 2, land(Some(1), false, false, false)),
-            [0, 1, 2]
-        );
-        assert_eq!(
-            after(&[0, 1], 2, land(Some(0), false, false, false)),
-            [0, 2]
-        );
-        // A clicked file or 204 after going back: the page it stands on.
-        assert_eq!(after(&[0, 1], 2, land(Some(0), false, true, true)), [0]);
-        assert_eq!(after(&[0, 1], 2, land(Some(0), false, false, true)), [0]);
-        // Typed: a page is pushed, nothing cut; a 204 leaves the tab.
-        assert_eq!(
-            after(&[0, 1], 2, land(Some(0), true, false, false)),
-            [0, 1, 2]
-        );
-        assert_eq!(after(&[0, 1], 2, land(Some(0), true, false, true)), [0, 1]);
-        assert_eq!(after(&[0, 1], 2, land(None, true, false, true)), [0, 1]);
+        assert_eq!(after(&[0, 1], 2, land(Some(1), link(0), false)), [0, 1, 2]);
+        assert_eq!(after(&[0, 1], 2, land(Some(0), link(1), false)), [0, 2]);
+        // A clicked file or 204 after going back: the page it stands on. A
+        // file's report does not say how far back that was: where it was not
+        // the open page, what is behind it is not certain.
+        let file = Came::Link { backs: None };
+        assert_eq!(after(&[0, 1], 2, land(Some(1), file, true)), [0, 1]);
+        assert_eq!(after(&[0, 1, 2], 3, land(Some(1), file, true)), [1]);
+        assert_eq!(after(&[0, 1], 2, land(Some(9), file, true)), nothing);
+        assert_eq!(after(&[0, 1], 2, land(Some(0), file, true)), [0]);
+        assert_eq!(after(&[0, 1], 2, land(Some(0), link(1), true)), [0]);
+        // An http client has no tab to lose count of.
+        let referred = land(Some(1), Came::Referred, false);
+        assert_eq!(after(&[0, 1, 2], 3, referred), [0, 1, 3]);
+        // Typed: a page is pushed, nothing cut; a 204 or a file leaves the
+        // tab, also one whose link stands on a page further back.
+        for from in [None, Some(0)] {
+            assert_eq!(after(&[0, 1], 2, land(from, Came::Typed, false)), [0, 1, 2]);
+            assert_eq!(after(&[0, 1], 2, land(from, Came::Typed, true)), [0, 1]);
+        }
         // Typed after going back over an entry for a link that was not there:
-        // the entry is gone. Where nothing says how far, all of them are.
-        let gave_up = |went_back, stays| TabLanding {
-            came: Came::Typed { went_back },
-            ..land(Some(1), true, false, stays)
-        };
-        assert_eq!(after(&[0, 1, 2], 3, gave_up(Some(1), false)), [0, 1, 3]);
-        assert_eq!(after(&[0, 1, 2], 3, gave_up(Some(1), true)), [0, 1]);
-        assert_eq!(after(&[0, 1, 2], 3, gave_up(None, false)), [3]);
-        assert_eq!(after(&[0, 1, 2], 3, gave_up(None, true)), [0_u64; 0]);
-        // Tried before in a browser: only the page itself is known to be there.
-        let again = |from, stays| TabLanding {
-            came: Came::TriedBefore,
-            ..land(from, true, false, stays)
-        };
-        assert_eq!(after(&[0, 1, 2], 3, again(Some(1), false)), [3]);
-        assert_eq!(after(&[0, 1, 2], 3, again(None, false)), [3]);
-        assert_eq!(after(&[0, 1, 2], 3, again(Some(1), true)), [0_u64; 0]);
+        // the entry is gone and no other, for a file or a 204 too.
+        assert_eq!(
+            after(&[0, 1, 2], 3, land(Some(1), link(1), false)),
+            [0, 1, 3]
+        );
+        assert_eq!(after(&[0, 1, 2], 3, land(Some(1), link(1), true)), [0, 1]);
+        // The page of the link stood nearer or further than the record has
+        // it, or the record has it no more: the tab holds other entries.
+        for (from, backs) in [(Some(0), 1), (Some(1), 0), (Some(1), 2), (Some(9), 0)] {
+            assert_eq!(after(&[0, 1, 2], 3, land(from, link(backs), false)), [3]);
+            assert_eq!(after(&[0, 1, 2], 3, land(from, link(backs), true)), nothing);
+        }
+        // Tried before in a browser, or the page of the link was not found:
+        // only the page itself is known to be there.
+        for from in [None, Some(1)] {
+            assert_eq!(after(&[0, 1, 2], 3, land(from, Came::Unknown, false)), [3]);
+            assert_eq!(
+                after(&[0, 1, 2], 3, land(from, Came::Unknown, true)),
+                nothing
+            );
+        }
         // At most three behind the open one.
         assert_eq!(
-            after(&[0, 1, 2, 3], 4, land(Some(3), false, false, false)),
+            after(&[0, 1, 2, 3], 4, land(Some(3), link(0), false)),
             [1, 2, 3, 4]
         );
     }
