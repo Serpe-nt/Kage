@@ -2331,9 +2331,13 @@ Rounds D to F and their reviews found these:
   since [Serpe-nt/Kage#73](https://github.com/Serpe-nt/Kage/pull/73). Run
   the browsers once (tests and coverage in one pass) or the parity cases in
   a job of their own.
-- **F225 (low, the owner's call):** a download answers no body at levels 2
+- **F225 (done, contract 1.13.0):** a download answers no body at levels 2
   and 3 in either engine since #85 (crawl-04); Chrome's download API could
-  hand the bytes over over `https`, where it does not hold the file.
+  hand the bytes over over `https`, where it does not hold the file. The
+  owner decided that it returns the file. Both browsers save it into the
+  driver's own directory, from where the sidecar reads it: one request in
+  every case, measured. It is cut at `max_body_bytes`, where the browser
+  gives the rest up, and removed when its request is over (spec §10.2).
 - **F226 (low, fixed by round G's fix wave, page loads):** Firefox's kept
   body read from `cache2` (browser-05) missed where Firefox writes the
   partition key differently (an IP literal with a non-default port, a
@@ -2389,11 +2393,13 @@ Rounds D to F and their reviews found these:
   a lock that is the key's own. A job that is wrong and over the limits is
   told of the limits first; the same `Idempotency-Key` sent twice at once
   is still one job and a replay.
-- **F231 (low):** small sidecar items of #85's review: `wireLines` does not
+- **F231 (done):** small sidecar items of #85's review: `wireLines` does not
   check the status line against the status, a Firefox download cut at
   `max_body_bytes` says `truncated` with no `raw_body`, and a
   `kept-heads.json` written before #85 may hold a 304's `Content-Type` until
-  the page's next 200.
+  the page's next 200. Now a head text of another status is not taken, a cut
+  download has its first bytes (F225), and the heads of an older file are
+  read without their type.
 - **F232 (medium, fixed by [Serpe-nt/Kage#89](https://github.com/Serpe-nt/Kage/pull/89)):** a
   scout chosen inside a request was forgotten after 30 s (`RECHECK`), so a
   robots.txt fetch that took longer let it read the page.
@@ -2582,11 +2588,12 @@ Round four's fixes and their reviews found these:
   (#97) fills the cache with a fetch under a 300 ms `sync_wall_time`; on a
   loaded runner that fetch is carried on (`202`, not `200`) and the test
   fails (seen once in #98's CI).
-- **F260 (low, open: the click road):** #106's review beyond its blocking point: the click road to
+- **F260 (done):** #106's review beyond its blocking point: the click road to
   Chrome's unkept `304` is still `timeout` (straight) or reason `download`
   (behind a redirect); §10.5 should say what the steps after a page-less
   `goto` act on (Chrome stays on the page before, Camoufox shows the
-  `304`'s empty page).
+  `304`'s empty page). A click now arrives at that `304` as at a `204`; the
+  sentence came with #106.
 - **F256 (high by the round's rule, harm low, fixed by [Serpe-nt/Kage#106](https://github.com/Serpe-nt/Kage/pull/106)):** class-02's fix (#85) reaches
   only a typed address: in Chromium a `304` to an address nothing was kept
   for, behind a `302` or as a flow's `goto`, is `provider_error aborted`
@@ -2697,12 +2704,13 @@ What the round's fixes, reviews and runs found:
   timeout to `unanswered_url` as before: no change to the contract or to
   Rust. A field of its own for the address the tab still waits for would
   need a contract version; not done.
-- **F266 (low):** a flow's final PDF may be missing though the flow
+- **F266 (done, contract 1.13.0):** a flow's final PDF may be missing though the flow
   succeeded, and only the sidecar's log says why: a field of the result
   that names what is missing and the reason. And an open refused because
   the persona's old browser still closes answers `internal` and costs the
   request an attempt, where `context_busy` would cost none; both change the
-  contract (#116's reviews).
+  contract (#116's reviews). `missing` of a result names each part it lacks
+  with the reason, and such an open answers `context_busy`.
 - **F267 (low, fixed by the server-store lane):** the stop for the lock
   always uses the whole 8 s of its first part, because something still
   waits for a database connection (not traced); a `SIGTERM` followed by
