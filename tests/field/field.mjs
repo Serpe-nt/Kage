@@ -36,6 +36,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   FIRST_WAIT_MS,
+  hostOf,
   RefusedError,
   afterBlock,
   anonymousKey,
@@ -99,6 +100,9 @@ function flags(args) {
   return out;
 }
 
+/** What one call to the API or the store may take. */
+const CALL_MS = 20_000;
+
 /**
  * One call to the API with the round's key. Throws on a status the caller did
  * not expect: a `RefusedError` where the same call would be refused again.
@@ -112,7 +116,7 @@ async function api(method, path, { body, expect = [200], headers = {} } = {}) {
       ...headers,
     },
     body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(60_000),
+    signal: AbortSignal.timeout(CALL_MS),
   });
   const text = await response.text();
   if (!expect.includes(response.status)) {
@@ -150,7 +154,7 @@ function sql(query, vars) {
   for (const [name, value] of Object.entries(vars)) args.push('--set', `${name}=${value}`);
   // jsonb prints on one line, where json_agg's own text breaks between rows.
   const script = `BEGIN TRANSACTION READ ONLY;\nSELECT coalesce(jsonb_agg(q), '[]'::jsonb) FROM (\n${query}\n) q;\nCOMMIT;\n`;
-  const out = execFileSync('docker', args, { input: script, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] });
+  const out = execFileSync('docker', args, { input: script, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: CALL_MS, killSignal: 'SIGKILL' });
   return JSON.parse(out.trim().split('\n').find((line) => line.startsWith('[')) ?? '[]');
 }
 
@@ -183,7 +187,7 @@ const ROUND_COUNT = `
 SELECT count(*) AS round FROM requests request
 WHERE request.api_key_id = :'key' AND request.created_at >= :'since'`;
 // The store counts bytes by the hour. What the site's hour held before a
-// batch began is taken off again (`bytes_before` of its request.json), or a
+// batch began is taken off again (`bytes_before` of its request-pass<n>.json), or a
 // batch begun mid-hour would be charged the hour's earlier traffic.
 const SITE_BYTES = `
 SELECT coalesce(sum(usage.bytes_up + usage.bytes_down), 0)::bigint AS bytes,
@@ -289,18 +293,20 @@ async function preflight(round, site, now = new Date(), { pass = 1 } = {}) {
 /**
  * A session pinned to the site's persona: the next id until one lands on
  * it (a new session goes to the ready persona with the fewest open ones).
- * Throws when none of the ids does.
+ * Throws when none of the ids does. `batch.session` is the id asked for from
+ * before it is asked, so that whatever goes wrong the session can be closed.
  */
-async function pin(round, site, date) {
-  const tried = [];
+async function pin(round, site, date, batch) {
+  let tried = 0;
   for (const id of sessionIds(round, site, date)) {
-    const opened = await api('POST', '/v1/sessions', { body: sessionRequest(site, id), expect: [200, 201, 409] });
+    batch.session = id;
+    const opened = await still('opening the session', () => api('POST', '/v1/sessions', { body: sessionRequest(site, id), expect: [200, 201, 409] }));
     if (opened.status === 409) throw new Error(`no persona may hold a session for site ${site.index}: ${opened.body.code}`);
     if (opened.body.persona.id === site.persona) return opened.body;
-    tried.push(id);
-    await api('DELETE', `/v1/sessions/${encodeURIComponent(id)}`, { expect: [200, 204, 404] });
+    tried += 1;
+    await still('closing the session of another persona', () => closeSession(id));
   }
-  throw new Error(`no session of ${tried.length} landed on site ${site.index}'s persona`);
+  throw new Error(`no session of ${tried} landed on site ${site.index}'s persona`);
 }
 
 /** Every item of a job with its result, page by page. */
@@ -331,34 +337,65 @@ function withReader(site, options) {
 
 const closeSession = (id) => api('DELETE', `/v1/sessions/${encodeURIComponent(id)}`, { expect: [200, 204, 404] });
 
+/** The calls that end a batch, to make by hand where the runner cannot. */
+const byHand = ({ job, session }) => [
+  ...(job ? [`POST /v1/jobs/${job}/cancel`] : []),
+  ...(session ? [`DELETE /v1/sessions/${session}`] : []),
+];
+
 /**
  * Ends a batch nobody watches: cancels its crawl and closes its session,
  * each tried as patiently as a call of the watch. What cannot be done is
  * said, with the call to make by hand.
  */
-async function abandon({ job, session }) {
+async function abandon(batch) {
+  batch.over = true;
+  // The crawl may be on its way: its id is needed to cancel it.
+  const unknown = await batch.asked?.then(
+    () => false,
+    (error) => !(error instanceof RefusedError),
+  );
   const steps = [
     // An ended job answers as it stands: there is nothing left to end.
-    ...(job ? [['cancelling the crawl', `POST /v1/jobs/${job}/cancel`, () => api('POST', `/v1/jobs/${job}/cancel`)]] : []),
-    ['closing the session', `DELETE /v1/sessions/${session}`, () => closeSession(session)],
+    ...(batch.job ? [['cancelling the crawl', () => api('POST', `/v1/jobs/${batch.job}/cancel`)]] : []),
+    ...(batch.session ? [['closing the session', () => closeSession(batch.session)]] : []),
   ];
-  for (const [what, call, act] of steps) {
+  const calls = byHand(batch);
+  for (const [place, [what, act]] of steps.entries()) {
     try {
       await still(what, act);
       say(`${what}: done`);
     } catch (error) {
-      say(`WARNING: ${what} failed (${error.message}): do it by hand, ${call}`);
+      say(`WARNING: ${what} failed (${error.message}): do it by hand, ${calls[place]}`);
     }
   }
-  if (!job) say('WARNING: no answer to the crawl request came: look for a crawl of the round among the running jobs');
+  if (unknown) say('WARNING: no answer to the crawl request came: look for a crawl of the round among the running jobs');
 }
+
+const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+
+/**
+ * Rejects when the runner is told to stop (Ctrl-C, a closed terminal, a time
+ * limit), having said at once what ends the batch by hand. A second signal
+ * ends the runner on the spot.
+ */
+const toldToStop = (batch) =>
+  new Promise((_, reject) => {
+    for (const signal of SIGNALS) {
+      process.once(signal, () => {
+        say(`stopped by ${signal}: ending the batch; if this does not get to its end: ${byHand(batch).join(', ') || 'nothing was begun'}`);
+        reject(new Error(`the runner was stopped by ${signal}`));
+      });
+    }
+  });
 
 /**
  * Watches a batch to its end, or ends it, and returns why it ended. Every
  * call is made again a few times (`still`); it throws when one goes on
  * failing, and the batch then has nobody to stop it.
  */
-async function watch(round, site, pinned, { job, session }, started) {
+async function watch(round, site, pinned, batch, started) {
+  const { job, session } = batch;
   const look = () => still('the look at the crawl', async () => (await api('GET', `/v1/jobs/${job}`)).body);
   const end = windowEnd(site, started);
   const pollMs = Number(process.env.KAGE_FIELD_POLL_S ?? 60) * 1000;
@@ -368,6 +405,7 @@ async function watch(round, site, pinned, { job, session }, started) {
   for (;;) {
     await sleep(pollMs);
     let view = await look();
+    if (batch.over) return 'over';
     if (ENDED.includes(view.state)) return `${view.state}${view.crawl?.ended ? ` (${view.crawl.ended})` : ''}`;
     const now = new Date();
     let cancel = null;
@@ -379,8 +417,11 @@ async function watch(round, site, pinned, { job, session }, started) {
       if (result.persona && result.persona.id !== site.persona) cancel = `a page was read by another persona (${result.persona.id})`;
       if (BLOCKS.includes(result.outcome)) {
         const persona = await still("the look at the persona", async () => (await api('GET', `/v1/admin/personas/${site.persona}`)).body);
-        const after = afterBlock(persona, site, end);
-        if (after.until === null) say(`a block (${result.outcome}) cost the persona no cooldown; the day goes on`);
+        const shownBy = hostOf(result.final_url);
+        const after = afterBlock(persona, site, end, shownBy);
+        // Who showed the block decides where it cools the persona.
+        if (after.until === null && shownBy === null) cancel = `a block (${result.outcome}) on an address the result does not name`;
+        else if (after.until === null) say(`a block (${result.outcome}) cost the persona no cooldown; the day goes on`);
         else if (after.ends_day) cancel = `a block (${result.outcome}) cools the persona until ${after.until.toISOString()}, past the site's day`;
         else say(`a block (${result.outcome}) cools the persona until ${after.until.toISOString()}; the day goes on`);
       }
@@ -407,9 +448,10 @@ async function watch(round, site, pinned, { job, session }, started) {
         await sleep(Math.min(5000, pollMs));
         view = await look();
       }
+      if (!ENDED.includes(view.state)) say(`WARNING: the crawl is still ${view.state} five minutes after its cancel: look at it by hand, GET /v1/jobs/${job}`);
       return `cancelled by the runner: ${cancel}`;
     }
-    if (Date.now() - lastKeepalive >= keepaliveMs) {
+    if (!batch.over && Date.now() - lastKeepalive >= keepaliveMs) {
       await still('keeping the session', () => api('POST', '/v1/sessions', { body: sessionRequest(pinned, session), expect: [200, 201] }));
       lastKeepalive = Date.now();
     }
@@ -429,41 +471,61 @@ async function run(round, site, options) {
   // A control's session asks for its reader of the day by that persona's
   // country and engine, as a site's does for its own.
   const pinned = site.control ? { ...site, country: check.persona.country, engine: check.persona.engine } : site;
-  const session = await pin(round, pinned, date);
-  say(`session ${session.id} pinned to the site's persona (${session.persona.engine}, ${session.persona.country})`);
   const include = options.dom ? ['headers', 'extract', 'dom'] : ['headers', 'extract'];
-  const batch = { job: null, session: session.id };
-  let ended;
-  let bytesBefore;
-  try {
-    bytesBefore = await still("the count of the site's bytes", () => siteBytes(site, started, started));
+  const batch = { job: null, session: null, asked: null, over: false };
+  const again = () => `record ${site.index} --job ${batch.job}${options.pass > 1 ? ` --pass ${options.pass}` : ''}`;
+  const read = async () => {
+    const session = await pin(round, pinned, date, batch);
+    say(`session ${session.id} pinned to the site's persona (${session.persona.engine}, ${session.persona.country})`);
+    let begun = { started_at: started.toISOString(), bytes_before: await still("the count of the site's bytes", () => siteBytes(site, started, started)) };
+    if (batch.over) return null;
     const request = crawlRequest(round, site, { sessionId: session.id, pages: check.pages, include });
-    const created = await still('the crawl request', () =>
+    batch.asked = still('the crawl request', () =>
       api('POST', '/v1/jobs', {
         body: request,
         expect: [200, 201],
         headers: { 'idempotency-key': `${round.round}-${site.index}-${date}-p${options.pass}${options.rerun ? `-r${options.rerun}` : ''}` },
       }),
-    );
-    batch.job = created.body.id;
-    say(`crawl ${batch.job} accepted (${created.status})`);
+    ).then((created) => {
+      batch.job = created.body.id;
+      return created;
+    });
+    const created = await batch.asked;
+    say(`crawl ${batch.job} accepted (${created.status}); ends by hand with ${byHand(batch).join(', ')}`);
+    if (created.status === 200) {
+      // The crawl of an earlier run of the same batch: it began then, and the
+      // site's bytes of now hold its own.
+      const first = requestOf(site, batch.job, new Date(created.body.created_at));
+      begun = { started_at: first?.started_at ?? created.body.created_at, bytes_before: first?.bytes_before ?? null };
+    }
     const dir = join(env('KAGE_FIELD_DIR'), date, `site-${site.index}`);
-    writeJson(join(dir, 'request.json'), scrubPrivate({ ...request, session: session.id, job: batch.job, started_at: started.toISOString(), bytes_before: bytesBefore }));
-    ended = await watch(round, site, pinned, batch, started);
+    writeJson(join(dir, `request-pass${options.pass}.json`), scrubPrivate({ ...request, session: session.id, job: batch.job, ...begun }));
+    return { ended: await watch(round, site, pinned, batch, started), begun };
+  };
+  let done;
+  try {
+    done = await Promise.race([read(), toldToStop(batch)]);
   } catch (error) {
     // Nobody watches the batch any more, so it may not go on reading.
-    say(`the watch failed: ${error.message}`);
+    say(`the batch failed: ${error.message}`);
     await abandon(batch);
-    throw new Error(
-      `site ${site.index}'s batch is no longer watched${batch.job ? `; its record: \`record ${site.index} --job ${batch.job}${options.pass > 1 ? ` --pass ${options.pass}` : ''}\`` : ''}`,
-    );
+    throw new Error(batch.job ? `site ${site.index}'s batch is no longer watched; its record: \`${again()}\`` : `site ${site.index}'s batch did not begin`);
   }
-  await still('closing the session', () => closeSession(session.id));
+  // Nothing of the batch goes on from here: a signal just ends the runner.
+  for (const signal of SIGNALS) process.removeAllListeners(signal);
+  const { ended, begun } = done;
   say(`the batch ended: ${ended}`);
+  await abandon({ session: batch.session });
   // The forwarder's counts reach the store every `bandwidth.flush_interval`
   // (30 s): the last page's bytes are there after one more.
   await sleep(Number(process.env.KAGE_FIELD_FLUSH_S ?? 40) * 1000);
-  return record(round, site, { job: batch.job, session: session.id, started, ended, pass: options.pass, change: options.change, persona: check.persona, bytesBefore });
+  try {
+    return await still('the record', () =>
+      record(round, site, { job: batch.job, session: batch.session, started: new Date(begun.started_at), ended, pass: options.pass, change: options.change, persona: check.persona, bytesBefore: begun.bytes_before }),
+    );
+  } catch (error) {
+    throw new Error(`the batch ended and has no record (${error.message}): \`${again()}\``);
+  }
 }
 
 /** What `run` wrote down of a batch as it began; null when that was not here, or was another batch. */
@@ -471,10 +533,13 @@ function requestOf(site, job, created) {
   // The day is the runner's at the start; the job was made moments later.
   const dates = new Set([created, new Date(created.getTime() - 3_600_000)].map((at) => localTime(at, site.timezone).date));
   for (const date of dates) {
-    const path = join(env('KAGE_FIELD_DIR'), date, `site-${site.index}`, 'request.json');
-    if (!existsSync(path)) continue;
-    const request = JSON.parse(readFileSync(path, 'utf8'));
-    if (request.job === job) return request;
+    const dir = join(env('KAGE_FIELD_DIR'), date, `site-${site.index}`);
+    if (!existsSync(dir)) continue;
+    // One of each pass; `request.json` is how an earlier runner called it.
+    for (const name of readdirSync(dir).filter((entry) => /^request.*\.json$/.test(entry))) {
+      const request = JSON.parse(readFileSync(join(dir, name), 'utf8'));
+      if (request.job === job) return request;
+    }
   }
   return null;
 }

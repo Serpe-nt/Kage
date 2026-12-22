@@ -424,7 +424,13 @@ test('a host a page was sent to is a name the report may not carry', () => {
   assert.deepEqual(hosts, ['geo.brand.test', 'parent-group.test', 'shop.example']);
   const text = 'Decision: keep; it sends readers to parent-group.test.';
   assert.deepEqual(leaks(text, parsed), []);
-  assert.deepEqual(leaks(text, parsed, hosts), ['the name "parent-group.test"']);
+  assert.deepEqual(leaks(text, parsed, hosts), ['the name "parent-group.test"', 'the name "parent-group"']);
+  // Its owner by any host or by name alone, and one the batch never got to.
+  assert.deepEqual(leaks('login.brand.test asked; then brand', parsed, hosts), ['the name "brand.test"', 'the name "brand"']);
+  assert.deepEqual(leaks('Oddshop sells more', parsed, ['www2.oddshop.co.uk']), ['the name "oddshop"']);
+  assert.deepEqual(redirectHosts([{ pages: [], unread: [{ url: 'https://unread.test/' }] }]), ['unread.test']);
+  // A vendor is named on purpose.
+  assert.deepEqual(leaks('Blocked by datadome.', parsed, ['geo.datadome.co']), []);
 });
 
 test('a control has the same anonymous key everywhere', () => {
@@ -530,6 +536,10 @@ test('an unnamed consent dialog is a container with its own answer inside it', (
     '<div class="gdpr overlay"><div><p>Bonjour</p></div><button><span>Tout</span> <span>accepter</span></button></div>',
     '<aside class="privacy-banner"><input type="submit" value="I agree"></aside>',
     '<dialog class="js-consent"><button aria-label="Ablehnen">×</button></dialog>',
+    '<div id="cookiebanner"><button>J’accepte</button></div>',
+    '<div id="COOKIE_BANNER"><button>J&#39;accepte</button></div>',
+    '<div class="cookielaw-banner"><button>OK, tout accepter</button></div>',
+    '<div class="has-cookie-consent"><main>Text</main><div class="cookie-notice"><button>Accept</button></div></div>',
     '<div class="cookie-bar"><button>Alle Cookies akzeptieren</button></div>',
   ];
   for (const html of dialogs) assert.equal(consentIn(`<body>${html}</body>`), 'unnamed', html);
@@ -537,6 +547,11 @@ test('an unnamed consent dialog is a container with its own answer inside it', (
     // The two words stand in the page, with nothing between them.
     '<a class="cookie-settings" href="/c">Cookies</a><p>You agree to our terms. We accept cards.</p><button>Accept order</button>',
     '<body class="no-cookie-consent"><form><button>Accept</button></form></body>',
+    '<div id="app" class="has-cookie-consent page"><main>Text</main><button>Accept invitation</button></div>',
+    '<link id="cookie-notice-front-css"><button>Accept invitation</button>',
+    '<img class="cookie-icon"><button>Accept invitation</button>',
+    '<input type="hidden" id="consent-token"><button>Agree and post</button>',
+    '<svg class="cookie-icon"/><button>Accept invitation</button>',
     '<div class="cookies-recipes"><button>Agree with this review</button></div><div class="cookiecutter"><button>Accept</button></div>',
     '<div class="consent-note">By reading on you agree. <a href="/terms">Terms</a></div>',
     '<div class="cookie-note"><a href="/more">Read what you accept with cookies</a></div>',
@@ -545,6 +560,11 @@ test('an unnamed consent dialog is a container with its own answer inside it', (
     '<template><div class="cookie-banner"><button>Accept</button></div></template>',
   ];
   for (const html of none) assert.equal(consentIn(html), null, html);
+  // A page's size costs no more than its size: nested names are read once.
+  const deep = `${'<div class="cookie-x">'.repeat(20_000)}${'</div>'.repeat(20_000)}`;
+  const began = performance.now();
+  assert.equal(consentIn(deep), null);
+  assert.ok(performance.now() - began < 10_000);
 });
 
 test('a batch set aside is shown under its own heading, with why, and leaks nothing', () => {
