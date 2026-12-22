@@ -3001,6 +3001,11 @@ What the round's fixes, reviews and runs found:
 - **F294 (low):** the tests `cli.rs` and `key_cli.rs` give `kage serve` a
   port that was free a moment before, and do not say so when it is taken
   meanwhile. `proxy_cli.rs` does since [Serpe-nt/Kage#142](https://github.com/Serpe-nt/Kage/pull/142).
+- **F295 (low, by reading):** two limits of F282's fix on Firefox
+  ([Serpe-nt/Kage#139](https://github.com/Serpe-nt/Kage/pull/139)'s reviews). A window a page opens in the very moment a PDF is
+  printed can cost the PDF: none comes, never a wrong one. And a window
+  that takes the focus in the middle of a `type` step gets the rest of its
+  text until the step ends, which still says `ok`; it was so before.
 - **F296 (low, fixed by [Serpe-nt/Kage#143](https://github.com/Serpe-nt/Kage/pull/143)):** a persona's first virtual display was
   given 10 seconds, which a machine that reads its libraries for the first
   time can need; one more is started now, on another number.
@@ -3292,7 +3297,7 @@ every F number on 2026-12-21 corrected it:
 4. **Wave 2, in work since 2026-12-22, merged after 2.2.0:**
    - The http path: F26 (its cache is used now, and lost at a restart) and
      F32.
-   - What F277 and F278 leave open, F290, F292 and F293.
+   - What F277 and F278 leave open, F290, F292, F293 and F295.
    - Chromium downloads and results: F225, F260, F231, F266, and F285's
      `Tab` into the address bar.
    - The self-test and the generator: F23, F77 and F63.
