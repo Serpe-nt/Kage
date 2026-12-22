@@ -45,6 +45,16 @@ pub enum ConsentError {
         /// What is wrong.
         reason: String,
     },
+    /// A reload found the file with nothing in it: blank lines, comments,
+    /// document markers or a null alone. A writer that truncates the file
+    /// before it writes leaves it so for a moment, so a reload keeps the
+    /// recognisers in force; clearing them is written `{}` (F311, as F127
+    /// has it for `domains.yaml`).
+    #[error(
+        "consent dialogs: the file is empty; the recognisers in force stay \
+         (write `{{}}` to clear them)"
+    )]
+    EmptyOnReload,
 }
 
 /// How one consent platform's dialog is recognised and answered.
@@ -278,6 +288,14 @@ impl ConsentDialogs {
             check_list("text", "save", &text.save, MAX_CONSENT_PHRASES, 0)?;
         }
         Ok(())
+    }
+
+    /// Whether the YAML document holds nothing: no key, only blank lines,
+    /// comments and document markers, or a null (`~`, `null`). Such a file
+    /// recognises nothing at start, and a reload never puts it in the place
+    /// of recognisers in force (F311).
+    pub fn is_empty_document(text: &str) -> bool {
+        crate::yaml::is_empty_document(text)
     }
 
     /// Whether the file recognises no dialog at all.
