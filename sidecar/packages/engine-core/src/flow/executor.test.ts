@@ -1,5 +1,5 @@
 import type { CaptureOptions, FlowAction, FlowEvent, FlowPace, PageResult } from '@kage/contract';
-import { EXAMPLES } from '@kage/contract';
+import { EXAMPLES, MAX_URL_LENGTH } from '@kage/contract';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -29,7 +29,7 @@ import {
   type FlowHost,
   type PageMark,
 } from './executor.js';
-import { urlMatcher } from './url-glob.js';
+import { addressWalker, urlMatcher } from './url-glob.js';
 
 const pageResult = structuredClone(EXAMPLES['PageResult']?.[0]) as PageResult;
 const capture: CaptureOptions = {
@@ -1687,6 +1687,12 @@ describe('the address patterns of wait_for', () => {
     ['**/a{b', 'https://example.org/a{b', true],
     ['**/a}b,c', 'https://example.org/a}b,c', true],
     ['**/a,b', 'https://example.org/a,b', true],
+    ['**/{,a}{,b}/{}', 'https://example.org/b/', true],
+    ['**/{,a}{,b}/{}', 'https://example.org/ba/', false],
+    ['**/{*{a,},b}c', 'https://example.org/xac', true],
+    ['**/{*{a,},b}c', 'https://example.org/x/c', true],
+    ['*://example.org/{*{a,},b}c', 'https://example.org/x/c', false],
+    ['**/ü😀*', 'https://example.org/ü😀', true],
     // The whole address, from its first character to its last.
     ['http://fixture.kage.test/listing', listing, false],
     ['fixture.kage.test/listing?page=2', listing, true],
@@ -1723,6 +1729,37 @@ describe('the address patterns of wait_for', () => {
     ).toEqual([true, true, false]);
     // A line break is a character like any other: nothing ends early.
     expect(urlMatcher('**')('https://a.test/a\nb')).toBe(true);
+  });
+
+  it('matches no address that is longer than the contract takes, its fragment included', () => {
+    const longest = 'https://a.test/'.padEnd(MAX_URL_LENGTH, 'a');
+    for (const glob of ['**', '/*', 'a.test/*', 'https://a.test/*', '**#*', longest]) {
+      expect(urlMatcher(glob)(glob.includes('#') ? longest.replace(/a$/, '#') : longest)).toBe(
+        true,
+      );
+      expect(urlMatcher(glob)(`${longest}a`)).toBe(false);
+    }
+    expect(urlMatcher('**')(`${longest.slice(1)}#`)).toBe(true);
+    expect(urlMatcher('**')(`${longest}#`)).toBe(false);
+  });
+
+  it('compares an address with a pattern in one pass', () => {
+    const random = new SeededRandom('0'.repeat(64), 'address patterns');
+    const pick = (parts: readonly string[]) => parts[random.integer(0, parts.length - 1)] ?? '';
+    const words = ['a', 'b', '/', 'a/b', '/a', '?a=b', '&'];
+    const wildcards = ['*', '**', '{a,b}', '{,a}', '{a,{b,*}}'];
+    const begins = ['', '/', 'https://a.test', 'https://a.test/', '**/'];
+    for (let round = 0; round < 300; round += 1) {
+      const glob =
+        pick(begins) + Array.from({ length: 7 }, () => pick(words) + pick(wildcards)).join('');
+      const url = `https://a.test/${Array.from({ length: 100 }, () => pick(words)).join('')}`;
+      // For each character of the address, and for its end, the walk looks at
+      // each place of the pattern once, and a place is led to by two at most.
+      // A pattern that is an origin alone has one place more, for its slash.
+      expect(addressWalker(glob)(url).steps, glob).toBeLessThanOrEqual(
+        3 * (glob.length + 2) * (url.length + 1),
+      );
+    }
   });
 });
 

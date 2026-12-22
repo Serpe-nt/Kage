@@ -2272,8 +2272,10 @@ one. With no history the step fails after a second ("there is no page to
 go back to") instead of reporting success; keys that made the browser ask
 for the page before are waited for as long as the step has. `wait_for url`
 matches the address with a matcher of its own (`**` anything, `*`
-anything but a `/`; the fragment only when the pattern names one) and
-then waits for the document to be complete. A capture after `back`
+anything but a `/`; the fragment only when the pattern names one), in
+one pass over the address, and then waits for the document to be
+complete. An address longer than the contract takes (`MAX_URL_LENGTH`),
+its fragment included, matches no pattern. A capture after `back`
 reports the document that came back, with the status and headers it was
 first loaded with when the flow saw it arrive.
 

@@ -5818,7 +5818,7 @@
             ]
           },
           "url": {
-            "description": "Wait until the URL matches this glob.",
+            "description": "Wait until the URL matches this glob. An address longer than a `goto` may name matches none.",
             "anyOf": [
               {
                 "type": "string",

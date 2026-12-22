@@ -15,26 +15,47 @@
  * start of the address or after any `/` of it: `listing?page=2` finds
  * `https://example.org/shop/listing?page=2`, and `example.org/a` finds
  * `https://example.org/a`. The fragment of an address counts only for a
- * pattern that has a `#`.
+ * pattern that has a `#`. An address longer than `MAX_URL_LENGTH`, its
+ * fragment included, matches no pattern.
+ *
+ * An address is compared with a pattern in one pass: from character to
+ * character, the walk keeps the places of the pattern it can be at.
  */
+
+import { MAX_URL_LENGTH } from '@kage/contract';
 
 /** The start of an address that names its scheme. */
 const WITH_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
 /** A scheme and a host and nothing after them. */
 const ORIGIN_ONLY = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/?#*]+$/;
-/** Any origin, as a regular expression. */
-const ANY_ORIGIN = '[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#]*';
+/** The origin an address begins with. */
+const ORIGIN = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/?#]*/;
 
-const literal = (text: string) => text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+const SLASH = 0x2f;
+
+/** What a place takes besides a character of its own, which is its code unit. */
+const NOTHING = -1;
+const ANYTHING = -2;
+const ANYTHING_BUT_A_SLASH = -3;
+/** What stands for a character after the last one of an address: no place takes it. */
+const THE_END = -4;
+
+/** The places of a pattern: before each of its characters, and at its end, which is the last. */
+interface Places {
+  /** The code unit each takes, which leads to the next place, or one of the above. A wildcard stays where it is. */
+  readonly takes: Int32Array;
+  /** The places the walk is at as well when it is at one, without a character of the address: all further on. */
+  readonly leadsTo: readonly (readonly number[])[];
+}
 
 /** Which braces of a pattern have a partner: one without is a character like any other. */
-function pairedBraces(characters: readonly string[]): Set<number> {
+function pairedBraces(pattern: string): Set<number> {
   const paired = new Set<number>();
   const open: number[] = [];
-  for (const [index, character] of characters.entries()) {
-    if (character === '{') {
+  for (let index = 0; index < pattern.length; index += 1) {
+    if (pattern[index] === '{') {
       open.push(index);
-    } else if (character === '}') {
+    } else if (pattern[index] === '}') {
       const start = open.pop();
       if (start !== undefined) {
         paired.add(start).add(index);
@@ -44,34 +65,122 @@ function pairedBraces(characters: readonly string[]): Set<number> {
   return paired;
 }
 
-/** Writes a glob as the source of a regular expression. */
-function translate(glob: string): string {
-  const characters = Array.from(glob);
-  const paired = pairedBraces(characters);
-  let source = '';
-  let depth = 0;
-  for (let index = 0; index < characters.length; index += 1) {
-    const character = characters[index] ?? '';
+/** Reads a pattern. */
+function placesOf(pattern: string): Places {
+  const takes = new Int32Array(pattern.length + 1).fill(NOTHING);
+  const leadsTo: number[][] = Array.from({ length: takes.length }, () => []);
+  const paired = pairedBraces(pattern);
+  /** The open braces around the character: where each leads to, and the commas between its alternatives. */
+  const around: { readonly alternatives: number[]; readonly commas: number[] }[] = [];
+  let index = 0;
+  while (index < pattern.length) {
+    const place = index;
+    const character = pattern[place];
+    const inside = around.at(-1);
+    index += 1;
     if (character === '*') {
-      let stars = 1;
-      while (characters[index + 1] === '*') {
-        stars += 1;
+      takes[place] = ANYTHING_BUT_A_SLASH;
+      while (pattern[index] === '*') {
+        takes[place] = ANYTHING;
         index += 1;
       }
-      source += stars > 1 ? '.*' : '[^/]*';
-    } else if (character === '{' && paired.has(index)) {
-      source += '(?:';
-      depth += 1;
-    } else if (character === '}' && paired.has(index)) {
-      source += ')';
-      depth -= 1;
-    } else if (character === ',' && depth > 0) {
-      source += '|';
+      leadsTo[place] = [index];
+    } else if (character === '{' && paired.has(place)) {
+      const alternatives = [index];
+      leadsTo[place] = alternatives;
+      around.push({ alternatives, commas: [] });
+    } else if (character === ',' && inside !== undefined) {
+      inside.alternatives.push(index);
+      inside.commas.push(place);
+    } else if (character === '}' && inside !== undefined) {
+      for (const end of [...inside.commas, place]) {
+        leadsTo[end] = [index];
+      }
+      around.pop();
     } else {
-      source += literal(character);
+      takes[place] = pattern.charCodeAt(place);
     }
   }
-  return source;
+  return { takes, leadsTo };
+}
+
+/** What a walk over an address found. */
+export interface AddressWalk {
+  /** Whether the address matches the pattern. */
+  readonly matches: boolean;
+  /** How often the walk looked at a place of the pattern, or from one to another it leads to. */
+  readonly steps: number;
+}
+
+/**
+ * Compiles an address pattern.
+ *
+ * @returns a function that walks over an address, as the browser reports it,
+ *   and says whether it matches and in how many steps that was found.
+ */
+export function addressWalker(glob: string): (url: string) => AddressWalk {
+  const onAnyOrigin = glob.startsWith('/');
+  const withScheme = WITH_SCHEME.test(glob);
+  const afterAnySlash = !onAnyOrigin && !withScheme && !glob.startsWith('*');
+  const withFragment = glob.includes('#');
+  // The browser writes an address without a path with its slash.
+  const { takes, leadsTo } = placesOf(ORIGIN_ONLY.test(glob) ? `${glob}/` : glob);
+
+  return (url) => {
+    if (url.length > MAX_URL_LENGTH) {
+      return { matches: false, steps: 0 };
+    }
+    const fragment = withFragment ? -1 : url.indexOf('#');
+    const end = fragment === -1 ? url.length : fragment;
+    let at = 0;
+    if (onAnyOrigin) {
+      const origin = ORIGIN.exec(url);
+      if (origin === null) {
+        return { matches: false, steps: 0 };
+      }
+      at = origin[0].length;
+    }
+
+    /** Whether the walk is at each place, before this character of the address and before the next. */
+    let here = new Uint8Array(takes.length);
+    let next = new Uint8Array(takes.length);
+    here[0] = 1;
+    let steps = 0;
+    for (;;) {
+      const unit = at < end ? url.charCodeAt(at) : THE_END;
+      let goesOn = false;
+      for (let place = 0; place < takes.length; place += 1) {
+        steps += 1;
+        if (here[place] === 0) {
+          continue;
+        }
+        const taken = takes[place];
+        if (taken === unit) {
+          next[place + 1] = 1;
+          goesOn = true;
+          continue;
+        }
+        if (taken === ANYTHING || (taken === ANYTHING_BUT_A_SLASH && unit !== SLASH)) {
+          next[place] = 1;
+          goesOn = true;
+        }
+        for (const further of leadsTo[place] ?? []) {
+          steps += 1;
+          here[further] = 1;
+        }
+      }
+      if (at === end) {
+        return { matches: here[takes.length - 1] === 1, steps };
+      }
+      if (afterAnySlash && unit === SLASH) {
+        next[0] = 1;
+      } else if (!goesOn && !afterAnySlash) {
+        return { matches: false, steps };
+      }
+      [here, next] = [next, here.fill(0)];
+      at += 1;
+    }
+  };
 }
 
 /**
@@ -80,17 +189,6 @@ function translate(glob: string): string {
  * @returns a function that says whether an address, as the browser reports it, matches.
  */
 export function urlMatcher(glob: string): (url: string) => boolean {
-  let prefix = '';
-  let pattern = glob;
-  if (glob.startsWith('/')) {
-    prefix = ANY_ORIGIN;
-  } else if (WITH_SCHEME.test(glob)) {
-    // The browser writes an address without a path with its slash.
-    pattern = ORIGIN_ONLY.test(glob) ? `${glob}/` : glob;
-  } else if (!glob.startsWith('*')) {
-    prefix = '(?:.*/)?';
-  }
-  const expression = new RegExp(`^${prefix}${translate(pattern)}$`, 's');
-  const withFragment = glob.includes('#');
-  return (url) => expression.test(withFragment ? url : (url.split('#')[0] ?? ''));
+  const walk = addressWalker(glob);
+  return (url) => walk(url).matches;
 }

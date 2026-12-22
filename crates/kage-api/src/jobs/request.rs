@@ -278,7 +278,8 @@ pub(crate) struct WaitForStep {
     #[schema(min_length = 1, max_length = 1000)]
     pub(crate) selector: Option<String>,
     /// Until the page's address matches this pattern: `**` is anything,
-    /// `*` anything but a `/`, everything else is itself.
+    /// `*` anything but a `/`, everything else is itself. An address longer
+    /// than a `goto` may name matches none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(max_length = 2000)]
     pub(crate) url: Option<String>,

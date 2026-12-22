@@ -8072,7 +8072,7 @@
               "string",
               "null"
             ],
-            "description": "Until the page's address matches this pattern: `**` is anything,\n`*` anything but a `/`, everything else is itself.",
+            "description": "Until the page's address matches this pattern: `**` is anything,\n`*` anything but a `/`, everything else is itself. An address longer\nthan a `goto` may name matches none.",
             "maxLength": 2000
           }
         },

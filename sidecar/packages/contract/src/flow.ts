@@ -90,7 +90,9 @@ export const WaitForActionSchema = step(
       .max(2000)
       .nullable()
       .optional()
-      .describe('Wait until the URL matches this glob.'),
+      .describe(
+        'Wait until the URL matches this glob. An address longer than a `goto` may name matches none.',
+      ),
     network_idle: z
       .boolean()
       .nullable()
