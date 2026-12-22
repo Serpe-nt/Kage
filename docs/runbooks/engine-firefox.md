@@ -713,7 +713,8 @@ to `user-data`, not inside it): the status and every field but
 pages answered last, none answered more than 30 days ago (Firefox drops a
 cached page by the room its cache needs, not by age, and a page left a
 month is rarely still there; where it is, a dropped head costs only the
-wire's `304`). It is read when the context opens and written whole (to a
+wire's `304`), and none larger than 64 KiB, its names and values together,
+which costs the same. It is read when the context opens and written whole (to a
 new file, then renamed) when it closes. A `304` is reported as the kept
 status with the kept head brought up to date by the 304's fields (RFC 9111
 §3.2), as Chrome's debugger reports it, except those Firefox itself never

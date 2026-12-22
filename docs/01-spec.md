@@ -4194,11 +4194,12 @@ As built (the OpenAPI document is the contract):
   (`ETag`, `Last-Modified`), without `Set-Cookie` and the fields of one
   connection, in the persona's profile (`kept-heads.json`, beside the
   browser's own cache that holds the same head; the 300 pages answered
-  last, none answered more than 30 days ago; read when the context opens,
+  last, none answered more than 30 days ago, none larger than 64 KiB, its
+  names and values together; read when the context opens,
   written whole when it closes, never through a page, never sent
-  anywhere). A Firefox page whose head is not kept (the file was lost, or
-  the page was kept before 2.0.4) is the wire's `304` with its own
-  fields: a status Kage cannot know is not guessed. Before 2.0.4 Chrome
+  anywhere). A Firefox page whose head is not kept (it is larger than
+  64 KiB, the file was lost, or the page was kept before 2.0.4) is the
+  wire's `304` with its own fields: a status Kage cannot know is not guessed. Before 2.0.4 Chrome
   said `200` with the 304's fields, no `Content-Type` among them, and
   Firefox `304`.
 - The body of a page the browser revalidated is the kept page's, in both
