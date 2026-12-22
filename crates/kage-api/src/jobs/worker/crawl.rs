@@ -77,6 +77,9 @@ use crate::resolve::guard;
 /// A sitemap file that waits to be read.
 const WAITING: &str = "waiting";
 
+/// The state of a sitemap file that is listed and not asked for.
+const NOT_READ: &str = "not_read";
+
 /// What came back from the scheduler.
 enum Back {
     /// A page of the crawl.
@@ -435,6 +438,109 @@ fn tab_after(tab: &mut Vec<u64>, seq: u64, landed: TabLanding, back_limit: usize
 /// A page as the crawl takes it from a fetch that got it.
 fn page_of(report: &FetchReport, asked: &Url) -> PageRead {
     page_read(report.reading.as_ref(), asked)
+}
+
+/// The most files of a site that are listed as `not_read`: what a site has
+/// beyond `crawl.max_sitemaps` is shown up to here.
+const NOT_READ_LISTED: usize = 1_000;
+
+/// The sitemap files a crawl lists, open for more of one site. The list is
+/// gone through once, when it is opened.
+struct SiteFiles<'a> {
+    sitemaps: &'a mut Vec<SitemapView>,
+    site: &'a str,
+    /// The address of every file listed, of any site.
+    known: HashSet<String>,
+    /// How many files of the site are listed, and how many of them are a
+    /// `robots.txt` or are not read.
+    all: usize,
+    robots: usize,
+    not_read: usize,
+}
+
+impl<'a> SiteFiles<'a> {
+    fn open(sitemaps: &'a mut Vec<SitemapView>, site: &'a str) -> Self {
+        let mut files = Self {
+            known: HashSet::with_capacity(sitemaps.len()),
+            site,
+            all: 0,
+            robots: 0,
+            not_read: 0,
+            sitemaps,
+        };
+        for at in 0..files.sitemaps.len() {
+            files.count(at);
+        }
+        files
+    }
+
+    /// Takes the file at a place of the list into account.
+    fn count(&mut self, at: usize) {
+        #[cfg(test)]
+        tests::LOOKED_AT.with(|looked| looked.set(looked.get() + 1));
+        let one = &self.sitemaps[at];
+        if one.site == self.site {
+            self.all += 1;
+            self.robots += usize::from(one.url.ends_with(ROBOTS_PATH));
+            self.not_read += usize::from(one.state == NOT_READ);
+        }
+        self.known.insert(one.url.clone());
+    }
+
+    /// How many files of the site are listed, its `robots.txt` not counted.
+    const fn sitemaps(&self) -> usize {
+        self.all - self.robots
+    }
+
+    /// Lists a file of the site in a state, unless the list has it.
+    fn add(&mut self, url: &Url, state: &str) -> bool {
+        if self.known.contains(url.as_str()) {
+            return false;
+        }
+        self.sitemaps.push(SitemapView {
+            site: self.site.to_owned(),
+            url: url.to_string(),
+            state: state.to_owned(),
+            urls: 0,
+        });
+        self.count(self.sitemaps.len() - 1);
+        true
+    }
+
+    /// Lists what an index of the site names, the first of them to be read
+    /// until the site has `most` files, and says how many were listed. A
+    /// sitemap of another site is that site's.
+    fn add_index<'u>(&mut self, urls: impl IntoIterator<Item = &'u Url>, most: usize) -> u64 {
+        let mut taken = 0;
+        for url in urls {
+            let state = if self.all < most {
+                WAITING
+            } else if self.not_read < NOT_READ_LISTED {
+                NOT_READ
+            } else {
+                break;
+            };
+            if site::of(url).as_deref() == Some(self.site) && self.add(url, state) {
+                taken += 1;
+            }
+        }
+        taken
+    }
+
+    /// Lists sitemaps to be read until the site has `most` of them, its
+    /// `robots.txt` not counted, and says how many were listed.
+    fn add_named<'u>(&mut self, urls: impl IntoIterator<Item = &'u Url>, most: usize) -> u64 {
+        let mut named = 0;
+        for url in urls {
+            if self.sitemaps() >= most {
+                break;
+            }
+            if site::of(url).as_deref() == Some(self.site) && self.add(url, WAITING) {
+                named += 1;
+            }
+        }
+        named
+    }
 }
 
 /// One crawl in the hands of its runner.
@@ -1569,9 +1675,9 @@ impl Crawl {
             self.note_sitemap(file, "sitemap_unreadable", 0);
             return;
         };
-        let mut taken = 0_u64;
         match read.kind {
             sitemap::Kind::Pages => {
+                let mut taken = 0_u64;
                 for entry in &read.entries {
                     if self
                         .frontier
@@ -1585,50 +1691,20 @@ impl Crawl {
             }
             sitemap::Kind::Index => {
                 let most = usize::try_from(config.max_sitemaps).unwrap_or(usize::MAX);
-                for entry in &read.entries {
-                    let sitemaps = &mut self.kept.progress.sitemaps;
-                    // A sitemap of another site is that site's.
-                    if site::of(&entry.url).as_deref() != Some(site)
-                        || sitemaps.iter().any(|one| one.url == entry.url.as_str())
-                    {
-                        continue;
-                    }
-                    let of_site = sitemaps.iter().filter(|one| one.site == site).count();
-                    sitemaps.push(SitemapView {
-                        site: site.to_owned(),
-                        url: entry.url.to_string(),
-                        state: if of_site < most { WAITING } else { "not_read" }.to_owned(),
-                        urls: 0,
-                    });
-                    taken += 1;
-                }
+                let taken = SiteFiles::open(&mut self.kept.progress.sitemaps, site)
+                    .add_index(read.entries.iter().map(|entry| &entry.url), most);
                 self.note_sitemap(file, "index", taken);
             }
         }
     }
 
-    /// Adds a sitemap of a site to those that wait to be read, when the
-    /// crawl does not know it and the site has not as many as it may.
-    /// Returns whether it was added.
-    fn add_sitemap(&mut self, runner: &Runner, site: &str, url: &Url) -> bool {
+    /// Adds sitemaps of a site to those that wait to be read, when the
+    /// crawl does not know them and the site has not as many as it may.
+    /// Returns how many were added.
+    fn add_sitemaps(&mut self, runner: &Runner, site: &str, urls: &[Url]) -> u64 {
         let most =
             usize::try_from(runner.work.state.config().crawl.max_sitemaps).unwrap_or(usize::MAX);
-        let sitemaps = &mut self.kept.progress.sitemaps;
-        // The robots.txt itself is no sitemap of the site.
-        let of_site = sitemaps
-            .iter()
-            .filter(|one| one.site == site && !one.url.ends_with(ROBOTS_PATH))
-            .count();
-        if of_site >= most || sitemaps.iter().any(|one| one.url == url.as_str()) {
-            return false;
-        }
-        sitemaps.push(SitemapView {
-            site: site.to_owned(),
-            url: url.to_string(),
-            state: WAITING.to_owned(),
-            urls: 0,
-        });
-        true
+        SiteFiles::open(&mut self.kept.progress.sitemaps, site).add_named(urls, most)
     }
 
     /// Takes the `robots.txt` of a seed's origin that came back: the
@@ -1649,22 +1725,16 @@ impl Crawl {
         let guess = origin.join("/sitemap.xml").ok();
         let (state, named, guessed) = match read {
             Ok(RobotsRead::Read { found, sitemaps }) => {
-                let mut named = 0_u64;
-                for sitemap in &sitemaps {
-                    // A sitemap of another site is that site's.
-                    let Ok(url) = Url::parse(sitemap) else {
-                        continue;
-                    };
-                    if site::of(&url).as_deref() == Some(site.as_str())
-                        && self.add_sitemap(runner, &site, &url)
-                    {
-                        named += 1;
-                    }
-                }
+                // A sitemap of another site is that site's.
+                let urls: Vec<Url> = sitemaps
+                    .iter()
+                    .filter_map(|sitemap| Url::parse(sitemap).ok())
+                    .collect();
+                let named = self.add_sitemaps(runner, &site, &urls);
                 (if found { "read" } else { "missing" }, named, named == 0)
             }
             // The site's policy leaves the file alone by now.
-            Ok(RobotsRead::NotAsked) => ("not_read", 0, true),
+            Ok(RobotsRead::NotAsked) => (NOT_READ, 0, true),
             Ok(RobotsRead::Unreachable { until }) => {
                 if self.robots_mode(runner, &origin) == RobotsMode::Enforce {
                     // Nothing of the origin is asked for until the file
@@ -1704,7 +1774,7 @@ impl Crawl {
         };
         self.note_sitemap(file, state, named);
         if guessed && let Some(guess) = guess {
-            self.add_sitemap(runner, &site, &guess);
+            self.add_sitemaps(runner, &site, &[guess]);
         }
         self.persist(runner).await
     }
@@ -2242,7 +2312,7 @@ impl Crawl {
                 }
                 for one in &mut self.kept.progress.sitemaps {
                     if one.state == WAITING {
-                        "not_read".clone_into(&mut one.state);
+                        NOT_READ.clone_into(&mut one.state);
                     }
                 }
                 // A crawl that was stopped before it was through says
@@ -2436,6 +2506,8 @@ fn next_to_send(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use chrono::{TimeZone, Utc};
     use kage_browser::contract::{EXAMPLES_JSON, PageResult};
     use kage_core::domain::{FrontierEntry, FrontierSource, FrontierState};
@@ -2443,10 +2515,125 @@ mod tests {
     use kage_crawl::frontier::{Left, Source, State};
     use kage_crawl::scope::Skip;
     use serde_json::{Value, json};
+    use url::Url;
 
     use super::{
-        Came, TabLanding, entry_at, entry_of, next_to_send, position, scroll_of, tab_after,
+        Came, NOT_READ, NOT_READ_LISTED, SiteFiles, SitemapView, TabLanding, WAITING, entry_at,
+        entry_of, next_to_send, position, scroll_of, tab_after,
     };
+
+    thread_local! {
+        /// How many listed files this thread looked at ([`SiteFiles`]).
+        pub(super) static LOOKED_AT: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn listed(site: &str, url: &str, state: &str) -> SitemapView {
+        SitemapView {
+            site: site.to_owned(),
+            url: url.to_owned(),
+            state: state.to_owned(),
+            urls: 0,
+        }
+    }
+
+    fn addresses(urls: &[&str]) -> Vec<Url> {
+        urls.iter().map(|url| Url::parse(url).unwrap()).collect()
+    }
+
+    #[test]
+    fn an_index_lists_each_file_of_its_site_once_and_the_first_are_read() {
+        let mut sitemaps = vec![
+            listed("example.org", "https://example.org/robots.txt", "read"),
+            listed("other.example", "https://other.example/a.xml", WAITING),
+            listed("example.org", "https://example.org/index.xml", WAITING),
+        ];
+        let urls = addresses(&[
+            "https://example.org/a.xml",
+            "https://example.org/index.xml",
+            "https://other.example/b.xml",
+            "https://example.org/a.xml",
+            "https://maps.example.org/a.xml",
+            "https://example.org/c.xml",
+            "https://example.org/c.xml",
+        ]);
+        // The site's robots.txt is one of its files here.
+        let taken = SiteFiles::open(&mut sitemaps, "example.org").add_index(&urls, 4);
+        assert_eq!(taken, 3);
+        assert_eq!(
+            sitemaps[3..],
+            [
+                listed("example.org", "https://example.org/a.xml", WAITING),
+                listed("example.org", "https://maps.example.org/a.xml", WAITING),
+                listed("example.org", "https://example.org/c.xml", NOT_READ),
+            ]
+        );
+    }
+
+    #[test]
+    fn what_a_robots_txt_names_is_listed_until_the_site_has_enough() {
+        let mut sitemaps = vec![listed(
+            "example.org",
+            "https://example.org/robots.txt",
+            WAITING,
+        )];
+        let urls = addresses(&[
+            "https://example.org/a.xml",
+            "https://other.example/b.xml",
+            "https://example.org/a.xml",
+            "https://example.org/b.xml",
+            "https://example.org/c.xml",
+        ]);
+        // Here the robots.txt itself does not count.
+        let named = SiteFiles::open(&mut sitemaps, "example.org").add_named(&urls, 2);
+        assert_eq!(named, 2);
+        assert_eq!(
+            sitemaps[1..],
+            [
+                listed("example.org", "https://example.org/a.xml", WAITING),
+                listed("example.org", "https://example.org/b.xml", WAITING),
+            ]
+        );
+        let again = SiteFiles::open(&mut sitemaps, "example.org").add_named(&urls, 2);
+        assert_eq!((again, sitemaps.len()), (0, 3));
+    }
+
+    #[test]
+    fn what_a_site_has_beyond_its_limit_is_listed_up_to_an_end() {
+        let index = |name: &str| -> Vec<Url> {
+            (0..NOT_READ_LISTED * 2)
+                .map(|n| Url::parse(&format!("https://example.org/{name}/{n}.xml")).unwrap())
+                .collect()
+        };
+        let mut sitemaps = Vec::new();
+        LOOKED_AT.set(0);
+        let taken = SiteFiles::open(&mut sitemaps, "example.org").add_index(&index("a"), 10);
+        let most = NOT_READ_LISTED + 10;
+        assert_eq!(sitemaps.len(), most);
+        assert_eq!(usize::try_from(taken).unwrap(), most);
+        assert_eq!(LOOKED_AT.get(), most);
+        assert_eq!(
+            sitemaps.iter().filter(|one| one.state == WAITING).count(),
+            10
+        );
+
+        // Whatever the files are called.
+        let mut named = Vec::new();
+        let robots: Vec<Url> = (0..NOT_READ_LISTED * 2)
+            .map(|n| Url::parse(&format!("https://example.org/{n}/robots.txt")).unwrap())
+            .collect();
+        SiteFiles::open(&mut named, "example.org").add_index(&robots, 10);
+        assert_eq!(named.len(), most);
+
+        // A further index of the site adds nothing, one of another site its
+        // own files; each looks at what is listed once.
+        LOOKED_AT.set(0);
+        let more = SiteFiles::open(&mut sitemaps, "example.org").add_index(&index("b"), 10);
+        assert_eq!((more, sitemaps.len(), LOOKED_AT.get()), (0, most, most));
+        LOOKED_AT.set(0);
+        let other = addresses(&["https://other.example/a.xml"]);
+        let more = SiteFiles::open(&mut sitemaps, "other.example").add_index(&other, 10);
+        assert_eq!((more, LOOKED_AT.get()), (1, most + 1));
+    }
 
     /// Review of #109: the page to send again is the first that does not
     /// wait by itself and whose place is free; one whose place is busy

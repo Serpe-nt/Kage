@@ -3201,7 +3201,8 @@ file and shows nothing of it: `sitemap_unreadable`; a file a browser
 saved and showed nothing of is no empty page, and turns nobody away).
 Each file is a typed navigation through the scheduler in the scout's
 browser, `/sitemap.xml` and what an index names of the same site, at most
-`crawl.max_sitemaps` (10) files per site and `crawl.max_sitemap_urls`
+`crawl.max_sitemaps` (10) files per site (up to 1000 further ones are
+listed as `not_read`) and `crawl.max_sitemap_urls`
 (50 000) addresses per file, in the scout's own window (the sidecar
 returns the file as the server sent it, `capture.raw`). At level 0 the
 plain client asks for each file from the site's plain exit (§25), and the
