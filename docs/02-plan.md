@@ -974,7 +974,8 @@ image `kage-dev:m11` stays for M12. No live check was run.
   again inside the cache's lifetime visits every page again; an
   all-or-nothing replay of an identical crawl is the stealth-neutral way
   to serve it.
-- **F53 (M13, observe):** `Crawl-delay` is a floor per persona and host,
+- **F53 (M13, observe; a redirect's target is checked since
+  [Serpe-nt/Kage#124](https://github.com/Serpe-nt/Kage/pull/124)):** `Crawl-delay` is a floor per persona and host,
   not per site; two visitors of one site may land closer than the delay
   from two addresses. A redirect's target is not checked against
   `robots.txt`. A fetch that ends `robots_denied` costs a page of the
@@ -1116,7 +1117,8 @@ merged branches on GitHub.
   (`cargo mutants --in-diff`) or a weekly job on a larger runner. The
   release workflow pushes an image before Trivy scans it; scan before
   the push.
-- **F59 (M13, measure):** whether `min_dwell` should bound a persona's
+- **F59 (M13, measure; `min_dwell` bounds a persona's own dwell since
+  [Serpe-nt/Kage#124](https://github.com/Serpe-nt/Kage/pull/124)):** whether `min_dwell` should bound a persona's
   own dwell too (a draw of 600 ms was seen on a page that fit its
   window); whether a first look before the hand moves belongs in the
   motor profile (the hand moves 100 to 400 ms after a load, two frames
@@ -1524,7 +1526,7 @@ Debian layer kept an old `libbrotli1`); a hold must reach the owner
 before the tag.
 
 **Follow-ups raised by M16** (after 2.0.0)
-- **F76:** the 56 schemas whose always-sent response members are
+- **F76 (fixed by [Serpe-nt/Kage#123](https://github.com/Serpe-nt/Kage/pull/123)):** the 56 schemas whose always-sent response members are
   optional in the OpenAPI document (220 nullable, not required,
   properties; request fields among them where optional is right).
 - **F77:** the sidecar's self-test report of a page that could not be
@@ -1532,9 +1534,9 @@ before the tag.
   a report that read no page should not say it passed.
 - **F78:** nothing tests that the issue forms render; GitHub shows a
   broken form as plain text, seen on the first new issue.
-- **F79:** `kage persona list` under `docker compose exec` prints a pool
+- **F79 (fixed by [Serpe-nt/Kage#123](https://github.com/Serpe-nt/Kage/pull/123)):** `kage persona list` under `docker compose exec` prints a pool
   INFO line on stdout before the table.
-- **F67 stands** (after 2.0.0): pipeline refusals in
+- **F67** (after 2.0.0; fixed by [Serpe-nt/Kage#123](https://github.com/Serpe-nt/Kage/pull/123)): pipeline refusals in
   `kage_scheduler_refusals_total`.
 - **F80 (fixed by [Serpe-nt/Kage#61](https://github.com/Serpe-nt/Kage/pull/61)):** `setxkbmap`'s 10 s timeout on a loaded runner (a longer
   timeout or one retry for the layout step).
@@ -1796,7 +1798,7 @@ order of severity (the report's "Proposed plan items" names the rows):
   the changelog's dates, `docker compose` commands with their file, the
   pacing "that never fetches", D2, D4, D17 and D38 marked as replaced,
   the first-start sizes (docs-01, policy-05, docs-03 to docs-09).
-- **F146 (high, open; its cure is [Serpe-nt/Kage#128](https://github.com/Serpe-nt/Kage/pull/128)):** a scripted page a few thousand elements deep cannot
+- **F146 (high, fixed by [Serpe-nt/Kage#128](https://github.com/Serpe-nt/Kage/pull/128), after 2.1.0; ADR 0016):** a scripted page a few thousand elements deep cannot
   tie up a Chromium persona: the sidecar hands the document back, or the
   fetch ends with a typed outcome, within a bound; today Chromium's
   sidecar does not answer the navigation of a page whose script nests
@@ -2864,6 +2866,19 @@ What the round's fixes, reviews and runs found:
   same (8 of 10 looks told it, the keyboard and no driver). The test now
   takes what the page hears up to the type step and accepts the pointer's
   come-back whole or not at all on Firefox (spec §10.5).
+- **F288 (low, fixed after 2.1.0):** a unit test of Firefox's prints (F262)
+  wanted two readings of one clock to be the same millisecond, and failed
+  once on CI ([Serpe-nt/Kage#139](https://github.com/Serpe-nt/Kage/pull/139)). It wants them in order now, within a second.
+- **F289 (low):** a job's page that ends `redirect_scout` while no other
+  persona for it is ready makes the job hold every page of that site,
+  though only this page has to avoid the scout: `alone` in the pipeline
+  looks at the personas that tried the page, and a stop at a redirect
+  names none. Pages wait longer; none goes to a wrong persona (found by
+  the level 1 lane, 2026-12-22, by reading).
+- **F290 (low):** a page that opens an app's link (`tel:`, `zoommtg:`)
+  before its own `load` never gets that `load`, in both engines, so the
+  attempt runs to its timeout with the page's status 200 (found by the
+  lane of F53's second part, 2026-12-22).
 
 ---
 
@@ -2975,33 +2990,33 @@ every F number on 2026-12-21 corrected it:
 
 ### What remains
 
-1. **In flight, held until 2.1.0 was out:**
-   - [Serpe-nt/Kage#123](https://github.com/Serpe-nt/Kage/pull/123): F87,
-     F67, F76 and F79. F87 follows the owner's ruling of 2026-10-25: no
-     limits per persona per query; the caller decides, and is told. The
-     accept response says when the asked volume is more than its visitors
-     read in a day at the pacing in force.
-   - [Serpe-nt/Kage#124](https://github.com/Serpe-nt/Kage/pull/124): F53's
-     redirect check, F59's floor and F83. The owner's decisions of
-     2026-12-20 on it:
-     - F59: "Yes, put it in";
-     - F83: "Yes, and note it in D35".
-   - [Serpe-nt/Kage#128](https://github.com/Serpe-nt/Kage/pull/128):
-     F146's cure (ADR 0016).
-   - Level 1 for Firefox (F30).
-2. **Wave 1, each lane a pull request of its own:**
-   - Firefox windows and focus: F281 (medium), F282, F271, F279 and F287.
-   - Loads and results: F235 (medium), F276, F277, F273, F265, F278 and
-     F226.
-   - Typing:
-     - F228 (medium, fingerprint-critical) alone;
-     - then F229 and F270.
-   - The store and the server: F127 (medium), F227, F267, F269, F8 and
-     F236.
-   - Consent: F89.
+1. **Merged after 2.1.0, for the next release (2026-12-21 and 22):**
+   - [Serpe-nt/Kage#123](https://github.com/Serpe-nt/Kage/pull/123): F87, F67, F76 and F79. F87 follows the owner's ruling of
+     2026-10-25: no limits per persona per query; the caller decides, and
+     is told. The accept response says when the asked volume is more than
+     its visitors read in a day at the pacing in force.
+   - [Serpe-nt/Kage#133](https://github.com/Serpe-nt/Kage/pull/133), with [Serpe-nt/Kage#134](https://github.com/Serpe-nt/Kage/pull/134) in it: F281, F271, F279 and F287; F235,
+     F276, F273, F265, F226, and F277 in part.
+   - [Serpe-nt/Kage#128](https://github.com/Serpe-nt/Kage/pull/128), with [Serpe-nt/Kage#135](https://github.com/Serpe-nt/Kage/pull/135) and [Serpe-nt/Kage#124](https://github.com/Serpe-nt/Kage/pull/124) in it: F146's cure (ADR 0016);
+     F228; F53's redirect check, F59's floor ("Yes, put it in") and F83
+     ("Yes, and note it in D35"; the owner, 2026-12-20).
+   - [Serpe-nt/Kage#137](https://github.com/Serpe-nt/Kage/pull/137), with [Serpe-nt/Kage#136](https://github.com/Serpe-nt/Kage/pull/136) in it: F127, F227, F267, F269, F8 and F236;
+     F229 and F270.
+   - [Serpe-nt/Kage#138](https://github.com/Serpe-nt/Kage/pull/138), with [Serpe-nt/Kage#131](https://github.com/Serpe-nt/Kage/pull/131) in it: consent dialogs (F89, ADR 0018, D56);
+     level 1 for Firefox with F30 and F18 (ADR 0017, D55), and its patch
+     of BoringSSL (ADR 0022).
+2. **In flight:**
+   - [Serpe-nt/Kage#139](https://github.com/Serpe-nt/Kage/pull/139): F282 (ADR 0021, D59). The owner allowed a third driver
+     statement on 2026-12-22 ("Add the statement"), and then had it wait:
+     where a page opens a window that closes as it loads, the page heard
+     nothing of it once in about 45 openings, which a stock Firefox never
+     showed ("Close the gap first").
+   - F53's second part: Kage judges the documents a tab reaches by a
+     script, too, and a crawl does not go back in a tab over an address it
+     may not ask for (contract 1.11.0).
 3. **What the field campaign found:**
-   - **F89:** the behaviour engine answers a consent dialog by hand before
-     its first scroll:
+   - **F89 (done):** the behaviour engine answers a consent dialog by hand
+     before its first scroll:
      - it rejects non-essential by default, or accepts where a site's
        policy says so;
      - the answer is kept in the persona's profile, so the next visit
@@ -3024,11 +3039,14 @@ every F number on 2026-12-21 corrected it:
        `a_page_whose_head_outgrows_a_mebibyte_is_judged_by_its_body`
        pins the 1 MiB soft-block verdict that F88 replaces.
 4. **Wave 2, after wave 1's lanes free the machine:**
+   - The http path: F26 (its cache is used now, and lost at a restart) and
+     F32.
+   - What F277 and F278 leave open, and F290.
    - Chromium downloads and results: F225, F260, F231, F266, and F285's
      `Tab` into the address bar.
    - The self-test and the generator: F23, F77 and F63.
-   - Jobs and the scheduler: F268, F283, F40, F88, F230, and F285's parts
-     in Rust. Then F90's second half, once #124 is in.
+   - Jobs and the scheduler: F268, F283, F289, F40, F88, F230, F285's parts
+     in Rust, and F90's second half.
    - Proxies: F70, F72, F73 and F74.
    - CI, the harness and the documents:
      - F284, F78, F84, F275 and F94;
@@ -3036,8 +3054,8 @@ every F number on 2026-12-21 corrected it:
      - F199's check of the Jaeger pin;
      - F25's documented spread.
    - F14's milestone and its ADR.
-   - F64, after consent.
-   - F285's Chrome that dies about 190 ms after it started, after #128.
+   - F64, now that consent is in.
+   - F285's Chrome that dies about 190 ms after it started.
    - The Camoufox and Chrome majors, as upstream publishes them.
 5. **Waiting for what Kage cannot make itself:**
    - **Real-site data:** F31, F41, F56, F61, F62 and F222.
@@ -3051,7 +3069,7 @@ released images, by a session the owner starts, with F94 (the runner's
 review) fixed first:
 - return visits for the clean sites;
 - a second pass for the three sites refused at page 1;
-- the consent answer, once F89 is built.
+- the consent answer (F89).
 
 F31, F41, F56, F61 and F62 still wait for its data.
 
