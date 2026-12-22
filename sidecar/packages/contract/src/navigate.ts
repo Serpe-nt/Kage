@@ -757,7 +757,7 @@ export const PageResultSchema = z
       .nullable()
       .optional()
       .describe(
-        "The address the tab was sent to after the document it shows (a click, a key, a script, a `back`) when no answer to it had come by the capture: the navigation under way that the capture's error or the step's time ran out on. Behind a redirect, after a `goto` or a click, the last hop that never answered (QA round four, sched-01). The address a step of the flow was reported a `timeout` of, too, though its request failed since or the page sent the tab elsewhere (the fourth review of #112). The address of a file the page sent the tab to as well, which was answered and showed nothing: the tab stays on the page; null for it where the visit or a step of the flow failed, as that is the page's failure (the reviews of #119). Null otherwise when every navigation of the tab was answered, and when `final_url` already names it (the browser's own error page). Absent from a sidecar of before 1.9.0. Since 1.9.0 (QA round three, flows-04).",
+        "The address the tab was sent to after the document it shows (a click, a key, a script, a `back`) when no answer to it had come by the capture: the navigation under way that the capture's error or the step's time ran out on. Behind a redirect, after a `goto` or a click, the last hop that never answered (QA round four, sched-01). The address a step of the flow was reported a `timeout` of, too, though its request failed since or the page sent the tab elsewhere (the fourth review of #112). The address of a file the page sent the tab to as well, which was answered and showed nothing: the tab stays on the page; null for it where the visit or a step of the flow failed, as that is the page's failure (the reviews of #119). Null otherwise when every navigation of the tab was answered, and when `final_url` already names it (the browser's own error page). Null, too, for an address longer than 8192 characters, its fragment left out: `documents` then has words that are no address in its place, unless `final_url` names it. Absent from a sidecar of before 1.9.0. Since 1.9.0 (QA round three, flows-04).",
       ),
     documents: z
       .array(z.string().max(MAX_URL_LENGTH))
@@ -770,7 +770,7 @@ export const PageResultSchema = z
       .boolean()
       .optional()
       .describe(
-        'Whether `documents` leaves any out or cannot say which of them was read: the tab went through more of them than it lists (the last one is always listed, and so are the first ones since the page began to be read), one had an address longer than 8192 characters, the page did not say which document it is, or the tab moved on while the page was read. Where the document that was read has such an address and `final_url` is another, words that are no address stand in its place. Absent from a sidecar of before 1.11.0. Since 1.11.0 (F53).',
+        'Whether `documents` leaves any out or cannot say which of them was read: the tab went through more of them than it lists (the last one is always listed, and so are the first ones since the page began to be read), one had an address longer than 8192 characters, the page did not say which document it is, or the tab moved on while the page was read. Where the document that was read, one the tab asked for while it was read, or the one no answer came from (`unanswered_url`) has such an address and `final_url` is another, words that are no address stand in its place. Absent from a sidecar of before 1.11.0. Since 1.11.0 (F53).',
       ),
     documents_unanswered: z
       .array(

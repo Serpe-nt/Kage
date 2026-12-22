@@ -364,6 +364,12 @@ version's date is the day, in UTC, its tag was made.
   had it in the tab, and after a page that sent the tab on by itself. The
   browser is told exactly how many entries to go back, where it was told
   `crawl.back_limit`.
+- **A page that sends its tab to an address longer than 8192 characters no
+  longer fails as `internal`.** The sidecar named the address in
+  `unanswered_url`, which takes no longer one, and refused its own answer; a
+  flow ended without its final line. The field is now null there, and words
+  that are no address stand in `documents`, so the page is `ssrf_denied`:
+  nobody can check where its tab was sent.
 - **A page can no longer hold its persona by sending the tab to names that
   never resolve (F53).** Under `security.resolve_on_host` the names of a
   browser's page are looked up again once it is there; each took up to five

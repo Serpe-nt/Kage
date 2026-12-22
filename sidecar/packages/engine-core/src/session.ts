@@ -2885,13 +2885,17 @@ export class PageSession {
    * page was read before any other. Where these alone are more, any of them
    * may be the one that was read: the first ones and the last are named, and
    * between them words Kage reads as no address and refuses. One
-   * of these may have an address longer than the result may name:
-   * `final_url` names it, or, where a script wrote another one over it,
-   * such words too.
+   * of these may have an address longer than the result may name, and so
+   * may `unanswered`, the one no answer came from: `final_url` names it, or
+   * such words do.
    */
   private namedDocuments(
     finalUrl: string,
-  ): Pick<PageResult, 'documents' | 'documents_truncated' | 'documents_unanswered'> {
+    unanswered: string | null,
+  ): Pick<
+    PageResult,
+    'documents' | 'documents_truncated' | 'documents_unanswered' | 'unanswered_url'
+  > {
     const from = this.readingFrom ?? Math.max(0, this.documentsSince.length - 1);
     this.readingFrom = null;
     const before = this.documentsSince.slice(0, from);
@@ -2913,7 +2917,7 @@ export class PageSession {
       const { url, answered } = document;
       const overlong = url.length > MAX_URL_LENGTH;
       cut ||= overlong;
-      if (overlong && (!answered || withoutFragment(finalUrl) === url)) {
+      if (overlong && withoutFragment(finalUrl) === url) {
         continue;
       }
       const last = named.at(-1);
@@ -2924,10 +2928,29 @@ export class PageSession {
         named.push({ url: overlong ? OVERLONG_DOCUMENT : url, answered });
       }
     }
+    // A fragment is never sent: an address too long only with it is named.
+    const silent =
+      unanswered !== null && unanswered.length > MAX_URL_LENGTH
+        ? withoutFragment(unanswered)
+        : unanswered;
+    const unnamed = silent !== null && silent.length > MAX_URL_LENGTH;
+    if (unnamed) {
+      cut = true;
+      // The tab may have gone elsewhere since, and the list holds it no more.
+      if (
+        withoutFragment(finalUrl) !== silent &&
+        !named.some((document) => document.url === OVERLONG_DOCUMENT)
+      ) {
+        const last = named.splice(-1);
+        named.splice(MAX_PAGE_DOCUMENTS - 2);
+        named.push({ url: OVERLONG_DOCUMENT, answered: false }, ...last);
+      }
+    }
     return {
       documents: named.map((document) => document.url),
       documents_truncated: cut,
       documents_unanswered: named.flatMap((document, at) => (document.answered ? [] : [at])),
+      unanswered_url: unnamed ? null : silent,
     };
   }
 
@@ -4468,15 +4491,8 @@ export class PageSession {
     const latest = this.documentsSince.at(-1);
     const readFrom = listing ? await whichShown() : null;
     const movedAlready = this.documentsSince.at(-1) !== latest;
-    if (listing && movedAlready) {
+    if (listing) {
       this.showsDocument(readFrom?.from ?? null);
-    } else if (listing) {
-      // The tab rested while it was asked: the page it shows is the first
-      // that can be read, and what it asked for before gives way to it as
-      // ever (a file with an address longer than a result names).
-      this.readingFrom = null;
-      this.showsDocument(readFrom?.from ?? null);
-      this.readingFrom = Math.max(0, this.documentsSince.length - 1);
     }
     const listed = this.documentsSince.at(-1);
     let domHtml: string | null = null;
@@ -4693,11 +4709,10 @@ export class PageSession {
       behavior: extra.behavior,
       links: unread === null ? (links?.links ?? null) : null,
       links_truncated: unread === null && (links?.truncated ?? false),
-      ...this.namedDocuments(finalUrl),
       // The address a step was failed for wins over where the page sent the
       // tab since, still unanswered: the timeout is booked to the address
       // that ran out, not to the next (F265).
-      unanswered_url: namedStill ?? (answeredByFile ? null : unansweredUrl),
+      ...this.namedDocuments(finalUrl, namedStill ?? (answeredByFile ? null : unansweredUrl)),
     };
   }
 
