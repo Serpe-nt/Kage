@@ -492,12 +492,15 @@ sbom-images:
     set -euo pipefail
     out="target/sbom"
     mkdir -p "$out"
+    # syft runs as root in its container: the shell writes the files, so that
+    # they are the caller's, who annotates them below.
+    rm -f "$out"/image-*.cdx.json
     for image in {{ images }}; do
         name="${image%%:*}"
         docker run --rm \
             --volume /var/run/docker.sock:/var/run/docker.sock \
-            --volume "$PWD/$out:/out" \
-            "{{ syft_image }}" scan "docker:${image}" --output "cyclonedx-json=/out/image-${name}.cdx.json"
+            "{{ syft_image }}" scan "docker:${image}" --output cyclonedx-json \
+            > "$out/image-${name}.cdx.json"
     done
     # As in `sbom`: BoringSSL with Kage's patch, inside the kage binary.
     node scripts/sbom-boringssl.mjs "$out/image-kage.cdx.json"
