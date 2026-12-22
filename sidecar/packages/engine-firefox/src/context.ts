@@ -723,7 +723,8 @@ export class FirefoxContext implements EngineContext, SessionDriver {
       // One the page opened may be in front without the session knowing of it
       // (its site has not answered yet), and would be given the keys. Its
       // window has them where it opened at a size of its own (F282).
-      await endsWithin(this.front(), PROCESS_GRACE_MS);
+      // Twice the time: its waits alone may take 1 s.
+      await endsWithin(this.front(), 2 * PROCESS_GRACE_MS);
     } else {
       // A dialog of the browser's may have them (a colour to choose).
       await this.refocus();

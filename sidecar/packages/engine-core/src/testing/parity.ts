@@ -5917,8 +5917,8 @@ export function defineParitySuite(subject: ParitySubject): void {
       async () => {
         // A stock Firefox 156 under a window manager gives a dialog the
         // focus, and the page has it again with a person's click on it
-        // (measured). Behind the dialog of a file no click and no key
-        // reaches the page, there and here, so only the steps are looked at.
+        // (measured). The dialog of a file is modal: while it is open no
+        // click, no key and no focus reaches the page, there and here.
         for (const what of ['color', 'file']) {
           await withContext(`told-dialog-${what}`, async (context) => {
             await site.reset();
@@ -5941,7 +5941,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             const windows = told.filter((event) => event.endsWith('@window'));
             expect([what, windows]).toEqual([
               what,
-              ['focus@window', 'blur@window', 'focus@window'],
+              ['focus@window', 'blur@window', ...(what === 'color' ? ['focus@window'] : [])],
             ]);
             expect(keys).toBe(what === 'color' ? 'hello' : '');
             // The focus is waited for once, not by every step.
