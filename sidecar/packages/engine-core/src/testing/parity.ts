@@ -5603,25 +5603,59 @@ export function defineParitySuite(subject: ParitySubject): void {
     };
     /** A step that waits until {@link tell} was called for the nth time. */
     const awaited = (nth = 1) =>
-      ({ action: 'wait_for', selector: `[data-told="${nth}"]`, timeout_ms: 40_000 }) as const;
+      ({ action: 'wait_for', selector: `[data-told-${nth}]`, timeout_ms: 40_000 }) as const;
     /** Ends the step {@link awaited} of the flow that runs. */
     const tell = (context: EngineContext, nth = 1) =>
       (
         context as unknown as { page: { evaluate(script: string): Promise<unknown> } }
-      ).page.evaluate(`document.body.setAttribute('data-told', '${nth}')`);
-    const flowOf = async (context: EngineContext, actions: FlowRequest['actions']) => {
+      ).page.evaluate(`document.body.setAttribute('data-told-${nth}', '')`);
+    const flowOf = async (
+      context: EngineContext,
+      actions: FlowRequest['actions'],
+      heard: (event: FlowEvent) => void = () => undefined,
+    ) => {
       const events: FlowEvent[] = [];
       // With one seed, the looks at the tabs the page opens take the same time.
       await context.flow(
         { capture: NO_CAPTURE, timeout_ms: 60_000, actions, behavior: { seed: SEEDS.first } },
         env,
-        (event) => events.push(event),
+        (event) => {
+          events.push(event);
+          heard(event);
+        },
       );
       const steps = events.filter((event) => event.type === 'step');
       expect(steps.map((step) => [step.action, step.error])).toEqual(
         actions.map((action) => [action.action, null]),
       );
       return steps.flatMap((step) => step.opened_tabs ?? []);
+    };
+    /**
+     * Runs a flow whose step {@link awaited} ends once so many windows are
+     * shown, looked for after so many clicks only: as a flow begins, the
+     * window of the tab before is still there beside the fresh one's.
+     */
+    const flowUntilShown = async (
+      context: EngineContext,
+      { clicks, windows }: { clicks: number; windows: number },
+      actions: FlowRequest['actions'],
+    ) => {
+      let left = clicks;
+      let clicked: () => void = () => undefined;
+      const shown = new Promise<void>((resolve) => {
+        clicked = resolve;
+      })
+        .then(() => windowsShown(context, windows))
+        .then(() => tell(context));
+      const flowing = flowOf(context, actions, (event) => {
+        if (event.type === 'step' && event.action === 'click') {
+          left -= 1;
+          if (left === 0) {
+            clicked();
+          }
+        }
+      });
+      await Promise.all([flowing, shown]);
     };
     const opens = (how: string, to: string, after = 0) =>
       `/opens?how=${how}&after=${String(after)}&to=${encodeURIComponent(to)}`;
@@ -5959,7 +5993,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           await withContext(`told-dialog-${what}`, async (context) => {
             await site.reset();
             const began = Date.now();
-            const flowing = flowOf(context, [
+            await flowUntilShown(context, { clicks: 1, windows: 2 }, [
               { action: 'goto', url: secure(`/chooses?what=${what}`) },
               { action: 'click', selector: '#open' },
               awaited(),
@@ -5968,7 +6002,6 @@ export function defineParitySuite(subject: ParitySubject): void {
               { action: 'type', selector: '#q', text: 'hello' },
               rest(300),
             ]);
-            await Promise.all([flowing, windowsShown(context, 2).then(() => tell(context))]);
             const took = Date.now() - began;
             const told = await focusTold();
             const keys = (await site.reports())
@@ -5994,7 +6027,8 @@ export function defineParitySuite(subject: ParitySubject): void {
           await withContext(`dialog-and-${first}`, async (context) => {
             await site.reset();
             // `flowOf` has every step succeed.
-            const flowing = flowOf(context, [
+            const windows = first === 'window' ? 3 : 2;
+            await flowUntilShown(context, { clicks: 2, windows }, [
               { action: 'goto', url: secure('/chooses?what=file') },
               { action: 'click', selector: `#${first}` },
               rest(1500),
@@ -6005,8 +6039,6 @@ export function defineParitySuite(subject: ParitySubject): void {
               { action: 'type', selector: '#q', text: 'hello' },
               rest(300),
             ]);
-            const windows = first === 'window' ? 3 : 2;
-            await Promise.all([flowing, windowsShown(context, windows).then(() => tell(context))]);
             const told = (await focusTold()).filter((event) => event.endsWith('@window'));
             const keys = (await site.reports()).filter((report) => report['type'] === 'keydown');
             measured('a page told of a dialog behind a tab or a window', { first, told, keys });
