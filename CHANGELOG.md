@@ -7,6 +7,12 @@ version's date is the day, in UTC, its tag was made.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The issue form for a proxy provider is valid (F78).** One of its answers
+  was an unquoted `No`, which GitHub reads as a boolean and refuses. A test
+  now holds every issue form to GitHub's rules.
+
 ## [2.2.0] - 2026-12-23
 
 2.2.0 adds level 1 for Firefox personas, a persona's answer to a site's
