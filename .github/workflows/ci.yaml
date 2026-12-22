@@ -284,7 +284,7 @@ jobs:
         scripts:
           - crawl extract declared
           - observability fetch guard
-          - field jobs direct smoke
+          - field jobs direct smoke echo
           - pool api load
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -298,6 +298,9 @@ jobs:
         run: sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
       - uses: ./.github/actions/load-images
       - run: just build-images browser-firefox
+      - name: What the echo's test makes a browser trust its certificate with
+        if: contains(matrix.scripts, 'echo')
+        run: scripts/apt.sh libnss3-tools
       - name: The stack end to end
         run: just test-e2e ${{ matrix.scripts }}
 

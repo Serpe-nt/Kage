@@ -151,6 +151,10 @@ not be made at all; a request that reached the sidecar never is).
   The commit in use is recorded in `docs/versions.md` and in the file's own
   comment. Re-derive it when Docker's default profile changes.
 - **Unprivileged user namespaces on the host.** The sandbox creates them.
+  There is no weaker sandbox to fall back to: the image's `chrome-sandbox`
+  has no setuid bit and `no-new-privileges` would void one, so where the
+  host refuses the namespaces Chrome does not start. The smoke test reads
+  the user map of every renderer, which shows the namespace (F13).
   Most distributions allow it. Ubuntu 23.10 and later restrict it through
   AppArmor for programs without a profile; inside a container that surfaces
   as Chrome failing to start with "No usable sandbox". Either load an

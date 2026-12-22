@@ -27,7 +27,7 @@ e2e_bound := "20m"
 
 # The end-to-end scripts (tests/e2e/<name>.sh), in the order `test-e2e` runs
 # them. CI splits them over the legs of its `e2e` job.
-e2e_scripts := "smoke fetch direct guard declared pool api jobs crawl extract field observability load"
+e2e_scripts := "smoke fetch direct guard declared pool api jobs crawl extract field echo observability load"
 
 # Scanners run from images pinned by digest, so no host install is needed.
 gitleaks_image := "ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f"
@@ -234,7 +234,7 @@ test-rust: boringssl
 # The tests of the gate scripts in scripts/ and of the field campaign's
 # runner in tests/field/ (node's own runner).
 test-scripts:
-    node --test "scripts/*.test.mjs" "tests/field/*.test.mjs"
+    node --test "scripts/*.test.mjs" "tests/field/*.test.mjs" "tests/load/*.test.mjs"
 
 # Migrations apply from empty, are idempotent, `sqlx migrate info` is clean,
 # and .sqlx/ matches the queries. Uses a throwaway Postgres in Docker.

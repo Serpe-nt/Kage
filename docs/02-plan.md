@@ -285,9 +285,12 @@ Follow-ups:
 - **F12 (M5):** a minimal window manager or panel so the work area is
   smaller than the screen; link navigation with a real `Referer` captured
   for the http path's followed-link table.
-- **F13 (M12):** an e2e test running the compose `echo` profile with a
-  browser self-test; drop the setuid bit of `chrome-sandbox` after checking
-  Chrome still picks the namespace sandbox.
+- **F13 (M12; fixed by the field and load lane):** an e2e test running the
+  compose `echo` profile with a browser self-test (`tests/e2e/echo.sh`, both
+  engines); drop the setuid bit of `chrome-sandbox` after checking
+  Chrome still picks the namespace sandbox. The bit was dropped with the
+  container checklist already; the smoke test now shows the namespace
+  itself, by the user map of each renderer.
 - **F14 (candidate milestone after M5):** a Windows engine host running the
   same sidecar for common and coherent Chrome personas (risk R3).
 - **F15 (M6):** read `engines.chromium.allow_cross_os_claims` on the Rust

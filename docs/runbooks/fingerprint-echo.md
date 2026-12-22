@@ -143,6 +143,12 @@ What a deployment needs for the result to mean something:
   none: it tells a caller only what that caller sent. It accepts at most
   256 connections at once and reads at most 1 MB of request body.
 
+`tests/e2e/echo.sh` runs this deployment: the compose profile with a
+certificate of a private authority, and `kage selftest browser` for both
+engines through a proxy, against pages of its own compose network only. It
+writes the authority into the stand-in's browser profile, which has no
+other use; a deployment uses a public certificate.
+
 The echo answers every path and method with one JSON document:
 
 | Field | Content |
