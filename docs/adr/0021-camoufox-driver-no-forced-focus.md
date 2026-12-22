@@ -182,7 +182,8 @@ Six things followed from the focus being real, all measured:
   takes the focus: a stock Firefox under a window manager tells the page a
   `blur` (measured for both). No tab explains that loss, so where the
   flow's page has no focus and the browser reports no tab within 1.5 s, the
-  page is put in front, once a loss. The colour's dialog lets the clicks and
+  page is put in front, up to three times while the focus stays lost. The
+  colour's dialog lets the clicks and
   the text through then, and the page has heard one `blur` and one `focus`,
   as in a stock Firefox. There the person's click on the page brought the
   `focus`; here it comes some 1.5 s after the `blur` and before the next
