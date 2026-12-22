@@ -1551,8 +1551,13 @@ describe('the keyboard focus of a display', () => {
       await other.sync();
       expect(await windows.activate()).toBe(tab);
       await windows.watch();
-      const dialog = async (of: number) => {
+      const dialog = async (of: number, quiet = false) => {
         const window = make(200, 100, false);
+        if (quiet) {
+          // `WM_HINTS`: it takes no input.
+          const hints = Buffer.concat([units(1), units(0)]);
+          other.changeProperty(window, await atom('WM_HINTS'), 35, 32, hints);
+        }
         const type = await atom('_NET_WM_WINDOW_TYPE_DIALOG');
         other.changeProperty(window, await atom('_NET_WM_WINDOW_TYPE'), 4, 32, units(type));
         const modal = await atom('_NET_WM_STATE_MODAL');
@@ -1581,11 +1586,23 @@ describe('the keyboard focus of a display', () => {
       expect(await other.inputFocus()).toBe(0);
       expect((await other.queryTree(other.setup.root)).at(-1)).toBe(tab);
       expect(windows.beside).toBe(false);
-      // From a page's window the persona goes back, to a page that has none still.
+      expect(await windows.withheld()).toBe(true);
+      // From a page's window the persona goes back, to a page that has none
+      // still; until then that window has the keys, not the dialog alone.
       const popup = make(300, 100, true);
       await focused(popup);
+      expect(windows.held).toBe(true);
+      expect(await windows.withheld()).toBe(false);
       expect(await windows.activate()).toBeNull();
       expect(await other.inputFocus()).toBe(0);
+      expect(await windows.withheld()).toBe(true);
+      // One that opens as the tab's window is given the focus is seen after.
+      const holds = vi.spyOn(windows as unknown as { holds: () => boolean }, 'holds');
+      holds.mockReturnValueOnce(false);
+      expect(await windows.activate()).toBeNull();
+      expect(holds.mock.calls.length).toBeGreaterThan(2);
+      expect(await other.inputFocus()).toBe(0);
+      holds.mockRestore();
       other.send(4, 0, units(popup));
       await vi.waitFor(() => {
         expect(windows.beside).toBe(false);
@@ -1595,6 +1612,13 @@ describe('the keyboard focus of a display', () => {
       other.send(4, 0, units(chooser));
       await focused(tab);
       expect(windows.held).toBe(false);
+      expect(await windows.withheld()).toBe(false);
+      // One that asks for no focus keeps its window from input all the same.
+      const quiet = await dialog(tab, true);
+      await focused(0);
+      expect(windows.held).toBe(true);
+      other.send(4, 0, units(quiet));
+      await focused(tab);
       // Nothing tells of a dialog's end once the watch broke: it keeps nothing then.
       await dialog(tab);
       await focused(0);
@@ -1605,6 +1629,21 @@ describe('the keyboard focus of a display', () => {
       });
       expect(await windows.activate()).toBe(tab);
       expect(warned.splice(0)).toEqual(['the windows of the display are watched no more']);
+      // The window that takes the place of one that went may have a dialog too.
+      modals.clear();
+      modals.set(foreign, elsewhere);
+      other.send(4, 0, units(tab));
+      await other.sync();
+      for (const window of await other.queryTree(other.setup.root)) {
+        if (window !== elsewhere) {
+          other.send(4, 0, units(window));
+        }
+      }
+      await other.sync();
+      expect(await windows.activate()).toBeNull();
+      expect(windows.current).toBe(elsewhere);
+      expect(await other.inputFocus()).toBe(0);
+      expect(warned.splice(0)).toHaveLength(1);
       expect(warned).toEqual([]);
     } finally {
       windows.end();

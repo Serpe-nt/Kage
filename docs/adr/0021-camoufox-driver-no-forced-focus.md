@@ -182,9 +182,9 @@ Six things followed from the focus being real, all measured:
   takes the focus: a stock Firefox under a window manager tells the page a
   `blur` (measured for both). No tab explains that loss, so where the
   flow's page has no focus and the browser reports no tab within 1.5 s, the
-  page is put in front, up to three times while the focus stays lost. The
-  colour's dialog lets the clicks and
-  the text through then, and the page has heard one `blur` and one `focus`,
+  page is put in front, and a step whose page stays without the focus fails:
+  its keys would go to another window. The colour's dialog lets the clicks
+  and the text through then, and the page has heard one `blur` and one `focus`,
   as in a stock Firefox. There the person's click on the page brought the
   `focus`; here it comes some 1.5 s after the `blur` and before the next
   click, as where a person goes back by the keyboard, and as after a window
@@ -193,7 +193,11 @@ Six things followed from the focus being real, all measured:
   key and no `focus` reaches the page, in a stock Firefox and here, and
   before this decision no click and no key did either. The page stays
   without the focus until the dialog goes, which it does with its tab, and
-  the flow's steps go on. The dialog is not given the keys, and the page's
+  the flow's steps go on for as long as no window has the focus. Where
+  another one took it, a page's popup say, the page's window is put in front
+  of that one first: with the focus given to a popup by hand, a flow's text
+  went into it and the steps reported ok before. (Firefox refused the page's
+  own `focus()` on its popup while the dialog was open.) The dialog is not given the keys, and the page's
   window is raised above it, neither of which a page can see: a flow's text,
   its Enter or its click would choose a file of the container's for the site.
 - **A profile's startup cache is removed when the archive changed**, as ADR

@@ -33,7 +33,9 @@ class FakeWindows {
   current: number | null = null;
   /** Whether a window opened that the persona has not left. */
   beside = false;
-  held = false;
+  /** Whether a modal dialog alone keeps the open tab from the keys. */
+  alone = false;
+  withheld = () => Promise.resolve(this.alone);
   ended = 0;
   end = () => {
     this.ended += 1;
@@ -654,19 +656,33 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
       });
     };
     windows.beside = true;
-    // Of two that open together the second has it after the first.
-    opens('one', [true]);
-    opens('two', [false, false, true]);
-    await context.front();
-    expect(asked).toEqual(['one', 'two', 'two', 'two']);
-    asked.length = 0;
-    // One never does: waited for a little longer than the other.
-    opens('three', [true]);
-    opens('four', []);
-    const began = performance.now();
-    await context.front();
-    expect(performance.now() - began).toBeLessThan(400);
-    expect(asked.slice(0, 3)).toEqual(['three', 'four', 'four']);
+    // On a clock of the test's own, whatever the machine is at.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    try {
+      const fronted = async () => {
+        const began = performance.now();
+        let took = 0;
+        const going = context.front().then(() => {
+          took = performance.now() - began;
+        });
+        await vi.advanceTimersByTimeAsync(1000);
+        await going;
+        return took;
+      };
+      // Of two that open together the second has it after the first.
+      opens('one', [true]);
+      opens('two', [false, false, true]);
+      await fronted();
+      expect(asked).toEqual(['one', 'two', 'two', 'two']);
+      asked.length = 0;
+      // One never does: waited for a little longer than the other.
+      opens('three', [true]);
+      opens('four', []);
+      expect(await fronted()).toBeLessThan(200);
+      expect(asked.slice(0, 3)).toEqual(['three', 'four', 'four']);
+    } finally {
+      vi.useRealTimers();
+    }
     // Where the persona is beside none, nothing is asked, and none is taken for left.
     asked.length = 0;
     opens('five', [true]);
@@ -676,6 +692,41 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
     windows.beside = true;
     await context.front();
     expect(asked).toEqual(['five']);
+  });
+
+  it('are behind the page before the keys that print it go out, also one nobody told of (F282)', async () => {
+    const { holdsKeys } = context as unknown as { holdsKeys: () => Promise<boolean> };
+    const holds = () => holdsKeys.call(context);
+    let answers: (() => Promise<unknown>)[] = [];
+    let fronts = 0;
+    const says = (...focused: boolean[]) => focused.map((has) => () => Promise.resolve(has));
+    Object.assign(context.page, {
+      evaluate: () => (answers.shift() ?? (() => Promise.resolve(true)))(),
+      bringToFront: () => {
+        fronts += 1;
+        return Promise.resolve();
+      },
+    });
+    expect(await holds()).toBe(true);
+    expect(fronts).toBe(0);
+    // It has the focus as its window is shown, loses it to that window, and has it again.
+    windows.beside = true;
+    answers = says(true, false, true, true, false, true, true, true, true);
+    expect(await holds()).toBe(true);
+    expect([answers.length, fronts]).toEqual([0, 2]);
+    // Behind a modal dialog there is nothing to wait for.
+    windows.beside = false;
+    windows.alone = true;
+    answers = says(false);
+    expect(await holds()).toBe(false);
+    expect(fronts).toBe(2);
+    // One that cannot be asked is printed as ever.
+    answers = [() => Promise.reject(new Error('between two documents'))];
+    expect(await holds()).toBe(true);
+    // One that never has it is not printed: the keys would go elsewhere.
+    windows.alone = false;
+    answers = says(...Array<boolean>(1000).fill(false));
+    expect(await holds()).toBe(false);
   });
 
   it('do not put the next request’s tab in front for a flow that ended meanwhile (F282)', async () => {

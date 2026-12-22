@@ -58,6 +58,14 @@ const SETTLE_REST_MS = 10;
 /** The same for another that opened with it, once one has had the focus. */
 const SETTLE_MORE_MS = 100;
 
+/**
+ * How often in a row, and how far apart, the page has the focus before the
+ * keys that print it go out beside a window a page opened: for longer than
+ * such a window's page takes to claim it.
+ */
+const KEYS_LOOKS = 4;
+const KEYS_REST_MS = 50;
+
 const PROXY_ERRORS = /NS_ERROR_(PROXY_[A-Z_]+|UNKNOWN_PROXY_HOST)/;
 
 const CONSOLE_LEVELS: Readonly<Record<string, ConsoleLevel>> = {
@@ -186,7 +194,10 @@ export interface FirefoxContextParts {
   /** Name of the context's own X display. */
   readonly display: string;
   /** The window of the open tab, which the context raises and gives the keyboard focus (F271, F281). */
-  readonly windows: Pick<WindowFocus, 'shown' | 'adopt' | 'activate' | 'beside' | 'held' | 'end'>;
+  readonly windows: Pick<
+    WindowFocus,
+    'shown' | 'adopt' | 'activate' | 'beside' | 'withheld' | 'end'
+  >;
   readonly selftestPages: readonly SelftestPage[];
   readonly log: EngineLog;
   /** Stops the display and releases what the context held. */
@@ -461,6 +472,9 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     // Through the gate, as every key of the persona's: a `pdf` step whose
     // time ran out presses nothing once its grant is revoked (review of #96).
     this.printer = new PdfPrinter(watch, async (sent) => {
+      if (!(await this.holdsKeys())) {
+        throw new PrintUnavailable('a window in front of the page has the keys that print it');
+      }
       await pressPrint(new GatedInput(await this.device()), sleep, sent);
     });
   }
@@ -552,8 +566,41 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     await this.refocus();
   }
 
-  withheld(): boolean {
-    return this.parts.windows.held;
+  withheld(): Promise<boolean> {
+    return this.parts.windows.withheld();
+  }
+
+  /**
+   * Sees that the open page has the focus, right before keys that are the
+   * browser's go out, and puts it in front again where it has not: a window
+   * that just opened, and that the driver may not have reported, takes the
+   * focus some 80 ms after it is shown. Where one is there the page must
+   * keep the focus for longer than that. Behind a modal dialog it has none.
+   *
+   * @returns whether the keys reach the page; `true` for one that cannot say.
+   */
+  private async holdsKeys(): Promise<boolean> {
+    const { windows } = this.parts;
+    const until = performance.now() + 2 * PROCESS_GRACE_MS;
+    for (let seen = 0; ;) {
+      const asked = this.current.evaluate<boolean>('document.hasFocus()');
+      if (!(await endsWithin(asked, SETTLE_LIMIT_MS))) {
+        return true;
+      }
+      if (await asked) {
+        seen += 1;
+        if (!windows.beside || seen >= KEYS_LOOKS) {
+          return true;
+        }
+      } else {
+        seen = 0;
+        if (performance.now() >= until || (await windows.withheld())) {
+          return false;
+        }
+        await endsWithin(this.front(), PROCESS_GRACE_MS);
+      }
+      await new Promise((resolve) => setTimeout(resolve, KEYS_REST_MS));
+    }
   }
 
   /**
