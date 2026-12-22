@@ -18,6 +18,9 @@ version's date is the day, in UTC, its tag was made.
   `scripts/boringssl-source.sh`, as every `just` recipe does. The
   fingerprint echo reports the length of an offered session as
   `tls.pre_shared_key_len`.
+- **The issue form for a proxy provider is valid (F78).** One of its answers
+  was an unquoted `No`, which GitHub reads as a boolean and refuses. A test
+  now holds every issue form to GitHub's rules.
 
 ## [2.2.0] - 2026-12-23
 
