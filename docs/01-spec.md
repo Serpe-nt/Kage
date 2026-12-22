@@ -3636,9 +3636,12 @@ never fetch what the file disallows, keep to its `Crawl-delay`).
   `304 Not Modified` to the scout says the file is what it was: what is
   kept of the origin (a file, or "no file") stands for another
   `robots.ttl` from then, with the status it was kept with (F90, F209: a
-  304 was "unreachable" for the hour, and the kept file was dropped); a
-  304 with nothing kept, or only "unreachable", is "unreachable" as
-  before. At most
+  304 was "unreachable" for the hour, and the kept file was dropped). A
+  304 with nothing kept, or only "unreachable", says nothing of the file.
+  At level 0 the plain client then asks once more, past the caches on the
+  way (`Cache-Control: no-cache`, `Pragma: no-cache`): what that request
+  brings is the answer, and another 304 is "unreachable" (F90's second
+  half). In the scout's browser it is "unreachable" at the first. At most
   `robots.max_bytes` (512 KiB, what Google reads) of a file are read. The
   file is text as RFC 9309 has it, UTF-8, or the encoding its byte order
   mark names (a file saved as UTF-16); a byte that is no UTF-8 is replaced

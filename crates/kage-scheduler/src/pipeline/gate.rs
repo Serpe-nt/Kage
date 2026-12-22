@@ -15,7 +15,7 @@ use kage_core::policy::{EffectivePolicy, RobotsMode};
 use kage_core::schedule::planner::{PersonaView, Refusal};
 use kage_core::schedule::politeness::Courtesy;
 use kage_core::schedule::queue::Priority;
-use kage_store::repo::HeldPersona;
+use kage_store::repo::{HeldPersona, RobotsCacheEntry};
 use url::Url;
 
 use super::landing::host_of;
@@ -133,6 +133,15 @@ fn unavailable(
 ) -> Gate {
     course.robots = Some(whose.says(robots::unreachable()));
     Gate::Unavailable { reason, retry_at }
+}
+
+/// Whether the site answered a scout that the file is what it was.
+fn not_modified(report: &FetchReport) -> bool {
+    !report.outcome.is_block()
+        && report
+            .last
+            .as_ref()
+            .is_some_and(|last| last.status == Some(304) && last.courtesy != Courtesy::NotTheSite)
 }
 
 /// What a crawl is told about an address before it asks for it.
@@ -697,30 +706,22 @@ impl Pipeline {
             None
         };
 
-        let mut order = FetchOrder::get(call.file.clone(), call.need.priority);
-        if plain {
-            order.level = Level::Plain;
-        } else {
-            // As a person who typed the address: in the scout's browser,
-            // once.
-            order.level = Level::Human;
-            order.arrival = Some(Arrival::Typed);
-            order.pin = scout;
+        let mut ran = self.send_scout(call, scout, false, stop).await?;
+        // A `304` with nothing kept that it could be about: the file is
+        // asked for once more, past the caches on the way (F90). What comes
+        // of that is the answer, another `304` too.
+        if plain
+            && let Ran::Finished(report) = &ran
+            && not_modified(report)
+            && self.kept_answer(call).await?.is_none()
+        {
+            tracing::info!(
+                origin = call.origin,
+                "a robots.txt was answered 304 and none is kept: it is asked for once more"
+            );
+            ran = self.send_scout(call, scout, true, stop).await?;
         }
-        // The file as the server sent it, beside what the browser made
-        // of it.
-        order.capture.raw = true;
-        order.max_retries = Some(0);
-        order.max_body_bytes = Some(self.robots.max_bytes);
-        order.scout = true;
-        order.patience = call.need.patience;
-        order.spec = serde_json::json!({ "url": call.file.as_str(), "robots": true });
-        let mut scouting = self
-            .begin(RequestId::new(), order, call.give_up_at, None)
-            .await?;
-        scouting.job = call.job;
-        scouting.overflowed.clone_from(&call.overflowed);
-        let asked = match Box::pin(self.run(scouting, stop.cloned())).await? {
+        let asked = match ran {
             Ran::Stopped => Asked::Stopped,
             Ran::Deferred(deferred) => Asked::Refused(Refused {
                 reason: deferred.reason,
@@ -763,6 +764,54 @@ impl Pipeline {
                 .note_unanswered(&call.origin, plain, self.now(), retry_at);
         }
         Ok(asked)
+    }
+
+    /// One request of the scout's for an origin's file. `past_caches` asks
+    /// every cache on the way for the file itself, as a client does that
+    /// wants no kept copy of it (RFC 9111 §5.2.1.4); a plain client's only.
+    async fn send_scout(
+        &self,
+        call: &Call,
+        scout: Option<PersonaId>,
+        past_caches: bool,
+        stop: Option<&Stop>,
+    ) -> Result<Ran, SchedulerError> {
+        let mut order = FetchOrder::get(call.file.clone(), call.need.priority);
+        if call.need.level == Level::Plain {
+            order.level = Level::Plain;
+            if past_caches {
+                order.headers = ["Cache-Control", "Pragma"]
+                    .map(|name| (name.to_owned(), "no-cache".to_owned()))
+                    .to_vec();
+            }
+        } else {
+            // As a person who typed the address: in the scout's browser,
+            // once.
+            order.level = Level::Human;
+            order.arrival = Some(Arrival::Typed);
+            order.pin = scout;
+        }
+        // The file as the server sent it, beside what the browser made
+        // of it.
+        order.capture.raw = true;
+        order.max_retries = Some(0);
+        order.max_body_bytes = Some(self.robots.max_bytes);
+        order.scout = true;
+        order.patience = call.need.patience;
+        order.spec = serde_json::json!({ "url": call.file.as_str(), "robots": true });
+        let mut scouting = self
+            .begin(RequestId::new(), order, call.give_up_at, None)
+            .await?;
+        scouting.job = call.job;
+        scouting.overflowed.clone_from(&call.overflowed);
+        Box::pin(self.run(scouting, stop.cloned())).await
+    }
+
+    /// What is kept of an origin's file that a `304` can be about: a file
+    /// or "there is none", expired or not, and not "unreachable".
+    async fn kept_answer(&self, call: &Call) -> Result<Option<RobotsCacheEntry>, SchedulerError> {
+        let kept = self.backend().robots(&call.origin).await?;
+        Ok(kept.filter(|kept| !kept.unreachable))
     }
 
     /// When an origin's file may be asked for again after nobody could
@@ -819,15 +868,10 @@ impl Pipeline {
         // it, a file or "there is none", stands for another `ttl`, instead
         // of the site's file being "unreachable" for `error_ttl`. With
         // nothing kept, or only "unreachable", a 304 tells nothing and is
-        // no answer, as before, and nothing was revalidated.
+        // no answer, and nothing was revalidated.
         let mut revalidated = false;
-        if status == Some(304)
-            && !report.outcome.is_block()
-            && let Some(kept) = self
-                .backend()
-                .robots(&call.origin)
-                .await?
-                .filter(|kept| !kept.unreachable)
+        if not_modified(report)
+            && let Some(kept) = self.kept_answer(call).await?
         {
             answer = kept.body.map_or(Answer::Missing, Answer::File);
             status = kept.status;

@@ -415,7 +415,9 @@ domains:
   fetched meanwhile (`reason: "robots_unavailable"`, with `retry_at`), a
   job's pages of that site wait (`paused`, `robots_unavailable`). A `304`
   to the scout keeps what was kept (the file, or "no file") for another
-  day (F209); with nothing kept it is "unreachable".
+  day (F209). With nothing kept, a plain client (level 0) asks once more
+  with `Cache-Control: no-cache`, and a second `304` is "unreachable"
+  (F90); in the scout's browser the first one is.
 - Kage answers to the group of `*`, and to a group that names `kage`
   (`robots.agents`) in its place: a site owner who wants to address Kage
   can. A scout's request carries its browser's `User-Agent`; a plain

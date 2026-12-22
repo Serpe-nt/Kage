@@ -182,6 +182,10 @@ version's date is the day, in UTC, its tag was made.
   with one jar does, and a cookie that became `Secure` at level 1, or no
   longer is, reaches the browser before the next page over http too (spec
   §6.4).
+- **A `304` to the first request for a robots.txt is asked about once more
+  (F90).** With nothing kept that the `304` could be about, a plain client
+  (level 0) asks again with `Cache-Control: no-cache`; before, the file was
+  "unreachable" for an hour at once. A second `304` still is.
 
 ## [2.2.0] - 2026-12-23
 
