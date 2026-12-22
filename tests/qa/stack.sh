@@ -27,7 +27,7 @@
 set -uo pipefail
 repo="${QA_REPO:-/target/qa/kage}"
 # This directory (tests/qa of the repository) is mounted at /scripts/qa.
-runs=/target/qa/runs
+runs="${QA_RUNS:-/target/qa/runs}"
 mkdir -p "${runs}" /out/qa/logs
 
 command_name="${1:?usage: stack.sh COMMAND NAME ...}"
@@ -208,7 +208,11 @@ add-domains)
     fi
     cat >> "${file}"
     chmod -R a+rX "${run}/policies"
-    QA_MAX_TIME=30 call POST /v1/admin/policies/reload "$(cat "${run}/admin.token")" | head -n 1
+    # The whole answer first: `| head -n 1` closes the pipe on whatever comes
+    # after the status, and pipefail then makes a reload that worked exit 141
+    # (F275).
+    answer="$(QA_MAX_TIME=30 call POST /v1/admin/policies/reload "$(cat "${run}/admin.token")")"
+    echo "${answer%%$'\n'*}"
     ;;
 fast)
     # Through bash, so that it works when this script was run as `bash

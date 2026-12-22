@@ -256,11 +256,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-node
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: images
-          path: target/
-      - run: just load-images
+      - uses: ./.github/actions/load-images
       - run: just build-images browser-firefox
       - name: The container checklist on the built images
         run: just hardening-images
@@ -300,11 +296,7 @@ jobs:
       - name: Let Chrome's sandbox create user namespaces
         # The smoke test opens a browser context in the hardened container.
         run: sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: images
-          path: target/
-      - run: just load-images
+      - uses: ./.github/actions/load-images
       - run: just build-images browser-firefox
       - name: The stack end to end
         run: just test-e2e ${{ matrix.scripts }}
