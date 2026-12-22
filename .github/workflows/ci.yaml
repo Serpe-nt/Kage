@@ -300,6 +300,9 @@ jobs:
       - run: just build-images browser-firefox
       - name: What the echo's test makes a browser trust its certificate with
         if: contains(matrix.scripts, 'echo')
+        timeout-minutes: 14
+        env:
+          APT_INSTALL_LIMIT: 3m
         run: scripts/apt.sh libnss3-tools
       - name: The stack end to end
         run: just test-e2e ${{ matrix.scripts }}

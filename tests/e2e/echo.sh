@@ -57,7 +57,7 @@ cleanup() {
     if [ "${status}" -ne 0 ]; then
         echo "--- echo test failed: service state and logs ---" >&2
         "${compose[@]}" ps --all >&2 || true
-        "${compose[@]}" logs --no-color --tail 120 echo kage browser-chromium browser-firefox >&2 || true
+        "${compose[@]}" logs --no-color --tail 120 migrate echo kage browser-chromium browser-firefox >&2 || true
     fi
     "${compose[@]}" down --volumes --remove-orphans > /dev/null 2>&1 || true
     rm -rf "${policies}" "${scratch}" "${certificates}"
@@ -138,7 +138,7 @@ for engine in chromium firefox; do
     echo "==> ${engine}: an echo whose certificate the browser does not trust is not read"
     selftest "${engine}"
     check "the echo was not read, the probe was, and the run is not complete" "${report}" \
-        "d.complete === false && !d.findings.some((f) => f.check.startsWith('echo.')) && d.pages.find((p) => p.id === 'echo').status !== 'ok' && d.pages.find((p) => p.id === 'probe').status === 'ok'"
+        "d.complete === false && !d.findings.some((f) => f.check.startsWith('echo.')) && d.findings.some((f) => f.page === 'echo' && /CERT_AUTHORITY_INVALID|UNKNOWN_ISSUER/.test(f.observed)) && d.pages.find((p) => p.id === 'echo').status !== 'ok' && d.pages.find((p) => p.id === 'probe').status === 'ok'"
 
     # Chrome on Linux reads a user's authorities from the NSS database of its
     # home, Firefox from its profile's (the captures' tools write the same).

@@ -47,7 +47,7 @@ cleanup() {
     if [ "${status}" -ne 0 ]; then
         echo "--- declared test failed: service state and logs ---" >&2
         "${compose[@]}" ps --all >&2 || true
-        "${compose[@]}" logs --no-color --tail 120 kage world >&2 || true
+        "${compose[@]}" logs --no-color --tail 120 migrate kage world >&2 || true
     fi
     "${compose[@]}" down --volumes --remove-orphans > /dev/null 2>&1 || true
     rm -rf "${policies}"
