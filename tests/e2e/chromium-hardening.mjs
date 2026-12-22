@@ -69,6 +69,10 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const field = (status, name) =>
   (new RegExp(`^${name}:\\s*(.*)$`, 'm').exec(status)?.[1] ?? '').trim();
 
+/** The map of users of the namespace a process lives in. */
+const usersOf = (pid) =>
+  readFileSync(`/proc/${pid}/uid_map`, 'utf8').trim().replace(/\s+/g, ' ');
+
 /** One variable of a process's environment, or undefined. */
 function environmentOf(pid, name) {
   return readFileSync(`/proc/${pid}/environ`, 'utf8')
@@ -191,12 +195,16 @@ try {
   for (const renderer of renderers) {
     // Seccomp 2: a filter of Chrome's own on top of the container's. More
     // than one NSpid entry: the renderer lives in a PID namespace of its own.
+    // Another map of users than this container's own: it lives in a user
+    // namespace of its own too, which is how Chrome sandboxes without
+    // privileges; the setuid helper chrome-sandbox makes none (F13).
     const seccomp = field(renderer.status, 'Seccomp');
     const depth = field(renderer.status, 'NSpid').split(/\s+/).length;
     const noNewPrivileges = field(renderer.status, 'NoNewPrivs');
-    if (seccomp !== '2' || depth < 2 || noNewPrivileges !== '1') {
+    const ownUsers = usersOf(renderer.pid) !== usersOf('self');
+    if (seccomp !== '2' || depth < 2 || noNewPrivileges !== '1' || !ownUsers) {
       fail(
-        `renderer ${renderer.pid} is not sandboxed: Seccomp=${seccomp} NSpid depth=${depth} NoNewPrivs=${noNewPrivileges}`,
+        `renderer ${renderer.pid} is not sandboxed: Seccomp=${seccomp} NSpid depth=${depth} NoNewPrivs=${noNewPrivileges} user namespace of its own=${ownUsers}`,
       );
     }
   }
@@ -219,6 +227,7 @@ try {
       pid_namespaces: field(renderer.status, 'NSpid').split(/\s+/).length,
       no_new_privs: field(renderer.status, 'NoNewPrivs'),
       cap_eff: field(renderer.status, 'CapEff'),
+      users: usersOf(renderer.pid),
     })),
     audio: soundServer(browser.pid),
   };

@@ -1,6 +1,7 @@
 # Overlay for the end-to-end tests of the fetch pipeline, of the API, of
-# jobs, of crawls, of extraction and of the field runner (tests/e2e/fetch.sh,
-# api.sh, jobs.sh, crawl.sh, extract.sh, field.sh). Never for a deployment:
+# jobs, of crawls, of extraction, of the field runner and of the fingerprint
+# echo (tests/e2e/fetch.sh, api.sh, jobs.sh, crawl.sh, extract.sh, field.sh,
+# echo.sh). Never for a deployment:
 # it adds a world for Kage to fetch from that lives entirely on the compose
 # network.
 #
@@ -14,6 +15,8 @@
 #             credential, relaying to the fixture and the echo only
 #   world     the echo the proxy health probe asks for its exit address and
 #             its place
+#   echo      Kage's own fingerprint echo as compose.yaml has it (its profile
+#             `echo`, on in echo.sh only), by a name for its certificate
 #   hooks     a receiver of webhooks that verifies their signatures, the
 #             one origin the operator of this stack listed
 #
@@ -114,6 +117,11 @@ services:
       timeout: 3s
       retries: 10
 
+  echo:
+    networks:
+      default:
+        aliases: [echo.kage.test]
+
   world:
     <<: *helper
     command: [/e2e/world.mjs, echo, --port, "8089"]
@@ -141,7 +149,7 @@ services:
 
   proxy-a: &proxy
     <<: *helper
-    command: [/e2e/world.mjs, proxy, --port, "3128", --user, provider-a, --pass, e2e-only-a, --allow, "fixture.kage.test:8088,lenient.kage.test:8088,rules.kage.test:8088,wall.field.test:8088,world.kage.test:8089"]
+    command: [/e2e/world.mjs, proxy, --port, "3128", --user, provider-a, --pass, e2e-only-a, --allow, "fixture.kage.test:8088,lenient.kage.test:8088,rules.kage.test:8088,wall.field.test:8088,world.kage.test:8089,echo.kage.test:8443"]
     healthcheck:
       test: [CMD, node, -e, "fetch('http://127.0.0.1:3128/__stats').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
       interval: 3s
@@ -150,8 +158,8 @@ services:
 
   proxy-b:
     <<: *proxy
-    command: [/e2e/world.mjs, proxy, --port, "3128", --user, provider-b, --pass, e2e-only-b, --allow, "fixture.kage.test:8088,lenient.kage.test:8088,rules.kage.test:8088,wall.field.test:8088,world.kage.test:8089"]
+    command: [/e2e/world.mjs, proxy, --port, "3128", --user, provider-b, --pass, e2e-only-b, --allow, "fixture.kage.test:8088,lenient.kage.test:8088,rules.kage.test:8088,wall.field.test:8088,world.kage.test:8089,echo.kage.test:8443"]
 
   proxy-c:
     <<: *proxy
-    command: [/e2e/world.mjs, proxy, --port, "3128", --user, provider-c, --pass, e2e-only-c, --allow, "fixture.kage.test:8088,lenient.kage.test:8088,rules.kage.test:8088,wall.field.test:8088,world.kage.test:8089"]
+    command: [/e2e/world.mjs, proxy, --port, "3128", --user, provider-c, --pass, e2e-only-c, --allow, "fixture.kage.test:8088,lenient.kage.test:8088,rules.kage.test:8088,wall.field.test:8088,world.kage.test:8089,echo.kage.test:8443"]
