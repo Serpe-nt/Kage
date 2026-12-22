@@ -262,6 +262,8 @@ fn proxy_json(proxy: &Proxy, username: Option<&str>) -> Value {
         "retired_at": proxy.retired_at,
     });
     if let (Some(username), Some(object)) = (username, value.as_object_mut()) {
+        // Null: the proxy takes no login (F73).
+        let username = (!username.is_empty()).then_some(username);
         object.insert("username".to_owned(), json!(username));
     }
     value
@@ -477,7 +479,11 @@ fn list_table(
                 time(health.map(|health| health.checked_at)),
             ];
             if let Some(username) = username {
-                row.push(username.clone());
+                row.push(if username.is_empty() {
+                    "(no login)".to_owned()
+                } else {
+                    username.clone()
+                });
             }
             row
         })
@@ -979,6 +985,12 @@ mod tests {
         let revealed = proxy_json(&proxy, Some("wsuser"));
         assert_eq!(revealed["username"], "wsuser");
         assert!(!revealed.as_object().unwrap().contains_key("password"));
+        // A proxy that knows the host by its address has none (F73).
+        let open = proxy_json(&proxy, Some(""));
+        assert_eq!(
+            open.as_object().unwrap().get("username"),
+            Some(&serde_json::Value::Null)
+        );
     }
 
     #[test]

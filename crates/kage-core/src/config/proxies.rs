@@ -465,7 +465,8 @@ pub struct StaticProxy {
     pub host: String,
     /// Proxy port.
     pub port: u16,
-    /// Proxy user name.
+    /// Proxy user name; empty, as the password is, for a proxy that knows
+    /// the host by its address and takes no login (F73).
     pub username: Secret,
     /// Proxy password.
     pub password: Secret,
@@ -490,7 +491,8 @@ struct StaticListDocument {
     proxies: Vec<StaticProxyEntry>,
 }
 
-/// The YAML form of one static proxy: `url`, or the four fields.
+/// The YAML form of one static proxy: `url`, or host and port with the
+/// login, when the proxy takes one.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StaticProxyEntry {
@@ -548,6 +550,14 @@ impl StaticProxy {
     /// 198.51.100.12:8080:username:password:CH:fr-CH
     /// ```
     ///
+    /// A proxy that knows the host by its address takes no login (F73):
+    /// `host:port` alone, or, with a country, both fields left empty:
+    ///
+    /// ```text
+    /// 198.51.100.13:8080
+    /// 198.51.100.14:8080:::DE
+    /// ```
+    ///
     /// Or a YAML document with a `proxies` list, which also covers a
     /// password or a host that contains a colon, a time zone and a city,
     /// and a proxy written as a URL:
@@ -569,7 +579,8 @@ impl StaticProxy {
     ///
     /// # Errors
     ///
-    /// Fails on a malformed entry, a port of 0, an empty host or user name,
+    /// Fails on a malformed entry, a port of 0, an empty host, half a login
+    /// (a user name without a password, or a password without a user name),
     /// a declaration no persona can be made from
     /// ([`crate::config::declared::check`]), two entries with the same id,
     /// or two entries with the same proxy and login (one address would
@@ -615,10 +626,11 @@ impl StaticProxy {
         // passwords, so it is not passed on.
         let document: StaticListDocument = crate::yaml::from_str(text).map_err(|_| {
             StaticListError(
-                "the YAML form must be `proxies:` with a list of entries that have url, or host, \
-                 port, username and password, and optionally id, country, locale, timezone, \
-                 city and asn; a password or a name that YAML reads as a number (`0123`, \
-                 `12345`) is written in quotes"
+                "the YAML form must be `proxies:` with a list of entries that have url, or host \
+                 and port with username and password (neither for a proxy that knows this host \
+                 by its address), and optionally id, country, locale, timezone, city and asn; a \
+                 password or a name that YAML reads as a number (`0123`, `12345`) is written in \
+                 quotes"
                     .to_owned(),
             )
         })?;
@@ -643,18 +655,20 @@ impl StaticProxy {
         let fields = (entry.host, entry.port, entry.username, entry.password);
         match (entry.url, fields) {
             (Some(url), (None, None, None, None)) => {
-                let (host, port, username, password) = parse_url(&url).map_err(problem)?;
-                Self::checked(position, &host, port, username, password, declared)
+                let (host, port, login) = parse_url(&url).map_err(problem)?;
+                Self::checked(position, &host, port, login, declared)
             }
             (Some(_), _) => Err(problem(
                 "give either url, or host, port, username and password, not both",
             )),
             (None, (Some(host), Some(port), Some(username), Some(password))) => {
-                Self::checked(position, &host, port, username, password, declared)
+                Self::checked(position, &host, port, Some((username, password)), declared)
             }
-            (None, _) => Err(problem(
-                "host, port, username and password are all needed, or a url",
-            )),
+            (None, (Some(host), Some(port), None, None)) => {
+                Self::checked(position, &host, port, None, declared)
+            }
+            (None, (Some(_), Some(_), _, _)) => Err(problem(HALF_A_LOGIN)),
+            (None, _) => Err(problem("host and port are both needed, or a url")),
         }
     }
 
@@ -668,6 +682,13 @@ impl StaticProxy {
             }
             let fields: Vec<&str> = line.split(':').collect();
             let (host, port, username, password, country, locale) = match fields.as_slice() {
+                [host, port] => (*host, *port, "", "", None, None),
+                [_, _, _] => {
+                    return Err(StaticListError(format!(
+                        "line {number}: {HALF_A_LOGIN}; a country without a login is written \
+                         host:port:::country"
+                    )));
+                }
                 [host, port, username, password] => {
                     (*host, *port, *username, *password, None, None)
                 }
@@ -684,7 +705,8 @@ impl StaticProxy {
                 ),
                 _ => {
                     return Err(StaticListError(format!(
-                        "line {number}: expected host:port:username:password[:country[:locale]]"
+                        "line {number}: expected host:port:username:password[:country[:locale]], \
+                         or host:port[:::country[:locale]] for a proxy that takes no login"
                     )));
                 }
             };
@@ -704,8 +726,9 @@ impl StaticProxy {
                 number,
                 host,
                 port,
-                username.to_owned(),
-                password.to_owned(),
+                // Both left empty: the proxy takes no login.
+                (!username.is_empty() || !password.is_empty())
+                    .then(|| (username.to_owned(), password.to_owned())),
                 Declared {
                     country,
                     locale: locale.map(str::to_owned),
@@ -720,8 +743,7 @@ impl StaticProxy {
         position: usize,
         host: &str,
         port: u16,
-        username: String,
-        password: String,
+        login: Option<Login>,
         declared: Declared,
     ) -> Result<Self, StaticListError> {
         let problem = |what: &str| StaticListError(format!("entry {position}: {what}"));
@@ -729,12 +751,27 @@ impl StaticProxy {
         if host.is_empty() || host.contains(char::is_whitespace) || host.contains('/') {
             return Err(problem("the host is empty or not a host name"));
         }
+        // The host is shown and logged; what stands before an `@` is a
+        // credential.
+        if host.contains('@') {
+            return Err(problem(
+                "the host has an @ in it: a login in front of the host is written as a url \
+                 (http://user:pass@host:port) in the YAML form",
+            ));
+        }
         if port == 0 {
             return Err(problem("the port must not be 0"));
         }
-        if username.is_empty() {
+        if login.as_ref().is_some_and(|(name, _)| name.is_empty()) {
             return Err(problem("the user name is empty"));
         }
+        if login
+            .as_ref()
+            .is_some_and(|(_, password)| password.is_empty())
+        {
+            return Err(problem(HALF_A_LOGIN));
+        }
+        let (username, password) = login.unwrap_or_default();
         let id = match declared.id {
             Some(id) if id.trim().is_empty() => return Err(problem("the id is empty")),
             Some(id) => id.trim().to_owned(),
@@ -767,6 +804,13 @@ impl StaticProxy {
     }
 }
 
+/// The user name and the password of an entry.
+type Login = (String, String);
+
+/// What an entry with one half of a login is told (F73).
+const HALF_A_LOGIN: &str = "a user name and a password go together: give both, or neither for a \
+                            proxy that knows this host by its address";
+
 /// A `language-REGION` tag as the tables write it: `de-AT`.
 fn normalize_locale(tag: &str) -> String {
     match tag.split_once('-') {
@@ -779,10 +823,11 @@ fn normalize_locale(tag: &str) -> String {
     }
 }
 
-/// The host, port, user name and password of a proxy written as a URL:
-/// `http://user:password@host:port`, the login percent-decoded. The
-/// message never quotes the URL: it holds the password.
-fn parse_url(text: &str) -> Result<(String, u16, String, String), &'static str> {
+/// The host, the port and the login of a proxy written as a URL:
+/// `http://user:password@host:port`, the login percent-decoded, or
+/// `http://host:port` for a proxy that takes none. The message never quotes
+/// the URL: it may hold the password.
+fn parse_url(text: &str) -> Result<(String, u16, Option<Login>), &'static str> {
     let url = url::Url::parse(text.trim()).map_err(|_| "the url is not a URL")?;
     match url.scheme() {
         "http" => {}
@@ -801,13 +846,16 @@ fn parse_url(text: &str) -> Result<(String, u16, String, String), &'static str> 
         .trim_end_matches(']')
         .to_owned();
     let port = url.port().ok_or("the url names no port")?;
+    if url.username().is_empty() && url.password().is_none() {
+        return Ok((host, port, None));
+    }
     let username = percent_decode(url.username()).ok_or("the url's user name is not text")?;
     let password = percent_decode(url.password().unwrap_or_default())
         .ok_or("the url's password is not text")?;
     if username.is_empty() || url.password().is_none() {
-        return Err("the url has no user name and password");
+        return Err(HALF_A_LOGIN);
     }
-    Ok((host, port, username, password))
+    Ok((host, port, Some((username, password))))
 }
 
 /// `%XX` sequences of a URL's user name or password as the bytes they
@@ -1288,7 +1336,25 @@ mod tests {
     #[test]
     fn malformed_lists_are_rejected_without_quoting_them() {
         let cases = [
-            ("198.51.100.10:8080:user", "line 1: expected"),
+            (
+                "198.51.100.10:8080:user",
+                "line 1: a user name and a password go together",
+            ),
+            // Its place kept, and empty: a variable of a template that was
+            // not set.
+            (
+                "198.51.100.10:8080:user:",
+                "entry 1: a user name and a password go together",
+            ),
+            (
+                "proxies:\n  - host: a.example\n    port: 1\n    username: hunter2\n    password: \"\"\n",
+                "entry 1: a user name and a password go together",
+            ),
+            // A key in front of the host is not part of the host.
+            ("hunter2@a.example:8080", "entry 1: the host has an @ in it"),
+            // A country in the place of the user name is told how to write it.
+            ("198.51.100.10:8080:DE", "written host:port:::country"),
+            ("198.51.100.10", "line 1: expected"),
             (
                 "198.51.100.10:8080:user:hunter2:DE:de-DE:extra",
                 "line 1: expected",
@@ -1338,12 +1404,8 @@ mod tests {
                 "entry 1: the url has a path",
             ),
             (
-                "proxies:\n  - url: http://a.example:1\n",
-                "entry 1: the url has no user name and password",
-            ),
-            (
                 "proxies:\n  - url: http://u@a.example:1\n",
-                "entry 1: the url has no user name and password",
+                "entry 1: a user name and a password go together",
             ),
             (
                 "proxies:\n  - url: http://u:hunter2%zz@a.example:1\n",
@@ -1378,7 +1440,29 @@ mod tests {
             ),
             (
                 "proxies:\n  - host: a.example\n    port: 1\n    username: u\n",
-                "entry 1: host, port, username and password are all needed",
+                "entry 1: a user name and a password go together",
+            ),
+            (
+                "proxies:\n  - host: a.example\n    port: 1\n    password: hunter2\n",
+                "entry 1: a user name and a password go together",
+            ),
+            // Written and empty, as an unset variable of a template leaves
+            // them: not a proxy without a login.
+            (
+                "proxies:\n  - host: a.example\n    port: 1\n    username: \"\"\n    password: \"\"\n",
+                "entry 1: the user name is empty",
+            ),
+            (
+                "proxies:\n  - host: a.example\n",
+                "entry 1: host and port are both needed",
+            ),
+            (
+                "proxies:\n  - url: http://hunter2@a.example:1\n",
+                "entry 1: a user name and a password go together",
+            ),
+            (
+                "proxies:\n  - url: http://:hunter2@a.example:1\n",
+                "entry 1: a user name and a password go together",
             ),
             (
                 "proxies:\n  - host: a.example\n    port: 1\n    username: u\n    password: hunter2\n    extra: 1\n",
@@ -1462,6 +1546,53 @@ mod tests {
         )
         .unwrap();
         assert_eq!(gateway.len(), 2);
+    }
+
+    /// F73: a proxy that knows the host by its address takes no login, in
+    /// every form of the list.
+    #[test]
+    fn an_entry_without_a_login_is_a_proxy_that_takes_none() {
+        let lines = StaticProxy::parse_list(
+            "198.51.100.10:8080\n198.51.100.11:8080:::at\n198.51.100.12:8080:::CH:fr-CH\n\
+             198.51.100.13:8080::\n",
+        )
+        .unwrap();
+        let yaml = StaticProxy::parse_list(
+            "proxies:
+  - {host: 198.51.100.10, port: 8080}
+  - {host: 198.51.100.11, port: 8080, country: AT}
+  - {url: \"http://198.51.100.12:8080\", country: CH, locale: fr-CH}
+  - {url: \"http://198.51.100.13:8080/\"}
+",
+        )
+        .unwrap();
+        for list in [&lines, &yaml] {
+            let read: Vec<_> = list
+                .iter()
+                .map(|proxy| {
+                    assert!(proxy.username.is_empty() && proxy.password.is_empty());
+                    let country = proxy.country.map(|country| country.to_string());
+                    (proxy.host.as_str(), country, proxy.locale.as_deref())
+                })
+                .collect();
+            assert_eq!(
+                read,
+                [
+                    ("198.51.100.10", None, None),
+                    ("198.51.100.11", Some("AT".to_owned()), None),
+                    ("198.51.100.12", Some("CH".to_owned()), Some("fr-CH")),
+                    ("198.51.100.13", None, None),
+                ]
+            );
+        }
+
+        // The same proxy twice is one address twice, whatever the ids say.
+        let twice = "proxies:
+  - {id: a, host: 198.51.100.10, port: 8080}
+  - {id: b, host: 198.51.100.10, port: 8080}
+";
+        let error = StaticProxy::parse_list(twice).unwrap_err().to_string();
+        assert!(error.contains("entry 2 repeats the proxy"), "{error}");
     }
 
     #[test]

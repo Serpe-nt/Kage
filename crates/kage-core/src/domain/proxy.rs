@@ -102,15 +102,24 @@ pub struct ProxyEndpoint {
     pub host: String,
     /// Proxy port.
     pub port: u16,
-    /// Proxy user name.
+    /// Proxy user name; empty for a proxy without a login ([`Self::login`]).
     pub username: Secret,
-    /// Proxy password.
+    /// Proxy password; empty for a proxy without a login.
     pub password: Secret,
     /// Proxy protocol.
     pub scheme: ProxyScheme,
 }
 
 impl ProxyEndpoint {
+    /// The user name and the password to present to the proxy; `None` for a
+    /// proxy that takes none, because it knows the host by its address
+    /// (F73). Whoever talks to the proxy itself sends no
+    /// `Proxy-Authorization` then, rather than one with nothing in it.
+    pub fn login(&self) -> Option<(&Secret, &Secret)> {
+        (!self.username.is_empty() || !self.password.is_empty())
+            .then_some((&self.username, &self.password))
+    }
+
     /// The proxy as a URL without credentials, for example
     /// `http://198.51.100.10:8080`. An IPv6 address is bracketed.
     pub fn url(&self) -> String {
@@ -127,7 +136,8 @@ string_enum! {
     pub enum HealthFailure {
         /// No echo endpoint could be read through the proxy.
         Unreachable => "unreachable",
-        /// The proxy refused the credentials.
+        /// The proxy refused the credentials, or, for one that is given
+        /// none, does not know the host's address.
         ProxyAuth => "proxy_auth",
         /// The exit address was the host's own address.
         Leak => "leak",

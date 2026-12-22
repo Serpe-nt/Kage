@@ -250,6 +250,17 @@ fn same_endpoint(left: &ProxyEndpoint, right: &ProxyEndpoint) -> bool {
         && left.password.expose() == right.password.expose()
 }
 
+/// The way through `proxy`. The address holds no credentials; they are
+/// added as a header, and none is where the proxy takes no login (F73).
+pub(crate) fn proxied(proxy: &ProxyEndpoint) -> Result<wreq::Proxy, HttpError> {
+    let through = wreq::Proxy::all(proxy.url())
+        .map_err(|_| HttpError::Build("the proxy address is not valid".to_owned()))?;
+    Ok(match proxy.login() {
+        Some((username, password)) => through.basic_auth(username.expose(), password.expose()),
+        None => through,
+    })
+}
+
 struct Cached {
     client: Arc<HttpClient>,
     spec: ClientSpec,
@@ -433,10 +444,7 @@ impl ClientFactory {
         backend: Option<Arc<dyn CookieBackend>>,
     ) -> Result<HttpClient, HttpError> {
         let identity = Identity::new(&spec.profile, &spec.languages, &spec.identity)?;
-        // The address holds no credentials; they are added as a header.
-        let through = wreq::Proxy::all(proxy.url())
-            .map_err(|_| HttpError::Build("the proxy address is not valid".to_owned()))?
-            .basic_auth(proxy.username.expose(), proxy.password.expose());
+        let through = proxied(proxy)?;
         let mut builder = wreq::Client::builder()
             .emulation(spec.profile.transport())
             // Setting a proxy also switches off every proxy named in the

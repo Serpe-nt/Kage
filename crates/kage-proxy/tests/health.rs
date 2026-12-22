@@ -25,7 +25,9 @@ use kage_core::domain::{
 use kage_core::duration::HumanDuration;
 use kage_core::ids::ProxyId;
 use kage_core::seed::Seed;
-use kage_proxy::health::{EmulatedClientFactory, Endpoints, HostIp, HttpProber};
+use kage_proxy::health::{
+    EmulatedClientFactory, Endpoints, HostIp, HttpProber, ProbeClientFactory as _,
+};
 use kage_proxy::{
     Clock, CredentialCipher, HealthChecker, HealthSettings, ManualClock, Pool, PoolEvent,
     PoolParts, PoolRules, ReplacementOutcome, StaticListProvider,
@@ -978,4 +980,100 @@ async fn a_proxy_whose_credentials_do_not_open_is_skipped_not_probed() {
     // The next sync with the provider seals the credentials again.
     assert_eq!(net.pool.reconcile().await.unwrap().updated, [broken.id]);
     assert_eq!(net.check(0).await.state, ProxyState::Healthy);
+}
+
+/// F73: a proxy that knows the host by its address. Its entry has no login,
+/// and nothing presents one to it: neither the probe's plain requests nor a
+/// tunnel. A login given later is taken over like any changed one, and one
+/// taken away again too.
+#[tokio::test]
+async fn a_proxy_without_a_login_is_probed_without_one() {
+    let db = TestDb::migrated().await;
+    let echo = Echo::start().await;
+    let proxy = TestProxy::with_exit(2).await;
+    proxy.take_no_login();
+    echo.set_geo(loopback(2), GeoFixture::vienna());
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("proxies.txt");
+    let open = format!("{}:{}:::AT\n", proxy.addr.ip(), proxy.addr.port());
+    std::fs::write(&file, &open).unwrap();
+    let provider = StaticListProvider::from_config(&kage_core::config::ProxiesConfig {
+        static_list_file: Some(file.clone()),
+        ..kage_core::config::ProxiesConfig::default()
+    })
+    .unwrap();
+    let pool = Arc::new(Pool::new(PoolParts {
+        store: db.store.clone(),
+        provider: Some(Arc::new(provider)),
+        cipher: CredentialCipher::new(&MASTER_KEY_BYTES),
+        rules: PoolRules::default(),
+        missing_syncs: 3,
+        alerts: Arc::new(MemoryAlertSink::new()),
+        clock: Arc::new(ManualClock::new(start())),
+        seed: Seed::from_u64(11),
+    }));
+    let health = ProxyHealthConfig {
+        timeout: HumanDuration::from_secs(3),
+        echo_url: Some(echo.url("/ip")),
+        confirm_url: Some(echo.url("/confirm")),
+        geo_url: Some(echo.url("/json")),
+        host_ip_url: Some(echo.url("/host")),
+        ..ProxyHealthConfig::default()
+    };
+    let checker = Arc::new(HealthChecker::new(
+        Arc::clone(&pool),
+        Arc::new(HttpProber::new(
+            EmulatedClientFactory::from_config(&health).unwrap(),
+            &Endpoints::resolve(&health, ResolvedProvider::Static, EgressMode::Proxies),
+        )),
+        Arc::new(HostIp::new(echo.url("/host"), health.timeout.get()).unwrap()),
+        None,
+        settings(),
+    ));
+    let known = pool.reconcile().await.unwrap().added[0];
+
+    let results = checker.check_now(None).await.unwrap();
+
+    assert_eq!(results[0].proxy.state, ProxyState::Healthy);
+    assert_eq!(
+        results[0].proxy.declaration().unwrap().country.as_str(),
+        "AT"
+    );
+    assert_eq!((proxy.requests(), proxy.refused()), (2, 0));
+    // Stored sealed like any login, and opened as none.
+    let stored = pool.get(known).await.unwrap().unwrap();
+    assert_ne!(stored.username.as_bytes(), b"");
+    let endpoint = pool.endpoint(&stored).unwrap();
+    assert!(endpoint.login().is_none());
+    // A tunnel: the proxy opens it, whatever the echo makes of the
+    // handshake inside.
+    let secure = echo.url("/ip").replace("http://", "https://");
+    let client = EmulatedClientFactory::from_config(&health)
+        .unwrap()
+        .client(&endpoint)
+        .unwrap();
+    let failed = client
+        .fetch(&kage_http::FetchSpec::operator_get(secure.parse().unwrap()))
+        .await
+        .unwrap_err();
+    assert!(
+        !matches!(failed, kage_http::HttpError::ProxyAuth),
+        "{failed}"
+    );
+    assert_eq!((proxy.requests(), proxy.refused()), (3, 0));
+
+    // Nothing changed: nothing is written again.
+    assert_eq!(pool.reconcile().await.unwrap().updated, []);
+    // The vendor hands out a login, and takes it back.
+    proxy.set_credentials(&proxy.username, &proxy.password);
+    std::fs::write(&file, proxy.line("AT")).unwrap();
+    assert_eq!(pool.reconcile().await.unwrap().updated, [known]);
+    checker.check_now(None).await.unwrap();
+    assert_eq!(proxy.refused(), 0);
+    proxy.take_no_login();
+    std::fs::write(&file, &open).unwrap();
+    assert_eq!(pool.reconcile().await.unwrap().updated, [known]);
+    let results = checker.check_now(None).await.unwrap();
+    assert_eq!(results[0].proxy.state, ProxyState::Healthy);
+    assert_eq!(proxy.refused(), 0);
 }

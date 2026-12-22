@@ -914,8 +914,9 @@ pub struct TestProxy {
 
 struct ProxyShared {
     exit: Mutex<IpAddr>,
-    /// The `Proxy-Authorization` value the proxy accepts.
-    expected: Mutex<String>,
+    /// The `Proxy-Authorization` value the proxy accepts; `None` for one
+    /// that knows its clients by their address and refuses any login.
+    expected: Mutex<Option<String>>,
     up: AtomicBool,
     requests: AtomicUsize,
     refused: AtomicUsize,
@@ -964,7 +965,7 @@ impl TestProxy {
         let addr = listener.local_addr().unwrap();
         let shared = Arc::new(ProxyShared {
             exit: Mutex::new(exit),
-            expected: Mutex::new(basic(username, password)),
+            expected: Mutex::new(Some(basic(username, password))),
             up: AtomicBool::new(true),
             requests: AtomicUsize::new(0),
             refused: AtomicUsize::new(0),
@@ -1018,7 +1019,13 @@ impl TestProxy {
 
     /// Changes the credentials the proxy accepts.
     pub fn set_credentials(&self, username: &str, password: &str) {
-        *self.shared.expected.lock().unwrap() = basic(username, password);
+        *self.shared.expected.lock().unwrap() = Some(basic(username, password));
+    }
+
+    /// The proxy knows the host by its address from now on: it takes no
+    /// login, and refuses a request that brings one, an empty one too.
+    pub fn take_no_login(&self) {
+        *self.shared.expected.lock().unwrap() = None;
     }
 
     /// Requests that were forwarded.
@@ -1079,7 +1086,7 @@ async fn serve_proxy(mut client: TcpStream, shared: &ProxyShared) -> std::io::Re
         name.eq_ignore_ascii_case("proxy-authorization")
             .then(|| value.trim().to_owned())
     });
-    if authorization.as_deref() != Some(shared.expected.lock().unwrap().as_str()) {
+    if authorization != *shared.expected.lock().unwrap() {
         shared.refused.fetch_add(1, Ordering::SeqCst);
         client
             .write_all(

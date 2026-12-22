@@ -1113,7 +1113,7 @@ impl Head {
     /// The head as it goes upstream: its request target the one the
     /// forwarder checked (`target`, G5), its header lines as the client
     /// wrote them, with the provider's credentials in place of the
-    /// persona's.
+    /// persona's, or none where the proxy takes no login (F73).
     fn rewritten(&self, target: &str, upstream: &ProxyEndpoint) -> Vec<u8> {
         let mut text = format!("{} {} {}\r\n", self.method, target, self.version);
         for line in &self.lines {
@@ -1122,14 +1122,13 @@ impl Head {
                 text.push_str("\r\n");
             }
         }
-        let login = format!(
-            "{}:{}",
-            upstream.username.expose(),
-            upstream.password.expose()
-        );
-        text.push_str("Proxy-Authorization: Basic ");
-        text.push_str(&base64_encode(login.as_bytes()));
-        text.push_str("\r\n\r\n");
+        if let Some((username, password)) = upstream.login() {
+            let login = format!("{}:{}", username.expose(), password.expose());
+            text.push_str("Proxy-Authorization: Basic ");
+            text.push_str(&base64_encode(login.as_bytes()));
+            text.push_str("\r\n");
+        }
+        text.push_str("\r\n");
         text.into_bytes()
     }
 
@@ -2989,6 +2988,29 @@ mod tests {
         );
         // The persona's own credential never goes upstream.
         assert!(!rewritten.contains("cGVyc29uYTp0b2tlbg"));
+    }
+
+    /// F73: a proxy that knows the host by its address is sent no login at
+    /// all, and still nothing of the persona's.
+    #[test]
+    fn a_proxy_without_a_login_is_sent_no_credential() {
+        let request = head(
+            "CONNECT example.org:443 HTTP/1.1\r\nHost: example.org:443\r\n\
+             Proxy-Authorization: Basic cGVyc29uYTp0b2tlbg==",
+        );
+        let open = ProxyEndpoint {
+            username: Secret::new(""),
+            password: Secret::new(""),
+            ..upstream()
+        };
+
+        let checked = target_of(&request).unwrap().relayed;
+        let rewritten = String::from_utf8(request.rewritten(&checked, &open)).unwrap();
+
+        assert_eq!(
+            rewritten,
+            "CONNECT example.org:443 HTTP/1.1\r\nHost: example.org:443\r\n\r\n"
+        );
     }
 
     /// G5: what goes upstream is the target the forwarder checked, never
