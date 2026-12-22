@@ -59,7 +59,6 @@ test('the site sees more in a minute by as much as the ways there differ', () =>
   assert.deepEqual([seen.most_in_60s, seen.site_most_in_60s], [20, 21]);
   assert.equal(seen.site_least_span_of_21_ms, 57_100);
   assert.deepEqual(seen.grant_to_arrival_ms, { least: 1000, median: 1000, p95: 1000, most: 4000 });
-  assert.equal(seen.most_granted_in_a_minute_and_the_spread, 21);
 });
 
 test('clocks that tell of different attempts are no measurement', () => {

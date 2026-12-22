@@ -82,7 +82,6 @@ export function compare({ grants, attempts, site }) {
     });
   const granted = starts.map((start) => start.granted);
   const arrived = starts.map((start) => start.arrived);
-  const travel = summary(starts.map((start) => start.arrived - start.granted));
   return {
     grants: grants.length,
     least_span_of_21_ms: leastSpanOf21(granted),
@@ -91,10 +90,7 @@ export function compare({ grants, attempts, site }) {
     grant_to_written_ms: summary(starts.map((start) => start.started - start.granted)),
     site_least_span_of_21_ms: leastSpanOf21(arrived),
     site_most_in_60s: mostWithin(arrived),
-    grant_to_arrival_ms: travel,
-    // Pages that arrived within a minute were granted within a minute and
-    // the difference of the slowest and the quickest way there.
-    most_granted_in_a_minute_and_the_spread: mostWithin(granted, MINUTE_MS + travel.most - travel.least + 1),
+    grant_to_arrival_ms: summary(starts.map((start) => start.arrived - start.granted)),
   };
 }
 
