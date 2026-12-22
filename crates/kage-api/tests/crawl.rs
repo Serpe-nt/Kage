@@ -2612,3 +2612,207 @@ async fn a_level_0_crawl_reads_the_sitemap_whoever_holds_sessions() {
         api.shut_down().await;
     }
 }
+
+/// What the lab's site was asked for: the host and path, the
+/// `X-Api-Key` and the `X-Requested-With` of each request.
+async fn asked_with(api: &Api) -> BTreeSet<(String, Option<String>, Option<String>)> {
+    let said = |request: &wiremock::Request, name: &str| {
+        request
+            .headers
+            .get(name)
+            .map(|value| value.to_str().unwrap().to_owned())
+    };
+    api.lab
+        .site
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|request| {
+            let at = said(request, "host").unwrap() + request.url.path();
+            (
+                at,
+                said(request, "x-api-key"),
+                said(request, "x-requested-with"),
+            )
+        })
+        .collect()
+}
+
+/// Every address of the test's site and its neighbours leads to the lab's
+/// one server.
+fn neighbours(api: &Api) {
+    for proxy in &api.lab.proxies {
+        for authority in ["shop.kage.test:8080", "maps.kage.test:80", "far.example:80"] {
+            proxy.route(authority, *api.lab.site.address());
+        }
+    }
+}
+
+/// F306: the headers of a crawl's defaults go to the origins of its seeds.
+/// Another port, another host and another site that a link or a sitemap
+/// names get only what is known to carry no credential, and what the crawl
+/// asks for by itself (a `robots.txt`, a sitemap) has none of them.
+#[tokio::test]
+async fn a_crawls_headers_stay_with_the_origins_of_its_seeds() {
+    for level in [0, 1] {
+        let rules =
+            "defaults: { pacing: fast, active_hours: ignore, robots: enforce }\ndomains: {}\n";
+        let mut api = Api::start_with(3, 149, rules, quick).await;
+        neighbours(&api);
+        let site = [
+            leaf(
+                "/",
+                &[
+                    "/a",
+                    "http://shop.kage.test:8080/port",
+                    "http://maps.kage.test/host",
+                    "http://far.example/site",
+                ],
+            ),
+            leaf("/a", &[]),
+            leaf("/port", &[]),
+            leaf("/host", &[]),
+            leaf("/site", &[]),
+            leaf("/listed", &[]),
+        ];
+        serve(&api, &site, Duration::ZERO).await;
+        let map = "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\
+                   <url><loc>http://maps.kage.test/listed</loc></url></urlset>";
+        Mock::given(method("GET"))
+            .and(path("/sitemap.xml"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(map, "application/xml"))
+            .mount(&api.lab.site)
+            .await;
+        let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+        let body = json!({
+            "type": "crawl", "seeds": [Api::url("/")], "same_site_only": false,
+            // A level above 0 has a browser read the sitemap: at 0 the plain
+            // client does, and the site sees with what.
+            "use_sitemaps": level == 0,
+            "defaults": {
+                "level": level,
+                "headers": { "X-Api-Key": "k-1", "X-Requested-With": "kage-test" },
+            },
+        });
+        let reply = api.post(&token, "/v1/jobs", &body).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        let id = reply.json()["id"].as_str().unwrap().to_owned();
+        let work = api.work();
+        let done = api.job_until(&token, &id, ended).await;
+        assert_eq!(done["state"], "succeeded", "{done}");
+
+        let asked = asked_with(&api).await;
+        let with = |at: &str| {
+            let found: Vec<_> = asked.iter().filter(|(asked, ..)| asked == at).collect();
+            assert_eq!(found.len(), 1, "{at}: {asked:?}");
+            (found[0].1.as_deref(), found[0].2.as_deref())
+        };
+        for own in ["shop.kage.test/", "shop.kage.test/a"] {
+            assert_eq!(
+                with(own),
+                (Some("k-1"), Some("kage-test")),
+                "{level}: {own}"
+            );
+        }
+        let mut others = vec![
+            "shop.kage.test:8080/port",
+            "maps.kage.test/host",
+            "far.example/site",
+        ];
+        if level == 0 {
+            others.push("maps.kage.test/listed");
+            assert_eq!(with("shop.kage.test/sitemap.xml"), (None, None));
+            assert_eq!(with("shop.kage.test/robots.txt"), (None, None));
+            assert_eq!(with("maps.kage.test/robots.txt"), (None, None));
+        }
+        for other in others {
+            assert_eq!(with(other), (None, Some("kage-test")), "{level}: {other}");
+        }
+        work.stop().await;
+        api.shut_down().await;
+    }
+}
+
+/// F306: a page that waited when its worker stopped is asked for with the
+/// headers its origin may have, one an earlier release wrote down with all
+/// of them too.
+#[tokio::test]
+async fn a_page_taken_up_again_has_the_headers_its_origin_may_have() {
+    let rules = "defaults: { pacing: fast, active_hours: ignore, retries: 1, \
+                 breaker_threshold: 2, breaker_pause: 30m }\ndomains: {}\n";
+    let mut api = Api::start_with(3, 149, rules, quick).await;
+    neighbours(&api);
+    let site = [
+        leaf(
+            "/",
+            &["http://maps.kage.test/wall", "http://maps.kage.test/after"],
+        ),
+        leaf("/after", &[]),
+    ];
+    serve(&api, &site, Duration::ZERO).await;
+    Mock::given(method("GET"))
+        .and(path("/wall"))
+        .respond_with(
+            ResponseTemplate::new(403)
+                .insert_header("server", "cloudflare")
+                .insert_header("cf-ray", "8f1-FRA")
+                .set_body_raw(
+                    "<html><head><title>Attention Required! | Cloudflare</title></head><body>\
+                     <h1>Sorry, you have been blocked</h1><p>Cloudflare Ray ID: 8f1</p></body></html>",
+                    "text/html; charset=utf-8",
+                ),
+        )
+        .mount(&api.lab.site)
+        .await;
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let body = json!({
+        "type": "crawl", "seeds": [Api::url("/")],
+        "defaults": {
+            "level": 1,
+            "headers": { "X-Api-Key": "k-1", "X-Requested-With": "kage-test" },
+        },
+    });
+    let id = api.post(&token, "/v1/jobs", &body).await.json()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let work = api.work();
+    api.job_until(&token, &id, |job| job["state"] == "paused")
+        .await;
+    work.stop().await;
+
+    let pool = api.lab.store().pool();
+    let kept: Value = sqlx::query_scalar(
+        "SELECT input -> 'headers' FROM job_items WHERE input ->> 'url' LIKE '%/after'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(kept, json!({ "X-Requested-With": "kage-test" }));
+    // As an earlier release wrote it, and the site's pause is over.
+    for change in [
+        "UPDATE job_items SET input = jsonb_set(input, '{headers,X-Api-Key}', '\"k-1\"'), \
+         not_before = NULL",
+        "UPDATE jobs SET paused_until = now()",
+        "DELETE FROM domain_breakers",
+    ] {
+        sqlx::query(change).execute(pool).await.unwrap();
+    }
+
+    let work = api.work();
+    api.job_until(&token, &id, ended).await;
+    let after: Vec<_> = asked_with(&api)
+        .await
+        .into_iter()
+        .filter(|(at, ..)| at.ends_with("/after"))
+        .collect();
+    let expected = (
+        "maps.kage.test/after".to_owned(),
+        None,
+        Some("kage-test".to_owned()),
+    );
+    assert_eq!(after, [expected]);
+    work.stop().await;
+    api.shut_down().await;
+}

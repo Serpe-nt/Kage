@@ -69,7 +69,7 @@ use crate::fetch::request::RobotsField;
 use crate::fetch::result::ScrollEndField;
 use crate::jobs::crawl::{
     CrawlItemView, CrawlRules, Flight, Kept, LinksView, NearDuplicateView, ReachedField,
-    ScrollView, SitemapView, Slot, page_request, rules,
+    ScrollView, SitemapView, Slot, keep_headers_home, page_request, rules,
 };
 use crate::jobs::request::{Checks, JobRequest, stored_request};
 use crate::resolve::guard;
@@ -780,7 +780,7 @@ impl Crawl {
             .collect();
         for id in reading {
             let item = self.items.get(&id).and_then(|item| open.remove(item));
-            let Some(item) = item else {
+            let Some(mut item) = item else {
                 // Claimed, and the worker went away before it was asked
                 // for: nobody reads it.
                 self.items.remove(&id);
@@ -788,6 +788,7 @@ impl Crawl {
                 self.frontier.put_back(id);
                 continue;
             };
+            headers_home(&mut item, &self.rules.seeds);
             let site = self
                 .frontier
                 .entry(id)
@@ -1068,6 +1069,16 @@ impl Crawl {
         });
     }
 
+    /// The request of a page of the crawl.
+    fn request_of(&self, url: &Url) -> Value {
+        page_request(
+            self.defaults.as_ref(),
+            url,
+            &self.rules.seeds,
+            self.session.as_deref(),
+        )
+    }
+
     /// Begins the next page of a site for the visitor in a place: picks
     /// it, makes it the job's item and hands it to the scheduler.
     async fn begin_page(
@@ -1142,7 +1153,7 @@ impl Crawl {
             job_id: runner.job.id,
             seq: 0,
             state: JobItemState::Queued,
-            input: page_request(self.defaults.as_ref(), &url, self.session.as_deref()),
+            input: self.request_of(&url),
             site: Some(site.to_owned()),
             request_id: None,
             outcome: None,
@@ -2263,6 +2274,19 @@ impl Crawl {
         self.persist(runner).await?;
         runner.finalize(None).await?;
         Ok(())
+    }
+}
+
+/// Holds an item that is taken up again to the headers its page may have: an
+/// earlier release may have written it with all of the defaults (F306).
+fn headers_home(item: &mut JobItem, seeds: &[Url]) {
+    if let Value::Object(request) = &mut item.input
+        && let Some(url) = request
+            .get("url")
+            .and_then(Value::as_str)
+            .and_then(|url| Url::parse(url).ok())
+    {
+        keep_headers_home(request, &url, seeds);
     }
 }
 
