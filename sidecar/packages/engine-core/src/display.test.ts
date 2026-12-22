@@ -1,4 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { existsSync } from 'node:fs';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
   DisplayPool,
@@ -72,6 +77,177 @@ describe('displays', () => {
     expect(error).toBeInstanceOf(EngineError);
     expect((error as EngineError).code).toBe('browser_launch_failed');
     expect((error as EngineError).message).toContain('Xvfb');
+  });
+});
+
+/** How far a stand-in for the X server comes before it hangs. */
+type Hangs = 'before its lock' | 'before its socket' | 'before it answers';
+
+/** The stand-in: it does what Xvfb does up to there, and then nothing, not even for a `SIGTERM`. */
+const STAND_IN = `
+const { linkSync, mkdirSync, writeFileSync } = require('node:fs');
+const [, , hangs, name] = process.argv;
+const number = name.slice(1);
+process.on('SIGTERM', () => {});
+process.stderr.write('a first line\\nreading libLLVM\\n');
+setInterval(() => {}, 1000);
+writeFileSync('/tmp/.tX' + number + '-lock', String(process.pid).padStart(10) + '\\n');
+if (hangs !== 'before its lock') {
+  linkSync('/tmp/.tX' + number + '-lock', '/tmp/.X' + number + '-lock');
+}
+if (hangs === 'before it answers') {
+  mkdirSync('/tmp/.X11-unix', { recursive: true });
+  require('node:net').createServer(() => {}).listen('/tmp/.X11-unix/X' + number);
+}
+`;
+
+describe('an X server that does not come up (F296)', () => {
+  const geometry = { width: 640, height: 480, depth: 24 };
+  // Room for the stand-in, a Node process, to come as far as it is to.
+  const within = 2000;
+  const cleanups: (() => Promise<void>)[] = [];
+
+  beforeAll(async () => {
+    // The first start on a machine is the slow one: the real server comes
+    // up in `within` after it.
+    const { display } = await new DisplayPool().start(geometry);
+    await display.stop();
+  }, 30_000);
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    for (const cleanup of cleanups.splice(0)) {
+      await cleanup();
+    }
+  });
+
+  /**
+   * Puts an `Xvfb` first in the path that runs `script` the first `times`
+   * and is the real one after that. Returns the numbers it was started with.
+   */
+  const standIn = async (script: string, times: number) => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'kage-xvfb-'));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    const before = process.env['PATH'] ?? '';
+    const log = path.join(dir, 'started');
+    await writeFile(path.join(dir, 'stand-in.cjs'), STAND_IN);
+    await writeFile(log, '');
+    await writeFile(
+      path.join(dir, 'Xvfb'),
+      `#!/bin/sh
+echo "$1" >> '${log}'
+if [ "$(wc -l < '${log}')" -gt ${String(times)} ]; then PATH='${before}' exec Xvfb "$@"; fi
+${script.replaceAll('NODE', `'${process.execPath}' '${path.join(dir, 'stand-in.cjs')}'`)}
+`,
+    );
+    await chmod(path.join(dir, 'Xvfb'), 0o755);
+    vi.stubEnv('PATH', `${dir}:${before}`);
+    return async () => (await readFile(log, 'utf8')).trim().split('\n');
+  };
+  const hanging = (hangs: Hangs) => `exec NODE '${hangs}' "$@"`;
+  const left = (name: string | undefined) =>
+    ['/tmp/.X11-unix/X', '/tmp/.X', '/tmp/.tX']
+      .map((file) => `${file}${name?.slice(1) ?? ''}${file.endsWith('unix/X') ? '' : '-lock'}`)
+      .filter((file) => existsSync(file));
+
+  const STAGES: readonly (readonly [Hangs, RegExp])[] = [
+    ['before its lock', /\(no lock of its own; its last line: reading libLLVM\)$/],
+    ['before its socket', /\(lock after \d+ ms, no socket; its last line: reading libLLVM\)$/],
+    [
+      'before it answers',
+      /\(lock after \d+ ms, socket after \d+ ms, no answer; its last line: reading libLLVM\)$/,
+    ],
+  ];
+
+  for (const [hangs, says] of STAGES) {
+    it(
+      `says how far one came that hangs ${hangs}, ends it and leaves its number free`,
+      { timeout: 15_000 },
+      async () => {
+        const started = await standIn(hanging(hangs), 1);
+        const number = new DisplayPool().acquire();
+        const begun = Date.now();
+        const error = await startXvfb(number, geometry, {}, within).catch(
+          (thrown: unknown) => thrown,
+        );
+        expect(error).toMatchObject({ code: 'browser_launch_failed' });
+        expect((error as EngineError).message).toMatch(
+          /^Xvfb :\d+ did not come up within 2000 ms /,
+        );
+        expect((error as EngineError).message).toMatch(says);
+        // It is not asked to end first, which would take 2 s more.
+        expect(Date.now() - begun).toBeLessThan(within + 1900);
+        expect(await started()).toEqual([`:${String(number)}`]);
+        expect(left(`:${String(number)}`)).toEqual([]);
+      },
+    );
+
+    it(
+      `starts another on another number where the first hangs ${hangs}`,
+      { timeout: 15_000 },
+      async () => {
+        const started = await standIn(hanging(hangs), 1);
+        const pool = new DisplayPool(undefined, within);
+        const { number, display } = await pool.start(geometry);
+        try {
+          const [first, second, ...more] = await started();
+          expect([second, more]).toEqual([display.name, []]);
+          expect(first).not.toBe(second);
+          expect(display.name).toBe(`:${String(number)}`);
+          const connection = await X11Connection.connect(display.name);
+          expect(connection.setup.width).toBe(640);
+          connection.close();
+          // The number of the one that hung is given out again.
+          expect(left(first)).toEqual([]);
+          expect(`:${String(pool.acquire())}`).toBe(first);
+        } finally {
+          await display.stop();
+        }
+      },
+    );
+  }
+
+  it(
+    'gives up after the second one, says so of both and gives both numbers back',
+    { timeout: 15_000 },
+    async () => {
+      const started = await standIn(hanging('before it answers'), 9);
+      const pool = new DisplayPool(undefined, within);
+      const begun = Date.now();
+      const error = await pool.start(geometry).catch((thrown: unknown) => thrown);
+      expect(Date.now() - begun).toBeLessThan(2 * within + 1900);
+      const [first, second, ...more] = await started();
+      expect(more).toEqual([]);
+      expect(error).toMatchObject({ code: 'browser_launch_failed' });
+      expect((error as EngineError).message).toMatch(
+        new RegExp(
+          `^Xvfb ${String(second)} did not .*no answer.*; before it, Xvfb ${String(first)} did not .*no answer`,
+        ),
+      );
+      expect([`:${String(pool.acquire())}`, `:${String(pool.acquire())}`]).toEqual([first, second]);
+    },
+  );
+
+  it('fails at once where the server ends with an error or is missing', async () => {
+    const started = await standIn('echo "no screens found" >&2; exit 1', 9);
+    const begun = Date.now();
+    await expect(new DisplayPool().start(geometry)).rejects.toThrow(
+      /exited with 1: no screens found$/,
+    );
+    expect(await started()).toHaveLength(1);
+    vi.stubEnv('PATH', '/nonexistent');
+    await expect(new DisplayPool().start(geometry)).rejects.toThrow(
+      /could not be started: .*ENOENT/,
+    );
+    expect(Date.now() - begun).toBeLessThan(2000);
+  });
+
+  it('passes over a number whose lock another server is just writing, or left unfinished', async () => {
+    const free = new DisplayPool().acquire();
+    const lock = `/tmp/.tX${String(free)}-lock`;
+    await writeFile(lock, '    999999\n');
+    cleanups.push(() => rm(lock, { force: true }));
+    expect(new DisplayPool().acquire()).not.toBe(free);
   });
 });
 

@@ -180,6 +180,15 @@ version's date is the day, in UTC, its tag was made.
   carry no credential: `X-Api-Key`, and any name Kage does not know, stays
   with the origin it was given for. `http` and `https` of one host, and a
   host and its `www.`, are different origins: ask for the final address.
+- **A persona opens although its first virtual display is slow to start
+  (F296).** The first X server on a machine reads some 180 MB from the disk,
+  nearly all of it Mesa and LLVM; where that took longer than 10 seconds the
+  request ended `browser_launch_failed`. Such a server is now
+  ended and one more started on another number, which finds in memory what
+  the first one read: 20 seconds at most for both. The error says how far a
+  server came (lock, socket, answer) and its last line. A server that was
+  killed no longer leaves files behind that kept its number from being used
+  again. One that is missing or ends with an error fails at once, as before.
 - **A window a page opens at a size of its own no longer takes a Firefox
   flow's typed text (F281).** Such a window opens at the screen's corner,
   above the page, and with no window manager on the persona's display
