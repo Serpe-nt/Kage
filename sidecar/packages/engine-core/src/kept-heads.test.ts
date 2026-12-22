@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { KEPT_HEADS_AGE_MS, KeptHeads } from './kept-heads.js';
+import { KEPT_HEAD_SIZE, KEPT_HEADS_AGE_MS, KeptHeads } from './kept-heads.js';
 
 const page = 'https://www.example.org/page';
 const DAY = 24 * 60 * 60 * 1000;
@@ -44,6 +44,82 @@ describe('the heads of the pages a persona’s browser keeps (F178)', () => {
       name: 'X-New',
       value: 'yes',
     });
+  });
+
+  it('puts the lines of a 304 where the kept ones of their name began, and new names at the end', () => {
+    const heads = new KeptHeads();
+    const line = (name: string, value: string) => ({ name, value });
+    heads.note(
+      page,
+      200,
+      [line('ETag', '"v1"'), line('Vary', 'a'), line('X-One', '1'), line('vary', 'b')],
+      0,
+    );
+    const fresh = [
+      line('X-New', '1'),
+      line('VARY', 'c'),
+      line('X-Other', ''),
+      line('Vary', 'd'),
+      line('x-new', '2'),
+      line('Vary', 'c'),
+    ];
+    expect(heads.shown(page, fresh, 1)?.headers).toEqual([
+      line('ETag', '"v1"'),
+      line('VARY', 'c'),
+      line('Vary', 'd'),
+      line('Vary', 'c'),
+      line('X-One', '1'),
+      line('X-New', '1'),
+      line('X-Other', ''),
+      line('x-new', '2'),
+    ]);
+  });
+
+  it('reads each line of a 304 as often, however many names it has', () => {
+    const readsOfEach = (count: number) => {
+      let reads = 0;
+      const names = Array.from({ length: count }, (_, index) => `X-${String(index)}`);
+      const heads = new KeptHeads();
+      heads.note(page, 200, [...full, ...names.map((name) => ({ name, value: 'a' }))], 0);
+      const fresh = names.map((name) => ({
+        get name() {
+          reads += 1;
+          return name;
+        },
+        value: 'b',
+      }));
+      expect(heads.shown(page, fresh, 1)?.headers.at(-1)?.value).toBe('b');
+      return reads / count;
+    };
+    expect(readsOfEach(40)).toBe(readsOfEach(10));
+  });
+
+  it('keeps no head larger than its bound, and lets go of the one it had', () => {
+    const large = [
+      { name: 'ETag', value: '"v1"' },
+      { name: 'X-Large', value: 'x'.repeat(KEPT_HEAD_SIZE - 'ETag"v1"X-Large'.length) },
+    ];
+    const heads = new KeptHeads();
+    heads.note(page, 200, large, 0);
+    expect(heads.shown(page, [], 0)?.headers).toEqual(large);
+    // A 304 may make it larger than that, and a page may come with a larger one.
+    const more = [{ name: 'X', value: '' }];
+    expect(heads.shown(page, more, 0)).toBeNull();
+    expect(heads.size).toBe(0);
+    for (const [status, headers] of [
+      [304, more],
+      [200, [...large, ...more]],
+    ] as const) {
+      heads.note(page, 200, large, 0);
+      expect(heads.size).toBe(1);
+      heads.note(page, status, headers, 1);
+      expect(heads.size).toBe(0);
+    }
+    // Nor is one read from a file.
+    const file = (headers: readonly object[]) =>
+      JSON.stringify({ version: 1, heads: [{ url: page, status: 200, at: 0, headers }] });
+    expect(KeptHeads.parse(file(large)).size).toBe(1);
+    expect(KeptHeads.parse(file([...large, ...more])).size).toBe(0);
   });
 
   it('keeps the kept page’s type and validator where a 304 names others (browser-03)', () => {

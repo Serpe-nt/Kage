@@ -459,6 +459,10 @@ version's date is the day, in UTC, its tag was made.
 - **A flow's `wait_for` an address compares it with the pattern in one
   pass.** What a pattern matches is as before, but for an address longer
   than a `goto` may name: it matches no pattern (spec §10.5).
+- **Firefox's kept head of a page is brought up to date in one pass, and
+  has a largest size.** The head of a page the browser revalidated is as
+  before. A head that is, or becomes, larger than the bound is not kept: a
+  `304` of that page is reported as it came (spec §16.5).
 
 ## [2.1.0] - 2026-12-21
 

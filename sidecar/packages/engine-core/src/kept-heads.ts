@@ -32,6 +32,14 @@ export const KEPT_HEADS_LIMIT = 300;
 export const KEPT_HEADS_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
+ * How large a kept head is at most, the names and values of its lines
+ * together, in characters. A larger one is not kept, and one kept before
+ * for its address is let go of: that costs only the wire's `304`, never a
+ * wrong answer.
+ */
+export const KEPT_HEAD_SIZE = 64 * 1024;
+
+/**
  * Fields no stored head holds (RFC 9111 §3.1) and none a `304` updates
  * (§3.2): what belongs to one connection, and `Content-Length`. Nor does it
  * hold what sets state: `Set-Cookie` belongs to the answer that carried it
@@ -80,6 +88,9 @@ const asLines = (lines: readonly Line[]): Line[] =>
     value.split('\n').map((line) => ({ name, value: line.trim() })),
   );
 
+const tooLarge = (lines: readonly Line[]) =>
+  lines.reduce((size, { name, value }) => size + name.length + value.length, 0) > KEPT_HEAD_SIZE;
+
 const withoutFragment = (url: string) => url.split('#')[0] ?? '';
 
 const named = (lines: readonly Line[], name: string) =>
@@ -91,8 +102,9 @@ const named = (lines: readonly Line[], name: string) =>
  * Firefox's driver hands over only the wire's `304` and its few fields; the
  * page the tab shows is the kept answer with those fields brought up to
  * date (RFC 9111 §3.2), which is what Chrome's debugger announces. Bounded
- * by {@link KEPT_HEADS_LIMIT} and {@link KEPT_HEADS_AGE_MS}; kept in the
- * persona's profile, next to the browser's own cache that holds the same.
+ * by {@link KEPT_HEADS_LIMIT}, {@link KEPT_HEADS_AGE_MS} and
+ * {@link KEPT_HEAD_SIZE}; kept in the persona's profile, next to the
+ * browser's own cache that holds the same.
  */
 export class KeptHeads {
   /** By address, the one answered last at the end. */
@@ -176,33 +188,58 @@ export class KeptHeads {
    * kept head with every field of the 304 the browser updates put in place
    * of the kept one of that name, or added (RFC 9111 §3.2); the fields of
    * the kept body and its validator stay the kept page's. `null` when no
-   * head of it is kept.
+   * head of it is kept, or when it is larger than one may be with the 304's
+   * fields: it is let go of then.
    */
   shown(url: string, headers: readonly Line[], now: number): ShownHead | null {
     this.forget(now);
-    const kept = this.heads.get(withoutFragment(url));
+    const address = withoutFragment(url);
+    const kept = this.heads.get(address);
     if (kept === undefined) {
       return null;
     }
-    const fresh = headers.filter((line) => !NOT_UPDATED.has(line.name.toLowerCase()));
-    const replaced = new Set(fresh.map((line) => line.name.toLowerCase()));
+    /** The 304's lines the browser takes, by name, each name's in their order. */
+    const fresh = new Map<string, Line[]>();
+    for (const line of headers) {
+      const name = line.name.toLowerCase();
+      if (!NOT_UPDATED.has(name)) {
+        const lines = fresh.get(name) ?? [];
+        lines.push(line);
+        fresh.set(name, lines);
+      }
+    }
     const merged: Line[] = [];
     const placed = new Set<string>();
     for (const line of kept.headers) {
       const name = line.name.toLowerCase();
-      if (!replaced.has(name)) {
+      const lines = fresh.get(name);
+      if (lines === undefined) {
         merged.push(line);
       } else if (!placed.has(name)) {
         placed.add(name);
-        merged.push(...fresh.filter((other) => other.name.toLowerCase() === name));
+        for (const other of lines) {
+          merged.push(other);
+        }
       }
     }
-    merged.push(...fresh.filter((line) => !placed.has(line.name.toLowerCase())));
+    for (const line of headers) {
+      const name = line.name.toLowerCase();
+      if (fresh.has(name) && !placed.has(name)) {
+        merged.push(line);
+      }
+    }
+    if (tooLarge(merged)) {
+      this.heads.delete(address);
+      return null;
+    }
     return { status: kept.status, headers: merged };
   }
 
   private put(head: KeptHead): void {
     this.heads.delete(head.url);
+    if (tooLarge(head.headers)) {
+      return;
+    }
     this.heads.set(head.url, head);
     while (this.heads.size > this.limit) {
       const oldest = this.heads.keys().next().value;
