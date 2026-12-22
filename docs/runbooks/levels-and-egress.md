@@ -236,9 +236,13 @@ setting (spec §19, F57):
   forwarder is `ssrf_denied` all the same. Each name is looked up once for
   that, eight at a time, and all the names of one page, or of all the pages
   of one flow, within ten seconds. With a resolver slower than that, a page
-  that did answer ends `ssrf_denied` too: the log then has "the time for
-  looking up the names a browser reached ran out before this one" with the
-  name as `host`, which a name that does not exist never has.
+  that did answer ends `ssrf_denied` too. Two log lines tell that from a
+  name that does not exist, both with the name as `host`. One lookup is
+  given up after five seconds: at `debug`, "a name could not be looked up"
+  has the `reason` "no answer within 5s", where a name that does not exist
+  has the resolver's own words. And where a page or flow had too many slow
+  names for the ten seconds: "the time for looking up the names a browser
+  reached ran out before this one".
 
 What it costs: the Kage host's resolver sees every name a page asks for
 (the host's lookups are the operating system's, `getaddrinfo`), and the

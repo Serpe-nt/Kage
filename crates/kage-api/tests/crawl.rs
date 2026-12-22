@@ -1749,6 +1749,9 @@ async fn a_link_answered_with_a_file_is_one_request_and_the_tab_stays() {
                 },
                 "status": null, "title": null, "headers": [], "dom_html": null, "raw_body": null,
                 "links": null,
+                // Over a redirect nothing names: no page sent the tab on.
+                "documents": [Api::url("/bin"), Api::url("/bin.zip")],
+                "documents_unanswered": [], "documents_truncated": false,
                 "behavior": {
                     "seed": "5f1c0e9a7b3d2468", "profile_id": "3451761c17e3a615", "entry": null, "dwell_ms": 0, "moves": 1,
                     "positions": 10, "overshoots": 0, "clicks": 1, "notches": 0, "keys": 0,
@@ -2064,6 +2067,107 @@ async fn the_tab_is_what_the_browser_says_of_the_way_back() {
         work.stop().await;
         api.shut_down().await;
     }
+}
+
+/// The review of #141: a page that sent the tab on by itself left an entry
+/// behind the page it ended on, at an address nobody looked at, so nothing
+/// is gone back over after it. A redirect leaves none, and neither does
+/// Chrome's own try of https.
+#[tokio::test]
+async fn nothing_is_gone_back_over_after_a_page_that_sent_the_tab_on() {
+    let [one, other] = ["/one", "/other"].map(Api::url);
+    let secure = one.replace("http://", "https://");
+    let hop = |from: &str, to: &str, status: u16| json!({ "url": from, "status": status, "location": to });
+    for (documents, redirects, cut, certain) in [
+        (vec![&one, &other], json!([]), false, false),
+        (
+            vec![&one, &other],
+            json!([hop(&one, "/other", 302)]),
+            false,
+            true,
+        ),
+        (
+            vec![&one, &secure, &one],
+            json!([hop(&secure, &one, 307)]),
+            false,
+            true,
+        ),
+        (vec![&one], json!([]), false, true),
+        (vec![&one], json!([]), true, false),
+    ] {
+        let case = format!("{documents:?} {redirects} {cut}");
+        let mut api = Api::start_with(2, 149, BROWSER_FAST, quick).await;
+        let site = [
+            leaf("/", &["/one", "/after"]),
+            leaf("/one", &[]),
+            leaf("/after", &[]),
+        ];
+        show(&api, &site);
+        api.lab.chromium.with(|sidecar| {
+            let page = sidecar.pages.get_mut(&one).unwrap();
+            page["final_url"] = json!(documents.last());
+            page["documents"] = json!(documents);
+            page["documents_truncated"] = json!(cut);
+            page["redirects"] = redirects;
+        });
+        let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+        let body = json!({
+            "type": "crawl", "seeds": [Api::url("/")], "max_depth": 1,
+            "defaults": { "level": 3 },
+        });
+        let reply = api.post(&token, "/v1/jobs", &body).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        let id = reply.json()["id"].as_str().unwrap().to_owned();
+        let work = api.work();
+        let done = api.job_until(&token, &id, ended).await;
+        assert_eq!(done["items"]["succeeded"], 3, "{case}: {done}");
+        let to_after = entries_to(&api, "/after");
+        assert_eq!(to_after.len(), 1, "{case}");
+        if certain {
+            assert_eq!(to_after[0]["from_url"], Api::url("/"), "{case}");
+            assert_eq!(to_after[0]["max_backs"], 1, "{case}");
+        } else {
+            assert_eq!(to_after[0], json!({ "strategy": "direct" }), "{case}");
+        }
+        work.stop().await;
+        api.shut_down().await;
+    }
+}
+
+/// The review of #141: a policy whose `referer_strategy` is `none` has every
+/// address typed, and the tab holds the pages all the same.
+#[tokio::test]
+async fn pages_typed_by_a_policy_without_an_entry_stay_in_the_tab() {
+    let policy = "defaults: { pacing: fast, active_hours: ignore, min_dwell: 500ms, \
+                  referer_strategy: none }\ndomains: {}\n";
+    let mut api = Api::start_with(2, 149, policy, quick).await;
+    let site = [
+        leaf("/", &["/one", "/two"]),
+        leaf("/one", &[]),
+        leaf("/two", &[]),
+    ];
+    show(&api, &site);
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let body = json!({
+        "type": "crawl", "seeds": [Api::url("/")], "max_depth": 1, "defaults": { "level": 3 },
+    });
+    let reply = api.post(&token, "/v1/jobs", &body).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+    let done = api.job_until(&token, &id, ended).await;
+    assert_eq!(done["items"]["succeeded"], 3, "{done}");
+    assert_eq!(entries_to(&api, "/two"), [json!({ "strategy": "none" })]);
+    let kept: Value = sqlx::query_scalar("SELECT crawl FROM jobs WHERE id = $1::uuid")
+        .bind(&id)
+        .fetch_one(api.lab.store().pool())
+        .await
+        .unwrap();
+    let places = kept["slots"].as_object().unwrap().values();
+    let tabs: Vec<&Value> = places.map(|places| &places[0]["tab"]).collect();
+    assert_eq!(tabs, [&json!([0, 1, 2])], "{kept}");
+    work.stop().await;
+    api.shut_down().await;
 }
 
 /// F53: nor after a page that was tried and put off: the pages that are read
