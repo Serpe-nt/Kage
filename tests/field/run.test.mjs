@@ -94,7 +94,7 @@ async function field(args, { items = [page(0)], cooldowns = [], states = ['runni
     if (path === '/v1/jobs') return [201, { id: JOB, state: 'queued' }];
     if (path === `/v1/jobs/${JOB}/cancel`) {
       cancelled = true;
-      return [202, {}];
+      return [200, {}];
     }
     if (path === `/v1/jobs/${JOB}`) {
       const state = cancelled ? 'cancelled' : states[Math.min(looks, states.length - 1)];
