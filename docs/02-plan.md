@@ -470,7 +470,8 @@ a swap whoever made it), F19 (screen classes by exact bounds from Kage's
 own tables).
 
 **Follow-ups raised by M6**
-- **F25 (M7 or M12):** a chromium persona's processor count is clamped to
+- **F25 (closed by the CI and harness lane: documented in `fetching.md`, as
+  the owner decided on 2026-12-21):** a chromium persona's processor count is clamped to
   the engine host's CPUs when its context opens (ADR 0009), so twenty
   chromium personas on a small host report the same count whatever the
   generator drew. Size the host, or record the accepted spread.
@@ -1534,8 +1535,11 @@ before the tag.
 - **F77:** the sidecar's self-test report of a page that could not be
   read says `passed: true, score: 100` beside the verdict `inconclusive`;
   a report that read no page should not say it passed.
-- **F78:** nothing tests that the issue forms render; GitHub shows a
-  broken form as plain text, seen on the first new issue.
+- **F78 (fixed by the CI and harness lane):** nothing tests that the issue
+  forms render; GitHub shows a broken form as plain text, seen on the first
+  new issue. `scripts/issue-forms.test.mjs` holds each form to GitHub's
+  documented rules (GitHub publishes them as prose only), and found one:
+  `provider.yml` offered an unquoted `No`, a boolean in YAML 1.1.
 - **F79 (fixed by [Serpe-nt/Kage#123](https://github.com/Serpe-nt/Kage/pull/123)):** `kage persona list` under `docker compose exec` prints a pool
   INFO line on stdout before the table.
 - **F67** (after 2.0.0; fixed by [Serpe-nt/Kage#123](https://github.com/Serpe-nt/Kage/pull/123)): pipeline refusals in
@@ -2116,7 +2120,12 @@ and F193 are fixed already:
   [Serpe-nt/Kage#59](https://github.com/Serpe-nt/Kage/pull/59) (F176) when
   Grafana's Jaeger data source searches through the v3 API
   (grafana/grafana-jaeger-datasource#87), and before Jaeger drops its v1
-  trace-by-id (jaegertracing/jaeger#10003).
+  trace-by-id (jaegertracing/jaeger#10003). Read on 2026-12-22: the first
+  is still open, its pull request (#123) not merged, so the pin stays. The
+  second is close: Jaeger's `main` dropped the v1 trace by id on 2026-11-08
+  (jaegertracing/jaeger#10048), after 2.23.0, the newest release, so the
+  next one has no v1 at all. Look again when the data source's #123 is in a
+  release.
 - **F200 (medium, fixed by [Serpe-nt/Kage#64](https://github.com/Serpe-nt/Kage/pull/64)):** the guard check's Firefox `script` and `form` roads
   take the whole `timeout_ms` (60 s) before ending `ssrf_denied`, where the
   other roads end in 0.2 to 6 s (the round two browser session).
@@ -2733,11 +2742,14 @@ What the round's fixes, reviews and runs found:
   a timer may end a millisecond early, as #113's CI showed for the
   end-to-end one); the parity title that calls Firefox's fresh tab one "of
   the same window" (it is a window of its own).
-- **F275 (low):** small things of the documents and the harness: the
+- **F275 (low, fixed by the CI and harness lane):** small things of the documents and the harness: the
   Firefox runbook's `ro(std)` holds for the systems personas claim, not for
   every persona; its count of changed preferences (23 of 401) was corrected
   by hand, so run the audit script again; `stack.sh fast` and `add-domains`
   can exit 141 after a reload that worked (`head -n 1` under `pipefail`).
+  The audit ran again on 2026-12-22, seven times for a Windows claim: 23
+  visible every time, of 401 (once 402). `scripts/pref-audit.test.mjs`
+  holds the runbook's figures and its list to the table.
 - **F276 (low, fixed by round G's fix wave, page loads):** an answered
   page whose body stalls costs its request on Camoufox up to 10 s beyond
   its own time: the driver tells the answer's protocol only once the whole
@@ -2851,7 +2863,9 @@ What the round's fixes, reviews and runs found:
   request's own `robots: enforce` at a `report` site can still be
   `robots_no_scout` while sessions hold every persona; a persona whose first
   fetch waits for its turn is no reader yet when a scout is chosen.
-- **F284 (low):** CI's leftovers (#120's review): `release.yaml` checks
+- **F284 (low; fixed by the CI and harness lane, but for the mouse parity
+  test, which waits for the lane that has `testing/parity.ts`):** CI's
+  leftovers (#120's review): `release.yaml` checks
   the pushed image's layers after the push, which fails safe but needs the
   disk; the mouse parity test passes with one move that has a spread; the
   guard tests miss a job key followed by a comment, `continue-on-error` on
@@ -2861,7 +2875,11 @@ What the round's fixes, reviews and runs found:
   where a proxy opened no tunnel, not on a timeout; `setup-chrome` depends
   on the runner's apt lists (a `403` from `packages.microsoft.com` failed a
   parity leg in 48 s). 2.1.0 is the first release that runs the new scan
-  and the `tags` job.
+  and the `tags` job; it did, and both passed (run 50866549567). The five
+  builds of the Firefox image stay: whatever would hand the image or its
+  layers on is a copy that leaves the job, which ADR 0008 rules out
+  (`repo.md`). Seen only on GitHub: the fallback for a missing artifact at
+  the first rerun after a day, the layer check at the next release.
 - **F285 (low):** small things the round met: a flow's `Tab` into Chrome's
   address bar fails a flow whose popup answered (F184's path); a Chrome
   that dies about 190 ms after it started makes `launchPersistentContext`

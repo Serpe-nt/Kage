@@ -352,7 +352,9 @@ each in AT, DE, FR, GB and IT) and passed:
 
 - A chromium persona's processor count is clamped to the engine host's
   CPUs when its context opens (ADR 0009); on a small host every chromium
-  persona reports the same count (plan F25).
+  persona whose draw is larger reports the same count. The spread that is
+  left, by the size of the host, is in [fetching.md](fetching.md),
+  "Processor counts of chromium personas" (F25).
 - The manager's own browser work and an operator's `kage persona selftest`
   open the same context of a persona. Avoid running the command for a
   persona in the minutes its warm-up visit or scheduled self-test is due;

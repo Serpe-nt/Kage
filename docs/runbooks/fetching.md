@@ -654,9 +654,29 @@ A chromium persona reports the processor count the generator drew for it,
 but never more than the logical CPUs its sidecar's host shows
 (ADR 0009). The compose `cpus:` limit is a quota and does not change what
 the browser reports. So on a host with fewer CPUs than the draws, every
-chromium persona whose draw is larger reports the host's count. Compare
-`hardware_concurrency` in `kage persona show <id> --json` with `nproc` in
-the `browser-chromium` container. The scheduler does not change any of
-this; it only bounds how many chromium personas are open at once (three).
-Sizing the production host so that the draws survive is an item of the
-deployment milestone (M12).
+chromium persona whose draw is larger reports the host's count.
+
+What bounds the count is the list of CPUs the container may run on
+(`Cpus_allowed_list` in `/proc/self/status`), and `nproc` in the
+`browser-chromium` container prints how many those are. Measured on a host
+with 32 logical CPUs: a container with `cpus: 2` still shows 32, one with
+`cpuset: "0-3"` shows 4. So a `cpuset` on the sidecar lowers the count its
+personas report, and `cpus:` does not.
+
+How much of the spread is left depends on the host. 400 draws of the
+generator, for a Linux claim:
+
+| Logical CPUs of the host | What 400 personas report |
+|---|---|
+| 32 or more | the draws: 23 different counts from 2 to 32, most often 8 (82), 16 (66), 12 (62) and 4 (41) |
+| 8 | 8 for 301 of them (75 %), and 2, 3, 4, 6 or 7 for the rest |
+| 4 | 4 for 366 of them (92 %), and 2 or 3 for the rest |
+
+The owner accepted this on 2026-12-21: the spread is documented, not sized
+away (round G). Nothing in Kage warns of it, and the scheduler does not
+change any of it. Compare `hardware_concurrency` in
+`kage persona show <id> --json`, which is the draw, with `nproc` in the
+container: the smaller of the two is what a page reads. An operator who
+wants the draws to survive gives the chromium sidecar a host with more
+CPUs. A persona that moves to a host with another number of CPUs may report
+another count from then on.
