@@ -856,6 +856,22 @@ describe('CreepJS', () => {
     expect(hardFailed(findings)).toEqual(['creepjs.headless', 'creepjs.stealth']);
   });
 
+  it.each<[string, string | null, string | null, string | null]>([
+    ['0% headless\n0% stealth\nlies: none', '0%', '0%', '0'],
+    ['1000% headless\n0.125 % stealth\nlies : none', '1000%', '0.125%', '0'],
+    ['headless: 1000%\nstealth:0.125%\nlies none', '1000%', '0.125%', '0'],
+    ['v1.20% headless\nx3% stealth\nlies (12)', '1.2%', '3%', '12'],
+    ['5 0% headless\n.5% stealth\nliesnone', '0%', '5%', '0'],
+    ['1% like headless 2% headless\nstealth % 3\nlies ( 1)', '2%', null, null],
+  ])('reads a number whole, from its first digit: %j', (text, headless, stealth, lies) => {
+    const findings = judgeCreepjs(text, 'creepjs', 1) ?? [];
+    const observed = (check: string) =>
+      findings.find((finding) => finding.check === check)?.observed ?? null;
+    expect(observed('creepjs.headless')).toBe(headless);
+    expect(observed('creepjs.stealth')).toBe(stealth);
+    expect(observed('creepjs.lies')).toBe(lies);
+  });
+
   it('marks a share it cannot read as unknown and omits what the page does not print', () => {
     const findings = judgeCreepjs('0% headless', 'creepjs', 1) ?? [];
     expect(findings.map((finding) => [finding.check, finding.status])).toEqual([
