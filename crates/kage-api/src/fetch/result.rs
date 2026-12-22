@@ -959,8 +959,7 @@ pub(crate) struct MissingView {
     /// `unreadable`: the page did not let itself be read or pictured.
     /// `not_kept`: the browser no longer held the body.
     /// `print_unavailable`: the browser could not print the page.
-    /// `timeout`: the file had not come whole when the time of the request
-    /// was over. `download_failed`: the file broke off before its end.
+    /// `timeout`: the time of the request was over before the body was read.
     /// `download_held`: the browser held the file back for a person to
     /// decide on.
     pub(crate) reason: String,

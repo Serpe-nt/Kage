@@ -127,6 +127,7 @@ fn visit_request(
             consent,
         }),
         capture: CaptureOptions {
+            file: Some(false),
             console: false,
             // The classifier reads the document, as the executor's pages.
             dom: true,
