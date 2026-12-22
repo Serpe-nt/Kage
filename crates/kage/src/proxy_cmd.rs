@@ -7,6 +7,7 @@
 //! result on stdout, as a table or with `--json` as one JSON document; logs
 //! go to stderr. Commands that change something write an audit event.
 
+use std::fmt::Write as _;
 use std::io::Write;
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,7 +20,7 @@ use kage_core::domain::{AuditActor, AuditEvent, AuditOutcome, Proxy, ProxyState,
 use kage_core::ids::{AuditEventId, ProxyId};
 use kage_proxy::{
     AccountInfo, AutoReplace, BudgetWindow, CheckResult, HealthChecker, Operation, Pool, PoolError,
-    PoolSummary, ReplacementOutcome,
+    PoolSummary, ReconcileReport, ReplacementOutcome,
 };
 use kage_store::Store;
 use serde_json::{Value, json};
@@ -192,6 +193,42 @@ fn provider_line(pool: &Pool) -> String {
     }
 }
 
+/// What a sync did, as counts: the audit record's details and the `sync`
+/// object of `kage proxy list --sync --json`.
+fn sync_json(report: &ReconcileReport) -> Value {
+    json!({
+        "listed": report.listed,
+        "added": report.added.len(),
+        "updated": report.updated.len(),
+        "retired": report.retired.len(),
+        "gone": report.gone,
+        "missing": report.missing.len(),
+        "suspect": report.suspect,
+    })
+}
+
+/// The same as one line under the table.
+fn sync_line(report: &ReconcileReport) -> String {
+    let mut line = format!(
+        "synced: {} listed, {} added, {} updated, {} retired",
+        report.listed,
+        report.added.len(),
+        report.updated.len(),
+        report.retired.len()
+    );
+    if report.gone > 0 {
+        let _ = write!(line, "; {} gone from the list", report.gone);
+        line.push_str(if report.suspect {
+            ", none retired: the list is empty or too short to be believed"
+        } else if report.missing.is_empty() {
+            ""
+        } else {
+            ", retired once missing from proxies.missing_syncs syncs in a row"
+        });
+    }
+    line
+}
+
 /// A proxy as JSON. Credentials are never part of it; the user name is
 /// only when it was asked for.
 fn proxy_json(proxy: &Proxy, username: Option<&str>) -> Value {
@@ -311,6 +348,7 @@ async fn list_in(
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     let pool = &session.pool;
+    let mut synced = None;
     if options.sync {
         let report = pool
             .reconcile()
@@ -326,12 +364,10 @@ async fn list_in(
                 "proxy.sync",
                 None,
                 AuditOutcome::Success,
-                json!({
-                    "listed": report.listed, "added": report.added.len(),
-                    "updated": report.updated.len(), "retired": report.retired.len(),
-                }),
+                sync_json(&report),
             )
             .await;
+        synced = Some(report);
     }
 
     let proxies: Vec<Proxy> = if options.all {
@@ -376,6 +412,7 @@ async fn list_in(
             "summary": summary,
             "provider": provider_json(pool),
             "account": pool.account(),
+            "sync": synced.as_ref().map(sync_json),
         });
         serde_json::to_writer_pretty(&mut *out, &document).context("cannot write the list")?;
         writeln!(out).context("cannot write the list")?;
@@ -391,6 +428,9 @@ async fn list_in(
         pool.rules().accepted_auto_replace,
     )
     .context("cannot write the list")?;
+    if let Some(report) = &synced {
+        writeln!(out, "{}", sync_line(report)).context("cannot write the list")?;
+    }
     writeln!(out, "{}", provider_line(pool)).context("cannot write the list")
 }
 

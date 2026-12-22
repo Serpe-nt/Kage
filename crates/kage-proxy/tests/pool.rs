@@ -2439,3 +2439,75 @@ async fn an_address_a_dead_proxy_once_had_is_shared_with_nobody() {
         Some(older.id)
     );
 }
+
+/// The line form of a declared list of `count` entries.
+fn declared_lines(count: u8) -> String {
+    (0..count).fold(String::new(), |list, index| {
+        format!("{list}198.51.100.{}:8080:u:p{index}:AT\n", 10 + index)
+    })
+}
+
+/// F72: a declared list is the operator's own word. Shortened by more than
+/// half it is believed, the usual count of syncs applies, and the sync says
+/// how many entries went; emptied, or broken, it still retires nothing.
+#[tokio::test]
+async fn a_declared_list_cut_by_more_than_half_is_believed_and_an_empty_one_is_not() {
+    let db = TestDb::migrated().await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("proxies.txt");
+    let write = |text: &str| std::fs::write(&file, text).unwrap();
+    let suspicions = |alerts: &MemoryAlertSink| {
+        alerts
+            .kinds()
+            .into_iter()
+            .filter(|kind| *kind == AlertKind::ProviderListSuspect)
+            .count()
+    };
+    write(&declared_lines(6));
+    let (_, alerts, clock) = declared_pool(&db, &file);
+    let provider = StaticListProvider::from_config(&kage_core::config::ProxiesConfig {
+        static_list_file: Some(file.clone()),
+        ..kage_core::config::ProxiesConfig::default()
+    })
+    .unwrap();
+    let pool = Pool::new(PoolParts {
+        store: db.store.clone(),
+        provider: Some(Arc::new(provider)),
+        cipher: CredentialCipher::new(&MASTER_KEY_BYTES),
+        rules: PoolRules::default(),
+        missing_syncs: 2,
+        alerts: alerts.clone(),
+        clock,
+        seed: Seed::from_u64(3),
+    });
+    let report = pool.reconcile().await.unwrap();
+    assert_eq!((report.added.len(), report.gone), (6, 0));
+
+    // Emptied, and gone altogether: nothing is retired, however often.
+    for _ in 0..3 {
+        write("# nothing here\n");
+        let report = pool.reconcile().await.unwrap();
+        assert!(report.suspect);
+        assert_eq!((report.gone, report.missing.len()), (6, 6));
+        assert_eq!(report.retired, []);
+        std::fs::remove_file(&file).unwrap();
+        assert!(pool.reconcile().await.is_err());
+    }
+    assert_eq!(pool.live().await.unwrap().len(), 6);
+    assert_eq!(suspicions(&alerts), 1);
+
+    // One of six left: the operator's word, taken after the usual syncs.
+    write(&declared_lines(1));
+    let report = pool.reconcile().await.unwrap();
+    assert!(!report.suspect);
+    assert_eq!((report.gone, report.missing.len()), (5, 5));
+    assert_eq!(pool.live().await.unwrap().len(), 6);
+    let report = pool.reconcile().await.unwrap();
+    assert_eq!((report.gone, report.missing.len()), (5, 0));
+    assert_eq!(report.retired.len(), 5);
+    let left = pool.live().await.unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].host, "198.51.100.10");
+    assert_eq!(suspicions(&alerts), 1);
+    assert_eq!(pool.reconcile().await.unwrap().gone, 0);
+}

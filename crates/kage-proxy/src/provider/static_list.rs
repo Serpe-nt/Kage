@@ -94,6 +94,10 @@ impl ProxyProvider for StaticListProvider {
         Capabilities::LIST_ONLY
     }
 
+    fn list_is_the_operators_own(&self) -> bool {
+        true
+    }
+
     async fn list(&self) -> Result<Vec<ProviderProxy>> {
         Ok(self
             .current()
