@@ -188,12 +188,12 @@ export class GatedInput implements InputDevice {
     return this.device.unprepare(lending);
   }
 
-  async keyDown(key: string): Promise<void> {
+  async keyDown(key: string, covered?: () => boolean): Promise<void> {
     const grant = this.allowed(`a press of ${key}`);
     grant.pressedOn(this.device);
     // The device may wait before the press goes out (a key it changes for
     // the press first): a revocation meanwhile finds nothing to let up.
-    await this.device.keyDown(key);
+    await this.device.keyDown(key, covered);
     if (!grant.active) {
       await this.device.keyUp(key).catch(() => undefined);
       throw revoked(`a press of ${key}`);

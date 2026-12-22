@@ -121,7 +121,7 @@ with the statement and without it: one `focus` at the field it works in
 screenshot, and a key alone, which still reaches the field; a reload was
 measured by hand).
 
-Six things followed from the focus being real, all measured:
+Seven things followed from the focus being real, all measured:
 
 - **The first page is a tab the driver opens.** The window the browser
   starts with has the keyboard focus in its address bar, so a page loaded
@@ -177,6 +177,18 @@ Six things followed from the focus being real, all measured:
   none at 60 ms). So the way back first asks the new window's page, in
   the driver's own world, which the page cannot see, whether it has the
   focus, for 500 ms at most.
+- **No key goes out from when the display makes a window until the page
+  has the keys again.** Firefox gives a key to the window it holds for the
+  front one, whatever window the display gives it to, and while it builds
+  a new one a key waits. It makes a window 76 to 355 ms before it shows
+  it. In 84 windows opened as a text was typed, 98 of the 113 keys sent in
+  that time were lost or went to the new window, and the step reported ok;
+  the driver told of the window long after. The same root events tell the
+  engine of a window as it is made: from then on the hand presses no key
+  and no button, what it holds comes up, and it goes on, with the modifiers
+  the next letter needs pressed anew, once no window is on its way, the
+  open tab's window has the focus and its page says so. A window that is
+  never shown is waited for 2 s; menus and lists for no time.
 - **The persona goes back from a dialog of the browser's own.** The dialog
   in which a file or a colour is chosen is a window like any other, and
   takes the focus: a stock Firefox under a window manager tells the page a

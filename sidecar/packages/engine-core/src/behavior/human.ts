@@ -4,6 +4,7 @@ import {
   systemClock,
   type Box,
   type Clock,
+  InputCovered,
   type InputDevice,
   type Lending,
   type PageSurface,
@@ -216,6 +217,14 @@ export class Human {
     await cover.lifted();
     this.backOnPage(random);
     return random;
+  }
+
+  /** Whether something is in front of the page now, or on its way there. */
+  private readonly covered = () => this.parts.cover?.on() === true;
+
+  /** The stream for what comes of a cover that was there, though it may be gone by now. */
+  private async uncoveredFor(cover: Cover): Promise<SeededRandom> {
+    return (await this.uncovered()) ?? cover.random();
   }
 
   /**
@@ -456,10 +465,11 @@ export class Human {
    */
   async pressButton(): Promise<void> {
     const { buttonHold, hover } = this.parts.profile;
-    const away = await this.uncovered();
-    if (away !== null) {
+    let away = await this.uncovered();
+    while (away !== null) {
       // Nobody presses in the moment their page is back.
       await this.clock.sleep(Math.min(1500, away.logNormal(hover.median, hover.sigma)));
+      away = await this.uncovered();
     }
     this.pointerUsed();
     await this.parts.device.buttonDown('left');
@@ -622,34 +632,62 @@ export class Human {
         if (stopped() && !composing) {
           throw new BehaviorError('stopped', 'typing was stopped before its last key');
         }
-        if (action.action === 'down' && !composing && this.parts.cover?.on() === true) {
-          // A tab the text's own keys opened is in front (F280): no key
-          // stays down meanwhile, where it would repeat, but the modifiers.
-          const came = this.clock.now();
-          for (const key of down.filter((held) => held !== 'Shift' && held !== 'AltGraph')) {
-            await device.keyUp(key);
-            down.splice(down.lastIndexOf(key), 1);
-          }
-          // The page may be back already, while the keys went up: then
-          // the cover's stream is the one to draw from all the same.
-          const away = (await this.uncovered()) ?? this.parts.cover.random();
-          this.away = null;
-          await this.pause(drawHandTravel(profile, away), signal);
-          if (stopped()) {
-            throw new BehaviorError('stopped', 'typing was stopped before its last key');
-          }
-          started += this.clock.now() - came;
-        }
         if (action.action === 'down') {
-          // The plan keeps `Shift` and `AltGraph` up a moment before they go
-          // down again; a release the machine sent late keeps it too.
-          const up = modifierUps.get(action.key);
-          if (up !== undefined && this.clock.now() < up + REPRESS_MS[0]) {
-            await this.clock.sleep(up + REPRESS_MS[0] - this.clock.now());
+          const press = async (key: string) => {
+            // The plan keeps `Shift` and `AltGraph` up a moment before they go
+            // down again; a release the machine sent late keeps it too.
+            const up = modifierUps.get(key);
+            if (up !== undefined && this.clock.now() < up + REPRESS_MS[0]) {
+              await this.clock.sleep(up + REPRESS_MS[0] - this.clock.now());
+            }
+            // The letter of a dead key goes out whatever is in front.
+            await device.keyDown(key, composing ? undefined : this.covered);
+            down.push(key);
+            this.counts.keys += 1;
+          };
+          // The modifiers this key is typed with, which came up for a cover.
+          let lifted: string[] = [];
+          for (;;) {
+            const { cover } = this.parts;
+            try {
+              if (cover !== undefined && !composing && this.covered()) {
+                throw new InputCovered('the page is behind another');
+              }
+              for (const modifier of [...lifted]) {
+                const from = this.clock.now();
+                await press(modifier);
+                lifted = lifted.filter((key) => key !== modifier);
+                await this.pause(cover?.random().uniform(35, 95) ?? 0, signal);
+                started += this.clock.now() - from;
+              }
+              await press(action.key);
+              break;
+            } catch (thrown) {
+              if (!(thrown instanceof InputCovered) || cover === undefined) {
+                throw thrown;
+              }
+              // A tab or a window is in front, or on its way there (F280, F282): no
+              // key stays down meanwhile, where it would repeat or come up elsewhere.
+              const came = this.clock.now();
+              for (const key of [...down].reverse()) {
+                await device.keyUp(key);
+                down.splice(down.lastIndexOf(key), 1);
+                if (key === 'Shift' || key === 'AltGraph') {
+                  modifierUps.set(key, this.clock.now());
+                  lifted.unshift(key);
+                }
+              }
+              // The page may be back already, while the keys went up: then
+              // the cover's stream is the one to draw from all the same.
+              const away = await this.uncoveredFor(cover);
+              this.away = null;
+              await this.pause(drawHandTravel(profile, away), signal);
+              if (stopped()) {
+                throw new BehaviorError('stopped', 'typing was stopped before its last key');
+              }
+              started += this.clock.now() - came;
+            }
           }
-          await device.keyDown(action.key);
-          down.push(action.key);
-          this.counts.keys += 1;
           if (action.key !== 'Shift' && action.key !== 'AltGraph') {
             composing = action.key.startsWith('Dead:');
             const now = this.clock.now();
@@ -804,8 +842,29 @@ export class Human {
 
   /** Presses a key while holding others, as for a keyboard shortcut. */
   async chord(modifiers: readonly string[], key: string): Promise<void> {
+    const { cover } = this.parts;
+    let random = this.stream;
+    for (;;) {
+      try {
+        await this.pressChord(modifiers, key, random);
+        return;
+      } catch (thrown) {
+        if (!(thrown instanceof InputCovered) || cover === undefined) {
+          throw thrown;
+        }
+        // Something came in front before the key went out (F282): the whole
+        // of it again, once the page is back.
+        random = cover.random();
+      }
+    }
+  }
+
+  private async pressChord(
+    modifiers: readonly string[],
+    key: string,
+    random: SeededRandom,
+  ): Promise<void> {
     const { device, profile } = this.parts;
-    const random = this.stream;
     const physical = physicalKey(key, device.levelsOf(key));
     await this.uncovered();
     await this.beforeKey(physical, modifiers);
@@ -817,11 +876,11 @@ export class Human {
     const down: string[] = [];
     try {
       for (const modifier of modifiers) {
-        await device.keyDown(modifier);
+        await device.keyDown(modifier, this.covered);
         down.push(modifier);
         await this.clock.sleep(random.uniform(35, 95));
       }
-      await device.keyDown(key);
+      await device.keyDown(key, this.covered);
       down.push(key);
       const downAt = this.clock.now();
       await this.clock.sleep(Math.max(35, random.normal(profile.typing.hold, 14)));

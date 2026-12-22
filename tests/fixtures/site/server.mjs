@@ -181,8 +181,10 @@ document.body.setAttribute('data-done', '1');
 // shows (F184): each tells the server every key and every press of a button
 // it receives, so a test can say which page the persona's input reached.
 const openerRecorder = (who) => `<script>
+// In which order it told: one report may overtake another on its way to the site.
+let reported = 0;
 for (const type of ['keydown', 'mousedown']) {
-  document.addEventListener(type, (event) => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'opener', who: '${who}', type, key: event.key ?? null, into: event.target?.id ?? null })));
+  document.addEventListener(type, (event) => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'opener', who: '${who}', type, key: event.key ?? null, into: event.target?.id ?? null, nth: ++reported })));
 }
 document.body.setAttribute('data-ready', '1');
 </script>`;
@@ -689,7 +691,7 @@ setInterval(() => {
   // A page whose button opens a tab of its own on `to`, `after` milliseconds
   // after the press (F280): by a script (`window`, or `noopener`), by a link
   // with `target=_blank` (`link`), or from inside a frame (`frame`).
-  // `on=key` opens it at the first key in the field too. It reports what it
+  // `on=key` opens it at the first key in the field too, `after` it as well. It reports what it
   // is told of the focus and of being shown (`who: seen`). Its other link leads to `next`, and opens the tab too.
   '/opens': (_req, res, url) => {
     const asked = (name, other) => url.searchParams.get(name) ?? other;
@@ -709,7 +711,7 @@ setInterval(() => {
         'Opens',
         `${opener}<p><a id="onward" href="${asked('next', '/landing')}">Onward</a></p><p><input id="q" style="width:520px;height:48px"></p>${asked('tall', '') === '' ? '' : '<div style="height:3000px"></div>'}${openerRecorder('opener')}<script>
 const open = () => window.open(${JSON.stringify(to)}, '_blank'${FEATURES[how] === undefined ? '' : `, '${FEATURES[how]}'`});
-${asked('on', '') === 'key' ? "document.querySelector('#q').addEventListener('keydown', open, { once: true });" : ''}
+${asked('on', '') === 'key' ? "document.querySelector('#q').addEventListener('keydown', () => opens(), { once: true });" : ''}
 const opens = () => ${after > 0 ? `setTimeout(open, ${after})` : 'open()'};
 document.querySelector('button')?.addEventListener('click', opens);
 document.querySelector('#onward').addEventListener('click', opens);

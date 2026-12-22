@@ -196,7 +196,7 @@ export interface FirefoxContextParts {
   /** The window of the open tab, which the context raises and gives the keyboard focus (F271, F281). */
   readonly windows: Pick<
     WindowFocus,
-    'shown' | 'adopt' | 'activate' | 'beside' | 'withheld' | 'end'
+    'shown' | 'adopt' | 'activate' | 'beside' | 'withheld' | 'comings' | 'keys' | 'end'
   >;
   readonly selftestPages: readonly SelftestPage[];
   readonly log: EngineLog;
@@ -570,6 +570,14 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     return this.parts.windows.withheld();
   }
 
+  comings(): number {
+    return this.parts.windows.comings;
+  }
+
+  keys(): Promise<boolean> {
+    return this.parts.windows.keys();
+  }
+
   /**
    * Sees that the open page has the focus, right before keys that are the
    * browser's go out, and puts it in front again where it has not: a window
@@ -587,7 +595,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
       if (!(await endsWithin(asked, SETTLE_LIMIT_MS))) {
         return true;
       }
-      if (await asked) {
+      if ((await asked) && (await windows.keys())) {
         seen += 1;
         if (!windows.beside || seen >= KEYS_LOOKS) {
           return true;

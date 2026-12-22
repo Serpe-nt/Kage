@@ -646,7 +646,10 @@ The `blur` comes from the display: `WindowFocus.watch` holds one
 connection to the persona's X server for as long as the context is open
 and gives each new window the X focus as it is shown (not
 override-redirect ones), and the open tab's window where one goes and
-no window has the focus. After a warning `the windows of the display could
+no window has the focus. The same connection hears of a window as the
+display makes it: the hand types and clicks no more until the page has the
+keys again, since Firefox gives a key to a window it is still building
+(98 of 113 were lost, F282). After a warning `the windows of the display could
 not be watched`, or `… are watched no more`, a window which closes as it
 loads may leave the page that opened it without a `blur`, and one that
 had the focus as the watch ended leaves none with it until the flow's
