@@ -231,6 +231,7 @@ export class FirefoxEngine implements Engine {
     let display: VirtualDisplay | null = null;
     let browser: BrowserContext | null = null;
     let gone: (() => Promise<unknown>) | null = null;
+    let windows: WindowFocus | null = null;
     const release = async () => {
       await gone?.();
       await display?.stop();
@@ -301,8 +302,9 @@ export class FirefoxEngine implements Engine {
       // At its best: a window that went, or none shown, never fails the launch.
       // The window is the open tab's from now on: the context raises it and
       // gives it the focus again as a window manager would (F271, F281).
-      const windows = new WindowFocus(display.name, this.options.log);
+      windows = new WindowFocus(display.name, this.options.log);
       await windows.activate(2000);
+      await windows.watch();
       const applied: AppliedIdentity = {
         claimed_os: document.claimed_os,
         user_agent: document.user_agent,
@@ -345,6 +347,7 @@ export class FirefoxEngine implements Engine {
       );
       return context;
     } catch (error) {
+      windows?.end();
       await browser?.close().catch(() => undefined);
       await dropPrintDir(printDir).catch(() => undefined);
       await release();

@@ -47,6 +47,7 @@ import {
 import type { FingerprintDocument } from '../fingerprint.js';
 import { judgeProbe, parseProbeReport, type ProbeReport } from '../selftest/probe.js';
 import { READ_LIMIT_MS } from '../session.js';
+import { OPCODE, X11Connection } from '../x11/connection.js';
 
 import { testsOfPart } from './part.js';
 import { startFixtureSite, type FixtureRequest, type FixtureSite } from './fixture-site.js';
@@ -5814,12 +5815,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         ['window', '/held', true],
         ['window', '/closes?ms=0', true],
       ] as const) {
-        // A window that closes as it loads may be gone before its page took
-        // the focus: the page then never lost it and hears nothing (1 of
-        // about 45 in Camoufox, on a busy machine, ADR 0021). That may
-        // happen once here, and the next opening must be told of.
-        let silent = false;
-        const open = async (context: EngineContext) => {
+        await withContext(`told-once-${how}`, async (context) => {
           await site.reset();
           await flowOf(context, [
             { action: 'goto', url: named(opens(how, to)) },
@@ -5844,15 +5840,6 @@ export function defineParitySuite(subject: ParitySubject): void {
           // The three of each come at one time, in no order that counts.
           const pressed = all.indexOf('focus@BUTTON');
           const back = pressed + 1 + (told[0]?.length ?? 0);
-          if (
-            subject.name === 'firefox' &&
-            to.endsWith('ms=0') &&
-            !silent &&
-            all.length === pressed + 1
-          ) {
-            silent = true;
-            return;
-          }
           expect({
             how,
             to,
@@ -5868,16 +5855,62 @@ export function defineParitySuite(subject: ParitySubject): void {
             went: told[0],
             came: told[1],
           });
-          silent = false;
-        };
-        await withContext(`told-once-${how}`, async (context) => {
-          await open(context);
-          if (silent) {
-            await open(context);
-          }
         });
       }
     });
+
+    it.runIf(subject.name === 'firefox')(
+      'gives any window that opens on the display the focus, and has it back as that one goes (F282)',
+      async () => {
+        // A window that is not the browser's, so that nothing but the
+        // engine's watch of the display can give it the focus: what a page
+        // hears of a window of the browser's that closes as it loads rests
+        // on it, and would come in most runs without it too.
+        await withContext('told-foreign', async (context) => {
+          await site.reset();
+          await flowOf(context, [
+            { action: 'goto', url: named(opens('window', '/landing')) },
+            { action: 'click', selector: '#q' },
+          ]);
+          const { display } = (context as unknown as { parts: { display: string } }).parts;
+          const other = await X11Connection.connect(display);
+          try {
+            const had = await other.inputFocus();
+            const before = (await focusTold()).length;
+            const window = other.newResourceId();
+            const body = Buffer.alloc(28);
+            body.writeUInt32LE(window, 0);
+            body.writeUInt32LE(other.setup.root, 4);
+            body.writeUInt16LE(200, 12);
+            body.writeUInt16LE(100, 14);
+            // Class InputOutput (1).
+            body.writeUInt16LE(1, 18);
+            other.send(OPCODE.createWindow, 0, body);
+            const id = Buffer.alloc(4);
+            id.writeUInt32LE(window, 0);
+            // MapWindow (8), then DestroyWindow (4).
+            other.send(8, 0, id);
+            await vi.waitFor(async () => {
+              expect(await other.inputFocus()).toBe(window);
+            }, 5000);
+            await nap(300);
+            other.send(4, 0, id);
+            await vi.waitFor(async () => {
+              expect(await other.inputFocus()).toBe(had);
+            }, 5000);
+            await nap(500);
+            const heard = (await focusTold()).slice(before);
+            const fields = ['#document', 'INPUT', 'window'];
+            expect([heard.slice(0, 3).sort(), heard.slice(3).sort()]).toEqual([
+              fields.map((target) => `blur@${target}`),
+              fields.map((target) => `focus@${target}`),
+            ]);
+          } finally {
+            other.close();
+          }
+        });
+      },
+    );
 
     it('tells a page with no other window of nothing but the field it works in (F282)', async () => {
       // The driver puts the tab in front before every press, move and wheel
@@ -5965,17 +5998,27 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
-    it('types every key though the first one opens a tab (F280)', async () => {
-      await withContext('empty-key', async (context) => {
-        await site.reset();
-        const page = named(`${opens('noopener', '/held')}&on=key`);
-        await flowOf(context, [
-          { action: 'goto', url: page },
-          { action: 'type', selector: '#q', text: 'hello there' },
-        ]);
-        const keys = (await site.reports()).filter((report) => report['type'] === 'keydown');
-        expect(keys.map((report) => report['key']).join('')).toBe('hello there');
-      });
+    it('types every key though the first one opens a tab or a window (F280, F282)', async () => {
+      for (const [how, to] of [
+        ['noopener', '/held'],
+        ['sized', '/held'],
+        ['sized', '/landing'],
+      ] as const) {
+        await withContext(`empty-key-${how}`, async (context) => {
+          await site.reset();
+          const page = named(`${opens(how, to)}&on=key`);
+          await flowOf(context, [
+            { action: 'goto', url: page },
+            { action: 'type', selector: '#q', text: 'hello there' },
+          ]);
+          const keys = (await site.reports()).filter((report) => report['type'] === 'keydown');
+          expect([how, to, keys.map((report) => report['key']).join('')]).toEqual([
+            how,
+            to,
+            'hello there',
+          ]);
+        });
+      }
     });
 
     it('gives up where the next tab opens each time the page is back, and where the browser does not bring it back (F280)', async () => {

@@ -31,6 +31,12 @@ class FakeWindows {
   adopted: number[] = [];
   activated: (number | null)[] = [];
   current: number | null = null;
+  /** Whether a window opened that the persona has not left. */
+  beside = false;
+  ended = 0;
+  end = () => {
+    this.ended += 1;
+  };
   shown = () => Promise.resolve([...this.shownNow]);
   adopt = (before: readonly number[] | null) => {
     const fresh = this.shownNow.filter((window) => !(before ?? this.shownNow).includes(window));
@@ -581,6 +587,80 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
     };
     await context.front();
     expect(order).toEqual(['tab', 'window 7']);
+  });
+
+  it('go behind the open tab only once the page of one that just opened has the focus, and within a time (F282)', async () => {
+    const order: string[] = [];
+    Object.assign(context.page, {
+      bringToFront: () => {
+        order.push('tab');
+        return Promise.resolve();
+      },
+    });
+    // Not told of to the session, which would close it outside a flow.
+    const popup = browser.tab();
+    // Without the focus, not to be asked for a moment, then with it.
+    const answers = [
+      () => Promise.resolve(false),
+      () => Promise.reject(new Error('between two documents')),
+      () => Promise.resolve(true),
+    ];
+    Object.assign(popup, {
+      evaluate: (expression: string) => {
+        order.push(expression);
+        return (answers.shift() ?? (() => new Promise(() => undefined)))();
+      },
+    });
+    const asked = 'document.hasFocus()';
+    windows.beside = true;
+    await context.front();
+    expect(order).toEqual([asked, asked, asked, 'tab']);
+    // Left before, it is not asked again, whatever other window opened.
+    order.length = 0;
+    await context.front();
+    expect(order).toEqual(['tab']);
+    // One that never answers holds the persona for a moment only.
+    order.length = 0;
+    const stuck = browser.tab();
+    Object.assign(stuck, { evaluate: (popup as unknown as { evaluate: unknown }).evaluate });
+    const began = performance.now();
+    await context.front();
+    expect(order).toEqual([asked, 'tab']);
+    expect(performance.now() - began).toBeGreaterThan(400);
+    expect(performance.now() - began).toBeLessThan(2000);
+    // Back at the tab already, none is asked.
+    order.length = 0;
+    windows.beside = false;
+    browser.tab();
+    await context.front();
+    expect(order).toEqual(['tab']);
+  });
+
+  it('do not put the next request’s tab in front for a flow that ended meanwhile (F282)', async () => {
+    const raised = vi.fn(() => Promise.resolve());
+    const popup = browser.tab();
+    let answer: (has: boolean) => void = () => undefined;
+    Object.assign(popup, {
+      evaluate: () =>
+        new Promise<boolean>((resolve) => {
+          answer = resolve;
+        }),
+    });
+    windows.beside = true;
+    const going = context.front();
+    const next = browser.tab();
+    Object.assign(next, { bringToFront: raised });
+    Object.assign(context, { current: next });
+    answer(true);
+    await going;
+    expect(raised).not.toHaveBeenCalled();
+    expect(windows.times).toBe(0);
+  });
+
+  it('are watched until the context closes, and no longer (F282)', async () => {
+    expect(windows.ended).toBe(0);
+    await context.close();
+    expect(windows.ended).toBe(1);
   });
 
   it('take those a flow’s page led to for the flow’s, and no other', async () => {

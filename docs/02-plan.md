@@ -2907,7 +2907,11 @@ What the round's fixes, reviews and runs found:
   (the owner, 2026-12-22), and the session puts the page in front again,
   three times a go at most, while it has no focus. The page then hears one
   `blur` and one `focus` each of such a window, as a stock Firefox's does
-  under a window manager. Chrome still tells only the pointer (§10.5).
+  under a window manager. One that closes as it loads could go untold (up
+  to 1 opening in 5 on two processors) until the engine gave each window
+  the display's focus as it is shown, as a window manager does, and the
+  persona goes back from it once its page has the focus. Chrome still
+  tells only the pointer (§10.5).
 - **F283 (low):** of F264's fix (#122's reviews): level 0 fetches queued
   before a site's scout changed leave by the old scout's address; a
   reader's row stays after a turn given back; a caller who leaves while a

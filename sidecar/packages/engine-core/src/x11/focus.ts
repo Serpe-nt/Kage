@@ -1,6 +1,6 @@
 import type { EngineLog } from '../engine.js';
 
-import { X11Connection, X11Error } from './connection.js';
+import { X11Connection, X11Error, type WindowChange } from './connection.js';
 
 /**
  * How long connecting to a display may take, however short the work it is
@@ -10,6 +10,9 @@ const CONNECT_FLOOR_MS = 250;
 
 /** How often the windows of a display are looked at while one is waited for. */
 const LOOK_MS = 50;
+
+/** How often the focus of a window that went is given to the open tab's while no window has it. */
+const RESTORES = 3;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -182,7 +185,9 @@ export async function focusTopWindowOn(
  * F281): it knows which window holds the open tab, and when the persona
  * goes back to that tab, or a window in front of it closes, it raises that
  * window above every other (a window a page opened at its own size stays
- * open, behind it) and gives it the keyboard focus.
+ * open, behind it) and gives it the keyboard focus. While it watches
+ * ({@link WindowFocus.watch}), a window that opens has the keyboard focus
+ * at once, and as it goes the open tab's window has it back (F282).
  *
  * Nothing here ever fails what it serves (a launch, a tab, a step): it
  * says in the log what it could not do, and each call is bounded in time,
@@ -190,6 +195,11 @@ export async function focusTopWindowOn(
  */
 export class WindowFocus {
   private window: number | null;
+  /** The last window that opened, until it goes or the persona is back at the open tab's. */
+  private opened: number | null = null;
+  private watching: X11Connection | null = null;
+  /** Whether the focus a window left is being given to the open tab's. */
+  private restoring = false;
 
   /**
    * @param display the browser's own display.
@@ -206,6 +216,106 @@ export class WindowFocus {
   /** The window of the open tab, as far as it is known. */
   get current(): number | null {
     return this.window;
+  }
+
+  /**
+   * Gives every window that opens the keyboard focus as it is shown, and
+   * the open tab's window as that one goes, as a window manager does, until
+   * {@link WindowFocus.end}. The page behind then hears a `blur` of any
+   * window, one that closes as it loads too: without this Firefox told it
+   * only once the page of the window had taken the focus, some 50 ms
+   * later, which such a window may not live to see (F282).
+   */
+  async watch(withinMs = 2000): Promise<void> {
+    let opened: X11Connection | null = null;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const connection = await X11Connection.connect(this.display, withinMs);
+      opened = connection;
+      // A display that stops answering now does not hold the launch.
+      timer = setTimeout(() => {
+        connection.close();
+      }, withinMs);
+      connection.watchWindows(
+        (change) => {
+          void this.changed(connection, change);
+        },
+        (error) => {
+          if (this.watching !== null) {
+            this.watching = null;
+            this.warn(error, 'the windows of the display are watched no more');
+          }
+        },
+      );
+      await connection.sync();
+      this.watching = connection;
+    } catch (error) {
+      opened?.close();
+      this.warn(error, 'the windows of the display could not be watched');
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** Watches no more. */
+  end(): void {
+    const connection = this.watching;
+    this.watching = null;
+    connection?.close();
+  }
+
+  /**
+   * Whether a window opened that the persona has not left yet: neither went
+   * it, nor has the open tab's window been raised above it.
+   */
+  get beside(): boolean {
+    return this.opened !== null;
+  }
+
+  private async changed(connection: X11Connection, change: WindowChange): Promise<void> {
+    try {
+      if (change.kind === 'shown') {
+        if (change.overrideRedirect || change.window === this.window) {
+          return;
+        }
+        this.opened = change.window;
+        // As it goes, the focus goes to none, not to the window under the
+        // pointer: that is most often the open tab's, which would have it,
+        // lose it and have it again as it is given it, and its page would
+        // hear all of that (measured).
+        connection.setInputFocus(change.window, 'none');
+        await connection.sync();
+        return;
+      }
+      if (change.window === this.opened) {
+        this.opened = null;
+      }
+      // One restore at a time: it looks once more when it is done, so a
+      // window that goes meanwhile is seen (each is told of twice, as it is
+      // unmapped and as it is destroyed).
+      if (this.restoring) {
+        return;
+      }
+      this.restoring = true;
+      try {
+        // Whatever was meant to have the focus: where no window has it, the
+        // one that just went had, and the open tab's is next.
+        for (let nth = 0; nth < RESTORES && (await this.nobodyHas(connection)); nth += 1) {
+          await this.activate();
+        }
+      } finally {
+        this.restoring = false;
+      }
+    } catch {
+      // The window went before it had the focus, and its own end follows; or
+      // the connection ended, which is said once where it ends.
+    }
+  }
+
+  /** Whether the focus is no window's: none (0), the pointer's (1) or the root's, to which a window's may fall. */
+  private async nobodyHas(connection: X11Connection): Promise<boolean> {
+    const focus = await connection.inputFocus();
+    return this.watching === connection && (focus <= 1 || focus === connection.setup.root);
   }
 
   /**
@@ -258,6 +368,7 @@ export class WindowFocus {
         return;
       }
       this.window = window;
+      this.opened = null;
     } catch (error) {
       this.warn(error, 'the window of the fresh tab could not be found');
     }
@@ -292,6 +403,7 @@ export class WindowFocus {
         }
         this.window = window;
       }
+      this.opened = null;
       return window;
     } catch (error) {
       this.warn(error, 'the keyboard focus could not be given to a window');

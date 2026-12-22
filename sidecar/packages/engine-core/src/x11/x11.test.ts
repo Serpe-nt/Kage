@@ -1283,6 +1283,134 @@ describe('the keyboard focus of a display', () => {
     }
   });
 
+  it('gives a window that opens the focus at once, and the open tab’s window as that one goes (F282)', async () => {
+    const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout: 'de' });
+    const other = await X11Connection.connect(started.display.name);
+    const { warned, log } = warnedLog();
+    const focused = async (window: number) => {
+      await vi.waitFor(async () => {
+        expect(await other.inputFocus()).toBe(window);
+      });
+    };
+    const destroy = (window: number) => {
+      const body = Buffer.alloc(4);
+      body.writeUInt32LE(window, 0);
+      other.send(4, 0, body);
+    };
+    try {
+      const make = windowMaker(other);
+      const tab = make(400, 300, true);
+      await other.sync();
+      const windows = new WindowFocus(started.display.name, log, tab);
+      expect(await windows.activate()).toBe(tab);
+      await windows.watch();
+      const popup = make(200, 100, true);
+      await focused(popup);
+      expect(windows.beside).toBe(true);
+      destroy(popup);
+      await focused(tab);
+      expect(windows.beside).toBe(false);
+      // A menu takes nothing.
+      const menu = make(200, 100, true, true);
+      await other.sync();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(await other.inputFocus()).toBe(tab);
+      destroy(menu);
+      // Back at the tab, a window that then goes behind it changes nothing.
+      const behind = make(200, 100, true);
+      await focused(behind);
+      expect(await windows.activate()).toBe(tab);
+      expect(windows.beside).toBe(false);
+      destroy(behind);
+      await other.sync();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(await other.inputFocus()).toBe(tab);
+      // The focus of one that goes falls to none (0), never to the window
+      // under the pointer, which would have it, lose it and have it again.
+      const last = make(200, 100, true);
+      await focused(last);
+      // One that has the focus though the tab was given it since, as where a
+      // window opens just as the persona is back: the tab has it next too.
+      expect(await windows.activate()).toBe(tab);
+      other.setInputFocus(last, 'none');
+      destroy(last);
+      await focused(tab);
+      // One that took the focus itself, as Firefox may: it falls to the root
+      // (revert to Parent, 2), which is no window's.
+      const own = make(200, 100, true);
+      await focused(own);
+      const taken = Buffer.alloc(8);
+      taken.writeUInt32LE(own, 0);
+      other.send(OPCODE.setInputFocus, 2, taken);
+      destroy(own);
+      await focused(tab);
+      // One that opens and goes while the focus of the one before is given back.
+      const activate = windows.activate.bind(windows);
+      const spy = vi.spyOn(windows, 'activate').mockImplementationOnce(async () => {
+        const given = await activate();
+        const second = make(200, 100, true);
+        await focused(second);
+        destroy(second);
+        await other.sync();
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return given;
+      });
+      const first = make(200, 100, true);
+      await focused(first);
+      destroy(first);
+      await vi.waitFor(() => {
+        expect(spy).toHaveBeenCalledTimes(2);
+      });
+      await focused(tab);
+      spy.mockRestore();
+      // Where the tab's own window went meanwhile, the largest one shown has it.
+      const rest = make(300, 200, true);
+      await focused(rest);
+      const over = make(200, 100, true);
+      await focused(over);
+      destroy(tab);
+      destroy(over);
+      await focused(rest);
+      expect(windows.current).toBe(rest);
+      expect(warned.splice(0)).toEqual([
+        "the open tab's window went: the largest window shown has the keyboard focus",
+      ]);
+      const end = make(200, 100, true);
+      await focused(end);
+      windows.end();
+      destroy(end);
+      await other.sync();
+      expect(await other.inputFocus()).toBe(0);
+      // Watched no more: a window that opens takes nothing.
+      make(200, 100, true);
+      await other.sync();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(await other.inputFocus()).toBe(0);
+      expect(warned).toEqual([]);
+    } finally {
+      other.close();
+      await started.display.stop();
+      pool.release(started.number);
+    }
+  });
+
+  it('says once that it cannot watch, or watches no more, and fails nothing (F282)', async () => {
+    const nowhere = warnedLog();
+    await new WindowFocus(':4321', nowhere.log).watch(100);
+    expect(nowhere.warned).toEqual(['the windows of the display could not be watched']);
+    const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout: 'de' });
+    const { warned, log } = warnedLog();
+    const windows = new WindowFocus(started.display.name, log);
+    await windows.watch();
+    await started.display.stop();
+    pool.release(started.number);
+    await vi.waitFor(() => {
+      expect(warned).toEqual(['the windows of the display are watched no more']);
+    });
+    windows.end();
+    expect(warned).toHaveLength(1);
+  });
+
   it('never fails what it serves: no display, no window shown, a display that stops answering (F271)', async () => {
     // No display at all.
     const gone = warnedLog();
@@ -1322,8 +1450,9 @@ describe('the keyboard focus of a display', () => {
       expect(await windows.activate(300)).toBeNull();
       expect(await windows.shown(300)).toBeNull();
       await windows.adopt([], 300);
+      await windows.watch(300);
       expect(Date.now() - began).toBeLessThan(2000);
-      expect(stuck.warned).toHaveLength(3);
+      expect(stuck.warned).toHaveLength(4);
       expect(windows.current).toBe(7);
     } finally {
       await new Promise((resolve) => listening.close(resolve));

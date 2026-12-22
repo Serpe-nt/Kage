@@ -642,6 +642,23 @@ goes back and gives it the focus (F281, spec §10.4 and §10.5), and the
 page hears one `blur` and one `focus` of it, as a stock Firefox's does
 under a window manager (F282, ADR 0021).
 
+The `blur` comes from the display: `WindowFocus.watch` holds one
+connection to the persona's X server for as long as the context is open
+and gives each new window the X focus as it is shown (not
+override-redirect ones), and the open tab's window where one goes and
+no window has the focus. After a warning `the windows of the display could
+not be watched`, or `… are watched no more`, a window which closes as it
+loads may leave the page that opened it without a `blur`, and one that
+had the focus as the watch ended leaves none with it until the flow's
+page is next put in front. Before a flow goes back from a new window, the
+context asks that window's page for `document.hasFocus()` (in the
+driver's own world, which the page cannot see), for 500 ms at most: the
+page takes the focus some 80 ms after the window is shown, also from a
+window in front of it. To
+see what Firefox does with its focus, start it with
+`MOZ_LOG=timestamp,sync,Focus:5,WidgetFocus:5` and `MOZ_LOG_FILE`, and
+look for `Lowered` and `Raised`.
+
 A page's process is told by what the system lists (`/proc`): the
 browser's main process and those below it carry the browser's own
 `TMPDIR`, which no other browser in the sidecar has, and each is known

@@ -136,7 +136,10 @@ version's date is the day, in UTC, its tag was made.
   stock Firefox 156 tells it, and has the focus from its first script. One
   statement is added, and the engine puts the page in front again where it
   must, so that a page also has its focus back from a window it opened and
-  hears of it once, as in a stock Firefox. A profile that ran the build
+  hears of it once, as in a stock Firefox. A window that opens has the
+  keyboard focus as soon as it is shown, as a window manager gives it, and
+  the persona goes back from it once its page has the focus, so the page
+  hears once of one that closes as it loads too. A profile that ran the build
   as released has its `startupCache` removed at its next start.
   **After the update, run `just setup-camoufox` once on every machine and
   in every development container that has the build at `/opt/camoufox`,
