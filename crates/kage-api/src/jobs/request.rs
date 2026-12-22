@@ -571,7 +571,8 @@ pub(crate) struct FlowJob {
     pub(crate) max_retries: Option<u32>,
     /// The largest body and document kept, in bytes. The operator's
     /// limit (`http.max_body_bytes`, 10 MB unless set) caps it: a flow may
-    /// ask for less, never for more.
+    /// ask for less, never for more. Kage may not recognise a block page
+    /// that this cuts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(minimum = 1, maximum = 100_000_000)]
     pub(crate) max_body_bytes: Option<u64>,

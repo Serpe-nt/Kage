@@ -1319,6 +1319,42 @@ async fn a_plain_client_names_itself_and_leaves_through_the_sites_scouts_proxy()
     lab.shut_down().await;
 }
 
+/// F88: a page the http path cut inside its head has no text in the part
+/// that is left, and is no blank page for it, at level 0 and level 1; the
+/// same first bytes as the whole answer are one.
+#[tokio::test]
+async fn a_page_cut_in_its_head_is_not_judged_blank() {
+    let mut lab = Lab::start(2, 149, FAST).await;
+    let styles = format!(
+        "<style>{}</style><title>",
+        ".grid-item{display:block}".repeat(200)
+    );
+    let long = article("The shop").replacen("<title>", &styles, 1);
+    assert!(long.find("</style>").unwrap() > 1_000);
+    let html =
+        |body: &str| ResponseTemplate::new(200).set_body_raw(body, "text/html; charset=utf-8");
+    serve(&lab, "/long", html(&long)).await;
+    serve(&lab, "/blank", html(&long[..1_000])).await;
+
+    for level in [Level::Plain, Level::Emulated] {
+        let cut_at = |path: &str| FetchOrder {
+            max_body_bytes: Some(1_000),
+            max_retries: Some(0),
+            ..at(level, path)
+        };
+        let report = lab.pipeline.fetch(cut_at("/long")).await.unwrap();
+        assert_eq!(report.outcome, Outcome::Ok, "{level:?}");
+        let last = report.last.as_ref().unwrap();
+        assert!(last.body_cut());
+        assert_eq!(last.fetched.as_ref().unwrap().text().len(), 1_000);
+
+        let report = lab.pipeline.fetch(cut_at("/blank")).await.unwrap();
+        assert_eq!(report.outcome, Outcome::SoftBlock, "{level:?}");
+        assert!(!report.last.as_ref().unwrap().body_cut());
+    }
+    lab.shut_down().await;
+}
+
 /// F166 (QA round two, http-02): a site's level 0 traffic leaves through
 /// that site's one plain exit. A plain client's redirect to another site is
 /// asked for from the other site's own exit (its scout's proxy here), never

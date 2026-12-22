@@ -270,7 +270,11 @@ leaves either out.
   parse of the page stopped before its end: at its ten seconds (a page
   nested hundreds of thousands of elements deep), or once its tree held
   more nodes or attributes than the page has bytes (a hundred thousand in
-  a shorter page). Neither is kept in the cache. Ask again with a higher `max_body_bytes` when the end of the page matters.
+  a shorter page). Neither is kept in the cache. Ask again with a higher
+  `max_body_bytes` when the end of the page matters. Kage may not recognise
+  a block page that the limit cuts: a wall that only its little text gives
+  away is then judged by its status alone, and is `ok` with a status 200
+  (F88).
   `extract.truncated: "extract_size"` says what is extracted reached the
   most an extraction holds.
 - The markdown says what the page says: marks in the text are escaped, so

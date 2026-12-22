@@ -65,7 +65,7 @@ use kage_browser::contract::{
 };
 use kage_browser::ssrf::DeniedHop;
 use kage_browser::{BrowserError, Navigation, SidecarClient, navigation_bound, ssrf};
-use kage_core::classifier::{Classification, Observation, without_document};
+use kage_core::classifier::{Classification, Observation};
 use kage_core::config::{BrowserConfig, Config};
 use kage_core::domain::{Exit, Header, Level, Persona, Render, Timing};
 use kage_core::ids::{PersonaId, ProxyId, RequestId};
@@ -90,8 +90,8 @@ use url::Url;
 
 use crate::forwarder::{Caller, Denial, Denials, ForwarderEgress, Meter, PlainRoute};
 use crate::verdicts::{
-    NoDocument, Verdicts, cookies_set, courtesy_of, no_document, page_failure, site_error_answer,
-    unanswered,
+    NoDocument, Verdicts, courtesy_of, no_document, observe_fetched, page_failure,
+    site_error_answer, unanswered,
 };
 
 /// A scripted flow a browser attempt runs in place of loading one page
@@ -3036,18 +3036,9 @@ async fn judge_fetched(
     method: &http::Method,
     classify: impl FnOnce(&Observation) -> Classification + Send + 'static,
 ) -> (Fetched, Classification) {
-    let document = *method != http::Method::HEAD && !without_document(fetched.status);
+    let method = method.clone();
     aside::read(fetched.body.len(), move || {
-        let classification = classify(&Observation {
-            render: Render::Http,
-            status: fetched.status,
-            url: fetched.final_url.to_string(),
-            headers: fetched.headers.clone(),
-            cookies: cookies_set(&fetched.headers),
-            body: fetched.text(),
-            document,
-            browser: None,
-        });
+        let classification = classify(&observe_fetched(&method, &fetched));
         (fetched, classification)
     })
     .await

@@ -3223,7 +3223,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The largest body and document kept, in bytes; a longer one is cut.\nThe operator's limit (`http.max_body_bytes`, 10 MB unless set) caps\nit: a request may ask for less, never for more, and a larger value\nis taken as that limit.",
+            "description": "The largest body and document kept, in bytes; a longer one is cut.\nThe operator's limit (`http.max_body_bytes`, 10 MB unless set) caps\nit: a request may ask for less, never for more, and a larger value\nis taken as that limit. Kage may not recognise a block page that\nthis cuts.",
             "maximum": 100000000,
             "minimum": 1
           },
@@ -4748,7 +4748,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The largest body and document kept, in bytes; a longer one is cut.\nThe operator's limit (`http.max_body_bytes`, 10 MB unless set) caps\nit: a request may ask for less, never for more, and a larger value\nis taken as that limit.",
+            "description": "The largest body and document kept, in bytes; a longer one is cut.\nThe operator's limit (`http.max_body_bytes`, 10 MB unless set) caps\nit: a request may ask for less, never for more, and a larger value\nis taken as that limit. Kage may not recognise a block page that\nthis cuts.",
             "maximum": 100000000,
             "minimum": 1
           },
@@ -5256,7 +5256,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The largest body and document kept, in bytes. The operator's\nlimit (`http.max_body_bytes`, 10 MB unless set) caps it: a flow may\nask for less, never for more.",
+            "description": "The largest body and document kept, in bytes. The operator's\nlimit (`http.max_body_bytes`, 10 MB unless set) caps it: a flow may\nask for less, never for more. Kage may not recognise a block page\nthat this cuts.",
             "maximum": 100000000,
             "minimum": 1
           },

@@ -11,10 +11,18 @@ const NON_TEXT_ELEMENTS: [&str; 5] = ["script", "style", "template", "head", "ti
 /// Reduces HTML to the text a reader would see, with whitespace collapsed to
 /// single spaces. `<noscript>` content is kept: it is what a client without
 /// JavaScript is shown.
-pub(crate) fn visible_text(html: &str) -> String {
+///
+/// `cut` says that `html` is only the first part of the document: an
+/// element that never closes then closes in the part that is missing, and
+/// what the cut left of a tag or of `&nbsp;` is no text, so that the text
+/// is no more than the whole document's.
+pub(crate) fn visible_text(html: &str, cut: bool) -> String {
     let mut out = String::with_capacity(html.len() / 4);
     let mut rest = html;
-    let mut skip = Skip::default();
+    let mut skip = Skip {
+        cut,
+        ..Skip::default()
+    };
 
     while let Some(open) = rest.find('<') {
         out.push_str(&rest[..open]);
@@ -26,6 +34,9 @@ pub(crate) fn visible_text(html: &str) -> String {
             rest = skip.element(tag, name);
         } else if looks_like_tag(tag) {
             rest = after_tag(tag);
+        } else if cut && tag.len() == 1 {
+            // The first character of whatever the cut fell into.
+            rest = "";
         } else {
             // A lone '<' is text.
             out.push('<');
@@ -36,6 +47,13 @@ pub(crate) fn visible_text(html: &str) -> String {
         out.push(' ');
     }
     out.push_str(rest);
+    if cut
+        && let Some(start) = out
+            .rfind('&')
+            .filter(|start| "&nbsp;".starts_with(&out[*start..]))
+    {
+        out.truncate(start);
+    }
 
     let out = out.replace("&nbsp;", " ");
     let mut collapsed = String::with_capacity(out.len());
@@ -60,11 +78,14 @@ const NO_FRAME_ELEMENTS: [&str; 6] = ["script", "style", "template", "head", "ti
 /// A frame of one side only so small is counted: a script may size it to
 /// its content (iframe-resizer's `width: 1px; min-width: 100%`). A frame
 /// hidden by an element around it is counted too: the rough reduction does
-/// not follow styles (class-01).
-pub(crate) fn shown_frames(html: &str) -> usize {
+/// not follow styles (class-01). `cut` is as for [`visible_text`].
+pub(crate) fn shown_frames(html: &str, cut: bool) -> usize {
     let mut shown = 0;
     let mut rest = html;
-    let mut skip = Skip::default();
+    let mut skip = Skip {
+        cut,
+        ..Skip::default()
+    };
     while let Some(open) = rest.find('<') {
         let tag = &rest[open..];
         if let Some(after) = tag.strip_prefix("<!--") {
@@ -73,7 +94,9 @@ pub(crate) fn shown_frames(html: &str) -> usize {
             rest = skip.element(tag, name);
         } else if element_named(tag, &["iframe", "frame"]).is_some() {
             let end = tag.find('>').unwrap_or(tag.len());
-            if !hidden_frame(&tag[..end].to_ascii_lowercase()) {
+            // What hides a frame may stand in the missing part of its tag.
+            let whole = end < tag.len() || !cut;
+            if whole && !hidden_frame(&tag[..end].to_ascii_lowercase()) {
                 shown += 1;
             }
             rest = after_tag(tag);
@@ -171,6 +194,8 @@ fn element_named(tag: &str, names: &[&'static str]) -> Option<&'static str> {
 /// Steps over the elements of one document whose contents do not count.
 #[derive(Default)]
 struct Skip {
+    /// Whether the document was cut.
+    cut: bool,
     /// The elements no closing tag is left for: each is looked for once.
     unclosed: Vec<&'static str>,
 }
@@ -186,8 +211,8 @@ impl Skip {
         }
         // A script or style that never closes swallows the rest of the
         // document in a browser too. An unclosed <head> does not, so only
-        // its own tag is dropped.
-        if matches!(name, "head" | "title") {
+        // its own tag is dropped, unless its end is in the missing part.
+        if !self.cut && matches!(name, "head" | "title") {
             after_tag(tag)
         } else {
             ""
@@ -233,11 +258,19 @@ fn starts_with_ignore_case(text: &str, prefix: &str) -> bool {
 mod tests {
     use std::cell::Cell;
 
-    use super::{shown_frames, visible_text};
-
     thread_local! {
         /// How often this thread looked for a closing tag.
         pub(super) static SEARCHES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// The text of a whole document.
+    fn visible_text(html: &str) -> String {
+        super::visible_text(html, false)
+    }
+
+    /// The frames of a whole document.
+    fn shown_frames(html: &str) -> usize {
+        super::shown_frames(html, false)
     }
 
     #[test]
@@ -303,6 +336,27 @@ mod tests {
             "never closed text"
         );
         assert_eq!(visible_text("text <!-- never closed"), "text");
+    }
+
+    /// F88: what a cut leaves of an element that does not count, a title or
+    /// a head among them, is no text: the count of the part is no more than
+    /// the whole's, wherever the cut falls.
+    #[test]
+    fn a_cut_document_has_no_more_text_and_frames_than_the_whole() {
+        let html = "<html><head><title>A long title</title><noscript>x</noscript></head><body>\
+            <p>Some&nbsp;text</p><iframe src=/a></iframe><!-- <iframe> --><script>'<iframe>'</script>\
+            <iframe src=/pixel style='display:none'></iframe><frame src=/b hidden>\
+            <noscript><iframe src=/b></iframe></noscript><p>and more</p></body></html>";
+        assert_eq!(visible_text(html), "Some text and more");
+        assert_eq!(shown_frames(html), 1);
+        for end in 0..html.len() {
+            let part = &html[..end];
+            let text = super::visible_text(part, true);
+            assert!("Some text and more".starts_with(&text), "{end}: {text}");
+            assert!(super::shown_frames(part, true) <= 1, "{end}");
+        }
+        assert_eq!(super::visible_text("<head><title>A lo", true), "");
+        assert_eq!(visible_text("<head><title>A lo"), "A lo");
     }
 
     #[test]

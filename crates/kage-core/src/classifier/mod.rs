@@ -10,7 +10,7 @@
 //! ```yaml
 //! version: 1
 //! settings:
-//!   max_body_bytes: 1048576        # how much of a body the rules look at
+//!   max_body_bytes: 1048576        # how much of a body the patterns scan
 //! rules:
 //!   - id: cloudflare-managed-challenge
 //!     vendor: cloudflare
@@ -35,6 +35,18 @@
 //! `interstitial_text`, `visible_text`, `body_bytes`, `shown_frames`,
 //! `render` and `interstitial`. Patterns are regular expressions matched anywhere in the
 //! value; they are case-sensitive unless they start with `(?i)`.
+//!
+//! `settings.max_body_bytes` bounds what the `body` patterns scan and
+//! nothing else: `visible_text`, `body_bytes` and `shown_frames` count the
+//! whole of the body the observation has. A body that was cut before the
+//! classifier saw it ([`Observation::truncated`]) is counted as far as it
+//! goes: what is there is there, what is missing nobody knows. A bound the
+//! part alone decides (more text than `max_chars`, as many bytes as `min`)
+//! is decided; where the rest could change the answer the condition says
+//! neither yes nor no, `not` of it neither, and a rule or a hint that needs
+//! it abstains (F88): a page cut inside its head is no blank page. A
+//! `body` pattern is found or it is not: one that would match only in the
+//! missing part is not found, and `not` of it holds.
 //!
 //! `retryable` and `cooldown` tell the scheduler what a match means. Each
 //! defaults to what the outcome implies ([`Outcome::is_retryable`],
@@ -138,6 +150,13 @@ pub struct Observation {
     /// document is no empty one (F86, F116). True unless said.
     #[serde(default = "has_document")]
     pub document: bool,
+    /// Whether `body` is only the first part of the document: it was cut on
+    /// the way here (`max_body_bytes` of the request or the operator, spec
+    /// §9). The rules that count (`visible_text`, `body_bytes`,
+    /// `shown_frames`) then abstain where the missing part could change
+    /// their answer (F88). False unless said.
+    #[serde(default)]
+    pub truncated: bool,
     /// Browser signals; `None` on the http path.
     #[serde(default)]
     pub browser: Option<BrowserSignals>,
@@ -374,6 +393,23 @@ struct ByteBounds {
     max: Option<usize>,
 }
 
+/// What a condition says of an observation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    /// It holds.
+    Yes,
+    /// It does not.
+    No,
+    /// The body was cut, and what is missing could change the answer.
+    Unknown,
+}
+
+impl From<bool> for Held {
+    fn from(held: bool) -> Self {
+        if held { Self::Yes } else { Self::No }
+    }
+}
+
 /// A compiled regular expression with the source it was written as.
 #[derive(Debug, Clone)]
 struct Pattern {
@@ -500,40 +536,59 @@ impl Condition {
         })
     }
 
+    /// Whether the condition holds for certain. Evidence is appended only
+    /// for the leaves that made it hold.
+    fn matches(&self, context: &Context<'_>, evidence: &mut Vec<String>) -> bool {
+        self.held(context, evidence) == Held::Yes
+    }
+
     /// Evaluates the condition. Evidence is appended only for the leaves
     /// that made the whole condition true.
     // One arm per kind of condition: the match is the grammar, kept in one place.
     #[allow(clippy::too_many_lines)]
-    fn matches(&self, context: &Context<'_>, evidence: &mut Vec<String>) -> bool {
+    fn held(&self, context: &Context<'_>, evidence: &mut Vec<String>) -> Held {
         match self {
+            // One that does not hold settles it, whatever is unknown.
             Self::All(conditions) => {
                 let mut found = Vec::new();
-                if conditions
-                    .iter()
-                    .all(|condition| condition.matches(context, &mut found))
-                {
-                    evidence.append(&mut found);
-                    true
-                } else {
-                    false
-                }
-            }
-            Self::Any(conditions) => {
-                let mut matched = false;
+                let mut all = Held::Yes;
                 for condition in conditions {
-                    matched |= condition.matches(context, evidence);
+                    match condition.held(context, &mut found) {
+                        Held::Yes => {}
+                        Held::No => return Held::No,
+                        Held::Unknown => all = Held::Unknown,
+                    }
                 }
-                matched
+                if all == Held::Yes {
+                    evidence.append(&mut found);
+                }
+                all
+            }
+            // One that holds settles it.
+            Self::Any(conditions) => {
+                let mut any = Held::No;
+                for condition in conditions {
+                    match condition.held(context, evidence) {
+                        Held::Yes => any = Held::Yes,
+                        Held::Unknown if any == Held::No => any = Held::Unknown,
+                        Held::No | Held::Unknown => {}
+                    }
+                }
+                any
             }
             // A negation holds because something is absent: no evidence.
-            Self::Not(condition) => !condition.matches(context, &mut Vec::new()),
+            Self::Not(condition) => match condition.held(context, &mut Vec::new()) {
+                Held::Yes => Held::No,
+                Held::No => Held::Yes,
+                Held::Unknown => Held::Unknown,
+            },
             Self::Status(ranges) => {
                 let status = context.observation.status;
                 let matched = ranges.iter().any(|range| range.contains(&status));
                 if matched {
                     evidence.push(format!("status:{status}"));
                 }
-                matched
+                matched.into()
             }
             Self::Header { name, value } => {
                 let found = context.observation.headers.iter().find(|header| {
@@ -546,7 +601,7 @@ impl Condition {
                     let shown: String = header.value.chars().take(EVIDENCE_VALUE_CHARS).collect();
                     evidence.push(format!("header:{name}={shown}"));
                 }
-                found.is_some()
+                found.is_some().into()
             }
             Self::Cookie { name, value } => {
                 let found = context.observation.cookies.iter().find(|cookie| {
@@ -558,7 +613,7 @@ impl Condition {
                 if let Some(cookie) = found {
                     evidence.push(format!("cookie:{}", cookie.name));
                 }
-                found.is_some()
+                found.is_some().into()
             }
             Self::Body(pattern) => record(
                 context.observation.document && pattern.is_match(context.body),
@@ -588,31 +643,24 @@ impl Condition {
                     || format!("interstitial_text:/{}/", pattern.source),
                 )
             }
-            Self::VisibleText(bounds) => {
-                let chars = context.visible_chars();
-                record(
-                    context.observation.document
-                        && within(chars, bounds.min_chars, bounds.max_chars),
-                    evidence,
-                    || format!("visible_text_chars:{chars}"),
-                )
-            }
-            Self::BodyBytes(bounds) => {
-                let bytes = context.observation.body.len();
-                record(
-                    context.observation.document && within(bytes, bounds.min, bounds.max),
-                    evidence,
-                    || format!("body_bytes:{bytes}"),
-                )
-            }
-            Self::ShownFrames(bounds) => {
-                let frames = shown_frames(context.body);
-                record(
-                    context.observation.document && within(frames, bounds.min, bounds.max),
-                    evidence,
-                    || format!("shown_frames:{frames}"),
-                )
-            }
+            Self::VisibleText(bounds) => context.counted(
+                context.visible_chars(),
+                (bounds.min_chars, bounds.max_chars),
+                evidence,
+                "visible_text_chars",
+            ),
+            Self::BodyBytes(bounds) => context.counted(
+                context.observation.body.len(),
+                (bounds.min, bounds.max),
+                evidence,
+                "body_bytes",
+            ),
+            Self::ShownFrames(bounds) => context.counted(
+                context.shown_frames(),
+                (bounds.min, bounds.max),
+                evidence,
+                "shown_frames",
+            ),
             Self::Render(render) => record(context.observation.render == *render, evidence, || {
                 format!("render:{render}")
             }),
@@ -631,23 +679,34 @@ impl Condition {
     }
 }
 
-fn record(matched: bool, evidence: &mut Vec<String>, describe: impl FnOnce() -> String) -> bool {
+fn record(matched: bool, evidence: &mut Vec<String>, describe: impl FnOnce() -> String) -> Held {
     if matched {
         evidence.push(describe());
     }
-    matched
+    matched.into()
 }
 
-fn host_match(hosts: &[String], pattern: &Pattern, kind: &str, evidence: &mut Vec<String>) -> bool {
+fn host_match(hosts: &[String], pattern: &Pattern, kind: &str, evidence: &mut Vec<String>) -> Held {
     let found = hosts.iter().find(|host| pattern.is_match(host));
     if let Some(host) = found {
         evidence.push(format!("{kind}:{host}"));
     }
-    found.is_some()
+    found.is_some().into()
 }
 
-fn within(value: usize, min: Option<usize>, max: Option<usize>) -> bool {
-    min.is_none_or(|min| value >= min) && max.is_none_or(|max| value <= max)
+/// Whether a count lies between its bounds. The count of a body that was
+/// cut is the least the whole has: past the maximum it stays past it, and
+/// a minimum it reached stays reached; anything else is unknown.
+fn within(value: usize, min: Option<usize>, max: Option<usize>, cut: bool) -> Held {
+    let low = min.is_some_and(|min| value < min);
+    let high = max.is_some_and(|max| value > max);
+    if high || (low && !cut) {
+        Held::No
+    } else if cut && (low || max.is_some()) {
+        Held::Unknown
+    } else {
+        Held::Yes
+    }
 }
 
 fn check_bounds(name: &str, min: Option<usize>, max: Option<usize>) -> Result<(), String> {
@@ -731,16 +790,44 @@ fn status_range(item: &StatusItem) -> Result<RangeInclusive<u16>, String> {
 /// One observation plus what is derived from it at most once.
 struct Context<'a> {
     observation: &'a Observation,
-    /// The body, cut to `settings.max_body_bytes`.
+    /// What the patterns scan: the body, cut to `settings.max_body_bytes`.
     body: &'a str,
     visible_chars: OnceCell<usize>,
+    shown_frames: OnceCell<usize>,
 }
 
 impl Context<'_> {
+    /// The text of the whole body, not of what the patterns scan.
     fn visible_chars(&self) -> usize {
+        *self.visible_chars.get_or_init(|| {
+            visible_text(&self.observation.body, self.observation.truncated)
+                .chars()
+                .count()
+        })
+    }
+
+    fn shown_frames(&self) -> usize {
         *self
-            .visible_chars
-            .get_or_init(|| visible_text(self.body).chars().count())
+            .shown_frames
+            .get_or_init(|| shown_frames(&self.observation.body, self.observation.truncated))
+    }
+
+    /// Holds a count of the document against its bounds.
+    fn counted(
+        &self,
+        count: usize,
+        (min, max): (Option<usize>, Option<usize>),
+        evidence: &mut Vec<String>,
+        name: &str,
+    ) -> Held {
+        if !self.observation.document {
+            return Held::No;
+        }
+        let held = within(count, min, max, self.observation.truncated);
+        if held == Held::Yes {
+            evidence.push(format!("{name}:{count}"));
+        }
+        held
     }
 
     fn script_hosts(&self) -> &[String] {
@@ -964,6 +1051,7 @@ impl SignatureSet {
             observation,
             body: truncate(&observation.body, self.max_body_bytes),
             visible_chars: OnceCell::new(),
+            shown_frames: OnceCell::new(),
         };
 
         let mut winner: Option<(&Rule, Vec<String>)> = None;
@@ -1177,6 +1265,7 @@ hints:
             cookies: Vec::new(),
             body: body.to_owned(),
             document: true,
+            truncated: false,
             browser: None,
         }
     }
@@ -1552,6 +1641,101 @@ hints:
         assert_eq!(super::truncate("abc", 10), "abc");
     }
 
+    /// F88: over a body that was cut, a count is the least the whole has.
+    /// What it settles is settled; what the missing part could change is
+    /// neither true nor false, under `not`, `all` and `any` too.
+    #[test]
+    fn a_condition_that_counts_abstains_where_the_missing_part_could_change_it() {
+        let held = |when: &str, truncated: bool| {
+            let mut page = observation(200, "<p>twelve chars</p><iframe src=/a></iframe>");
+            page.truncated = truncated;
+            rule_with(when).unwrap().classify(&page).rule.is_some()
+        };
+        // (the condition, whole, cut)
+        for (when, whole, cut) in [
+            ("{ visible_text: { max_chars: 12 } }", true, false),
+            ("{ not: { visible_text: { max_chars: 12 } } }", false, false),
+            ("{ visible_text: { max_chars: 11 } }", false, false),
+            ("{ not: { visible_text: { max_chars: 11 } } }", true, true),
+            ("{ visible_text: { min_chars: 12 } }", true, true),
+            ("{ visible_text: { min_chars: 13 } }", false, false),
+            ("{ not: { visible_text: { min_chars: 13 } } }", true, false),
+            (
+                "{ visible_text: { min_chars: 1, max_chars: 20 } }",
+                true,
+                false,
+            ),
+            ("{ body_bytes: { max: 100 } }", true, false),
+            ("{ not: { body_bytes: { max: 10 } } }", true, true),
+            ("{ body_bytes: { min: 10 } }", true, true),
+            ("{ not: { body_bytes: { min: 100 } } }", true, false),
+            ("{ shown_frames: { min: 1 } }", true, true),
+            ("{ shown_frames: { max: 1 } }", true, false),
+            ("{ not: { shown_frames: { min: 2 } } }", true, false),
+            // One that holds settles an `any`, one that does not an `all`.
+            (
+                "{ any: [ { visible_text: { max_chars: 12 } }, { status: 200 } ] }",
+                true,
+                true,
+            ),
+            (
+                "{ any: [ { status: 200 }, { visible_text: { max_chars: 12 } } ] }",
+                true,
+                true,
+            ),
+            (
+                "{ any: [ { status: 403 }, { visible_text: { max_chars: 12 } } ] }",
+                true,
+                false,
+            ),
+            (
+                "{ all: [ { status: 200 }, { visible_text: { max_chars: 12 } } ] }",
+                true,
+                false,
+            ),
+            (
+                "{ not: { all: [ { visible_text: { max_chars: 12 } }, { status: 403 } ] } }",
+                true,
+                true,
+            ),
+            (
+                "{ not: { any: [ { visible_text: { max_chars: 11 } }, { body_bytes: { min: 100 } } ] } }",
+                true,
+                false,
+            ),
+            // A pattern is found or it is not.
+            ("{ body: twelve }", true, true),
+        ] {
+            assert_eq!(held(when, false), whole, "{when}, whole");
+            assert_eq!(held(when, true), cut, "{when}, cut");
+        }
+    }
+
+    /// F88: `max_body_bytes` bounds what the patterns scan, not what is
+    /// counted.
+    #[test]
+    fn the_counts_are_of_the_whole_body_however_little_is_scanned() {
+        let scanning = |when: &str| {
+            SignatureSet::from_yaml(&format!(
+                "version: 1\nsettings: {{ max_body_bytes: 4 }}\nrules:\n  - {{ id: r, vendor: generic, type: t, outcome: forbidden, confidence: 0.5, when: {when} }}\n",
+            ))
+            .unwrap()
+        };
+        let page = observation(200, "<p> </p>text<iframe src=/a></iframe>");
+        for (when, matched) in [
+            ("{ visible_text: { min_chars: 4, max_chars: 4 } }", true),
+            ("{ shown_frames: { min: 1 } }", true),
+            ("{ body_bytes: { min: 36 } }", true),
+            ("{ body: text }", false),
+        ] {
+            assert_eq!(
+                scanning(when).classify(&page).rule.is_some(),
+                matched,
+                "{when}"
+            );
+        }
+    }
+
     #[test]
     fn ties_go_to_confidence_and_then_to_file_order() {
         let tie = "
@@ -1833,6 +2017,7 @@ rules:
         assert_eq!(minimal.cookies, []);
         assert_eq!(minimal.body, "");
         assert_eq!(minimal.browser, None);
+        assert!(minimal.document && !minimal.truncated);
 
         let json = serde_json::to_string(&minimal).unwrap();
         assert_eq!(serde_json::from_str::<Observation>(&json).unwrap(), minimal);

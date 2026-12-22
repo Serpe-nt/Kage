@@ -3175,6 +3175,28 @@ higher, a bare 403 or 429 without a marker about 0.6 with cooldown `short`.
 Vendor cookies and scripts on an otherwise good page never make a block by
 themselves.
 
+The signature file's `settings.max_body_bytes` (16 MiB as shipped) bounds
+how much of a body the regex matchers scan, and nothing else. The matchers
+that count (visible text, body bytes, shown frames) count the whole body
+the attempt has. A body that was cut at the request's or the operator's
+`max_body_bytes` (§9) holds only a part of the text, so that a count
+settles what the part alone settles (more text than a rule's maximum);
+where the missing part could change the answer the matcher is neither true
+nor false, negated too, and a rule that needs it abstains (F88: a page cut
+inside its head was judged blank, a page with a captcha's badge a captcha
+wall). A pattern is found in the part that is there or it is not found.
+The price is a wall that only its little text tells from a page with the
+same marker, cut by a caller who asked for less than the wall's own few
+kilobytes: a captcha widget, a login or consent wall, a page that only
+asks for JavaScript, a blank page, some vendors' refusals. Its status alone
+tells then. With a 403 or 429 it is a `generic` block with the short
+cooldown, no longer the vendor's; with a 5xx it is the `generic` server
+error, without one; with any other status it is `ok` with `truncated:
+true`. A rule that a blocking status, a header or an interstitial bounds
+judges a cut body as it judges a whole one. The text a browser itself
+measures of the whole page, whatever is returned of it, is to take the
+place of the count on markup where there is one; no sidecar reports it yet.
+
 On the browser path, a detected interstitial is given up to
 `browser.challenge_wait_ms` (default 15 s) to self-resolve with behavior
 running; if the page proceeds, outcome is `challenge_passed`.
