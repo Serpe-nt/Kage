@@ -3017,6 +3017,33 @@ and what came of it, all by [Serpe-nt/Kage#144](https://github.com/Serpe-nt/Kage
 - **F320 (low, fixed after 2.2.0):** a batch or a crawl could notice its
   `deadline` up to five minutes late. The deadline is one of the moments a
   job is woken at, a waiting flow's too.
+- **F321 (low, by reading):** a job past its deadline that nobody works
+  (queued behind `jobs.max_running`, or paused) ends only when a running
+  job leaves its place, since only the claim for a free place looks at
+  the deadline. Spec §16.6 says so. To see it: `jobs.max_running: 1`, a
+  crawl that runs, a batch queued behind it, and the batch's `deadline`
+  set to a past time in the database; the batch stays `queued` until the
+  crawl ends or waits. Smallest fix: the claim of cancelled jobs,
+  which no limit holds back (F109), takes those past their deadline too;
+  a runner looks at the deadline before it fetches anything.
+- **F322 (low, by reading):** a single fetch carried on as a job does not
+  watch the job's deadline, and can wait up to five minutes past it for
+  its persona. It shows only with a `jobs.max_age` of a few minutes. To
+  see it: `jobs.max_age: 1m`, one persona whose next page is due later than
+  that, and a `POST /v1/fetch` that outlasts its wall time; the job is
+  still `running` past its `deadline`. Smallest fix: `wait_or_cancel` in
+  the job worker also wakes at the deadline and takes the fetch out of the
+  queue, as for a cancel; the job is then given back, and whoever claims
+  it ends it `expired`. A page under way is finished.
+- **F323 (low, by reading):** a flow whose key was disabled while the
+  server was away, after one of its attempts was stored, has its request
+  ended without the flow's steps, so that a site one of them names passes
+  for one the flow was led to: its page is counted a second time for the
+  persona. To see it: a flow whose `goto` is on a second site, the server
+  killed once the attempt is stored, the key disabled, the server started;
+  `requests_today` of that site and persona is 2. Smallest fix: the end of
+  a disabled key's flow ends its request as `end_flow` does, with the plan
+  of its steps.
 
 The release review of the browser side (2026-12-22, the same commits):
 
