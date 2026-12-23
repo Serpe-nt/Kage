@@ -309,7 +309,7 @@ impl Pipeline {
     /// The moment after which a persona that read a site is its reader
     /// and may not scout it (`robots.scout_quarantine`): one that read it
     /// that long ago or longer may.
-    fn lately(&self) -> DateTime<Utc> {
+    pub(super) fn lately(&self) -> DateTime<Utc> {
         chrono::Duration::from_std(self.robots.scout_quarantine)
             .ok()
             .and_then(|quarantine| self.now().checked_sub_signed(quarantine))

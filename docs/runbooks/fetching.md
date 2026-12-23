@@ -166,10 +166,10 @@ is kept.
 
 A browser follows a redirect before anybody can say where it leads. When
 it takes a persona to a page of a site whose `robots.txt` scout that
-persona is, the persona has read the site and is its scout no more (D46):
-the scheduler logs it at `warn` ("a redirect led a site's scout to one of
-its pages"), with the site and the persona, and the site's next file is
-asked for by a scout chosen then. Where the site's level 0 traffic leaves
+persona is, in a flow too, the persona has read the site and is its scout
+no more (D46): the scheduler logs it at `warn` ("a redirect led a site's
+scout to one of its pages"), with the site and the persona, and the
+site's next file is asked for by a scout chosen then. Where the site's level 0 traffic leaves
 by its scout's proxy (spec §25), it leaves by the new one's from then on.
 A few such lines are the web as it is; many for one site mean that its
 pages redirect to another site of the same owner, which then wants a

@@ -2502,6 +2502,7 @@ impl Runner {
             } else {
                 Duration::from_hours(1)
             };
+            let wake = self.or_deadline(wake);
             tokio::select! {
                 Some(joined) = set.join_next(), if !set.is_empty() => {
                     let written = match joined? {

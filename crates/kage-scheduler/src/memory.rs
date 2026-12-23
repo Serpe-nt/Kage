@@ -38,6 +38,9 @@ struct State {
     records: Vec<FetchRecord>,
     robots: HashMap<String, RobotsCacheEntry>,
     scouts: HashMap<String, PersonaId>,
+    /// The scouts that lost their role: see
+    /// [`MemoryBackend::scouts_taken_off`].
+    taken_off: Vec<(String, PersonaId, bool)>,
     /// The pool's own plain exits, and whether each can carry traffic.
     plain_exits: Vec<(ProxyId, bool)>,
     site_exits: HashMap<String, ProxyId>,
@@ -165,6 +168,13 @@ impl MemoryBackend {
     /// The scout of a site, when it has one.
     pub fn scout_of(&self, site: &str) -> Option<PersonaId> {
         self.state().scouts.get(site).copied()
+    }
+
+    /// Every scout that lost its role, in order: the site, the persona, and
+    /// whether the persona was written down as a reader of the site by then.
+    /// One that was not could be chosen again at once.
+    pub fn scouts_taken_off(&self) -> Vec<(String, PersonaId, bool)> {
+        self.state().taken_off.clone()
     }
 
     /// Marks a lease as taken by another claim: a write under it from now
@@ -449,6 +459,15 @@ impl Backend for MemoryBackend {
         let mut state = self.state();
         if state.scouts.get(site) == Some(&persona) {
             state.scouts.remove(site);
+            let below = format!(".{site}");
+            let read = state.facts.iter().any(|(domain, facts)| {
+                (domain == site || domain.ends_with(&below))
+                    && facts
+                        .states
+                        .get(&persona)
+                        .is_some_and(|state| state.last_request_at.is_some())
+            });
+            state.taken_off.push((site.to_owned(), persona, read));
         }
         Ok(())
     }

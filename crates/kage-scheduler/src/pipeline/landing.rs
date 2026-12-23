@@ -195,7 +195,11 @@ impl Pipeline {
         mut course: Course,
         stop: Option<&Stop>,
     ) -> Result<Result<Course, Ran>, SchedulerError> {
-        if course.order.scout || course.order.flow.is_some() {
+        if course.order.scout {
+            return Ok(Ok(course));
+        }
+        if course.order.flow.is_some() {
+            self.read_in_a_flow(&course).await?;
             return Ok(Ok(course));
         }
         // An attempt before this one may have been led elsewhere.
@@ -386,56 +390,6 @@ impl Pipeline {
             course.hops.push(HopSite { site, scout });
         }
         Ok(())
-    }
-
-    /// What the persona of the last attempt read of other hosts on its way
-    /// to the page, `read` being the addresses it went through: a page of
-    /// each, which keeps it from scouting their sites for
-    /// `robots.scout_quarantine` (D46). Where it was a site's scout, the
-    /// site has none from now on and gets another when one is needed: a
-    /// browser follows a redirect before anybody can tell where it leads.
-    async fn read_on_the_way(&self, course: &Course, read: &[Url]) -> Result<(), SchedulerError> {
-        let Some(persona) = course.last_persona.as_ref().map(|persona| persona.id) else {
-            return Ok(());
-        };
-        let mut hosts: Vec<String> = Vec::new();
-        for url in read.iter().skip(1) {
-            // Its own site counted the page when the attempt was dispatched.
-            let host = host_of(url);
-            let elsewhere = kage_crawl::site::of_host(&host) != course.site;
-            if !host.is_empty() && elsewhere && !hosts.contains(&host) {
-                hosts.push(host);
-            }
-        }
-        let now = self.now();
-        for host in hosts {
-            self.backend().dispatched(persona, &host, None, now).await?;
-            if course.order.scout || self.robots.own_scout {
-                continue;
-            }
-            let site = kage_crawl::site::of_host(&host);
-            if self.drop_scout(&site, persona).await? {
-                tracing::warn!(
-                    %site,
-                    %persona,
-                    "a redirect led a site's scout to one of its pages: it is the site's scout no more"
-                );
-            }
-        }
-        Ok(())
-    }
-
-    /// Takes `persona` off as the scout of `site`, when it is. Held with the
-    /// choice of the site's scout, so that no choice made at the same time
-    /// is undone.
-    async fn drop_scout(&self, site: &str, persona: PersonaId) -> Result<bool, SchedulerError> {
-        let _one = self.desk.choosing(site).lock_owned().await;
-        if self.backend().scout(site).await? != Some(persona) {
-            return Ok(false);
-        }
-        self.backend().clear_scout(site, persona).await?;
-        self.desk.note_scout(site, None);
-        Ok(true)
     }
 
     /// The gate of one address a redirect led to: the crawl's `deny`
