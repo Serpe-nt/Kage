@@ -2585,6 +2585,13 @@ export interface components {
             browser_open: boolean;
             /** @description The operating system it claims. */
             claimed_os: components["schemas"]["ClaimedOsField"];
+            /**
+             * @description The hosts it stays away from now, by name, each until its own
+             *     moment: what a refusal there cost it. Only where one persona is
+             *     asked for by its id. A host it may go to is not listed, and neither
+             *     this nor a cooldown's end changes `state`.
+             */
+            cooldowns?: components["schemas"]["PersonaCooldownView"][] | null;
             /** @description Why it cools: `proxy_backoff`, `selftest_failed` or `geo_changed`. */
             cooling_reason: string | null;
             /** @description The country its address is in. */
@@ -2643,6 +2650,19 @@ export interface components {
              * @description Warm-up visits made.
              */
             warmup_visits: number;
+        };
+        /** @description A host a persona stays away from after a refusal. */
+        PersonaCooldownView: {
+            /**
+             * Format: date-time
+             * @description When the persona may be sent there again.
+             */
+            cooling_until: string;
+            /**
+             * @description The host whose page refused the persona, in lower case: one of the
+             *     site's, or the host a redirect led to.
+             */
+            domain: string;
         };
         /** @description Which personas a request would have. */
         PersonaHints: {
