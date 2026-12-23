@@ -2369,7 +2369,9 @@ impl Crawl {
                 }
                 // A crawl that was stopped before it was through says
                 // so, and is cancelled whatever its pages so far came to;
-                // one that had nothing left ended as it would have.
+                // one that had nothing left ended as it would have. One that
+                // expired before it was through says why as its error, and
+                // did not succeed (F360).
                 let unread = self.frontier.may_begin() && self.frontier.counts().waiting > 0;
                 let cancelled = ending == Ending::Cancelled;
                 self.kept.progress.ended = Some(
@@ -2383,7 +2385,8 @@ impl Crawl {
                 );
                 self.persist(runner).await?;
                 let forced = (cancelled && unread).then_some(JobState::Cancelled);
-                runner.finalize_as(forced, None).await?;
+                let error = (!cancelled && unread).then_some(reason);
+                runner.finalize_as(forced, error).await?;
             }
         }
         Ok(())

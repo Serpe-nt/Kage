@@ -1494,7 +1494,9 @@ impl Runner {
 
     /// Ends the job and reports it: in `forced` when its items do not say
     /// how it ended (a crawl that was cancelled between two pages has no
-    /// item that was), else as its items ended.
+    /// item that was), else as its items ended. A crawl that ends with an
+    /// `error` did not succeed, whatever its items say: it has none for the
+    /// pages it never asked for (F360).
     async fn finalize_as(
         &self,
         forced: Option<JobState>,
@@ -1503,12 +1505,13 @@ impl Runner {
         let Some(job) = self.store().jobs().get(self.job.id).await? else {
             return Ok(());
         };
-        let state = if let Some(forced) = forced {
-            forced
-        } else if error.is_some() && job.items_succeeded == 0 {
-            JobState::Failed
-        } else {
-            job.final_state()
+        let state = match (forced, job.final_state()) {
+            (Some(forced), _) => forced,
+            _ if error.is_some() && job.items_succeeded == 0 => JobState::Failed,
+            (None, JobState::Succeeded) if error.is_some() && job.kind == JobKind::Crawl => {
+                JobState::Partial
+            }
+            (None, state) => state,
         };
         let now = self.now();
         let ended = self

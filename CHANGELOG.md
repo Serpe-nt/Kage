@@ -132,6 +132,16 @@ version's date is the day, in UTC, its tag was made.
   carried on as a job (`202`), as a fetch that was blocked once still is
   while it waits for its retry. **Send work that may wait that long as a
   job:** the pages of a job, a batch or a crawl wait as they did.
+- **A crawl that expires with pages left to read no longer ends
+  `succeeded` (F360).** When its deadline (`jobs.max_age`) came before it
+  was through and none of its items had failed, it did, also with no page
+  read at all, and its webhook said `job.completed`. It now ends `failed`
+  when no page of it succeeded, with `job.failed`, and `partial` when one
+  did. The job's `error` says `expired: waiting` in both cases;
+  `crawl.ended` says `expired` as before. A crawl that ends for another
+  reason of its own (its key was disabled, or it cannot be taken up again)
+  is `partial` as well, not `succeeded`, when all it read had succeeded.
+  Any other crawl, one that was cancelled included, ends as before.
 
 ### Fixed
 

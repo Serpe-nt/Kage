@@ -821,7 +821,9 @@ when it is first sent: its retry goes on while the budget is spent. A job waits 
 items left fail with `expired: <reason>`, each with what it waited for
 itself, and the job ends `partial`, or `failed` when no item succeeded. A
 job that is queued behind `jobs.max_running` or paused at its deadline ends
-then too, whatever the running jobs do.
+then too, whatever the running jobs do. A crawl that still had pages to
+read then ends `failed` when no page of it succeeded, else `partial`, and
+its `error` says `expired: waiting`.
 `POST /v1/jobs/{id}/cancel` ends it earlier: what waits is cancelled at
 once, the page that is being fetched is finished, and nothing more is
 begun. That holds for a job that is queued behind `jobs.max_running` or
