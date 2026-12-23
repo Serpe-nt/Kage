@@ -63,8 +63,9 @@ use crate::machine::{
     budget_window_start,
 };
 use crate::provider::{
-    AccountInfo, Capabilities, Operation, ProviderError, ProviderProxy, ProxyProvider, ReplaceSpec,
-    ReplaceState, ReplaceTicket, ReplacedProxy, StaticListProvider, WebshareProvider,
+    AccountInfo, Capabilities, ListUrlProvider, Operation, ProviderError, ProviderProxy,
+    ProxyProvider, ReplaceSpec, ReplaceState, ReplaceTicket, ReplacedProxy, StaticListProvider,
+    WebshareProvider,
 };
 
 mod host;
@@ -404,6 +405,12 @@ impl Pool {
                 StaticListProvider::from_config(&config.proxies)
                     .map_err(|error| PoolError::Setup(error.to_string()))?,
             )),
+            ResolvedProvider::ListUrl => Some(Arc::new(ListUrlProvider::from_config(
+                &config.list_url,
+                kage_http::trust_anchor(&config.http)
+                    .map_err(PoolError::Setup)?
+                    .as_deref(),
+            )?)),
             ResolvedProvider::None => None,
         };
         // A UUIDv7 carries 74 random bits; the seed spreads schedules, it

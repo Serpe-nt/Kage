@@ -741,7 +741,10 @@ async fn a_provider_that_cannot_be_read_raises_one_alert_and_changes_nothing() {
         let error = harness.pool.reconcile().await.unwrap_err();
         assert!(matches!(
             error,
-            PoolError::Provider(ProviderError::Unauthorized { status: 401 })
+            PoolError::Provider(ProviderError::Unauthorized {
+                status: 401,
+                list: None
+            })
         ));
     }
 

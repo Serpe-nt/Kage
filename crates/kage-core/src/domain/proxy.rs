@@ -17,6 +17,8 @@ string_enum! {
         Webshare => "webshare",
         /// The operator's declared list (ADR 0013).
         Static => "static",
+        /// A list served at a URL (F70).
+        ListUrl => "list_url",
         /// The host's own connection under `egress.mode: direct`: one row
         /// per host persona, so that each keeps its one proxy. Never
         /// synced, probed through, replaced or counted as a leak.
@@ -28,10 +30,10 @@ impl ProxyProviderKind {
     /// Whether the country this provider gives a proxy is a declaration
     /// that the persona follows and a geo lookup only verifies (ADR 0013),
     /// rather than a statement the observed geo record overrides
-    /// (Webshare's, decision D5). The operator's list and the host's own
-    /// rows declare.
+    /// (Webshare's, decision D5). The operator's list, the operator's words
+    /// about a list served at a URL, and the host's own rows declare.
     pub const fn declares_identity(self) -> bool {
-        matches!(self, Self::Static | Self::Host)
+        matches!(self, Self::Static | Self::ListUrl | Self::Host)
     }
 }
 
@@ -512,7 +514,7 @@ mod tests {
         assert_string_enum(
             ProxyProviderKind::ALL,
             ProxyProviderKind::as_str,
-            &["webshare", "static", "host"],
+            &["webshare", "static", "list_url", "host"],
         );
         assert_string_enum(ProxyScheme::ALL, ProxyScheme::as_str, &["http"]);
         assert_string_enum(
@@ -640,6 +642,7 @@ mod tests {
     #[test]
     fn a_declared_country_wins_and_an_entry_without_one_is_a_plain_exit() {
         assert!(ProxyProviderKind::Static.declares_identity());
+        assert!(ProxyProviderKind::ListUrl.declares_identity());
         assert!(ProxyProviderKind::Host.declares_identity());
         assert!(!ProxyProviderKind::Webshare.declares_identity());
 

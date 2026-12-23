@@ -103,20 +103,26 @@ impl ProxyProvider for StaticListProvider {
             .current()
             .await?
             .into_iter()
-            .map(|proxy| ProviderProxy {
-                provider_ref: proxy.id,
-                host: proxy.host,
-                port: proxy.port,
-                username: proxy.username,
-                password: proxy.password,
-                country: proxy.country,
-                locale: proxy.locale,
-                timezone: proxy.timezone,
-                city: proxy.city,
-                asn: proxy.asn,
-                valid: None,
-            })
+            .map(ProviderProxy::from)
             .collect())
+    }
+}
+
+impl From<StaticProxy> for ProviderProxy {
+    fn from(proxy: StaticProxy) -> Self {
+        Self {
+            provider_ref: proxy.id,
+            host: proxy.host,
+            port: proxy.port,
+            username: proxy.username,
+            password: proxy.password,
+            country: proxy.country,
+            locale: proxy.locale,
+            timezone: proxy.timezone,
+            city: proxy.city,
+            asn: proxy.asn,
+            valid: None,
+        }
     }
 }
 

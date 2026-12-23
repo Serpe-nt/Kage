@@ -256,7 +256,7 @@ impl WebshareProvider {
             };
 
             let retry = match &error {
-                ProviderError::RateLimited { retry_after } => {
+                ProviderError::RateLimited { retry_after, .. } => {
                     // Everyone sharing the bucket stays away, not only
                     // this call; the next `acquire` waits the block out.
                     bucket.block_for(*retry_after);
@@ -315,6 +315,7 @@ impl WebshareProvider {
                 retry_after: retry_after(response.headers())
                     .unwrap_or(self.rate_limit_backoff)
                     .min(MAX_RETRY_AFTER),
+                list: None,
             });
         }
         let bytes = match response.bytes().await {
@@ -563,6 +564,7 @@ fn classify(status: StatusCode, body: &[u8]) -> Result<serde_json::Value> {
     if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
         return Err(ProviderError::Unauthorized {
             status: status.as_u16(),
+            list: None,
         });
     }
     let (code, message) = serde_json::from_slice::<serde_json::Value>(body)
@@ -999,7 +1001,8 @@ mod tests {
             assert_eq!(
                 classify(status, br#"{"detail": "Invalid token."}"#).unwrap_err(),
                 ProviderError::Unauthorized {
-                    status: status.as_u16()
+                    status: status.as_u16(),
+                    list: None,
                 }
             );
         }

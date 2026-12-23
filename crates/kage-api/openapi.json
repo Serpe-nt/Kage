@@ -7158,7 +7158,7 @@
           },
           "provider": {
             "type": "string",
-            "description": "`webshare`, `static` (the operator's declared list) or `host` (the\nhost's own connection under `egress.mode: direct`)."
+            "description": "`webshare`, `static` (the operator's declared list), `list_url` (a\nlist served at a URL) or `host` (the host's own connection under\n`egress.mode: direct`)."
           },
           "replacement_reason": {
             "type": [

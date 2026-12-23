@@ -42,10 +42,10 @@ pub use pool::{
     ReconcileReport, ReplacementOutcome, TickReport, outage_suspected,
 };
 pub use provider::{
-    AccountInfo, AutoReplace, Capabilities, Operation, PUBLIC_ECHO_URL, ProviderError,
-    ProviderProxy, ProxyActivity, ProxyProvider, ReplaceSpec, ReplaceState, ReplaceTicket,
-    ReplacedProxy, StaticListProvider, WEBSHARE_ECHO_URL, WebshareProvider, capabilities_of,
-    default_echo,
+    AccountInfo, AutoReplace, Capabilities, ListUrlProvider, Operation, PUBLIC_ECHO_URL,
+    ProviderError, ProviderProxy, ProxyActivity, ProxyProvider, ReplaceSpec, ReplaceState,
+    ReplaceTicket, ReplacedProxy, StaticListProvider, WEBSHARE_ECHO_URL, WebshareProvider,
+    capabilities_of, default_echo,
 };
 
 /// Name of this crate as recorded in its manifest.
@@ -84,6 +84,18 @@ pub fn plain_exit_entries(config: &Config) -> Vec<String> {
         .filter(|entry| entry.country.is_none())
         .map(|entry| entry.id)
         .collect()
+}
+
+/// What the operator declared about the lists served at a URL
+/// (`list_url.sources`): by name, for where a list is served is a secret.
+/// Empty without sources.
+pub fn list_sources(config: &Config) -> Vec<kage_core::config::ListSource> {
+    config
+        .list_url
+        .sources
+        .as_ref()
+        .and_then(|sources| kage_core::config::ListSource::parse_all(sources.expose()).ok())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

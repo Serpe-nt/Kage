@@ -10,15 +10,16 @@ practice.
 | | Webshare | A declared list | No proxies |
 |---|---|---|---|
 | What carries the traffic | Webshare's static residential proxies | the proxies of any vendor, listed by the operator | the host's own connection (`egress.mode: direct`) |
-| Where the list comes from | the Webshare API, synced every 10 min | `KAGE__PROXIES__STATIC_LIST` or its `_FILE`, read again at every sync | none |
+| Where the list comes from | the Webshare API, synced every 10 min | `KAGE__PROXIES__STATIC_LIST` or its `_FILE`, or a vendor's [list at a URL](#a-list-at-a-url), read again at every sync | none |
 | Where a persona's country, language and zone come from | the observed geo of the address; Webshare's country only until a lookup answers | what the entry declares; a lookup only verifies it | the host's own lookup, or `egress.direct.country`/`locale`/`timezone` |
 | Replacement, replaced log, account, traffic stats | yes | no: a proxy that keeps failing waits until the list is edited | no |
 | Echo the probes read | Webshare's own | the public echo, or the operator's own | none: nothing is probed |
 | Section | [Webshare](#webshare) | [A declared list](#a-declared-list) | [levels-and-egress.md](levels-and-egress.md#the-hosts-own-connection-egressmode-direct) |
 
 `proxies.provider` chooses: `auto` (the default) takes Webshare when its key
-is set, else the declared list when one is set, else none; `webshare`,
-`static` and `none` name one. `kage config check` reports what is in force
+is set, else the declared list when one is set, else the lists at a URL when
+sources are set, else none; `webshare`, `static`, `list_url` and `none` name
+one. `kage config check` reports what is in force
 under `proxies.provider`, what it can do (`proxies.capabilities`,
 `proxies.unsupported`), the endpoints the probes read
 (`proxies.health_endpoints`) and what deserves a second look
@@ -246,6 +247,73 @@ container's user read it: `sudo chown 65532 <file> && sudo chmod 0400
   one sync): put back what went by mistake. An
   **empty** list retires nothing (`provider_list_suspect`): a file that was
   just truncated looks the same.
+
+### A list at a URL
+
+A vendor without an API often has a download link for its list. Kage can
+read it there, so that a proxy the vendor swaps needs no edit of yours. Name
+the links in a file, one source for each country or group you order:
+
+```yaml
+sources:
+  - name: vienna              # what logs and errors call it
+    url: https://vendor.example/download?token=…
+    country: AT
+    timezone: Europe/Vienna   # optional, as locale and city are
+  - name: exits
+    url: https://vendor.example/download?token=…&group=2
+```
+
+and point `KAGE_LIST_SOURCES_FILE` in `deploy/.env` at it (or set
+`KAGE__LIST_URL__SOURCES` or its `_FILE` yourself). The file is a secret
+like the list: whoever has a link has your proxies' logins. Let only the
+container's user read it. The sources are read at start and the lists at
+every sync, so a changed source needs a restart. `up` does not notice that
+a mounted file changed:
+
+```bash
+docker compose --file deploy/compose.yaml restart kage
+```
+
+- **The list is fetched from this server's own address**, not through a
+  proxy: the vendor sees it. Sites never do
+  ([below](#what-leaves-from-the-hosts-own-address)).
+- **The link must be https and answer itself.** A redirect is not followed,
+  since the token would go with it: use the address it leads to.
+- **One proxy per line**, `host:port:user:password`, or `host:port` when
+  the vendor lets this server in by its address. Choose that format in the
+  vendor's dashboard. A gateway's list, one host and port for all, needs an
+  `id` for each entry: that is a declared list. CSV, JSON and
+  `user:pass@host:port` are refused. The country is the source's: a line
+  with one of its own is refused.
+- **A list that may have been cut on its way is refused**: when the vendor's
+  server does not say how long its answer is, the last line must end with a
+  line break. If every sync says "may be cut", ask the vendor for that.
+- **A source that fails stops the sync, and nothing else.** The pool keeps
+  every proxy it has, `provider_sync_failed` (warning) says which source
+  and what kind of failure, and the next sync tries again.
+- **A list that comes back much shorter is not believed** (less than half:
+  `provider_list_suspect`), unlike a file of your own: it is the
+  vendor's word. That holds when you take a source out as well: to
+  replace one, add the new source first and take the old one out when its
+  proxies are in the pool. **A list that is to stay under half of the pool
+  has no way in yet**: its alert stands, and the proxies that are gone stay
+  until they are half or less.
+- **Everything else is as for a declared list**: what you say about the
+  country is a declaration, a source without one gives plain exits, and the
+  probes read the public echo.
+
+`kage config check` names the sources with what they declare, never the
+URLs.
+
+**One provider is synced at a time**: `proxies.provider` says which
+(`auto` prefers Webshare, then a declared list, then these). Changing it, in
+any direction, does not empty the pool: the former provider's proxies stay
+in use with the login they had, and nothing updates or retires them any
+more. A proxy that both name is in the pool twice then. The newer row is
+marked `proxy_exit_shared` and carries nothing while the older one answers;
+when that one fails for good, the newer takes over with a persona of its
+own. So choose the provider before the pool has personas worth keeping.
 
 ### Verification by the lookup
 
@@ -540,7 +608,9 @@ restart, and a `kage proxy` command, raise a still-standing alert once more.
 | `provider_sync_failed` | warning | The provider's list could not be read. The pool keeps what it has |
 | `static_list_invalid` | warning | The declared list's file changed and does not parse; the last good list stays in force. The alert names the entry and the rule |
 | `host_ip_unknown` | warning | The host's own address could not be read, so the leak check cannot run |
-
+| host address echo | `proxies.health.host_ip_url` | Webshare: `https://ipv4.webshare.io/`; a declared list, and always under `direct`: `https://api.ipify.org/` | the host, directly | start, then hourly; under `egress.mode: direct` start, then once per `geo_interval` |
+| geo lookup of the host | `proxies.health.geo_url` | `https://ipinfo.io/json` | the host, directly, only under `egress.mode: direct` | start, then once per `geo_interval`: the place of the host's personas |
+| reputation | `reputation.base_url` | `https://api.abuseipdb.com/` | the host, directly | once a day per proxy, only with a key |
 Events that are no alert: `replacement_unsupported` (info: a proxy
 qualifies for a replacement its provider does not offer),
 `proxy_declaration_changed` (info: a host row took another declared
@@ -601,9 +671,7 @@ characters. `just setup` generates one; `openssl rand -hex 32` does too.
 | reachability echo | `proxies.health.echo_url` | Webshare: `https://ipv4.webshare.io/`; a declared list: `https://checkip.amazonaws.com/` | each proxy | every probe |
 | confirmation echo | `proxies.health.confirm_url` | `https://checkip.amazonaws.com/` | a proxy whose first echo failed | once before a failure counts |
 | geo lookup | `proxies.health.geo_url` | `https://ipinfo.io/json` | each proxy | first check, exit address change, once a day |
-| host address echo | `proxies.health.host_ip_url` | Webshare: `https://ipv4.webshare.io/`; a declared list, and always under `direct`: `https://api.ipify.org/` | the host, directly | start, then hourly; under `egress.mode: direct` start, then once per `geo_interval` |
-| geo lookup of the host | `proxies.health.geo_url` | `https://ipinfo.io/json` | the host, directly, only under `egress.mode: direct` | start, then once per `geo_interval`: the place of the host's personas |
-| reputation | `reputation.base_url` | `https://api.abuseipdb.com/` | the host, directly | once a day per proxy, only with a key |
+
 
 Webshare's echo belongs to the provider, who sees every connection anyway,
 so its probes add no observer. A declared list's probes show every proxy

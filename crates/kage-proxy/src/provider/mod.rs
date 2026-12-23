@@ -9,13 +9,15 @@
 //! and the pool, the CLI and the admin API show it as unsupported instead
 //! of failing.
 //!
-//! Two implementations: [`WebshareProvider`] talks to the Webshare API and
-//! offers everything; [`StaticListProvider`] serves the operator's declared
-//! list and only lists. A new provider is one module here, its
+//! Three implementations: [`WebshareProvider`] talks to the Webshare API
+//! and offers everything; [`StaticListProvider`] serves the operator's
+//! declared list and [`ListUrlProvider`] the lists a vendor serves at a
+//! URL, and both only list. A new provider is one module here, its
 //! configuration section, its pins in `docs/versions.md`, and a pass of the
 //! conformance suite (`tests/provider_conformance.rs`) against a mock of
 //! its API; `CONTRIBUTING.md` walks through it.
 
+mod list_url;
 mod static_list;
 mod webshare;
 
@@ -28,6 +30,7 @@ use kage_core::config::ResolvedProvider;
 use kage_core::domain::{CountryCode, Proxy, ProxyProviderKind};
 use kage_core::secret::Secret;
 
+pub use list_url::ListUrlProvider;
 pub use static_list::StaticListProvider;
 pub use webshare::{
     CAPABILITIES as WEBSHARE_CAPABILITIES, ECHO_URL as WEBSHARE_ECHO_URL, WebshareProvider,
@@ -46,7 +49,7 @@ pub const PUBLIC_ECHO_URL: &str = "https://checkip.amazonaws.com/";
 pub const fn capabilities_of(provider: ResolvedProvider) -> Option<Capabilities> {
     match provider {
         ResolvedProvider::Webshare => Some(WEBSHARE_CAPABILITIES),
-        ResolvedProvider::Static => Some(Capabilities::LIST_ONLY),
+        ResolvedProvider::Static | ResolvedProvider::ListUrl => Some(Capabilities::LIST_ONLY),
         ResolvedProvider::None => None,
     }
 }
@@ -81,17 +84,29 @@ pub enum ProviderError {
     /// The request did not complete: connection, TLS or timeout.
     #[error("the provider API could not be reached: {0}")]
     Transport(String),
-    /// The provider refused the API key.
-    #[error("the provider API refused the API key (HTTP {status})")]
+    /// The provider refused the API key, or what opens a list.
+    #[error("{} (HTTP {status})", .list.as_ref().map_or_else(
+        || "the provider API refused the API key".to_owned(),
+        |list| format!("the server refused the URL of the list {list}"),
+    ))]
     Unauthorized {
         /// The HTTP status, 401 or 403.
         status: u16,
+        /// The name of the list that was asked for, of a provider that
+        /// reads several.
+        list: Option<String>,
     },
     /// The provider answered 429 and the retries are used up.
-    #[error("the provider API is rate limiting; retry after {retry_after:?}")]
+    #[error("{} is rate limiting; retry after {retry_after:?}", .list.as_ref().map_or_else(
+        || "the provider API".to_owned(),
+        |list| format!("the server of the list {list}"),
+    ))]
     RateLimited {
         /// How long the provider asked to stay away.
         retry_after: Duration,
+        /// The name of the list that was asked for, of a provider that
+        /// reads several.
+        list: Option<String>,
     },
     /// The provider answered with an error status.
     #[error("the provider API answered HTTP {status}: {message}")]
@@ -644,6 +659,7 @@ mod tests {
             ProviderError::Transport("connection reset".to_owned()),
             ProviderError::RateLimited {
                 retry_after: Duration::from_mins(1),
+                list: None,
             },
             ProviderError::Busy,
             status(500),
@@ -657,7 +673,10 @@ mod tests {
                 provider: ProxyProviderKind::Static,
                 operation: "replacement",
             },
-            ProviderError::Unauthorized { status: 401 },
+            ProviderError::Unauthorized {
+                status: 401,
+                list: None,
+            },
             status(400),
             status(404),
             ProviderError::Decode("missing field".to_owned()),

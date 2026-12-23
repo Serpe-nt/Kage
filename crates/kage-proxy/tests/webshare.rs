@@ -556,7 +556,8 @@ async fn rate_limiting_that_does_not_end_is_reported_after_the_retries() {
     assert_eq!(
         error,
         ProviderError::RateLimited {
-            retry_after: Duration::from_millis(50)
+            retry_after: Duration::from_millis(50),
+            list: None,
         }
     );
     assert!(error.is_transient());
@@ -648,7 +649,13 @@ async fn a_refused_key_is_reported_and_not_retried() {
 
     let error = provider.list().await.unwrap_err();
 
-    assert_eq!(error, ProviderError::Unauthorized { status: 401 });
+    assert_eq!(
+        error,
+        ProviderError::Unauthorized {
+            status: 401,
+            list: None
+        }
+    );
     assert!(!error.to_string().contains("wrong-token"));
     mock.with(|state| assert_eq!(state.seen.len(), 1));
 }

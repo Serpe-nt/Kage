@@ -183,12 +183,15 @@ string_enum! {
     /// Where the proxy list comes from.
     pub enum ProviderChoice {
         /// Webshare when its API key is set, else the static list when one
-        /// is set, else no provider.
+        /// is set, else the lists served at a URL when sources are, else no
+        /// provider.
         Auto => "auto",
         /// The Webshare API. Needs `KAGE__WEBSHARE__API_KEY`.
         Webshare => "webshare",
         /// The static list. Needs `KAGE__PROXIES__STATIC_LIST`.
         Static => "static",
+        /// Lists served at a URL. Needs `KAGE__LIST_URL__SOURCES`.
+        ListUrl => "list_url",
         /// No provider: the pool stays empty and every fetch fails, because
         /// Kage never connects to a target directly.
         None => "none",
@@ -202,6 +205,8 @@ string_enum! {
         Webshare => "webshare",
         /// The static list.
         Static => "static",
+        /// Lists served at a URL.
+        ListUrl => "list_url",
         /// No provider.
         None => "none",
     }
@@ -526,6 +531,13 @@ struct StaticProxyEntry {
 #[error("static proxy list: {0}")]
 pub struct StaticListError(String);
 
+impl StaticListError {
+    /// The message without what kind of list it is about.
+    pub(super) fn reason(&self) -> &str {
+        &self.0
+    }
+}
+
 /// What an entry declares besides where the proxy is and how to log in.
 #[derive(Default)]
 struct Declared {
@@ -672,7 +684,9 @@ impl StaticProxy {
         }
     }
 
-    fn parse_lines(text: &str) -> Result<Vec<Self>, StaticListError> {
+    /// The line form of [`StaticProxy::parse_list`], without its look at
+    /// repeated entries.
+    pub(super) fn parse_lines(text: &str) -> Result<Vec<Self>, StaticListError> {
         let mut proxies = Vec::new();
         for (index, line) in text.lines().enumerate() {
             let number = index + 1;
@@ -812,7 +826,7 @@ const HALF_A_LOGIN: &str = "a user name and a password go together: give both, o
                             proxy that knows this host by its address";
 
 /// A `language-REGION` tag as the tables write it: `de-AT`.
-fn normalize_locale(tag: &str) -> String {
+pub(super) fn normalize_locale(tag: &str) -> String {
     match tag.split_once('-') {
         Some((language, region)) => format!(
             "{}-{}",
@@ -1080,12 +1094,12 @@ mod tests {
         assert_string_enum(
             ProviderChoice::ALL,
             ProviderChoice::as_str,
-            &["auto", "webshare", "static", "none"],
+            &["auto", "webshare", "static", "list_url", "none"],
         );
         assert_string_enum(
             ResolvedProvider::ALL,
             ResolvedProvider::as_str,
-            &["webshare", "static", "none"],
+            &["webshare", "static", "list_url", "none"],
         );
     }
 
@@ -1390,7 +1404,7 @@ mod tests {
             ),
             (
                 "proxies:\n  - host: a.example\n    port: 1\n    username: u\n    password: hunter2\n    country: AT\n    timezone: Europe/Atlantis\n",
-                "entry 1: timezone: \"Europe/Atlantis\" is not an IANA time zone",
+                "entry 1: timezone is not an IANA time zone",
             ),
             (
                 "proxies:\n  - host: a.example\n    port: 1\n    username: u\n    password: hunter2\n  - id: other\n    url: http://u:hunter2@A.example:1\n",

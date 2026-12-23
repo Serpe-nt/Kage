@@ -2833,8 +2833,9 @@ export interface components {
              */
             port: number;
             /**
-             * @description `webshare`, `static` (the operator's declared list) or `host` (the
-             *     host's own connection under `egress.mode: direct`).
+             * @description `webshare`, `static` (the operator's declared list), `list_url` (a
+             *     list served at a URL) or `host` (the host's own connection under
+             *     `egress.mode: direct`).
              */
             provider: string;
             /** @description Why a replacement was requested, when one was. */

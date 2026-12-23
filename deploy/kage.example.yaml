@@ -23,6 +23,10 @@
 #                                               proxy that takes no login) or a YAML list;
 #                                               selects the static provider;
 #                                               as _FILE it is read again at every sync
+#   KAGE__LIST_URL__SOURCES           optional  the https URLs a vendor serves its proxy
+#                                               lists at, a YAML list, each with the
+#                                               country it stands for; selects the
+#                                               list_url provider (docs/runbooks/proxies.md)
 #
 # `kage config check` validates everything and prints the effective
 # configuration with the secrets redacted.
@@ -127,6 +131,16 @@ webshare:
   accepted_auto_replace:
     - auto_replace_invalid_proxies
 
+# Proxy lists served at a URL (spec §7.1; docs/runbooks/proxies.md, "A list
+# at a URL"). The URLs are a secret: KAGE__LIST_URL__SOURCES.
+list_url:
+  # Most requests one source gets a minute, whatever asks for a sync; at
+  # least 2.
+  requests_per_minute: 6
+  timeout: 30s
+  # Largest list that is read, in bytes. A longer one changes nothing.
+  max_bytes: 1048576
+
 # IP reputation lookups (AbuseIPDB). Disabled without the key.
 reputation:
   base_url: https://api.abuseipdb.com/api/v2/
@@ -139,8 +153,9 @@ reputation:
 
 # The proxy pool (spec §7.3).
 proxies:
-  # auto | webshare | static | none. auto: Webshare when its API key is set,
-  # else the static list when one is set, else no provider. Under
+  # auto | webshare | static | list_url | none. auto: Webshare when its API
+  # key is set, else the static list when one is set, else the lists at a URL
+  # when sources are set, else no provider. Under
   # egress.mode proxies (the default) every request leaves through the
   # pool, so without a provider nothing is fetched; under direct the pool is
   # idle and no provider is needed (see egress).

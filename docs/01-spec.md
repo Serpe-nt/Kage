@@ -200,7 +200,7 @@ All ids are UUIDv7. Timestamps are UTC.
 | Field | Type | Notes |
 |---|---|---|
 | id | uuid | |
-| provider | enum | `webshare`, `static` (the operator's declared list), `host` (the host's own connection, §25) |
+| provider | enum | `webshare`, `static` (the operator's declared list), `list_url` (lists served at a URL), `host` (the host's own connection, §25) |
 | provider_ref | text | the provider's id: Webshare's proxy id, a declared entry's `id` (`host:port` unless given), `host-1` to `host-4` |
 | host, port | text, int | |
 | username, password | bytea (both ciphertext, see §19) | |
@@ -614,9 +614,10 @@ against a mock of its API; the suite also runs a provider written to
 break each rule once and fails it on every rule. `CONTRIBUTING.md` walks
 a contributor through it.
 
-Implementations: `WebshareProvider` (everything, its own echo) and
-`StaticListProvider`, the operator's **declared list** (lists only). The
-list is a secret (`KAGE__PROXIES__STATIC_LIST`, env or `_FILE`, never the
+Implementations: `WebshareProvider` (everything, its own echo),
+`StaticListProvider`, the operator's **declared list** (lists only), and
+`ListUrlProvider`, a list a vendor serves at a URL (lists only, below). The
+declared list is a secret (`KAGE__PROXIES__STATIC_LIST`, env or `_FILE`, never the
 config file) because it holds passwords. Its line form is
 `host:port:username:password[:country[:locale]]`, and `host:port` or
 `host:port:::country[:locale]` for a proxy that knows the host by its
@@ -642,8 +643,38 @@ what it has, and `static_list_invalid` is raised once. The entries are
 persona and is a **plain exit** (level 0, §25), with a warning at start and
 in `kage config check`; a changed country, locale or zone is announced
 (`PoolEvent::DeclarationChanged`) and corrected as §6.3 says.
-`proxies.provider` is `auto | webshare | static | none`; `auto` picks
-Webshare when its key is set, else the declared list, else none. Without a
+**A list served at a URL** (`list_url`, F70) is for a vendor with a
+download link and no API. `KAGE__LIST_URL__SOURCES` (env or `_FILE`, read
+at start) is a YAML document `sources:`, a list of `name` (letters,
+digits, `-`, `_`; what a log or an error calls the source), `url`,
+`country`, `locale`, `timezone` and `city`: one source is one URL and
+what the operator declares about every proxy behind it, by the declared
+list's rules. A source without a country gives plain exits. The URL is a
+**secret**, since it usually holds the token that opens the list: no log
+line, error, `Debug`, API answer or command shows it, and a failure names
+the source and the kind of failure only. At every sync each source is asked
+for with one `GET`, by a plain client that names itself, from the host's own
+address (ADR 0023): **https only**, no user name or password in the URL, no
+redirect followed (a token never goes to another address), at most
+`list_url.max_bytes` (1 MiB) read, no compression asked for,
+`list_url.timeout` (30 s), and at most `list_url.requests_per_minute` (6,
+at least 2) requests a source. A 429 that asks for 30 s or less is waited
+out and a longer one ends the sync; a failed read is tried twice more. An
+answer whose end only the closed connection tells must end with a whole
+line: a cut one would hold half a password. The answer
+is the declared list's line form, `host:port:username:password` or
+`host:port`, without a country of its own; an answer in any other form, or
+without a proxy, is `ProviderError`, never part of a list. **One source that
+fails fails the sync**: the pool keeps what it has, since a proxy missing
+for that reason was not taken off any list. A list that names one host
+and port twice, as a gateway's does, needs an `id` for each and cannot be
+read this way; nor may two sources name the same one. The entries are
+declared identities as the declared list's are;
+the list itself is the vendor's word and not the operator's, so one that
+lost more than half its entries stays suspect (§7.3).
+`proxies.provider` is `auto | webshare | static | list_url | none`; `auto`
+picks Webshare when its key is set, else the declared list, else the lists
+at a URL, else none. Without a
 provider `kage serve` still starts, warns, and keeps health-checking stored
 proxies (a leak must not go unseen because a key went missing) but never
 syncs or replaces.
@@ -4833,7 +4864,8 @@ MUST come only from env or files mounted via Docker secrets:
 `KAGE__WEBSHARE__API_KEY`, `KAGE__DATABASE__URL`, `KAGE__SIDECAR__TOKEN`,
 `KAGE__SECRETS__MASTER_KEY` (for encrypting proxy credentials at rest;
 exactly 32 bytes as 64 hex characters, validated at load),
-`KAGE__REPUTATION__ABUSEIPDB_KEY`, `KAGE__PROXIES__STATIC_LIST`. Every
+`KAGE__REPUTATION__ABUSEIPDB_KEY`, `KAGE__PROXIES__STATIC_LIST`,
+`KAGE__LIST_URL__SOURCES` (URLs that hold tokens, §7.1). Every
 secret may also be given as `<NAME>_FILE`; an empty variable does not
 conflict with its `_FILE` form. Required for every command except
 `healthcheck`: database URL, sidecar token, master key; the others are
@@ -4873,7 +4905,8 @@ unused (`echo_url`, `confirm_url`, `interval`, `jitter`, `max_concurrent`,
 `startup_spread`, `profile`).
 Sections at this point: `server`, `database`, `secrets`, `sidecar`,
 `policies`, `artifacts`, `proxies` (with `proxies.health`), `webshare`,
-`reputation`, `http` (with `http.subresources`, and `http.ca_file`, the
+`list_url` (§7.1), `reputation`, `http` (with `http.subresources`, and
+`http.ca_file`, the
 operator's own certificate authorities, none by default; §9, F191),
 `selftest` (`selftest.http`,
 `selftest.browser` with its own pages and the third-party pages, each with

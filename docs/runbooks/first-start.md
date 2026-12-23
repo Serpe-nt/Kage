@@ -53,6 +53,10 @@ to run"):
   without a country carries no persona and serves level 0 only. Its probes
   read the public echo `checkip.amazonaws.com`, whose operator sees every
   proxy address; name your own echo to keep the pool private.
+- **A list your vendor serves at a URL**: `KAGE_LIST_SOURCES_FILE=<path>`,
+  a file that names each https URL with its country. Kage reads the list
+  there at every sync, from this machine's own address
+  ([proxies.md](proxies.md#a-list-at-a-url)).
 - **This machine's own connection**: `KAGE_EGRESS_MODE=direct`. No
   proxies: one persona stands for the host (up to four with
   `egress.direct.personas`), placed where a lookup of the host's address
@@ -64,11 +68,11 @@ to run"):
 echo 'KAGE_EGRESS_MODE=direct' >> deploy/.env
 ```
 
-Kage takes Webshare when its key is set, else the declared list
-(`proxies.provider: auto`). `kage config check` says which, and what it
-cannot do (a list replaces nothing). With neither, and the mode left at
-`proxies`, the stack starts, the pool stays empty, and every fetch is
-answered without an attempt.
+Kage takes Webshare when its key is set, else the declared list, else the
+lists at a URL (`proxies.provider: auto`). `kage config check` says which,
+and what it cannot do (a list replaces nothing). With none of them, and the
+mode left at `proxies`, the stack starts, the pool stays empty, and every
+fetch is answered without an attempt.
 
 A new persona warms up for a few hours before it does real work (step 3).
 For a try-out, add `KAGE_PERSONAS_WARMUP=false` to `deploy/.env`: the

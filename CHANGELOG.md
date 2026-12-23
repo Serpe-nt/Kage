@@ -17,6 +17,14 @@ version's date is the day, in UTC, its tag was made.
   either: `kage job list [--key <id>] [--limit <n>] [--cursor <cursor>]
   [--json]` shows the operator every key's, from the store and next to a
   running server, without a page's address or a webhook. No migration.
+- **Proxy lists served at a URL (F70).** For a vendor that has a download
+  link and no API: `KAGE__LIST_URL__SOURCES` (or `_FILE`;
+  `KAGE_LIST_SOURCES_FILE` with the shipped compose file) names each https
+  URL with the country, locale, zone and city its proxies stand for, and
+  Kage reads the lists at every sync. `proxies.provider` may be
+  `list_url`, which `auto` picks last. The URL is a secret and is never
+  shown; no redirect is followed; a source that fails changes nothing.
+  The list is fetched from the server's own address. Migration 0027.
 - **Proxies that allow the host by its address (F73).** An entry of a
   declared list may leave the login out: `host:port`, `host:port:::DE`
   with a country, or a YAML entry without `username` and `password`. Kage
