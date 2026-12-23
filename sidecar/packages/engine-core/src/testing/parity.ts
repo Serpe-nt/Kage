@@ -1252,6 +1252,35 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(report).toMatchObject({ opened: false });
     });
 
+    // A cookie without a `Path` has its page's directory, and an address has
+    // no such limit as the contract's path.
+    it('hands over the other cookies of a host with one of too long a path (F367)', async () => {
+      await withContext('state-deep', async (context) => {
+        await go(context, named('/set-cookies'));
+        const deep = named(`/deep/${'p'.repeat(2100)}/a`);
+        await go(context, deep);
+        const { cookies } = await context.exportState({ origin: named('') });
+        expect(cookies.map((cookie) => cookie.name).sort()).toEqual([
+          'persistent',
+          'scoped',
+          'session_only',
+        ]);
+        // Chrome keeps it for that directory. Firefox, whose limit is 1,024
+        // characters, lists it without a path and sends it nowhere: handed
+        // over as one of `/` it would go to every page at level 1.
+        await go(context, deep);
+        await go(context, named('/cookies'));
+        const sent = async (path: string) =>
+          (await site.requests())
+            .filter((request) => request.path.startsWith(path))
+            .at(-1)
+            ?.headers.find(([name]) => name.toLowerCase() === 'cookie')?.[1]
+            ?.includes('deep=1');
+        expect(await sent('/deep/')).toBe(subject.name === 'chromium');
+        expect(await sent('/cookies')).toBe(false);
+      });
+    });
+
     it('exports and imports cookies as rows of http_cookies, and the storage of the page', async () => {
       const exported = await withContext('state-out', async (context) => {
         await go(context, named('/set-cookies'));

@@ -1330,6 +1330,12 @@ const server = http.createServer((req, res) => {
     // a test's world, the proxy of the persona that asked.
     requests.push({ method: req.method, host: req.headers.host ?? null, path: url.pathname + url.search, headers: headerPairs(req), at: Date.now(), from: req.socket.remoteAddress ?? null });
   }
+  // A page deep in a site that sets a cookie without a `Path`: the browser
+  // gives it the page's directory, however long (F367).
+  if (url.pathname.startsWith('/deep/')) {
+    html(res, page('Deep', '<h1>Deep</h1>'), { 'set-cookie': 'deep=1; Max-Age=3600' });
+    return;
+  }
   const route = routes[url.pathname];
   if (route === undefined) {
     // The site a crawl reads (spec §13) lives in a file of its own.

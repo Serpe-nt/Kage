@@ -5,6 +5,7 @@ import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 
 import {
+  ExportStateResponseSchema,
   MAX_PAGE_DOCUMENTS,
   MAX_URL_LENGTH,
   PageResultSchema,
@@ -28,6 +29,7 @@ import {
 } from './behavior/index.js';
 import { consentBoxExpression, consentLookExpression, consentShownExpression } from './consent.js';
 import { ConsoleLog } from './console-log.js';
+import type { BrowserCookie } from './cookies.js';
 import {
   EngineError,
   PrintUnavailable,
@@ -1515,6 +1517,58 @@ describe('the cookies a session is given (spec §6.4)', () => {
       imported: 2,
       rejected: [{ name: 'stays', domain: 'www.example.org', reason: 'expired' }],
     });
+  });
+});
+
+describe('the cookies a session hands over (spec §6.4)', () => {
+  const held = (name: string, change: Partial<BrowserCookie> = {}): BrowserCookie => ({
+    name,
+    value: 'v',
+    domain: 'www.example.org',
+    path: '/',
+    httpOnly: true,
+    secure: true,
+    ...change,
+  });
+  const exported = async (holds: readonly BrowserCookie[]) => {
+    const { driver } = scriptedDriver();
+    const logged: unknown[][] = [];
+    const answer = await new PageSession({
+      driver: { ...driver, cookies: () => Promise.resolve([...holds]) },
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: { ...silentLog, warn: (...line: unknown[]) => void logged.push(line) },
+    }).exportState({ origin: 'https://www.example.org' });
+    return { answer, logged };
+  };
+
+  it('leaves out one the contract has no room for, and says how many (F367)', async () => {
+    const longest = `/${'p'.repeat(2047)}`;
+    const { answer, logged } = await exported([
+      held('kept'),
+      held('longest', { path: longest }),
+      held('deep', { path: `${longest}p` }),
+      // Another host's: no cookie of this export.
+      held('elsewhere', { path: `${longest}p`, domain: 'example.com' }),
+    ]);
+    // What the server checks before it answers: one cookie too many of it
+    // would cost the whole export.
+    expect(ExportStateResponseSchema.safeParse(answer).error).toBeUndefined();
+    expect(answer.cookies.map((cookie) => cookie.name)).toEqual(['kept', 'longest']);
+    expect(logged).toEqual([[{ cookies: 1 }, expect.any(String)]]);
+    expect(JSON.stringify(logged)).not.toMatch(/deep|pp/);
+  });
+
+  it('leaves out one the browser lists without a path: it sends it nowhere (F367)', async () => {
+    const { answer, logged } = await exported([held('kept'), held('nowhere', { path: '' })]);
+    expect(answer.cookies.map((cookie) => cookie.name)).toEqual(['kept']);
+    expect(logged).toEqual([[{ cookies: 1 }, expect.any(String)]]);
+  });
+
+  it('logs nothing of an export that leaves nothing out', async () => {
+    const { answer, logged } = await exported([held('kept')]);
+    expect(answer.cookies).toHaveLength(1);
+    expect(logged).toEqual([]);
   });
 });
 

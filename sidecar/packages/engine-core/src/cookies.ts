@@ -1,4 +1,4 @@
-import type { Cookie, CookieRejection, SameSite } from '@kage/contract';
+import { CookieSchema, type Cookie, type CookieRejection, type SameSite } from '@kage/contract';
 
 /**
  * Cookies between the contract's form (a row of Kage's `http_cookies`
@@ -11,6 +11,7 @@ export interface BrowserCookie {
   readonly value: string;
   /** With a leading dot for a cookie that had a `Domain` attribute. */
   readonly domain: string;
+  /** Empty for one whose path Firefox found too long: it sends it nowhere. */
   readonly path: string;
   /** Seconds since the epoch; `-1` or absent for a session cookie. */
   readonly expires?: number;
@@ -51,7 +52,7 @@ export function toContractCookie(cookie: BrowserCookie): Cookie {
   return {
     domain: cookie.domain.replace(/^\./, '').toLowerCase(),
     host_only: !cookie.domain.startsWith('.'),
-    path: cookie.path === '' ? '/' : cookie.path,
+    path: cookie.path,
     name: cookie.name,
     value: cookie.value,
     secure: cookie.secure,
@@ -87,6 +88,26 @@ export function cookiesForOrigin(cookies: readonly Cookie[], origin: string, now
     (cookie) =>
       domainMatches(host, cookie) && (secure || !cookie.secure) && !isExpired(cookie, now),
   );
+}
+
+/**
+ * What an export hands over of the cookies a browser holds: the ones of the
+ * origin the contract can carry, and how many it cannot (F367). An answer
+ * with one of those is refused whole, and every other cookie of the host
+ * would stay behind with it.
+ *
+ * A cookie without a `Path` has its page's directory, which has no limit
+ * the contract could take over. Firefox lists one of more than 1,024
+ * characters without any path and sends it nowhere.
+ */
+export function exportedCookies(
+  held: readonly BrowserCookie[],
+  origin: string,
+  now: Date,
+): { cookies: Cookie[]; leftOut: number } {
+  const ofOrigin = cookiesForOrigin(held.map(toContractCookie), origin, now);
+  const cookies = ofOrigin.filter((cookie) => CookieSchema.safeParse(cookie).success);
+  return { cookies, leftOut: ofOrigin.length - cookies.length };
 }
 
 /** Whether a cookie's expiry is past: setting such a cookie deletes the browser's. */

@@ -95,7 +95,7 @@ import {
 } from './challenge.js';
 import {
   cookieKey,
-  cookiesForOrigin,
+  exportedCookies,
   importRejection,
   isExpired,
   toContractCookie,
@@ -6830,11 +6830,12 @@ export class PageSession {
   // --- state ------------------------------------------------------------
 
   async exportState(request: ExportStateRequest): Promise<ExportStateResponse> {
-    const cookies = cookiesForOrigin(
-      (await this.parts.driver.cookies()).map(toContractCookie),
-      request.origin,
-      new Date(),
-    );
+    const held = await this.parts.driver.cookies();
+    const { cookies, leftOut } = exportedCookies(held, request.origin, new Date());
+    if (leftOut > 0) {
+      // Never which: a cookie's name is the site's, its value a secret.
+      this.parts.log.warn({ cookies: leftOut }, 'the browser keeps cookies no export can carry');
+    }
     let local: StorageEntry[] | null = null;
     let session: StorageEntry[] | null = null;
     // Storage is read only from a page that is on the origin already:
