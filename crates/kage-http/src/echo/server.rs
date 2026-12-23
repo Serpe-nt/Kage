@@ -231,6 +231,7 @@ impl From<&ClientHello> for TlsObservation {
                 enc_len: ech.enc_len,
                 payload_len: ech.payload_len,
             }),
+            pre_shared_key_len: hello.pre_shared_key_len,
         }
     }
 }

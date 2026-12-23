@@ -819,6 +819,7 @@ mod tests {
                     key_shares: Vec::new(),
                     extension_bodies: std::collections::BTreeMap::new(),
                     ech: None,
+                    pre_shared_key_len: None,
                 },
                 http2: None,
                 http1: None,

@@ -84,6 +84,11 @@ pub struct TlsObservation {
     /// before 2.2, and from a hello without the extension.
     #[serde(default)]
     pub ech: Option<EchObservation>,
+    /// The length of the body of `pre_shared_key`: the client offered a
+    /// session of an earlier connection. Absent from a hello without the
+    /// extension, and from an answer of an echo of 2.2 or before.
+    #[serde(default)]
+    pub pre_shared_key_len: Option<usize>,
 }
 
 /// The outer `encrypted_client_hello` of a `ClientHello`.

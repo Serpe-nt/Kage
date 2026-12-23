@@ -1049,9 +1049,9 @@ mod tests {
     }
 
     /// The wreq-util profiles that send the GREASE `encrypted_client_hello`
-    /// without GREASE (RFC 8701), whose payload Kage's BoringSSL pads to
-    /// 240 bytes, NSS's length for most connections (ADR 0022); all of them
-    /// are Firefox's.
+    /// without GREASE (RFC 8701), whose payload Kage's BoringSSL gives the
+    /// length NSS computes for Firefox 156 (ADR 0022); all of them are
+    /// Firefox's.
     const PADDED_ECH_PROFILES: &[&str] = &[
         "firefox_128",
         "firefox_133",

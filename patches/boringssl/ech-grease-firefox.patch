@@ -1,26 +1,120 @@
-Kage (ADR 0022): pad the GREASE encrypted_client_hello of a context without
-GREASE to 240 bytes, as Firefox (NSS) does on a connection that resumes no
-session and names a host of at most 107 bytes. Firefox computes the length and
-sends more for a longer name or a resumed session, which this patch does not. A
-context with GREASE, as Chrome's is, keeps BoringSSL's random length. Applied by
+Kage (ADR 0022): give the GREASE encrypted_client_hello of a context without
+GREASE (RFC 8701) the payload length Firefox 156 (NSS) gives it, which NSS
+computes from the ClientHello it is about to send: the server's name or
+address, and the pre_shared_key extension of a session offered. A context with
+GREASE, as Chrome's is, keeps BoringSSL's random length. Applied by
 scripts/boringssl-source.sh on top of the patches btls-sys 0.5.6 applies.
 
 diff --git a/ssl/encrypted_client_hello.cc b/ssl/encrypted_client_hello.cc
 --- a/ssl/encrypted_client_hello.cc
 +++ b/ssl/encrypted_client_hello.cc
-@@ -764,8 +764,14 @@ static bool setup_ech_grease(SSL_HANDSHAKE *hs) {
+@@ -14,6 +14,7 @@
+ 
+ #include <openssl/ssl.h>
+ 
++#include <arpa/inet.h>
+ #include <assert.h>
+ #include <string.h>
+ 
+@@ -29,6 +30,7 @@
+ #include <openssl/rand.h>
+ 
+ #include "../crypto/internal.h"
++#include "../crypto/x509/internal.h"
+ #include "internal.h"
+ 
+ 
+@@ -729,6 +731,48 @@ static size_t random_size(size_t min, size_t max) {
+   return value % (max - min + 1) + min;
+ }
+ 
++// Kage: nss_grease_inner_len returns the length NSS, as Firefox 156 has it,
++// gives the padded EncodedClientHelloInner a GREASE payload stands for. NSS
++// encodes the ClientHello it is about to send, so the length depends on the
++// server's name and on the session offered.
++static size_t nss_grease_inner_len(const SSL_HANDSHAKE *hs) {
++  const SSL *const ssl = hs->ssl;
++  // What does not depend on the connection, for Firefox 156's ClientHello:
++  //
++  //   2+32+1+2   version, random, legacy_session_id, legacy_compression_methods
++  //   2+15*2     cipher_suites
++  //   2          extensions prefix
++  //   5          inner encrypted_client_hello
++  //   4+1+2      supported_versions (TLS 1.3)
++  //   4+1+10*2   outer_extensions (supported_groups, alpn, status_request,
++  //              delegated_credentials, sct, key_share, sigalgs,
++  //              psk_key_exchange_modes, record_size_limit,
++  //              compress_certificate)
++  size_t len = 108;
++
++  // The name is padded to 100 bytes. That of an address, which no server_name
++  // extension carries, is its text.
++  size_t name_len = 0;
++  if (ssl->hostname != nullptr) {
++    name_len = strlen(ssl->hostname.get());
++    len += 9 + name_len;
++  } else if (const X509_VERIFY_PARAM *param = hs->config->param;
++             param != nullptr && param->ip != nullptr) {
++    char text[INET6_ADDRSTRLEN];
++    if (inet_ntop(param->iplen == 4 ? AF_INET : AF_INET6, param->ip, text,
++                  sizeof(text)) != nullptr) {
++      name_len = strlen(text);
++    }
++  }
++  if (name_len < 100) {
++    len += 100 - name_len;
++  }
++
++  // The pre_shared_key extension is not compressed.
++  len += ext_pre_shared_key_clienthello_length(hs, ssl_client_hello_unencrypted);
++  return (len + 31) / 32 * 32;
++}
++
+ static bool setup_ech_grease(SSL_HANDSHAKE *hs) {
+   assert(!hs->selected_ech_config);
+   if (hs->max_version < TLS1_3_VERSION || !hs->config->ech_grease_enabled) {
+@@ -764,8 +808,13 @@ static bool setup_ech_grease(SSL_HANDSHAKE *hs) {
    // The server_name extension has an overhead of 9 bytes. For now, arbitrarily
    // estimate maximum_name_length to be between 32 and 100 bytes. Then round up
    // to a multiple of 32, to match draft-ietf-tls-esni-13, section 6.1.3.
 +  //
-+  // Kage: a context without GREASE (RFC 8701) emulates NSS, whose payload is
-+  // the largest of these sizes for a host name of at most 107 bytes and no
-+  // resumed session. A context with GREASE, as Chrome's is, draws the size.
++  // Kage: a context without GREASE (RFC 8701) emulates NSS, which computes the
++  // length. A context with GREASE, as Chrome's is, draws it.
    const size_t payload_len =
 -      32 * random_size(128 / 32, 224 / 32) + aead_overhead(aead);
-+      32 * (hs->ssl->ctx->grease_enabled ? random_size(128 / 32, 224 / 32)
-+                                         : 224 / 32) +
++      (hs->ssl->ctx->grease_enabled ? 32 * random_size(128 / 32, 224 / 32)
++                                     : nss_grease_inner_len(hs)) +
 +      aead_overhead(aead);
    bssl::ScopedCBB cbb;
    CBB enc_cbb, payload_cbb;
    uint8_t *payload;
+diff --git a/ssl/extensions.cc b/ssl/extensions.cc
+--- a/ssl/extensions.cc
++++ b/ssl/extensions.cc
+@@ -1882,8 +1882,8 @@ static bool should_offer_psk(const SSL_HANDSHAKE *hs,
+   return true;
+ }
+ 
+-static size_t ext_pre_shared_key_clienthello_length(
+-    const SSL_HANDSHAKE *hs, ssl_client_hello_type_t type) {
++size_t ext_pre_shared_key_clienthello_length(const SSL_HANDSHAKE *hs,
++                                             ssl_client_hello_type_t type) {
+   const SSL *const ssl = hs->ssl;
+   if (!should_offer_psk(hs, type)) {
+     return 0;
+diff --git a/ssl/internal.h b/ssl/internal.h
+--- a/ssl/internal.h
++++ b/ssl/internal.h
+@@ -3686,6 +3686,12 @@ bool ssl_add_clienthello_tlsext(SSL_HANDSHAKE *hs, CBB *out, CBB *out_encoded,
+                                 ssl_client_hello_type_t type,
+                                 size_t header_len);
+ 
++// Kage: ext_pre_shared_key_clienthello_length returns the length, with its
++// header, of the pre_shared_key extension in a ClientHello of |type|, or zero if
++// it has none. |setup_ech_grease| needs it.
++size_t ext_pre_shared_key_clienthello_length(const SSL_HANDSHAKE *hs,
++                                             ssl_client_hello_type_t type);
++
+ bool ssl_add_serverhello_tlsext(SSL_HANDSHAKE *hs, CBB *out);
+ bool ssl_parse_clienthello_tlsext(SSL_HANDSHAKE *hs,
+                                   const SSL_CLIENT_HELLO *client_hello);

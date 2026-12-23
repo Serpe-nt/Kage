@@ -24,6 +24,7 @@ const EXT_SERVER_NAME: u16 = 0x0000;
 const EXT_SUPPORTED_GROUPS: u16 = 0x000a;
 const EXT_SIGNATURE_ALGORITHMS: u16 = 0x000d;
 const EXT_ALPN: u16 = 0x0010;
+const EXT_PRE_SHARED_KEY: u16 = 0x0029;
 const EXT_SUPPORTED_VERSIONS: u16 = 0x002b;
 const EXT_KEY_SHARE: u16 = 0x0033;
 const EXT_ECH: u16 = 0xfe0d;
@@ -113,6 +114,9 @@ pub struct ClientHello {
     pub bodies: Vec<(u16, Vec<u8>)>,
     /// The outer `encrypted_client_hello`, when the hello carries one.
     pub ech: Option<EchOuter>,
+    /// The length of the body of `pre_shared_key`, when the hello offers a
+    /// session. What is in it (the ticket) is not kept.
+    pub pre_shared_key_len: Option<usize>,
 }
 
 /// An extension's body as a capture holds it: as sent, but with each GREASE
@@ -279,6 +283,7 @@ impl ClientHello {
                     }
                 }
                 EXT_ECH => hello.ech = EchOuter::read(data),
+                EXT_PRE_SHARED_KEY => hello.pre_shared_key_len = Some(data.bytes.len()),
                 _ => {}
             }
         }
@@ -553,6 +558,24 @@ pub(crate) mod tests {
             assert_eq!(hello.extensions, [0xfe0d]);
             assert_eq!(hello.ech, None);
         }
+    }
+
+    #[test]
+    fn an_offered_session_is_read_as_the_length_of_its_extension() {
+        let fresh = ClientHello::parse(&hello_bytes(&[0x1301], &[sni("echo.kage.test")])).unwrap();
+        assert_eq!(fresh.pre_shared_key_len, None);
+
+        // One identity, a ticket of 32 bytes and its age, and one binder of
+        // SHA-256: 75 bytes, without the extension's own header.
+        let identity = [vec16(&[7; 32]), vec![0; 4]].concat();
+        let body = [vec16(&identity), vec16(&vec8(&[8; 32]))].concat();
+        let resumed = ClientHello::parse(&hello_bytes(
+            &[0x1301],
+            &[sni("echo.kage.test"), (0x0029, body)],
+        ))
+        .unwrap();
+        assert_eq!(resumed.extensions, [0x0000, 0x0029]);
+        assert_eq!(resumed.pre_shared_key_len, Some(75));
     }
 
     #[test]

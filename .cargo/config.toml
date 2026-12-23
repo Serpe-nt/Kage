@@ -8,5 +8,5 @@
 # set in the environment wins, as for `just mutants`, which builds a copy of
 # the workspace.
 [env]
-BORING_BSSL_SOURCE_PATH = { value = ".boringssl/btls-sys-0.5.6-435cf2cad470fcd6", relative = true }
+BORING_BSSL_SOURCE_PATH = { value = ".boringssl/btls-sys-0.5.6-bb93a18ce4ac3a14", relative = true }
 BORING_BSSL_ASSUME_PATCHED = "1"

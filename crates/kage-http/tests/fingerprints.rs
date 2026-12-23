@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use common::{TestEcho, TestProxy, factory, observation, spec};
 use kage_core::domain::{ClaimedOs, Engine};
-use kage_http::echo::Observation;
+use kage_http::echo::{Observation, TlsObservation};
 use kage_http::headers::{DEFAULT_LANGUAGES, IdentityOverride, accept_language};
 use kage_http::profile::{
     self, BROWSER_ONLY_MAJORS, Family, OWN_PROFILES, VERIFIED_MAJORS, mapping_table,
@@ -46,6 +46,15 @@ fn read_fixture(stem: &str) -> Option<Expected> {
     Some(serde_json::from_str(&text).unwrap_or_else(|error| panic!("{stem}.json: {error}")))
 }
 
+/// A name or an address as a URL writes it: an IPv6 address in brackets.
+fn in_url(host: &str) -> String {
+    if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    }
+}
+
 struct Bench {
     proxy: TestProxy,
     _echo: TestEcho,
@@ -54,9 +63,18 @@ struct Bench {
 
 impl Bench {
     async fn start() -> Self {
+        Self::start_for(&[]).await
+    }
+
+    /// A bench whose echo is also reached by `names`, which are host names
+    /// or addresses without brackets.
+    async fn start_for(names: &[String]) -> Self {
         let proxy = TestProxy::start().await;
-        let echo = TestEcho::start().await;
+        let echo = TestEcho::start_for(names).await;
         echo.route_through(&proxy);
+        for name in names {
+            proxy.route(&format!("{}:443", in_url(name)), echo.addr);
+        }
         let factory = factory(&echo);
         Self {
             proxy,
@@ -99,6 +117,33 @@ impl Bench {
             .unwrap_or_else(|error| panic!("{}: {error}", spec.profile));
         assert_eq!(fetched.status, 200);
         observation(&fetched.body)
+    }
+
+    /// The first hello of a kept client to `url`, and the first one after it
+    /// that offers a session: the proxy closes the tunnels in between, so
+    /// that the client has to connect again.
+    async fn resumed(&self, spec: &ClientSpec, url: &url::Url) -> (TlsObservation, TlsObservation) {
+        let client = self
+            .factory
+            .client(spec, &self.proxy.endpoint())
+            .await
+            .unwrap();
+        let request = FetchSpec::operator_get(url.clone());
+        let fetch = || client.fetch(&request);
+        let first = observation(&fetch().await.unwrap().body).tls;
+        for _ in 0..20 {
+            self.proxy.drop_tunnels();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            // A request may still meet the closed connection.
+            let Ok(fetched) = fetch().await else {
+                continue;
+            };
+            let tls = observation(&fetched.body).tls;
+            if tls.pre_shared_key_len.is_some() {
+                return (first, tls);
+            }
+        }
+        panic!("{}: no session was offered to {url}", spec.profile);
     }
 
     /// One typed navigation of a fresh client to the echo.
@@ -870,10 +915,12 @@ async fn verified_as_recorded(bench: &Bench, engine: Engine, major: u32, capture
 /// (`ssl/encrypted_client_hello.cc`, `setup_ech_grease`).
 const BORINGSSL_ECH_PAYLOADS: [usize; 4] = [144, 176, 208, 240];
 
-/// Whether the profile's browser pads its GREASE ECH payload to one length on
-/// a fresh connection to the echo's names: Firefox does (NSS), and Kage's patch pads exactly wreq-util's Firefox
-/// profiles (ADR 0022; `kage-http`'s own tests pin the list). Every other
-/// browser with ECH GREASE is BoringSSL's and draws a length per connection.
+/// Whether the profile's browser computes the length of its GREASE ECH
+/// payload, so that every fresh connection to the echo's names has the same:
+/// Firefox does (NSS), and Kage's patch does it for exactly wreq-util's
+/// Firefox profiles (ADR 0022; `kage-http`'s own tests pin the list). Every
+/// other browser with ECH GREASE is BoringSSL's and draws a length per
+/// connection.
 fn pads_ech(spec: &ClientSpec) -> bool {
     spec.profile.to_string().starts_with("firefox")
 }
@@ -936,10 +983,209 @@ fn the_ech_payload_is_compared_exactly_only_where_its_length_is_fixed() {
     }
 }
 
-/// ADR 0022: Kage's BoringSSL pads the GREASE `encrypted_client_hello` of
-/// a context without GREASE to 240 bytes, as NSS does on a fresh connection
-/// to a short name, and leaves the random length of one with GREASE, as
-/// Chrome sends it. Each profile over many fresh connections.
+/// The payload length of the GREASE `encrypted_client_hello` that NSS, as
+/// Firefox 156 has it, sends with a `ClientHello` of these ciphers and
+/// extensions (`tls13_MaybeGreaseEch` in NSS's `tls13ech.c`): that of the
+/// inner hello it would encrypt, padded, and the AEAD's tag. `host` is the
+/// server's name, or its address without brackets, and `session` the length
+/// of the body of `pre_shared_key`.
+fn nss_ech_payload(
+    ciphers: usize,
+    extensions: &[String],
+    host: usize,
+    session: Option<usize>,
+) -> usize {
+    // Not sent in an inner hello, which offers TLS 1.3 only:
+    // `extended_master_secret`, `renegotiation_info`, `ec_point_formats` and
+    // `session_ticket`.
+    const TLS12_ONLY: [&str; 4] = ["0017", "ff01", "000b", "0023"];
+    // Written out: `server_name`, `supported_versions`, `pre_shared_key` and
+    // `encrypted_client_hello`. Every other extension is a reference of two
+    // bytes to the outer hello's.
+    const IN_FULL: [&str; 4] = ["0000", "002b", "0029", "fe0d"];
+    let referenced = extensions
+        .iter()
+        .filter(|kind| !TLS12_ONLY.contains(&kind.as_str()) && !IN_FULL.contains(&kind.as_str()))
+        .count();
+    // Version, random, an empty session id, the ciphers, the compression
+    // methods and the length of the extensions.
+    let head = 2 + 32 + 1 + (2 + 2 * ciphers) + 2 + 2;
+    let inner_marker = 4 + 1;
+    let supported_versions = 4 + 1 + 2;
+    let outer_extensions = 4 + 1 + 2 * referenced;
+    // An address has no `server_name`, and its text counts for the padding.
+    let server_name = if extensions.iter().any(|kind| kind == "0000") {
+        9 + host
+    } else {
+        0
+    };
+    let name_padding = 100_usize.saturating_sub(host);
+    let pre_shared_key = session.map_or(0, |body| 4 + body);
+    let inner = head
+        + inner_marker
+        + supported_versions
+        + outer_extensions
+        + server_name
+        + name_padding
+        + pre_shared_key;
+    inner.next_multiple_of(32) + 16
+}
+
+/// [`nss_ech_payload`] against what the pinned Camoufox 156.0.1-beta.39 sent
+/// on loopback on 2026-12-23 (ADR 0022): the captures are the reference, the
+/// rule explains them. The rows on both sides of a border are measured, too.
+#[test]
+fn the_ech_length_rule_fits_every_length_measured_from_firefox() {
+    // Whether the host is a name, its length, the length of the body of
+    // `pre_shared_key`, and the payload Firefox sent.
+    const MEASURED: &[(bool, usize, Option<usize>, usize)] = &[
+        (true, 11, None, 240),
+        (true, 20, None, 240),
+        (true, 107, None, 240),
+        (true, 108, None, 272),
+        (true, 139, None, 272),
+        (true, 140, None, 304),
+        (true, 165, None, 304),
+        (true, 200, None, 336),
+        (true, 240, None, 400),
+        (true, 20, Some(75), 336),
+        (true, 120, Some(75), 336),
+        (true, 20, Some(91), 336),
+        (true, 108, Some(91), 336),
+        (true, 109, Some(91), 368),
+        (true, 20, Some(235), 496),
+        (true, 20, Some(267), 528),
+        (true, 20, Some(299), 560),
+        (false, 3, None, 240),
+        (false, 9, None, 240),
+        (false, 15, None, 240),
+        (false, 16, None, 208),
+        (false, 39, None, 208),
+        (false, 9, Some(75), 304),
+        (false, 28, Some(75), 304),
+        (false, 39, Some(75), 272),
+        (false, 9, Some(267), 496),
+        (false, 39, Some(267), 464),
+    ];
+    let capture = selftest::browser_capture("firefox", 156).unwrap();
+    let tls = capture.tls.unwrap();
+    for &(named, host, session, payload) in MEASURED {
+        // As Firefox does: no `server_name` for an address, and with a
+        // session `pre_shared_key` in place of `session_ticket`.
+        let mut extensions = tls.extensions.clone();
+        extensions
+            .retain(|kind| (named || kind != "0000") && (session.is_none() || kind != "0023"));
+        extensions.extend(session.map(|_| "0029".to_owned()));
+        assert_eq!(
+            nss_ech_payload(tls.ciphers.len(), &extensions, host, session),
+            payload,
+            "named {named}, host of {host}, session {session:?}"
+        );
+    }
+}
+
+/// A host name of `length` bytes below `kage.test`.
+fn name_of(length: usize) -> String {
+    let mut name = "kage.test".to_owned();
+    while name.len() < length {
+        // The dot and a label of at most 63 bytes; never a dot alone.
+        let left = length - name.len();
+        let label = if left == 65 {
+            62
+        } else {
+            left.saturating_sub(1).min(63)
+        };
+        assert!(label > 0, "no name of {length} bytes");
+        name = format!("{}.{name}", "a".repeat(label));
+    }
+    name
+}
+
+/// ADR 0022, F299: `firefox_156` computes the length of its GREASE ECH payload
+/// as Firefox 156 does, on a first connection and on one that resumes a
+/// session, for host names on both sides of each border and for addresses.
+/// `chrome_149` goes on drawing its length on both.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_ech_payload_has_firefoxs_length_with_a_session_and_for_every_host() {
+    // The echo's sessions make a `pre_shared_key` of 75 bytes: with it the
+    // length changes between names of 124 and 125 bytes, without it between
+    // 107 and 108, and for addresses between 15 and 16.
+    let names = [20, 100, 107, 108, 124, 125, 140, 200].map(name_of);
+    let addresses = [
+        "192.0.2.7",
+        "198.51.100.100",
+        "2001:db8::1:123",
+        "2001:db8::1:1234",
+        "2001:db8:1111:2222:3333:4444:5555:6666",
+    ]
+    .map(str::to_owned);
+    let hosts = [names.as_slice(), addresses.as_slice()].concat();
+    let bench = Bench::start_for(&hosts).await;
+    let firefox = spec("firefox_156", ClaimedOs::Windows);
+    let mut sent = Vec::new();
+    for host in &hosts {
+        let url = format!("https://{}/", in_url(host)).parse().unwrap();
+        let (first, resumed) = bench.resumed(&firefox, &url).await;
+        assert_eq!(first.pre_shared_key_len, None, "{host}");
+        let mut lengths = Vec::new();
+        for tls in [&first, &resumed] {
+            let payload = tls.ech.as_ref().unwrap().payload_len;
+            assert_eq!(
+                payload,
+                nss_ech_payload(
+                    tls.ciphers.len(),
+                    &tls.extensions,
+                    host.len(),
+                    tls.pre_shared_key_len
+                ),
+                "{host} of {} bytes, session {:?}",
+                host.len(),
+                tls.pre_shared_key_len
+            );
+            lengths.push(payload);
+        }
+        // As Firefox: `pre_shared_key` comes last, in place of
+        // `session_ticket`, and nothing else moves.
+        let mut expected = first.extensions.clone();
+        expected.retain(|kind| kind != "0023");
+        expected.push("0029".to_owned());
+        assert_eq!(resumed.extensions, expected, "{host}");
+        assert_eq!(resumed.pre_shared_key_len, Some(75), "{host}");
+        sent.push((host.len(), lengths[0], lengths[1]));
+    }
+    // The numbers themselves, so that a mistake in the reading of a hello
+    // cannot move both sides of the comparison above.
+    assert_eq!(
+        sent,
+        [
+            (20, 240, 336),
+            (100, 240, 336),
+            (107, 240, 336),
+            (108, 272, 336),
+            (124, 272, 336),
+            (125, 272, 368),
+            (140, 304, 368),
+            (200, 336, 432),
+            (9, 240, 304),
+            (14, 240, 304),
+            (15, 240, 304),
+            (16, 208, 304),
+            (38, 208, 272),
+        ]
+    );
+
+    let chrome = spec("chrome_149", ClaimedOs::Windows);
+    let (first, resumed) = bench.resumed(&chrome, &TestEcho::url("/")).await;
+    for tls in [first, resumed] {
+        let payload = tls.ech.unwrap().payload_len;
+        assert!(BORINGSSL_ECH_PAYLOADS.contains(&payload), "{payload}");
+    }
+}
+
+/// ADR 0022: Kage's BoringSSL gives the GREASE `encrypted_client_hello` of
+/// a context without GREASE the length NSS computes, 240 bytes on a fresh
+/// connection to a short name, and leaves the random length of one with
+/// GREASE, as Chrome sends it. Each profile over many fresh connections.
 #[tokio::test(flavor = "multi_thread")]
 async fn firefox_pads_its_grease_ech_and_chrome_draws_its_length() {
     let bench = Bench::start().await;
