@@ -1,9 +1,15 @@
 //! Cookies between a persona's browser and its http jar (spec §6.4).
 //!
-//! After a browser attempt the cookies of the origin are exported from the
-//! persona's context and replace what its http jar holds for that origin.
-//! Before the next browser attempt for an origin, what the http path itself
+//! After a browser attempt the cookies of the page's host are exported from
+//! the persona's context and replace what its http jar holds for that host.
+//! Before the next browser attempt for a host, what the http path itself
 //! stored or deleted there since is handed to the context, and nothing else.
+//!
+//! Both directions are about what the browser *holds* for the host, so they
+//! ask for its https form whatever the scheme of the page: an http origin is
+//! told of no `Secure` cookie, though its page may have led to https and got
+//! one (F326). Which cookies are *sent* over http, the jar and the browser
+//! each decide themselves.
 //!
 //! A site sees which cookies a browser sends, so an old one must never come
 //! back: one the site renewed or deleted while the browser had the page
@@ -67,18 +73,25 @@ pub fn origin_of(text: &str) -> Result<Url, PersonaError> {
     if plain { Ok(url) } else { Err(refused()) }
 }
 
-/// Whether a stored cookie belongs to requests to `origin`: its domain is
-/// the host or, for a domain cookie, a parent of it, and a `Secure` cookie
-/// only goes to https.
-fn sent_to(cookie: &HttpCookie, origin: &Url) -> bool {
+/// The origin the sidecar is asked about for a page of `url`: its https
+/// form, which shows every cookie the browser holds for the host.
+fn asked_as(url: &Url) -> String {
+    let mut https = url.clone();
+    // Between http and https this cannot fail.
+    let _ = https.set_scheme("https");
+    https.origin().ascii_serialization()
+}
+
+/// Whether a stored cookie belongs to the host of `origin`: its domain is
+/// the host or, for a domain cookie, a parent of it.
+fn is_of_host(cookie: &HttpCookie, origin: &Url) -> bool {
     let Some(host) = origin.host_str() else {
         return false;
     };
     let host = host.to_ascii_lowercase();
     let domain = cookie.domain.trim_start_matches('.').to_ascii_lowercase();
-    let matches = host == domain
-        || (!cookie.host_only && host.ends_with(&format!(".{domain}")) && !domain.is_empty());
-    matches && (!cookie.secure || origin.scheme() == "https")
+    host == domain
+        || (!cookie.host_only && host.ends_with(&format!(".{domain}")) && !domain.is_empty())
 }
 
 /// Whether a browser that holds `now_holds` of a cookie holds `state`. One
@@ -137,12 +150,11 @@ fn newer_than(
 }
 
 impl PersonaManager {
-    /// The cookies the persona's open context would send to `origin`.
+    /// The cookies the persona's open context holds for the host of `url`.
     async fn browser_cookies(
         &self,
         persona: &Persona,
         context: Uuid,
-        origin: &str,
         url: &Url,
     ) -> Result<Vec<HttpCookie>, PersonaError> {
         let exported = self
@@ -152,24 +164,24 @@ impl PersonaManager {
                 context,
                 &ExportStateRequest {
                     include_storage: Some(false),
-                    origin: origin.to_owned(),
+                    origin: asked_as(url),
                 },
             )
             .await?;
         let now = self.now();
-        // The browser answers with every cookie it would send to the
-        // origin; anything else is not this handoff's.
+        // The browser answers with every cookie of the host; anything else
+        // is not this handoff's.
         Ok(exported
             .cookies
             .into_iter()
             .map(|cookie| to_row(cookie, now))
-            .filter(|cookie| sent_to(cookie, url))
+            .filter(|cookie| is_of_host(cookie, url))
             .collect())
     }
 
-    /// Browser to http: exports the cookies of `origin` from the persona's
-    /// open context. They replace what its http jar holds for that origin:
-    /// what the browser no longer has goes from the jar. A change of the http
+    /// Browser to http: exports the cookies of `origin`'s host from the
+    /// persona's open context. They replace what its http jar holds for that
+    /// host: what the browser no longer has goes from the jar. A change of the http
     /// path that did not reach the browser, which still holds what was before
     /// it, stays to be handed over.
     ///
@@ -192,9 +204,9 @@ impl PersonaManager {
         })?;
         let (_, endpoint) = self.egress(persona, Via::Http).await?;
         let client = self.http.client(&spec, &endpoint).await?;
-        let holds = self.browser_cookies(persona, context, origin, &url).await?;
+        let holds = self.browser_cookies(persona, context, &url).await?;
         let moved = holds.len();
-        let covers = |cookie: &HttpCookie| sent_to(cookie, &url);
+        let covers = |cookie: &HttpCookie| is_of_host(cookie, &url);
         // Left from an import that failed before the page.
         let newer = newer_than(client.jar(), covers, &holds, self.now());
         client.jar().absorb(covers, &holds, &newer);
@@ -207,7 +219,7 @@ impl PersonaManager {
     }
 
     /// Http to browser: gives the persona's open context what the http path
-    /// stored or deleted for `origin` since the browser's cookies were last
+    /// stored or deleted for `origin`'s host since the browser's cookies were last
     /// read, where the browser has not moved on itself. Asks the sidecar
     /// nothing when that is nothing.
     ///
@@ -233,7 +245,7 @@ impl PersonaManager {
         })?;
         let (_, endpoint) = self.egress(persona, Via::Http).await?;
         let client = self.http.client(&spec, &endpoint).await?;
-        let covers = |cookie: &HttpCookie| sent_to(cookie, &url);
+        let covers = |cookie: &HttpCookie| is_of_host(cookie, &url);
         let nothing = Handoff {
             origin: origin.to_owned(),
             moved: 0,
@@ -242,7 +254,7 @@ impl PersonaManager {
         if client.jar().unseen(covers, self.now()).is_empty() {
             return Ok(nothing);
         }
-        let holds = self.browser_cookies(persona, context, origin, &url).await?;
+        let holds = self.browser_cookies(persona, context, &url).await?;
         let now = self.now();
         let newer = newer_than(client.jar(), covers, &holds, now);
         client.jar().absorb(covers, &holds, &newer);
@@ -258,7 +270,7 @@ impl PersonaManager {
                 context,
                 &ImportStateRequest {
                     cookies: newer.iter().map(from_row).collect(),
-                    origin: origin.to_owned(),
+                    origin: asked_as(&url),
                 },
             )
             .await;
@@ -302,7 +314,7 @@ mod tests {
     use chrono::Utc;
     use kage_core::domain::HttpCookie;
 
-    use super::{origin_of, sent_to};
+    use super::{asked_as, is_of_host, origin_of};
     use crate::PersonaError;
 
     fn cookie(domain: &str, host_only: bool, secure: bool) -> HttpCookie {
@@ -348,25 +360,39 @@ mod tests {
     }
 
     #[test]
-    fn only_the_cookies_of_the_origin_are_handed_over() {
-        let https = origin_of("https://www.shop.example").unwrap();
-        let http = origin_of("http://www.shop.example").unwrap();
+    fn only_the_cookies_of_the_host_are_handed_over() {
+        for page in ["https://www.shop.example", "http://www.shop.example"] {
+            let page = origin_of(page).unwrap();
+            for secure in [true, false] {
+                let handed_over = |domain: &str, host_only: bool| {
+                    is_of_host(&cookie(domain, host_only, secure), &page)
+                };
+                // The host's own cookie, and a domain cookie of a parent.
+                assert!(handed_over("www.shop.example", true));
+                assert!(handed_over("shop.example", false));
+                assert!(handed_over(".Shop.Example", false));
+                // A host-only cookie of the parent stays with the parent.
+                assert!(!handed_over("shop.example", true));
+                // Another site's, and one that only ends the same way.
+                assert!(!handed_over("other.example", false));
+                assert!(!handed_over("op.example", false));
+                // A sibling's host cookie.
+                assert!(!handed_over("api.shop.example", false));
+                // A cookie without a domain matches nothing.
+                assert!(!handed_over("", false));
+            }
+        }
+    }
 
-        // The host's own cookie, and a domain cookie of a parent.
-        assert!(sent_to(&cookie("www.shop.example", true, false), &https));
-        assert!(sent_to(&cookie("shop.example", false, true), &https));
-        assert!(sent_to(&cookie(".Shop.Example", false, false), &https));
-        // A host-only cookie of the parent stays with the parent.
-        assert!(!sent_to(&cookie("shop.example", true, false), &https));
-        // Another site's, and one that only ends the same way.
-        assert!(!sent_to(&cookie("other.example", false, false), &https));
-        assert!(!sent_to(&cookie("op.example", false, false), &https));
-        // A sibling's host cookie.
-        assert!(!sent_to(&cookie("api.shop.example", false, false), &https));
-        // A secure cookie never goes to plain http.
-        assert!(!sent_to(&cookie("www.shop.example", true, true), &http));
-        assert!(sent_to(&cookie("www.shop.example", true, false), &http));
-        // A cookie without a domain matches nothing.
-        assert!(!sent_to(&cookie("", false, false), &https));
+    #[test]
+    fn the_browser_is_asked_for_the_https_form_of_a_page() {
+        for (page, asked) in [
+            ("https://shop.example", "https://shop.example"),
+            ("http://shop.example/", "https://shop.example"),
+            ("http://shop.example:8080", "https://shop.example:8080"),
+            ("http://[2001:db8::1]", "https://[2001:db8::1]"),
+        ] {
+            assert_eq!(asked_as(&origin_of(page).unwrap()), asked);
+        }
     }
 }

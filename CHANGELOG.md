@@ -173,6 +173,15 @@ version's date is the day, in UTC, its tag was made.
   resumes sessions of TLS 1.3 that are still valid, and no others: a site
   with TLS 1.2, or one whose session has expired, gets the hello of a first
   visit (ADR 0017).
+- **A cookie of level 1 no longer replaces a newer `Secure` one of the
+  browser's (F326).** When a page asked for over http led to https, Kage did
+  not see the `Secure` cookies the browser got there, and could put an older
+  plain cookie of level 1's in their place. Kage now asks the browser for
+  what it holds for the host, whatever the scheme of the page. Two things
+  follow: level 1 sends such a `Secure` cookie over https, as one browser
+  with one jar does, and a cookie that became `Secure` at level 1, or no
+  longer is, reaches the browser before the next page over http too (spec
+  §6.4).
 
 ## [2.2.0] - 2026-12-23
 

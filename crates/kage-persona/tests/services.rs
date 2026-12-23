@@ -449,6 +449,7 @@ struct Shop {
 
 impl Shop {
     const ORIGIN: &str = "https://www.shop.example";
+    const HTTP: &str = "http://www.shop.example";
 
     async fn after_a_page_with(cookies: &[(&str, &str)]) -> Self {
         let harness = Harness::with(155, 156, |config| {
@@ -534,16 +535,24 @@ impl Shop {
     }
 
     async fn page_read(&self) -> Result<Handoff, PersonaError> {
+        self.page_read_at(Self::ORIGIN).await
+    }
+
+    async fn page_read_at(&self, origin: &str) -> Result<Handoff, PersonaError> {
         self.harness
             .manager
-            .browser_to_http(&self.persona, self.context, Self::ORIGIN)
+            .browser_to_http(&self.persona, self.context, origin)
             .await
     }
 
     async fn next_page(&self) -> Result<Handoff, PersonaError> {
+        self.next_page_at(Self::ORIGIN).await
+    }
+
+    async fn next_page_at(&self, origin: &str) -> Result<Handoff, PersonaError> {
         self.harness
             .manager
-            .http_to_browser(&self.persona, self.context, Self::ORIGIN)
+            .http_to_browser(&self.persona, self.context, origin)
             .await
     }
 
@@ -853,10 +862,10 @@ async fn level_one_goes_on_from_what_arrived_without_an_answer() {
 }
 
 /// Level 1 made a cookie `Secure`, or no longer `Secure`, and nobody knows
-/// whether that arrived. A page over http can't tell either, whichever the
-/// browser holds: the change waits for the next one over https.
+/// whether that arrived. The browser is asked for what it holds before a page
+/// over http as before one over https, so the change goes in there.
 #[tokio::test]
-async fn a_change_of_secure_without_an_answer_waits_for_https() {
+async fn a_change_of_secure_without_an_answer_goes_in_before_an_http_page() {
     let cases = (0..8).map(|bits| (bits & 1 == 0, bits & 2 == 0, bits & 4 == 0));
     for (made_secure, arrives, ended) in cases {
         let case = format!("made secure: {made_secure}, arrives: {arrives}, ended: {ended}");
@@ -885,17 +894,10 @@ async fn a_change_of_secure_without_an_answer_waits_for_https() {
                 .await;
         }
         shop.restart().await;
-        let (manager, http) = (&shop.harness.manager, "http://www.shop.example");
-        let given = manager
-            .http_to_browser(&shop.persona, shop.context, http)
-            .await
-            .unwrap();
-        assert_eq!(given.moved, 0, "{case}");
-        manager
-            .browser_to_http(&shop.persona, shop.context, http)
-            .await
-            .unwrap();
-        assert_eq!(shop.next_page().await.unwrap().moved, 1, "{case}");
+        let given = shop.next_page_at(Shop::HTTP).await.unwrap();
+        assert_eq!(given.moved, 1, "{case}");
+        shop.page_read_at(Shop::HTTP).await.unwrap();
+        assert_eq!(shop.next_page().await.unwrap().moved, 0, "{case}");
         let newest = if ended {
             BTreeMap::new()
         } else {
@@ -904,6 +906,52 @@ async fn a_change_of_secure_without_an_answer_waits_for_https() {
         assert_eq!(shop.browser(), newest, "{case}");
         assert_eq!(shop.jar().await, newest, "{case}");
     }
+}
+
+/// F326: a page asked for over http led to https, where the site set a
+/// `Secure` cookie. A plain one of level 1's never replaces it unless it is
+/// newer, also where the browser renewed it or its export failed.
+#[tokio::test]
+async fn a_secure_cookie_behind_an_http_page_is_not_replaced_by_an_older_plain_one() {
+    let plain = |value: &str| format!("sid={value}; Domain=shop.example; Path=/");
+    let shop = Shop::after_a_page_with(&[]).await;
+    shop.browser_gets("sid", "x");
+    assert_eq!(shop.page_read_at(Shop::HTTP).await.unwrap().moved, 1);
+    assert_eq!(shop.jar().await, pairs(&[("sid", "x")]));
+
+    // An http response cannot replace it, at level 1 as in a browser.
+    shop.level_one_sets("http://www.shop.example/a", &plain("y"))
+        .await;
+    assert_eq!(shop.next_page_at(Shop::HTTP).await.unwrap().moved, 0);
+    assert_eq!(shop.browser(), pairs(&[("sid", "x")]));
+
+    // One over https can, and goes in while the browser holds the old one.
+    let site = "https://www.shop.example/a";
+    shop.level_one_sets(site, &plain("y")).await;
+    assert_eq!(shop.next_page_at(Shop::HTTP).await.unwrap().moved, 1);
+    assert_eq!(shop.browser(), pairs(&[("sid", "y")]));
+
+    // The browser got a newer one meanwhile: its own stands.
+    shop.level_one_sets(site, &plain("y2")).await;
+    shop.browser_gets("sid", "x2");
+    assert_eq!(shop.next_page_at(Shop::HTTP).await.unwrap().moved, 0);
+    assert_eq!(shop.browser(), pairs(&[("sid", "x2")]));
+    assert_eq!(shop.jar().await, pairs(&[("sid", "x2")]));
+
+    // The export after the http page failed: level 1 knows of no cookie, and
+    // takes a plain one over http.
+    let shop = Shop::after_a_page_with(&[]).await;
+    shop.browser_gets("sid", "x");
+    shop.harness.firefox.with(|state| state.failing = true);
+    shop.page_read_at(Shop::HTTP).await.unwrap_err();
+    shop.harness.firefox.with(|state| state.failing = false);
+    shop.level_one_sets("http://www.shop.example/a", &plain("y"))
+        .await;
+    assert_eq!(shop.jar().await, pairs(&[("sid", "y")]));
+    assert_eq!(shop.next_page_at(Shop::HTTP).await.unwrap().moved, 0);
+    assert_eq!(shop.imports(), []);
+    assert_eq!(shop.browser(), pairs(&[("sid", "x")]));
+    assert_eq!(shop.jar().await, pairs(&[("sid", "x")]));
 }
 
 /// The browser's cookie would have run out by now, but it is not known that

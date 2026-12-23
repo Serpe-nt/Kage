@@ -732,15 +732,12 @@ impl CookieJar {
 
     /// What the http path stored or deleted and the browser has not been
     /// given, of the cookies `covers` picks. A cookie that is gone from the
-    /// jar, deleted or expired, comes as one that expired by `now`. One the
-    /// response made `Secure`, or no longer, is picked only where `covers`
-    /// picks both: elsewhere the browser does not show what it holds.
+    /// jar, deleted or expired, comes as one that expired by `now`.
     pub fn unseen(&self, covers: impl Fn(&HttpCookie) -> bool, now: DateTime<Utc>) -> Vec<Unseen> {
         let state = self.lock();
         state
             .changes
             .iter()
-            .filter(|change| covers(&change.deletion(now)))
             .map(|change| Unseen {
                 cookie: state
                     .entries
@@ -776,33 +773,7 @@ impl CookieJar {
         newer: &[HttpCookie],
     ) {
         let mut state = self.lock();
-        // Cookies of which `covers` picks some of what the browser held, what
-        // it was sent and what the response left, and not all of it
-        // (`Self::unseen`): not this read's.
-        let half: Vec<HttpCookie> = state
-            .changes
-            .iter()
-            .filter_map(|change| {
-                let ended = change.deletion(DateTime::UNIX_EPOCH);
-                let picks = |secure: bool| {
-                    covers(&HttpCookie {
-                        secure,
-                        ..ended.clone()
-                    })
-                };
-                let held = picks(change.secure);
-                let sent = match change.offered {
-                    Some(OfferedCookie::Cookie { secure, .. }) => picks(secure),
-                    Some(OfferedCookie::Deletion) | None => held,
-                };
-                let left = state
-                    .position(&ended)
-                    .map_or(held, |at| covers(&state.entries[at].cookie));
-                (held != sent || held != left).then_some(ended)
-            })
-            .collect();
-        let is_newer =
-            |cookie: &HttpCookie| newer.iter().chain(&half).any(|other| other.same_as(cookie));
+        let is_newer = |cookie: &HttpCookie| newer.iter().any(|other| other.same_as(cookie));
         let times = |cookie: &HttpCookie| holds.iter().filter(|held| held.same_as(cookie)).count();
         let stays = |cookie: &HttpCookie| {
             !covers(cookie)
@@ -1985,34 +1956,6 @@ mod tests {
         jar.offered(&given, &[], now());
         jar.handed_over(&given, now());
         assert_eq!(jar.changes(), []);
-    }
-
-    /// An `http` page of the browser shows no `Secure` cookie: what the http
-    /// path did to one is neither compared nor given up there, whichever
-    /// side of the change was `Secure`.
-    #[test]
-    fn a_change_of_what_is_secure_waits_for_an_origin_that_shows_both() {
-        let site = url("https://www.example.org/");
-        let plain = |cookie: &HttpCookie| !cookie.secure;
-        for (held_secure, header) in [(true, "sid=2"), (false, "sid=2; Secure")] {
-            let held = HttpCookie {
-                secure: held_secure,
-                ..cookie("sid", None, now())
-            };
-            let jar = CookieJar::new();
-            jar.absorb(|_| true, std::slice::from_ref(&held), &[]);
-            jar.store(&site, header, now());
-            assert_eq!(jar.unseen(plain, now()), []);
-            // What the browser shows there: its cookie unless it is Secure.
-            let shown: Vec<HttpCookie> = (!held_secure).then(|| held.clone()).into_iter().collect();
-            jar.absorb(plain, &shown, &[]);
-            assert_eq!(
-                unseen(&jar),
-                [("sid".to_owned(), false, Some("1".to_owned()))],
-                "{header}"
-            );
-            assert_eq!(jar.snapshot(now())[0].value, "2");
-        }
     }
 
     /// Cookies that came and went at level 1 alone leave nothing behind, and
