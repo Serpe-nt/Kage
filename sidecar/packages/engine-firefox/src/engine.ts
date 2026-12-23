@@ -14,6 +14,7 @@ import {
   DisplayPool,
   EngineError,
   KeptHeads,
+  boundMessages,
   majorOfVersion,
   parseFingerprint,
   summarize,
@@ -169,7 +170,9 @@ export class FirefoxEngine implements Engine {
     let displayNumber: number | null = null;
     let display: VirtualDisplay | null = null;
     let browser: BrowserContext | null = null;
+    let gone: (() => Promise<unknown>) | null = null;
     const release = async () => {
+      await gone?.();
       await display?.stop();
       if (displayNumber !== null) {
         this.displays.release(displayNumber);
@@ -210,6 +213,12 @@ export class FirefoxEngine implements Engine {
           ...plan.configEnv,
         },
       });
+      gone = boundMessages(
+        browser,
+        request.persona_id,
+        this.options.log,
+        this.options.messageLimits,
+      );
       const page = browser.pages()[0] ?? (await browser.newPage());
       // No window manager gives the window the keyboard focus: the engine
       // does, as one does to a window that opens. Firefox composes dead

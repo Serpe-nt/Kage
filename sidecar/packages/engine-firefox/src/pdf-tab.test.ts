@@ -241,6 +241,12 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
     await rm(root, { recursive: true, force: true });
   });
 
+  it('go with a browser that ended of itself, which is replaced', () => {
+    expect(context.worn).toBeNull();
+    browser.emit('close');
+    expect(context.worn).toBe('the browser ended');
+  });
+
   it('are listened to for a PDF only, and from the first page on', async () => {
     await run(false, false);
     await run(true, false);
@@ -484,6 +490,9 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
     await context.closeOtherTabs();
     expect(context.worn).toContain('did not close, or nobody can tell');
     expect(await printed()).toBe(false);
+    // Where the browser ended, that is why.
+    browser.emit('close');
+    expect(context.worn).toBe('the browser ended');
   });
 
   it('cost a request nothing where there are none', async () => {

@@ -601,6 +601,73 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it.each([
+      {
+        what: 'an answer',
+        limits: { event: 64 * 1024 * 1024, answer: 2 * 1024 * 1024 },
+        // Its document is read in messages of more than that.
+        at: '/long-document',
+      },
+      {
+        what: 'an event',
+        limits: { event: 8 * 1024, answer: 64 * 1024 * 1024 },
+        // The events that name the address are longer.
+        at: `/landing?${'q'.repeat(9000)}`,
+      },
+    ])(
+      'replaces a browser whose message is longer than its limit, and no other: $what',
+      async ({ limits, at }) => {
+        const warned: Record<string, unknown>[] = [];
+        const bounded = await subject.createEngine({
+          personasDir: path.join(root, 'personas'),
+          allowCrossOsClaims: false,
+          gl: 'llvmpipe',
+          selftestPages: [],
+          messageLimits: limits,
+          log: { ...silentLog, warn: (fields) => warned.push(fields) },
+        });
+        try {
+          await withContext('goes-on', async (other) => {
+            const open = () => bounded.openContext(openRequest(otherPersona, 'bounded'));
+            const context = await open();
+            expect(await go(context, named('/landing'), { capture: DOM })).toMatchObject({
+              error: null,
+              title: 'Landing',
+            });
+            expect(context.worn ?? null).toBeNull();
+            expect(warned).toEqual([]);
+            const ended = await go(context, named(at), {
+              capture: DOM,
+              max_body_bytes: 20_000_000,
+            });
+            expect(ended).toMatchObject({ error: { code: 'aborted' }, dom_html: null });
+            await vi.waitFor(
+              () => {
+                expect(context.worn).toBe('the browser ended');
+              },
+              { timeout: 10_000 },
+            );
+            const told = warned.filter((fields) => 'bytes' in fields);
+            expect(told).toEqual([
+              {
+                persona_id: '0199c1f2-6b7a-7c3e-9d41-2f8a5b6c7d8e',
+                bytes: expect.any(Number) as number,
+              },
+            ]);
+            expect(told[0]?.['bytes']).toBeGreaterThan(Math.min(limits.event, limits.answer));
+            await context.close();
+            // The other browser goes on, and this one starts again on its profile.
+            expect(await go(other, named('/landing'))).toMatchObject({ error: null, status: 200 });
+            const again = await open();
+            expect(await go(again, named('/landing'))).toMatchObject({ error: null, status: 200 });
+            await again.close();
+          });
+        } finally {
+          await bounded.close();
+        }
+      },
+    );
+
     it('reads a title up to 8192 characters, a document as its whole is cut, and long cells and log lines by their first characters', async () => {
       await withContext('long-texts', async (context) => {
         const whole = await go(context, named('/long-texts'), {

@@ -542,6 +542,14 @@ and where one is missing no context opens: `browser_launch_failed`, "the
 driver is not the one Kage knows". `crash.integration.test.ts` covers the
 rest of a bump of the driver.
 
+One message from a browser to the sidecar has a limit, with either engine
+(`engine-core/src/driver-pipe.ts`): 64 MiB for an event, 192 MiB for the
+answer to a command, such as a picture or a PDF. A browser that writes a
+longer one is ended, and the log says `a message of the browser is longer
+than the sidecar reads`, with the persona and the number of bytes. Its
+running request fails, and the next one starts the browser again on the
+same profile. Every other browser goes on.
+
 Should the sidecar's main thread stop for another reason, its watchdog ends
 the process after `SIDECAR_STALL_MS` (30 s) without a heartbeat, the log says
 `the event loop stopped answering`, and compose's `restart: unless-stopped`

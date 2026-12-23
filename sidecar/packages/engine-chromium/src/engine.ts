@@ -11,6 +11,7 @@ import type {
 } from '@kage/contract';
 import {
   EngineError,
+  boundMessages,
   majorOfVersion,
   moveToVersion,
   DisplayPool,
@@ -162,7 +163,9 @@ export class ChromiumEngine implements Engine {
     let displayNumber: number | null = null;
     let display: VirtualDisplay | null = null;
     let browser: BrowserContext | null = null;
+    let gone: (() => Promise<unknown>) | null = null;
     const release = async () => {
+      await gone?.();
       await display?.stop();
       if (displayNumber !== null) {
         this.displays.release(displayNumber);
@@ -205,6 +208,12 @@ export class ChromiumEngine implements Engine {
           ...plan.env,
         },
       });
+      gone = boundMessages(
+        browser,
+        request.persona_id,
+        this.options.log,
+        this.options.messageLimits,
+      );
       const owner = browser.browser();
       if (owner === null) {
         throw new Error('the driver gave no browser for the persistent context');

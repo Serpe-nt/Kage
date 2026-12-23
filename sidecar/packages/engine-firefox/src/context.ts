@@ -238,6 +238,18 @@ export class FirefoxContext implements EngineContext, SessionDriver {
       selftestPages: parts.selftestPages,
       log: parts.log,
     });
+    // A browser that ends of itself takes the context along: the next
+    // request gets another, as Chromium's does. This is the reason, though
+    // the driver tells of the tabs first and one was given for them.
+    const ended = () => {
+      if (!this.closed) {
+        this.spent = 'the browser ended';
+      }
+    };
+    parts.context.on('close', ended);
+    if (parts.page.isClosed()) {
+      ended();
+    }
   }
 
   /** The open tab as the session drives it: the driver's page, whose reads grant no activation in Firefox. */
