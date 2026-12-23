@@ -7,6 +7,17 @@ version's date is the day, in UTC, its tag was made.
 
 ## [Unreleased]
 
+### Added
+
+- **`GET /v1/jobs` and `kage job list` (F40).** A key lists its own jobs,
+  newest first, 50 a page and at most 200, each as `GET /v1/jobs/{id}`
+  shows it without the deliveries of its webhook; `next_cursor` leads to
+  the next page, and jobs accepted meanwhile do not shift it. Another
+  key's job is never in the list, not for a key with the `admin` scope
+  either: `kage job list [--key <id>] [--limit <n>] [--cursor <cursor>]
+  [--json]` shows the operator every key's, from the store and next to a
+  running server, without a page's address or a webhook. No migration.
+
 ### Fixed
 
 - **Level 1's GREASE `encrypted_client_hello` is as long as Firefox's on
@@ -25,19 +36,6 @@ version's date is the day, in UTC, its tag was made.
 - **The issue form for a proxy provider is valid (F78).** One of its answers
   was an unquoted `No`, which GitHub reads as a boolean and refuses. A test
   now holds every issue form to GitHub's rules.
-### Added
-
-- **`GET /v1/jobs` and `kage job list` (F40).** A key lists its own jobs,
-  newest first, 50 a page and at most 200, each as `GET /v1/jobs/{id}`
-  shows it without the deliveries of its webhook; `next_cursor` leads to
-  the next page, and jobs accepted meanwhile do not shift it. Another
-  key's job is never in the list, not for a key with the `admin` scope
-  either: `kage job list [--key <id>] [--limit <n>] [--cursor <cursor>]
-  [--json]` shows the operator every key's, from the store and next to a
-  running server, without a page's address or a webhook. No migration.
-
-### Fixed
-
 - **A page of a job's items is one query (F40).** `GET
   /v1/jobs/{id}/items` read each item's result with three queries of its
   own, 600 for a page of 200; the items now come with their results in
