@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 
 use ego_tree::NodeId;
-use kage_crawl::html::{NOT_TEXT, cut_to, hides};
+use kage_crawl::html::{Hiding, NOT_TEXT, cut_to};
 use scraper::Node;
 use scraper::node::Element;
 
@@ -90,15 +90,25 @@ pub(crate) fn as_text(node: NodeRef<'_>) -> Option<&str> {
 /// what the markup hides, and what it hides from assistive technology,
 /// which is how a page marks decoration and copies of what it shows
 /// elsewhere.
-pub(crate) fn unseen(element: &Element) -> bool {
+fn unseen<'a>(element: &'a Element, hiding: &mut Hiding<'a>) -> bool {
     NOT_TEXT.contains(&element.name())
-        || hides(element)
+        || hiding.hides(element)
         // A closed `<dialog>` is `display: none` by the user agent's style
         // sheet.
         || (element.name() == "dialog" && element.attr("open").is_none())
         || element
             .attr("aria-hidden")
             .is_some_and(|value| value.eq_ignore_ascii_case("true"))
+}
+
+/// The elements under `root` a reader never sees anything of, each asked
+/// once for all that reads the page.
+pub(crate) fn unseen_in(root: NodeRef<'_>) -> Dropped {
+    let mut hiding = Hiding::default();
+    root.descendants()
+        .filter(|node| as_element(*node).is_some_and(|element| unseen(element, &mut hiding)))
+        .map(|node| node.id())
+        .collect()
 }
 
 /// Elements that start a block of their own: text on either side of one
@@ -207,25 +217,15 @@ pub(crate) fn names_of(element: &Element) -> String {
     names
 }
 
-/// The text under a node as a reader sees it, white space collapsed,
-/// without what `dropped` leaves out and what is never seen.
+/// The text under a node, white space collapsed, without what `dropped`
+/// leaves out: what a reader never sees is a part of that.
 pub(crate) fn text_under(root: NodeRef<'_>, dropped: &Dropped) -> String {
     let mut out = String::new();
-    let mut unseen_depth = 0_usize;
-    walk(root, dropped, |step| match step {
-        Step::Open(node) => {
-            if let Some(element) = as_element(node) {
-                if unseen_depth > 0 || unseen(element) {
-                    unseen_depth += 1;
-                }
-            } else if let (Some(text), 0) = (as_text(node), unseen_depth) {
-                kage_crawl::html::push_text(&mut out, text);
-            }
-        }
-        Step::Close(node) => {
-            if as_element(node).is_some() && unseen_depth > 0 {
-                unseen_depth -= 1;
-            }
+    walk(root, dropped, |step| {
+        if let Step::Open(node) = step
+            && let Some(text) = as_text(node)
+        {
+            kage_crawl::html::push_text(&mut out, text);
         }
     });
     out
@@ -237,7 +237,7 @@ mod tests {
 
     use super::{
         Dropped, MAX_NAMES, Step, as_element, chars_of, is_block, names_of, naming, text_under,
-        unseen, walk,
+        unseen_in, walk,
     };
 
     fn names(html: &Html, dropped: &Dropped) -> Vec<String> {
@@ -331,16 +331,16 @@ mod tests {
             <div style="display:none">gone</div><span aria-hidden="TRUE">decoration</span>
             <noscript>fallback</noscript><p aria-hidden="false">kept</p></body>"#,
         );
-        assert_eq!(text_under(html.tree.root(), &Dropped::new()), "seen kept");
+        let root = html.tree.root();
+        assert_eq!(text_under(root, &unseen_in(root)), "seen kept");
         let is = |markup: &str, name: &str| {
             let html = Html::parse_document(&format!("<body>{markup}</body>"));
             let node = html
                 .tree
                 .nodes()
-                .filter_map(|node| as_element(node))
-                .find(|element| element.name() == name)
+                .find(|node| as_element(*node).is_some_and(|element| element.name() == name))
                 .unwrap();
-            unseen(node)
+            unseen_in(html.tree.root()).contains(&node.id())
         };
         assert!(is("<template>x</template>", "template"));
         assert!(is(r#"<i aria-hidden="true">x</i>"#, "i"));

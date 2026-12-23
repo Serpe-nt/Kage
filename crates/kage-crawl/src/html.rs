@@ -35,6 +35,8 @@
 //! that has taken [`PARSE_BUDGET`] stops there: the document is what was
 //! parsed until then, and says so ([`Document::cut`]).
 
+use std::collections::HashMap;
+use std::marker::PhantomData;
 use std::time::{Duration, Instant};
 
 use ego_tree::NodeId;
@@ -43,7 +45,7 @@ use encoding_rs::Encoding;
 use html5ever::driver::{self, ParseOpts};
 use html5ever::tendril::{StrTendril, TendrilSink};
 use kage_core::urlnorm::join_in;
-use scraper::node::Node;
+use scraper::node::{Element, Node};
 use scraper::{ElementRef, Html, HtmlTreeSink};
 use url::Url;
 
@@ -125,14 +127,32 @@ const FURNITURE_ROLES: [&str; 4] = ["navigation", "banner", "contentinfo", "comp
 /// text stands in for it.
 const MIN_MAIN_WORDS: usize = 20;
 
-/// Whether an element's own markup hides it and everything inside it.
-pub fn hides(element: &scraper::node::Element) -> bool {
-    if element.attr("hidden").is_some() {
-        return true;
+/// Says which elements of a page their own markup hides, reading each
+/// `style` once: the parser opens an element that was left open again in
+/// the next block, and all that come of one tag share its attributes.
+#[derive(Debug, Default)]
+pub struct Hiding<'a> {
+    /// What was said of a style, by where its text is. The page is
+    /// borrowed for as long as this is asked, so no text moves.
+    styles: HashMap<(*const u8, usize), bool>,
+    page: PhantomData<&'a Element>,
+}
+
+impl<'a> Hiding<'a> {
+    /// Whether an element's own markup hides it and everything inside it.
+    pub fn hides(&mut self, element: &'a Element) -> bool {
+        element.attr("hidden").is_some()
+            || element.attr("style").is_some_and(|style| {
+                *self
+                    .styles
+                    .entry((style.as_ptr(), style.len()))
+                    .or_insert_with(|| style_hides(style))
+            })
     }
-    let Some(style) = element.attr("style") else {
-        return false;
-    };
+}
+
+/// Whether a `style` hides the element it stands on.
+fn style_hides(style: &str) -> bool {
     style.split(';').any(|declaration| {
         let mut parts = declaration.splitn(2, ':');
         let property = parts.next().unwrap_or_default().trim();
@@ -150,7 +170,7 @@ pub fn hides(element: &scraper::node::Element) -> bool {
 
 /// Whether an element holds what a site repeats on every page: navigation,
 /// a header, a footer or a side bar, by its name or its ARIA role.
-pub fn is_furniture(element: &scraper::node::Element) -> bool {
+pub fn is_furniture(element: &Element) -> bool {
     FURNITURE.contains(&element.name())
         || element.attr("role").is_some_and(|role| {
             FURNITURE_ROLES
@@ -260,6 +280,7 @@ impl Reader<'_> {
     /// worker's stack (F97).
     fn read(&mut self, root: ElementRef<'_>) {
         let mut open: Vec<Inherited> = Vec::new();
+        let mut hiding = Hiding::default();
         for edge in root.traverse() {
             match edge {
                 Edge::Open(node) => match node.value() {
@@ -268,7 +289,7 @@ impl Reader<'_> {
                         let name = value.name();
                         let here = Inherited {
                             silent: inherited.silent || NOT_TEXT.contains(&name),
-                            hidden: inherited.hidden || hides(value),
+                            hidden: inherited.hidden || hiding.hides(value),
                             furniture: inherited.furniture || is_furniture(value),
                         };
                         if (name == "a" || name == "area")
@@ -305,7 +326,7 @@ impl Reader<'_> {
         }
     }
 
-    fn link(&mut self, id: NodeId, element: &scraper::node::Element, href: &str, here: Inherited) {
+    fn link(&mut self, id: NodeId, element: &Element, href: &str, here: Inherited) {
         if names_no_page(href) {
             return;
         }
@@ -664,6 +685,20 @@ mod tests {
                 "https://shop.example/from-a-map"
             ]
         );
+    }
+
+    #[test]
+    fn elements_of_one_tag_are_hidden_as_it_says() {
+        let other = "color: red;".repeat(200);
+        for (style, hidden) in [("display: none", true), ("display: block", false)] {
+            // The `<b>` is opened again in the second paragraph.
+            let read = page(&format!(
+                "<p><b style=\"{other}{style};{other}\"><a href=\"/a\">a</a>\
+                 <p><a href=\"/b\">b</a></b><p style=\"{other}\"><a href=\"/c\">c</a>"
+            ));
+            let said: Vec<bool> = read.links.iter().map(|link| link.hidden).collect();
+            assert_eq!(said, [hidden, hidden, false]);
+        }
     }
 
     #[test]

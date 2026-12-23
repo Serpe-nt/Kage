@@ -8,14 +8,14 @@ use super::{
     guard_heading_end, guard_start, indent, longest_run, render, render_with,
 };
 use crate::content::Content;
-use crate::dom::Dropped;
+use crate::dom::unseen_in;
 
 /// Everything in the markup, written in one mode.
 fn write(markup: &str, mode: Mode) -> String {
     let html = Html::parse_document(&format!("<body>{markup}</body>"));
     let content = Content {
         parts: vec![html.tree.root()],
-        dropped: Dropped::new(),
+        dropped: unseen_in(html.tree.root()),
     };
     let base = Url::parse("https://docs.example/guide/page").unwrap();
     render(&content, &base, mode).text
@@ -27,7 +27,7 @@ fn within(markup: &str, mode: Mode, limits: Limits) -> Rendered {
     let html = Html::parse_document(&format!("<body>{markup}</body>"));
     let content = Content {
         parts: vec![html.tree.root()],
-        dropped: Dropped::new(),
+        dropped: unseen_in(html.tree.root()),
     };
     let base = Url::parse("https://docs.example/guide/page").unwrap();
     render_with(&content, &|href| base.join(href).ok(), mode, limits)
@@ -63,7 +63,7 @@ fn headings_have_their_level_and_are_listed() {
     let html = Html::parse_document(&format!("<body>{markup}</body>"));
     let content = Content {
         parts: vec![html.tree.root()],
-        dropped: Dropped::new(),
+        dropped: unseen_in(html.tree.root()),
     };
     let base = Url::parse("https://docs.example/").unwrap();
     let rendered = render(&content, &base, Mode::Text);
@@ -279,7 +279,7 @@ fn nesting_grows_the_markdown_linearly() {
         let html = Html::parse_document(&format!("<body>{page}</body>"));
         let content = Content {
             parts: vec![html.tree.root()],
-            dropped: Dropped::new(),
+            dropped: unseen_in(html.tree.root()),
         };
         let base = Url::parse("https://docs.example/guide/page").unwrap();
         let started = std::time::Instant::now();
@@ -380,7 +380,7 @@ fn nested_code_is_one_code_span() {
     let html = Html::parse_document(&format!("<body>{page}</body>"));
     let content = Content {
         parts: vec![html.tree.root()],
-        dropped: Dropped::new(),
+        dropped: unseen_in(html.tree.root()),
     };
     let base = Url::parse("https://docs.example/guide/page").unwrap();
     let started = std::time::Instant::now();
