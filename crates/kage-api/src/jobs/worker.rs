@@ -1633,6 +1633,14 @@ impl Runner {
 
     /// Fails everything that is left of a job for one reason.
     async fn fail_all(&mut self, reason: &str) -> Result<(), WorkError> {
+        if self.job.kind == JobKind::Flow {
+            // Its items are steps, and tell nothing of the request (F323).
+            // Where the flow cannot be planned any more, its request ends
+            // with its item below.
+            let open = self.store().job_items().open(self.job.id).await?;
+            let request = open.iter().find_map(|item| item.request_id);
+            self.end_flow_request(request, reason).await?;
+        }
         self.end_queued(JobItemState::Failed, reason, &HashMap::new())
             .await?;
         for item in self.store().job_items().open(self.job.id).await? {
@@ -2308,59 +2316,77 @@ impl Runner {
             Ending::Cancelled => (JobItemState::Cancelled, "cancelled"),
             Ending::Expired => (JobItemState::Failed, expired.as_str()),
         };
-        if let Some(request) = request
-            && matches!(self.store().requests().get(request).await, Ok(Some(_)))
-            && matches!(
-                self.store().results().get_by_request(request).await,
-                Ok(None)
-            )
-            && let Ok(JobRequest::Flow(flow)) = stored_request(&self.job.spec)
-        {
-            let policies = self.work.state.policies().current();
-            let checks = Checks {
-                config: self.work.state.config(),
-                policies: &policies,
-                resolver: self.work.state.resolver(),
-                key: self.work.key.id,
-            };
-            if let Ok(planned) = plan_flow(&flow, checks).await {
-                let earlier = self
-                    .store()
-                    .attempts()
-                    .list_for_request(request)
-                    .await
-                    .unwrap_or_default();
-                let order = FetchOrder {
-                    priority: Priority::Job,
-                    api_key: Some(self.work.key.id),
-                    job: Some(self.job.id),
-                    spec: self.job.spec.clone(),
-                    ..planned.planned.order
-                };
-                // A lost lease ends the runner's writes here (review of
-                // #113); any other failure leaves the request as it is,
-                // and says so.
-                match self
-                    .work
-                    .engine
-                    .pipeline
-                    .abandon(request, order, earlier, reason, self.lease())
-                    .await
-                {
-                    Ok(_) => {}
-                    Err(error) if error.is_lease_lost() => return Err(error.into()),
-                    Err(error) => {
-                        tracing::warn!(job = %self.job.id, %request, %error, "a request could not be ended");
-                    }
-                }
-            }
-        }
+        self.end_flow_request(request, reason).await?;
         for item in open {
             self.finish_item(item, state, None, Some(reason.to_owned()))
                 .await?;
         }
         self.finalize(None).await?;
         Ok(())
+    }
+
+    /// Ends the request of a flow that is not run any more, when it was
+    /// written and has no result: with the plan of the flow's steps, so that
+    /// the sites they name, counted when its attempts began, are told from
+    /// those it was led to (F317, F323).
+    async fn end_flow_request(
+        &self,
+        request: Option<RequestId>,
+        reason: &str,
+    ) -> Result<(), WorkError> {
+        let Some(request) = request else {
+            return Ok(());
+        };
+        if !matches!(self.store().requests().get(request).await, Ok(Some(_)))
+            || !matches!(
+                self.store().results().get_by_request(request).await,
+                Ok(None)
+            )
+        {
+            return Ok(());
+        }
+        let Ok(JobRequest::Flow(flow)) = stored_request(&self.job.spec) else {
+            return Ok(());
+        };
+        let policies = self.work.state.policies().current();
+        let checks = Checks {
+            config: self.work.state.config(),
+            policies: &policies,
+            resolver: self.work.state.resolver(),
+            key: self.work.key.id,
+        };
+        let Ok(planned) = plan_flow(&flow, checks).await else {
+            return Ok(());
+        };
+        let earlier = self
+            .store()
+            .attempts()
+            .list_for_request(request)
+            .await
+            .unwrap_or_default();
+        let order = FetchOrder {
+            priority: Priority::Job,
+            api_key: Some(self.work.key.id),
+            job: Some(self.job.id),
+            spec: self.job.spec.clone(),
+            ..planned.planned.order
+        };
+        // A lost lease ends the runner's writes here (review of #113); any
+        // other failure leaves the request as it is, and says so.
+        match self
+            .work
+            .engine
+            .pipeline
+            .abandon(request, order, earlier, reason, self.lease())
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(error) if error.is_lease_lost() => Err(error.into()),
+            Err(error) => {
+                tracing::warn!(job = %self.job.id, %request, %error, "a request could not be ended");
+                Ok(())
+            }
+        }
     }
 
     /// Writes the items of a flow that is over: its steps as they ran,

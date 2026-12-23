@@ -3139,15 +3139,13 @@ and what came of it, all by [Serpe-nt/Kage#144](https://github.com/Serpe-nt/Kage
   not watch the job's deadline, and could wait up to five minutes past it
   for its persona. It is taken out of the queue at the deadline, as for a
   cancel, and its job ends `expired`; a page under way is finished.
-- **F323 (low, by reading):** a flow whose key was disabled while the
-  server was away, after one of its attempts was stored, has its request
-  ended without the flow's steps, so that a site one of them names passes
-  for one the flow was led to: its page is counted a second time for the
-  persona. To see it: a flow whose `goto` is on a second site, the server
-  killed once the attempt is stored, the key disabled, the server started;
-  `requests_today` of that site and persona is 2. Smallest fix: the end of
-  a disabled key's flow ends its request as `end_flow` does, with the plan
-  of its steps.
+- **F323 (low, fixed after 2.2.0):** a flow whose key was disabled while the
+  server was away, after one of its attempts was stored, had its request
+  ended without the flow's steps, so that a site one of them names passed
+  for one the flow was led to: its page was counted a second time for the
+  persona. The request is ended with the plan of the steps, as a cancelled
+  flow's is. A flow that cannot be planned any more (its policy refuses it
+  now) is ended without them as before.
 
 The release review of the browser side (2026-12-22, the same commits):
 
