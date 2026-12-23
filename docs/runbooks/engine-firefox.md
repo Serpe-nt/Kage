@@ -767,6 +767,12 @@ F178 case, which asks a real Camoufox for the kept body (plain and
 gzipped), shows that a new build still writes the format this reads. Run
 it when Camoufox moves.
 
+One message from the browser to the sidecar has a limit, 64 MiB
+for an event and 192 MiB for the answer to a command
+(`engine-core/src/driver-pipe.ts`, shared with Chromium): a browser that
+writes a longer one is ended, and the next request starts it again
+(`engine-chromium.md` has the log line).
+
 ## Camoufox's own calls
 
 As stock Firefox does (`media.gmp-manager.updateEnabled` stays on,

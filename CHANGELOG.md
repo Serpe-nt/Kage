@@ -150,6 +150,14 @@ version's date is the day, in UTC, its tag was made.
   all the pages a flow left, the latest first: what is over is cut and
   says `truncated`. The addresses in `xhr` are named up to their first
   8192 characters, and `script_hosts` those of a page's first 4000 scripts.
+- **One message from a browser to the sidecar has a limit.** It is 64 MiB
+  for what the browser tells by itself, and 192 MiB for the answer to a
+  command: a picture, a PDF, a response's body. A browser that writes a
+  longer one is replaced, like one that ended of itself: its running
+  request gets the error it gets then, and the next one starts the browser
+  again on the same profile. The sidecar logs one warning, with the persona
+  and the number of bytes. A Firefox that ended is now replaced before the
+  next request, as Chrome is.
 - **A page whose tab closed while it was read is reported as
   `aborted`.** The answer named no error and had an empty document before.
   This holds for a tab that closed by itself and for one that went with its

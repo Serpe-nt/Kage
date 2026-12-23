@@ -21,6 +21,7 @@ import type {
 } from '@kage/contract';
 
 import type { ArtifactWriter } from './artifacts.js';
+import type { MessageLimits } from './driver-pipe.js';
 
 /** Facts an engine reports through `GET /v1/health`. */
 export interface EngineStatus {
@@ -137,6 +138,8 @@ export interface EngineOptions {
    * a browser finds whatever the machine has, in a container nothing.
    */
   readonly audioServer?: string;
+  /** How many bytes one message of a browser has at most; `MESSAGE_LIMITS` where absent. */
+  readonly messageLimits?: MessageLimits;
   /** Receives log lines; the server passes its pino logger. */
   readonly log: EngineLog;
 }
