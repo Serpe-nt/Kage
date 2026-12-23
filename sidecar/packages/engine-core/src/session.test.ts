@@ -38,6 +38,7 @@ import {
 import { CAPTURE_RESERVE_MS } from './flow/executor.js';
 import { SeededRandom } from './seeded-random.js';
 import {
+  NAVIGATION_IMAGES_MS,
   PageMoved,
   PageSession,
   READ_DOCUMENT_URI,
@@ -4703,9 +4704,12 @@ describe('a page that stops answering (F103)', () => {
     // Not where the page itself holds its print up: no other try does
     // better, and the page is kept (F345).
     Object.assign(driver, {
-      pdf: () => Promise.reject(new PrintUnavailable('its image did not come', true, true)),
+      pdf: (_options: object, imagesMs?: number) => {
+        waits.push(imagesMs);
+        return Promise.reject(new PrintUnavailable('its image did not come', true, true));
+      },
     });
-    expect(await navigate(on, site('/b'), { capture: wanted })).toMatchObject({
+    expect(await navigate(on, site('/b'), { capture: wanted, timeout_ms: 5_000 })).toMatchObject({
       status: 200,
       error: null,
       pdf: null,
@@ -4713,6 +4717,18 @@ describe('a page that stops answering (F103)', () => {
       capture_notes: [{ capture: 'pdf', kind: 'not_taken', message: 'its image did not come' }],
       missing: [{ what: 'pdf', reason: 'print_unavailable' }],
     });
+    // Nor past what the server waits for a navigation (F356).
+    const last = waits.at(-1);
+    expect(last).toBeGreaterThan(0);
+    expect(last).toBeLessThanOrEqual(5_000 + NAVIGATION_IMAGES_MS);
+    // The server counts from the request on, a tab that is slow to open included.
+    const opens = driver.freshPage.bind(driver);
+    driver.freshPage = async () => {
+      await sleep(400);
+      await opens();
+    };
+    await navigate(on, site('/c'), { capture: wanted, timeout_ms: 5_000 });
+    expect(waits.at(-1)).toBeLessThanOrEqual(5_000 + NAVIGATION_IMAGES_MS - 390);
   });
 
   it('says that a file answered where Firefox went on to it by itself, and ends every request’s files (F225)', async () => {

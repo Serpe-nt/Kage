@@ -3278,9 +3278,11 @@ After 2.2.0:
 - **F354 (after 2.2.0):** a screenshot of Firefox is drawn from the page as
   it is and changes nothing in it, a blinking text cursor included. The
   parity suite watches a page with fields through every kind of picture.
-- **F356 (low, by arithmetic):** a navigation's PDF is not bounded by its
-  caller's time, as a flow's is: after a slow screenshot, a print that waits
-  could pass the server's 25 s of slack. Looked at with F345's wait.
+- **F356 (low, by arithmetic, fixed after 2.2.0):** a navigation's PDF was
+  not bounded by its caller's time, as a flow's is: after a slow screenshot,
+  a print that waits for its images could pass the server's 25 s of slack.
+  It waits for them no longer than 20 s past the navigation's time. A print
+  that never begins still has its own 18 s.
 - **F357 (low, measured beside F282):** in Chrome, a letter of a text can be
   lost while a tab or a window opens, and the step says `ok`. With a tab, 10
   of 126 texts lost one with F282's fix and 11 of 126 without it; with a
@@ -3586,7 +3588,8 @@ every F number on 2026-12-21 corrected it:
    - Results: F375, and F285's `Tab` into the address bar.
    - The second generator: F63.
    - Jobs: F364, then F383 to F386; F388 once it is decided.
-   - What the release review leaves: F315, F333 to F336, F340 and F356.
+   - What the release review leaves: F315, F334 to F336 and F340's
+     paper.
    - Beside it: F357 with F372 and F382; F367 with F373; F368 and F377 to
      F380; F376.
    - F14's milestone and its ADR.
