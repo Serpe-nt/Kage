@@ -619,6 +619,48 @@ async fn redirects_are_followed_through_the_guard_and_a_303_drops_the_body() {
     );
 }
 
+/// F358: as at level 1, only a `POST` that a redirect turns into a `GET`
+/// leaves the headers of its body behind, all four of them. Within one
+/// origin, where a redirect drops no header for another reason.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_post_turned_into_a_get_leaves_its_bodys_headers_behind() {
+    const OF_THE_BODY: [(&str, &str); 4] = [
+        ("Content-Type", "application/json"),
+        ("Content-Encoding", "identity"),
+        ("Content-Language", "de"),
+        ("Content-Location", "/form"),
+    ];
+    let world = World::start().await;
+    page(&world.site, "/done", ResponseTemplate::new(200)).await;
+    let client = world.client();
+
+    for status in [301_u16, 302, 303, 307, 308] {
+        let from = format!("/{status}");
+        page(&world.site, &from, redirect(status, "/done")).await;
+        for method in [Method::GET, Method::HEAD, Method::POST] {
+            let case = format!("{method} {status}");
+            let mut asked =
+                with_headers(get(&format!("http://site.kage.test{from}")), &OF_THE_BODY);
+            asked.method = method.clone();
+            if method == Method::POST {
+                asked.body = Some(Bytes::from_static(b"{}"));
+            }
+            assert_eq!(client.fetch(&asked).await.unwrap().status, 200, "{case}");
+
+            let requests = received(&world.site).await;
+            let last = requests.last().unwrap();
+            assert_eq!(last.url.path(), "/done", "{case}");
+            let turned = method == Method::POST && matches!(status, 301..=303);
+            let expected = if turned { Method::GET } else { method };
+            assert_eq!(last.method.as_str(), expected.as_str(), "{case}");
+            for (name, value) in OF_THE_BODY {
+                let kept = (!turned).then(|| value.to_owned());
+                assert_eq!(header(last, name), kept, "{case}: {name}");
+            }
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[allow(clippy::too_many_lines)] // One client, every way a hop is refused by its addresses.
 async fn with_a_resolver_the_plain_client_resolves_every_hop_before_asking_for_it() {

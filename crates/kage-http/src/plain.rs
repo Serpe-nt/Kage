@@ -39,9 +39,9 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use chrono::Utc;
 use http::header::{
-    ACCEPT, ACCEPT_ENCODING, CONTENT_TYPE, COOKIE, HeaderMap, HeaderName, HeaderValue, USER_AGENT,
+    ACCEPT, ACCEPT_ENCODING, COOKIE, HeaderMap, HeaderName, HeaderValue, USER_AGENT,
 };
-use http::{Method, StatusCode, Uri};
+use http::{Method, Uri};
 use kage_core::domain::{Header, ProxyEndpoint, Timing};
 use tokio::time::Instant;
 use url::Url;
@@ -53,7 +53,8 @@ use crate::cookies::{CookieContext, CookieJar};
 use crate::error::{HttpError, Stage, from_wreq};
 use crate::fetch::{
     Fetched, Guard, Hop, HopRules, REDIRECT_BODY_BYTES, Trail, add, carried_across_origins_plain,
-    check_addresses, check_hop, millis, read_body, redirect_location, version_name,
+    check_addresses, check_hop, continues_as_get, millis, read_body, redirect_location,
+    version_name, without_body_headers,
 };
 use crate::headers::CallerHeaders;
 use crate::site;
@@ -425,7 +426,7 @@ impl PlainClient {
             if continues_as_get(status, &method) {
                 method = Method::GET;
                 body = None;
-                caller = caller.without(&CONTENT_TYPE);
+                caller = without_body_headers(caller);
             }
         };
 
@@ -577,17 +578,6 @@ impl PlainClient {
             setup: phases.setup(),
             waited: sent.elapsed(),
         })
-    }
-}
-
-/// Whether a redirect continues as a `GET` without the body: 303 always
-/// (a `HEAD` stays one), 301 and 302 after a `POST`; 307 and 308 repeat
-/// the request as it was.
-fn continues_as_get(status: StatusCode, method: &Method) -> bool {
-    match status {
-        StatusCode::SEE_OTHER => *method != Method::HEAD,
-        StatusCode::MOVED_PERMANENTLY | StatusCode::FOUND => *method == Method::POST,
-        _ => false,
     }
 }
 
