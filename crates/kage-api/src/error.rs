@@ -114,7 +114,7 @@ error_codes! {
     HeaderInvalid => ("header_invalid", UNPROCESSABLE_ENTITY, "A header cannot be sent as written"),
     /// A header has no known place in a `fetch()` or `XMLHttpRequest`, or a
     /// script cannot always set it.
-    HeaderNotPlaceable => ("header_not_placeable", UNPROCESSABLE_ENTITY, "No capture of a real browser says where this header goes in such a request"),
+    HeaderNotPlaceable => ("header_not_placeable", UNPROCESSABLE_ENTITY, "A header cannot be sent in such a request as a browser would send it"),
     /// The request names no `level` (spec §25): nothing is decided for
     /// the caller.
     LevelRequired => ("level_required", UNPROCESSABLE_ENTITY, "The request names no level"),
@@ -442,6 +442,12 @@ mod tests {
             assert_eq!(serde_json::to_value(code).unwrap(), serde_json::json!(name));
             assert_eq!(code.to_string(), name);
         }
+        // It is answered for a header no capture has and for one a script
+        // cannot always set: the title is true of both.
+        assert_eq!(
+            ErrorCode::HeaderNotPlaceable.title(),
+            "A header cannot be sent in such a request as a browser would send it"
+        );
         // A few that clients are known to branch on never move.
         assert_eq!(ErrorCode::RateLimited.as_str(), "rate_limited");
         assert_eq!(

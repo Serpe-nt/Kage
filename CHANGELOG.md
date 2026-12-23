@@ -86,6 +86,9 @@ version's date is the day, in UTC, its tag was made.
 
 ### Changed
 
+- **`header_not_placeable` has another title.** It spoke of a missing
+  capture, which is one of its two reasons; the other is a header a script
+  cannot always set. The code and `detail` are as they were.
 - **A proxy that both the old and the new provider name keeps its persona
   (F343).** After a change of `proxies.provider` the same proxy (host, port
   and user name) came into the pool a second time and carried nothing. Its

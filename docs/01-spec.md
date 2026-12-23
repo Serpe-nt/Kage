@@ -4460,7 +4460,8 @@ may set, and the preflight before a request that needs one (§9); a Chrome
 persona only `Referer`, `Accept` and `Content-Type`, and no preflight. The
 request goes to a persona of an engine that can send it. Where none it
 accepts can, or only one that has no level 1 here, it is
-`header_not_placeable` (a header without a captured place) or
+`header_not_placeable` (a header without a captured place, or one a script
+cannot always set) or
 `preflight_required` (a preflight Kage cannot send as the browser does); of
 more than one engine, Firefox's reason is told. A page on `https` cannot ask
 plain `http` (`mixed_content`). A site that does not permit the request ends
