@@ -179,7 +179,7 @@ showed. The block-rate alert and the block panels therefore read the
 counter against its value an hour earlier,
 `clamp_min(counter - (counter offset 1h or counter * 0), 0)`, which counts
 the first block too and counts a restart's reset as zero; a query of your
-own over those three families should do the same where one event matters.
+own over those four families should do the same where one event matters.
 A counter that exists from zero is reset by a restart like any other.
 
 The `domain` label has at most `server.metrics_max_domains` (500) values

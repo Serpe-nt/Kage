@@ -1946,7 +1946,8 @@ None shown, a window that goes before it has the focus, or a display that
 does not answer is logged and never fails a launch or a request: each of
 these is bounded in time, the connection to the display included (0.5 s
 for a focus, 2 s at the launch, 4 s for the watch to begin; a fresh tab's
-window is waited for up to 1.5 s). With the focus real, the driver's `fill` and
+window is waited for up to 1 s, after up to 0.5 s to list the windows
+there before). With the focus real, the driver's `fill` and
 `bringToFront` act on the X focus, no longer on Juggler's emulated one.
 Since ADR 0021 Juggler no longer keeps every page focused and shown
 whatever is true, and gives the page the focus as it puts its tab in front
@@ -2005,7 +2006,7 @@ of a stream and keep the profile and its id (the review of #115 did, with
 - Consent dialog (F89, D56, [ADR 0018](adr/0018-consent-dialogs-answered-by-hand.md)):
   where a navigation names `behavior.consent` (Kage does for a human
   visit at level 3 and a warm-up visit whose site's policy does not say
-  `consent: leave`),
+  `consent: leave`, where the policy directory recognises any dialog),
   the persona looks for a consent dialog after the page loaded and any
   challenge was waited out, before its first scroll, and answers it by
   hand: a thinking pause, the pointer's travel to the control and a press,
@@ -2136,8 +2137,9 @@ of a stream and keep the profile and its id (the review of #115 did, with
   the release's wait, after the mouse the way to the keyboard (a text's
   after its plan, so the plan of a text is the one it was), so a flow's
   later draws moved with them; the profile (`motor-profile-v1`) is
-  unchanged. Since F270 a key interval is drawn as many times as it takes
-  to fall inside its bounds, and a modifier that would go down too soon
+  unchanged. Since F270 a key interval is drawn again while it falls
+  outside its bounds (at most eight times, then the median, as above), and
+  a modifier that would go down too soon
   after its release draws its wait: the plan of a text, and the draws of a
   flow after it, moved for a hand whose draws reach a bound or whose text
   has such a modifier; the profile and its id are unchanged.
@@ -4512,7 +4514,8 @@ As built (the OpenAPI document is the contract):
   null when none showed), `asked` and `answered` (`reject` or `accept`,
   null when nothing was pressed) and `layer` (1, 2 where the persona
   opened the dialog's settings, null when none showed); left out for a still visit, a flow, a
-  site whose policy says `consent: leave` and a result of before 2.2,
+  site whose policy says `consent: leave`, a policy directory that
+  recognises no dialog (§17) and a result of before 2.2,
   §10.4, F89) say what applied.
   They, `console` and `side_effects` are kept with the result (F36): the
   answer of `POST /v1/fetch`, `GET /v1/results/{id}` and an item's result

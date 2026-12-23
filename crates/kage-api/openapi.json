@@ -3531,7 +3531,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ConsentView",
-                "description": "What the persona saw of a consent dialog and what it answered (F89);\nleft out where none was looked for: the site's policy says\n`consent: leave`, the visit was still (level 2), a flow, or a\nresult of before 2.2."
+                "description": "What the persona saw of a consent dialog and what it answered (F89);\nleft out where none was looked for: the site's policy says\n`consent: leave`, the policy directory recognises no dialog, the\nvisit was still (level 2), a flow, or a result of before 2.2."
               },
               {
                 "type": "null"

@@ -26,8 +26,10 @@ handle such a fault, and each had a cost:
 - **Change Chrome's setup so that the fault is not reached**, for example a
   larger renderer stack. A page can see a change like that.
 
-The engine already wraps one private method of the driver while it runs
-(F280, `driver-promise.ts`), and F146 needs the same kind of fix.
+The engine already wraps two private methods of the driver while it runs
+(F280, `driver-promise.ts`: `setRequestInterception`, and the page's
+`extraHTTPHeaders`, through which the first is reached before the first
+tab), and F146 needs the same kind of fix.
 
 ## Decision
 
@@ -39,7 +41,9 @@ where the driver leaves a fault that Kage must not inherit. Every wrap:
 - **changes only what the fault needs.** Everything else goes to the
   driver's own method unchanged, and nothing the browser is sent changes;
 - **fails loudly where a name is missing.** It is installed when a
-  browser's first tab exists and checks every private name it uses. If one
+  browser's first tab exists, or before the launch where the driver meets
+  the fault with that tab already (F280), and checks every private name it
+  uses. If one
   is missing, the context does not open (`browser_launch_failed`), so the
   engine never runs half-cured;
 - **is checked by every bump** of the driver. The bump checks that the names

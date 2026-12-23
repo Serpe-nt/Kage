@@ -399,8 +399,9 @@ in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
   size stayed above the page and took the flow's click and keys (F281).
   Where the tab's window went, the largest shown takes its place, with a
   warning. It is best-effort and bounded, the connection to the display
-  included: 2 s at the launch, 0.5 s for a focus, 1.5 s for a fresh tab's
-  window; a display that does not answer or no window shown is a warning
+  included: 2 s at the launch, 0.5 s for a focus, 1 s for a fresh tab's
+  window, after up to 0.5 s to list the windows there before; a display
+  that does not answer or no window shown is a warning
   in the log, and none of it fails a launch or a request.
   `document.hasFocus()` is `true` on a page nobody touched, after a
   window the page opened, and after one closed outside a flow (parity). The
@@ -431,11 +432,9 @@ in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
   layout, `Ç` and `œ` on AZERTY, Cyrillic). A page sees it with its own
   `key` and an empty `code`: the tell left (QA round three, browser-07;
   spec §10.4). The German layout has twelve
-  such spare keys; further distinct characters of one text are typed on
-  the one key lent at the press, and those were held 4 to 44 ms, as every
-  such key was before 2.0.4, measured before such a press announced a new
-  keyboard to the display (#105, QA round four typing-01); not measured
-  since.
+  such spare keys; a text with more distinct characters of this kind has
+  them lent again as it is typed (F229), and each is held as long as any
+  other (measured with twenty-five letters; spec §10.4).
 - A persona has a motor profile, drawn once from its seed
   (`motor-profile-v1`): how fast it aims (Fitts' law), where its speed
   peaks, to which side its paths bend, how often it overshoots, how long
@@ -524,7 +523,8 @@ baseline M5 recorded on 2026-10-09, which it replaces):
 
 A document that did not come is stopped when its time is over: with its
 request where that is so by then (the request's own load ran out of its
-time, 10 s have passed since it was asked for, a flow's caller went away),
+time, 10 s have passed since it was asked for, or the caller of a flow, a
+navigation or a self-test went away, F277),
 else 10 s after it was asked for, unless the next request has the tab by
 then (F261, spec §10.6). A flow does not wait for what its last step began, so
 it is often the second: a form's answer may still come, and where the site
@@ -543,8 +543,9 @@ A page may be answered and not come: the driver names the answer
 once its head is there, and Firefox shows the page before until it has
 enough of the body. That page answers the reads of the tab meanwhile, but
 the driver tells the answer's protocol only once the whole body is there.
-So a navigation's request waits the 10 s of a read for it, beyond its own
-time, and then stops the load (`window.stop()` took 2 to 6 ms there). A flow
+So a navigation's request waits for it until its own time is over, 250 ms
+at least and 10 s at most (F276), and then stops the load
+(`window.stop()` took 2 to 6 ms there). A flow
 ends with the page before, or the blank tab, as its final page, and stops
 the load with its own end. A page whose whole body came is left alone,
 though the driver reports it as shown only 7 to 61 ms later (2026-12-20).
@@ -874,7 +875,7 @@ bgcalls-02).
 |---|---|---|---|
 | `KAGE_SIDECAR_TOKEN` | `SIDECAR_TOKEN` or `SIDECAR_TOKEN_FILE` | none, required | The shared secret. |
 | `KAGE_SIDECAR_MAX_CONTEXTS` | `SIDECAR_MAX_CONTEXTS` | 3 | Contexts, and browsers, at once. |
-| `KAGE_SIDECAR_CONTEXT_IDLE_MS` | `SIDECAR_CONTEXT_IDLE_MS` | 120000 | An unused context is closed after this. |
+| `KAGE_SIDECAR_CONTEXT_IDLE_MS` | `SIDECAR_CONTEXT_IDLE_MS` | 360000 in compose, 120000 elsewhere | An unused context is closed after this. Keep it above Kage's `scheduler.context_idle` (5 minutes). |
 | `KAGE_SIDECAR_MAX_PAGES_PER_BROWSER` | `SIDECAR_MAX_PAGES_PER_BROWSER` | 500 | A browser is restarted after this many navigations. |
 | `KAGE_SIDECAR_STALL_MS` | `SIDECAR_STALL_MS` | 30000 | How long the sidecar may stop answering before it ends itself, so that compose starts it again (F103; `engine-chromium.md`, "A page that stops the engine"). 0 never. |
 | `KAGE_SIDECAR_AUDIO` | `SIDECAR_AUDIO` | `pulse` in the images, `none` elsewhere | The sidecar runs a PulseAudio with one output and one input that go nowhere, so that browsers find devices. Both engines. |
@@ -1024,8 +1025,8 @@ camoufox-js is labeled experimental. If it becomes unusable, the Firefox
 engine is replaced by a Python service that uses the upstream `camoufox`
 launcher and Playwright for Python. Kage and the Chromium sidecar do not
 change: the replacement is a container that speaks the same HTTP contract,
-`sidecar/packages/contract/openapi.json` (contract 1.4.0), on the same
-port, with the same shared secret.
+`sidecar/packages/contract/openapi.json` (its `info.version` is the
+contract's), on the same port, with the same shared secret.
 
 It must implement exactly these endpoints, with the schemas of that
 document validated in both directions and every error as `{code, message}`
