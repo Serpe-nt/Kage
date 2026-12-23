@@ -482,14 +482,15 @@ own tables).
   cache of the http path per persona. It was in memory only, and lost at
   each restart. The table `http_assets` (migration 0028) keeps it by
   persona and address: validators, freshness, and for `Vary` a keyed
-  digest of what the request carried. It is read before the
-  persona's first page whose assets are wanted, bounded, and deleted when the persona retires, with the sweep
-  behind it; `kage cookies clear` clears it too. When an asset is asked
-  for again now follows a capture of the pinned Camoufox
-  (`tests/fixtures/http-cache/`), which changed four rules: `immutable`
-  no longer means a year, the limit without an expiry is a week and not a
-  day, `Date` and `Age` count, and a `304` is merged into what was
-  stored.
+  digest of what the request carried. It is read before the persona's first
+  page whose assets are wanted, bounded, and deleted when the persona
+  retires, with the sweep behind it; `kage cookies clear` clears it too.
+  When an asset is asked for again now follows a capture of the pinned
+  Camoufox (`tests/fixtures/http-cache/`), which changed five rules:
+  `immutable` no longer means a year, the limit without an expiry is a week
+  and not a day, `Date` and `Age` count, a `304` is merged into what was
+  stored, and a `410` is kept as Firefox keeps it, without end when it
+  names no lifetime.
 - **F27 (M7):** one owner per persona context. The manager's own browser
   work (warm-up visits, scheduled self-tests) and the scheduler's real
   work open the same context of a persona; M7 must route both through one

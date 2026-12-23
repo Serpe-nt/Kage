@@ -9,6 +9,7 @@
 //! rules gets its own beside these.
 
 use chrono::{DateTime, Utc};
+use http::StatusCode;
 use http::header::HeaderMap;
 
 use crate::cookies::parse_http_date;
@@ -16,6 +17,9 @@ use crate::cookies::parse_http_date;
 /// Longest an asset without an expiry is fresh by its age, in seconds: a
 /// week.
 const MAX_HEURISTIC_FRESH: i64 = 7 * 24 * 3600;
+
+/// How long a `410` that names no lifetime is fresh, in seconds: for good.
+const GONE_FRESH: i64 = u32::MAX as i64;
 
 /// Headers Firefox adds only after it has looked into its cache. A response
 /// that varies by one is asked for again every time: the stored request
@@ -92,14 +96,16 @@ impl Policy {
         !self.directives().any(|directive| directive == "no-store")
     }
 
-    /// Until when the response is not asked for again, when it came at
-    /// `now`; `None`: it is asked for every time.
+    /// Until when the response, of this status, is not asked for again, when
+    /// it came at `now`; `None`: it is asked for every time.
     ///
     /// Its lifetime is `max-age`, else `Expires` less `Date`, else a tenth
-    /// of its age at `Date`, a week at most. What had passed of it when it
-    /// came counts, by `Date` and by `Age`. `immutable` lengthens nothing.
+    /// of its age at `Date`, a week at most, and of a `410` without end. What
+    /// had passed of it when it came counts, by `Date` and by `Age`.
+    /// `immutable` lengthens nothing.
     pub(crate) fn fresh_until(
         &self,
+        status: StatusCode,
         last_modified: Option<&str>,
         now: DateTime<Utc>,
     ) -> Option<DateTime<Utc>> {
@@ -124,6 +130,8 @@ impl Policy {
         } else if let Some(expires) = self.get(EXPIRES) {
             // One that is no date has passed.
             seconds(expires).map_or(0, |expires| expires.saturating_sub(date))
+        } else if status == StatusCode::GONE {
+            GONE_FRESH
         } else {
             last_modified.and_then(seconds).map_or(0, |modified| {
                 (date.saturating_sub(modified) / 10).min(MAX_HEURISTIC_FRESH)
@@ -155,6 +163,7 @@ pub(crate) fn joined(headers: &HeaderMap, name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use chrono::{DateTime, Duration, TimeZone, Utc};
+    use http::StatusCode;
     use http::header::{HeaderMap, HeaderName, HeaderValue};
 
     use super::Policy;
@@ -211,22 +220,42 @@ mod tests {
             (vec![("cache-control", "max-age=7200, immutable")], hours(2)),
         ] {
             assert_eq!(
-                policy(&pairs).fresh_until(modified, now()),
+                policy(&pairs).fresh_until(StatusCode::OK, modified, now()),
                 expected,
                 "{pairs:?}"
             );
         }
-        assert_eq!(policy(&[]).fresh_until(None, now()), None);
+        assert_eq!(policy(&[]).fresh_until(StatusCode::OK, None, now()), None);
         // A tenth of three years is more than the week it may be.
         assert_eq!(
-            policy(&[]).fresh_until(Some("Sat, 14 Oct 2023 08:00:00 GMT"), now()),
+            policy(&[]).fresh_until(StatusCode::OK, Some("Sat, 14 Oct 2023 08:00:00 GMT"), now()),
             Some(now() + Duration::days(7))
         );
         // Nonsense is no lifetime, and no overflow.
         assert_eq!(
-            policy(&[("cache-control", "max-age=99999999999999999999")]).fresh_until(None, now()),
+            policy(&[("cache-control", "max-age=99999999999999999999")]).fresh_until(
+                StatusCode::OK,
+                None,
+                now()
+            ),
             None
         );
+    }
+
+    #[test]
+    fn a_410_holds_without_end_unless_it_says_for_how_long() {
+        let until = |pairs: &[(&'static str, &'static str)]| {
+            policy(pairs).fresh_until(StatusCode::GONE, None, now())
+        };
+        let centuries_later = now() + Duration::days(36_500);
+        assert!(until(&[]).unwrap() > centuries_later);
+        assert!(until(&[("cache-control", "public"), ("age", "7200")]).unwrap() > centuries_later);
+        assert_eq!(
+            until(&[("cache-control", "max-age=60")]),
+            Some(now() + Duration::seconds(60))
+        );
+        assert_eq!(until(&[("expires", "0")]), None);
+        assert_eq!(until(&[("cache-control", "no-cache")]), None);
     }
 
     #[test]

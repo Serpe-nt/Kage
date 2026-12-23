@@ -36,9 +36,10 @@
 //! At most [`MAX_ASSETS`] assets and [`MAX_ASSET_BYTES`] of addresses and
 //! validators per persona, the oldest going first, in memory and in the
 //! store alike. While the store cannot be written, at most [`MAX_ASSETS`]
-//! addresses more than there are entries are remembered as changed. An address with a login in it, one longer than
-//! [`MAX_ASSET_URL_BYTES`], and an entry with a validator that is not plain
-//! text or with one of its texts too long for its column stay in memory only.
+//! addresses more than there are entries are remembered as changed. An
+//! address with a login in it, one longer than [`MAX_ASSET_URL_BYTES`], and
+//! an entry with a validator that is not plain text or with one of its texts
+//! too long for its column stay in memory only.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -540,8 +541,12 @@ impl AssetCache {
     }
 
     /// Records what a response says about an asset, whose request carried
-    /// `sent`, cookies and validators included. One that is neither a `200`
-    /// nor a `304` leaves nothing to remember, and what was goes.
+    /// `sent`, cookies and validators included. One that is neither a `200`,
+    /// a `304` nor a `410` leaves nothing to remember, and what was goes.
+    ///
+    /// A `410` is remembered as Firefox does it: while it is fresh the asset
+    /// is not asked for, and afterwards it is asked for plainly, whatever
+    /// validators the `410` had. So none is kept, and no `304` renews it.
     ///
     /// A `304` renews what is remembered: what it says anew replaces that,
     /// but for the `ETag`, which stays the stored response's. One that names
@@ -559,7 +564,8 @@ impl AssetCache {
         let named = |vary: &str| Varied::of(vary.split(','), sent, &self.key);
         let validator = |name: HeaderName| headers.get(name).cloned();
         let mut state = self.lock();
-        if status != StatusCode::OK && status != StatusCode::NOT_MODIFIED {
+        let gone = status == StatusCode::GONE;
+        if !gone && status != StatusCode::OK && status != StatusCode::NOT_MODIFIED {
             state.remove(&url);
             return;
         }
@@ -573,6 +579,11 @@ impl AssetCache {
                 state.remove(&url);
                 return;
             };
+            if entry.etag.is_none() && entry.last_modified.is_none() {
+                // Nothing the request could have named: another answer came
+                // meanwhile, such as a `410`, and this one does not renew it.
+                return;
+            }
             entry.last_modified = entry.last_modified.or(modified);
             entry.policy.update(headers);
             entry.varied = vary
@@ -581,8 +592,8 @@ impl AssetCache {
             entry
         } else {
             Entry {
-                etag: validator(ETAG),
-                last_modified: validator(LAST_MODIFIED),
+                etag: validator(ETAG).filter(|_| !gone),
+                last_modified: validator(LAST_MODIFIED).filter(|_| !gone),
                 fresh_until: None,
                 policy: Policy::of(headers),
                 varied: vary.as_deref().map(named).unwrap_or_default(),
@@ -593,7 +604,7 @@ impl AssetCache {
             .last_modified
             .as_ref()
             .and_then(|value| value.to_str().ok());
-        entry.fresh_until = entry.policy.fresh_until(modified, now);
+        entry.fresh_until = entry.policy.fresh_until(status, modified, now);
         entry.stored_at = now;
         if entry.policy.may_be_stored() && entry.is_useful(now) {
             state.insert(&url, entry);
@@ -742,6 +753,30 @@ mod tests {
 
     fn now() -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 10, 9, 12, 0, 0).unwrap()
+    }
+
+    /// Two fetches of a persona ask for one asset at once: the answer to a
+    /// request made before the `410` came does not renew the `410`.
+    #[test]
+    fn a_late_304_does_not_renew_a_410() {
+        let cache = AssetCache::default();
+        let asset = url("https://example.org/app.js");
+        let answered = |status: StatusCode, of: &[(&str, &str)]| {
+            cache.record(&asset, &asked(), status, &headers(of), now());
+        };
+        let fresh = |after: i64| {
+            matches!(
+                cache.decide(&asset, &asked(), now() + Duration::seconds(after)),
+                CacheDecision::Fresh
+            )
+        };
+        answered(StatusCode::GONE, &[("cache-control", "max-age=60")]);
+        assert!(fresh(59) && !fresh(61));
+        answered(
+            StatusCode::NOT_MODIFIED,
+            &[("cache-control", "max-age=600"), ("etag", "\"v1\"")],
+        );
+        assert!(fresh(59) && !fresh(61));
     }
 
     /// The headers of an ordinary request for a script.
@@ -949,18 +984,13 @@ mod tests {
                 // A check behind the page's back (`stale-while-revalidate`)
                 // also has a priority and a `Cache-Control` of its own,
                 // which Kage does not send.
-                let mut expected = seen.as_ref().map(|seen| {
+                let expected = seen.as_ref().map(|seen| {
                     lines(&seen.added)
                         .into_iter()
                         .filter_map(|(name, value)| Some((name?, value)))
                         .filter(|(name, _)| name.as_str().starts_with("if-"))
                         .collect::<Vec<_>>()
                 });
-                // The browser keeps a `410` and never asks again; Kage
-                // remembers no such answer and asks plainly.
-                if asset.asset == "then_410" && seen.is_none() {
-                    expected = Some(Vec::new());
-                }
                 if asks != expected {
                     differ.push(format!(
                         "{} {} {}: {asks:?}, not {expected:?}",
@@ -976,7 +1006,7 @@ mod tests {
             }
         }
         assert!(differ.is_empty(), "{}", differ.join("\n"));
-        assert!(capture.assets.len() > 100);
+        assert!(capture.assets.len() > 200);
         assert_eq!(capture.visits.len(), 4);
     }
 

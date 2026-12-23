@@ -35,6 +35,8 @@ const DAY = 86_400;
 type Answer = Readonly<Record<string, string>>;
 
 interface Case {
+  /** Of every answer that is no `304`; 200 when absent. */
+  readonly status?: number;
   readonly answer: Answer;
   /** What a `304` carries besides; the answer's own headers when absent. */
   readonly unchanged?: Answer;
@@ -129,6 +131,37 @@ for (const [name, status, answer] of TURNS) {
   CASES[`then_${name}`] = {
     answer: { 'cache-control': 'max-age=1', etag: '"e-1"' },
     second: { status, answer },
+  };
+}
+// A `410` is kept: for how long, by what it says itself? Once in place of an
+// asset the browser had, once as the first answer of all.
+const GONE: Record<string, Answer> = {
+  bare: {},
+  etag: { etag: '"e-9"' },
+  modified: { 'last-modified': MODIFIED },
+  // Eight days old: past the week that a `Last-Modified` alone gives.
+  modified_8_days_in: { date: `$date-${String(8 * DAY)}`, 'last-modified': MODIFIED },
+  bare_8_days_in: { date: `$date-${String(8 * DAY)}` },
+  max_age_too_old: { age: '7200', 'cache-control': 'max-age=3600' },
+  max_age: { 'cache-control': 'max-age=86400' },
+  max_age_over: { 'cache-control': 'max-age=1' },
+  max_age_over_etag: { 'cache-control': 'max-age=1', etag: '"e-9"' },
+  expires_later: { expires: '$date+86400' },
+  expires_past: { expires: '$date-3600' },
+  expires_past_etag: { expires: '$date-3600', etag: '"e-9"' },
+  no_cache_etag: { 'cache-control': 'no-cache', etag: '"e-9"' },
+  pragma: { pragma: 'no-cache' },
+  no_store: { 'cache-control': 'no-store' },
+  public: { 'cache-control': 'public' },
+  vary_cookie: { vary: 'Cookie' },
+  vary_cookie_etag: { vary: 'Cookie', etag: '"e-9"' },
+  vary_star: { vary: '*' },
+};
+for (const [name, answer] of Object.entries(GONE)) {
+  CASES[`gone_${name}`] = { status: 410, answer };
+  CASES[`then_gone_${name}`] = {
+    answer: { 'cache-control': 'max-age=1', etag: '"e-1"' },
+    second: { status: 410, answer },
   };
 }
 for (const vary of ['*', 'Cookie', 'Accept-Encoding', 'Origin', 'User-Agent, Cookie']) {
@@ -334,14 +367,14 @@ server.on('request', (request, response) => {
     asset: name,
     at: new Date(now).toISOString(),
     request: lines,
-    status: second?.status ?? (conditional ? 304 : 200),
+    status: second?.status ?? (conditional ? 304 : (asset.status ?? 200)),
     response: headers,
   });
   if (second !== undefined || conditional) {
     response.writeHead(second?.status ?? 304, headers).end();
     return;
   }
-  response.writeHead(200, {
+  response.writeHead(asset.status ?? 200, {
     ...headers,
     'content-type': 'text/javascript',
   });

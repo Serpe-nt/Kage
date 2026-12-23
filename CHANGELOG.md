@@ -127,8 +127,10 @@ version's date is the day, in UTC, its tag was made.
   a day; the time a response had already spent in caches (`Date`, `Age`)
   counts; a `304` renews what it names and never replaces the `ETag`; and
   `Vary` is honoured, by comparing what was sent then with what would be
-  sent now, cookies included. An answer that is neither a `200` nor a
-  `304` ends what was remembered. An asset behind a redirect is remembered
+  sent now, cookies included. An asset that answered `410` is not asked
+  for again for as long as that answer says, or at all when it does not
+  say; any other answer but a `200` and a `304` ends what was remembered.
+  An asset behind a redirect is remembered
   under its own address, no longer under the one that led there.
 - **Level 1's GREASE `encrypted_client_hello` is as long as Firefox's on
   every connection (F299).** Kage's patch to BoringSSL wrote 240 bytes

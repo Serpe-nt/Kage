@@ -486,7 +486,8 @@ impl AssetRun<'_> {
             };
             let has_asset = status == StatusCode::OK || status == StatusCode::NOT_MODIFIED;
             if !has_asset {
-                // Whatever its body: what was remembered goes.
+                // Whatever its body: what was remembered goes, or for a `410`
+                // gives way to it.
                 remember();
             }
 

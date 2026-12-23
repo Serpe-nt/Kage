@@ -360,9 +360,9 @@ impl ClientFactory {
 
     /// The client of `spec` that leaves through `proxy`. It is built on
     /// first use, with the proxy's stored cookies, and kept; what a persona
-    /// remembers of its assets is read when a fetch first wants assets. When the proxy's address or
-    /// login, or the client's identity, changed since then, the client is
-    /// rebuilt and keeps both.
+    /// remembers of its assets is read when a fetch first wants assets. When
+    /// the proxy's address or login, or the client's identity, changed since
+    /// then, the client is rebuilt and keeps both.
     ///
     /// # Errors
     ///
