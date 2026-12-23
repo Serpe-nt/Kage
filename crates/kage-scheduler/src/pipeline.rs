@@ -2254,7 +2254,7 @@ impl Pipeline {
     async fn still_reads(
         &self,
         course: &mut Course,
-        grant: Grant,
+        mut grant: Grant,
     ) -> Result<Option<Grant>, SchedulerError> {
         if course.order.scout || self.robots.own_scout {
             return Ok(Some(grant));
@@ -2288,40 +2288,28 @@ impl Pipeline {
         );
         let dispatch = grant.dispatch().clone();
         course.waited += dispatch.waited.to_std().unwrap_or(Duration::ZERO);
-        self.take_back(&dispatch, self.now()).await?;
-        grant.complete(Completion {
-            courtesy: Courtesy::NotTheSite,
-            // It reads nothing more of its own site: its visit there is
-            // over, and its seat is free for whoever makes the attempt.
-            blocked: course.site_scout == Some(persona)
+        grant.take_back().await?;
+        // Its visit is over on each site it reads nothing more of, and on
+        // each where this turn was to begin it: the seat there is free for
+        // whoever makes the attempt.
+        let barred = |site: &str, scout: Option<PersonaId>| {
+            scout == Some(persona)
                 || course
                     .former_exits
                     .iter()
-                    .any(|(site, id)| *site == course.site && *id == persona),
+                    .any(|(of, id)| of == site && *id == persona)
+        };
+        for (leg, booked) in course.legs.iter().zip(&dispatch.legs) {
+            if booked.starts_visit || barred(&leg.site, leg.scout) {
+                grant.leaves(&leg.domain);
+            }
+        }
+        grant.complete(Completion {
+            courtesy: Courtesy::NotTheSite,
+            blocked: dispatch.starts_visit || barred(&course.site, course.site_scout),
             proxy_failed: false,
         });
         Ok(None)
-    }
-
-    /// Takes back what was counted when an attempt was dispatched that
-    /// asked nothing of any site: the page of the persona's day on each of
-    /// its sites, and the breakers' trials.
-    async fn take_back(
-        &self,
-        dispatch: &Dispatch,
-        at: DateTime<Utc>,
-    ) -> Result<(), SchedulerError> {
-        let sites = std::iter::once((&dispatch.domain, dispatch.trial))
-            .chain(dispatch.legs.iter().map(|leg| (&leg.domain, leg.trial)));
-        for (domain, trial) in sites {
-            self.backend()
-                .undispatched(dispatch.persona, domain, at)
-                .await?;
-            if trial {
-                self.verdicts.end_trial(domain, false).await?;
-            }
-        }
-        Ok(())
     }
 
     /// The next attempt of a request, as work for the scheduler. A flow's
@@ -2502,16 +2490,18 @@ impl Pipeline {
     /// Makes the attempt a grant allows, settles what it means, stores it,
     /// and says what follows.
     #[allow(clippy::too_many_lines)] // One attempt from its grant to its record.
-    async fn attempt(&self, course: &mut Course, grant: Grant) -> Result<Ruling, SchedulerError> {
+    async fn attempt(
+        &self,
+        course: &mut Course,
+        mut grant: Grant,
+    ) -> Result<Ruling, SchedulerError> {
         let dispatch = grant.dispatch().clone();
         course.waited += dispatch.waited.to_std().unwrap_or(Duration::ZERO);
         let n = course.progress.attempts() + 1;
         let Some(persona) = self.backend().persona(dispatch.persona).await? else {
             // Retired between the plan and now: another persona's turn,
             // and no site was asked anything, so the trials go back.
-            for leg in dispatch.legs.iter().filter(|leg| leg.trial) {
-                self.verdicts.end_trial(&leg.domain, false).await?;
-            }
+            grant.take_back().await?;
             grant.complete(Completion {
                 courtesy: Courtesy::NotTheSite,
                 blocked: false,
@@ -2538,6 +2528,7 @@ impl Pipeline {
             vendor = tracing::field::Empty,
         );
         let started_at = self.now();
+        grant.begins();
         let running = self
             .under_way
             .until_cut(self.executor.run(&job).instrument(span.clone()));
@@ -2603,7 +2594,7 @@ impl Pipeline {
         // An attempt stopped at a redirect asked the site all the same.
         if unmade.is_some_and(|why| why != Unmade::Robots) {
             // Counted as a page when it was dispatched: taken back.
-            self.take_back(&dispatch, started_at).await?;
+            grant.take_back().await?;
         } else {
             self.settle_sites(
                 course,

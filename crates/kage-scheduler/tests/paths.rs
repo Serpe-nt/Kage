@@ -1560,6 +1560,42 @@ async fn a_domain_that_blocks_is_paused_in_the_store() {
     lab.shut_down().await;
 }
 
+/// F283: a turn that is given back leaves the persona's row in the store as
+/// it was, and one of a persona that is gone is no error.
+#[tokio::test]
+async fn a_request_taken_back_in_the_store_was_never_made() {
+    let mut lab = Lab::start(1, 149, FAST).await;
+    let persona = lab.personas[0].id;
+    // A clock reads nanoseconds, the store keeps microseconds.
+    let first = lab.now() + chrono::Duration::nanoseconds(1);
+    let second = first + chrono::Duration::seconds(5);
+    let state = async || {
+        let states = lab.store().persona_domain_state();
+        states.get(persona, SITE).await.unwrap().unwrap()
+    };
+
+    let before = lab.backend.dispatched(persona, SITE, None, first).await;
+    assert_eq!(before.unwrap(), None);
+    let read = state().await;
+    let before = lab.backend.dispatched(persona, SITE, None, second).await;
+    let before = before.unwrap();
+    assert_eq!(before, read.last_request_at);
+    lab.backend
+        .undispatched(persona, SITE, second, before)
+        .await
+        .unwrap();
+    assert_eq!(state().await, read);
+    lab.backend
+        .undispatched(persona, SITE, first, None)
+        .await
+        .unwrap();
+    assert_eq!(state().await.last_request_at, None);
+    let gone = PersonaId::new();
+    let unknown = lab.backend.undispatched(gone, SITE, first, None).await;
+    assert!(unknown.is_ok(), "{unknown:?}");
+    lab.shut_down().await;
+}
+
 #[tokio::test]
 async fn nothing_is_fetched_while_a_leak_is_on_record() {
     let mut lab = Lab::start(2, 149, FAST).await;

@@ -7,7 +7,7 @@
 //! would hold.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -24,6 +24,7 @@ use kage_core::schedule::selection::Network;
 use kage_persona::identity::{http_spec, profile_for};
 use kage_store::StoreError;
 use kage_store::repo::{HeldPersona, Lease, ResponseCacheEntry, RobotsCacheEntry};
+use tokio::sync::Notify;
 
 use crate::SchedulerError;
 use crate::backend::{Backend, CacheHit};
@@ -44,6 +45,14 @@ struct State {
     /// The pool's own plain exits, and whether each can carry traffic.
     plain_exits: Vec<(ProxyId, bool)>,
     site_exits: HashMap<String, ProxyId>,
+    /// While set, a request is counted only once this says so.
+    counting: Option<Arc<Notify>>,
+    /// While set, a site's facts are read only once this says so.
+    looking: Option<Arc<Notify>>,
+    /// While set, a request is taken back only once this says so.
+    giving_back: Option<Arc<Notify>>,
+    /// How many releases of a breaker's trial fail from now on.
+    failing_releases: u32,
     /// Every exit a site ever had, released or not.
     exits_seen: Vec<(String, ProxyId)>,
     /// The plain exits a vendor moved, each to the address of another proxy.
@@ -97,6 +106,29 @@ impl MemoryBackend {
         let mut state = self.state();
         state.plain_exits.retain(|(known, _)| *known != proxy);
         state.plain_exits.push((proxy, usable));
+    }
+
+    /// Holds every request about to be counted ([`Backend::dispatched`])
+    /// until `until` is notified, once for each; `None` holds none.
+    pub fn hold_counting(&self, until: Option<Arc<Notify>>) {
+        self.state().counting = until;
+    }
+
+    /// Holds every look at a site's facts ([`Backend::facts`]) until `until`
+    /// is notified, once for each; what is read is of the moment before.
+    pub fn hold_looking(&self, until: Option<Arc<Notify>>) {
+        self.state().looking = until;
+    }
+
+    /// Holds every request about to be taken back
+    /// ([`Backend::undispatched`]) until `until` is notified, once for each.
+    pub fn hold_giving_back(&self, until: Option<Arc<Notify>>) {
+        self.state().giving_back = until;
+    }
+
+    /// The next `count` releases of a breaker's trial fail.
+    pub fn fail_releases(&self, count: u32) {
+        self.state().failing_releases = count;
     }
 
     /// A plain exit leaves by the address of proxy `to` from now on, as
@@ -281,7 +313,15 @@ impl Backend for MemoryBackend {
     }
 
     async fn facts(&self, domain: &str) -> Result<DomainFacts, SchedulerError> {
-        Ok(self.state().facts.get(domain).cloned().unwrap_or_default())
+        let (known, held) = {
+            let state = self.state();
+            let known = state.facts.get(domain).cloned().unwrap_or_default();
+            (known, state.looking.clone())
+        };
+        if let Some(held) = held {
+            held.notified().await;
+        }
+        Ok(known)
     }
 
     async fn egress_unsafe(&self) -> Result<bool, SchedulerError> {
@@ -293,7 +333,12 @@ impl Backend for MemoryBackend {
         persona: PersonaId,
         domain: &str,
         at: DateTime<Utc>,
+        before: Option<DateTime<Utc>>,
     ) -> Result<(), SchedulerError> {
+        let held = self.state().giving_back.clone();
+        if let Some(held) = held {
+            held.notified().await;
+        }
         let mut state = self.state();
         let zone = state.personas.get(&persona).map_or_else(
             || "UTC".to_owned(),
@@ -305,7 +350,7 @@ impl Backend for MemoryBackend {
             .get_mut(domain)
             .and_then(|facts| facts.states.get_mut(&persona))
         {
-            counted.take_back_request(today);
+            counted.take_back_request(at, today, before);
         }
         Ok(())
     }
@@ -316,7 +361,11 @@ impl Backend for MemoryBackend {
         domain: &str,
         trial: Option<BreakerRules>,
         at: DateTime<Utc>,
-    ) -> Result<(), SchedulerError> {
+    ) -> Result<Option<DateTime<Utc>>, SchedulerError> {
+        let held = self.state().counting.clone();
+        if let Some(held) = held {
+            held.notified().await;
+        }
         let mut state = self.state();
         let zone = state.personas.get(&persona).map_or_else(
             || "UTC".to_owned(),
@@ -324,17 +373,18 @@ impl Backend for MemoryBackend {
         );
         let today = place::local_day(at, &zone);
         let facts = state.facts.entry(domain.to_owned()).or_default();
-        facts
+        let counted = facts
             .states
             .entry(persona)
-            .or_insert_with(|| PersonaDomainState::new(persona, domain))
-            .record_request(at, today);
+            .or_insert_with(|| PersonaDomainState::new(persona, domain));
+        let before = counted.last_request_at;
+        counted.record_request(at, today);
         if let (Some(rules), Some(breaker)) = (trial, facts.breaker.as_mut())
             && breaker.admission(at, &rules) == Admission::Trial
         {
             breaker.begin_trial(at);
         }
-        Ok(())
+        Ok(before)
     }
 
     async fn record_outcome(
@@ -384,6 +434,13 @@ impl Backend for MemoryBackend {
     }
 
     async fn breaker_release(&self, domain: &str, at: DateTime<Utc>) -> Result<(), SchedulerError> {
+        {
+            let mut state = self.state();
+            if state.failing_releases > 0 {
+                state.failing_releases -= 1;
+                return Err(SchedulerError::ShuttingDown);
+            }
+        }
         if let Some(breaker) = self
             .state()
             .facts
@@ -613,9 +670,7 @@ impl Backend for MemoryBackend {
             .state()
             .sessions
             .iter()
-            .filter(|(_, host, _, ends)| {
-                is_of(host, site) && *ends > now
-            })
+            .filter(|(_, host, _, ends)| is_of(host, site) && *ends > now)
             .map(|(key, _, persona, _)| (*key, *persona))
             .collect();
         let of_key = |key: &ApiKeyId| open.iter().filter(|(of, _)| of == key).count();

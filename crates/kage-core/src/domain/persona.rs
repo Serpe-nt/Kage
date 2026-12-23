@@ -243,9 +243,24 @@ impl PersonaDomainState {
     /// Takes back one request counted on `day`: the attempt it was
     /// counted for was never made (its context was busy, QA round three,
     /// flows-01). Nothing when the count is of another day or at zero.
-    pub fn take_back_request(&mut self, day: NaiveDate) {
+    ///
+    /// `at` is the moment it was counted with, and `before` when the
+    /// persona had last asked by then: it has asked nothing since, so it
+    /// is no reader of the domain for it (F283), unless another request
+    /// was counted meanwhile. A store keeps whole microseconds of `at`.
+    pub fn take_back_request(
+        &mut self,
+        at: DateTime<Utc>,
+        day: NaiveDate,
+        before: Option<DateTime<Utc>>,
+    ) {
         if self.counter_day == Some(day) {
             self.requests_today = self.requests_today.saturating_sub(1);
+        }
+        let same =
+            |last: DateTime<Utc>| last.signed_duration_since(at).num_microseconds() == Some(0);
+        if self.last_request_at.is_some_and(same) {
+            self.last_request_at = before;
         }
     }
 
@@ -462,16 +477,38 @@ mod tests {
         let today = NaiveDate::from_ymd_opt(2026, 11, 7).unwrap();
         let tomorrow = today.succ_opt().unwrap();
         let mut state = PersonaDomainState::new(PersonaId::new(), "example.org");
-        state.record_request(Utc::now(), today);
-        state.record_request(Utc::now(), today);
-        state.take_back_request(today);
+        let first = Utc::now();
+        let second = first + Duration::minutes(3);
+        state.record_request(first, today);
+        state.record_request(second, today);
+        state.take_back_request(second, today, Some(first));
         assert_eq!(state.requests_on(today), 1);
+        assert_eq!(state.last_request_at, Some(first));
         // Another day's count, or none, is left alone.
-        state.take_back_request(tomorrow);
+        state.take_back_request(second, tomorrow, None);
         assert_eq!(state.requests_on(today), 1);
-        state.take_back_request(today);
-        state.take_back_request(today);
+        state.take_back_request(first, today, None);
+        state.take_back_request(first, today, None);
         assert_eq!(state.requests_on(today), 0);
+        // It never asked: it is no reader of the domain (F283).
+        assert_eq!(state.last_request_at, None);
+    }
+
+    #[test]
+    fn a_request_taken_back_leaves_when_a_later_one_was_made() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 23).unwrap();
+        let counted = chrono::DateTime::from_timestamp(1_798_000_000, 123_456_789).unwrap();
+        let later = counted + Duration::microseconds(1);
+        let mut state = PersonaDomainState::new(PersonaId::new(), "example.org");
+        state.record_request(counted, today);
+        state.record_request(later, today);
+        state.take_back_request(counted, today, None);
+        assert_eq!(state.last_request_at, Some(later));
+        assert_eq!(state.requests_on(today), 1);
+        // As a store gives it back: whole microseconds.
+        state.last_request_at = chrono::DateTime::from_timestamp(1_798_000_000, 123_456_000);
+        state.take_back_request(counted, today, None);
+        assert_eq!(state.last_request_at, None);
     }
 
     #[test]

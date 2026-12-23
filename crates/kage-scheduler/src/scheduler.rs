@@ -24,6 +24,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use kage_browser::{BrowserError, Navigation};
 use kage_core::domain::{Persona, Render};
+use kage_core::ids::PersonaId;
 use kage_core::schedule::breaker::{Admission, BreakerRules};
 use kage_core::schedule::planner::{
     Completion, Decision, Dispatch, GrantId, Held as PlannerHeld, PlainDispatch, Planner,
@@ -68,6 +69,25 @@ struct Inner {
     planner: Planner,
     waiting: HashMap<Ticket, oneshot::Sender<Answer>>,
     refreshed: Option<Instant>,
+    /// What turns that nobody used were counted as: taken back before the
+    /// next pass plans.
+    unused: Vec<Booked>,
+    /// How many turns were given back, or put on that list, so far. What
+    /// was read of the store before the latest may still count it.
+    returned: u64,
+}
+
+/// What an attempt was counted as on one of its sites when it left.
+#[derive(Debug)]
+struct Booked {
+    persona: PersonaId,
+    domain: String,
+    /// When it was counted.
+    at: DateTime<Utc>,
+    /// When the persona had last asked the site before that.
+    before: Option<DateTime<Utc>>,
+    /// Whether it is the trial of the site's half-open breaker.
+    trial: bool,
 }
 
 /// See the module documentation.
@@ -89,13 +109,18 @@ impl fmt::Debug for Scheduler {
     }
 }
 
-/// One attempt that may be made now. Report its end with
-/// [`Grant::complete`]; a grant that is only dropped (its attempt was
-/// cancelled) gives the persona and its slots back and says nothing about
-/// the site.
+/// One attempt that may be made now. Say when it is about to be made with
+/// [`Grant::begins`], and report its end with [`Grant::complete`]; a grant
+/// that is only dropped (its attempt was cancelled) gives the persona and
+/// its slots back and says nothing about the site. One dropped before its
+/// attempt began asked nothing of any site: the pages it was counted as and
+/// the breakers' trials go back too, before the next pass plans, and a
+/// visit it was to begin is none (F283).
 pub struct Grant {
     dispatch: Dispatch,
     scheduler: Arc<Scheduler>,
+    booked: Vec<Booked>,
+    begun: bool,
     reported: bool,
 }
 
@@ -112,6 +137,39 @@ impl Grant {
     /// visit.
     pub const fn dispatch(&self) -> &Dispatch {
         &self.dispatch
+    }
+
+    /// The attempt is made from here on: what it was counted as stays
+    /// counted, however it ends, unless it is taken back.
+    pub const fn begins(&mut self) {
+        self.begun = true;
+    }
+
+    /// Takes back what the attempt was counted as when it left, for one
+    /// that asked nothing of any site: the page of the persona's day on
+    /// each of its sites, when it last asked there, and the breakers'
+    /// trials. What fails here, or is cut short, goes back before the next
+    /// pass plans, once the grant is dropped.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the backend fails.
+    pub async fn take_back(&mut self) -> Result<(), SchedulerError> {
+        self.begun = false;
+        // Kept here until it is done, for a caller that goes meanwhile.
+        while let Some(booked) = self.booked.last_mut() {
+            self.scheduler.unbook(booked).await?;
+            self.booked.pop();
+        }
+        self.scheduler.inner().returned += 1;
+        Ok(())
+    }
+
+    /// The persona reads no more of `domain`, a later site of the attempt:
+    /// its visit there is over.
+    pub fn leaves(&self, domain: &str) {
+        let persona = self.dispatch.persona;
+        self.scheduler.inner().planner.end_visit(persona, domain);
     }
 
     /// Reports how the attempt ended.
@@ -132,11 +190,23 @@ impl Grant {
 impl Drop for Grant {
     fn drop(&mut self) {
         if !self.reported {
+            if !self.begun {
+                let unused = std::mem::take(&mut self.booked);
+                {
+                    let mut inner = self.scheduler.inner();
+                    inner.unused.extend(unused);
+                    inner.returned += 1;
+                }
+                for leg in self.dispatch.legs.iter().filter(|leg| leg.starts_visit) {
+                    self.leaves(&leg.domain);
+                }
+            }
             self.scheduler.complete(
                 self.dispatch.grant,
                 Completion {
                     courtesy: Courtesy::NotTheSite,
-                    blocked: false,
+                    // Ends the visit.
+                    blocked: !self.begun && self.dispatch.starts_visit,
                     proxy_failed: false,
                 },
             );
@@ -229,6 +299,8 @@ impl Scheduler {
                 planner: Planner::new(rules, seed),
                 waiting: HashMap::new(),
                 refreshed: None,
+                unused: Vec::new(),
+                returned: 0,
             }),
             poke: Notify::new(),
             backend,
@@ -292,15 +364,22 @@ impl Scheduler {
         if work.plain || work.wall_ends.is_none() {
             return Ok(None);
         }
-        let domains = self.inner().planner.domains_of(work);
-        let personas = self.backend.personas().await?;
+        let (domains, returned) = {
+            let inner = self.inner();
+            (inner.planner.domains_of(work), inner.returned)
+        };
         let mut facts = HashMap::new();
         for domain in domains {
             let known = self.backend.facts(&domain).await?;
             facts.insert(domain, known);
         }
+        let personas = self.backend.personas().await?;
         let now = self.clock.now();
         let mut inner = self.inner();
+        // What was read may count a turn that came back: the plan decides.
+        if inner.returned != returned || !inner.unused.is_empty() {
+            return Ok(None);
+        }
         inner.planner.set_personas(personas);
         Ok(inner.planner.out_past_wall(now, work, &facts))
     }
@@ -391,6 +470,37 @@ impl Scheduler {
         self.poke.notify_one();
     }
 
+    /// Takes back what one site counted for an attempt that was not made:
+    /// each part once, however often this is tried.
+    async fn unbook(&self, booked: &mut Booked) -> Result<(), SchedulerError> {
+        if booked.trial {
+            self.backend
+                .breaker_release(&booked.domain, self.clock.now())
+                .await?;
+            booked.trial = false;
+        }
+        self.backend
+            .undispatched(booked.persona, &booked.domain, booked.at, booked.before)
+            .await
+    }
+
+    /// Takes back what turns that nobody used were counted as. What fails
+    /// is tried again at the next pass and stays counted until then: it
+    /// holds up nobody's work. Says how many turns had come back by then.
+    async fn settle_unused(&self) -> u64 {
+        let (unused, returned) = {
+            let mut inner = self.inner();
+            (std::mem::take(&mut inner.unused), inner.returned)
+        };
+        for mut booked in unused {
+            if let Err(error) = self.unbook(&mut booked).await {
+                tracing::warn!(%error, "a turn that nobody used could not be taken back yet");
+                self.inner().unused.push(booked);
+            }
+        }
+        returned
+    }
+
     /// One pass: shows the planner what is stored, lets it decide, and
     /// answers the callers whose work leaves or is refused.
     ///
@@ -398,6 +508,7 @@ impl Scheduler {
     ///
     /// Fails when the backend fails; nothing was decided then.
     pub async fn pass(self: &Arc<Self>) -> Result<(), SchedulerError> {
+        let returned = self.settle_unused().await;
         let stale = self
             .inner()
             .refreshed
@@ -428,6 +539,12 @@ impl Scheduler {
         let now = self.clock.now();
         let decisions = {
             let mut inner = self.inner();
+            if inner.returned != returned {
+                // A turn came back while the facts were read, which may
+                // still count it: the next pass, at once, reads them again.
+                self.poke.notify_one();
+                return Ok(());
+            }
             inner.planner.set_stop(stop);
             inner.planner.plan(now, &facts)
         };
@@ -476,39 +593,21 @@ impl Scheduler {
     /// Books an attempt that leaves and hands it to its caller.
     async fn leave(self: &Arc<Self>, dispatch: Dispatch, now: DateTime<Utc>) {
         let ticket = dispatch.work;
-        let grant = Grant {
+        let mut grant = Grant {
             dispatch,
             scheduler: Arc::clone(self),
+            booked: Vec::new(),
+            begun: false,
             reported: false,
         };
-        let dispatch = grant.dispatch();
         // Counted before the next pass plans: the daily cap and the trial
         // of a half-open breaker hold for whatever is decided next.
-        let trial = dispatch.trial.then_some(dispatch.breaker);
-        let mut counted = self
-            .backend
-            .dispatched(dispatch.persona, &dispatch.domain, trial, now)
-            .await;
-        // A flow's later sites count it as a request of their own (F101).
-        for leg in &dispatch.legs {
-            if counted.is_err() {
-                break;
-            }
-            counted = self
-                .backend
-                .dispatched(
-                    dispatch.persona,
-                    &leg.domain,
-                    leg.trial.then_some(leg.breaker),
-                    now,
-                )
-                .await;
-        }
+        let counted = self.book(&mut grant, now).await;
         let sender = self.inner().waiting.remove(&ticket);
         match (counted, sender) {
             (Ok(()), Some(sender)) => {
                 // A caller that stopped waiting drops the grant, which
-                // gives the persona back.
+                // gives the persona back and what was counted.
                 let _ = sender.send(Answer::Go(grant));
             }
             (Err(error), sender) => {
@@ -523,6 +622,31 @@ impl Scheduler {
             }
             (Ok(()), None) => drop(grant),
         }
+    }
+
+    /// Counts an attempt that leaves at `now` on its site and, for a flow,
+    /// on every later one as a request of its own (F101), and keeps on the
+    /// grant what to take back.
+    async fn book(&self, grant: &mut Grant, now: DateTime<Utc>) -> Result<(), SchedulerError> {
+        let dispatch = &grant.dispatch;
+        let own = (&dispatch.domain, dispatch.trial, dispatch.breaker);
+        let legs = dispatch.legs.iter();
+        let sites =
+            std::iter::once(own).chain(legs.map(|leg| (&leg.domain, leg.trial, leg.breaker)));
+        for (domain, trial, breaker) in sites {
+            let before = self
+                .backend
+                .dispatched(dispatch.persona, domain, trial.then_some(breaker), now)
+                .await?;
+            grant.booked.push(Booked {
+                persona: dispatch.persona,
+                domain: domain.clone(),
+                at: now,
+                before,
+                trial,
+            });
+        }
+        Ok(())
     }
 
     /// Runs the scheduler until `shutdown` resolves: a pass whenever work
@@ -545,6 +669,7 @@ impl Scheduler {
                 }
             };
             tokio::select! {
+                biased;
                 () = &mut shutdown => break,
                 () = self.poke.notified() => {}
                 () = tokio::time::sleep(pause) => {}
@@ -559,6 +684,9 @@ impl Scheduler {
                 retry_at: None,
             }));
         }
+        // No pass comes after this. A turn dropped later than now keeps its
+        // page, and its breaker's trial until that one's timeout.
+        self.settle_unused().await;
     }
 }
 
