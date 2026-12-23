@@ -541,6 +541,13 @@ version's date is the day, in UTC, its tag was made.
   Firefox such a cookie (of more than 1,024 characters) is sent nowhere, yet
   it was exported as one of `/`, and level 1 sent it to every page. The
   sidecar leaves both out now and logs how many there were.
+- **Cookies of an IPv6 host or a name with an underscore move between the
+  browser and level 1 (F368).** The sidecar refused the origin of both, so
+  level 1 never had the browser's cookies of such a site, nor the browser
+  level 1's. A `forwarder.advertise` whose name has an underscore, as a
+  compose service may, was refused at every start of a browser and works now.
+  Contract 1.16.0: an older sidecar still refuses all three, and Kage names it
+  as older as before. Upgrade the sidecars with Kage.
 
 ## [2.2.0] - 2026-12-23
 

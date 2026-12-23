@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -13,6 +15,7 @@ import {
   EXAMPLES,
   EngineNameSchema,
   ErrorCodeSchema,
+  ExportStateRequestSchema,
   FlowActionSchema,
   FlowEventSchema,
   FlowPaceSchema,
@@ -20,6 +23,7 @@ import {
   GeneratePersonaRequestSchema,
   HEALTH_PATH,
   HealthResponseSchema,
+  ImportStateRequestSchema,
   MAX_PACE_DWELL_MS,
   MAX_PACE_MIN_DWELL_MS,
   MAX_PAGE_LINKS,
@@ -27,6 +31,7 @@ import {
   NavigateRequestSchema,
   OpenContextRequestSchema,
   PageResultSchema,
+  ProxySchema,
   ScrollEndSchema,
   SelftestRequestSchema,
   contextPath,
@@ -55,6 +60,70 @@ const first = (id: string): Record<string, unknown> => {
   return structuredClone(example) as Record<string, unknown>;
 };
 
+describe('the hosts the contract takes (F368)', () => {
+  // The same table is read by the Rust test of what Kage asks with.
+  const origins = JSON.parse(
+    readFileSync(new URL('../../../../tests/fixtures/origins.json', import.meta.url), 'utf8'),
+  ) as { asked: string }[];
+
+  it('takes the origin of every page Kage asks about', () => {
+    expect(origins.length).toBeGreaterThan(0);
+    for (const { asked } of origins) {
+      for (const [schema, body] of [
+        [ExportStateRequestSchema, { origin: asked }],
+        [ImportStateRequestSchema, { origin: asked, cookies: [] }],
+      ] as const) {
+        expect(schema.safeParse(body).success, asked).toBe(true);
+      }
+    }
+  });
+
+  it('takes nothing but a scheme, a host and a port as an origin', () => {
+    for (const origin of [
+      '',
+      'shop.example',
+      'ftp://shop.example',
+      'https://',
+      'https://shop.example/',
+      'https://shop.example/cart',
+      'https://shop.example?a=1',
+      'https://shop.example#top',
+      'https://user@shop.example',
+      'https://user:pw@shop.example',
+      'https://shop.example\\cart',
+      'https://shop.example\n',
+      'https://shop.example\u0000',
+      'https://shop.example:',
+      'https://shop%2eexample',
+      'https://sh op.example',
+      'https://shop.example:99999',
+      'https://[2001:db8::1',
+      'https://2001:db8::1',
+      'https://[shop.example]',
+    ]) {
+      expect(ExportStateRequestSchema.safeParse({ origin }).success, origin).toBe(false);
+    }
+  });
+
+  it('takes a proxy whose name has an underscore, as a compose service may', () => {
+    const takes = (server: string) =>
+      ProxySchema.safeParse({ server, username: 'u', password: 'p' }).success;
+    for (const server of ['http://kage:8899', 'http://kage_server:8899', 'http://192.0.2.7:1']) {
+      expect(takes(server), server).toBe(true);
+    }
+    for (const server of [
+      'http://kage_server',
+      'http://kage:99999',
+      'http://u:p@kage:1',
+      'http://a;b:80',
+      // The pinned Firefox finds no proxy at such an address.
+      'http://[2001:db8::1]:8899',
+    ]) {
+      expect(takes(server), server).toBe(false);
+    }
+  });
+});
+
 describe('contract basics', () => {
   it('serves everything under the versioned prefix', () => {
     expect(CONTRACT_VERSION).toBe('v1');
@@ -80,9 +149,11 @@ describe('contract basics', () => {
     // browser saved (`download` of a page result, with `max_file_bytes` and `capture.file` of a
     // navigation, F225) and what a result lacks (`missing`, F266). 1.14.0 adds what draws the
     // device of a Firefox persona (`generator` of a generate request, F63, ADR 0019). 1.15.0
-    // adds what a capture could not do as asked (`capture_notes` of a page result, F333). All
-    // of it is optional in a request and additional in an answer.
-    expect(CONTRACT_SEMVER).toBe('1.15.0');
+    // adds what a capture could not do as asked (`capture_notes` of a page result, F333).
+    // 1.16.0 takes every host a web address can have in the origin of an export and an import,
+    // and an underscore in the proxy's (F368). All of it is optional in a request and
+    // additional in an answer.
+    expect(CONTRACT_SEMVER).toBe('1.16.0');
     expect(HEALTH_PATH).toBe('/v1/health');
     expect(METRICS_PATH).toBe('/v1/metrics');
     for (const endpoint of Object.values<Endpoint>(ENDPOINTS)) {

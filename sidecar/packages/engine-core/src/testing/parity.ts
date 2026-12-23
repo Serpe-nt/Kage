@@ -15,20 +15,21 @@ import { networkInterfaces, tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import type {
-  BehaviorOptions,
-  CaptureOptions,
-  ClaimedOs,
-  ConsentOptions,
-  EngineName,
-  Entry,
-  FlowEvent,
-  FlowRequest,
-  NavigateRequest,
-  OpenContextRequest,
-  PageLink,
-  PageResult,
-  SideEffect,
+import {
+  ExportStateRequestSchema,
+  type BehaviorOptions,
+  type CaptureOptions,
+  type ClaimedOs,
+  type ConsentOptions,
+  type EngineName,
+  type Entry,
+  type FlowEvent,
+  type FlowRequest,
+  type NavigateRequest,
+  type OpenContextRequest,
+  type PageLink,
+  type PageResult,
+  type SideEffect,
 } from '@kage/contract';
 import { afterAll, beforeAll, describe, expect, it as everyIt, vi } from 'vitest';
 
@@ -1278,6 +1279,29 @@ export function defineParitySuite(subject: ParitySubject): void {
             ?.includes('deep=1');
         expect(await sent('/deep/')).toBe(subject.name === 'chromium');
         expect(await sent('/cookies')).toBe(false);
+      });
+    });
+
+    it('exports and imports the cookies of an IPv6 host and of a name with an underscore (F368)', async () => {
+      await withContext('state-hosts', async (context) => {
+        for (const origin of ['http://[2001:db8::1]', 'http://my_shop.kage.test']) {
+          await go(context, `${origin}/set-cookies`);
+          const asked = ExportStateRequestSchema.parse({ origin });
+          const { cookies } = await context.exportState(asked);
+          const [cookie = never()] = cookies.filter(({ name }) => name === 'session_only');
+          // An address in its brackets, as Rust reads and writes it here.
+          expect(cookie).toMatchObject({ domain: new URL(origin).hostname, host_only: true });
+          const renewed = [{ ...cookie, value: 's2' }];
+          expect(await context.importState({ origin, cookies: renewed })).toEqual({
+            imported: 1,
+            rejected: [],
+          });
+          const echoed = await go(context, `${origin}/cookies`, {
+            capture: { ...NO_CAPTURE, raw: true },
+          });
+          const sent = (JSON.parse(echoed.raw_body?.data ?? '{}') as { cookie: string }).cookie;
+          expect(sent.split('; ').sort()).toEqual(['persistent=p1', 'session_only=s2']);
+        }
       });
     });
 

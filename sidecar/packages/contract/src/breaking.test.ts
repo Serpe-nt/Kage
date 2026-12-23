@@ -431,7 +431,7 @@ describe('findBreakingChanges', () => {
     delete schemas['PageLink'];
     delete schemas['ScrollEnd'];
     before.info['version'] = '1.2.0';
-    expect(now.info['version']).toBe('1.15.0');
+    expect(now.info['version']).toBe('1.16.0');
     const current = now.components['schemas'] as Record<string, JsonObject>;
     // Asked for with optional fields only, so that a caller of 1.2.0 is still served.
     for (const [name, fields] of [
@@ -747,6 +747,30 @@ describe('findBreakingChanges', () => {
     expect(properties(page)).toHaveProperty('capture_notes');
     expect(page['required'] ?? []).not.toContain('capture_notes');
     expect(checkBreaking(before, now)).toEqual({ changes: [], majorBumped: false, ok: true });
+  });
+
+  it('takes the hosts of 1.16.0 as nothing a caller of before notices (F368)', () => {
+    const now = buildOpenApiDocument();
+    // The document as it was before: each of the three had a pattern.
+    const before = structuredClone(now);
+    const schemas = before.components['schemas'] as Record<string, JsonObject>;
+    for (const [name, field, pattern] of [
+      ['ExportStateRequest', 'origin', '^https?:\\/\\/[A-Za-z0-9.-]+(:\\d{1,5})?$'],
+      ['ImportStateRequest', 'origin', '^https?:\\/\\/[A-Za-z0-9.-]+(:\\d{1,5})?$'],
+      ['Proxy', 'server', '^http:\\/\\/[A-Za-z0-9.-]+:\\d{1,5}$'],
+    ] as const) {
+      const old = properties(schemas[name])[field] ?? {};
+      expect(old).toMatchObject({ type: 'string' });
+      expect(old).not.toHaveProperty('pattern');
+      old['pattern'] = pattern;
+    }
+    before.info['version'] = '1.15.0';
+    expect(checkBreaking(before, now)).toEqual({ changes: [], majorBumped: false, ok: true });
+    // Another pattern in its place would have been a breaking change.
+    const patterns = findBreakingChanges(now, before).filter(
+      (change) => change.what === 'pattern changed',
+    );
+    expect(patterns).toHaveLength(3);
   });
 
   it('compares a schema used twice only once per direction', () => {

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Kage browser sidecar",
-    "version": "1.15.0",
+    "version": "1.16.0",
     "description": "Internal contract between Kage and its browser sidecars (spec §10.2). Generated from the zod schemas in sidecar/packages/contract; do not edit by hand. Regenerate with `just openapi`.",
     "license": {
       "name": "MIT OR Apache-2.0",
@@ -1953,7 +1953,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 255,
-            "description": "The host that set the cookie, or its `Domain` attribute. Lower case, no leading dot."
+            "description": "The host that set the cookie, or its `Domain` attribute. Lower case, no leading dot, an IPv6 address in its brackets."
           },
           "host_only": {
             "type": "boolean",
@@ -2306,8 +2306,7 @@
           "origin": {
             "type": "string",
             "maxLength": 300,
-            "pattern": "^https?:\\/\\/[A-Za-z0-9.-]+(:\\d{1,5})?$",
-            "description": "The origin whose state is exported, for example `https://example.org`."
+            "description": "The origin whose state is exported, for example `https://example.org`: a scheme, a host and an optional port. Any host a web address can have (since 1.16.0; an IPv6 address or a name with an underscore was refused before)."
           },
           "include_storage": {
             "description": "Also export `localStorage` and `sessionStorage`; default false.",
@@ -3623,8 +3622,7 @@
           "origin": {
             "type": "string",
             "maxLength": 300,
-            "pattern": "^https?:\\/\\/[A-Za-z0-9.-]+(:\\d{1,5})?$",
-            "description": "The origin the cookies belong to. A cookie for another site is refused."
+            "description": "The origin the cookies belong to, written as for an export. A cookie for another site is refused."
           },
           "cookies": {
             "maxItems": 3000,
@@ -5130,8 +5128,7 @@
         "properties": {
           "server": {
             "type": "string",
-            "pattern": "^http:\\/\\/[A-Za-z0-9.-]+:\\d{1,5}$",
-            "description": "The proxy as `http://host:port`. HTTP CONNECT only."
+            "description": "The proxy as `http://host:port`, its host a name or an IPv4 address. HTTP CONNECT only."
           },
           "username": {
             "type": "string",
