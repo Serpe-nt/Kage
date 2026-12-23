@@ -160,11 +160,15 @@ pub enum NoDocument {
 /// failure of the persona or of its path, and another persona would get
 /// the same.
 pub fn no_document(page: &PageResult) -> Option<NoDocument> {
-    let aborted = page
+    let message = page
         .error
         .as_ref()
-        .is_some_and(|error| error.code == NavigationErrorCode::Aborted);
-    if !aborted {
+        .filter(|error| error.code == NavigationErrorCode::Aborted)
+        .map(|error| error.message.to_ascii_lowercase())?;
+    // The sidecar's words, and its driver's, for a tab that was gone before
+    // its page was loaded and read: whatever the site answered, nobody saw
+    // what it holds.
+    if message.contains("the tab closed") || message.contains("has been closed") {
         return None;
     }
     // Chrome breaks a load off at a `304` it kept no page for as it does
@@ -184,12 +188,7 @@ pub fn no_document(page: &PageResult) -> Option<NoDocument> {
     });
     // A load the browser turned into a download says so, in the driver's
     // words (a typed address, F120).
-    let said = page.error.as_ref().is_some_and(|error| {
-        error
-            .message
-            .to_ascii_lowercase()
-            .contains("download is starting")
-    });
+    let said = message.contains("download is starting");
     // The sidecar's signature of a click the browser answered by saving a
     // file: no status, no entry report, the click made (`NoPage`).
     let clicked_to_nothing = page.status.is_none()
@@ -809,6 +808,21 @@ mod tests {
         let mut loaded = page();
         loaded.status = Some(204);
         assert_eq!(no_document(&loaded), None);
+        // A tab that closed before its page was read, whatever the answer
+        // was: of a page the browser kept, or with nothing read after a click.
+        for message in [
+            "the tab closed: the page could not be read",
+            "page.goto: Target page, context or browser has been closed",
+        ] {
+            for mut closed in [aborted(Some(304)), clicked.clone(), typed.clone()] {
+                if let Some(error) = closed.error.as_mut() {
+                    error.message = message.to_owned();
+                }
+                assert_eq!(no_document(&closed), None, "{message}");
+                let reason = page_failure(&closed).map(|failure| failure.reason);
+                assert_eq!(reason, Some("aborted"), "{message}");
+            }
+        }
 
         // What the classifier looks at: a capture without the document has
         // none, nor has an answer of no content, and a page has one.

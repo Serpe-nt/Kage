@@ -2239,6 +2239,17 @@ describe('the tab a request runs in (F96)', () => {
     expect(pending).toEqual({ whole: [site('/a/shown'), site('/a/2')], dropped: 0 });
   });
 
+  it('reports a tab that closed while its page was read, not an empty page', async () => {
+    const { session: on, tabs } = session();
+    tabs.whileRead = () => {
+      tabs.reports('close', undefined);
+    };
+    expect(await navigate(on, site('/a'), { capture })).toMatchObject({
+      dom_html: null,
+      error: { code: 'aborted', message: expect.stringContaining('closed') as string },
+    });
+  });
+
   it('keeps the bodies of the page a capture reads, however often it is loaded anew meanwhile', async () => {
     for (const loads of [1, 2, 3]) {
       const { session: on, tabs } = session();

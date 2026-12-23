@@ -235,7 +235,7 @@ export interface DriverPage {
     listener: (request: DriverRequest) => void,
   ): unknown;
   on(event: 'response', listener: (response: DriverResponse) => void): unknown;
-  on(event: 'domcontentloaded' | 'load' | 'crash', listener: () => void): unknown;
+  on(event: 'domcontentloaded' | 'load' | 'crash' | 'close', listener: () => void): unknown;
   on(event: 'download', listener: (download: DriverDownload) => void): unknown;
   /**
    * A frame shows another address: a document the browser put there, one it
@@ -432,7 +432,7 @@ const ARTIFACT_READS = 2;
 /** Why the open page answers no read any more (F103). */
 interface Unanswering {
   /** How the request reports it. */
-  readonly code: 'timeout' | 'navigation_failed';
+  readonly code: 'timeout' | 'navigation_failed' | 'aborted';
   readonly message: string;
 }
 
@@ -2337,6 +2337,19 @@ export class PageSession {
           this.stopAnswering({
             code: 'navigation_failed',
             message: 'the renderer of the page crashed: the page could not be read',
+          });
+        }
+      }),
+    );
+    // Nor does a tab that is gone, by itself or with its browser: what was
+    // not read of it is missing, not empty.
+    page.on(
+      'close',
+      heard(() => {
+        if (live()) {
+          this.stopAnswering({
+            code: 'aborted',
+            message: 'the tab closed: the page could not be read',
           });
         }
       }),
