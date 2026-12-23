@@ -827,7 +827,9 @@ its `error` says `expired: waiting`.
 `POST /v1/jobs/{id}/cancel` ends it earlier: what waits is cancelled at
 once, the page that is being fetched is finished, and nothing more is
 begun. That holds for a job that is queued behind `jobs.max_running` or
-paused too: it is ended within a moment, whatever the running jobs do.
+paused too: it is ended within a moment, whatever the running jobs do. Only
+a job that is `paused` for `error` (a failure inside Kage) ends at its next
+try, half a minute after the failure.
 An item that waited with a request (its site paused, its visitor away)
 ends that request with it: `GET /v1/results/{id}` answers `200` with
 `provider_error` and the item's reason (`cancelled`, `expired: …`,

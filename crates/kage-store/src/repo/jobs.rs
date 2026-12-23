@@ -649,7 +649,10 @@ impl JobRepo<'_> {
     /// Claims up to `limit` jobs that nobody works: queued ones, and
     /// running or paused ones whose worker's lease ran out, oldest first,
     /// each under a lease until `lease_until`. A paused job is left alone
-    /// until what it waits for is over, unless it was cancelled meanwhile.
+    /// until what it waits for is over, unless it was cancelled or its
+    /// deadline came meanwhile; one whose last run failed inside (`release`
+    /// with `error`) is left until its time all the same, so that a run that
+    /// fails each time is not repeated without a pause (F362).
     /// Rows another worker is claiming or writing at this moment are
     /// skipped, not waited for. A queued job becomes `running`. `worker` is
     /// the token of this claim, which every job it takes carries from now
@@ -677,6 +680,8 @@ impl JobRepo<'_> {
                    AND (lease_until IS NULL OR lease_until <= $2)
                    AND (state <> 'paused' OR cancel_requested OR paused_until IS NULL
                         OR paused_until <= $2 OR deadline <= $2)
+                   AND (paused_reason IS DISTINCT FROM 'error' OR paused_until IS NULL
+                        OR paused_until <= $2)
                  ORDER BY created_at, id
                  LIMIT $4
                  FOR UPDATE SKIP LOCKED)

@@ -247,6 +247,10 @@ version's date is the day, in UTC, its tag was made.
   reads those of its own site from an index: 0.3 ms and 4 ms. Migration
   0029 builds an index on `job_items`, beside the server's writes: 0.1 s
   for 300 000 items.
+- **A job that is late or cancelled is not tried again without a pause after
+  a failure inside Kage (F362).** With a free place, such a job was taken up
+  again at once each time, and logged an error each time. It now waits its
+  30 seconds, as any other job does.
 - **One cookie with a very long name no longer keeps a whole jar from being
   saved (F319).** Postgres refuses an index entry of more than 2704 bytes,
   and a cookie's name alone may have 4096. A cookie whose domain, path and

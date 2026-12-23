@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs\n             SET lease_until = $3, worker = $1, started_at = COALESCE(started_at, $2),\n                 state = CASE WHEN state = 'queued' THEN 'running' ELSE state END\n             WHERE id IN (\n                 SELECT id FROM jobs\n                 WHERE state IN ('queued', 'running', 'paused')\n                   AND (lease_until IS NULL OR lease_until <= $2)\n                   AND (state <> 'paused' OR cancel_requested OR paused_until IS NULL\n                        OR paused_until <= $2 OR deadline <= $2)\n                 ORDER BY created_at, id\n                 LIMIT $4\n                 FOR UPDATE SKIP LOCKED)\n             RETURNING id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,\n                       idempotency_until, origin, webhook_url, webhook_secret, items_total,\n                       items_succeeded, items_failed, items_cancelled, cancel_requested, error,\n                       deadline, paused_until, paused_reason, created_at, started_at, finished_at",
+  "query": "UPDATE jobs\n             SET lease_until = $3, worker = $1, started_at = COALESCE(started_at, $2),\n                 state = CASE WHEN state = 'queued' THEN 'running' ELSE state END\n             WHERE id IN (\n                 SELECT id FROM jobs\n                 WHERE state IN ('queued', 'running', 'paused')\n                   AND (lease_until IS NULL OR lease_until <= $2)\n                   AND (state <> 'paused' OR cancel_requested OR paused_until IS NULL\n                        OR paused_until <= $2 OR deadline <= $2)\n                   AND (paused_reason IS DISTINCT FROM 'error' OR paused_until IS NULL\n                        OR paused_until <= $2)\n                 ORDER BY created_at, id\n                 LIMIT $4\n                 FOR UPDATE SKIP LOCKED)\n             RETURNING id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,\n                       idempotency_until, origin, webhook_url, webhook_secret, items_total,\n                       items_succeeded, items_failed, items_cancelled, cancel_requested, error,\n                       deadline, paused_until, paused_reason, created_at, started_at, finished_at",
   "describe": {
     "columns": [
       {
@@ -291,5 +291,5 @@
       true
     ]
   },
-  "hash": "97564db8709df0a29a9580bedf948ed1539f869f434e9c7bcd67036d26c8ec88"
+  "hash": "624c79b8159e7ad7de8fbc8fb03e4658b0d01843c4f4929057d40f99a6e9a7d6"
 }

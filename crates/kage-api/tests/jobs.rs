@@ -3158,6 +3158,47 @@ async fn a_carried_fetch_ends_at_its_jobs_deadline_unless_its_page_is_being_read
     api.shut_down().await;
 }
 
+/// F362: a flow that is told to wait an hour, and whose worker then failed
+/// inside, is given back for the hour with what it waits for, not with the
+/// failure: a cancel ends it at once, as any job that waits.
+#[tokio::test]
+async fn a_flow_that_waits_after_a_failed_run_is_cancelled_at_once() {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    let token = api.key(&[Scope::Jobs]).await;
+    let flow = json!({
+        "type": "flow", "level": 3,
+        "actions": [{ "action": "goto", "url": Api::url("/visit/1") }],
+    });
+    let created = api.post(&token, "/v1/jobs", &flow).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    let job = created.json()["id"].as_str().unwrap().to_owned();
+    for change in [
+        "UPDATE job_items SET waits_for = 'no_persona', not_before = now() + interval '1 hour'
+         WHERE job_id = $1::uuid",
+        "UPDATE jobs SET state = 'paused', paused_reason = 'error',
+                paused_until = now() - interval '1 second' WHERE id = $1::uuid",
+    ] {
+        let changed = sqlx::query(change).bind(&job);
+        changed.execute(api.lab.store().pool()).await.unwrap();
+    }
+    let work = api.work();
+    let waits = |job: &Value| {
+        let until = job["paused"]["until"].as_str().unwrap_or_default();
+        until
+            .parse::<DateTime<Utc>>()
+            .is_ok_and(|until| until > Utc::now())
+    };
+    let paused = api.job_until(&token, &job, waits).await;
+    assert_eq!(paused["paused"]["reason"], "no_persona", "{paused}");
+    let cancel = format!("/v1/jobs/{job}/cancel");
+    let cancelled = api.post(&token, &cancel, &json!({})).await;
+    assert!(cancelled.status.is_success(), "{:?}", cancelled.json());
+    let done = api.job_until(&token, &job, ended).await;
+    assert_eq!(done["state"], "cancelled", "{done}");
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// F323: a flow goes to a second site; its server went away once the attempt
 /// was stored, and its key was disabled before the next one began. Its
 /// request ends with the flow's steps known, so that the page of the second
