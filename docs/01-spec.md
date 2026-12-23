@@ -3202,7 +3202,8 @@ saved and showed nothing of is no empty page, and turns nobody away).
 Each file is a typed navigation through the scheduler in the scout's
 browser, `/sitemap.xml` and what an index names of the same site, at most
 `crawl.max_sitemaps` (10) files per site (up to 1000 further ones are
-listed as `not_read`) and `crawl.max_sitemap_urls`
+listed as `not_read`; one whose address is longer than a request may name
+is not listed) and `crawl.max_sitemap_urls`
 (50 000) addresses per file, in the scout's own window (the sidecar
 returns the file as the server sent it, `capture.raw`). At level 0 the
 plain client asks for each file from the site's plain exit (§25), and the
@@ -3232,7 +3233,11 @@ asked for (`report` or `enforce`, §14) and the crawl reads sitemaps, the
 file is read first, by the same scout, and listed with the sitemaps: the
 `Sitemap:` lines of the same site take the place of the guess
 `/sitemap.xml`, which is asked for only when the file names none or
-there is no file. Where a site's file is enforced, an address the file is
+there is no file. Every file it names counts towards
+`crawl.max_sitemaps`, a `robots.txt` of another origin of the site too,
+and so does what that one names. The file of a seed's origin itself counts
+only where an index names further files. Where a site's file is enforced,
+an address the file is
 known to disallow never becomes a page of the crawl: no item, no request,
 no page of the budget, counted as `skipped.robots_denied`. Nor is a
 sitemap the file disallows asked for: the guess `/sitemap.xml`, a file a

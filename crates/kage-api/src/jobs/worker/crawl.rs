@@ -65,7 +65,7 @@ use super::{
     WorkError, default_wait, error_of, later, page_lifts_alone, put_back, waits_alone,
 };
 use crate::error::ErrorCode;
-use crate::fetch::request::RobotsField;
+use crate::fetch::request::{MAX_URL_BYTES, RobotsField};
 use crate::fetch::result::ScrollEndField;
 use crate::jobs::crawl::{
     CrawlItemView, CrawlRules, Flight, Kept, LinksView, NearDuplicateView, ReachedField,
@@ -451,17 +451,25 @@ struct SiteFiles<'a> {
     site: &'a str,
     /// The address of every file listed, of any site.
     known: HashSet<String>,
-    /// How many files of the site are listed, and how many of them are a
-    /// `robots.txt` or are not read.
+    /// The `robots.txt` of every seed's origin, which the crawl lists by
+    /// itself.
+    own: HashSet<String>,
+    /// How many files of the site are listed, and how many of them are the
+    /// crawl's own or are not read.
     all: usize,
     robots: usize,
     not_read: usize,
 }
 
 impl<'a> SiteFiles<'a> {
-    fn open(sitemaps: &'a mut Vec<SitemapView>, site: &'a str) -> Self {
+    fn open(sitemaps: &'a mut Vec<SitemapView>, site: &'a str, seeds: &[Url]) -> Self {
         let mut files = Self {
             known: HashSet::with_capacity(sitemaps.len()),
+            own: seeds
+                .iter()
+                .filter_map(|seed| seed.join(ROBOTS_PATH).ok())
+                .map(String::from)
+                .collect(),
             site,
             all: 0,
             robots: 0,
@@ -481,19 +489,25 @@ impl<'a> SiteFiles<'a> {
         let one = &self.sitemaps[at];
         if one.site == self.site {
             self.all += 1;
-            self.robots += usize::from(one.url.ends_with(ROBOTS_PATH));
+            self.robots += usize::from(self.own.contains(&one.url));
             self.not_read += usize::from(one.state == NOT_READ);
         }
         self.known.insert(one.url.clone());
     }
 
-    /// How many files of the site are listed, its `robots.txt` not counted.
-    const fn sitemaps(&self) -> usize {
-        self.all - self.robots
+    /// How many files of the site are listed beside the crawl's own, of
+    /// which a site has at most `most` too.
+    fn named(&self, most: usize) -> usize {
+        self.all - self.robots.min(most)
     }
 
-    /// Lists a file of the site in a state, unless the list has it.
+    /// Lists a file of the site in a state, unless the list has it. One
+    /// whose address no request can be made for is not read and not listed.
     fn add(&mut self, url: &Url, state: &str) -> bool {
+        if url.as_str().len() > MAX_URL_BYTES {
+            self.not_read += 1;
+            return false;
+        }
         if self.known.contains(url.as_str()) {
             return false;
         }
@@ -527,12 +541,12 @@ impl<'a> SiteFiles<'a> {
         taken
     }
 
-    /// Lists sitemaps to be read until the site has `most` of them, its
-    /// `robots.txt` not counted, and says how many were listed.
+    /// Lists files to be read until the site has `most` of them beside the
+    /// crawl's own, and says how many were listed.
     fn add_named<'u>(&mut self, urls: impl IntoIterator<Item = &'u Url>, most: usize) -> u64 {
         let mut named = 0;
         for url in urls {
-            if self.sitemaps() >= most {
+            if self.named(most) >= most {
                 break;
             }
             if site::of(url).as_deref() == Some(self.site) && self.add(url, WAITING) {
@@ -1215,7 +1229,7 @@ impl Crawl {
             // crawl: no item, no page of the budget, counted as skipped
             // (F139: it failed `invalid_url` and took a page of
             // `max_pages` without one request).
-            if url.as_str().len() > crate::fetch::request::MAX_URL_BYTES {
+            if url.as_str().len() > MAX_URL_BYTES {
                 self.frontier.unrequestable(pick.entry);
                 self.persist(runner).await?;
                 continue;
@@ -1691,8 +1705,9 @@ impl Crawl {
             }
             sitemap::Kind::Index => {
                 let most = usize::try_from(config.max_sitemaps).unwrap_or(usize::MAX);
-                let taken = SiteFiles::open(&mut self.kept.progress.sitemaps, site)
-                    .add_index(read.entries.iter().map(|entry| &entry.url), most);
+                let taken =
+                    SiteFiles::open(&mut self.kept.progress.sitemaps, site, &self.rules.seeds)
+                        .add_index(read.entries.iter().map(|entry| &entry.url), most);
                 self.note_sitemap(file, "index", taken);
             }
         }
@@ -1704,7 +1719,8 @@ impl Crawl {
     fn add_sitemaps(&mut self, runner: &Runner, site: &str, urls: &[Url]) -> u64 {
         let most =
             usize::try_from(runner.work.state.config().crawl.max_sitemaps).unwrap_or(usize::MAX);
-        SiteFiles::open(&mut self.kept.progress.sitemaps, site).add_named(urls, most)
+        SiteFiles::open(&mut self.kept.progress.sitemaps, site, &self.rules.seeds)
+            .add_named(urls, most)
     }
 
     /// Takes the `robots.txt` of a seed's origin that came back: the
@@ -2518,8 +2534,8 @@ mod tests {
     use url::Url;
 
     use super::{
-        Came, NOT_READ, NOT_READ_LISTED, SiteFiles, SitemapView, TabLanding, WAITING, entry_at,
-        entry_of, next_to_send, position, scroll_of, tab_after,
+        Came, MAX_URL_BYTES, NOT_READ, NOT_READ_LISTED, SiteFiles, SitemapView, TabLanding,
+        WAITING, entry_at, entry_of, next_to_send, position, scroll_of, tab_after,
     };
 
     thread_local! {
@@ -2542,6 +2558,7 @@ mod tests {
 
     #[test]
     fn an_index_lists_each_file_of_its_site_once_and_the_first_are_read() {
+        let seeds = addresses(&["https://example.org/"]);
         let mut sitemaps = vec![
             listed("example.org", "https://example.org/robots.txt", "read"),
             listed("other.example", "https://other.example/a.xml", WAITING),
@@ -2557,7 +2574,7 @@ mod tests {
             "https://example.org/c.xml",
         ]);
         // The site's robots.txt is one of its files here.
-        let taken = SiteFiles::open(&mut sitemaps, "example.org").add_index(&urls, 4);
+        let taken = SiteFiles::open(&mut sitemaps, "example.org", &seeds).add_index(&urls, 4);
         assert_eq!(taken, 3);
         assert_eq!(
             sitemaps[3..],
@@ -2571,6 +2588,7 @@ mod tests {
 
     #[test]
     fn what_a_robots_txt_names_is_listed_until_the_site_has_enough() {
+        let seeds = addresses(&["https://example.org/"]);
         let mut sitemaps = vec![listed(
             "example.org",
             "https://example.org/robots.txt",
@@ -2584,7 +2602,7 @@ mod tests {
             "https://example.org/c.xml",
         ]);
         // Here the robots.txt itself does not count.
-        let named = SiteFiles::open(&mut sitemaps, "example.org").add_named(&urls, 2);
+        let named = SiteFiles::open(&mut sitemaps, "example.org", &seeds).add_named(&urls, 2);
         assert_eq!(named, 2);
         assert_eq!(
             sitemaps[1..],
@@ -2593,12 +2611,13 @@ mod tests {
                 listed("example.org", "https://example.org/b.xml", WAITING),
             ]
         );
-        let again = SiteFiles::open(&mut sitemaps, "example.org").add_named(&urls, 2);
+        let again = SiteFiles::open(&mut sitemaps, "example.org", &seeds).add_named(&urls, 2);
         assert_eq!((again, sitemaps.len()), (0, 3));
     }
 
     #[test]
     fn what_a_site_has_beyond_its_limit_is_listed_up_to_an_end() {
+        let seeds = addresses(&["https://example.org/"]);
         let index = |name: &str| -> Vec<Url> {
             (0..NOT_READ_LISTED * 2)
                 .map(|n| Url::parse(&format!("https://example.org/{name}/{n}.xml")).unwrap())
@@ -2606,7 +2625,8 @@ mod tests {
         };
         let mut sitemaps = Vec::new();
         LOOKED_AT.set(0);
-        let taken = SiteFiles::open(&mut sitemaps, "example.org").add_index(&index("a"), 10);
+        let taken =
+            SiteFiles::open(&mut sitemaps, "example.org", &seeds).add_index(&index("a"), 10);
         let most = NOT_READ_LISTED + 10;
         assert_eq!(sitemaps.len(), most);
         assert_eq!(usize::try_from(taken).unwrap(), most);
@@ -2621,18 +2641,89 @@ mod tests {
         let robots: Vec<Url> = (0..NOT_READ_LISTED * 2)
             .map(|n| Url::parse(&format!("https://example.org/{n}/robots.txt")).unwrap())
             .collect();
-        SiteFiles::open(&mut named, "example.org").add_index(&robots, 10);
+        SiteFiles::open(&mut named, "example.org", &seeds).add_index(&robots, 10);
         assert_eq!(named.len(), most);
 
         // A further index of the site adds nothing, one of another site its
         // own files; each looks at what is listed once.
         LOOKED_AT.set(0);
-        let more = SiteFiles::open(&mut sitemaps, "example.org").add_index(&index("b"), 10);
+        let more = SiteFiles::open(&mut sitemaps, "example.org", &seeds).add_index(&index("b"), 10);
         assert_eq!((more, sitemaps.len(), LOOKED_AT.get()), (0, most, most));
         LOOKED_AT.set(0);
         let other = addresses(&["https://other.example/a.xml"]);
-        let more = SiteFiles::open(&mut sitemaps, "other.example").add_index(&other, 10);
+        let more = SiteFiles::open(&mut sitemaps, "other.example", &seeds).add_index(&other, 10);
         assert_eq!((more, LOOKED_AT.get()), (1, most + 1));
+    }
+
+    #[test]
+    fn every_file_a_site_names_counts_and_the_crawls_own_do_not() {
+        let own = "https://example.org/robots.txt";
+        let seeds = addresses(&["https://example.org/a", "https://shop.example.org/"]);
+        let mut sitemaps = vec![
+            listed("example.org", own, "read"),
+            listed("example.org", "https://shop.example.org/robots.txt", "read"),
+        ];
+        let named = |sitemaps: &mut Vec<SitemapView>, urls: &[&str]| {
+            SiteFiles::open(sitemaps, "example.org", &seeds).add_named(&addresses(urls), 3)
+        };
+        // Its own address and another site's list nothing.
+        let first = [own, "https://other.example/robots.txt"];
+        assert_eq!(named(&mut sitemaps, &first), 0);
+        let of_a_host = [
+            "https://maps.example.org/robots.txt",
+            "https://example.org/a/robots.txt",
+        ];
+        assert_eq!(named(&mut sitemaps, &of_a_host), 2);
+        let further = [
+            "https://example.org/robots.txt?a",
+            "https://news.example.org/robots.txt",
+        ];
+        assert_eq!(named(&mut sitemaps, &further), 1);
+        assert_eq!(named(&mut sitemaps, &["https://example.org/b.xml"]), 0);
+        assert_eq!(sitemaps.len(), 5);
+
+        // A site has at most as many of the crawl's own.
+        let seeds: Vec<Url> = (0..9)
+            .map(|n| Url::parse(&format!("https://h{n}.example.org/")).unwrap())
+            .collect();
+        let robots: Vec<Url> = seeds
+            .iter()
+            .map(|seed| seed.join("/robots.txt").unwrap())
+            .collect();
+        let mut sitemaps = Vec::new();
+        SiteFiles::open(&mut sitemaps, "example.org", &seeds).add_named(&robots, 3);
+        assert_eq!(sitemaps.len(), 6);
+    }
+
+    #[test]
+    fn a_file_no_request_can_be_made_for_is_not_listed() {
+        let seeds = addresses(&["https://example.org/"]);
+        let long = |bytes: usize| {
+            let start = "https://example.org/";
+            Url::parse(&format!("{start}{}", "a".repeat(bytes - start.len()))).unwrap()
+        };
+        let urls = [long(MAX_URL_BYTES + 1), long(MAX_URL_BYTES)];
+        let mut sitemaps = Vec::new();
+        let mut files = SiteFiles::open(&mut sitemaps, "example.org", &seeds);
+        assert_eq!(files.add_index(&urls, 1), 1);
+        assert_eq!((files.all, files.not_read), (1, 1));
+        assert_eq!(files.add_named(&urls[..1], 5), 0);
+        assert_eq!(sitemaps.len(), 1);
+        assert_eq!(sitemaps[0].url.len(), MAX_URL_BYTES);
+        assert_eq!(sitemaps[0].state, WAITING);
+
+        // It is one of those that are not read.
+        let mut urls = vec![long(MAX_URL_BYTES + 1); NOT_READ_LISTED - 1];
+        urls.extend(addresses(&[
+            "https://example.org/a",
+            "https://example.org/b",
+        ]));
+        let mut files = SiteFiles::open(&mut sitemaps, "example.org", &seeds);
+        assert_eq!(files.add_index(&urls, 1), 1);
+        assert_eq!(
+            sitemaps[1..],
+            [listed("example.org", "https://example.org/a", NOT_READ)]
+        );
     }
 
     /// Review of #109: the page to send again is the first that does not
