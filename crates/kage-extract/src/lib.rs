@@ -55,8 +55,9 @@ pub enum Truncated {
     /// The body was cut at `max_body_bytes` (spec §9): the document is
     /// its first part.
     MaxBodyBytes,
-    /// The parse stopped at its time (F147): the document is what was
-    /// parsed until then.
+    /// The parse stopped before the end of the page, at its time (F147) or
+    /// because its tree held more than the page has bytes: the document is
+    /// what was parsed until then.
     ParseTime,
     /// What is extracted reached the most an extraction holds: the
     /// document is whole.
@@ -157,8 +158,8 @@ pub struct Extract {
     /// is a page scripts would have filled, or a wall.
     pub thin_content: bool,
     /// Why this is not the whole document, when it is not: its body was
-    /// cut, its parse stopped at its time, or the extraction reached the
-    /// most it holds. `None` for a whole one.
+    /// cut, its parse stopped before its end, or the extraction reached
+    /// the most it holds. `None` for a whole one.
     #[serde(default)]
     pub truncated: Option<Truncated>,
 }

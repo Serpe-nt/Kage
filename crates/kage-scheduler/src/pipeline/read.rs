@@ -27,8 +27,8 @@ pub(super) struct Reading {
     /// Whether the extraction found next to nothing.
     pub thin: bool,
     /// Whether the document read was not the whole page: its body was cut
-    /// at `max_body_bytes` (F122), or its parse stopped at its time
-    /// (F147). Such a page is not put into the cache.
+    /// at `max_body_bytes` (F122), or its parse stopped before its
+    /// end (F147). Such a page is not put into the cache.
     pub cut: bool,
 }
 

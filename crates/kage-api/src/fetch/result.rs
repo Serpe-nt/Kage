@@ -748,9 +748,10 @@ pub(crate) enum TruncatedField {
     /// The body was cut at `max_body_bytes`: the document is its first
     /// part.
     MaxBodyBytes,
-    /// The parse of the page stopped at its time (ten seconds; a page
-    /// nested hundreds of thousands of elements deep): the document is what
-    /// was parsed until then.
+    /// The parse of the page stopped before its end, at its time (ten
+    /// seconds; a page nested hundreds of thousands of elements deep) or
+    /// because its tree held more than the page has bytes: the document is
+    /// what was parsed until then.
     ParseTime,
     /// What is extracted reached the most an extraction holds.
     ExtractSize,
@@ -810,8 +811,8 @@ pub(crate) struct ExtractView {
     /// On the http path that usually means scripts or a wall.
     pub(crate) thin_content: bool,
     /// Why this is not the whole document, when it is not: `max_body_bytes`
-    /// (the body was cut at the limit), `parse_time` (the parse stopped at
-    /// its time) or `extract_size` (what is extracted reached the most an
+    /// (the body was cut at the limit), `parse_time` (the parse stopped
+    /// before its end) or `extract_size` (what is extracted reached the most an
     /// extraction holds). Null for a whole one. Read what the first two say
     /// of the page as said of its first part: `thin_content` and
     /// `word_count` count what was read.
