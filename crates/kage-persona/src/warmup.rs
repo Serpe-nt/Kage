@@ -352,7 +352,7 @@ impl PersonaManager {
         }
         let navigation = match navigation {
             // Refused before anything left: no visit, and nothing to judge.
-            Err(error) if error.is_invalid_request() || error.was_not_done() => {
+            Err(error) if error.was_not_done() => {
                 domains
                     .take_back_request(persona, &domain, &counted, last_before)
                     .await?;

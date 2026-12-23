@@ -545,11 +545,13 @@ import that failed is made up for before the next attempt, by the same rule,
 whether or not a page was read in between. Where the answer was lost the
 import may have arrived: what was sent then counts as what the browser held,
 and a cookie it never held before and lacks is not sent again, since it may
-have had and lost it. One the browser refuses is over. A session cookie the
-browser lost as it was closed is not brought back either. Where the browser
-held no such cookie, and an open page got one and lost it again since the
-cookies were last read, the browser looks as it did before: a cookie of
-level 1 then still goes in.
+have had and lost it. One the browser refuses is over. One whose path is
+longer than an import takes (2,048 characters; without a `Path` it is the
+page's) stays with the http path, since the sidecar would refuse every other
+cookie with it. A session cookie the browser lost as it was closed is not
+brought back either. Where the browser held no such cookie, and an open page
+got one and lost it again since the cookies were last read, the browser looks
+as it did before: a cookie of level 1 then still goes in.
 
 A cookie is one name, domain, path and host-only flag, and a deletion ends
 that one alone. Partitions are the limit: the pinned Firefox's driver lists

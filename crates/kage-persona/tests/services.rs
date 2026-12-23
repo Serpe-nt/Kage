@@ -822,6 +822,48 @@ async fn a_new_cookie_waits_for_a_context_that_is_busy() {
     assert_eq!(shop.browser(), pairs(&[("cart", "1"), ("sid", "v1")]));
 }
 
+/// So did none of an import the sidecar would not take: the cookie goes in
+/// once it does, after an upgrade of the sidecar say.
+#[tokio::test]
+async fn a_new_cookie_waits_for_a_sidecar_that_takes_it() {
+    let shop = Shop::after_a_page_with(&[("sid", "v1")]).await;
+    let cart = "cart=1; Domain=shop.example; Path=/; Secure";
+    shop.level_one_sets("https://www.shop.example/a", cart)
+        .await;
+    shop.harness
+        .firefox
+        .with(|state| state.import_invalid = true);
+    let refused = shop.next_page().await.unwrap_err();
+    assert!(matches!(&refused, PersonaError::Browser(error) if error.is_invalid_request()));
+    shop.harness
+        .firefox
+        .with(|state| state.import_invalid = false);
+    shop.restart().await;
+    assert_eq!(shop.next_page().await.unwrap().moved, 1);
+    assert_eq!(shop.browser(), pairs(&[("cart", "1"), ("sid", "v1")]));
+}
+
+/// A cookie without a `Path` has its page's, which may be longer than the
+/// sidecar takes: it keeps no other cookie from the browser.
+#[tokio::test]
+async fn a_cookie_with_too_long_a_path_holds_up_no_other() {
+    let shop = Shop::after_a_page_with(&[("sid", "v1")]).await;
+    let deep = format!("https://www.shop.example/{}/a", "p".repeat(2048));
+    shop.level_one_sets(&deep, "deep=1; Domain=shop.example; Secure")
+        .await;
+    assert_eq!(shop.next_page().await.unwrap().moved, 0);
+    let cart = "cart=1; Domain=shop.example; Path=/; Secure";
+    shop.level_one_sets("https://www.shop.example/a", cart)
+        .await;
+    assert_eq!(shop.next_page().await.unwrap().moved, 1);
+    assert_eq!(shop.browser(), pairs(&[("cart", "1"), ("sid", "v1")]));
+    // Level 1 keeps it, also once a page of the browser's was read.
+    let all = pairs(&[("cart", "1"), ("deep", "1"), ("sid", "v1")]);
+    assert_eq!(shop.jar().await, all);
+    shop.page_read().await.unwrap();
+    assert_eq!(shop.jar().await, all);
+}
+
 /// What arrived without an answer is Kage's own, not the browser's: level 1
 /// goes on from it, whether it renews, ends or keeps the cookie.
 #[tokio::test]

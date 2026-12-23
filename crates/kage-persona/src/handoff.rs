@@ -45,6 +45,11 @@ use crate::manager::PersonaManager;
 /// whole seconds.
 const EXPIRY_TOLERANCE: Duration = Duration::seconds(2);
 
+/// The longest path of a cookie an import takes (the sidecar contract's
+/// `Cookie.path`). A cookie without a `Path` has its page's, which may be
+/// longer.
+const MAX_PATH: usize = 2048;
+
 /// What one handoff moved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Handoff {
@@ -247,7 +252,10 @@ impl PersonaManager {
         })?;
         let (_, endpoint) = self.egress(persona, Via::Http).await?;
         let client = self.http.client(&spec, &endpoint).await?;
-        let covers = |cookie: &HttpCookie| is_of_host(cookie, &url);
+        // One cookie the contract has no room for would have the sidecar
+        // refuse every other with it, each time: it stays with level 1.
+        let covers =
+            |cookie: &HttpCookie| is_of_host(cookie, &url) && cookie.path.len() <= MAX_PATH;
         let nothing = Handoff {
             origin: origin.to_owned(),
             moved: 0,
