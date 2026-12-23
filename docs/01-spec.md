@@ -1500,20 +1500,24 @@ one job's, begun once and ended once (QA round three's flows-03).
   `Last-Modified` to `Date`, a week at most; what has passed of it by
   `Date` and `Age` counts; `immutable` changes nothing; a `304` renews
   what it names, never the `ETag`, and one with another `Last-Modified`
-  drops the entry, as any answer but a `200` and a `304` does. A response
-  with `Vary` is used unasked only while
-  every header it names is as its request carried it, the persona's
-  cookies for the address included; else, and for `*`, `TE` and
-  `Priority` always, it is asked for by its `ETag` alone. Stored of those
-  headers is a digest keyed by the master key and the persona, never a
+  drops the entry, as any answer but a `200`, a `304` and a `410` does. A
+  `410` takes the asset's place: it is not asked for again as long as the
+  `410` says of itself, without end when it says nothing (its
+  `Last-Modified` counts for nothing here), and then it is asked for
+  plainly, whatever validators the `410` had. That holds for assets alone,
+  never for the page the caller asked for. A response with `Vary` is used
+  unasked only while every header it names is as its request carried it,
+  the persona's cookies for the address included; else, and for `*`, `TE`
+  and `Priority` always, it is asked for by its `ETag` alone. Stored of
+  those headers is a digest keyed by the master key and the persona, never a
   value: under another master key such an entry is asked for again. Known
   not to be done as Firefox does it: a check under
   `stale-while-revalidate` is sent as any other, without the
-  `Cache-Control: max-age=0` and the priority Firefox gives it; an asset
-  answered with `410` is asked for again, which Firefox never does, and no
-  other answer but a `200` is remembered; a script answered with an error
-  is asked for once, where Firefox asks a second time, and so is a
-  stylesheet that is no longer fresh. A Chrome persona's rules are to be captured before it has an http path.
+  `Cache-Control: max-age=0` and the priority Firefox gives it; an asset's
+  redirect is never remembered; a script answered with an error is asked
+  for once, where Firefox asks a second time, and so is a stylesheet that
+  is no longer fresh. A Chrome persona's rules are to be
+  captured before it has an http path.
 - **Fingerprint self-test.** kage-http contains its own echo (`kage echo
   serve`; compose profile `echo`, off by default). It terminates TLS and
   reports the JA4 of the ClientHello, the Akamai HTTP/2 string and the
