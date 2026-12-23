@@ -27,13 +27,16 @@ owner if you need it.
 - No `openssl-sys` anywhere in the Rust dependency graph. `just deny` checks
   it. Every TLS-capable crate uses rustls; all outbound HTTP in Rust goes
   through wreq.
-- No request leaves the host's own address unless the operator configured
-  `egress.mode: direct` (ADR 0012, D50); under `egress.mode: proxies`
-  nothing ever does, and `egress.plain` is `host` only under `direct`.
-  Never add a mixed path that uses the pool and the host's address for
-  one site by turns; under the pool, level 0 traffic for a site leaves
-  through one address (the site's plain exit of the pool's own, else its
-  scout's), never in turn.
+- No request to a site leaves the host's own address unless the operator
+  configured `egress.mode: direct` (ADR 0012, D50). What else leaves from it
+  under `egress.mode: proxies` goes to the outside services of a closed list
+  (webhooks, the lookup of the host's own address, the proxy provider's API
+  or list, reputation lookups), which grows only by the owner's word, and to
+  the operator's own services at addresses the operator configures (ADR
+  0023, D60). Never add a mixed path that uses the pool and the host's
+  address for one site by turns; under the pool, level 0 traffic for a site
+  leaves through one address (the site's plain exit of the pool's own, else
+  its scout's), never in turn.
 - Never add external CAPTCHA solving. Kage holds no credentials for any
   site and never logs in; a caller's own `Cookie` or `Authorization`
   header is the caller's request, sent at level 0 only, never stored,
