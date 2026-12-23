@@ -5,6 +5,8 @@
 // Nothing here touches the network or the disk; tests/field/field.mjs does,
 // and tests/field/lib.test.mjs tests this (node --test).
 import { createHash } from 'node:crypto';
+import { isIPv6 } from 'node:net';
+import { domainToUnicode } from 'node:url';
 
 /** The engines a persona may run. */
 export const ENGINES = ['chromium', 'firefox'];
@@ -500,8 +502,22 @@ export function afterBlock(persona, site, end, shownBy = null) {
     : { until: new Date(until), ends_day: until >= end.getTime() };
 }
 
-/** The host of an address, in lower case; null where it is none. */
-export const hostOf = (address) => (URL.canParse(address ?? '') ? new URL(address).hostname.toLowerCase() || null : null);
+/**
+ * Until when a persona stays away from a site at `now`: the last cooldown a
+ * host of the site, or one of `hosts` (where the site sent its pages before),
+ * cost it. Null for none.
+ */
+export function coolingAt(persona, site, now, hosts = []) {
+  const until = persona.cooldowns
+    .filter((one) => hostMatches(one.domain, site.domain) || hosts.includes(one.domain.replace(/^www\./, '')))
+    .map((one) => Date.parse(one.cooling_until))
+    .reduce((latest, at) => Math.max(latest, at), now.getTime());
+  if (Number.isNaN(until)) throw new Error("the persona's view has a cooldown without its end");
+  return until > now.getTime() ? new Date(until) : null;
+}
+
+/** The host of an address as Kage books it (lower case, no dot at its end); null where it is none. */
+export const hostOf = (address) => (URL.canParse(address ?? '') ? new URL(address).hostname.toLowerCase().replace(/\.$/, '') || null : null);
 
 /** An error no second try can change: the API refused what was asked. */
 export class RefusedError extends Error {}
@@ -514,16 +530,18 @@ export const FIRST_WAIT_MS = 2000;
  * `act`, made again when it fails: `TRIES` times in all, with a wait between
  * two that doubles (2 s to 32 s, a minute in all, and what the calls
  * themselves take). A `RefusedError` is thrown at once, the last failure
- * when none of the tries succeeds.
+ * when none of the tries succeeds, or when `again` says no to it: asked
+ * before the wait and after it.
  */
-export async function patiently(what, act, { say, sleep, firstWaitMs = FIRST_WAIT_MS }) {
+export async function patiently(what, act, { say, sleep, firstWaitMs = FIRST_WAIT_MS, again = () => true }) {
   for (let attempt = 1; ; attempt += 1) {
     try {
       return await act();
     } catch (error) {
-      if (error instanceof RefusedError || attempt === TRIES) throw error;
+      if (error instanceof RefusedError || attempt === TRIES || !again(error)) throw error;
       say(`${what} failed (${error.message}); try ${attempt + 1} of ${TRIES} follows`);
       await sleep(firstWaitMs * 2 ** (attempt - 1));
+      if (!again(error)) throw error;
     }
   }
 }
@@ -731,6 +749,9 @@ const VENDORS = new Set([
   'perimeterx',
 ]);
 
+/** Whether a text holds an IPv6 address, written out or shortened (`2001:db8::1`). */
+const hasIpv6 = (text) => [...String(text).matchAll(/(?<![\w:.])[0-9a-f:]{3,}(?!\w)/gi)].some(([word]) => /[0-9a-f]/i.test(word) && [word, word.replace(/:$/, '')].some(isIPv6));
+
 /** The domain a host was registered under, as far as its shape tells (`shop.co.uk`). */
 function registrable(host) {
   const labels = host.split('.');
@@ -741,9 +762,11 @@ function registrable(host) {
 /**
  * Why a text meant for the repository may not be committed: every name of
  * a site of the round (its domain, the domain's first label, the hosts it
- * redirected to and their owners' names, the names the sites file lists), an IPv4 or IPv6 literal,
- * an e-mail address, a persona id or handle, a long token. Empty when it is
- * clean.
+ * redirected to and their owners' names, each also as a person writes it
+ * where it is not ASCII, the names the sites file lists), an IPv4 or IPv6
+ * literal, an e-mail address, a persona id or handle, a long token. Empty
+ * when it is clean. A name of one or two letters is not looked for: it is
+ * in too many words' company to tell.
  */
 export function leaks(text, round, extra = []) {
   const found = [];
@@ -761,6 +784,7 @@ export function leaks(text, round, extra = []) {
     names.add(site.domain.split('.')[0]);
     for (const name of site.names) names.add(name.toLowerCase());
   }
+  for (const name of [...names]) if (name.includes('xn--')) names.add(domainToUnicode(name) || name);
   // `example` is the reserved name the report's own keys use (RFC 2606).
   names.delete('example');
   for (const name of names) {
@@ -769,7 +793,7 @@ export function leaks(text, round, extra = []) {
     if (pattern.test(lower)) found.push(`the name ${JSON.stringify(name)}`);
   }
   if (new RegExp(IPV4.source).test(text)) found.push('an IPv4 address');
-  if (/\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}\b/i.test(text)) found.push('an IPv6 address');
+  if (hasIpv6(text)) found.push('an IPv6 address');
   if (new RegExp(EMAIL.source).test(text)) found.push('an e-mail address');
   if (/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i.test(text)) found.push("an id (a persona's or a request's)");
   if (/\bp_[0-9a-f]{16}\b/.test(text)) found.push('a persona handle');

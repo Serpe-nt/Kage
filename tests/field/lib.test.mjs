@@ -10,10 +10,12 @@ import {
   cookieNames,
   COMMON_DENY,
   consentIn,
+  coolingAt,
   crawlRequest,
   dealPersonas,
   domainsFile,
   hostMatches,
+  hostOf,
   inWindow,
   jsRegex,
   leaks,
@@ -318,6 +320,33 @@ test('a block that cools the persona past the day ends the batch; a short one do
   assert.throws(() => afterBlock(cooling(['shop.example', null]), shop, end), /without its end/);
 });
 
+test('a persona cools for a site by any host of it, and by one the site sent it to', () => {
+  const now = new Date('2026-10-26T08:00:00Z');
+  const at = (...list) => coolingAt({ cooldowns: list.map(([domain, cooling_until]) => ({ domain, cooling_until })) }, { domain: 'shop.example' }, now, ['queue.vendor.test']);
+  assert.deepEqual(at(['help.shop.example', '2026-10-26T15:00:00Z'], ['shop.example', '2026-10-26T09:00:00Z']), new Date('2026-10-26T15:00:00Z'));
+  assert.deepEqual(at(['queue.vendor.test', '2026-10-26T15:00:00Z']), new Date('2026-10-26T15:00:00Z'));
+  assert.equal(at(['shop.example', '2026-10-26T08:00:00Z'], ['workshop.example', '2026-10-27T00:00:00Z']), null);
+  assert.equal(at(), null);
+  assert.throws(() => at(['shop.example', null]), /without its end/);
+});
+
+test('an address has the host Kage books it by', () => {
+  assert.equal(hostOf('https://Queue.Vendor.test./wall'), 'queue.vendor.test');
+  assert.equal(hostOf('not an address'), null);
+});
+
+test('a call is not made again once its caller wants it no more', async () => {
+  let made = 0;
+  let wanted = true;
+  const act = () => { made += 1; throw new Error('cut'); };
+  const tried = (sleep) => patiently('the call', act, { say: () => {}, sleep, again: () => wanted }).catch((error) => error.message);
+  // Given up during the wait, and before it.
+  assert.equal(await tried(async () => { wanted = false; }), 'cut');
+  assert.equal(made, 1);
+  assert.equal(await tried(() => assert.fail('no wait')), 'cut');
+  assert.equal(made, 2);
+});
+
 test('a call that fails is made again with longer waits, a refused one is not', async () => {
   const outcome = async (failures, error = new Error('fetch failed')) => {
     const waits = [];
@@ -399,6 +428,8 @@ test('a committed text may name no site, no address, no id and no token', () => 
   assert.deepEqual(found('a newsletter'), []);
   assert.deepEqual(found('exit 198.51.100.7'), ['an IPv4 address']);
   assert.deepEqual(found('exit 2001:db8:0:0:1:2:3:4'), ['an IPv6 address']);
+  for (const text of ['exit 2001:db8::1', 'exit 2001:db8::1:', 'exit [2001:db8::1]:443', 'from fe80::']) assert.deepEqual(found(text), ['an IPv6 address'], text);
+  for (const text of ['at 12:30:45', 'kage::serve', 'the :: of a path', 'face: bad']) assert.deepEqual(found(text), [], text);
   assert.deepEqual(found('mail ops@corp.example'), ['an e-mail address']);
   assert.deepEqual(found(`persona ${PERSONA_A}`), ["an id (a persona's or a request's)"]);
   assert.deepEqual(found('persona p_0123456789abcdef'), ['a persona handle']);
@@ -429,6 +460,8 @@ test('a host a page was sent to is a name the report may not carry', () => {
   assert.deepEqual(leaks('login.brand.test asked; then brand', parsed, hosts), ['the name "brand.test"', 'the name "brand"']);
   assert.deepEqual(leaks('Oddshop sells more', parsed, ['www2.oddshop.co.uk']), ['the name "oddshop"']);
   assert.deepEqual(redirectHosts([{ pages: [], unread: [{ url: 'https://unread.test/' }] }]), ['unread.test']);
+  // A name in its own letters, whose host is written in others.
+  assert.deepEqual(leaks('Müller asked', parsed, ['www.xn--mller-kva.test']), ['the name "müller"']);
   // A vendor is named on purpose.
   assert.deepEqual(leaks('Blocked by datadome.', parsed, ['geo.datadome.co']), []);
 });

@@ -43,6 +43,7 @@ import {
   attemptsFromMetrics,
   BLOCKS,
   consentIn,
+  coolingAt,
   cookieNames,
   crawlRequest,
   dealPersonas,
@@ -106,6 +107,7 @@ const CALL_MS = 20_000;
 /**
  * One call to the API with the round's key. Throws on a status the caller did
  * not expect: a `RefusedError` where the same call would be refused again.
+ * An error with a `status` was answered; one without may have been done.
  */
 async function api(method, path, { body, expect = [200], headers = {} } = {}) {
   const response = await fetch(`${env('KAGE_API_URL')}${path}`, {
@@ -121,17 +123,21 @@ async function api(method, path, { body, expect = [200], headers = {} } = {}) {
   const text = await response.text();
   if (!expect.includes(response.status)) {
     const again = response.status >= 500 || [408, 425, 429].includes(response.status);
-    throw new (again ? Error : RefusedError)(`${method} ${path}: ${response.status} ${text.slice(0, 600)}`);
+    throw Object.assign(new (again ? Error : RefusedError)(`${method} ${path}: ${response.status} ${text.slice(0, 600)}`), { status: response.status });
   }
   const type = response.headers.get('content-type') ?? '';
   return { status: response.status, body: type.includes('json') && text ? JSON.parse(text) : text };
 }
 
-/** A call of the watch, made again a few times before it counts as failed (F94). */
-const still = (what, act) =>
+/**
+ * A call of the watch, made again a few times before it counts as failed
+ * (F94), and while `again` says so of its last failure.
+ */
+const still = (what, act, again) =>
   patiently(what, act, {
     say,
     sleep,
+    again,
     firstWaitMs: process.env.KAGE_FIELD_RETRY_S ? Number(process.env.KAGE_FIELD_RETRY_S) * 1000 : FIRST_WAIT_MS,
   });
 
@@ -268,6 +274,12 @@ async function preflight(round, site, now = new Date(), { pass = 1 } = {}) {
       problems.push(`the site's persona is ${persona.state}${persona.cooling_reason ? ` (${persona.cooling_reason})` : ''}, ready ${persona.ready}`);
     }
     if (!Array.isArray(persona.cooldowns)) problems.push("this Kage does not say until when a persona cools (`cooldowns`): a block could not be judged");
+    else {
+      // A refusal of the day before may cool it still, and Kage keeps it
+      // off the one host that showed it only.
+      const cools = coolingAt(persona, site, now, redirectHosts(recordsOf(site.index)));
+      if (cools) problems.push(`the site refused its persona, which cools until ${cools.toISOString()}`);
+    }
     if (!site.control && (persona.engine !== site.engine || persona.country !== site.country)) {
       problems.push(`the site's persona is ${persona.engine} in ${persona.country}, the sites file says ${site.engine} in ${site.country}`);
     }
@@ -293,20 +305,33 @@ async function preflight(round, site, now = new Date(), { pass = 1 } = {}) {
 /**
  * A session pinned to the site's persona: the next id until one lands on
  * it (a new session goes to the ready persona with the fewest open ones).
- * Throws when none of the ids does. `batch.session` is the id asked for from
- * before it is asked, so that whatever goes wrong the session can be closed.
+ * Throws when none of the ids does, or when the batch is over meanwhile.
+ * `batch.session` is the id asked for from before it is asked, so that
+ * whatever goes wrong the session can be closed.
  */
 async function pin(round, site, date, batch) {
   let tried = 0;
   for (const id of sessionIds(round, site, date)) {
+    if (batch.over) break;
     batch.session = id;
-    const opened = await still('opening the session', () => api('POST', '/v1/sessions', { body: sessionRequest(site, id), expect: [200, 201, 409] }));
+    const opened = await openSession(batch, 'opening the session', { body: sessionRequest(site, id), expect: [200, 201, 409] });
     if (opened.status === 409) throw new Error(`no persona may hold a session for site ${site.index}: ${opened.body.code}`);
     if (opened.body.persona.id === site.persona) return opened.body;
     tried += 1;
     await still('closing the session of another persona', () => closeSession(id));
   }
-  throw new Error(`no session of ${tried} landed on site ${site.index}'s persona`);
+  throw new Error(batch.over ? 'the batch is over' : `no session of ${tried} landed on site ${site.index}'s persona`);
+}
+
+/**
+ * Opens or keeps a session. `batch.opening` is the call under way, which
+ * would open the session again were it closed meanwhile; nothing is asked
+ * again once the batch is over.
+ */
+function openSession(batch, what, request) {
+  const opening = still(what, () => api('POST', '/v1/sessions', request), () => !batch.over);
+  batch.opening = opening.catch(() => undefined);
+  return opening;
 }
 
 /** Every item of a job with its result, page by page. */
@@ -338,10 +363,12 @@ function withReader(site, options) {
 const closeSession = (id) => api('DELETE', `/v1/sessions/${encodeURIComponent(id)}`, { expect: [200, 204, 404] });
 
 /** The calls that end a batch, to make by hand where the runner cannot. */
-const byHand = ({ job, session }) => [
-  ...(job ? [`POST /v1/jobs/${job}/cancel`] : []),
+const byHand = ({ job, session, ended }) => [
+  ...(job && !ended ? [`POST /v1/jobs/${job}/cancel`] : []),
   ...(session ? [`DELETE /v1/sessions/${session}`] : []),
 ];
+
+const LOOK_FOR_IT = 'look for a crawl of the round among the running jobs and cancel it';
 
 /**
  * Ends a batch nobody watches: cancels its crawl and closes its session,
@@ -350,14 +377,16 @@ const byHand = ({ job, session }) => [
  */
 async function abandon(batch) {
   batch.over = true;
+  // A session closed before the call that opens it was answered would open
+  // after it.
+  await batch.opening;
   // The crawl may be on its way: its id is needed to cancel it.
   const unknown = await batch.asked?.then(
     () => false,
     (error) => !(error instanceof RefusedError),
   );
   const steps = [
-    // An ended job answers as it stands: there is nothing left to end.
-    ...(batch.job ? [['cancelling the crawl', () => api('POST', `/v1/jobs/${batch.job}/cancel`)]] : []),
+    ...(batch.job && !batch.ended ? [['cancelling the crawl', () => api('POST', `/v1/jobs/${batch.job}/cancel`)]] : []),
     ...(batch.session ? [['closing the session', () => closeSession(batch.session)]] : []),
   ];
   const calls = byHand(batch);
@@ -365,25 +394,41 @@ async function abandon(batch) {
     try {
       await still(what, act);
       say(`${what}: done`);
+      if (calls[place].startsWith('DELETE')) batch.session = null;
     } catch (error) {
       say(`WARNING: ${what} failed (${error.message}): do it by hand, ${calls[place]}`);
     }
   }
-  if (unknown) say('WARNING: no answer to the crawl request came: look for a crawl of the round among the running jobs');
+  if (unknown) say(`WARNING: no answer to the crawl request came: ${LOOK_FOR_IT}`);
 }
 
 const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
+/** Signals this close together are one stop: a closing terminal sends several. */
+const ONE_STOP_MS = 1000;
+
 /**
  * Rejects when the runner is told to stop (Ctrl-C, a closed terminal, a time
- * limit), having said at once what ends the batch by hand. A second signal
- * ends the runner on the spot.
+ * limit), having said at once what ends the batch by hand. From then on the
+ * batch is over: nothing more is begun. Another signal, whichever, ends the
+ * runner on the spot.
  */
 const toldToStop = (batch) =>
   new Promise((_, reject) => {
+    let stopped = null;
     for (const signal of SIGNALS) {
-      process.once(signal, () => {
-        say(`stopped by ${signal}: ending the batch; if this does not get to its end: ${byHand(batch).join(', ') || 'nothing was begun'}`);
+      process.on(signal, () => {
+        if (stopped !== null) {
+          if (Date.now() - stopped >= ONE_STOP_MS) process.exit(1);
+          return;
+        }
+        stopped = Date.now();
+        batch.over = true;
+        const calls = byHand(batch);
+        // Asked for and not answered: Kage may have the crawl already.
+        if (batch.asked && !batch.job) calls.unshift(LOOK_FOR_IT);
+        const nothing = batch.ended ? 'nothing is left to end' : 'nothing was begun';
+        say(`stopped by ${signal}: ending the batch; if this does not get to its end: ${calls.join(', ') || nothing}`);
         reject(new Error(`the runner was stopped by ${signal}`));
       });
     }
@@ -406,7 +451,8 @@ async function watch(round, site, pinned, batch, started) {
     await sleep(pollMs);
     let view = await look();
     if (batch.over) return 'over';
-    if (ENDED.includes(view.state)) return `${view.state}${view.crawl?.ended ? ` (${view.crawl.ended})` : ''}`;
+    batch.ended = ENDED.includes(view.state);
+    if (batch.ended) return `${view.state}${view.crawl?.ended ? ` (${view.crawl.ended})` : ''}`;
     const now = new Date();
     let cancel = null;
     for (const item of await still('the look at the pages', () => itemsOf(job))) {
@@ -448,11 +494,12 @@ async function watch(round, site, pinned, batch, started) {
         await sleep(Math.min(5000, pollMs));
         view = await look();
       }
-      if (!ENDED.includes(view.state)) say(`WARNING: the crawl is still ${view.state} five minutes after its cancel: look at it by hand, GET /v1/jobs/${job}`);
+      batch.ended = ENDED.includes(view.state);
+      if (!batch.ended) say(`WARNING: the crawl is still ${view.state} five minutes after its cancel: look at it by hand, GET /v1/jobs/${job}`);
       return `cancelled by the runner: ${cancel}`;
     }
     if (!batch.over && Date.now() - lastKeepalive >= keepaliveMs) {
-      await still('keeping the session', () => api('POST', '/v1/sessions', { body: sessionRequest(pinned, session), expect: [200, 201] }));
+      await openSession(batch, 'keeping the session', { body: sessionRequest(pinned, session), expect: [200, 201] });
       lastKeepalive = Date.now();
     }
   }
@@ -472,7 +519,8 @@ async function run(round, site, options) {
   // country and engine, as a site's does for its own.
   const pinned = site.control ? { ...site, country: check.persona.country, engine: check.persona.engine } : site;
   const include = options.dom ? ['headers', 'extract', 'dom'] : ['headers', 'extract'];
-  const batch = { job: null, session: null, asked: null, over: false };
+  // `ended`: the crawl is known to have; `over`: the runner begins nothing more.
+  const batch = { job: null, session: null, asked: null, opening: null, ended: false, over: false };
   const again = () => `record ${site.index} --job ${batch.job}${options.pass > 1 ? ` --pass ${options.pass}` : ''}`;
   const read = async () => {
     const session = await pin(round, pinned, date, batch);
@@ -480,17 +528,25 @@ async function run(round, site, options) {
     let begun = { started_at: started.toISOString(), bytes_before: await still("the count of the site's bytes", () => siteBytes(site, started, started)) };
     if (batch.over) return null;
     const request = crawlRequest(round, site, { sessionId: session.id, pages: check.pages, include });
-    batch.asked = still('the crawl request', () =>
-      api('POST', '/v1/jobs', {
-        body: request,
-        expect: [200, 201],
-        headers: { 'idempotency-key': `${round.round}-${site.index}-${date}-p${options.pass}${options.rerun ? `-r${options.rerun}` : ''}` },
-      }),
+    batch.asked = still(
+      'the crawl request',
+      () =>
+        api('POST', '/v1/jobs', {
+          body: request,
+          expect: [200, 201],
+          headers: { 'idempotency-key': `${round.round}-${site.index}-${date}-p${options.pass}${options.rerun ? `-r${options.rerun}` : ''}` },
+        }),
+      // Once the batch is over no crawl is begun. One whose answer was lost
+      // may read the site already: the same request again names it, and it
+      // is cancelled then.
+      (error) => !batch.over || error.status === undefined,
     ).then((created) => {
       batch.job = created.body.id;
+      if (batch.over) say(`crawl ${batch.job} was accepted meanwhile; ends by hand with ${byHand(batch).join(', ')}`);
       return created;
     });
     const created = await batch.asked;
+    if (batch.over) return null;
     say(`crawl ${batch.job} accepted (${created.status}); ends by hand with ${byHand(batch).join(', ')}`);
     if (created.status === 200) {
       // The crawl of an earlier run of the same batch: it began then, and the
@@ -502,28 +558,35 @@ async function run(round, site, options) {
     writeJson(join(dir, `request-pass${options.pass}.json`), scrubPrivate({ ...request, session: session.id, job: batch.job, ...begun }));
     return { ended: await watch(round, site, pinned, batch, started), begun };
   };
+  const stopped = toldToStop(batch);
   let done;
   try {
-    done = await Promise.race([read(), toldToStop(batch)]);
+    done = await Promise.race([read(), stopped]);
   } catch (error) {
     // Nobody watches the batch any more, so it may not go on reading.
     say(`the batch failed: ${error.message}`);
     await abandon(batch);
     throw new Error(batch.job ? `site ${site.index}'s batch is no longer watched; its record: \`${again()}\`` : `site ${site.index}'s batch did not begin`);
   }
-  // Nothing of the batch goes on from here: a signal just ends the runner.
-  for (const signal of SIGNALS) process.removeAllListeners(signal);
   const { ended, begun } = done;
+  const { session } = batch;
   say(`the batch ended: ${ended}`);
-  await abandon({ session: batch.session });
-  // The forwarder's counts reach the store every `bandwidth.flush_interval`
-  // (30 s): the last page's bytes are there after one more.
-  await sleep(Number(process.env.KAGE_FIELD_FLUSH_S ?? 40) * 1000);
-  try {
-    return await still('the record', () =>
-      record(round, site, { job: batch.job, session: batch.session, started: new Date(begun.started_at), ended, pass: options.pass, change: options.change, persona: check.persona, bytesBefore: begun.bytes_before }),
+  const finish = async () => {
+    // Closes the session, and cancels a crawl that is not known to have ended.
+    await abandon(batch);
+    // The forwarder's counts reach the store every `bandwidth.flush_interval`
+    // (30 s): the last page's bytes are there after one more.
+    await sleep(Number(process.env.KAGE_FIELD_FLUSH_S ?? 40) * 1000);
+    return still('the record', () =>
+      record(round, site, { job: batch.job, session, started: new Date(begun.started_at), ended, pass: options.pass, change: options.change, persona: check.persona, bytesBefore: begun.bytes_before }),
     );
+  };
+  const finished = finish();
+  try {
+    return await Promise.race([finished, stopped]);
   } catch (error) {
+    // Stopped before its session was closed: that much is still done.
+    if (batch.session) await abandon(batch);
     throw new Error(`the batch ended and has no record (${error.message}): \`${again()}\``);
   }
 }
