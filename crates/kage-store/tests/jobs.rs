@@ -411,6 +411,98 @@ async fn a_paused_job_is_left_alone_until_what_it_waits_for_is_over() {
     assert_eq!(jobs.request_cancel(JobId::new()).await.unwrap(), None);
 }
 
+/// F109, F321: what nobody works and nothing is fetched for any more, a
+/// cancelled job and one past its deadline, is claimed apart from the rest.
+#[tokio::test]
+async fn a_job_that_is_over_is_claimed_apart_when_nobody_works_it() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let start = now();
+    let jobs = db.store.jobs();
+    let lease = start + Duration::seconds(60);
+    let due = |minutes: i64| {
+        let mut one = job(key.id, start + Duration::seconds(minutes), 1);
+        one.deadline = Some(start + Duration::minutes(minutes));
+        one
+    };
+    let (worked, paused, queued, cancelled, open) = (due(1), due(2), due(3), due(60), due(61));
+    let endless = Job {
+        deadline: None,
+        ..due(62)
+    };
+    jobs.create(&worked, &[], start).await.unwrap();
+    let holder = Uuid::now_v7();
+    let held = jobs.claim(holder, start, lease, 1).await.unwrap();
+    assert_eq!(held.len(), 1);
+    jobs.create(&paused, &[], start).await.unwrap();
+    let first = Uuid::now_v7();
+    assert_eq!(jobs.claim(first, start, lease, 1).await.unwrap().len(), 1);
+    jobs.release(
+        Lease::new(paused.id, first),
+        Some((start + Duration::days(1), "no_persona")),
+    )
+    .await
+    .unwrap();
+    for one in [&queued, &cancelled, &open, &endless] {
+        jobs.create(one, &[], start).await.unwrap();
+    }
+    jobs.request_cancel(cancelled.id).await.unwrap().unwrap();
+
+    let ids = |taken: Vec<Job>| taken.iter().map(|job| job.id).collect::<Vec<_>>();
+    let over = async |at: DateTime<Utc>, limit: u32| {
+        let until = at + Duration::minutes(3);
+        ids(jobs
+            .claim_over(Uuid::now_v7(), at, until, limit)
+            .await
+            .unwrap())
+    };
+    // The one a worker holds is its worker's until the lease ran out.
+    jobs.renew(Lease::new(worked.id, holder), start + Duration::minutes(5))
+        .await
+        .unwrap()
+        .unwrap();
+    // The cancel is seen at once, a deadline when it comes and not before.
+    assert_eq!(over(start, 5).await, [cancelled.id]);
+    let second = start + Duration::minutes(2);
+    assert_eq!(over(second - Duration::milliseconds(1), 5).await, []);
+    assert_eq!(over(second, 5).await, [paused.id]);
+    let last = start + Duration::minutes(5);
+    // The oldest first, as many as asked for.
+    assert_eq!(over(last, 1).await, [worked.id]);
+    assert_eq!(over(last, 1).await, [paused.id]);
+    assert_eq!(over(last, 5).await, [queued.id, cancelled.id]);
+    // A queued job is running once it is taken up.
+    let state = async |job: &Job| stored(&db.store, job.id).await.state;
+    assert_eq!(state(&queued).await, JobState::Running);
+    assert_eq!(state(&open).await, JobState::Queued);
+    assert_eq!(state(&endless).await, JobState::Queued);
+}
+
+/// A run that failed inside is given its time before the next, past the
+/// deadline too: past the limit nothing else would hold it back.
+#[tokio::test]
+async fn a_job_that_is_over_waits_after_a_run_that_failed() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let start = now();
+    let jobs = db.store.jobs();
+    let mut one = job(key.id, start, 1);
+    one.deadline = Some(start);
+    jobs.create(&one, &[], start).await.unwrap();
+    let over = async |worker: Uuid, at: DateTime<Utc>| {
+        let taken = jobs.claim_over(worker, at, at + Duration::minutes(1), 5);
+        taken.await.unwrap().len()
+    };
+    let worker = Uuid::now_v7();
+    assert_eq!(over(worker, start).await, 1);
+    let again = start + Duration::seconds(30);
+    jobs.release(Lease::new(one.id, worker), Some((again, "error")))
+        .await
+        .unwrap();
+    assert_eq!(over(worker, again - Duration::milliseconds(1)).await, 0);
+    assert_eq!(over(worker, again).await, 1);
+}
+
 #[tokio::test]
 async fn the_counters_of_a_job_move_with_its_items_and_never_twice() {
     let db = TestDb::migrated().await;

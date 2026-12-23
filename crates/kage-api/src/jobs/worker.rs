@@ -44,7 +44,9 @@
 //! being fetched is taken up again under its request. A job that waited as
 //! long as it may (`jobs.max_age`) ends with what it has; the items left
 //! fail with what they were waiting for. Its deadline wakes it, whatever
-//! else it waits for ([`Runner::or_deadline`]).
+//! else it waits for ([`Runner::or_deadline`]), and one that nobody works
+//! then is claimed to be ended, as a cancelled one is, past
+//! `jobs.max_running` (F321).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -104,9 +106,10 @@ const STARVED: Duration = Duration::from_millis(250);
 /// to and give their jobs back when the server stops.
 const WRITE_BACK: Duration = Duration::from_secs(20);
 
-/// How many cancelled jobs nobody works one turn of the worker takes up to
-/// end, past `jobs.max_running`.
-const CANCELLED_AT_ONCE: u32 = 16;
+/// How many jobs that are over (cancelled, or past their deadline) and that
+/// nobody works one turn of the worker takes up to end, past
+/// `jobs.max_running`.
+const OVER_AT_ONCE: u32 = 16;
 
 /// What a runner is told from outside. A later variant outranks an
 /// earlier one.
@@ -2573,30 +2576,30 @@ pub async fn run_worker(state: ApiState, shutdown: impl Future<Output = ()> + Se
                 Err(error) => tracing::warn!(%error, "jobs could not be claimed"),
             }
         }
-        // A job that was cancelled while nobody worked it (queued behind
-        // the limit, or paused) is ended now, whatever the limit says: it
-        // fetches nothing more, and its cancel is not to wait for a slot
-        // that a job of hours holds (F109).
+        // A job that was cancelled, or whose deadline came, while nobody
+        // worked it (queued behind the limit, or paused) is ended now,
+        // whatever the limit says: it fetches nothing more, and its end is
+        // not to wait for a slot that a job of hours holds (F109, F321).
         let now = state.clock().now();
         let token = Uuid::now_v7();
-        let cancelled = if fenced {
+        let over = if fenced {
             Ok(Vec::new())
         } else {
             state
                 .store()
                 .jobs()
-                .claim_cancelled(
+                .claim_over(
                     token,
                     crate::stored(now),
                     later(now, config.lease.get()),
-                    CANCELLED_AT_ONCE,
+                    OVER_AT_ONCE,
                 )
                 .await
         };
-        match cancelled {
+        match over {
             Ok(jobs) => {
                 for job in jobs {
-                    tracing::debug!(job = %job.id, kind = job.kind.as_str(), "a cancelled job is taken up to end it");
+                    tracing::debug!(job = %job.id, kind = job.kind.as_str(), "a job that is over is taken up to end it");
                     runners.spawn(run_job(
                         state.clone(),
                         engine.clone(),
@@ -2605,7 +2608,7 @@ pub async fn run_worker(state: ApiState, shutdown: impl Future<Output = ()> + Se
                     ));
                 }
             }
-            Err(error) => tracing::warn!(%error, "cancelled jobs could not be claimed"),
+            Err(error) => tracing::warn!(%error, "jobs that are over could not be claimed"),
         }
         tokio::select! {
             () = &mut shutdown => break,

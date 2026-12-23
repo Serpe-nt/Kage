@@ -3019,6 +3019,91 @@ async fn a_flow_and_a_crawl_that_wait_for_a_persona_end_at_their_deadline() {
     api.shut_down().await;
 }
 
+/// F321: a job past its deadline that nobody works ends at once, whatever
+/// the running jobs do: one that is queued behind `jobs.max_running`, and
+/// one that is paused. Nothing is asked of the site for it. The one place is
+/// held by a batch whose second page waits two minutes for the visitor.
+#[tokio::test]
+async fn a_job_nobody_works_ends_at_its_deadline_behind_the_limit() {
+    let mut api = Api::start_with(1, 149, FAST, |config| {
+        quick(config);
+        config.jobs.max_running = 1;
+    })
+    .await;
+    pages(&api, "/held", page("Held")).await;
+    pages(&api, "/late", page("Late")).await;
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let ask_for = async |job: Value| -> String {
+        let created = api.post(&token, "/v1/jobs", &job).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+        created.json()["id"].as_str().unwrap().to_owned()
+    };
+    let work = api.work();
+    let holder = ask_for(json!({
+        "type": "batch", "urls": urls("/held", 2),
+        "defaults": { "level": 1, "pacing": one_seat(120_000) },
+    }))
+    .await;
+    api.job_until(&token, &holder, |job| job["items"]["succeeded"] == 1)
+        .await;
+
+    let queued = ask_for(json!({
+        "type": "batch", "urls": urls("/late", 2), "defaults": { "level": 1 },
+    }))
+    .await;
+    let flow = ask_for(json!({
+        "type": "flow", "level": 3,
+        "actions": [{ "action": "goto", "url": Api::url("/late/3") }],
+    }))
+    .await;
+    let crawl = ask_for(json!({
+        "type": "crawl", "seeds": [Api::url("/late/4")], "defaults": { "level": 1 },
+    }))
+    .await;
+    let paused = ask_for(json!({
+        "type": "batch", "urls": [Api::url("/late/5")], "defaults": { "level": 1 },
+    }))
+    .await;
+    sqlx::query(
+        "UPDATE jobs SET state = 'paused', paused_reason = 'no_persona',
+                paused_until = now() + interval '1 hour' WHERE id = $1::uuid",
+    )
+    .bind(&paused)
+    .execute(api.lab.store().pool())
+    .await
+    .unwrap();
+    // One whose deadline is not over stays where it is.
+    let early = ask_for(json!({
+        "type": "batch", "urls": [Api::url("/late/6")], "defaults": { "level": 1 },
+    }))
+    .await;
+    let late = [queued, flow, crawl, paused];
+    for job in &late {
+        sqlx::query("UPDATE jobs SET deadline = now() - interval '1 second' WHERE id = $1::uuid")
+            .bind(job)
+            .execute(api.lab.store().pool())
+            .await
+            .unwrap();
+    }
+    for job in &late {
+        let done = api.job_until(&token, job, ended).await;
+        assert_eq!(done["items"]["pending"], 0, "{done}");
+        assert_eq!(done["items"]["succeeded"], 0, "{done}");
+        for item in api.job_items(&token, job).await {
+            assert_eq!(item["error"], "expired: waiting", "{done} {item}");
+        }
+    }
+    let running = api.get(&token, &format!("/v1/jobs/{holder}")).await.json();
+    assert_eq!(running["state"], "running", "{running}");
+    let early = api.get(&token, &format!("/v1/jobs/{early}")).await.json();
+    assert_eq!(early["state"], "queued", "{early}");
+    assert_eq!(asked(&api, "/late/").await, Vec::<String>::new());
+    let flows = api.lab.chromium.with(|sidecar| sidecar.flows.len());
+    assert_eq!(flows, 0);
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// Review of F317: a flow that a worker began and another one ends without
 /// running it has its request ended like a batch's and a crawl's, which is
 /// where what its attempts were led to is written down.

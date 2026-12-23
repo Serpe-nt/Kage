@@ -700,17 +700,20 @@ impl JobRepo<'_> {
         })
     }
 
-    /// Claims up to `limit` jobs that were cancelled and that nobody works:
-    /// queued ones (behind `jobs.max_running`), paused ones, and running
-    /// ones whose worker's lease ran out, oldest first, each under a lease
-    /// until `lease_until`. A worker claims them whatever its limit says:
-    /// nothing of them is fetched any more, and their cancel is answered at
-    /// once (F109). A queued job becomes `running`.
+    /// Claims up to `limit` jobs that are over and that nobody works:
+    /// cancelled, or past their deadline; queued ones (behind
+    /// `jobs.max_running`), paused ones, and running ones whose worker's
+    /// lease ran out, oldest first, each under a lease until `lease_until`.
+    /// A worker claims them whatever its limit says: nothing of them is
+    /// fetched any more, and they end at once (F109, F321). One whose last
+    /// run failed inside (`release` with `error`) is left until its time: no
+    /// limit would hold back a run that fails each time. A queued job becomes
+    /// `running`.
     ///
     /// # Errors
     ///
     /// Fails when the query fails or a row does not parse.
-    pub async fn claim_cancelled(
+    pub async fn claim_over(
         &self,
         worker: Uuid,
         now: DateTime<Utc>,
@@ -724,7 +727,10 @@ impl JobRepo<'_> {
                  state = CASE WHEN state = 'queued' THEN 'running' ELSE state END
              WHERE id IN (
                  SELECT id FROM jobs
-                 WHERE cancel_requested AND state IN ('queued', 'running', 'paused')
+                 WHERE (cancel_requested OR deadline <= $2)
+                   AND state IN ('queued', 'running', 'paused')
+                   AND (paused_reason IS DISTINCT FROM 'error' OR paused_until IS NULL
+                        OR paused_until <= $2)
                    AND (lease_until IS NULL OR lease_until <= $2)
                  ORDER BY created_at, id
                  LIMIT $4
