@@ -1807,7 +1807,9 @@ Captures must not change what the page experiences. Bodies come from
 network events, never from request interception; the DOM is read in an
 isolated world. A capture a page can notice is opt-in per request, off by
 default, and named in `side_effects`: a full-page screenshot (`resize`)
-and a PDF (`beforeprint`, `afterprint`).
+and a PDF (`beforeprint`, `afterprint`). A page is drawn as it is: nothing
+is written into it to hide a text cursor, and one that blinks may be in a
+screenshot (F354).
 
 A picture the browser cannot draw is no failure of the page (F333). Firefox
 draws at most 32,767 pixels a side and 472,907,776 in all: of a larger
