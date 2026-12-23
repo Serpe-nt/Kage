@@ -17,7 +17,8 @@ profile and an authenticated proxy. No script of Kage's runs in any page.
 | What a page can read | Where it comes from |
 |---|---|
 | operating system, `User-Agent`, `platform`, `oscpu`, `appVersion` | the persisted fingerprint: Windows or macOS (spec §6.1); Linux only when configured |
-| screen, window size and position | the fingerprint, a real device's values with its quirks (a maximized window a few pixels larger than its screen, a second monitor) |
+| screen, window size | the fingerprint, a real device's values; a window recorded wider than its screen gets the screen's width ("The window's place" below) |
+| window position | where the pinned build can show it, not the recorded one ("The window's place" below) |
 | work area (`availWidth`, `availHeight`) | what Firefox's baseline fingerprinting protection reports of any screen, as a stock Firefox 156 does: the screen less a taskbar of the claimed system (48 px on Windows, 76 px on macOS). The 152 build showed the fingerprint's own |
 | time zone, languages, `Accept-Language`, `Intl` locale, position | the open request, always from Kage; nothing is looked up from the proxy's address |
 | the browser's own language (`Intl`'s default, form validation messages, the PDF viewer) | the persona's Firefox UI locale, requested at startup: the build carries all of Firefox's language packs |
@@ -73,6 +74,17 @@ signals (`NEVER_APPLIED`, `launch-plan.ts`), which the generator draws
 for nearly every device and a stock Firefox sends only when its user turns
 them on. A stored document keeps its bytes: what is left out is decided at
 every open, so the next build's removals are handled the same way.
+
+**The window's place (F298, F302).** The generator's devices have windows
+the pinned build cannot show as recorded. Every plan therefore places and
+sizes the window as the build can show it (`shownWindow`,
+`launch-plan.ts`). The owner decided this on 2026-12-23 for new and stored
+personas alike. A stored persona's document
+keeps the recorded window; what a site sees changes once, at the
+persona's next start, as when a person moves a window.
+`window-place.integration.test.ts` holds that the place, the mouse and the
+size agree, in a page and in a frame, also in a profile that ran before
+with another window. What is left of F302 waits for a build of Firefox 159.
 
 The fontconfig file is the build's own for the claimed system with two
 changes: the font directory is absolute, and for Windows and macOS claims
@@ -947,7 +959,10 @@ need one to.
    `properties.json` of the new build: keys it declares `removed` are
    left out by themselves, new live keys are the generator's to fill or
    not; `personaFontconfig` and `validateConfig` fail loudly when the
-   fontconfig files or the property types no longer fit.
+   fontconfig files or the property types no longer fit. Measure whether
+   the new build can show the recorded windows ("The window's place"
+   above); taking `shownWindow` out moves the windows of stored personas
+   again, so that is the owner's decision.
 3. **Audit the preferences.** Download Mozilla's Linux build of the same
    Firefox version (`archive.mozilla.org/pub/firefox/releases/<version>/`,
    checked against its `SHA256SUMS`), unpack it, and run, as a user that

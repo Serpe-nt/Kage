@@ -249,6 +249,12 @@ version's date is the day, in UTC, its tag was made.
   rests on the new document before the first turn of the wheel, as on every
   page. Both are part of the 30 s a visit has for an answer: no time limit
   changes.
+- **A Firefox persona's window is placed and sized as the browser can show
+  it (F298, F302).** **What a site sees once:** at the next start of a
+  stored persona its window may have moved since the last visit, or be a
+  few pixels smaller. Nothing has to be done: the stored persona stays as
+  it is, and so do its cookies and its profile. Chrome personas are not
+  affected.
 
 ## [2.2.0] - 2026-12-23
 

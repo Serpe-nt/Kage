@@ -3055,6 +3055,15 @@ What the round's fixes, reviews and runs found:
 - **F297 (the owner's to decide):** the browsers' half of F90. A scout in a
   browser whose request for `robots.txt` is answered `304` with nothing
   kept does not ask a second time, since the site would see it.
+- **F298 (fixed; the owner's decision of 2026-12-23):** a Firefox persona's
+  window is placed as the pinned Camoufox build can show it, for new
+  personas and for stored ones from their next start. The document stays as
+  it is.
+- **F301 (waits until Kage pins a Camoufox build of Firefox 159):** a matter
+  of the pinned build, to be measured again on that one.
+- **F302 (the width fixed with F298; the rest waits until Kage pins a
+  Camoufox build of Firefox 159):** a window recorded wider than its screen
+  gets the screen's width.
 - **F305 (closed on 2026-12-23, no fault):** a `304` to a request that asked
   for no revalidation. Chrome breaks the load off and Firefox shows an empty
   page; the caller gets `ok` with the site's `304` from both, as spec §10

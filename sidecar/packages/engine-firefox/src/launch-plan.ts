@@ -24,7 +24,7 @@ const CONFIG_CHUNK = 32_767;
  * (ADR 0008, `docs/runbooks/engine-firefox.md`).
  */
 export interface LaunchPlan {
-  /** The persona's own X display: large enough for its screen and its window. */
+  /** The persona's own X display: as large as its screen, and never smaller than its window. */
   readonly display: { readonly width: number; readonly height: number; readonly depth: number };
   /** The keyboard layout of the display: the one people of the persona's locale type on. */
   readonly layout: string;
@@ -208,6 +208,37 @@ export function webgpuPreferences(
   return {};
 }
 
+/** What a maximized window on Windows is wider and higher than what it covers: 8 pixels on every side. */
+const MAXIMIZED_FRAME = 16;
+
+/**
+ * The persona's window where the build can show it: at the screen's origin,
+ * and no wider than the screen (F298, F302).
+ *
+ * The recorded devices have their windows anywhere, on a second monitor
+ * too, and maximized ones a few pixels larger than what they cover. The
+ * pinned build cannot show either without contradicting itself. A window
+ * wider than its screen gets the screen's width and loses as much in
+ * height, at most a maximized window's border. A height is not held to the
+ * screen's: none of Kage's screen classes has a window higher than that.
+ *
+ * It holds for every persona from its next start on. The document keeps
+ * what was recorded, for a build that shows a window where it is told to.
+ */
+export function shownWindow(config: CamoufoxConfig): CamoufoxConfig {
+  const shown: CamoufoxConfig = { ...config, 'window.screenX': 0, 'window.screenY': 0 };
+  const width = config['window.outerWidth'];
+  const height = config['window.outerHeight'];
+  const screen = config['screen.width'];
+  if (typeof width === 'number' && typeof screen === 'number' && width > screen) {
+    shown['window.outerWidth'] = screen;
+    if (typeof height === 'number') {
+      shown['window.outerHeight'] = height - Math.min(width - screen, MAXIMIZED_FRAME);
+    }
+  }
+  return shown;
+}
+
 /** Splits a text into the chunks of one variable family (`<prefix>1`, `<prefix>2`, …). */
 function chunked(prefix: string, text: string): Record<string, string> {
   const env: Record<string, string> = {};
@@ -279,7 +310,8 @@ export function localeConfig(request: OpenContextRequest): CamoufoxConfig {
  * the build declares `removed` (the canvas and glyph-spacing seeds,
  * `disableTheming` and others, which Camoufox 156 dropped) has no effect
  * and is left out, and so are the keys of {@link NEVER_APPLIED}. The
- * document itself keeps them as they were generated.
+ * window goes where the build can show it ({@link shownWindow}). The
+ * document itself keeps all of it as it was generated.
  *
  * @param pdfPath where the browser writes a printed page.
  * @throws {EngineError} `invalid_request` when the request's screen is not
@@ -312,7 +344,7 @@ export function launchPlan(
   }
   const generated = generatedOf(document);
   const config: CamoufoxConfig = Object.fromEntries(
-    Object.entries({ ...generated.config, ...localeConfig(request) }).filter(
+    Object.entries({ ...shownWindow(generated.config), ...localeConfig(request) }).filter(
       ([key]) => !host.removedProperties.has(key) && !NEVER_APPLIED.includes(key),
     ),
   );
@@ -328,8 +360,8 @@ export function launchPlan(
     ...webgpuPreferences(document.claimed_os, config),
   };
   return {
-    // A maximized window on Windows is a few pixels larger than its screen;
-    // the display holds whichever is larger, so nothing of the window is cut off.
+    // The window is no wider than the screen (`shownWindow`). Should one be
+    // higher, the display is as high as it is, so that nothing of it is cut off.
     display: {
       width: side('window.outerWidth', screen.width),
       height: side('window.outerHeight', screen.height),
