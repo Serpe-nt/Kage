@@ -69,7 +69,12 @@ import {
   type Tempo,
 } from './behavior/index.js';
 import {
+  DEFAULT_MAX_XHR_RESPONSES,
+  MAX_XHR_BODIES,
   XhrCollector,
+  bodyStart,
+  cutBodies,
+  mediaType,
   captureBody,
   httpOrigin,
   matchesContentType,
@@ -79,6 +84,7 @@ import {
 import {
   challengeSignals,
   findInterstitial,
+  signalAddress,
   waitForChallenge,
   type ChallengeWait,
   type PageObservation,
@@ -102,7 +108,15 @@ import {
   type PageMark,
 } from './flow/executor.js';
 import { urlMatcher } from './flow/url-glob.js';
-import { ADDRESS_LIMIT, CUT, STORAGE_AREA_LIMIT } from './page-text.js';
+import {
+  ADDRESS_LIMIT,
+  CUT,
+  STORAGE_AREA_LIMIT,
+  addressKey,
+  isOverlong,
+  keptText,
+} from './page-text.js';
+import { letGoOfBody } from './driver-body.js';
 import { SeededRandom } from './seeded-random.js';
 import { SEEN } from './seen.js';
 import {
@@ -709,6 +723,7 @@ export const READ_SHOWN = `(() => {
 
 /** A document the main frame asked for, or shows, and whether an answer to it was heard. */
 interface AskedDocument {
+  /** Its address, by {@link addressKey}. */
   readonly url: string;
   answered: boolean;
 }
@@ -985,10 +1000,10 @@ export function entriesToGoBack(
   return Math.min(reach, tab.before.length + unnamed);
 }
 
-/** A request's XHR filters, and whether a response is wanted by any of them. */
-function wantedByAny(filters: readonly XhrCapture[], contentType: string | undefined): boolean {
-  return filters.some((filter) => matchesContentType(contentType, filter.content_types));
-}
+/** The most scripts of a page whose addresses are kept. */
+const SCRIPTS_LIMIT = 4000;
+/** Longest media type and request method kept of a response: more than any registered one has. */
+const NAME_LIMIT = 255;
 
 interface RecordedXhr {
   readonly url: string;
@@ -996,7 +1011,11 @@ interface RecordedXhr {
   readonly kind: XhrKind;
   readonly status: number;
   readonly contentType: string | null;
+  /** The beginning of the body, as much as the request's filters ask for. */
   body: Uint8Array | null;
+  size: number;
+  /** Whether the page had more responses before it than any filter keeps: it is only counted. */
+  readonly beyond: boolean;
 }
 
 /** What is known about the document a page shows, filled in by listeners while it loads. */
@@ -1014,6 +1033,8 @@ interface DocumentState {
   load: number | null;
   scriptUrls: Set<string>;
   xhr: RecordedXhr[];
+  /** How many bytes the kept bodies have at most; no number while nobody counted them. */
+  bytes: number;
   bodies: Promise<void>[];
   /** The stretches of the context's log written while this was the document the tab was on. */
   console: LogSpan[];
@@ -1102,6 +1123,13 @@ interface Asker {
   state: DocumentState;
   turn: number;
   readonly records: { readonly xhr: RecordedXhr; readonly body: Promise<void> }[];
+  /**
+   * How many answers each filter wanted to what was asked between the same
+   * two moves of the tab. These records stay with one page, whichever it
+   * turns out to be: once a filter has its number of them, no later one
+   * finds a place.
+   */
+  readonly wanted: Map<XhrCapture, number>;
 }
 
 /**
@@ -1165,6 +1193,7 @@ const newDocument = (restored: string | null = null): DocumentState => ({
   load: null,
   scriptUrls: new Set(),
   xhr: [],
+  bytes: 0,
   bodies: [],
   console: [],
   held: restored !== null,
@@ -1531,6 +1560,10 @@ export class PageSession {
    * (follow-up F21).
    */
   private remembered: Map<string, DocumentState> | null = null;
+  /** The pages captures read, each until its capture ends: they keep their bodies, wherever the tab goes. */
+  private readonly captured = new Set<{ readonly page: DocumentState; over: boolean }>();
+  /** What the filters wanted of what was asked since the tab last moved: see {@link Asker}. */
+  private wanted = new Map<XhrCapture, number>();
   /**
    * Whether the next document replaces what was collected. A plain
    * navigation keeps collecting across the documents it passes through (a
@@ -2043,6 +2076,7 @@ export class PageSession {
     }
     state.console.push({ from: at, to: Number.POSITIVE_INFINITY });
     this.askers = [];
+    this.wanted = new Map();
     this.moves.clear();
   }
 
@@ -2055,7 +2089,8 @@ export class PageSession {
    */
   private handOver(adopted: DocumentState, address: string): void {
     const left = this.document;
-    const since = this.moves.get(address) ??
+    const moved = new Set<RecordedXhr>();
+    const since = this.moves.get(addressKey(address)) ??
       [...this.moves.values()].at(-1) ?? {
         log: left.console.at(-1)?.from ?? this.parts.driver.console.mark(),
         asked: 0,
@@ -2068,11 +2103,13 @@ export class PageSession {
       asker.state = adopted;
       asker.turn = adopted.turn;
       for (const { xhr, body } of asker.records) {
-        left.xhr = left.xhr.filter((record) => record !== xhr);
+        moved.add(xhr);
         adopted.xhr.push(xhr);
         adopted.bodies.push(body);
       }
     }
+    left.xhr = left.xhr.filter((record) => !moved.has(record));
+    adopted.bytes = Number.POSITIVE_INFINITY;
     for (const script of [...left.scriptUrls].slice(since.scripts)) {
       left.scriptUrls.delete(script);
       adopted.scriptUrls.add(script);
@@ -2111,7 +2148,9 @@ export class PageSession {
         }
         const kind = asked.resourceType();
         if (kind === 'script') {
-          this.document.scriptUrls.add(asked.url());
+          if (this.document.scriptUrls.size < SCRIPTS_LIMIT) {
+            this.document.scriptUrls.add(signalAddress(asked.url()));
+          }
         } else if (kind === 'xhr' || kind === 'fetch') {
           // A redirect's next hop is the same page's request.
           const before = asked.redirectedFrom();
@@ -2121,7 +2160,12 @@ export class PageSession {
           if (asker !== undefined) {
             this.askedIn.set(asked, asker);
           } else if (before === null || !this.askedEver.has(before)) {
-            const asks: Asker = { state: document, turn: document.turn, records: [] };
+            const asks: Asker = {
+              state: document,
+              turn: document.turn,
+              records: [],
+              wanted: this.wanted,
+            };
             this.askedIn.set(asked, asks);
             this.askers.push(asks);
           }
@@ -2247,18 +2291,21 @@ export class PageSession {
             document.settled ??= this.documentsAsked;
             document.before = null;
           }
-          if ([...this.moves.keys()].at(-1) === address) {
+          const key = addressKey(address);
+          if ([...this.moves.keys()].at(-1) === key) {
             // The same page still: a fragment, or the address given again.
             return;
           }
-          this.moves.delete(address);
-          this.moves.set(address, {
+          // What is asked from here on may turn out to be another page's.
+          this.wanted = new Map();
+          this.moves.delete(key);
+          this.moves.set(key, {
             log: this.parts.driver.console.mark(),
             asked: this.askers.length,
             scripts: this.document.scriptUrls.size,
           });
           if (this.moves.size > SHOWN_LIMIT) {
-            this.moves.delete(this.moves.keys().next().value ?? address);
+            this.moves.delete(this.moves.keys().next().value ?? key);
           }
         }
       }),
@@ -2346,6 +2393,7 @@ export class PageSession {
           scriptUrls: new Set([...before.scriptUrls, ...state.scriptUrls]),
           domContentLoaded: before.domContentLoaded ?? state.domContentLoaded,
           load: before.load ?? state.load,
+          bytes: Number.POSITIVE_INFINITY,
         });
       }
     } else if (state.sentTo !== null && withoutFragment(state.sentTo) === address) {
@@ -3006,8 +3054,8 @@ export class PageSession {
    * more came: {@link namedDocuments} chooses.
    */
   private askedForDocument(address: string): AskedDocument | null {
-    const asked = withoutFragment(address);
-    if (this.entering === 'loads' || !/^https?:\/\//i.test(asked)) {
+    const asked = addressKey(withoutFragment(address));
+    if (this.entering === 'loads' || !/^https?:\/\//i.test(address)) {
       return null;
     }
     const list = this.documentsSince;
@@ -3017,7 +3065,7 @@ export class PageSession {
     }
     const crowded =
       this.readingFrom === null
-        ? (latest?.url.length ?? 0) > MAX_URL_LENGTH || list.length >= MAX_PAGE_DOCUMENTS
+        ? isOverlong(latest?.url ?? '') || list.length >= MAX_PAGE_DOCUMENTS
         : list.length >= this.readingFrom + MAX_PAGE_DOCUMENTS;
     if (crowded) {
       this.readingCut ||= this.readingFrom !== null;
@@ -3035,7 +3083,8 @@ export class PageSession {
 
   /** Notes that the document last asked for at `address` was answered. */
   private answeredDocument(address: string): void {
-    const document = this.documentsSince.filter((one) => one.url === address).at(-1);
+    const key = addressKey(address);
+    const document = this.documentsSince.filter((one) => one.url === key).at(-1);
     if (document !== undefined) {
       document.answered = true;
     }
@@ -3087,11 +3136,12 @@ export class PageSession {
     this.documentsSince = list;
     this.documentsCut = cut;
     const named: AskedDocument[] = [];
+    const final = addressKey(withoutFragment(finalUrl));
     for (const document of list) {
       const { url, answered } = document;
-      const overlong = url.length > MAX_URL_LENGTH;
+      const overlong = isOverlong(url);
       cut ||= overlong;
-      if (overlong && withoutFragment(finalUrl) === url) {
+      if (overlong && final === url) {
         continue;
       }
       const last = named.at(-1);
@@ -3150,8 +3200,9 @@ export class PageSession {
       if (document !== undefined) {
         document.answered = true;
       }
-      const address = plainAddress(response.url());
-      if (address !== null) {
+      const plain = plainAddress(response.url());
+      if (plain !== null) {
+        const address = addressKey(plain);
         // Said again, an address moves to the end: the latest stay.
         this.shown.delete(address);
         this.shown.add(address);
@@ -3243,7 +3294,10 @@ export class PageSession {
     }
     const kind = asked.resourceType();
     const contentType = response.headers()['content-type'];
-    if ((kind === 'xhr' || kind === 'fetch') && wantedByAny(this.filters, contentType)) {
+    const wanting = this.filters.filter((filter) =>
+      matchesContentType(contentType, filter.content_types),
+    );
+    if ((kind === 'xhr' || kind === 'fetch') && wanting.length > 0) {
       // The data belongs to the page that asked for it, whichever the tab is
       // on when it comes, and to none where another page took that one's
       // state over meanwhile.
@@ -3252,22 +3306,43 @@ export class PageSession {
       if (asker === undefined ? this.askedEver.has(asked) : asker.turn !== state.turn) {
         return;
       }
+      const counts = asker?.wanted ?? new Map<XhrCapture, number>();
+      let room = false;
+      for (const filter of wanting) {
+        const before = counts.get(filter) ?? 0;
+        counts.set(filter, before + 1);
+        room ||= before < (filter.max_responses ?? DEFAULT_MAX_XHR_RESPONSES);
+      }
       const record: RecordedXhr = {
-        url: response.url(),
-        method: asked.method(),
+        url: room ? keptText(response.url(), MAX_URL_LENGTH) : '',
+        method: keptText(asked.method(), NAME_LIMIT),
         kind,
         status: response.status(),
-        contentType: contentType ?? null,
+        contentType: keptText(mediaType(contentType) ?? '', NAME_LIMIT),
         body: null,
+        size: 0,
+        beyond: !room,
       };
       state.xhr.push(record);
+      const most = Math.max(...wanting.map((filter) => filter.max_bytes));
       // The body is read now: after the next navigation the browser no longer holds it.
-      const body = response.body().then(
-        (read) => {
-          record.body = read;
-        },
-        () => undefined,
-      );
+      const body = room
+        ? response.body().then(
+            (read) => {
+              record.size = read.byteLength;
+              record.body = bodyStart(read, most);
+              const page = asker?.state ?? state;
+              page.bytes += record.body.byteLength;
+              if (page.bytes > MAX_XHR_BODIES) {
+                page.bytes = cutBodies(page.xhr, MAX_XHR_BODIES);
+              }
+              letGoOfBody(response);
+            },
+            () => {
+              letGoOfBody(response);
+            },
+          )
+        : Promise.resolve();
       state.bodies.push(body);
       asker?.records.push({ xhr: record, body });
     }
@@ -3276,6 +3351,9 @@ export class PageSession {
   /** Starts collecting for a new document, for the request's XHR filters. */
   private begin(filters: readonly (XhrCapture | null)[]): void {
     this.filters = filters.filter((filter): filter is XhrCapture => filter !== null);
+    if (this.document.response !== null) {
+      letGoOfBody(this.document.response);
+    }
     this.document = newDocument();
     this.freshOnNavigation = 'never';
     // What failed before is no page of this one's: neither the request's
@@ -3452,9 +3530,61 @@ export class PageSession {
     if (this.stale() !== null || state.file !== null) {
       return;
     }
-    const from = loadedFrom(state);
-    if (from !== null) {
-      this.remembered?.set(from, state);
+    const address = loadedFrom(state);
+    const memory = this.remembered;
+    if (address === null || memory === null) {
+      return;
+    }
+    const from = addressKey(address);
+    const over = memory.get(from);
+    memory.delete(from);
+    memory.set(from, state);
+    if (over !== undefined && over !== state) {
+      // The page at that address is another one now: that one does not come back.
+      this.forget(over);
+    }
+    if (memory.size > SHOWN_LIMIT) {
+      const [oldest] = memory;
+      if (oldest !== undefined) {
+        memory.delete(oldest[0]);
+        this.forget(oldest[1]);
+      }
+    }
+    // All the pages left hold as much as one may, the latest first. The one
+    // a capture reads keeps what it has.
+    cutBodies(
+      [...memory.values()]
+        .reverse()
+        .filter((page) => ![...this.captured].some((held) => held.page === page))
+        .flatMap((page) => page.xhr),
+      MAX_XHR_BODIES,
+    );
+  }
+
+  /** Captures the page the tab shows, which keeps its bodies until then. */
+  private async holding<T>(capture: () => Promise<T>): Promise<T> {
+    const held = { page: this.document, over: false };
+    this.captured.add(held);
+    try {
+      return await capture();
+    } finally {
+      this.captured.delete(held);
+      if (held.over) {
+        this.forget(held.page);
+      }
+    }
+  }
+
+  /** Lets go of the bodies of a page that is over; once its capture ends, where one still reads it. */
+  private forget(page: DocumentState): void {
+    const reading = [...this.captured].find((held) => held.page === page);
+    if (reading !== undefined) {
+      reading.over = true;
+      return;
+    }
+    cutBodies(page.xhr, 0);
+    if (page.response !== null) {
+      letGoOfBody(page.response);
     }
   }
 
@@ -3485,7 +3615,7 @@ export class PageSession {
         pending.from === since.response &&
         shown !== withoutFragment(pending.request.url()) &&
         !isBrowserErrorPage(shown) &&
-        this.remembered?.has(shown) !== true
+        this.remembered?.has(addressKey(shown)) !== true
       );
     };
     for (;;) {
@@ -3563,7 +3693,8 @@ export class PageSession {
     }
     // Only a web page counts as a document that came back: the browser's
     // own pages (a blank one, an error) are nothing a capture describes.
-    const adopted = memory.get(from) ?? newDocument(/^https?:\/\//i.test(from) ? from : null);
+    const adopted =
+      memory.get(addressKey(from)) ?? newDocument(/^https?:\/\//i.test(from) ? from : null);
     if (back !== undefined) {
       // A page the way back brought back names nothing it was once sent on
       // to: the tab went there and came back, so that departure was
@@ -4330,7 +4461,9 @@ export class PageSession {
       return 0;
     }
     const tab = await this.read<TabHistory>(READ_TAB).catch(() => null);
-    return tab === null ? 0 : entriesToGoBack(tab, wanted, reach, this.shown.has(wanted));
+    return tab === null
+      ? 0
+      : entriesToGoBack(tab, wanted, reach, this.shown.has(addressKey(wanted)));
   }
 
   /** Whether the pointer rests on a link to the target: on the link, and not on something that lies over it. */
@@ -4739,6 +4872,7 @@ export class PageSession {
     const seen = await this.redirects(failedThere || unshown !== null ? seenResponse : response);
     const redirects = seen.length === 0 && unanswered.length > 0 ? unanswered : seen;
     const xhr = new XhrCollector(options.xhr);
+    state.bytes = cutBodies(state.xhr, MAX_XHR_BODIES);
     for (const record of own && !failedThere ? state.xhr : []) {
       if (xhr.wants(record.contentType)) {
         xhr.add(record);
@@ -5331,36 +5465,38 @@ export class PageSession {
       await Promise.race([Promise.allSettled(this.document.bodies), sleep(BODY_WAIT_MS)]);
     }
 
-    return this.capture(
-      request.url,
-      request.capture,
-      request.max_body_bytes ?? DEFAULT_MAX_BODY_BYTES,
-      env,
-      {
-        prefix: request.artifact_prefix ?? env.defaultArtifactPrefix,
-        stamp: started.toString(36),
-      },
-      {
-        error,
-        observation,
-        wait,
-        behavior:
-          acting !== null
-            ? this.report(
-                acting.seed,
-                acting.human.counts,
-                dwelled,
-                entryReport,
-                patience,
-                scroll,
-                consent?.report ?? null,
-              )
-            : still !== null
-              ? this.report(still.seed, noInput(), dwelled, entryReport)
-              : null,
-        started,
-        deadline: ownEnd,
-      },
+    return this.holding(() =>
+      this.capture(
+        request.url,
+        request.capture,
+        request.max_body_bytes ?? DEFAULT_MAX_BODY_BYTES,
+        env,
+        {
+          prefix: request.artifact_prefix ?? env.defaultArtifactPrefix,
+          stamp: started.toString(36),
+        },
+        {
+          error,
+          observation,
+          wait,
+          behavior:
+            acting !== null
+              ? this.report(
+                  acting.seed,
+                  acting.human.counts,
+                  dwelled,
+                  entryReport,
+                  patience,
+                  scroll,
+                  consent?.report ?? null,
+                )
+              : still !== null
+                ? this.report(still.seed, noInput(), dwelled, entryReport)
+                : null,
+          started,
+          deadline: ownEnd,
+        },
+      ),
     );
   }
 
@@ -5421,7 +5557,8 @@ export class PageSession {
     ];
     this.filters = filters.filter((filter): filter is XhrCapture => filter !== null);
     this.freshOnNavigation = 'always';
-    this.remembered = new Map();
+    const left = new Map<string, DocumentState>();
+    this.remembered = left;
     const snapshot = async (
       options: CaptureOptions,
       error: NavigationError | null,
@@ -5476,33 +5613,37 @@ export class PageSession {
       }
       captures += 1;
       const pageless = this.document.brokenOff !== null;
+      // A `goto` the site answered with no page was asked for at its own
+      // address: the tab's is the page before or `about:blank`, and Kage
+      // takes the page's `url` for where the answer came from (review of
+      // #106).
+      const url = this.document.brokenOff?.url ?? page.url();
+      // Nothing of the page the tab still shows after a `goto` answered
+      // with no page, its challenge signals included: no check of the
+      // capture sees its address (review of #106).
+      const observation = pageless
+        ? emptyObservation
+        : await this.observe(true).catch(() => emptyObservation);
       // Every page the flow captures is kept up to the flow's bound, as a
       // navigation's is (QA round three extract-07, which extract-04 asked for).
-      return this.capture(
-        // A `goto` the site answered with no page was asked for at its own
-        // address: the tab's is the page before or `about:blank`, and Kage
-        // takes the page's `url` for where the answer came from (review of
-        // #106).
-        this.document.brokenOff?.url ?? page.url(),
-        options,
-        request.max_body_bytes ?? DEFAULT_MAX_BODY_BYTES,
-        env,
-        { prefix, stamp: `${started.toString(36)}-${captures}` },
-        {
-          error,
-          // Nothing of the page the tab still shows after a `goto` answered
-          // with no page, its challenge signals included: no check of the
-          // capture sees its address (review of #106).
-          observation: pageless
-            ? emptyObservation
-            : await this.observe(true).catch(() => emptyObservation),
-          wait: NO_WAIT,
-          behavior: null,
-          started,
-          spareThePdf: last !== null,
-          failed: last?.failed === true,
-          hold: true,
-        },
+      return this.holding(() =>
+        this.capture(
+          url,
+          options,
+          request.max_body_bytes ?? DEFAULT_MAX_BODY_BYTES,
+          env,
+          { prefix, stamp: `${started.toString(36)}-${captures}` },
+          {
+            error,
+            observation,
+            wait: NO_WAIT,
+            behavior: null,
+            started,
+            spareThePdf: last !== null,
+            failed: last?.failed === true,
+            hold: true,
+          },
+        ),
       );
     };
     const nothing: CaptureOptions = {
@@ -5773,6 +5914,11 @@ export class PageSession {
       });
     } finally {
       this.freshOnNavigation = 'never';
+      for (const page of left.values()) {
+        if (page !== this.document) {
+          this.forget(page);
+        }
+      }
       this.remembered = null;
       if (this.flowTabs !== null) {
         this.flowTabs = null;

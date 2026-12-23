@@ -1,6 +1,6 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
-import { MAX_TITLE_LENGTH } from '@kage/contract';
+import { MAX_TITLE_LENGTH, MAX_URL_LENGTH } from '@kage/contract';
 
 /**
  * How much of a page's text a read brings back. Every read cuts its text in
@@ -153,3 +153,17 @@ export function keptText(text: string, limit: number): string {
   const end = text.length > limit && last >= 0xd800 && last <= 0xdbff ? limit - 1 : limit;
   return Buffer.from(text.slice(0, end), 'utf16le').toString('utf16le');
 }
+
+/**
+ * An address as it is kept to be compared with others: itself, or for one
+ * longer than a result names a short word that is the same for the same
+ * address and no address itself.
+ */
+export function addressKey(address: string): string {
+  return address.length <= MAX_URL_LENGTH
+    ? address
+    : `overlong:${createHash('sha256').update(address).digest('hex')}`;
+}
+
+/** Whether {@link addressKey} gave this for an address longer than a result names. */
+export const isOverlong = (key: string): boolean => key.startsWith('overlong:');

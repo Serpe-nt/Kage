@@ -2897,8 +2897,14 @@ resolved is still the challenge wait's.
 **How much of a page is read.** Every read cuts its text in the page: the
 title at 8192 characters, the visible text at 200,000, the document where
 it passes `max_body_bytes`, the links at 8,000,000 together. A document of
-more than 8,000,000 characters is read in parts, all of one moment. A log entry of the browser's is kept up to 8192
-characters, and the newest entries up to 8,000,000 together.
+more than 8,000,000 characters is read in parts, all of one moment. A log
+entry of the browser's is kept up to 8192 characters, and the newest
+entries up to 8,000,000 together. Of the responses `capture.xhr` asks for,
+each body is kept up to `max_bytes` and all of one page up to 64,000,000
+bytes, as are those of all the pages a flow left; the later ones are cut
+and flagged. A page that has `max_responses` of them has the bodies of
+later ones read only where they may turn out to be another page's of the
+tab.
 
 ---
 

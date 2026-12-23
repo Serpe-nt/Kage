@@ -2132,6 +2132,216 @@ describe('the tab a request runs in (F96)', () => {
     expect(final?.result.xhr.map((entry) => entry.url)).toEqual([asked, asked]);
   });
 
+  /** Data a page asks for and is answered with, and how often its body was read. */
+  const dataOf = (url: string, body: () => Buffer) => {
+    const asked = {
+      url: () => url,
+      method: () => 'GET',
+      resourceType: () => 'fetch',
+      isNavigationRequest: () => false,
+      redirectedFrom: () => null,
+    };
+    const data = {
+      asked,
+      reads: 0,
+      answered: {
+        url: asked.url,
+        status: () => 200,
+        headers: () => ({ 'content-type': 'application/json; charset=utf-8' }),
+        body: () => {
+          data.reads += 1;
+          return Promise.resolve(body());
+        },
+        request: () => asked,
+      },
+    };
+    return data;
+  };
+
+  it('reads the bodies of as many responses as are kept, each up to its bytes, and counts the others', async () => {
+    const { session: on, tabs } = session();
+    const all = Array.from({ length: 5 }, (_, at) =>
+      dataOf(site(`/api/${String(at)}`), () => Buffer.from('0123456789')),
+    );
+    setTimeout(() => {
+      for (const { asked, answered } of all) {
+        tabs.reports('request', asked);
+        tabs.reports('response', answered);
+      }
+    }, 50);
+    const result = await navigate(on, site('/a'), {
+      wait: { until: 'load', extra_ms: 200 },
+      capture: { ...capture, xhr: { ...JSON_DATA, max_bytes: 4, max_responses: 2 } },
+    });
+    expect(result.xhr).toEqual(
+      ['/api/0', '/api/1'].map((address) => ({
+        url: site(address),
+        method: 'GET',
+        kind: 'fetch',
+        status: 200,
+        content_type: 'application/json',
+        body: { bytes: 10, truncated: true, encoding: 'utf8', data: '0123' },
+      })),
+    );
+    expect(result.xhr_dropped).toBe(3);
+    expect(all.map(({ reads }) => reads)).toEqual([1, 1, 0, 0, 0]);
+  });
+
+  it('keeps the bodies of what a page asked, whichever pages the tab showed between', async () => {
+    const wanted = { ...capture, dom: false, xhr: { ...JSON_DATA, max_responses: 2 } };
+    const flowed = async (
+      actions: Parameters<PageSession['flow']>[0]['actions'],
+      then: (index: number, tabs: ReturnType<typeof session>['tabs']) => void,
+    ) => {
+      const { session: on, tabs } = session();
+      const events: FlowEvent[] = [];
+      await on.flow({ actions, capture: wanted }, env, (event) => {
+        events.push(event);
+        if (event.type === 'step') {
+          then(event.index, tabs);
+        }
+      });
+      const final = events.find((event) => event.type === 'final');
+      return {
+        whole: final?.result.xhr
+          .filter((entry) => entry.body?.truncated === false)
+          .map((entry) => entry.url),
+        dropped: final?.result.xhr_dropped,
+      };
+    };
+    const look = { action: 'extract' as const, capture: { ...capture, dom: false } };
+    const rest = { action: 'wait_for' as const, ms: 60 };
+    const pages = [
+      { action: 'goto' as const, url: site('/a') },
+      { action: 'goto' as const, url: site('/b') },
+    ];
+    // The page before is brought back and asks; then the one it took the place of.
+    const back = await flowed([...pages, rest, look, rest, look, rest], (index, tabs) => {
+      if (index === 1) {
+        tabs.brings(site('/a'));
+        tabs.asks(site('/a/2'))();
+      } else if (index === 3) {
+        tabs.brings(site('/b'));
+      } else if (index === 5) {
+        tabs.asks(site('/b/late'))();
+      }
+    });
+    expect(back).toEqual({ whole: [site('/b/shown'), site('/b/late')], dropped: 0 });
+    // An answer to the page left comes once the other is back.
+    const pending = await flowed([...pages, rest], (index, tabs) => {
+      if (index === 1) {
+        const answered = tabs.asks(site('/b/pending'));
+        tabs.brings(site('/a'));
+        answered();
+        tabs.asks(site('/a/2'))();
+      }
+    });
+    expect(pending).toEqual({ whole: [site('/a/shown'), site('/a/2')], dropped: 0 });
+  });
+
+  it('keeps the bodies of the page a capture reads, however often it is loaded anew meanwhile', async () => {
+    for (const loads of [1, 2, 3]) {
+      const { session: on, tabs } = session();
+      const events: FlowEvent[] = [];
+      await on.flow(
+        {
+          actions: [
+            { action: 'goto', url: site('/a') },
+            { action: 'wait_for', ms: 60 },
+          ],
+          capture: { ...capture, xhr: JSON_DATA },
+        },
+        env,
+        (event) => {
+          events.push(event);
+          if (event.type === 'step' && event.index === 0) {
+            tabs.asks(site('/a/data'))();
+            tabs.whileRead = () => {
+              for (let load = 0; load < loads; load += 1) {
+                tabs.goes(site('/a'));
+              }
+            };
+          }
+        },
+      );
+      const final = events.find((event) => event.type === 'final');
+      expect(final?.result.xhr.map((entry) => entry.body?.data)).toEqual(['{"polled":true}']);
+    }
+  });
+
+  it('names the hosts of a page’s first 4000 scripts', async () => {
+    const { session: on, tabs } = session();
+    setTimeout(() => {
+      for (let at = 0; at < 4100; at += 1) {
+        const { asked } = dataOf(`https://s${String(at)}.test/app.js`, () => Buffer.alloc(0));
+        tabs.reports('request', { ...asked, resourceType: () => 'script' });
+      }
+    }, 50);
+    const { challenge } = await navigate(on, site('/a'), {
+      wait: { until: 'load', extra_ms: 200 },
+    });
+    expect(challenge.script_hosts).toHaveLength(4000);
+  });
+
+  it('cuts the later bodies of a page where all are more than 64,000,000 bytes, and says so', async () => {
+    const { session: on, tabs } = session();
+    const all = Array.from({ length: 4 }, (_, at) =>
+      dataOf(site(`/api/${String(at)}`), () => Buffer.alloc(30_000_000, 'd')),
+    );
+    setTimeout(() => {
+      for (const { asked, answered } of all) {
+        tabs.reports('request', asked);
+        tabs.reports('response', answered);
+      }
+    }, 50);
+    const { xhr } = await navigate(on, site('/a'), {
+      wait: { until: 'load', extra_ms: 200 },
+      capture: { ...capture, xhr: { ...JSON_DATA, max_bytes: 50_000_000 } },
+    });
+    expect(xhr.map(({ body }) => [body?.bytes, body?.truncated, body?.data.length])).toEqual([
+      [30_000_000, false, 30_000_000],
+      [30_000_000, false, 30_000_000],
+      [30_000_000, true, 4_000_000],
+      [30_000_000, true, 0],
+    ]);
+  });
+
+  it('keeps as much of all the pages a flow left as of one, the latest first', async () => {
+    const { session: on, tabs } = session();
+    const events: FlowEvent[] = [];
+    await on.flow(
+      {
+        actions: [
+          { action: 'goto', url: site('/a') },
+          { action: 'wait_for', ms: 50 },
+          { action: 'goto', url: site('/b') },
+          { action: 'wait_for', ms: 50 },
+          { action: 'back', human: false },
+        ],
+        capture: { ...capture, dom: false, xhr: { ...JSON_DATA, max_bytes: 50_000_000 } },
+      },
+      env,
+      (event) => {
+        events.push(event);
+        if (event.type === 'step' && (event.index === 0 || event.index === 2)) {
+          const data = dataOf(site(`/api/${String(event.index)}`), () =>
+            Buffer.alloc(40_000_000, 'd'),
+          );
+          tabs.reports('request', data.asked);
+          tabs.reports('response', data.answered);
+        }
+      },
+    );
+    const final = events.find((event) => event.type === 'final');
+    expect(final?.result.final_url).toBe(site('/a'));
+    const [body] = final?.result.xhr.map((entry) => entry.body) ?? [];
+    expect([body?.bytes, body?.truncated, body?.data.length]).toEqual([
+      40_000_000,
+      true,
+      24_000_000,
+    ]);
+  });
+
   it('waits for the page that sent the tab to a file as asked (the second review of #119)', async () => {
     const { session: on } = session();
     const idle = await navigate(on, site('/b?downloading=self&ends=late'), {
@@ -2921,6 +3131,12 @@ describe('a page the browser could not load (F102)', () => {
     ]);
     expect(redirected).toMatchObject({ status: null, dom_html: null });
     expect(redirected.error?.code).toBe('navigation_failed');
+
+    // A chain names its addresses whole, however long.
+    const long = `http://169.254.169.254/latest/?q=${'q'.repeat(9000)}`;
+    const far = await navigate(on, sending('/r', 'redirect', long));
+    expect(far.final_url).toBe(long);
+    expect(far.redirects[0]?.location).toBe(long);
 
     // To an address the browser never asks for: where the redirect pointed.
     const scheme = await navigate(on, sending('/s', 'redirect', 'file:///etc/passwd'));

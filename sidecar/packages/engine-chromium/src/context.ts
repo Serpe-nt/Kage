@@ -26,6 +26,7 @@ import {
   ConsoleLog,
   PageSession,
   X11Input,
+  addressKey,
   toBrowserCookieParam,
   type BrowserCookie,
   type DriverDownload,
@@ -308,7 +309,7 @@ export class ChromiumContext implements EngineContext, SessionDriver {
         if (this.protocols.size > 200) {
           this.protocols.clear();
         }
-        this.protocols.set(event.response.url, event.response.protocol);
+        this.protocols.set(addressKey(event.response.url), event.response.protocol);
       }
     });
     const page = pageWithReader(tab.page, tab.reader, () => entryBefore(tab.session));
@@ -554,7 +555,7 @@ export class ChromiumContext implements EngineContext, SessionDriver {
   }
 
   protocolOf(response: DriverResponse): Promise<string | null> {
-    return Promise.resolve(this.protocols.get(response.url()) ?? null);
+    return Promise.resolve(this.protocols.get(addressKey(response.url())) ?? null);
   }
 
   async cookies(): Promise<BrowserCookie[]> {
