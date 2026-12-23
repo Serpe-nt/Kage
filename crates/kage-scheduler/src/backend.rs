@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use kage_core::domain::{
     Attempt, CoolingReason, Exit, FetchRecord, Persona, PersonaState, Proxy, ProxyProviderKind,
     ProxyState, RequestRecord,
@@ -78,6 +78,16 @@ pub trait Backend: Send + Sync + fmt::Debug {
         at: DateTime<Utc>,
     ) -> Result<Option<DateTime<Utc>>, SchedulerError>;
 
+    /// Counts a page of `domain` that a persona was led to and has read,
+    /// as [`Self::dispatched`] counts one it asks for: written of an answer,
+    /// so it waits longer for a locked table (F365).
+    async fn led(
+        &self,
+        persona: PersonaId,
+        domain: &str,
+        at: DateTime<Utc>,
+    ) -> Result<(), SchedulerError>;
+
     /// Takes back the request [`Self::dispatched`] counted at `at` for an
     /// attempt that was never made (the persona's context was busy, QA
     /// round three, flows-01): it is no page of the persona's day on the
@@ -124,6 +134,12 @@ pub trait Backend: Send + Sync + fmt::Debug {
 
     /// Stores a request as it was accepted.
     async fn save_request(&self, request: &RequestRecord) -> Result<(), SchedulerError>;
+
+    /// Stores a request that belongs to a page a site has answered already:
+    /// a page a flow captured, or a scout's request, which such a page may
+    /// wait for. What is written of an answer waits longer for a locked
+    /// table than what comes before one (F365).
+    async fn save_answered(&self, request: &RequestRecord) -> Result<(), SchedulerError>;
 
     /// Stores a finished attempt.
     async fn save_attempt(&self, attempt: &Attempt) -> Result<(), SchedulerError>;
@@ -312,6 +328,22 @@ pub struct StoreBackend {
 }
 
 impl StoreBackend {
+    /// The day of a persona at `at`, in its own zone: its daily cap turns at
+    /// its midnight.
+    async fn day_of(
+        &self,
+        persona: PersonaId,
+        at: DateTime<Utc>,
+    ) -> Result<NaiveDate, SchedulerError> {
+        let zone = self
+            .store
+            .personas()
+            .get(persona)
+            .await?
+            .map_or_else(|| "UTC".to_owned(), |persona| persona.timezone);
+        Ok(place::local_day(at, &zone))
+    }
+
     /// A proxy of the pool, and whether the outage guard of spec §7.3
     /// holds over the pool now (never under `direct`): a level 0 exit
     /// whose latest probe failed then waits, as a persona does (F193).
@@ -431,6 +463,20 @@ impl Backend for StoreBackend {
         Ok(())
     }
 
+    async fn led(
+        &self,
+        persona: PersonaId,
+        domain: &str,
+        at: DateTime<Utc>,
+    ) -> Result<(), SchedulerError> {
+        let today = self.day_of(persona, at).await?;
+        self.store
+            .persona_domain_state()
+            .settle(persona, domain, |state| state.record_request(at, today))
+            .await?;
+        Ok(())
+    }
+
     async fn dispatched(
         &self,
         persona: PersonaId,
@@ -438,15 +484,7 @@ impl Backend for StoreBackend {
         trial: Option<BreakerRules>,
         at: DateTime<Utc>,
     ) -> Result<Option<DateTime<Utc>>, SchedulerError> {
-        // The day is the persona's own: its daily cap turns at its
-        // midnight.
-        let zone = self
-            .store
-            .personas()
-            .get(persona)
-            .await?
-            .map_or_else(|| "UTC".to_owned(), |persona| persona.timezone);
-        let today = place::local_day(at, &zone);
+        let today = self.day_of(persona, at).await?;
         let before = self
             .store
             .persona_domain_state()
@@ -480,7 +518,7 @@ impl Backend for StoreBackend {
         let cooldown = cooldown.and_then(|cooldown| chrono::Duration::from_std(cooldown).ok());
         self.store
             .persona_domain_state()
-            .modify(persona, domain, |state| {
+            .settle(persona, domain, |state| {
                 state.record_outcome(outcome, at, cooldown);
             })
             .await?;
@@ -496,7 +534,7 @@ impl Backend for StoreBackend {
         Ok(self
             .store
             .domain_breakers()
-            .modify(domain, at, |breaker| breaker.record_block(at, rules))
+            .settle(domain, at, |breaker| breaker.record_block(at, rules))
             .await?)
     }
 
@@ -506,29 +544,28 @@ impl Backend for StoreBackend {
         at: DateTime<Utc>,
     ) -> Result<BreakerChange, SchedulerError> {
         // A domain that never counted a block has no breaker to tell.
-        if self.store.domain_breakers().get(domain).await?.is_none() {
-            return Ok(BreakerChange::Unchanged);
-        }
         Ok(self
             .store
             .domain_breakers()
-            .modify(domain, at, |breaker| breaker.record_success(at))
-            .await?)
+            .settle_known(domain, |breaker| breaker.record_success(at))
+            .await?
+            .unwrap_or(BreakerChange::Unchanged))
     }
 
     async fn breaker_release(&self, domain: &str, at: DateTime<Utc>) -> Result<(), SchedulerError> {
-        if self.store.domain_breakers().get(domain).await?.is_none() {
-            return Ok(());
-        }
         self.store
             .domain_breakers()
-            .modify(domain, at, |breaker| breaker.release_trial(at))
+            .settle_known(domain, |breaker| breaker.release_trial(at))
             .await?;
         Ok(())
     }
 
     async fn save_request(&self, request: &RequestRecord) -> Result<(), SchedulerError> {
         Ok(self.store.requests().insert(request).await?)
+    }
+
+    async fn save_answered(&self, request: &RequestRecord) -> Result<(), SchedulerError> {
+        Ok(self.store.requests().insert_answered(request).await?)
     }
 
     async fn save_attempt(&self, attempt: &Attempt) -> Result<(), SchedulerError> {

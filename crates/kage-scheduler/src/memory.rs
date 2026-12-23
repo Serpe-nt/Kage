@@ -355,6 +355,15 @@ impl Backend for MemoryBackend {
         Ok(())
     }
 
+    async fn led(
+        &self,
+        persona: PersonaId,
+        domain: &str,
+        at: DateTime<Utc>,
+    ) -> Result<(), SchedulerError> {
+        self.dispatched(persona, domain, None, at).await.map(drop)
+    }
+
     async fn dispatched(
         &self,
         persona: PersonaId,
@@ -455,6 +464,10 @@ impl Backend for MemoryBackend {
     async fn save_request(&self, request: &RequestRecord) -> Result<(), SchedulerError> {
         self.state().requests.push(request.clone());
         Ok(())
+    }
+
+    async fn save_answered(&self, request: &RequestRecord) -> Result<(), SchedulerError> {
+        self.save_request(request).await
     }
 
     async fn save_attempt(&self, attempt: &Attempt) -> Result<(), SchedulerError> {

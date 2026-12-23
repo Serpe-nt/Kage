@@ -9,7 +9,7 @@ use kage_core::domain::{
 use kage_core::ids::{ApiKeyId, AuditEventId, PersonaId};
 use uuid::Uuid;
 
-use super::{page_limit, repository};
+use super::{begin_unbounded, page_limit, repository};
 use crate::StoreError;
 use crate::convert::{parse, to_i32, to_u32};
 
@@ -405,9 +405,11 @@ impl SessionRepo<'_> {
     ///
     /// Fails when the query fails.
     pub async fn delete_expired(&self, now: DateTime<Utc>) -> Result<u64, StoreError> {
+        let mut transaction = begin_unbounded(self.pool).await?;
         let done = sqlx::query!("DELETE FROM sessions WHERE expires_at <= $1", now)
-            .execute(self.pool)
+            .execute(&mut *transaction)
             .await?;
+        transaction.commit().await?;
         Ok(done.rows_affected())
     }
 

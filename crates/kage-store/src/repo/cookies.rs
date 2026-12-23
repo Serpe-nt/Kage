@@ -9,7 +9,7 @@ use kage_core::ids::{PersonaId, ProxyId};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::repository;
+use super::{begin_unbounded, repository};
 use crate::StoreError;
 use crate::convert::parse_opt;
 
@@ -508,7 +508,7 @@ impl HttpCookieRepo<'_> {
     ) -> Result<Cleared, StoreError> {
         let proxy = proxy.map(|proxy| proxy.as_uuid());
         let domain = domain.map(domain_key);
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = begin_unbounded(self.pool).await?;
         let assets = sqlx::query!(
             "DELETE FROM http_assets
              WHERE ($1::uuid IS NULL

@@ -117,6 +117,35 @@ const FENCED_SOCKET: &str = "/nonexistent/kage-store-fenced";
 /// ([`Store::end_own_sessions`]).
 pub const APPLICATION_NAME_PREFIX: &str = "kage ";
 
+/// The longest a statement of the store's may run, the wait for a lock
+/// included; Postgres ends it then (`statement_timeout`, F365). A call that
+/// was given up keeps its connection until its statement ends, so a locked
+/// table took every connection of the pool. The slowest statement whose rows
+/// something bounds took 0.2 s (a job's 100,000 open items). What nothing
+/// bounds runs under [`begin_unbounded`](crate::repo::begin_unbounded), what
+/// follows a site's answer waits longer
+/// ([`begin_after_ask`](crate::repo::begin_after_ask)), and a migration has
+/// no limit ([`Store::migrate`]).
+const STATEMENT_TIMEOUT: &str = "30s";
+
+/// The setting of Postgres's that ends a statement.
+const STATEMENT_TIMEOUT_SETTING: &str = "statement_timeout";
+
+/// `options` with [`STATEMENT_TIMEOUT`], unless the operator's URL sets a
+/// limit of its own (`options[statement_timeout]`, or any other spelling
+/// Postgres takes: `--statement-timeout`, and no case).
+fn limited(options: PgConnectOptions) -> PgConnectOptions {
+    if options
+        .get_options()
+        .map(|set| set.to_ascii_lowercase().replace('-', "_"))
+        .is_some_and(|set| set.contains(STATEMENT_TIMEOUT_SETTING))
+    {
+        options
+    } else {
+        options.options([(STATEMENT_TIMEOUT_SETTING, STATEMENT_TIMEOUT)])
+    }
+}
+
 /// What the pool's hook says of a connection it just opened: refused once
 /// the store is fenced, so that a connect under way at the fence carries
 /// no statement after it (review of #98).
@@ -158,6 +187,11 @@ impl Store {
     /// (review of #98). A connection that is opened once the store is
     /// fenced is refused before any statement goes on it.
     ///
+    /// Postgres ends a statement that runs longer than 30 s, or than
+    /// `options[statement_timeout]` in the URL says (F365): the call fails
+    /// as one the database could not run now
+    /// ([`StoreError::is_connection`]), and its connection is free again.
+    ///
     /// # Errors
     ///
     /// Fails when the database cannot be reached.
@@ -173,6 +207,7 @@ impl Store {
                 ("tcp_keepalives_count", "3"),
                 ("tcp_user_timeout", "60000"),
             ]);
+        let options = limited(options);
         let fenced = Arc::new(AtomicBool::new(false));
         let hook = Arc::clone(&fenced);
         let fence_heard = Arc::new(watch::channel(false).0);
@@ -320,14 +355,30 @@ impl Store {
     }
 
     /// Applies every migration that has not been applied yet. Running it
-    /// again changes nothing.
+    /// again changes nothing. A migration may run as long as it needs, and
+    /// wait as long for another's (F365): it has a connection without the
+    /// store's limit, which is closed afterwards and serves nothing else.
     ///
     /// # Errors
     ///
     /// Fails when a migration cannot be applied or an applied migration was
     /// modified afterwards.
     pub async fn migrate(&self) -> Result<(), StoreError> {
-        MIGRATOR.run(&self.pool).await?;
+        if self.pool.is_closed() {
+            return Err(StoreError::Database(sqlx::Error::PoolClosed));
+        }
+        // Of two settings of one name Postgres takes the last.
+        let options = (*self.options)
+            .clone()
+            .options([(STATEMENT_TIMEOUT_SETTING, "0")]);
+        let unlimited = PgPoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(self.pool.options().get_acquire_timeout())
+            .connect_with(options)
+            .await?;
+        let applied = MIGRATOR.run(&unlimited).await;
+        unlimited.close().await;
+        applied?;
         Ok(())
     }
 

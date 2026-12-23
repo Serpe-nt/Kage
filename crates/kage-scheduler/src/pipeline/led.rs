@@ -106,7 +106,7 @@ impl Pipeline {
         at: DateTime<Utc>,
     ) -> Result<(), SchedulerError> {
         for (host, site) in hosts {
-            self.backend().dispatched(persona, host, None, at).await?;
+            self.backend().led(persona, host, at).await?;
             self.no_scout_of(course, persona, site).await?;
         }
         Ok(())

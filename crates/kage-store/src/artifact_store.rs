@@ -35,7 +35,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::StoreError;
-use crate::repo::ArtifactRepo;
+use crate::repo::{ArtifactRepo, begin_after_ask};
 
 /// Rows deleted per statement by the retention job.
 const SWEEP_BATCH: i64 = 500;
@@ -150,7 +150,7 @@ impl ArtifactStore {
         // Hashing, compressing and writing are blocking work.
         let prepared = run_blocking(move || prepare_blob(&root, &bytes, encoding)).await?;
 
-        let mut transaction = self.pool.begin().await.map_err(StoreError::from)?;
+        let mut transaction = begin_after_ask(&self.pool).await?;
         ArtifactRepo::lock_blob(&mut transaction, &prepared.hash).await?;
 
         let final_path = self.blob_path(&prepared.hash, encoding);

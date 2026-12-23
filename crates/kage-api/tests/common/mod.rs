@@ -52,6 +52,7 @@ use kage_proxy::HealthChecker;
 use kage_scheduler::{Bandwidth, Ledger, StoreArchive, StoreLedger};
 use kage_store::ArtifactStore;
 use serde_json::Value;
+use sqlx::{Connection, PgConnection};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -68,6 +69,24 @@ pub const ECHO_PATH: &str = "/health/ip";
 
 /// The address the host's own echo answers with.
 pub const HOST_ADDRESS: &str = "203.0.113.9";
+
+/// The test's side of [`hold_back`].
+pub struct Held {
+    asked: oneshot::Receiver<()>,
+    go: std::sync::mpsc::Sender<()>,
+}
+
+/// Something a mock runs before it answers, on its own thread: it says that
+/// it was asked, and answers when the test lets it.
+pub fn hold_back() -> (impl FnOnce() + Send + 'static, Held) {
+    let (say, asked) = oneshot::channel();
+    let (go, wait) = std::sync::mpsc::channel();
+    let hold = move || {
+        let _ = say.send(());
+        let _ = wait.recv();
+    };
+    (hold, Held { asked, go })
+}
 
 /// Waits out the last two minutes of a UTC day: a test of a key's daily
 /// page budget then runs within one day, and the budget does not come
@@ -451,6 +470,47 @@ impl Api {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         panic!("the job did not get there in 30 s: {seen}");
+    }
+
+    /// Takes `table` from its writers, as an index build does, while the
+    /// answer behind `held` is held back; lets the answer go, and gives the
+    /// table back once a write has waited for it longer than any other
+    /// statement may (`Lab::limit_statements`).
+    pub async fn lock_through_answer(&self, held: Held, table: &str) {
+        held.asked.await.unwrap();
+        let mut holder = PgConnection::connect(&self.lab.db.url).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "SET statement_timeout = 0; BEGIN; LOCK TABLE {table} IN SHARE MODE"
+        )))
+        .execute(&mut holder)
+        .await
+        .unwrap();
+        held.go.send(()).unwrap();
+        let mut outwaited = false;
+        for _ in 0..1000 {
+            outwaited = sqlx::query_scalar(
+                "SELECT EXISTS (
+                     SELECT 1 FROM pg_locks JOIN pg_stat_activity USING (pid)
+                     WHERE NOT granted AND relation = $1::regclass
+                       AND clock_timestamp() - query_start > interval '3 s')",
+            )
+            .bind(table)
+            .fetch_one(&mut holder)
+            .await
+            .unwrap();
+            if outwaited {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        sqlx::raw_sql("ROLLBACK")
+            .execute(&mut holder)
+            .await
+            .unwrap();
+        assert!(
+            outwaited,
+            "no write of `{table}` waited longer than the limit"
+        );
     }
 
     /// Every item of a job, page by page.

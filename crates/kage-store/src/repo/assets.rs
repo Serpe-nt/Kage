@@ -6,7 +6,7 @@ use std::fmt;
 use chrono::{DateTime, Utc};
 use kage_core::ids::{PersonaId, ProxyId};
 
-use super::repository;
+use super::{begin_unbounded, repository};
 use crate::StoreError;
 
 /// Most assets kept for one persona.
@@ -229,12 +229,14 @@ impl HttpAssetRepo<'_> {
     ///
     /// Fails when the query fails.
     pub async fn delete_retired(&self) -> Result<u64, StoreError> {
+        let mut transaction = begin_unbounded(self.pool).await?;
         let done = sqlx::query!(
             "DELETE FROM http_assets
              WHERE persona_id IN (SELECT id FROM personas WHERE state = 'retired')"
         )
-        .execute(self.pool)
+        .execute(&mut *transaction)
         .await?;
+        transaction.commit().await?;
         Ok(done.rows_affected())
     }
 

@@ -370,31 +370,35 @@ curl -s http://127.0.0.1:8080/readyz   # "outdated_sidecars": [] after a complet
   where an installation had it, took the header; it now refuses it
   (`422 header_denied`). Send such a request at level 0.
 
-**A migration holds writes while it builds an index.** `docker compose up`
-of a new release without step 2 runs `migrate` while the old `kage` still
-serves: Compose replaces `kage` only once `migrate` has ended. A migration
-that builds an index on a table holds every write to that table until the
-index is built; reads go on. In 2.1.0, `0021_jobs_open_carried_idx` builds
-one on `jobs` (F269): it reads the whole table once, which took 0.1 s with
-the table in memory and 0.35 s from an SSD for one million jobs (a 780 MB
-table) in Postgres 17.11, so about 8 s per million jobs on a disk that
-reads 100 MB/s. Meanwhile a request that writes a job (`POST /v1/jobs`, a
-fetch carried on as a job, a job's progress) waits that long, and longer
-when a transaction that writes `jobs` was open as the build began: the
-build waits for it first, and the writes after it queue behind the
-build (Kage sets no statement or lock timeout; a caller's own timeout
-still counts). On a large `jobs` table, stop `kage` before the upgrade (step 2) or
-expect that wait. Do not make the index beforehand: 0021 has no
-`IF NOT EXISTS`, and the migration would then fail. Later migrations build
-their indexes with `CONCURRENTLY`, which holds no writes (a test of the
-store checks every migration after 0022). When such a build is cut off,
-the next `migrate` says that the index exists already. Once
+**A migration holds writes while it builds an index.** `docker compose up` of
+a new release without step 2 runs `migrate` while the old `kage` still serves:
+Compose replaces `kage` only once `migrate` has ended. A migration that builds
+an index on a table holds every write to that table until the index is built;
+reads go on. In 2.1.0, `0021_jobs_open_carried_idx` builds one on `jobs`
+(F269): it reads the whole table once, which took 0.1 s with the table in
+memory and 0.35 s from an SSD for one million jobs (a 780 MB table) in
+Postgres 17.11, so about 8 s per million jobs on a disk that reads 100 MB/s.
+Meanwhile a request that writes a job (`POST /v1/jobs`, a fetch carried on as
+a job, a job's progress) waits that long, and longer when a transaction that
+writes `jobs` was open as the build began: the build waits for it first, and
+the writes after it queue behind the build. A `kage` of 2.2.0 or older waits
+without end. A later one answers such a `POST /v1/jobs` with `500 internal`
+after 30 s (`options[statement_timeout]` in `database.url` sets another
+limit), and gives up what it writes of a site's answer after 10 minutes. A
+page that could not be written is asked for again: by then, or sooner when
+such writes hold all of `database.max_connections` for longer than
+`database.connect_timeout`, or the lock outlasts `jobs.lease`. A migration
+itself is never cut, however long it takes. On a large `jobs` table, stop
+`kage` before the upgrade (step 2) or expect that wait. Do not make the index
+beforehand: 0021 has no `IF NOT EXISTS`, and the migration would then fail.
+Later migrations build their indexes with `CONCURRENTLY`, which holds no
+writes (a test of the store checks every migration after 0022). When such a
+build is cut off, the next `migrate` says that the index exists already. Once
 `pg_stat_activity` shows no build any more, drop 0029's with `DROP INDEX
-CONCURRENTLY job_items_open_site_idx` and run `migrate` again; never run
-two at once. An upgrade from 1.x also runs
-0014 and 0017, which add a unique constraint to `crawl_frontier` and
-`bandwidth_usage`: those hold reads of the table as well while the index
-is built, one more reason to stop `kage` first.
+CONCURRENTLY job_items_open_site_idx` and run `migrate` again; never run two
+at once. An upgrade from 1.x also runs 0014 and 0017, which add a unique
+constraint to `crawl_frontier` and `bandwidth_usage`: those hold reads of the
+table as well while the index is built, one more reason to stop `kage` first.
 
 **Going back.** The older release's `migrate` refuses the newer schema and
 the stack does not start:

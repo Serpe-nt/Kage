@@ -1404,7 +1404,11 @@ impl Pipeline {
         // A request that is taken up again was stored when it was accepted.
         let resumed = earlier.is_some();
         if earlier.is_none() {
-            self.backend().save_request(&request).await?;
+            if order.scout {
+                self.backend().save_answered(&request).await?;
+            } else {
+                self.backend().save_request(&request).await?;
+            }
         }
         let earlier = earlier.unwrap_or_default();
 
@@ -1625,7 +1629,7 @@ impl Pipeline {
             finished_at: None,
             outcome: None,
         };
-        self.backend().save_request(&request).await?;
+        self.backend().save_answered(&request).await?;
 
         let classification = self.verdicts.judge_page(page);
         let outcome = classification.outcome;

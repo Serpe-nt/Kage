@@ -13,18 +13,23 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, Utc};
 use common::{TestDb, now};
+use kage_core::config::{ArtifactsConfig, DatabaseConfig};
 use kage_core::domain::{
     ArtifactKind, ArtifactRef, Attempt, DeliveryState, Engine, Exit, FetchRecord, FrontierEntry,
     FrontierSource, FrontierState, Job, JobItem, JobItemState, JobKind, JobOrigin, JobState,
     PersonaSummary, Render, RobotsVerdict, Scope, SessionId, Timing, Visit, WebhookAttempt,
     WebhookDelivery, WebhookEvent,
 };
+use kage_core::duration::HumanDuration;
 use kage_core::ids::{
     ApiKeyId, ArtifactId, AttemptId, FrontierId, JobId, JobItemId, ResultId, WebhookDeliveryId,
 };
 use kage_core::outcome::{Block, Outcome};
-use kage_store::repo::{AttemptEnd, Created, Deleted, JobCursor, Lease, ReadItem, Tally};
-use kage_store::{Store, StoreError};
+use kage_core::secret::Secret;
+use kage_store::repo::{
+    AttemptEnd, Created, Deleted, JobCursor, Lease, ReadItem, RobotsCacheEntry, Tally,
+};
+use kage_store::{ArtifactStore, NewArtifact, Store, StoreError};
 use uuid::Uuid;
 
 fn job(api_key_id: ApiKeyId, created_at: DateTime<Utc>, items: u32) -> Job {
@@ -2636,4 +2641,231 @@ async fn queued_items_end_each_with_its_own_error() {
             (JobItemState::Running, None),
         ]
     );
+}
+
+/// The limits every write that came since the last look ran under, as
+/// `w<lock_timeout>_<statement_timeout>`.
+async fn limits_seen(db: &TestDb) -> Vec<String> {
+    let seen: Vec<String> = sqlx::query_scalar(
+        "SELECT sequencename::text FROM pg_sequences
+         WHERE sequencename LIKE 'w%' AND last_value IS NOT NULL ORDER BY 1",
+    )
+    .fetch_all(db.store.pool())
+    .await
+    .unwrap();
+    for name in &seen {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "ALTER SEQUENCE {name} RESTART"
+        )))
+        .execute(db.store.pool())
+        .await
+        .unwrap();
+    }
+    seen
+}
+
+/// F365: what is written of a site's answer, and all a runner writes under
+/// its job's lease while its pages are under way, waits out a lock that cuts
+/// other statements, or the page would be asked for again. Triggers note the
+/// limits each write really runs under, in sequences, which a rollback does
+/// not take back.
+#[tokio::test]
+async fn what_follows_an_answer_waits_longer_for_a_lock_than_what_comes_before_it() {
+    const ORDINARY: &str = "w0_30s";
+    const PATIENT: &str = "w0_10min";
+    let db = TestDb::migrated().await;
+    let server = async |options: &str| {
+        Store::connect(&DatabaseConfig {
+            url: Secret::new(format!("{}{options}", db.url)),
+            max_connections: 2,
+            connect_timeout: HumanDuration::from_secs(20),
+        })
+        .await
+        .unwrap()
+    };
+    let store = server("").await;
+    let key = common::seed_key(&db.store).await;
+    let persona = common::seed_persona(&db.store).await;
+    let at = now();
+    let mine = job(key.id, at, 2);
+    let all = items(&mine, &["a.example", "b.example"]);
+    db.store.jobs().create(&mine, &all, at).await.unwrap();
+    let lease = common::hold(&db.store, mine.id, at).await;
+    sqlx::raw_sql(
+        "CREATE SEQUENCE w0_30s; CREATE SEQUENCE w0_10min; CREATE SEQUENCE w10min_0;
+         CREATE SEQUENCE w0_20min; CREATE SEQUENCE w0_0;
+         CREATE FUNCTION note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+             PERFORM nextval('w' || current_setting('lock_timeout') || '_'
+                             || current_setting('statement_timeout'));
+             RETURN NULL; END $$;
+         DO $$ DECLARE t text; BEGIN
+             FOREACH t IN ARRAY ARRAY['requests', 'attempts', 'results', 'artifacts',
+                 'persona_domain_state', 'domain_breakers', 'robots_cache', 'jobs',
+                 'job_items', 'crawl_frontier', 'webhook_deliveries',
+                 'site_scouts'] LOOP
+                 EXECUTE format('CREATE TRIGGER note BEFORE INSERT OR UPDATE OR DELETE ON %I
+                                 EXECUTE FUNCTION note()', t);
+             END LOOP; END $$;",
+    )
+    .execute(db.store.pool())
+    .await
+    .unwrap();
+    macro_rules! limits {
+        ($limits:expr, $call:expr) => {{
+            let written = $call.await.unwrap();
+            assert_eq!(limits_seen(&db).await, [$limits], stringify!($call));
+            written
+        }};
+    }
+
+    // Before a site is asked: the caller is told, and nothing is lost.
+    let page = common::request(Some(key.id));
+    limits!(ORDINARY, store.requests().insert(&page));
+    let states = store.persona_domain_state();
+    limits!(ORDINARY, states.modify(persona.id, "a.example", |_| ()));
+    let breakers = store.domain_breakers();
+    limits!(ORDINARY, breakers.modify("a.example", at, |_| ()));
+    let later = job(key.id, at, 0);
+    limits!(ORDINARY, store.jobs().create(&later, &[], at));
+
+    // A fetch that outlasts its caller is carried on as a job.
+    let carried = job(key.id, at, 0);
+    let until = at + Duration::hours(1);
+    let token = Uuid::now_v7();
+    limits!(
+        PATIENT,
+        store.jobs().create_leased(&carried, &[], at, token, until)
+    );
+
+    // What an attempt and its answer came to.
+    limits!(PATIENT, states.settle(persona.id, "a.example", |_| ()));
+    limits!(PATIENT, breakers.settle("b.example", at, |_| ()));
+    limits!(PATIENT, breakers.settle_known("a.example", |_| ()));
+    let unknown = breakers.settle_known("c.example", |_| ()).await.unwrap();
+    assert_eq!(unknown, None);
+    assert!(limits_seen(&db).await.is_empty(), "nothing is written");
+    assert_eq!(breakers.get("c.example").await.unwrap(), None);
+    let attempt = Attempt {
+        id: AttemptId::new(),
+        request_id: page.id,
+        n: 1,
+        persona_id: Some(persona.id),
+        engine: Some(persona.engine),
+        exit: None,
+        render: Render::Http,
+        started_at: at,
+        finished_at: at,
+        status: Some(200),
+        final_url: None,
+        redirects: Vec::new(),
+        truncated: false,
+        outcome: Outcome::Ok,
+        block: None,
+        timing: Timing::default(),
+        seed: None,
+        reason: None,
+        patience_ms: None,
+    };
+    limits!(PATIENT, store.attempts().insert(&attempt));
+    let result_of = |request_id| FetchRecord {
+        id: ResultId::new(),
+        request_id,
+        outcome: Outcome::Ok,
+        status: Some(200),
+        headers: Vec::new(),
+        final_url: None,
+        redirects: Vec::new(),
+        truncated: false,
+        extract: None,
+        xhr: None,
+        artifacts: Vec::new(),
+        persona: None,
+        block: None,
+        robots: None,
+        cached: false,
+        cached_at: None,
+        reason: None,
+        visit: Visit::default(),
+        reading: None,
+        created_at: at,
+    };
+    limits!(PATIENT, store.results().insert(&result_of(page.id)));
+    let requests = store.requests();
+    limits!(PATIENT, requests.finish(page.id, Outcome::Ok, at));
+    let mut captured = common::request(Some(key.id));
+    captured.job_id = Some(mine.id);
+    limits!(PATIENT, requests.insert_answered(&captured));
+    let result = result_of(captured.id);
+    limits!(PATIENT, store.results().insert_under(&result, lease));
+    let dir = tempfile::tempdir().unwrap();
+    let archive = ArtifactStore::new(
+        store.pool().clone(),
+        &ArtifactsConfig {
+            dir: dir.path().to_path_buf(),
+            retention_days: 1,
+            gzip_min_bytes: 1024,
+            sweep_interval: HumanDuration::from_hours(1),
+        },
+    );
+    let body = NewArtifact {
+        kind: ArtifactKind::RawBody,
+        content_type: "text/html",
+        request_id: Some(page.id),
+        bytes: b"<p>read</p>",
+    };
+    limits!(PATIENT, archive.put(body, at));
+    let robots = RobotsCacheEntry {
+        origin: "https://a.example".to_owned(),
+        site: "a.example".to_owned(),
+        fetched_at: at,
+        expires_at: at + Duration::hours(24),
+        status: Some(404),
+        body: None,
+        unreachable: false,
+    };
+    limits!(PATIENT, store.robots_cache().put(&robots));
+    let scouts = store.site_scouts();
+    limits!(PATIENT, scouts.set("a.example", persona.id, at));
+    limits!(PATIENT, scouts.clear("a.example", persona.id));
+
+    // What a runner writes while its pages are under way.
+    let jobs = store.jobs();
+    let nothing = serde_json::json!({});
+    limits!(PATIENT, jobs.renew(lease, at + Duration::hours(1)));
+    limits!(PATIENT, jobs.set_paused(lease, None));
+    limits!(PATIENT, jobs.set_visitors(lease, &nothing));
+    limits!(PATIENT, jobs.set_crawl(lease, &nothing));
+    let of_job = store.job_items();
+    let mut grown = all[0].clone();
+    grown.id = JobItemId::new();
+    limits!(PATIENT, of_job.append(lease, &grown));
+    limits!(PATIENT, of_job.start(lease, all[0].id, None, at));
+    limits!(PATIENT, of_job.defer(lease, all[0].id, None, None));
+    let mut over = all[0].clone();
+    over.state = JobItemState::Succeeded;
+    limits!(PATIENT, of_job.finish(lease, &over));
+    let frontier = store.crawl_frontier();
+    let waiting = [waiting_page(mine.id, 0, at)];
+    limits!(PATIENT, frontier.save(lease, &waiting));
+    limits!(PATIENT, frontier.claim(lease, 0, all[1].id));
+    let told = delivery(&mine, WebhookEvent::JobProgress, "https://hook.example", at);
+    limits!(PATIENT, store.webhooks().enqueue(&told));
+    // The end of the items that wait: no size a limit could be chosen for,
+    // but the same patience for the lock.
+    let own = HashMap::new();
+    limits!(
+        "w10min_0",
+        of_job.end_queued(lease, JobItemState::Cancelled, None, &own, at)
+    );
+    limits!(PATIENT, jobs.release(lease, None));
+    let lease = common::hold(&db.store, mine.id, at).await;
+    limits_seen(&db).await;
+    limits!(PATIENT, jobs.finish(lease, JobState::Partial, None, at));
+
+    // An operator who lets every statement run longer is not cut sooner here.
+    for (own, limits) in [("20min", "w0_20min"), ("0", "w0_0")] {
+        let store = server(&format!("?options[statement_timeout]={own}")).await;
+        let requests = store.requests();
+        limits!(limits, requests.finish(page.id, Outcome::Ok, at));
+    }
 }
