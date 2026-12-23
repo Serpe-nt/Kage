@@ -175,7 +175,8 @@ pub(crate) struct BatchJob {
     /// An open session of this key: every item is fetched by the
     /// session's persona and by no other, with a fetch's rules (the
     /// `sessions` scope, `session_not_found`, `session_persona_conflict`).
-    /// The job counts as use of the session while it has items left.
+    /// The job counts as use of the session while it is worked; one that
+    /// is `paused` does not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(max_length = 64, pattern = "^[A-Za-z0-9_.-]{1,64}$")]
     pub(crate) session_id: Option<String>,

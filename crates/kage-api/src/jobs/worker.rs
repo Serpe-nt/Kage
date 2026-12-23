@@ -1339,7 +1339,7 @@ async fn keep_lease(
             }
         }
         if let Some(session) = &work.session {
-            // The job counts as use of its session while it has items left.
+            // The job counts as use of its session while it is worked.
             let _ = work
                 .engine
                 .personas

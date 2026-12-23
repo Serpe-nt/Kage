@@ -1259,7 +1259,7 @@ the count when a sweep removed any.
 | `POST /v1/admin/proxies/{id}/health` | Probe one now. |
 | `POST /v1/admin/proxies/{id}/replace` | Ask the provider for a replacement, inside the budget (`docs/runbooks/proxies.md`); the answer says what became of it. |
 | `GET /v1/admin/pool` | Proxies by state, personas by state and engine, open browsers, the bandwidth budget. |
-| `POST /v1/admin/policies/reload` | Read the policy files again now. A file that is invalid changes nothing and is `422`; so is an empty `domains.yaml`, which `domains: {}` clears instead (F127). |
+| `POST /v1/admin/policies/reload` | Read the policy files again now. A file that is invalid changes nothing and is `422`; so is an empty `domains.yaml`, which `domains: {}` clears instead (F127), and an empty `consent-dialogs.yaml` while recognisers are in force, which `{}` clears (F311). |
 | `POST /v1/admin/sites/{site}/scout` | Give a site another scout (above, under `robots.txt`); `409 no_matching_persona` when nobody else may ask. A wildcard or a label over 63 characters is no site: `422 validation_failed`, `field: site`. |
 
 ### A self-test of a persona

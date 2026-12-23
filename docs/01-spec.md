@@ -4605,9 +4605,10 @@ with 44 changes of address. `visitors` asks for more than one, up to the
 `domain_concurrency` of the pacing in force for the site; more is refused,
 never reduced. That is the way to trade stealth for time. A job-level
 `session_id` pins every item to the session's persona under a fetch's
-session rules, and the job counts as use of the session while it has items
-left. A batch is planned by the same planner as everything else (D37): it
-never wakes a sleeper and has the priority of a job.
+session rules, and the job counts as use of the session while it is worked;
+one that is `paused` does not (§16.7). A batch is planned by the same
+planner as everything else (D37): it never wakes a sleeper and has the
+priority of a job.
 
 **An item that cannot be attempted now is not failed.** A paused site
 (`domain_paused` for its breaker; `server_errors` for its own pause after

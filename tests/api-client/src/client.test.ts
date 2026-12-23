@@ -226,7 +226,7 @@ describe('the generated client', () => {
               422,
               {
                 type: 'urn:kage:problem:level_unavailable',
-                title: 'No persona of this installation can be fetched at this level',
+                title: 'No persona this request may have can be fetched at this level',
                 status: 422,
                 detail: 'no browser version of this installation has a verified http profile',
                 code: 'level_unavailable',

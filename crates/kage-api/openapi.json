@@ -3398,7 +3398,7 @@
               "string",
               "null"
             ],
-            "description": "An open session of this key: every item is fetched by the\nsession's persona and by no other, with a fetch's rules (the\n`sessions` scope, `session_not_found`, `session_persona_conflict`).\nThe job counts as use of the session while it has items left.",
+            "description": "An open session of this key: every item is fetched by the\nsession's persona and by no other, with a fetch's rules (the\n`sessions` scope, `session_not_found`, `session_persona_conflict`).\nThe job counts as use of the session while it is worked; one that\nis `paused` does not.",
             "maxLength": 64,
             "pattern": "^[A-Za-z0-9_.-]{1,64}$"
           },
