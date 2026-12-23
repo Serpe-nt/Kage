@@ -3125,7 +3125,7 @@ and what came of it, all by [Serpe-nt/Kage#144](https://github.com/Serpe-nt/Kage
   from an index (migration 0029) and sorts none of them. With 100 000
   waiting: 52 ms before and 3.7 ms after when all are on the site that is
   asked, 27 ms and 0.3 ms when they are on others. The query of the key's
-  open crawls still counts all items of each.
+  open crawls went on counting their items: F363.
 - **F317 (low, fixed after 2.2.0):** a site's scout that a browser led to a
   page of the site could stay its scout after a crash, and in a flow. It
   gives the role up in both cases; of a flow a crash cut off only the way
@@ -3148,8 +3148,7 @@ and what came of it, all by [Serpe-nt/Kage#144](https://github.com/Serpe-nt/Kage
   ended without the flow's steps, so that a site one of them names passed
   for one the flow was led to: its page was counted a second time for the
   persona. The request is ended with the plan of the steps, as a cancelled
-  flow's is. A flow that cannot be planned any more (its policy refuses it
-  now) is ended without them as before.
+  flow's is. A flow that cannot be planned any more: F361.
 
 The release review of the browser side (2026-12-22, the same commits):
 
@@ -3216,12 +3215,18 @@ After 2.2.0:
   lost while a tab or a window opens, and the step says `ok`. With a tab, 10
   of 126 texts lost one with F282's fix and 11 of 126 without it; with a
   window, 20 of 126 on both. The letter whose own `keydown` opens a window
-  is lost each time (6 of 6). Not started.
-- **F358 (low, fixed by the http-path lane; in 2.2.0 and earlier):** at
+  is lost each time (6 of 6). Measured again on its own (599 texts in which
+  something opened): 124 lost one letter or two, always the last keys sent
+  before the news of the tab, and Kage can tell each time. What the step
+  does then is the owner's to choose.
+
+What the lanes found beside their work (2026-12-23):
+
+- **F358 (low, fixed; in 2.2.0 and earlier):** at
   level 0 a `GET` lost its `Content-Type` at a `303`, and a `POST` that
   became a `GET` kept three of the four headers that describe a body. Both
   levels have one rule now, the one captured for level 1 (F32).
-- **F359 (low, fixed by the http-path lane; in 2.2.0 and earlier):** loading
+- **F359 (low, fixed; in 2.2.0 and earlier):** loading
   and saving a cookie jar had no limit of its own. The store bounds the wait
   for a connection (`database.connect_timeout`, 10 s) and nothing after it:
   with the table locked, a load still waited after 25 s, and held the lock
@@ -3231,6 +3236,45 @@ After 2.2.0:
   retry, and not `store_unavailable` (the fix of #98's review sat where
   that error never comes); and a save that was cancelled lost the mark that
   the jar had changed.
+- **F360 (low, fixed; in 2.2.0 and earlier):** a crawl that expired with
+  pages left to read ended `succeeded` when none of its items had failed,
+  even with no page read, and its webhook said so. It ends `failed`, or
+  `partial` when a page succeeded, with `expired: waiting` as its `error`.
+- **F361 (low, fixed; in 2.2.0 and earlier):** a flow that could not be
+  planned any more when it was ended (its policy refuses it now) ended its
+  job, but its request kept no end in the store. The API told the reason all
+  the same. The request is ended with the pages its stored steps name, so
+  that none is counted twice for the persona.
+- **F362 (low, fixed):** a late or cancelled job whose run failed inside was
+  taken up again at once when a place was free, each time. It waits its 30 s
+  as any other does.
+- **F363 (low, fixed; in 2.2.0 and earlier):** the advisory counted all
+  items of each of a key's open crawls at every fetch above level 0: 6 to
+  7 ms with 100 000 of them. It takes the crawl's own count: 0.2 ms.
+- **F364 (low, by reading):** the end of a job and its webhook event are two
+  writes. Where the server dies between them the job has ended and its last
+  event is never sent. One transaction would do.
+- **F365 (low, measured beside F359):** a query that was given up keeps its
+  connection until Postgres answers. With a table locked and a pool of four,
+  three loads of a jar that were given up left every other query waiting. A
+  `statement_timeout` for the store would end them; what may run longer (a
+  migration, an index that is built) has to be left out of it.
+- **F366 (low, by reading):** a database that is away altogether can still
+  end an attempt `persona_error`, which costs a retry, since the persona's
+  route is read before its jar.
+- **F367 (low, by reading):** the cookies a browser hands back have the
+  limit of 2,048 characters for a path that an import has. One longer path
+  fails the whole export for that host, each time.
+- **F368 (low, by reading):** the sidecar contract's pattern of an origin
+  takes no IPv6 address and no host with `_`: their cookies are never handed
+  over between the levels.
+- **F370 (low, by reading):** half a character pair in a line of the console
+  makes the sidecar's answer unreadable where `console` is captured, as one
+  in the document did.
+- **F372 (medium, measured beside F357):** in Chrome, an accent typed with
+  two keys (`é`) can leave its sign alone in the field (`a´bcd`) where a tab
+  opens just then, and the step says `ok`: 37 of 83 texts aimed at that
+  moment. Goes with F357.
 
 ---
 
@@ -3385,8 +3429,9 @@ every F number on 2026-12-21 corrected it:
      never showed ("Close the gap first"). What it leaves is F295.
    - [Serpe-nt/Kage#151](https://github.com/Serpe-nt/Kage/pull/151) (merged): F283 and the rest of F285; F338, F339 and
      F346.
-   - In flight: F13, F84 and F94; F298, a part of F302, and F303;
-     F314, F318, F337 and the rest of F310.
+   - [Serpe-nt/Kage#152](https://github.com/Serpe-nt/Kage/pull/152) (merged): F13, F84 and F94; F298, a part of F302, and
+     F303; F314, F318, F337 and the rest of F310; F26 and F32 (Firefox);
+     F316, F321 to F323 and F358 to F363; F88's second step.
 3. **What the field campaign found:**
    - **F89 (done):** the behaviour engine answers a consent dialog by hand
      before its first scroll:
@@ -3416,16 +3461,16 @@ every F number on 2026-12-21 corrected it:
        cut by a caller's own small cap, is `ok` at status 200 and a
        `generic` block at 403 or 429 (spec §12).
 4. **Wave 2, in work since 2026-12-22, merged after 2.2.0:**
-   - The http path: F26 (its cache is used now, and lost at a restart) and
-     F32.
+   - The http path: F365 and F366. F26 and F32 are done for Firefox; Chrome
+     has no http path yet.
    - What F277 and F278 leave open, F290, F292, F293 and F295.
    - Chromium downloads and results: F225, F260, F231, F266, and F285's
      `Tab` into the address bar.
    - The self-test and the generator: F23, F77 and F63.
-   - Jobs and the scheduler: F283, F285's parts in Rust, and F88's second
-     step.
-   - What the release review leaves: F315, F316, F332 to F336, F340, F351 to
-     F353, and F356.
+   - Jobs: F364.
+   - What the release review leaves: F315, F332 to F336, F340, F351 to F353,
+     and F356.
+   - Beside it: F357 with F372, F367, F368 and F370.
    - F14's milestone and its ADR.
    - F64, now that consent is in.
    - F285's Chrome that dies about 190 ms after it started.
