@@ -5345,6 +5345,60 @@ export function defineParitySuite(subject: ParitySubject): void {
       }
     });
 
+    it('goes on with the page a click’s link was followed from where the link redirects to an app (F300)', async () => {
+      const app = named(`/guard/redirect?to=${encodeURIComponent('whatsapp://send?text=hi')}`);
+      const page = named(`/onward?to=${encodeURIComponent(app)}`);
+      const run = await withContext('flow-app-redirect', (context) =>
+        flow(context, {
+          timeout_ms: 60_000,
+          capture: DOM,
+          actions: [
+            { action: 'goto', url: page },
+            { action: 'click', selector: '#onward', timeout_ms: 15_000 },
+            { action: 'wait_for', selector: '#onward', timeout_ms: 8000 },
+            { action: 'wait_for', url: page, timeout_ms: 8000 },
+            { action: 'assert', selector: '#onward' },
+          ],
+        }),
+      );
+      expect(run.steps.map((step) => [step.action, step.error])).toEqual([
+        ['goto', null],
+        ['click', null],
+        ['wait_for', null],
+        ['wait_for', null],
+        ['assert', null],
+      ]);
+      expect(run.final.result).toMatchObject({ final_url: page, status: 200, error: null });
+      expect(run.final.result.dom_html).toContain('id="onward"');
+    });
+
+    it('lets no wait find the page a click left for an address that refuses the connection (F300)', async () => {
+      const gone = 'https://gone.kage.test/away';
+      const page = named(`/onward?to=${encodeURIComponent(gone)}`);
+      const run = await withContext('flow-refused-wait', (context) =>
+        flow(context, {
+          timeout_ms: 40_000,
+          capture: DOM,
+          actions: [
+            { action: 'goto', url: page },
+            // The driver's click is over before the browser shows its page.
+            { action: 'click', selector: '#onward', human: false, timeout_ms: 8000 },
+            // The page before has it, and answers for a moment more.
+            { action: 'wait_for', selector: '#onward', timeout_ms: 8000 },
+          ],
+        }),
+      );
+      const which = JSON.stringify(run.steps.map((step) => [step.action, step.error]));
+      const step = run.steps.find((done) => !done.ok);
+      expect(step?.error ?? '', which).toMatch(/^navigation_failed: the browser could not load /);
+      expect(step?.error, which).toContain(gone);
+      expect(step?.duration_ms ?? Infinity, which).toBeLessThan(4000);
+      expect(run.final.result).toMatchObject({
+        final_url: gone,
+        error: { code: 'navigation_failed' },
+      });
+    });
+
     /** Every tab of the browser by the address it shows: a tab whose site has not answered shows nothing. */
     const tabsOf = (context: EngineContext) => subject.tabsOf(context);
     const flowOf = async (context: EngineContext, actions: FlowRequest['actions']) => {

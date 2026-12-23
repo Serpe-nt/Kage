@@ -2703,7 +2703,28 @@ What the round's fixes, reviews and runs found:
   read that waits for the tab's next document waits no longer than a
   navigation's own time (its patience's where it has one) or a self-test
   page's, with the capture's reserve past it, across every navigation of
-  the page.
+  the page. It took the failure alone for that page at first, which F300
+  corrects.
+- **F300 (high, fixed before the release that has F273):** in Firefox a
+  `wait_for` after a click whose link redirects to an app failed at once
+  as `navigation_failed`, though the tab kept its page; Kage booked that as
+  a failed connection and tried again. A failed navigation is no proof of
+  an error page: Camoufox 156 keeps the page after a redirect to an app,
+  `file:`, `about:` or a blocked port, and shows its own 14 to 106 ms after
+  the failure otherwise (a refused connection, an unknown name, a redirect
+  to `data:` or to an address that cannot be parsed); until then the page
+  before still answers. A step, and what reads the page for a result, now
+  waits until the tab shows which it is: the document's own address says
+  so, which asks nothing of the site. Where no error page comes (0.3 s
+  after a failure Firefox is known to keep the page for, 2 s after any
+  other) the failure is forgotten. The names alone settle nothing: a typed
+  address of an app has the same one, and brings the error page. The final
+  page of a flow whose tab shows that page names the failure, also where
+  no answer of the page before is left to tell it by.
+  **Left:** after a redirect to `mailto:` Firefox's driver reports neither
+  an answer nor a failure, and its own `click` and wait for an element wait
+  for that navigation until their time is over, as in 2.1.0; the flow's
+  final page is right.
 - **F274 (low, fixed by [Serpe-nt/Kage#120](https://github.com/Serpe-nt/Kage/pull/120)):** tests that judge the machine and not the code: the parity
   suite's `intervalSpread` (`parity.ts`, fails when a move has one
   interval, seen once in CI), its stall test (it depends on the second

@@ -251,7 +251,9 @@ version's date is the day, in UTC, its tag was made.
   `navigation_failed` naming the address it could not load, in place of
   waiting out its time; and a read that waits for the tab's next document
   waits no longer than the request's own time across every navigation of
-  its page, outside a flow too.
+  its page, outside a flow too. Where Firefox keeps the page, as it does
+  when a link redirects to an app (`whatsapp:`, `tel:`), to `file:` or to
+  a blocked port, the flow goes on with that page, as in Chrome (F300).
 - **A Firefox page whose body stalls costs its request no more than its
   own time (F276).** Camoufox tells an answer's protocol, and gives its
   body, only once the whole body is there; that wait ran up to the read
