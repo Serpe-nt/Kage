@@ -1666,7 +1666,8 @@ mod tests {
     #[test]
     fn a_key_is_shown_without_its_secret() {
         let key = ApiKey {
-            id: ApiKeyId::new(),
+            // Not a drawn one: its digits may read `abab` like the hash.
+            id: ApiKeyId::from_uuid(uuid::Uuid::from_u128(7)),
             name: "project-a".to_owned(),
             secret_hash: [0xab; 32],
             scopes: BTreeSet::from([Scope::Fetch, Scope::Admin]),
