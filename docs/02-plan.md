@@ -2976,6 +2976,19 @@ The release review of the browser side (2026-12-22, the same commits):
   a "Decline" that refuses no cookies, in a box whose name says `cookie`.
 - **F333 (medium, as in 2.1.0):** in Firefox a full-page screenshot of a
   page taller than 32,767 pixels fails the visit, and its context is closed.
+- **F334 (low, as in 2.1.0):** a raw body of more than about 9 MB in Firefox
+  and 15 MB in Chrome comes as null, and nothing says so.
+- **F335 (low, as in 2.1.0):** in Chrome a click to a file whose download
+  breaks off leaves the flow's reads waiting 10 s, and the flow ends as a
+  timeout. Firefox goes on with its page.
+- **F336 (low, as in 2.1.0):** a flow's step that a closed tab cut short
+  counts as the script's failure and is not tried again.
+- **F337 (low):** the documents behind the code that the report lists, the
+  sidecar's idle time in the runbooks and `deploy/.env.example`, and
+  ADR 0016's count of the driver's wrapped methods.
+- **F340 (medium, by reading as in 2.1.0):** a PDF printed by Firefox has
+  pages of 1920 by 1080 points, not A4 as the runbook says; the API's
+  document does not say that Firefox ignores `format` and `landscape`.
 
 ---
 
@@ -3152,7 +3165,7 @@ every F number on 2026-12-21 corrected it:
    - Jobs and the scheduler: F268, F283, F289, F40, F88, F230, F317, F320,
      F285's parts in Rust, and F90's second half.
    - What the release review leaves: F310's rest, F314, F315, F316, F318,
-     F332 and F333.
+     F332 to F337 and F340.
    - Proxies: F70, F72, F73 and F74.
    - CI, the harness and the documents:
      - F284, F78, F84, F275, F94 and F294;
