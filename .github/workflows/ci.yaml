@@ -300,7 +300,8 @@ jobs:
       - run: just build-images browser-firefox
       - name: What the echo's test makes a browser trust its certificate with
         if: contains(matrix.scripts, 'echo')
-        timeout-minutes: 14
+        # Room for three stalled reads of the lists (4 min each) and three tries.
+        timeout-minutes: 22
         env:
           APT_INSTALL_LIMIT: 3m
         run: scripts/apt.sh libnss3-tools
