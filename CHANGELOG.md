@@ -132,6 +132,15 @@ version's date is the day, in UTC, its tag was made.
 
 ### Fixed
 
+- **A database that stops answering no longer holds level 1 up without end
+  (F359).** The wait for a connection was bounded
+  (`database.connect_timeout`), a statement already sent was not: a
+  persona's cookie jar could be waited for without end, and every other
+  persona's client with it. Loading a jar and saving one now have 10 s
+  each. An attempt whose jar the database could not give is not made and
+  comes again (`store_unavailable`), up to three times, as the specification
+  said; it ended `http_client` and cost a retry. A jar that was not saved, or whose save
+  was cancelled, is saved after the next fetch.
 - **A level-0 request keeps its `Content-Type` over a `303` (F358).** Only a
   `POST` that a redirect turns into a `GET` leaves the headers of its body
   behind, as at level 1, and then all four: `Content-Encoding`,

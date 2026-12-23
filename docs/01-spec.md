@@ -1432,7 +1432,14 @@ one job's, begun once and ended once (QA round three's flows-03).
   public suffix, no replacing a `Secure` cookie from an insecure origin, 400
   days at most, 180 cookies per site and 3000 in all. The jar is stored in
   Postgres (`http_cookies`, one row per cookie), loaded when the proxy's
-  first client is built and saved after every fetch that changed it. A
+  first client is built and saved after every fetch that changed it. Each
+  may take 10 s (F359), the default of `database.connect_timeout`, which
+  itself bounds only the wait for a connection, not a statement already
+  sent. A load that takes longer fails the attempt as a database that
+  cannot be reached does (`store_unavailable`, §10.1). Jars load one after
+  another, and who waited through one that was not answered does not wait
+  as long again for its own. A save that takes longer is given up, and
+  what changed goes with the next one. A
   retired or unknown proxy has no jar. A cookie whose domain, path and
   name have more than 2600 bytes together is kept in memory only: no index
   entry holds them, so a restart forgets it and what level 1 changed of it
@@ -1541,7 +1548,7 @@ one job's, begun once and ended once (QA round three's flows-03).
   fetch waits 2 s at most and goes on without: what was not read is read
   before the next such page, and what was not saved goes with a later save.
   (The cookies are not spared so: a persona's client is not made without
-  its jar, §6.4.) They are the persona's own, as its
+  its jar, which has 10 s, above.) They are the persona's own, as its
   cookies are: no other persona is given them, and they go when it retires.
   At most 4096 assets and 2 MiB of text per persona, the oldest first; an
   address with a login in it, an address over 2048 bytes and a validator

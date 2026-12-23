@@ -32,10 +32,14 @@ use chrono::Utc;
 use kage_core::config::{HttpConfig, SubresourceScope};
 use kage_core::domain::{ClaimedOs, ProxyEndpoint};
 use kage_core::ids::{PersonaId, ProxyId};
+use kage_store::StoreError;
 use tokio::sync::Mutex;
+use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::asset_cache::{AssetBackend, AssetCache, AssetOwner};
-use crate::cookies::{CookieBackend, CookieJar, JarOwner, MemoryCookies};
+use crate::cookies::{
+    CookieBackend, CookieBackendError, CookieJar, JarOwner, MemoryCookies, StoredJar,
+};
 use crate::error::HttpError;
 use crate::headers::{DEFAULT_LANGUAGES, Identity, IdentityOverride};
 use crate::preflight::PreflightCache;
@@ -56,6 +60,19 @@ pub struct SubresourceSettings {
     pub max_bytes_each: usize,
     /// All assets of one page together are read up to this many bytes.
     pub max_bytes_total: usize,
+}
+
+/// Longest a jar's load or its save may take (F359). The store bounds each
+/// wait for a connection (`database.connect_timeout`, 10 s unless set) and
+/// nothing after it: a statement a cut network or a lock holds up is waited
+/// for without end. This is one bound for all of a load, or of a save: as
+/// long as that default, whatever is set there.
+const JAR_PATIENCE: Duration = Duration::from_secs(10);
+
+/// What a load or a save comes to that was not answered within
+/// [`JAR_PATIENCE`]: a store that cannot be reached.
+const fn jar_not_answered() -> CookieBackendError {
+    CookieBackendError::Store(StoreError::Unreachable(JAR_PATIENCE))
 }
 
 /// The limits and timeouts of the http path, from the `http` section of the
@@ -276,7 +293,45 @@ pub struct ClientFactory {
     assets: Option<Arc<dyn AssetBackend>>,
     resolver: Option<Arc<dyn HopResolver>>,
     trust_anchors: Vec<Vec<u8>>,
-    clients: Mutex<HashMap<ClientKey, Cached>>,
+    clients: Mutex<Clients>,
+}
+
+/// The clients a factory keeps.
+#[derive(Default)]
+struct Clients {
+    kept: HashMap<ClientKey, Cached>,
+    /// When the store last left a load unanswered.
+    unanswered: Option<Instant>,
+}
+
+impl Clients {
+    /// Until when a jar asked for at `asked` may load, now that its turn
+    /// has come. The loads come one after another: who waited through one
+    /// the store did not answer does not wait as long again, and who waited
+    /// only for others that were answered has its whole time.
+    fn patience(&self, asked: Instant) -> Instant {
+        let from = match self.unanswered {
+            Some(unanswered) if unanswered >= asked => asked,
+            _ => Instant::now(),
+        };
+        from + JAR_PATIENCE
+    }
+
+    /// Loads `owner`'s jar, which was asked for at `asked`.
+    async fn load(
+        &mut self,
+        cookies: &dyn CookieBackend,
+        owner: JarOwner,
+        asked: Instant,
+    ) -> Result<StoredJar, CookieBackendError> {
+        let loaded = timeout_at(self.patience(asked), cookies.load(owner))
+            .await
+            .unwrap_or_else(|_| Err(jar_not_answered()));
+        if matches!(&loaded, Err(CookieBackendError::Store(store)) if store.is_connection()) {
+            self.unanswered = Some(Instant::now());
+        }
+        loaded
+    }
 }
 
 impl fmt::Debug for ClientFactory {
@@ -300,7 +355,7 @@ impl ClientFactory {
             assets: None,
             resolver: None,
             trust_anchors: Vec::new(),
-            clients: Mutex::new(HashMap::new()),
+            clients: Mutex::default(),
         }
     }
 
@@ -369,7 +424,8 @@ impl ClientFactory {
     /// # Errors
     ///
     /// Fails when the identity is refused, the cookies cannot be loaded
-    /// (the jar of a retired proxy never is), or wreq rejects the options.
+    /// (the jar of a retired proxy never is) or are not within 10 s, or wreq
+    /// rejects the options.
     pub async fn client(
         &self,
         spec: &ClientSpec,
@@ -385,8 +441,9 @@ impl ClientFactory {
             profile: spec.profile.name().to_owned(),
             os: spec.profile.os(),
         };
+        let asked = Instant::now();
         let mut clients = self.clients.lock().await;
-        let (jar, assets, preflights) = match clients.get(&key) {
+        let (jar, assets, preflights) = match clients.kept.get(&key) {
             Some(cached) if cached.spec == *spec && same_endpoint(&cached.endpoint, proxy) => {
                 return Ok(Arc::clone(&cached.client));
             }
@@ -398,7 +455,7 @@ impl ClientFactory {
                 Arc::clone(&cached.client.preflights),
             ),
             None => {
-                let stored = self.cookies.load(owner).await?;
+                let stored = clients.load(&*self.cookies, owner, asked).await?;
                 let jar = Arc::new(CookieJar::from_stored(
                     stored.cookies,
                     stored.changes,
@@ -421,7 +478,7 @@ impl ClientFactory {
         client.preflights = preflights;
         client.asset_backend.clone_from(&self.assets);
         let client = Arc::new(client);
-        clients.insert(
+        clients.kept.insert(
             key,
             Cached {
                 client: Arc::clone(&client),
@@ -453,6 +510,7 @@ impl ClientFactory {
         self.clients
             .lock()
             .await
+            .kept
             .retain(|key, _| key.proxy != proxy);
     }
 
@@ -463,6 +521,7 @@ impl ClientFactory {
         self.clients
             .lock()
             .await
+            .kept
             .retain(|key, _| key.persona != Some(persona));
     }
 
@@ -589,11 +648,12 @@ impl HttpClient {
     /// Saves the cookies and what the client remembers of its assets, each
     /// when it changed and the client keeps any.
     ///
-    /// A failure is logged and what changed stays marked, so the next fetch
-    /// tries again: losing a save must not fail a fetch that worked.
+    /// A failure, or a save that takes longer than 10 s, is logged and what
+    /// changed stays marked, so the next fetch tries again: losing a save
+    /// must not fail a fetch that worked.
     pub async fn persist(&self) {
-        // At the same time: without a database a fetch waits for the cookies
-        // as long as the store lets them wait, and no longer for the assets.
+        // At the same time: without a database a fetch waits for the cookies,
+        // and no longer for the assets.
         tokio::join!(self.persist_cookies(), self.persist_assets());
     }
 
@@ -627,14 +687,33 @@ impl HttpClient {
         if !self.jar.take_dirty() {
             return;
         }
+        let mut unsaved = Unsaved(Some(&self.jar));
         let jar = self.jar.stored(Utc::now());
         let owner = JarOwner {
             proxy: self.proxy,
             persona: self.persona,
         };
-        if let Err(error) = backend.save(owner, &jar).await {
-            self.jar.mark_dirty();
-            tracing::warn!(proxy = %self.proxy, %error, "the cookie jar could not be saved");
+        let saved = timeout(JAR_PATIENCE, backend.save(owner, &jar))
+            .await
+            .unwrap_or_else(|_| Err(jar_not_answered()));
+        match saved {
+            Ok(()) => unsaved.0 = None,
+            Err(error) => {
+                tracing::warn!(proxy = %self.proxy, %error, "the cookie jar could not be saved");
+            }
+        }
+    }
+}
+
+/// A jar whose save is under way. Dropped with the jar in it, it marks the
+/// jar as changed again: the save failed, or whoever waited for it was
+/// cancelled.
+struct Unsaved<'a>(Option<&'a CookieJar>);
+
+impl Drop for Unsaved<'_> {
+    fn drop(&mut self) {
+        if let Some(jar) = self.0 {
+            jar.mark_dirty();
         }
     }
 }

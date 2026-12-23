@@ -9,17 +9,21 @@ mod common;
 #[path = "common/db.rs"]
 mod db;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use async_trait::async_trait;
 use chrono::{SubsecRound, Utc};
 use common::{TestProxy, spec};
 use db::TestDb;
+use futures_util::future::join_all;
 use kage_core::domain::{ClaimedOs, CookieSameSite, HttpCookie, ProxyState};
 use kage_core::ids::PersonaId;
 use kage_core::ssrf::SsrfPolicy;
-use kage_http::cookies::{CookieBackend, CookieBackendError, JarOwner, StoredJar};
-use kage_http::{ClientFactory, FetchSpec, HttpError, HttpSettings, StoreCookies};
+use kage_http::cookies::{CookieBackend, CookieBackendError, JarOwner, MemoryCookies, StoredJar};
+use kage_http::{ClientFactory, ClientSpec, FetchSpec, HttpError, HttpSettings, StoreCookies};
+use kage_store::StoreError;
+use tokio::time::Instant;
 use url::Url;
 use wiremock::matchers::path;
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -54,6 +58,176 @@ async fn last_cookie_header(server: &MockServer) -> Option<String> {
         .last()
         .and_then(|request| request.headers.get("cookie"))
         .map(|value| value.to_str().unwrap().to_owned())
+}
+
+/// How a store answers.
+#[derive(Debug, Clone, Copy, Default)]
+enum Answer {
+    #[default]
+    AtOnce,
+    /// It has the answer after a while.
+    After(Duration),
+    /// It gives up after a while, as the pool does that has no connection
+    /// to give.
+    AwayAfter(Duration),
+    /// It takes the call and never answers it, as a database does whose
+    /// network was cut after the statement left.
+    Never,
+}
+
+/// Jars in memory whose store answers as it is told to.
+#[derive(Debug, Default)]
+struct Told {
+    jars: MemoryCookies,
+    answer: Mutex<Answer>,
+}
+
+impl Told {
+    fn to(&self, answer: Answer) {
+        *self.answer.lock().unwrap() = answer;
+    }
+
+    async fn answer(&self) -> Result<(), CookieBackendError> {
+        let answer = *self.answer.lock().unwrap();
+        match answer {
+            Answer::AtOnce => Ok(()),
+            Answer::After(time) => {
+                tokio::time::sleep(time).await;
+                Ok(())
+            }
+            Answer::AwayAfter(time) => {
+                tokio::time::sleep(time).await;
+                Err(StoreError::Unreachable(time).into())
+            }
+            Answer::Never => std::future::pending().await,
+        }
+    }
+}
+
+#[async_trait]
+impl CookieBackend for Told {
+    async fn load(&self, owner: JarOwner) -> Result<StoredJar, CookieBackendError> {
+        self.answer().await?;
+        self.jars.load(owner).await
+    }
+
+    async fn save(&self, owner: JarOwner, jar: &StoredJar) -> Result<(), CookieBackendError> {
+        self.answer().await?;
+        self.jars.save(owner, jar).await
+    }
+}
+
+/// The longest a load or a save may take (F359).
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// A persona nobody asked a client for yet.
+fn stranger() -> ClientSpec {
+    ClientSpec {
+        persona: Some(PersonaId::new()),
+        ..spec("chrome_149", ClaimedOs::Windows)
+    }
+}
+
+/// F359: no client is made without its jar, so a load the store does not
+/// answer fails, as a store that cannot be reached. The clients that wait
+/// for each other fail together, not one bound after another, whether the
+/// store says nothing or gives up by itself.
+#[tokio::test(start_paused = true)]
+async fn a_jar_the_store_does_not_answer_for_fails_the_client_in_time() {
+    let proxy = TestProxy::start().await;
+    let endpoint = proxy.endpoint();
+    for answer in [Answer::Never, Answer::AwayAfter(Duration::from_secs(9))] {
+        let backend = Arc::new(Told::default());
+        let factory = ClientFactory::new(HttpSettings::default(), backend.clone());
+        let known = stranger();
+        factory.client(&known, &endpoint).await.unwrap();
+
+        backend.to(answer);
+        let since = Instant::now();
+        let strangers = [(); 4].map(|()| stranger());
+        let waiting = join_all(
+            strangers
+                .iter()
+                .map(|stranger| factory.client(stranger, &endpoint)),
+        );
+        let both = async { tokio::join!(waiting, factory.client(&known, &endpoint)) };
+        let (refused, held) = tokio::time::timeout(PATIENCE * 2, both)
+            .await
+            .expect("a load that is not answered ends");
+        assert_eq!(since.elapsed(), PATIENCE, "{answer:?}");
+        for refused in refused {
+            let error = refused.unwrap_err();
+            assert!(
+                matches!(&error, HttpError::Cookies(CookieBackendError::Store(store)) if store.is_connection()),
+                "{error:?}"
+            );
+        }
+        held.expect("a client that is there needs no store");
+
+        // Nothing of it stays: with the store back the client is made, and
+        // has its whole time.
+        backend.to(Answer::After(PATIENCE / 2));
+        factory.client(&strangers[0], &endpoint).await.unwrap();
+    }
+}
+
+/// F359: a store that is slow and answers fails nobody, however many wait
+/// for one another.
+#[tokio::test(start_paused = true)]
+async fn clients_that_wait_for_loads_that_are_answered_are_all_made() {
+    let proxy = TestProxy::start().await;
+    let endpoint = proxy.endpoint();
+    let backend = Arc::new(Told::default());
+    let factory = ClientFactory::new(HttpSettings::default(), backend.clone());
+    backend.to(Answer::After(Duration::from_secs(4)));
+    let strangers = [(); 4].map(|()| stranger());
+    let made = join_all(
+        strangers
+            .iter()
+            .map(|stranger| factory.client(stranger, &endpoint)),
+    )
+    .await;
+    for client in made {
+        client.unwrap();
+    }
+}
+
+/// F359: a save the store does not answer is given up in time, and what it
+/// would have saved goes with the next; so it does when whoever waited for
+/// the save was cancelled.
+#[tokio::test(start_paused = true)]
+async fn a_jar_that_was_not_saved_is_saved_the_next_time() {
+    let proxy = TestProxy::start().await;
+    let backend = Arc::new(Told::default());
+    let factory = ClientFactory::new(HttpSettings::default(), backend.clone());
+    let client = factory
+        .client(&spec("chrome_149", ClaimedOs::Windows), &proxy.endpoint())
+        .await
+        .unwrap();
+    let site = Url::parse("https://www.example.org/").unwrap();
+    let owner = JarOwner::proxy(proxy.id);
+
+    for (saved, cancelled) in [(1, false), (2, true)] {
+        client
+            .jar()
+            .store(&site, &format!("c{saved}=v; Path=/"), Utc::now());
+        backend.to(Answer::Never);
+        let since = Instant::now();
+        let patience = if cancelled {
+            PATIENCE / 2
+        } else {
+            PATIENCE * 2
+        };
+        let ended = tokio::time::timeout(patience, client.persist()).await;
+        assert_eq!(ended.is_err(), cancelled);
+        assert_eq!(since.elapsed(), patience.min(PATIENCE));
+
+        backend.to(Answer::AtOnce);
+        let held = async || backend.load(owner).await.unwrap().cookies.len();
+        assert_eq!(held().await, saved - 1);
+        client.persist().await;
+        assert_eq!(held().await, saved);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

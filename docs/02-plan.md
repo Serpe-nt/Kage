@@ -3221,6 +3221,16 @@ After 2.2.0:
   level 0 a `GET` lost its `Content-Type` at a `303`, and a `POST` that
   became a `GET` kept three of the four headers that describe a body. Both
   levels have one rule now, the one captured for level 1 (F32).
+- **F359 (low, fixed by the http-path lane; in 2.2.0 and earlier):** loading
+  and saving a cookie jar had no limit of its own. The store bounds the wait
+  for a connection (`database.connect_timeout`, 10 s) and nothing after it:
+  with the table locked, a load still waited after 25 s, and held the lock
+  that every client of the http path is made under. A load and a save now
+  have 10 s each. Two older faults beside it are fixed too: a jar the
+  database could not give ended the attempt `http_client`, which costs a
+  retry, and not `store_unavailable` (the fix of #98's review sat where
+  that error never comes); and a save that was cancelled lost the mark that
+  the jar had changed.
 
 ---
 
