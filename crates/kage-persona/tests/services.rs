@@ -22,6 +22,7 @@ use kage_core::duration::HumanDuration;
 use kage_core::outcome::Outcome;
 use kage_core::persona::mix::MixEntry;
 use kage_http::HttpClient;
+use kage_http::cookies::CookieContext;
 use kage_persona::handoff::Handoff;
 use kage_persona::identity::{HttpPathOff, http_spec};
 use kage_persona::selftest::{Verdict, pages};
@@ -862,6 +863,39 @@ async fn a_cookie_with_too_long_a_path_holds_up_no_other() {
     assert_eq!(shop.jar().await, all);
     shop.page_read().await.unwrap();
     assert_eq!(shop.jar().await, all);
+}
+
+/// A site at an IPv6 address has one jar too (F368): level 1 sends what the
+/// browser got, and the browser gets what level 1 renewed.
+#[tokio::test]
+async fn the_cookies_of_an_ipv6_host_move_both_ways() {
+    let shop = Shop::after_a_page_with(&[]).await;
+    let mut sid = held("[2001:db8::1]", "sid", "v1");
+    sid["host_only"] = json!(true);
+    shop.harness
+        .firefox
+        .with(|state| state.export_cookies = json!([sid]));
+    let site = "https://[2001:db8::1]";
+    assert_eq!(shop.page_read_at(site).await.unwrap().moved, 1);
+    let sent = shop.client().await.jar().matching(
+        &site.parse().unwrap(),
+        CookieContext::DIRECT,
+        Utc::now(),
+    );
+    assert_eq!(sent, [("sid".to_owned(), "v1".to_owned())]);
+
+    shop.level_one_sets(site, "sid=v2; Path=/; Secure; Max-Age=3600")
+        .await;
+    assert_eq!(shop.next_page_at(site).await.unwrap().moved, 1);
+    // One cookie, not a second one under the address without its brackets.
+    let now_held = shop
+        .harness
+        .firefox
+        .with(|state| state.export_cookies.clone());
+    let now_held = now_held.as_array().unwrap();
+    assert_eq!(now_held.len(), 1);
+    assert_eq!(now_held[0]["domain"], "[2001:db8::1]");
+    assert_eq!(now_held[0]["value"], "v2");
 }
 
 /// What arrived without an answer is Kage's own, not the browser's: level 1

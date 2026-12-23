@@ -21,7 +21,7 @@ export const CONTRACT_VERSION = 'v1';
  * Semantic version of the contract document. A breaking change needs a new
  * major here and a new path prefix; `breaking.ts` checks it.
  */
-export const CONTRACT_SEMVER = '1.15.0';
+export const CONTRACT_SEMVER = '1.16.0';
 
 /** Header that carries the shared secret (spec §10.1). */
 export const TOKEN_HEADER = 'x-kage-sidecar-token';
@@ -97,13 +97,28 @@ export const GeolocationSchema = z
   });
 export type Geolocation = z.infer<typeof GeolocationSchema>;
 
+/**
+ * Whether a text is an origin: `http` or `https`, a host and an optional
+ * port, nothing else. A name may hold what the parser of web addresses
+ * leaves in one, an underscore for example, and an IPv6 address stands in
+ * its brackets: Kage asks for every page with such an origin (F368).
+ */
+export const isOrigin = (text: string): boolean =>
+  /^https?:\/\/(?:\[[\dA-Fa-f:.]+\]|[!"$&-.\w;=`{}~]+)(?::\d{1,5})?$/.test(text) &&
+  URL.canParse(text);
+
 /** The authenticated proxy of one persona. */
 export const ProxySchema = z
   .strictObject({
     server: z
       .string()
-      .regex(/^http:\/\/[A-Za-z0-9.-]+:\d{1,5}$/)
-      .describe('The proxy as `http://host:port`. HTTP CONNECT only.'),
+      // No IPv6 address: the pinned Firefox does not find a proxy there.
+      .refine((text) => /^http:\/\/[\w.-]+:\d{1,5}$/.test(text) && URL.canParse(text), {
+        error: 'not http://host:port',
+      })
+      .describe(
+        'The proxy as `http://host:port`, its host a name or an IPv4 address. HTTP CONNECT only.',
+      ),
     username: z.string().min(1).max(256).describe('Proxy user name. Never logged.'),
     password: z.string().min(1).max(256).describe('Proxy password. Never logged.'),
   })

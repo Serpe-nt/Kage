@@ -1893,7 +1893,7 @@ with NDJSON: one `step` line per finished step as it finishes, then one
 before its first step is an ordinary error answer; a flow that breaks
 after lines were sent ends without its final line.
 
-The contract is at 1.15.0: everything M5 added (1.1.0) is optional in
+The contract is at 1.16.0: everything M5 added (1.1.0) is optional in
 requests and additional in responses, and so is what M9 added (1.2.0: a
 flow's `behavior.pace` and the `paced_ms` of a step, §10.5) and what M10
 added: `behavior.patience_ms` and what the scrolling came to
@@ -1958,7 +1958,14 @@ to an open. F63 added what draws the device of a Firefox persona (1.14.0:
 `camoufox-js`, so a sidecar of before serves the default and answers `400`
 to the other. F333 added what came of a screenshot or PDF that is not as
 asked (1.15.0: `capture_notes` of a page result, above); a page of a sidecar
-of before says nothing of it.
+of before says nothing of it. F368 lets
+an export and an import name every host a web address can have (1.16.0): an
+IPv6 address, in its brackets there and as a cookie's `domain`, and a name
+with an underscore, which the proxy's address may have too
+(`forwarder.advertise`; an IPv6 address there is refused as before, since the
+pinned Firefox finds no proxy at one). A sidecar of before answers `invalid_request` for
+such a host, as it did: the page is read, and its cookies stay with the
+browser.
 
 A breaking change of the contract needs a new major of the contract
 version; `just contract-check` compares the committed document with the

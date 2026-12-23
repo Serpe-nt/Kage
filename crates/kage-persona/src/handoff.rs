@@ -33,7 +33,7 @@ use kage_browser::contract::{ExportStateRequest, ImportStateRequest};
 use kage_browser::cookies::{from_row, to_row};
 use kage_core::domain::{HeldCookie, HttpCookie, OfferedCookie, Persona};
 use kage_http::cookies::{CookieJar, Unseen};
-use url::Url;
+use url::{Host, Url};
 use uuid::Uuid;
 
 use crate::PersonaError;
@@ -92,10 +92,12 @@ fn asked_as(url: &Url) -> String {
 /// Whether a stored cookie belongs to the host of `origin`: its domain is
 /// the host or, for a domain cookie, a parent of it.
 fn is_of_host(cookie: &HttpCookie, origin: &Url) -> bool {
-    let Some(host) = origin.host_str() else {
-        return false;
+    let host = match origin.host() {
+        // A row has an address without its brackets.
+        Some(Host::Ipv6(address)) => address.to_string(),
+        Some(host) => host.to_string().to_ascii_lowercase(),
+        None => return false,
     };
-    let host = host.to_ascii_lowercase();
     let domain = cookie.domain.trim_start_matches('.').to_ascii_lowercase();
     host == domain
         || (!cookie.host_only && host.ends_with(&format!(".{domain}")) && !domain.is_empty())
@@ -332,6 +334,8 @@ impl PersonaManager {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use chrono::Utc;
     use kage_core::domain::HttpCookie;
 
@@ -377,6 +381,21 @@ mod tests {
                 matches!(origin_of(refused), Err(PersonaError::Origin(text)) if text == refused),
                 "{refused}"
             );
+        }
+    }
+
+    /// The sidecar's contract takes every origin of the same table, which
+    /// its own test reads (F368).
+    #[test]
+    fn the_browser_is_asked_with_the_origins_the_contract_takes() {
+        let table: Vec<BTreeMap<String, String>> = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/origins.json"
+        )))
+        .unwrap();
+        assert!(table.len() > 5);
+        for row in table {
+            assert_eq!(asked_as(&origin_of(&row["page"]).unwrap()), row["asked"]);
         }
     }
 

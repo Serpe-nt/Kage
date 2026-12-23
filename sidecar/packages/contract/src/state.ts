@@ -1,14 +1,13 @@
 import { z } from 'zod';
 
-import { timestamp } from './common.js';
+import { isOrigin, timestamp } from './common.js';
 
-/** A web origin: scheme, host and optional port, nothing else. */
+/**
+ * A web origin: scheme, host and optional port, nothing else. The document
+ * has no pattern for it: `isOrigin` asks a parser.
+ */
 const origin = (description: string) =>
-  z
-    .string()
-    .max(300)
-    .regex(/^https?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/)
-    .describe(description);
+  z.string().max(300).refine(isOrigin, { error: 'not an origin' }).describe(description);
 
 /** The `SameSite` attribute of a cookie. */
 export const SameSiteSchema = z.enum(['strict', 'lax', 'none']).meta({
@@ -30,7 +29,7 @@ export const CookieSchema = z
       .min(1)
       .max(255)
       .describe(
-        'The host that set the cookie, or its `Domain` attribute. Lower case, no leading dot.',
+        'The host that set the cookie, or its `Domain` attribute. Lower case, no leading dot, an IPv6 address in its brackets.',
       ),
     host_only: z
       .boolean()
@@ -65,7 +64,9 @@ export type StorageEntry = z.infer<typeof StorageEntrySchema>;
 /** Body of `POST /v1/contexts/{id}/state/export`. */
 export const ExportStateRequestSchema = z
   .strictObject({
-    origin: origin('The origin whose state is exported, for example `https://example.org`.'),
+    origin: origin(
+      'The origin whose state is exported, for example `https://example.org`: a scheme, a host and an optional port. Any host a web address can have (since 1.16.0; an IPv6 address or a name with an underscore was refused before).',
+    ),
     include_storage: z
       .boolean()
       .optional()
@@ -98,7 +99,9 @@ export type ExportStateResponse = z.infer<typeof ExportStateResponseSchema>;
 /** Body of `POST /v1/contexts/{id}/state/import`. */
 export const ImportStateRequestSchema = z
   .strictObject({
-    origin: origin('The origin the cookies belong to. A cookie for another site is refused.'),
+    origin: origin(
+      'The origin the cookies belong to, written as for an export. A cookie for another site is refused.',
+    ),
     cookies: z
       .array(CookieSchema)
       .max(3000)

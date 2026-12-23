@@ -1,0 +1,12 @@
+[
+  { "page": "https://shop.example", "asked": "https://shop.example" },
+  { "page": "http://shop.example:8080", "asked": "https://shop.example:8080" },
+  { "page": "https://Shop.Example/", "asked": "https://shop.example" },
+  { "page": "https://my_shop.example", "asked": "https://my_shop.example" },
+  { "page": "https://a~b!c*d.example", "asked": "https://a~b!c*d.example" },
+  { "page": "https://b\u00fccher.example", "asked": "https://xn--bcher-kva.example" },
+  { "page": "http://192.0.2.7", "asked": "https://192.0.2.7" },
+  { "page": "http://[2001:db8::1]", "asked": "https://[2001:db8::1]" },
+  { "page": "https://[2001:DB8:0:0::1]:8443", "asked": "https://[2001:db8::1]:8443" },
+  { "page": "https://[::ffff:192.0.2.7]", "asked": "https://[::ffff:c000:207]" }
+]

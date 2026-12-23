@@ -6,9 +6,16 @@
 //! a browser does not tell when it stored or last sent a cookie. A cookie
 //! that comes out of the browser gets the time of the export for both; a
 //! row that goes into the browser simply loses them.
+//!
+//! One value is written in two ways: an IPv6 address as a cookie's domain
+//! has its brackets in the contract, as browsers and URLs write it, and none
+//! in a row, as the http path's jar compares it (F368).
+
+use std::net::Ipv6Addr;
 
 use chrono::{DateTime, Utc};
 use kage_core::domain::{CookieSameSite, HttpCookie};
+use url::Host;
 
 use crate::contract::{Cookie, SameSite};
 
@@ -28,13 +35,34 @@ const fn same_site_to_contract(same_site: CookieSameSite) -> SameSite {
     }
 }
 
+/// A cookie's domain as a row has it.
+fn domain_to_row(domain: &str) -> String {
+    let domain = domain.trim_start_matches('.').to_ascii_lowercase();
+    let address = domain
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .and_then(|address| address.parse::<Ipv6Addr>().ok());
+    match address {
+        Some(address) => address.to_string(),
+        None => domain,
+    }
+}
+
+/// A row's domain as the contract has it.
+fn domain_to_contract(domain: &str) -> String {
+    match domain.parse() {
+        Ok(address) => Host::<&str>::Ipv6(address).to_string(),
+        Err(_) => domain.to_owned(),
+    }
+}
+
 /// A cookie the sidecar exported, as a row of `http_cookies`.
 ///
 /// `now` becomes the row's `created_at` and `last_used_at`: the moment Kage
 /// learned of the cookie.
 pub fn to_row(cookie: Cookie, now: DateTime<Utc>) -> HttpCookie {
     HttpCookie {
-        domain: cookie.domain.trim_start_matches('.').to_ascii_lowercase(),
+        domain: domain_to_row(&cookie.domain),
         host_only: cookie.host_only,
         path: cookie.path,
         name: cookie.name,
@@ -51,7 +79,7 @@ pub fn to_row(cookie: Cookie, now: DateTime<Utc>) -> HttpCookie {
 /// A row of `http_cookies` as the sidecar takes it for an import.
 pub fn from_row(row: &HttpCookie) -> Cookie {
     Cookie {
-        domain: row.domain.clone(),
+        domain: domain_to_contract(&row.domain),
         host_only: row.host_only,
         path: row.path.clone(),
         name: row.name.clone(),
@@ -144,6 +172,26 @@ mod tests {
         assert!(stored.host_only);
         assert_eq!(stored.path, "/account");
         assert_eq!(from_row(&stored).expires_at, None);
+    }
+
+    /// A browser names an address as a URL does; the http path's jar, and
+    /// so the table, without the brackets.
+    #[test]
+    fn an_ipv6_address_has_brackets_in_the_contract_and_none_in_a_row() {
+        for (contract, table) in [
+            ("[2001:db8::1]", "2001:db8::1"),
+            ("[::ffff:c000:207]", "::ffff:192.0.2.7"),
+            ("192.0.2.7", "192.0.2.7"),
+            ("my_shop.example", "my_shop.example"),
+        ] {
+            let sent = from_row(&HttpCookie {
+                domain: table.to_owned(),
+                host_only: true,
+                ..row()
+            });
+            assert_eq!(sent.domain, contract);
+            assert_eq!(to_row(sent, Utc::now()).domain, table);
+        }
     }
 
     #[test]
