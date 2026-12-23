@@ -2821,7 +2821,8 @@ So it is for a navigation of its own where the page's print is known to
 have begun and its file did not come in 10 s or more (F345): Firefox makes
 the file of a print that loads images of its own once they came, so the
 print waits for it within its time (some 16 s of 18; in a flow no longer
-than 4 s past the flow's budget), and another browser would hardly do
+than 4 s past the flow's budget, in a navigation than 20 s past its own
+time, F356), and another browser would hardly do
 better. That browser is one to replace, too, unless the file came
 meanwhile. While a print waits, its file is told from another's: every
 print told of before the keys had its file, exactly one is told of since,

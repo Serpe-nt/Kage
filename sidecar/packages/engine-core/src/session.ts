@@ -512,6 +512,13 @@ export const READ_LIMIT_MS = 10_000;
  */
 const ARTIFACT_READS = 2;
 
+/**
+ * How long past a navigation's own time its print may wait for its images
+ * (F356). Less than the slack of the server's bound (`navigateBoundMs`),
+ * with room for the file to be read and the answer to be sent.
+ */
+export const NAVIGATION_IMAGES_MS = 20_000;
+
 /** Why the open page answers no read any more (F103). */
 interface Unanswering {
   /** How the request reports it. */
@@ -5326,7 +5333,7 @@ export class PageSession {
        * better.
        */
       readonly spareThePdf?: boolean;
-      /** Until when a print may wait for its images: a flow's caller does not wait for the print's whole time (F345). */
+      /** Until when a print may wait for its images: no caller waits for the print's whole time whatever came before it (F345, F356). */
       readonly imagesUntil?: number;
       /** Whether the flow the page is the last of failed. */
       readonly failed?: boolean;
@@ -5985,6 +5992,7 @@ export class PageSession {
 
   private async navigateNow(request: NavigateRequest, env: OperationEnv): Promise<PageResult> {
     const { driver } = this.parts;
+    const asked = Date.now();
     await this.tabFor(request.tab ?? null);
     const page = this.page;
     const started = Date.now();
@@ -6396,6 +6404,8 @@ export class PageSession {
           started,
           deadline: ownEnd,
           saved,
+          // The caller waits since it asked, the wait for a tab included.
+          imagesUntil: ownEnd - (started - asked) + NAVIGATION_IMAGES_MS,
         },
       ),
     );
