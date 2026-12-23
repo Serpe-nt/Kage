@@ -3066,6 +3066,7 @@ The release review of the browser side (2026-12-22, the same commits):
 - **F340 (medium, by reading as in 2.1.0):** a PDF printed by Firefox has
   pages of 1920 by 1080 points, not A4 as the runbook says; the API's
   document does not say that Firefox ignores `format` and `landscape`.
+  The owner chose real paper, by the persona's locale (2026-12-23).
 
 After 2.2.0:
 
@@ -3078,6 +3079,11 @@ After 2.2.0:
   `scripts/e2e-policies.test.mjs` holds the suite to it. No other step was at
   risk; `guard.sh` had been, until 2026-11-05. The list of every script is in
   `docs/runbooks/repo.md`.
+- **F351 (low, seen once):** in Chrome, after a flow went back from a
+  redirect that never answered, the result still named its address
+  (`unanswered_url`). A parity test failed over it in CI, on a change that
+  touches no file of the sidecars, and passed when it ran again. Whether a
+  caller can meet it is not known.
 
 ---
 
@@ -3189,7 +3195,7 @@ every F number on 2026-12-21 corrected it:
 
 ### What remains
 
-1. **Merged after 2.1.0, for the next release (2026-12-21 and 22):**
+1. **Released as 2.2.0 on 2026-12-23:**
    - [Serpe-nt/Kage#123](https://github.com/Serpe-nt/Kage/pull/123): F87, F67, F76 and F79. F87 follows the owner's ruling of
      2026-10-25: no limits per persona per query; the caller decides, and
      is told. The accept response says when the asked volume is more than
@@ -3210,16 +3216,17 @@ every F number on 2026-12-21 corrected it:
      address it may not ask for (contract 1.11.0).
    - [Serpe-nt/Kage#142](https://github.com/Serpe-nt/Kage/pull/142): what the last reviews of [Serpe-nt/Kage#141](https://github.com/Serpe-nt/Kage/pull/141) found.
    - [Serpe-nt/Kage#143](https://github.com/Serpe-nt/Kage/pull/143): rel-01 and F296.
-2. **In flight:**
    - [Serpe-nt/Kage#144](https://github.com/Serpe-nt/Kage/pull/144): what the release review found (F306, F309 to F312, rel-02),
-     F300, and F53's limit of five files. 2.2.0 is released once it is in
-     and both release reviews, of the server and of the browsers, have
-     tested again.
+     F300, and F53's limit of five files.
+   - [Serpe-nt/Kage#145](https://github.com/Serpe-nt/Kage/pull/145): limits on what one page can cost, and the release.
+2. **After 2.2.0:**
+   - Merged: [Serpe-nt/Kage#146](https://github.com/Serpe-nt/Kage/pull/146) (F299); [Serpe-nt/Kage#148](https://github.com/Serpe-nt/Kage/pull/148) (F40, F230, F268, F289, F317,
+     F319, F320; F284, F78, F275, F294, F347, F25, F199).
    - [Serpe-nt/Kage#139](https://github.com/Serpe-nt/Kage/pull/139): F282 (ADR 0021, D59). The owner allowed a third driver
      statement on 2026-12-22 ("Add the statement"), and then had it wait:
      where a page opens a window that closes as it loads, the page heard
      nothing of it once in about 45 openings, which a stock Firefox never
-     showed ("Close the gap first"). 2.2.0 does not wait for it.
+     showed ("Close the gap first"). In flight.
 3. **What the field campaign found:**
    - **F89 (done):** the behaviour engine answers a consent dialog by hand
      before its first scroll:
@@ -3251,16 +3258,13 @@ every F number on 2026-12-21 corrected it:
    - Chromium downloads and results: F225, F260, F231, F266, and F285's
      `Tab` into the address bar.
    - The self-test and the generator: F23, F77 and F63.
-   - Jobs and the scheduler: F268, F283, F289, F40, F88, F230,
-     F285's parts in Rust, and F90's second half.
+   - Jobs and the scheduler: F283, F88, F285's parts in Rust, and F90's
+     second half.
    - What the release review leaves: F310's rest, F314, F315, F316, F318,
-     F332 to F337 and F340.
+     F332 to F337, F340 and F351.
    - Proxies: F70, F72, F73 and F74.
-   - CI, the harness and the documents:
-     - F284, F78, F84, F275, F94 and F294;
-     - F13's end-to-end run of the compose `echo` profile;
-     - F199's check of the Jaeger pin;
-     - F25's documented spread.
+   - CI, the harness and the documents: F84, F94, and F13's end-to-end
+     run of the compose `echo` profile.
    - F14's milestone and its ADR.
    - F64, now that consent is in.
    - F285's Chrome that dies about 190 ms after it started.
