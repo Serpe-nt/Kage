@@ -239,7 +239,7 @@ describe('cookies', () => {
         name: 't',
         value: '',
         domain: 'www.example.org',
-        path: '',
+        path: '/',
         expires: -1,
         httpOnly: false,
         secure: false,

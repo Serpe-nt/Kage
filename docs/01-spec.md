@@ -560,6 +560,13 @@ brought back either. Where the browser held no such cookie, and an open page
 got one and lost it again since the cookies were last read, the browser looks
 as it did before: a cookie of level 1 then still goes in.
 
+An export leaves out what the contract cannot carry and logs how many
+cookies that were, never which: one whose path is longer than an import
+takes, and one Firefox lists without a path. Firefox gives a cookie the
+directory of a page only up to 1,024 characters; one set beyond that it
+lists without a path and sends to no address. Such a cookie stays with the
+browser.
+
 A cookie is one name, domain, path and host-only flag, and a deletion ends
 that one alone. Partitions are the limit: the pinned Firefox's driver lists
 the cookies of the browser's partitions (`Partitioned` ones, and those a

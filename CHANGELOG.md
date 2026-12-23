@@ -534,6 +534,13 @@ version's date is the day, in UTC, its tag was made.
   (F376).** The tests of the virtual displays take display numbers of their
   own. Only the tests were affected: servers side by side already moved on to
   the next number.
+- **One cookie with a very long path no longer keeps a host's other cookies
+  from level 1 (F367).** A page deep in a site that sets a cookie without a
+  `Path` gives it the page's directory. Where that was longer than 2,048
+  characters, the Chromium sidecar could not answer the export at all. In
+  Firefox such a cookie (of more than 1,024 characters) is sent nowhere, yet
+  it was exported as one of `/`, and level 1 sent it to every page. The
+  sidecar leaves both out now and logs how many there were.
 
 ## [2.2.0] - 2026-12-23
 
