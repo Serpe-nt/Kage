@@ -89,7 +89,8 @@ essential unless the site's policy says to accept.
    a "Reject" that is one purpose's: the fallback's settings layer has
    phrases of its own that refuse everything, and words that two buttons
    of one dialog say are neither's. The settings it opens are the
-   dialog's own, and only where the dialog has no refusal further down. A settings layer with neither control,
+   dialog's own, and only where the dialog has no refusal, further down or
+   left as the next paragraph says. A settings layer with neither control,
    one whose save would keep a choice on, and one that never opens are
    left (`no_control` on layer 2, after the one click that opened them).
    This is the owner's decision of 2026-12-21 ("Reject via settings": open
@@ -100,6 +101,19 @@ essential unless the site's policy says to accept.
    the recognisers name is left as it is (`no_control` on layer 1). A
    dialog that is still shown after the click is reported `still_shown`;
    the persona does not click again.
+
+   A refusal of the fallback that is one word ("Decline") does not say what
+   it refuses, and the name of an element does not say it either (F332). It
+   is pressed only where the text of its dialog says "cookie" and something
+   in the dialog accepts, in the words of the file: a link or a button of a
+   form counts there, and is never pressed itself. Else the dialog is left
+   (`no_control` on layer 1). A refusal of more than one word ("Reject
+   all") says it, and needs neither.
+
+   The persona may go on to another dialog in view: it presses a refusal
+   there, or opens the settings there unless the first dialog with an
+   acceptance in view, or the first with a settings button beside one, has
+   a refusal.
 5. **Where the answer is kept.** By the site, in the persona's own
    profile: the cookie or local storage entry the platform writes on the
    click lives in the persistent browser profile like every other cookie,
@@ -156,6 +170,15 @@ essential unless the site's policy says to accept.
   a site named with such a word (a terms update in a "privacy" box, say)
   would be clicked; the default refuses, and an accepting site is the
   operator's choice.
+- A dialog with a refusal of one word is left where its text does not say
+  "cookie" or nothing in it accepts in the words of the file, though a
+  person would refuse there. An operator adds the wording of an accepting
+  button to `accept`, and the next page uses it.
+- Known limits of the words: a box that says "cookie" for another reason, a
+  refusal of several words that names nothing ("Nicht einverstanden"), a
+  "Reject all" of something else in a box with a matching name, and a box
+  inside an element of the page that itself passes for a consent dialog are
+  answered as a consent dialog is.
 - Not covered: dialogs inside frames (the TCF frames of some platforms),
   dialogs in closed shadow roots, level 2's crawl clicks and flows. A page
   that goes on to another document under a look of the reading, some time

@@ -52,7 +52,11 @@
 #                  `class` or `aria-label` holds one (in lower case); a
 #                  `dialog` or element with the role `dialog` counts where
 #                  its text says "cookie"
-#     reject       what the refusing button says, whole, in lower case
+#     reject       what the refusing button says, whole, in lower case. One
+#                  that is one word ("decline") does not say what it
+#                  refuses: it is pressed only where the text of its dialog
+#                  says "cookie" and something there says one of `accept`;
+#                  else the dialog is left
 #     accept       what the accepting button says
 #     settings     what the button that opens the settings layer says (a
 #                  dialog shows a refusal or an acceptance in view; this

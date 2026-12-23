@@ -397,6 +397,16 @@ version's date is the day, in UTC, its tag was made.
   of its own to finish, the PDF is refused and the browser is replaced for
   the next request. In 2.2.0 and earlier such a print could be taken for the
   page's own.
+- **A one-word refusal is pressed only where the dialog says what it
+  refuses (F332).** In a dialog of no known platform, the persona presses a
+  "Decline" only where the text of the dialog says "cookie" and something in
+  it accepts, in the words of `policies/consent-dialogs.yaml`. Else it
+  leaves the dialog, does not open its settings, and reports `no_control`.
+  A refusal of more than one word ("Reject all") is pressed as before, and
+  so are the dialogs of the platforms the file names. A dialog that is left
+  because the file lacks the words of its accepting button is answered once
+  they are added to `accept`.
+  The persona may go on to another dialog that the page shows.
 - **After its answer to a consent dialog a persona goes on as anywhere else
   (F338, F339).** Where the click opens a tab, the persona looks at the tab
   as in a flow and goes back to its page; the tab is closed then. Where the

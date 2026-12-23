@@ -107,7 +107,7 @@ export const ConsentTextSchema = z
       'Words that mark a consent dialog: an element whose `id`, `class` or `aria-label` holds one of them (compared in lower case) is one, and so is a `dialog` or an element with the role `dialog` or `alertdialog` whose text says "cookie". At least one is needed for the fallback to look at all.',
     ),
     reject: phrases(
-      'What the control that refuses everything not essential says, in the languages of the personas: compared with the visible text of a button (white space collapsed, lower case), equal and nothing else.',
+      'What the control that refuses everything not essential says, in the languages of the personas: compared with the visible text of a button (white space collapsed, lower case), equal and nothing else. One that is a single word, with no white space in it ("Decline"), does not say what it refuses: it is pressed only where the text of its dialog says "cookie" and something in the dialog says one of `accept`; else the dialog is left (`no_control`), its settings closed.',
     ),
     accept: phrases('What the control that accepts everything says, compared the same way.'),
     settings: phrases(
