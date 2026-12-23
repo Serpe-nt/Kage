@@ -1463,11 +1463,11 @@ one job's, begun once and ended once (QA round three's flows-03).
   Postgres (`http_cookies`, one row per cookie), loaded when the proxy's
   first client is built and saved after every fetch that changed it. Each
   may take 10 s (F359), the default of `database.connect_timeout`, which
-  itself bounds only the wait for a connection, not a statement already
-  sent. A load that takes longer fails the attempt as a database that
+  itself bounds only the wait for a connection; a statement already sent
+  goes on in Postgres until it ends or reaches the store's limit (§18). A load that takes longer fails the attempt as a database that
   cannot be reached does (`store_unavailable`, §10.1). Jars load one after
-  another, and who waited through one that was not answered does not wait
-  as long again for its own. A save that takes longer is given up, and
+  another, and the time the store left one unanswered, a cancelled one
+  included, is taken off the 10 s of who waited meanwhile (F365). A save that takes longer is given up, and
   what changed goes with the next one. A
   retired or unknown proxy has no jar. A cookie whose domain, path and
   name have more than 2600 bytes together is kept in memory only: no index
@@ -5197,7 +5197,8 @@ itself, in what is left of the 3 s, only when no ending was started. It
 says whether they were ended: the lock is then free at once
 (QA round four lock-02: the next server was refused five or six times as
 if another ran). What a page came to that cannot be written because the
-database cannot be reached (a cut, a fenced store) is never the page's
+database cannot be reached (a cut, a fenced store, a statement ended at
+the store's limit, §18) is never the page's
 failure: the item waits (`store`) for its worker, or for whoever claims
 the job next; a statement the database refuses for what it is (a
 constraint, a value it cannot take) fails the item as before (QA round
@@ -5694,11 +5695,62 @@ has something to say: `pacing`, `behavior`, `console`, `side_effects`,
 `capture_notes` (§16.5; null for a result that keeps none of it), and, for a page of a
 crawl until the crawl has recorded it, what the crawl took from the page
 in `results.reading` (§13).
-Migrations in `crates/kage-store/migrations`, applied by `kage migrate` and
-checked in CI (`sqlx migrate info`, offline query data committed). Bodies and
-artifacts live on disk under `artifacts/` keyed by content hash with a
-retention job (`artifacts.retention_days`, default 14). Large text bodies
-are gzip-compressed on disk.
+Postgres ends a statement of the store's after 30 s, its wait for a lock
+included (`statement_timeout`, set as the pool connects; F365): a call that
+was given up keeps its connection until its statement ends, and with a
+table locked a few of them held the whole pool. Such a statement changed
+nothing and is treated as a database that cannot be reached. The slowest
+one whose rows something bounds took 0.2 s in Postgres 17.11 (the 100 000
+open items a job may have). Three kinds of work have limits of their own:
+
+- **What follows a site's answer may take 10 minutes**, its waits for a lock
+  included. What it says is nowhere else: cut, the page would be lost or asked
+  for again, a flow with its clicks and its forms. These are an attempt's
+  record and what it says of its persona and its site (`attempts`,
+  `persona_domain_state`, `domain_breakers`); a result, the end of its
+  request, the bodies it keeps, and the request of a page a flow captured
+  (`results`, `requests`, `artifacts`); what a page needs that was led to
+  another site, the site's scout, the scout's request and the `robots.txt` it
+  read (`site_scouts`, `requests`, `robots_cache`); the job a fetch under way
+  is carried on as; and every write under a job's lease, with the webhook
+  events it leaves, since one that fails ends the run and drops the job's
+  other pages under way (`jobs`, `job_items`, `crawl_frontier`,
+  `webhook_deliveries`). Some of these are written where no site was asked as
+  well, and wait as long there: a result from the cache or of a request that
+  was refused, and what belongs to a scout, which cannot tell whether a page
+  waits for it. The limit is the statement's, no promise about the page: these
+  writes hold their connections meanwhile, so a long lock on one of these
+  tables can still take the whole pool, and whoever then finds no connection
+  within `database.connect_timeout` fails, such a write too; and a job whose
+  lease (`jobs.lease`) runs out behind a lock on `jobs` may be claimed again.
+  All of them, cut or refused, end as when the database goes away at that
+  point (§16.6): the page is asked for again. What is only read after an
+  answer keeps the 30 s: nothing but an `ACCESS EXCLUSIVE` lock (`VACUUM
+  FULL`, `ALTER TABLE`) stops a read.
+- **What nothing bounds** has a limit only on each wait for a lock: a round
+  of the retention job's deletion of jobs and requests or of a purge (one of
+  50 jobs with 10 000 pages each took 41 s), the sweeps of expired sessions
+  and cache entries and of retired personas' assets, `kage cookies clear`
+  and the read of a crawl's whole frontier (0.9 s for half a million
+  addresses, but `crawl.max_frontier` has no largest value) 30 s, the end of
+  a job's waiting items 10 minutes. The sweeps of audit events and artifact
+  rows go in batches, under the 30 s.
+- **A migration** runs, and waits, without any limit.
+
+An operator sets another limit than the 30 s in `database.url`
+(`?options[statement_timeout]=2min`), and one longer than 10 minutes holds for
+what follows an answer too; there is no key for it. A role's or a database's
+own `statement_timeout` in Postgres does not count, since what the connection
+asks for goes before it; a `lock_timeout` set there or in `database.url` does,
+and ends a wait sooner, a migration's and one after an answer too. A pooler in
+front of Postgres is not supported (§16.6: the server's lock needs a session
+of its own): PgBouncer refuses the `options` Kage connects with, the TCP
+keepalives' as well, and told to ignore them it drops the limit without a
+word. Migrations in `crates/kage-store/migrations`, applied by `kage migrate`
+and checked in CI (`sqlx migrate info`, offline query data committed). Bodies
+and artifacts live on disk under `artifacts/` keyed by content hash with a
+retention job (`artifacts.retention_days`, default 14). Large text bodies are
+gzip-compressed on disk.
 
 ---
 

@@ -88,6 +88,10 @@ server:
 
 database:
   max_connections: 10
+  # How long a call waits for a connection. A statement on one is ended by
+  # Postgres after 30 s; `?options[statement_timeout]=2min` at the end of
+  # KAGE__DATABASE__URL sets another limit. What is written of a site's
+  # answer may take 10 minutes, and migrations have no limit (spec §18).
   connect_timeout: 10s
 
 # The browser sidecars (spec §10.1). Their shared secret is

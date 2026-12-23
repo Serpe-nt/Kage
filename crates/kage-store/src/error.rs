@@ -131,7 +131,8 @@ impl StoreError {
     /// statement now, whatever the statement: the connection failed or was
     /// ended, the pool had none to give or was closed (a fenced store), or
     /// Postgres refused for the moment (out of connections or resources,
-    /// shutting down, a serialization failure or a deadlock). Such a
+    /// shutting down, a serialization failure or a deadlock), or ended the
+    /// statement at the store's time limit (F365). Such a
     /// failure says nothing about what was written, and the same write may
     /// succeed later. Every other error is the statement's own and fails
     /// again the same way (QA round four lock-01, review of #98).
@@ -160,7 +161,11 @@ impl StoreError {
 /// class 08 (connection exception), 53 (insufficient resources) but for
 /// 53100 (a full disk stays full: an item that waited for it would ask its
 /// site again every minute until it may wait no longer), 57P01 to 57P05
-/// (an administrator, a crash or an idle timeout ended the session), 25006
+/// (an administrator, a crash or an idle timeout ended the session), 57014
+/// and 55P03 (the statement, or its wait for a lock, reached the store's
+/// limit and changed nothing: work of a size that could reach it every time
+/// has no limit but on its waits, F365; an administrator who cancels a
+/// statement is told the same way), 25006
 /// (a read-only server: a standby that a failover has not promoted yet),
 /// 40001 (serialization failure) and 40P01 (deadlock).
 fn transient_sqlstate(code: &str) -> bool {
@@ -168,7 +173,16 @@ fn transient_sqlstate(code: &str) -> bool {
         || (code.starts_with("53") && code != "53100")
         || matches!(
             code,
-            "57P01" | "57P02" | "57P03" | "57P04" | "57P05" | "25006" | "40001" | "40P01"
+            "57P01"
+                | "57P02"
+                | "57P03"
+                | "57P04"
+                | "57P05"
+                | "57014"
+                | "55P03"
+                | "25006"
+                | "40001"
+                | "40P01"
         )
 }
 
@@ -233,7 +247,8 @@ mod tests {
             ("23505", false),
             ("22P02", false),
             ("42501", false),
-            ("57014", false),
+            ("57014", true),
+            ("55P03", true),
         ] {
             assert_eq!(super::transient_sqlstate(code), transient, "{code}");
         }

@@ -5,9 +5,10 @@ use kage_core::domain::{Attempt, Engine, Exit, FetchRecord, Level, RequestRecord
 use kage_core::ids::{ApiKeyId, AttemptId, JobId, PersonaId, RequestId, ResultId};
 use kage_core::outcome::Outcome;
 use serde::Deserialize;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::repository;
+use super::{begin_after_ask, begin_unbounded, repository};
 use crate::StoreError;
 use crate::convert::{
     from_json, from_json_opt, parse, parse_opt, to_i32, to_i64, to_json, to_json_opt, to_u16_opt,
@@ -81,26 +82,20 @@ impl RequestRepo<'_> {
     ///
     /// Fails when the query fails.
     pub async fn insert(&self, request: &RequestRecord) -> Result<(), StoreError> {
-        sqlx::query!(
-            "INSERT INTO requests (id, api_key_id, job_id, session_id, url, method, domain, render,
-                                   level, spec, created_at, finished_at, outcome)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
-            request.id.as_uuid(),
-            request.api_key_id.map(|id| id.as_uuid()),
-            request.job_id.map(|id| id.as_uuid()),
-            request.session_id.as_ref().map(SessionId::as_str),
-            request.url,
-            request.method,
-            request.domain,
-            request.render.as_str(),
-            request.level.map(|level| i16::from(level.number())),
-            request.spec,
-            request.created_at,
-            request.finished_at,
-            request.outcome.map(Outcome::as_str),
-        )
-        .execute(self.pool)
-        .await?;
+        insert_request(self.pool, request).await
+    }
+
+    /// As [`Self::insert`], for a request whose page a site has answered
+    /// already (a page a flow captured): the write waits as those of an
+    /// answer do.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the query fails.
+    pub async fn insert_answered(&self, request: &RequestRecord) -> Result<(), StoreError> {
+        let mut transaction = begin_after_ask(self.pool).await?;
+        insert_request(&mut *transaction, request).await?;
+        transaction.commit().await?;
         Ok(())
     }
 
@@ -160,14 +155,16 @@ impl RequestRepo<'_> {
         outcome: Outcome,
         at: DateTime<Utc>,
     ) -> Result<bool, StoreError> {
+        let mut transaction = begin_after_ask(self.pool).await?;
         let done = sqlx::query!(
             "UPDATE requests SET outcome = $2, finished_at = $3 WHERE id = $1",
             id.as_uuid(),
             outcome.as_str(),
             at,
         )
-        .execute(self.pool)
+        .execute(&mut *transaction)
         .await?;
+        transaction.commit().await?;
         Ok(done.rows_affected() == 1)
     }
 
@@ -215,7 +212,7 @@ impl RequestRepo<'_> {
         let key = api_key_id.map(|id| id.as_uuid());
         let (mut requests, mut artifacts) = (0, 0);
         loop {
-            let mut transaction = self.pool.begin().await?;
+            let mut transaction = begin_unbounded(self.pool).await?;
             let ids: Vec<Uuid> = sqlx::query_scalar!(
                 "SELECT id FROM requests
                  WHERE created_at < $1
@@ -252,6 +249,34 @@ impl RequestRepo<'_> {
             transaction.commit().await?;
         }
     }
+}
+
+/// Inserts a request through the pool or a transaction.
+async fn insert_request<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    request: &RequestRecord,
+) -> Result<(), StoreError> {
+    sqlx::query!(
+        "INSERT INTO requests (id, api_key_id, job_id, session_id, url, method, domain, render,
+                                   level, spec, created_at, finished_at, outcome)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+        request.id.as_uuid(),
+        request.api_key_id.map(|id| id.as_uuid()),
+        request.job_id.map(|id| id.as_uuid()),
+        request.session_id.as_ref().map(SessionId::as_str),
+        request.url,
+        request.method,
+        request.domain,
+        request.render.as_str(),
+        request.level.map(|level| i16::from(level.number())),
+        request.spec,
+        request.created_at,
+        request.finished_at,
+        request.outcome.map(Outcome::as_str),
+    )
+    .execute(executor)
+    .await?;
+    Ok(())
 }
 
 repository!(
@@ -324,6 +349,7 @@ impl AttemptRepo<'_> {
     /// this number.
     pub async fn insert(&self, attempt: &Attempt) -> Result<(), StoreError> {
         const TABLE: &str = "attempts";
+        let mut transaction = begin_after_ask(self.pool).await?;
         sqlx::query!(
             "INSERT INTO attempts (id, request_id, n, persona_id, engine, exit, render, started_at,
                                    finished_at, status, final_url, outcome, block, timing, seed,
@@ -353,8 +379,9 @@ impl AttemptRepo<'_> {
             attempt.truncated,
             &attempt.redirects,
         )
-        .execute(self.pool)
+        .execute(&mut *transaction)
         .await?;
+        transaction.commit().await?;
         Ok(())
     }
 
@@ -451,7 +478,10 @@ impl ResultRepo<'_> {
     ///
     /// [`StoreError::Conflict`] when the request already has a result.
     pub async fn insert(&self, record: &FetchRecord) -> Result<(), StoreError> {
-        insert_result(self.pool, record).await
+        let mut transaction = begin_after_ask(self.pool).await?;
+        insert_result(&mut transaction, record).await?;
+        transaction.commit().await?;
+        Ok(())
     }
 
     /// Stores the result of a request of a job and ends the request, both
@@ -475,9 +505,9 @@ impl ResultRepo<'_> {
         record: &FetchRecord,
         lease: super::Lease,
     ) -> Result<(), StoreError> {
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = begin_after_ask(self.pool).await?;
         super::jobs::hold(&mut transaction, lease).await?;
-        insert_result(&mut *transaction, record).await?;
+        insert_result(&mut transaction, record).await?;
         let ended = sqlx::query!(
             "UPDATE requests SET outcome = $2, finished_at = $3, job_id = $4
              WHERE id = $1 AND (job_id = $4 OR job_id IS NULL)
@@ -502,9 +532,9 @@ impl ResultRepo<'_> {
     }
 }
 
-/// Inserts a result through the pool or a transaction.
-async fn insert_result<'e>(
-    executor: impl sqlx::PgExecutor<'e>,
+/// Inserts a result in a transaction.
+async fn insert_result(
+    connection: &mut PgConnection,
     record: &FetchRecord,
 ) -> Result<(), StoreError> {
     const TABLE: &str = "results";
@@ -538,7 +568,7 @@ async fn insert_result<'e>(
         record.created_at,
         record.truncated,
     )
-    .execute(executor)
+    .execute(connection)
     .await?;
     Ok(())
 }

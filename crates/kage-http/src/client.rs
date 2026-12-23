@@ -300,21 +300,22 @@ pub struct ClientFactory {
 #[derive(Default)]
 struct Clients {
     kept: HashMap<ClientKey, Cached>,
-    /// When the store last left a load unanswered.
-    unanswered: Option<Instant>,
+    /// Since when the store has answered no load: when the first of them
+    /// began. A load that was cancelled was not answered either.
+    silent_since: Option<Instant>,
 }
 
 impl Clients {
     /// Until when a jar asked for at `asked` may load, now that its turn
-    /// has come. The loads come one after another: who waited through one
-    /// the store did not answer does not wait as long again, and who waited
-    /// only for others that were answered has its whole time.
+    /// has come. The loads come one after another: what the store left
+    /// unanswered while it waited is taken off its time, and what it waited
+    /// for others that were answered is not.
     fn patience(&self, asked: Instant) -> Instant {
-        let from = match self.unanswered {
-            Some(unanswered) if unanswered >= asked => asked,
-            _ => Instant::now(),
-        };
-        from + JAR_PATIENCE
+        let now = Instant::now();
+        let unanswered = self.silent_since.map_or(Duration::ZERO, |since| {
+            now.saturating_duration_since(since.max(asked))
+        });
+        now + JAR_PATIENCE.saturating_sub(unanswered)
     }
 
     /// Loads `owner`'s jar, which was asked for at `asked`.
@@ -324,11 +325,14 @@ impl Clients {
         owner: JarOwner,
         asked: Instant,
     ) -> Result<StoredJar, CookieBackendError> {
-        let loaded = timeout_at(self.patience(asked), cookies.load(owner))
+        let patience = self.patience(asked);
+        // Noted before the load: whoever waits for it may be cancelled.
+        self.silent_since.get_or_insert_with(Instant::now);
+        let loaded = timeout_at(patience, cookies.load(owner))
             .await
             .unwrap_or_else(|_| Err(jar_not_answered()));
-        if matches!(&loaded, Err(CookieBackendError::Store(store)) if store.is_connection()) {
-            self.unanswered = Some(Instant::now());
+        if !matches!(&loaded, Err(CookieBackendError::Store(store)) if store.is_connection()) {
+            self.silent_since = None;
         }
         loaded
     }

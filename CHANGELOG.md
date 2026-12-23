@@ -224,6 +224,21 @@ version's date is the day, in UTC, its tag was made.
   comes again (`store_unavailable`), up to three times, as the specification
   said; it ended `http_client` and cost a retry. A jar that was not saved, or whose save
   was cancelled, is saved after the next fetch.
+- **A locked table no longer takes every connection of the pool (F365).** A
+  query that was given up kept its connection until Postgres answered, so
+  with one table locked a few of them left all of Kage waiting. Postgres now
+  ends a statement after 30 s, and whoever still waits for it is told that
+  the database is out of reach: a job's item waits, a request fails. What
+  is written of a site's answer, and what a job writes while its pages are
+  read, may wait 10 minutes, so that a short lock does not have a page
+  asked for twice; enough of these at once can still hold the pool.
+  Migrations are never cut, nor is work whose size nothing bounds (the
+  deletion of old jobs and requests, purges, `kage cookies clear`, the end
+  of a job's items), which only gives up a wait for a lock.
+  `?options[statement_timeout]=2min` in `database.url` sets another
+  limit; there is no new key. Clients of level 1 that waited for their turn
+  behind slow answers no longer fail when the database then refuses another
+  one at once.
 - **A level-0 request keeps its `Content-Type` over a `303` (F358).** Only a
   `POST` that a redirect turns into a `GET` leaves the headers of its body
   behind, as at level 1, and then all four: `Content-Encoding`,

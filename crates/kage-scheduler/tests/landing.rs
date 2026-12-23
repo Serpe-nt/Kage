@@ -2585,3 +2585,64 @@ async fn kages_own_clients_led_on_where_files_are_enforced_ask_for_no_more_than_
         lab.shut_down().await;
     }
 }
+
+/// A page that was led to a site whose file nobody knows waits for that
+/// file with its answer in hand: what is written meanwhile, the site's
+/// scout, its request and what the page says of its reader, waits for a
+/// locked table as long as the answer's own records do (F365). A trigger
+/// looks at the limit of each.
+#[tokio::test]
+async fn what_is_written_for_a_page_led_elsewhere_has_the_longer_limit() {
+    let mut lab = Lab::start(3, 149, ENFORCED).await;
+    other_site(&lab).await;
+    let site = kage_crawl::site::of_host(OTHER);
+    let reader = lab.personas[0].id;
+    lab.backend
+        .set_scout(&site, reader, chrono::Utc::now())
+        .await
+        .unwrap();
+    lab.limit_statements().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE SEQUENCE scouts; CREATE SEQUENCE files; CREATE SEQUENCE led;
+         CREATE FUNCTION patient() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+             IF current_setting('statement_timeout') <> '10min' THEN
+                 RAISE EXCEPTION '% under %', TG_ARGV[0], current_setting('statement_timeout');
+             END IF; PERFORM nextval(TG_ARGV[0]); RETURN NULL; END $$;
+         CREATE TRIGGER patient AFTER INSERT OR UPDATE OR DELETE ON site_scouts
+             FOR EACH ROW EXECUTE FUNCTION patient('scouts');
+         CREATE TRIGGER patient AFTER INSERT ON requests FOR EACH ROW
+             WHEN (NEW.spec ? 'robots') EXECUTE FUNCTION patient('files');
+         CREATE TRIGGER patient AFTER INSERT OR UPDATE ON persona_domain_state FOR EACH ROW
+             WHEN (NEW.domain = '{OTHER}' AND NEW.persona_id = '{reader}')
+             EXECUTE FUNCTION patient('led');"
+    )))
+    .execute(lab.store().pool())
+    .await
+    .unwrap();
+    let start = format!("http://{SITE}/led");
+    let to = format!("http://{OTHER}/open");
+    let shown = json!({
+        "status": 200,
+        "dom_html": article("Open"),
+        "final_url": to,
+        "redirects": [{ "url": start, "status": 302, "location": to }],
+    });
+    lab.chromium
+        .with(|state| state.pages.insert(start.clone(), shown));
+    let read = within(Box::pin(lab.pipeline.fetch(FetchOrder {
+        pin: Some(reader),
+        max_retries: Some(0),
+        ..get(Level::Human, &start)
+    })))
+    .await;
+    assert_eq!(read.outcome, Outcome::Ok, "{:?}", read.reason);
+    let written: Vec<bool> = sqlx::query_scalar(
+        "SELECT is_called FROM scouts UNION ALL SELECT is_called FROM files
+         UNION ALL SELECT is_called FROM led",
+    )
+    .fetch_all(lab.store().pool())
+    .await
+    .unwrap();
+    assert_eq!(written, [true; 3], "the scout, its request, its reader");
+    lab.shut_down().await;
+}

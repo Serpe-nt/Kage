@@ -6,10 +6,10 @@ use kage_core::domain::{DomainBreaker, HealthEvent, Render, SelftestRun, Subject
 use kage_core::ids::{HealthEventId, PersonaId, SelftestRunId};
 use uuid::Uuid;
 
-use super::{page_limit, repository};
+use super::{begin_after_ask, page_limit, repository};
 use crate::StoreError;
 use crate::convert::{parse, to_i32, to_u32};
-use sqlx::PgConnection;
+use sqlx::{PgConnection, Postgres, Transaction};
 
 repository!(
     /// Health events, including stored operator alerts.
@@ -383,30 +383,43 @@ impl BreakerRepo<'_> {
         now: DateTime<Utc>,
         change: impl FnOnce(&mut DomainBreaker) -> T,
     ) -> Result<T, StoreError> {
-        let mut transaction = self.pool.begin().await?;
-        // The row must exist before it can be locked.
-        sqlx::query!(
-            "INSERT INTO domain_breakers (domain, updated_at) VALUES ($1, $2)
-             ON CONFLICT (domain) DO NOTHING",
-            domain,
-            now,
-        )
-        .execute(&mut *transaction)
-        .await?;
-        let mut breaker: DomainBreaker = sqlx::query_as!(
-            BreakerRow,
-            "SELECT domain, state, block_count_1h, window_started_at, paused_until, trips,
-                    trial_started_at, updated_at
-             FROM domain_breakers WHERE domain = $1 FOR UPDATE",
-            domain,
-        )
-        .fetch_one(&mut *transaction)
-        .await?
-        .try_into()?;
+        modify_breaker(self.pool.begin().await?, domain, now, change).await
+    }
+
+    /// As [`Self::modify`], for what an attempt said of the domain: the
+    /// write waits as those of an answer do.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::modify`].
+    pub async fn settle<T>(
+        &self,
+        domain: &str,
+        now: DateTime<Utc>,
+        change: impl FnOnce(&mut DomainBreaker) -> T,
+    ) -> Result<T, StoreError> {
+        modify_breaker(begin_after_ask(self.pool).await?, domain, now, change).await
+    }
+
+    /// As [`Self::settle`], for a domain that has a breaker; `None`, and
+    /// nothing written, for one that never counted a block.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::modify`].
+    pub async fn settle_known<T>(
+        &self,
+        domain: &str,
+        change: impl FnOnce(&mut DomainBreaker) -> T,
+    ) -> Result<Option<T>, StoreError> {
+        let mut transaction = begin_after_ask(self.pool).await?;
+        let Some(mut breaker) = lock_breaker(&mut transaction, domain).await? else {
+            return Ok(None);
+        };
         let result = change(&mut breaker);
         write_breaker(&mut transaction, &breaker).await?;
         transaction.commit().await?;
-        Ok(result)
+        Ok(Some(result))
     }
 
     /// Every breaker stored as open, by domain. Use
@@ -428,6 +441,49 @@ impl BreakerRepo<'_> {
         .map(DomainBreaker::try_from)
         .collect()
     }
+}
+
+async fn modify_breaker<T>(
+    mut transaction: Transaction<'static, Postgres>,
+    domain: &str,
+    now: DateTime<Utc>,
+    change: impl FnOnce(&mut DomainBreaker) -> T,
+) -> Result<T, StoreError> {
+    // The row must exist before it can be locked.
+    sqlx::query!(
+        "INSERT INTO domain_breakers (domain, updated_at) VALUES ($1, $2)
+             ON CONFLICT (domain) DO NOTHING",
+        domain,
+        now,
+    )
+    .execute(&mut *transaction)
+    .await?;
+    let mut breaker = lock_breaker(&mut transaction, domain)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
+    let result = change(&mut breaker);
+    write_breaker(&mut transaction, &breaker).await?;
+    transaction.commit().await?;
+    Ok(result)
+}
+
+/// The breaker of a domain, held against other writers until the
+/// transaction ends.
+async fn lock_breaker(
+    connection: &mut PgConnection,
+    domain: &str,
+) -> Result<Option<DomainBreaker>, StoreError> {
+    sqlx::query_as!(
+        BreakerRow,
+        "SELECT domain, state, block_count_1h, window_started_at, paused_until, trips,
+                    trial_started_at, updated_at
+             FROM domain_breakers WHERE domain = $1 FOR UPDATE",
+        domain,
+    )
+    .fetch_optional(connection)
+    .await?
+    .map(DomainBreaker::try_from)
+    .transpose()
 }
 
 async fn write_breaker(

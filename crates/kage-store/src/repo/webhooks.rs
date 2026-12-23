@@ -14,7 +14,7 @@ use kage_core::ids::{JobId, WebhookDeliveryId};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::{page_limit, repository};
+use super::{begin_after_ask, page_limit, repository};
 use crate::StoreError;
 use crate::convert::{parse, to_i32, to_u16_opt, to_u32, to_u64};
 
@@ -76,7 +76,7 @@ impl WebhookRepo<'_> {
     ///
     /// Fails when a statement fails.
     pub async fn enqueue(&self, delivery: &WebhookDelivery) -> Result<(), StoreError> {
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = begin_after_ask(self.pool).await?;
         Self::queue(&mut transaction, delivery).await?;
         transaction.commit().await?;
         Ok(())

@@ -18,8 +18,8 @@ use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
-use common::sched::lab::{FAST, SITE, article};
-use common::{Api, Background, ask, request};
+use common::sched::lab::{FAST, OnFlow, SITE, article};
+use common::{Api, Background, ask, hold_back, request};
 use hmac::{Hmac, KeyInit, Mac};
 use kage_api::jobs::webhook::retry_wait;
 use kage_api::{DirectTransport, WebhookSender};
@@ -33,6 +33,7 @@ use kage_core::ids::{
     AttemptId, JobId, JobItemId, PersonaId, RequestId, ResultId, WebhookDeliveryId,
 };
 use kage_core::outcome::Outcome;
+use kage_core::schedule::breaker::BreakerRules;
 use kage_proxy::{Clock, CredentialCipher, ManualClock};
 use kage_scheduler::Backend;
 use serde_json::{Value, json};
@@ -4871,5 +4872,230 @@ async fn a_client_that_hangs_up_at_the_wall_time_leaves_its_fetch_whole() {
     .unwrap();
     assert_eq!(unadopted, 0);
     work.stop().await;
+    api.shut_down().await;
+}
+
+/// A batch or a crawl of two sites, a page of each, while `table` is taken
+/// from its writers for longer than a statement may run (F365): the first
+/// page is answered once it is taken, the second comes seconds later. Both
+/// are asked for once, and nothing of them is missing.
+async fn pages_read_while_locked(table: &str, order: fn(&[String]) -> Value) {
+    const OTHER: &str = "shop.other.test";
+    const TWO_SITES: &str = "defaults: { pacing: fast, active_hours: ignore }\n\
+                             domains:\n  shop.other.test: { robots: ignore }\n";
+    let mut api = Api::start_with(2, 149, TWO_SITES, |config| {
+        quick(config);
+        // Longer than the lock is held: the job stays its worker's.
+        config.jobs.lease = HumanDuration::from_secs(60);
+    })
+    .await;
+    for proxy in &api.lab.proxies {
+        proxy.route(&format!("{OTHER}:80"), *api.lab.site.address());
+    }
+    let (hold, answer) = hold_back();
+    let hold = std::sync::Mutex::new(Some(hold));
+    Mock::given(method("GET"))
+        .and(path("/locked/1"))
+        .respond_with(move |_: &wiremock::Request| {
+            let first = hold.lock().unwrap().take();
+            if let Some(hold) = first {
+                hold();
+            }
+            page("One")
+        })
+        .mount(&api.lab.site)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/locked/2"))
+        .respond_with(page("Two").set_delay(Duration::from_secs(5)))
+        .mount(&api.lab.site)
+        .await;
+    let token = api.key(&[Scope::Jobs, Scope::Crawl, Scope::Fetch]).await;
+    api.lab.limit_statements().await;
+    let work = api.work();
+    let urls = [Api::url("/locked/1"), format!("http://{OTHER}/locked/2")];
+    let reply = api.post(&token, "/v1/jobs", &order(&urls)).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    // Both pages have left: what comes before an ask waits for nobody.
+    for tries in 0.. {
+        assert!(tries < 1000, "the two pages never left");
+        let left: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM persona_domain_state WHERE last_request_at IS NOT NULL",
+        )
+        .fetch_one(api.lab.db.store.pool())
+        .await
+        .unwrap();
+        if left == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    api.lock_through_answer(answer, table).await;
+
+    let done = api.job_until(&token, &id, ended).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+    let mut read = asked(&api, "/locked").await;
+    read.sort();
+    assert_eq!(read, ["/locked/1", "/locked/2"], "each is asked for once");
+    let items = api.job_items(&token, &id).await;
+    assert_eq!(items.len(), 2);
+    for item in &items {
+        assert_eq!(item["state"], "succeeded", "{item}");
+        assert_eq!(personas_of(&api, item).await.len(), 1, "one attempt");
+        let result = item["request_id"].as_str().unwrap();
+        let result = api.get(&token, &format!("/v1/results/{result}")).await;
+        assert_eq!(result.status, StatusCode::OK, "{:?}", result.json());
+        let result = result.json();
+        assert_eq!(result["outcome"], "ok", "{result}");
+        let kept = result["raw_body"].as_str().unwrap_or_default();
+        assert!(kept.contains("The council met"), "{result}");
+    }
+    work.stop().await;
+    api.shut_down().await;
+}
+
+fn batch_of(urls: &[String]) -> Value {
+    json!({ "type": "batch", "urls": urls, "defaults": { "level": 1, "include": ["raw"] } })
+}
+
+fn crawl_of(urls: &[String]) -> Value {
+    json!({ "type": "crawl", "seeds": urls, "max_depth": 0,
+            "defaults": { "level": 1, "include": ["raw"] } })
+}
+
+#[tokio::test]
+async fn a_page_waits_out_a_lock_on_attempts_and_is_asked_for_once() {
+    pages_read_while_locked("attempts", batch_of).await;
+}
+
+#[tokio::test]
+async fn a_page_waits_out_a_lock_on_what_its_persona_did_and_is_asked_for_once() {
+    pages_read_while_locked("persona_domain_state", batch_of).await;
+}
+
+#[tokio::test]
+async fn a_page_waits_out_a_lock_on_requests_and_is_asked_for_once() {
+    pages_read_while_locked("requests", batch_of).await;
+}
+
+#[tokio::test]
+async fn a_page_waits_out_a_lock_on_results_and_is_asked_for_once() {
+    pages_read_while_locked("results", batch_of).await;
+}
+
+#[tokio::test]
+async fn a_page_waits_out_a_lock_on_artifacts_and_keeps_its_body() {
+    pages_read_while_locked("artifacts", batch_of).await;
+}
+
+#[tokio::test]
+async fn the_pages_of_a_batch_wait_out_a_lock_on_jobs_and_are_asked_for_once() {
+    pages_read_while_locked("jobs", batch_of).await;
+}
+
+#[tokio::test]
+async fn the_pages_of_a_crawl_wait_out_a_lock_on_its_frontier_and_are_asked_for_once() {
+    pages_read_while_locked("crawl_frontier", crawl_of).await;
+}
+
+/// A flow that is over while `jobs` is taken from its writers for longer
+/// than a statement may run (F365) runs once, and each step says what it
+/// did: cut, its steps were `interrupted` though its result was stored.
+#[tokio::test]
+async fn the_steps_of_a_flow_wait_out_a_lock_on_jobs_and_say_what_they_did() {
+    let mut api = Api::start_with(2, 149, BROWSER_FAST, |config| {
+        quick(config);
+        config.jobs.lease = HumanDuration::from_secs(60);
+    })
+    .await;
+    let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
+    api.lab.limit_statements().await;
+    let (hold, answer) = hold_back();
+    api.lab
+        .chromium
+        .with(|sidecar| sidecar.on_flow = Some(OnFlow(Box::new(hold))));
+    let flow = json!({
+        "type": "flow",
+        "level": 3,
+        "actions": [
+            { "action": "goto", "url": Api::url("/start") },
+            { "action": "extract", "include": ["dom"] },
+            { "action": "press", "key": "Enter" },
+        ],
+        "include": ["dom"],
+    });
+    let work = api.work();
+    let reply = api.post(&token, "/v1/jobs", &flow).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    api.lock_through_answer(answer, "jobs").await;
+
+    let done = api.job_until(&token, &id, ended).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+    assert_eq!(api.lab.chromium.with(|sidecar| sidecar.flows.len()), 1);
+    let items = api.job_items(&token, &id).await;
+    assert_eq!(items.len(), 4);
+    for item in &items {
+        assert_eq!(item["state"], "succeeded", "{item}");
+    }
+    assert_eq!(items[1]["result"]["outcome"], "ok", "{}", items[1]);
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// The breaker's counts and the request of a page a flow captured are
+/// written of an answer as well: under the longer limit (F365), which a
+/// trigger looks at here.
+#[tokio::test]
+async fn what_the_scheduler_writes_of_an_answer_has_the_longer_limit() {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    api.lab.limit_statements().await;
+    sqlx::raw_sql(
+        "CREATE FUNCTION patient() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+             IF current_setting('statement_timeout') <> '10min' THEN
+                 RAISE EXCEPTION 'written under %', current_setting('statement_timeout');
+             END IF; RETURN NULL; END $$;
+         CREATE TRIGGER patient BEFORE INSERT OR UPDATE ON domain_breakers
+             EXECUTE FUNCTION patient();
+         CREATE TRIGGER patient BEFORE INSERT OR UPDATE ON requests
+             EXECUTE FUNCTION patient();",
+    )
+    .execute(api.lab.db.store.pool())
+    .await
+    .unwrap();
+    let backend = &api.lab.backend;
+    let rules = BreakerRules {
+        threshold: 5,
+        pause: Duration::from_mins(1),
+        max_pause: Duration::from_hours(1),
+        trial_timeout: Duration::from_mins(1),
+    };
+    let at = Utc::now();
+    backend.breaker_block(SITE, &rules, at).await.unwrap();
+    backend.breaker_success(SITE, at).await.unwrap();
+    backend.breaker_release(SITE, at).await.unwrap();
+    let request = RequestRecord {
+        id: RequestId::new(),
+        api_key_id: None,
+        job_id: None,
+        session_id: None,
+        url: Api::url("/captured"),
+        method: "GET".to_owned(),
+        domain: SITE.to_owned(),
+        render: RenderMode::Browser,
+        level: Some(Level::Human),
+        spec: json!({}),
+        created_at: at,
+        finished_at: None,
+        outcome: None,
+    };
+    backend.save_answered(&request).await.unwrap();
+    // One that comes before its site is asked is told sooner.
+    let next = RequestRecord {
+        id: RequestId::new(),
+        ..request
+    };
+    assert!(backend.save_request(&next).await.is_err());
     api.shut_down().await;
 }

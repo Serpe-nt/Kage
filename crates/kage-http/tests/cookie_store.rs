@@ -192,6 +192,58 @@ async fn clients_that_wait_for_loads_that_are_answered_are_all_made() {
     }
 }
 
+/// F365: only what the store left unanswered is taken off the time of who
+/// waited meanwhile. A refusal at once took none of it, and failed clients
+/// that had waited for loads that were answered; a load whose caller was
+/// cancelled took all of it, and was forgotten.
+#[tokio::test(start_paused = true)]
+async fn a_client_that_waited_loses_only_the_time_the_store_was_silent() {
+    let proxy = TestProxy::start().await;
+    let endpoint = proxy.endpoint();
+    let backend = Arc::new(Told::default());
+    let factory = ClientFactory::new(HttpSettings::default(), backend.clone());
+    let [first, second, third] = [(); 3].map(|()| stranger());
+
+    // Answered after 9 s, refused at once, answered after 9 s.
+    backend.to(Answer::After(PATIENCE * 9 / 10));
+    let turns = async {
+        tokio::time::sleep(PATIENCE / 2).await;
+        backend.to(Answer::AwayAfter(Duration::ZERO));
+        tokio::time::sleep(PATIENCE / 2).await;
+        backend.to(Answer::After(PATIENCE * 9 / 10));
+    };
+    let refused_at_once = async {
+        let refused = factory.client(&second, &endpoint).await;
+        backend.to(Answer::After(PATIENCE * 9 / 10));
+        refused
+    };
+    let (made, refused, last, ()) = tokio::join!(
+        factory.client(&first, &endpoint),
+        refused_at_once,
+        factory.client(&third, &endpoint),
+        turns
+    );
+    made.unwrap();
+    refused.unwrap_err();
+    last.unwrap();
+
+    // A silent load, cancelled after 6 s: who waited through it has 4 s.
+    backend.to(Answer::Never);
+    let [cancelled, waiting, late] = [(); 3].map(|()| stranger());
+    let since = Instant::now();
+    let (cancelled, refused) = tokio::join!(
+        tokio::time::timeout(PATIENCE * 6 / 10, factory.client(&cancelled, &endpoint)),
+        factory.client(&waiting, &endpoint),
+    );
+    assert!(cancelled.is_err());
+    refused.unwrap_err();
+    assert_eq!(since.elapsed(), PATIENCE);
+
+    // Who asks later has its whole time.
+    backend.to(Answer::After(PATIENCE * 9 / 10));
+    factory.client(&late, &endpoint).await.unwrap();
+}
+
 /// F359: a save the store does not answer is given up in time, and what it
 /// would have saved goes with the next; so it does when whoever waited for
 /// the save was cancelled.

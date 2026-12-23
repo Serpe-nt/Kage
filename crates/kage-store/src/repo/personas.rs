@@ -4,10 +4,10 @@ use chrono::{DateTime, NaiveDate, Utc};
 use kage_core::domain::{CoolingReason, Persona, PersonaDomainState, PersonaState};
 use kage_core::ids::{PersonaId, ProxyId};
 use kage_core::outcome::Outcome;
-use sqlx::PgConnection;
+use sqlx::{PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
-use super::repository;
+use super::{begin_after_ask, repository};
 use crate::StoreError;
 use crate::convert::{
     from_json, from_json_opt, parse, parse_opt, to_i32, to_json, to_json_opt, to_u32,
@@ -635,32 +635,61 @@ impl PersonaDomainStateRepo<'_> {
         domain: &str,
         change: impl FnOnce(&mut PersonaDomainState) -> T,
     ) -> Result<T, StoreError> {
-        let mut transaction = self.pool.begin().await?;
-        // The row must exist before it can be locked.
-        sqlx::query!(
-            "INSERT INTO persona_domain_state (persona_id, domain) VALUES ($1, $2)
-             ON CONFLICT (persona_id, domain) DO NOTHING",
-            persona_id.as_uuid(),
+        modify_state(self.pool.begin().await?, persona_id, domain, change).await
+    }
+
+    /// As [`Self::modify`], for what an attempt said of the persona: the
+    /// write waits as those of an answer do.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::modify`].
+    pub async fn settle<T>(
+        &self,
+        persona_id: PersonaId,
+        domain: &str,
+        change: impl FnOnce(&mut PersonaDomainState) -> T,
+    ) -> Result<T, StoreError> {
+        modify_state(
+            begin_after_ask(self.pool).await?,
+            persona_id,
             domain,
+            change,
         )
-        .execute(&mut *transaction)
-        .await?;
-        let mut state: PersonaDomainState = sqlx::query_as!(
-            DomainStateRow,
-            "SELECT persona_id, domain, cooldown_until, requests_today, counter_day,
+        .await
+    }
+}
+
+async fn modify_state<T>(
+    mut transaction: Transaction<'static, Postgres>,
+    persona_id: PersonaId,
+    domain: &str,
+    change: impl FnOnce(&mut PersonaDomainState) -> T,
+) -> Result<T, StoreError> {
+    // The row must exist before it can be locked.
+    sqlx::query!(
+        "INSERT INTO persona_domain_state (persona_id, domain) VALUES ($1, $2)
+             ON CONFLICT (persona_id, domain) DO NOTHING",
+        persona_id.as_uuid(),
+        domain,
+    )
+    .execute(&mut *transaction)
+    .await?;
+    let mut state: PersonaDomainState = sqlx::query_as!(
+        DomainStateRow,
+        "SELECT persona_id, domain, cooldown_until, requests_today, counter_day,
                     last_request_at, last_outcome, block_count_24h, block_window_started_at
              FROM persona_domain_state WHERE persona_id = $1 AND domain = $2 FOR UPDATE",
-            persona_id.as_uuid(),
-            domain,
-        )
-        .fetch_one(&mut *transaction)
-        .await?
-        .try_into()?;
-        let result = change(&mut state);
-        write_state(&mut transaction, &state).await?;
-        transaction.commit().await?;
-        Ok(result)
-    }
+        persona_id.as_uuid(),
+        domain,
+    )
+    .fetch_one(&mut *transaction)
+    .await?
+    .try_into()?;
+    let result = change(&mut state);
+    write_state(&mut transaction, &state).await?;
+    transaction.commit().await?;
+    Ok(result)
 }
 
 async fn write_state(

@@ -4,7 +4,7 @@
 use chrono::{DateTime, Utc};
 use kage_core::ids::{ApiKeyId, PersonaId, ProxyId, ResultId};
 
-use super::repository;
+use super::{begin_after_ask, begin_unbounded, repository};
 use crate::StoreError;
 use crate::convert::to_u16_opt;
 
@@ -40,6 +40,7 @@ impl RobotsCacheRepo<'_> {
     ///
     /// Fails when the query fails.
     pub async fn put(&self, entry: &RobotsCacheEntry) -> Result<(), StoreError> {
+        let mut transaction = begin_after_ask(self.pool).await?;
         sqlx::query!(
             "INSERT INTO robots_cache (origin, site, fetched_at, expires_at, status, body, unreachable)
              VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -55,8 +56,9 @@ impl RobotsCacheRepo<'_> {
             entry.body,
             entry.unreachable,
         )
-        .execute(self.pool)
+        .execute(&mut *transaction)
         .await?;
+        transaction.commit().await?;
         Ok(())
     }
 
@@ -113,7 +115,9 @@ impl SiteScoutRepo<'_> {
         Ok(persona.map(PersonaId::from_uuid))
     }
 
-    /// Makes a persona the scout of a site, in place of whoever was.
+    /// Makes a persona the scout of a site, in place of whoever was. A page
+    /// that led there may be waiting for the site's file: it waits out a
+    /// lock as what is written of an answer does.
     ///
     /// # Errors
     ///
@@ -124,6 +128,7 @@ impl SiteScoutRepo<'_> {
         persona: PersonaId,
         now: DateTime<Utc>,
     ) -> Result<(), StoreError> {
+        let mut transaction = begin_after_ask(self.pool).await?;
         sqlx::query!(
             "INSERT INTO site_scouts (site, persona_id, since) VALUES ($1, $2, $3)
              ON CONFLICT (site) DO UPDATE
@@ -133,8 +138,9 @@ impl SiteScoutRepo<'_> {
             persona.as_uuid(),
             now,
         )
-        .execute(self.pool)
+        .execute(&mut *transaction)
         .await?;
+        transaction.commit().await?;
         Ok(())
     }
 
@@ -146,13 +152,15 @@ impl SiteScoutRepo<'_> {
     ///
     /// Fails when the query fails.
     pub async fn clear(&self, site: &str, persona: PersonaId) -> Result<(), StoreError> {
+        let mut transaction = begin_after_ask(self.pool).await?;
         sqlx::query!(
             "DELETE FROM site_scouts WHERE site = $1 AND persona_id = $2",
             site,
             persona.as_uuid(),
         )
-        .execute(self.pool)
+        .execute(&mut *transaction)
         .await?;
+        transaction.commit().await?;
         Ok(())
     }
 
@@ -599,9 +607,11 @@ impl ResponseCacheRepo<'_> {
     ///
     /// Fails when the query fails.
     pub async fn delete_expired(&self, now: DateTime<Utc>) -> Result<u64, StoreError> {
+        let mut transaction = begin_unbounded(self.pool).await?;
         let done = sqlx::query!("DELETE FROM response_cache WHERE expires_at <= $1", now)
-            .execute(self.pool)
+            .execute(&mut *transaction)
             .await?;
+        transaction.commit().await?;
         Ok(done.rows_affected())
     }
 }
