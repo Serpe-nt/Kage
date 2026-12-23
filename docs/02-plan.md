@@ -3323,16 +3323,18 @@ every F number on 2026-12-21 corrected it:
    - Merged: [Serpe-nt/Kage#146](https://github.com/Serpe-nt/Kage/pull/146) (F299); [Serpe-nt/Kage#148](https://github.com/Serpe-nt/Kage/pull/148) (F40, F230, F268, F289, F317,
      F319, F320; F284, F78, F275, F294, F347, F25, F199); [Serpe-nt/Kage#149](https://github.com/Serpe-nt/Kage/pull/149) (F70 with
      D60 and ADR 0023, F72, F73, F74, F341).
-   - Proxies and level 1: `kage proxy retire` (F343, F344; the owner,
+   - [Serpe-nt/Kage#150](https://github.com/Serpe-nt/Kage/pull/150) (merged): `kage proxy retire` (F343, F344; the owner,
      2026-12-23: by command, and a proxy both providers name keeps its
      persona), one set of cookies for the http path and the browser whatever
-     the page's scheme (F326), and which sessions level 1 resumes (ADR 0017).
+     the page's scheme (F326), which sessions level 1 resumes (ADR 0017),
+     what a level-0 redirect to another origin takes along (F307), F88's
+     first step, and F90's second half.
    - [Serpe-nt/Kage#139](https://github.com/Serpe-nt/Kage/pull/139) (merged): F282 (ADR 0021, D59). The owner allowed a
      third driver statement on 2026-12-22 ("Add the statement"), and then had
      it wait: where a page opens a window that closes as it loads, the page
      heard nothing of it once in about 45 openings, which a stock Firefox
      never showed ("Close the gap first"). What it leaves is F295.
-   - What a level-0 redirect to another origin takes along (F307).
+   - In flight: F283 and the rest of F285; F338, F339 and F346.
 3. **What the field campaign found:**
    - **F89 (done):** the behaviour engine answers a consent dialog by hand
      before its first scroll:
