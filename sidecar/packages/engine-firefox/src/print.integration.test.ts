@@ -143,7 +143,11 @@ const PAGES: Readonly<Record<string, string>> = {
   '/held': `<!doctype html><script>addEventListener('load', () => setTimeout(() => {
     document.open(); document.write(${HELD}); document.close();
   }, 50));</script>`,
-  // The same, whose process a service worker holds too.
+  // The same, sooner.
+  '/held-now': `<!doctype html><script>addEventListener('load', () => setTimeout(() => {
+    document.open(); document.write(${HELD.replace('1500', '0')}); document.close();
+  }, 0));</script>`,
+  // The same as `/held`, whose process a service worker holds too.
   '/held-by-worker': `<!doctype html><script>navigator.serviceWorker.register('/worker.js').then(() => navigator.serviceWorker.ready).then(() => {
     document.open(); document.write(${HELD}); document.close();
   });</script>`,
@@ -164,11 +168,11 @@ const PAGES: Readonly<Record<string, string>> = {
     4,
     "onclick = () => { open('/withheld', '_blank', new URL(location).searchParams.get('as')); setTimeout(() => { document.body.dataset.opened = ''; }, 300); };",
   ),
-  // A crawl's page: the click on its link opens such a tab beside.
+  // A crawl's page: the click on its link opens such a tab beside, or the page `?to` names.
   '/list': page(
     2,
     2,
-    "document.querySelector('a').onclick = () => { open('/withheld', '_blank', new URL(location).searchParams.get('as')); };",
+    "document.querySelector('a').onclick = () => { const asked = new URL(location).searchParams; open(asked.get('to') ?? '/withheld', '_blank', asked.get('as')); };",
     '<p><a href="/shop">the shop</a></p>',
   ),
   // Keeps the keys from the browser and prints itself as it is given them.
@@ -580,7 +584,7 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
     });
   });
 
-  it.each(['inner', 'withheld'])(
+  it.each(['inner', 'inner?isolated', 'withheld'])(
     'is the page’s, where the answer to its consent dialog opened a tab (%s)',
     async (to) => {
       await withContext(async (context) => {
@@ -709,6 +713,52 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
         }
       }).finally(() => {
         answering = false;
+      });
+    },
+  );
+
+  it.each([
+    ['answer to a consent dialog', 'gone?long', false],
+    ['answer to a consent dialog', 'gone?long', true],
+    ['answer to a consent dialog', 'more', false],
+    ['click on its link', 'gone?long', false],
+    ['click on its link', 'gone?long', true],
+    ['click on its link', 'more', false],
+  ])(
+    'is the page’s own or none after another tab was open (by the %s, then %s, a PDF of the first page too: %s)',
+    async (how, next, pdf) => {
+      await withContext(async (context) => {
+        const tab = 'job';
+        const to = '/held-now?isolated';
+        const linkOf = `list?to=${to}`;
+        const answers = how !== 'click on its link';
+        const before = answers ? 'asked' : linkOf;
+        expect(await load(context, before, { pdf: true, tab })).toBe(answers ? 4 : 2);
+        const firefox = context as FirefoxContext;
+        const { otherTabs } = partsOf(context);
+        const close = firefox.closeOtherTabs.bind(firefox);
+        const began = once(told, 'began').then(() => true);
+        let printing: boolean | null = null;
+        Object.assign(context, {
+          closeOtherTabs: async () => {
+            if (otherTabs(firefox.page as Page)?.length !== 0) {
+              printing ??= await Promise.race([began, sleep(5_000, false)]);
+            }
+            await close();
+          },
+        });
+        const first = answers
+          ? await load(context, `asks?to=${to}`, { pdf, tab, answers })
+          : await load(context, 'shop', { pdf, tab, linkOf });
+        // Else nothing is checked here.
+        expect(printing).toBe(true);
+        // How many pages a PDF has, or that there is none, whatever the reason.
+        const pagesIn = (printed: number | string | null) =>
+          typeof printed === 'number' ? printed : 'none';
+        expect(pdf ? [4, 'none'] : ['none']).toContain(pagesIn(first));
+        const second = await load(context, next, { pdf: true, tab });
+        // Its own number of pages, or none.
+        expect(next === 'more' ? [5, 'none'] : ['none'], String(second)).toContain(pagesIn(second));
       });
     },
   );
