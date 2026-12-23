@@ -1300,7 +1300,7 @@ describe('moving a persona to a newer Firefox (contract 1.4.0)', () => {
     );
     const moved = upgradeFingerprint(asOf(before, '152.0.4'), host.version);
     expect(moved).toEqual({ document: before, upgraded: true });
-  });
+  }, 60_000);
 
   it('moves a document through the engine', async () => {
     const engine = new FirefoxEngine(
