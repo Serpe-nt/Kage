@@ -3140,8 +3140,24 @@ After 2.2.0:
 - **F351 (low, seen once):** in Chrome, after a flow went back from a
   redirect that never answered, the result still named its address
   (`unanswered_url`). A parity test failed over it in CI, on a change that
-  touches no file of the sidecars, and passed when it ran again. Whether a
-  caller can meet it is not known.
+  touches no file of the sidecars, and passed when it ran again. Reading
+  gives two orders of events that end like this, and a caller can meet at
+  least one: nothing records which navigation a way back leaves, so what is
+  told of it late counts as new. Built after F282, with F352 and F353.
+- **F352 (low, by reading):** in Chrome, a flow's `back` with `human: false`
+  fails with `net::ERR_ABORTED` where the page a click asked for has not
+  answered at all, though the browser goes back. No parity case has it.
+- **F353 (low, by reading):** a redirect told late counts as the answer of
+  the way back, and the flow may then read the page it is leaving. It needs
+  the same late order as F351, and has its fix.
+- **F356 (low, by arithmetic):** a navigation's PDF is not bounded by its
+  caller's time, as a flow's is: after a slow screenshot, a print that waits
+  could pass the server's 25 s of slack. Looked at with F345's wait.
+- **F357 (low, measured beside F282):** in Chrome, a letter of a text can be
+  lost while a tab or a window opens, and the step says `ok`. With a tab, 10
+  of 126 texts lost one with F282's fix and 11 of 126 without it; with a
+  window, 20 of 126 on both. The letter whose own `keydown` opens a window
+  is lost each time (6 of 6). Not started.
 
 ---
 
@@ -3281,13 +3297,18 @@ every F number on 2026-12-21 corrected it:
    - [Serpe-nt/Kage#145](https://github.com/Serpe-nt/Kage/pull/145): limits on what one page can cost, and the release.
 2. **After 2.2.0:**
    - Merged: [Serpe-nt/Kage#146](https://github.com/Serpe-nt/Kage/pull/146) (F299); [Serpe-nt/Kage#148](https://github.com/Serpe-nt/Kage/pull/148) (F40, F230, F268, F289, F317,
-     F319, F320; F284, F78, F275, F294, F347, F25, F199).
-   - Proxies: F70 (D60, ADR 0023), F72, F73, F74, F341, F343 and F344.
-   - [Serpe-nt/Kage#139](https://github.com/Serpe-nt/Kage/pull/139): F282 (ADR 0021, D59). The owner allowed a third driver
-     statement on 2026-12-22 ("Add the statement"), and then had it wait:
-     where a page opens a window that closes as it loads, the page heard
-     nothing of it once in about 45 openings, which a stock Firefox never
-     showed ("Close the gap first"). In flight.
+     F319, F320; F284, F78, F275, F294, F347, F25, F199); [Serpe-nt/Kage#149](https://github.com/Serpe-nt/Kage/pull/149) (F70 with
+     D60 and ADR 0023, F72, F73, F74, F341).
+   - Proxies and level 1: `kage proxy retire` (F343, F344; the owner,
+     2026-12-23: by command, and a proxy both providers name keeps its
+     persona), one set of cookies for the http path and the browser whatever
+     the page's scheme (F326), and which sessions level 1 resumes (ADR 0017).
+   - [Serpe-nt/Kage#139](https://github.com/Serpe-nt/Kage/pull/139) (merged): F282 (ADR 0021, D59). The owner allowed a
+     third driver statement on 2026-12-22 ("Add the statement"), and then had
+     it wait: where a page opens a window that closes as it loads, the page
+     heard nothing of it once in about 45 openings, which a stock Firefox
+     never showed ("Close the gap first"). What it leaves is F295.
+   - What a level-0 redirect to another origin takes along (F307).
 3. **What the field campaign found:**
    - **F89 (done):** the behaviour engine answers a consent dialog by hand
      before its first scroll:
@@ -3301,17 +3322,19 @@ every F number on 2026-12-21 corrected it:
        follow-ups: dialogs in frames and closed shadow roots, the settings
        layers of platforms other than OneTrust (Usercentrics' in part), a
        dialog that reloads its page, level 2's crawl clicks, and flows.
-   - **F90's second half:** with nothing stored, a `304` to the robots.txt
-     scout is asked once more, bypassing the HTTP cache. Only that failing
-     is unreachable.
-   - **F88:**
-     - Rules that count visible text or body bytes abstain on a body that
-       was cut. The sidecar's rendered-text measure is preferred.
+   - **F90's second half (done at level 0):** with nothing stored, a `304`
+     to the robots.txt scout is asked once more, past the caches on the way
+     (`Cache-Control: no-cache`, `Pragma: no-cache`). Only that failing is
+     unreachable. In the scout's browser the first `304` still is (F297).
+   - **F88 (first step done):**
+     - Rules that count visible text, body bytes or shown frames abstain on
+       a body that was cut, where the missing part could change the count.
      - `max_body_bytes` bounds the regex scan only.
-     - Until then every body rule scans up to the 16 MiB the shipped
-       signatures read. The classifier test
-       `a_page_whose_head_outgrows_a_mebibyte_is_judged_by_its_body`
-       pins the 1 MiB soft-block verdict that F88 replaces.
+     - Accepted: a wall that only its little text gives away, cut by a
+       caller's own small cap, is `ok` at status 200 and a `generic` block
+       at 403 or 429 (spec §12).
+     - Still to come: the text the sidecar measures of the whole page,
+       preferred over the count on markup where there is one.
 4. **Wave 2, in work since 2026-12-22, merged after 2.2.0:**
    - The http path: F26 (its cache is used now, and lost at a restart) and
      F32.
@@ -3319,10 +3342,10 @@ every F number on 2026-12-21 corrected it:
    - Chromium downloads and results: F225, F260, F231, F266, and F285's
      `Tab` into the address bar.
    - The self-test and the generator: F23, F77 and F63.
-   - Jobs and the scheduler: F283, F88, F285's parts in Rust, and F90's
-     second half.
+   - Jobs and the scheduler: F283, F285's parts in Rust, and F88's second
+     step.
    - What the release review leaves: F310's rest, F314, F315, F316, F318,
-     F332 to F337, F340 and F351.
+     F332 to F337, F340, F351 to F353, and F356.
    - CI, the harness and the documents: F84, F94, and F13's end-to-end
      run of the compose `echo` profile.
    - F14's milestone and its ADR.
