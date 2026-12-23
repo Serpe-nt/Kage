@@ -10,11 +10,14 @@ import {
   EngineError,
   FingerprintDocumentSchema,
   SeededRandom,
+  checkBodies,
   silentLog,
   type FingerprintDocument,
 } from '@kage/engine-core';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { firefox } from 'playwright-core';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { driverResponses } from './engine.js';
 import {
   CAMOUFOX_OMNI_SHA256,
   CAMOUFOX_RELEASE,
@@ -1126,6 +1129,48 @@ describe('the engine before it launches anything', () => {
     expect(await exists(path.join(cache, 'scriptCache.bin'))).toBe(false);
     expect(await readFile(paths.build, 'utf8')).toBe(`${CAMOUFOX_OMNI_SHA256}\n`);
     await engine.close();
+  });
+
+  it('starts no browser where the driver would keep every body', async () => {
+    const responses = driverResponses();
+    expect(() => {
+      checkBodies(responses);
+    }).not.toThrow();
+    const launch = vi
+      .spyOn(firefox, 'launchPersistentContext')
+      .mockRejectedValue(new Error('no browser in this test'));
+    const body = vi
+      .spyOn(responses?.prototype as { internalBody(): unknown }, 'internalBody')
+      .mockImplementation(() => ({}));
+    const engine = new FirefoxEngine(
+      {
+        personasDir: await mkdtemp(path.join(tmpdir(), 'kage-firefox-bodies-')),
+        allowCrossOsClaims: false,
+        gl: 'llvmpipe',
+        selftestPages: [],
+        log: silentLog,
+      },
+      host,
+    );
+    // No display either: the test ends where the browser would start.
+    Object.assign(engine, {
+      displays: {
+        start: () =>
+          Promise.resolve({ number: 99, display: { name: ':99', stop: () => Promise.resolve() } }),
+        release: () => undefined,
+      },
+    });
+    try {
+      const refused = await engine
+        .openContext(request(generate('windows')))
+        .catch((error: unknown) => error);
+      expect(refused).toMatchObject({ code: 'browser_launch_failed' });
+      expect((refused as EngineError).message).toContain('the body of every response');
+      expect(launch).not.toHaveBeenCalled();
+    } finally {
+      body.mockRestore();
+      launch.mockRestore();
+    }
   });
 
   it('generates through the engine, and refuses to open what is not its own', async () => {

@@ -16,6 +16,7 @@ import {
   browserMajorOfUserAgent,
   captureBody,
   challengeSignals,
+  checkBodies,
   createStubEngine,
   cutBodies,
   headerValue,
@@ -376,6 +377,55 @@ describe('letGoOfBody', () => {
         },
       },
     });
+  });
+});
+
+describe('checkBodies', () => {
+  const NOT_KNOWN = 'the driver is not the one Kage knows';
+
+  it('takes a driver that keeps a body in the member, and reads anew without it', async () => {
+    let reads = 0;
+    class Known {
+      _contentPromise: unknown = null;
+      _finishedPromise = Promise.resolve();
+      internalBody(): unknown {
+        this._contentPromise ??= this._finishedPromise.then(() => {
+          reads += 1;
+        });
+        return this._contentPromise;
+      }
+    }
+    expect(() => {
+      checkBodies(Known);
+    }).not.toThrow();
+    // Nothing is read for it, not later either.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(reads).toBe(0);
+  });
+
+  it('refuses a driver that has no such class, method or member', () => {
+    class Renamed {
+      _body: unknown = null;
+      _finishedPromise = Promise.resolve();
+      internalBody(): unknown {
+        this._body ??= this._finishedPromise.then(() => undefined);
+        return this._body;
+      }
+    }
+    class KeepsAnother {
+      _contentPromise: unknown = null;
+      _kept: unknown = null;
+      internalBody(): unknown {
+        this._kept ??= {};
+        this._contentPromise = this._kept;
+        return this._kept;
+      }
+    }
+    for (const responses of [undefined, { prototype: {} }, Renamed, KeepsAnother]) {
+      expect(() => {
+        checkBodies(responses);
+      }).toThrow(NOT_KNOWN);
+    }
   });
 });
 

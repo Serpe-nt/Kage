@@ -854,7 +854,10 @@ One message from the browser to the sidecar has a limit, 64 MiB
 for an event and 192 MiB for the answer to a command
 (`engine-core/src/driver-pipe.ts`, shared with Chromium): a browser that
 writes a longer one is ended, and the next request starts it again
-(`engine-chromium.md` has the log line).
+(`engine-chromium.md` has the log line). The driver lets go of a response's
+body once it was read (`engine-core/src/driver-body.ts`, shared too): with a
+driver that would not, no context opens (`browser_launch_failed`, "the
+driver is not the one Kage knows").
 
 ## Camoufox's own calls
 
