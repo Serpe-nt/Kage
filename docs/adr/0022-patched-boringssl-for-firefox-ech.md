@@ -26,6 +26,35 @@ four carried a length Firefox was never seen to send, and different
 lengths from one client show it as well. No option of BoringSSL, btls
 0.5.6 or wreq 0.16.1 sets it.
 
+### Correction, 2026-12-23 (F299)
+
+240 is not Firefox's length on every connection. The 24 above were all
+fresh ones to two short names. NSS computes the length from the
+`ClientHello` it would encrypt. Measured on the pinned Camoufox
+156.0.1-beta.39 on loopback, every one of 150 connections, 51 of them
+resumed, fits
+
+`16 + (117 + max(100, host) + resumed, rounded up to a multiple of 32)`
+
+where `host` is the length of the host name and `resumed` that of the
+whole `pre_shared_key` extension with its 4-byte header, 0 without one.
+Both borders were measured to the byte: 107 to 108 without a session, and
+108 to 109 with one whose extension has 95 bytes.
+
+| Case | Firefox 156 | `firefox_156` |
+|---|---|---|
+| Host name of 11 to 107 bytes, or an address | 240 | 240 |
+| Host name of 108 to 139, 140 to 165, 200, 240 bytes | 272, 304, 336, 400 | 240 |
+| Session resumed, host name of 20 bytes, extension of 79 to 303 bytes | 336 to 560, more for a longer ticket | 240 |
+| HTTP/1.1 only, no ML-KEM or no P-256 share, after a `HelloRetryRequest` | 240 | 240 |
+
+The right column is what the patch below writes for any connection; it was
+measured on fresh and on resumed ones. The http path does resume (a second connection to one host at the same
+time was enough), so this shows on ordinary sites that issue tickets, not
+only on long names. The patch as decided below stays right for every
+fresh connection to a name of at most 107 bytes. Whether it is to compute
+the length as NSS does is open.
+
 ## Decision
 
 1. **One patch.** `patches/boringssl/ech-grease-firefox.patch` pads the

@@ -152,7 +152,7 @@ What the pinned crates can express (wreq 0.16.1, wreq-util 0.2.0, btls
   `headers_priority`; the Chrome 155 capture, recorded before, has none,
   and a verified major must have them.
 - The length of the GREASE `encrypted_client_hello` payload needed a
-  patch to BoringSSL: Firefox sends 240 bytes on every connection, stock
+  patch to BoringSSL: Firefox sends 240 bytes to most sites, stock
   BoringSSL one of four lengths, and wreq has no option for it
   ([ADR 0022](0022-patched-boringssl-for-firefox-ech.md)).
 - Not compared, as a known limit: the `HEADERS` priority of requests
@@ -162,9 +162,11 @@ What the pinned crates can express (wreq 0.16.1, wreq-util 0.2.0, btls
 - Not compared, as a known limit: a resumed `ClientHello`
   (`pre_shared_key`, `early_data`). The capture opens one connection per
   name and the echo never ends one, so neither Camoufox nor the http
-  path is seen resuming; what wreq sends on a resumed connection is
-  unverified. A site that issues tickets sees it on a persona's second
-  connection.
+  path is seen resuming. A site that issues tickets sees it on a
+  persona's second connection. Measured since (2026-12-23): the http path
+  does resume, and its GREASE `encrypted_client_hello` then has another
+  length than Firefox's ([ADR 0022](0022-patched-boringssl-for-firefox-ech.md),
+  "Correction").
 - Rejected: git pins on unreleased wreq and btls (an unreviewed
   BoringSSL under every profile, a supply-chain policy change, and still
   no record of Chrome's trust anchor list); waiting for releases for
