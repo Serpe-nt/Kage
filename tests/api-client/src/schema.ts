@@ -852,13 +852,17 @@ export interface components {
              *     `Accept-Language`, `Accept-Encoding`, `Cookie`, `Origin`, `Sec-*`,
              *     `Proxy-*`, `Host` and others), and so is `Authorization`, a
              *     credential of the caller's own, which level 0 sends; a `Referer`
-             *     names the page the request comes from. A redirect to another origin
-             *     takes along only headers known to carry no credential (`Accept`,
-             *     `Content-Type`, `X-Requested-With` and the like). At level 0 they are the caller's request as
-             *     given, `User-Agent`, `Cookie` and `Authorization` included: only the
-             *     transport's, `Proxy-*`, the forwarding family and `Accept-Encoding`
-             *     are refused. A caller's `Cookie` and `Authorization` go to the
-             *     request's origin only, never across a redirect to another, and are
+             *     names the page the request comes from. At level 0 they are the
+             *     caller's request as given, `User-Agent`, `Cookie` and `Authorization`
+             *     included: only the transport's, `Proxy-*`, the forwarding family and
+             *     `Accept-Encoding` are refused. At both levels a redirect to another
+             *     origin (`http` and `https`, a host and its `www.`, and two ports are
+             *     others) takes along only `Accept`, `Cache-Control`,
+             *     `Content-Language`, `Content-Type`, `DNT`, `Pragma`, `Range` and
+             *     `X-Requested-With`; at level 0 also `User-Agent` and
+             *     `Accept-Language`, at level 1 also the `Referer`, shortened as a
+             *     browser does. Every other header stays behind, an `X-Api-Key` too:
+             *     name the final address. A caller's `Cookie` and `Authorization` are
              *     neither stored nor logged.
              */
             headers?: {
@@ -1750,13 +1754,17 @@ export interface components {
              *     `Accept-Language`, `Accept-Encoding`, `Cookie`, `Origin`, `Sec-*`,
              *     `Proxy-*`, `Host` and others), and so is `Authorization`, a
              *     credential of the caller's own, which level 0 sends; a `Referer`
-             *     names the page the request comes from. A redirect to another origin
-             *     takes along only headers known to carry no credential (`Accept`,
-             *     `Content-Type`, `X-Requested-With` and the like). At level 0 they are the caller's request as
-             *     given, `User-Agent`, `Cookie` and `Authorization` included: only the
-             *     transport's, `Proxy-*`, the forwarding family and `Accept-Encoding`
-             *     are refused. A caller's `Cookie` and `Authorization` go to the
-             *     request's origin only, never across a redirect to another, and are
+             *     names the page the request comes from. At level 0 they are the
+             *     caller's request as given, `User-Agent`, `Cookie` and `Authorization`
+             *     included: only the transport's, `Proxy-*`, the forwarding family and
+             *     `Accept-Encoding` are refused. At both levels a redirect to another
+             *     origin (`http` and `https`, a host and its `www.`, and two ports are
+             *     others) takes along only `Accept`, `Cache-Control`,
+             *     `Content-Language`, `Content-Type`, `DNT`, `Pragma`, `Range` and
+             *     `X-Requested-With`; at level 0 also `User-Agent` and
+             *     `Accept-Language`, at level 1 also the `Referer`, shortened as a
+             *     browser does. Every other header stays behind, an `X-Api-Key` too:
+             *     name the final address. A caller's `Cookie` and `Authorization` are
              *     neither stored nor logged.
              */
             headers?: {

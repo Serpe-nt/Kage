@@ -55,7 +55,7 @@ pub use cookies::{
 pub use error::{HttpError, Stage};
 pub use fetch::{
     FetchSpec, Fetched, Guard, Hop, HopRules, TextCache, carried_across_origins,
-    check_target_addresses,
+    carried_across_origins_plain, check_target_addresses,
 };
 pub use headers::{
     CallerHeaders, FORWARDING_HEADERS, HeaderError, IdentityOverride, RequestKind,

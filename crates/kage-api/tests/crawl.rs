@@ -2850,6 +2850,23 @@ async fn asked_with(api: &Api) -> BTreeSet<(String, Option<String>, Option<Strin
         .collect()
 }
 
+/// The `User-Agent` and the `Referer` the lab's site was asked with at a host
+/// and path.
+async fn came_with(api: &Api, at: &str) -> (Option<String>, Option<String>) {
+    let requests = api.lab.site.received_requests().await.unwrap();
+    let said = |request: &wiremock::Request, name: &str| {
+        request
+            .headers
+            .get(name)
+            .map(|value| value.to_str().unwrap().to_owned())
+    };
+    let request = requests
+        .iter()
+        .find(|request| said(request, "host").unwrap() + request.url.path() == at)
+        .unwrap();
+    (said(request, "user-agent"), said(request, "referer"))
+}
+
 /// Every address of the test's site and its neighbours leads to the lab's
 /// one server.
 fn neighbours(api: &Api) {
@@ -2863,7 +2880,9 @@ fn neighbours(api: &Api) {
 /// F306: the headers of a crawl's defaults go to the origins of its seeds.
 /// Another port, another host and another site that a link or a sitemap
 /// names get only what is known to carry no credential, and what the crawl
-/// asks for by itself (a `robots.txt`, a sitemap) has none of them.
+/// asks for by itself (a `robots.txt`, a sitemap) has none of them. F307: at
+/// level 0 the caller's `User-Agent` goes everywhere and its `Referer` only
+/// home; at level 1 the `Referer` goes on, shortened as a browser does it.
 #[tokio::test]
 async fn a_crawls_headers_stay_with_the_origins_of_its_seeds() {
     for level in [0, 1] {
@@ -2896,15 +2915,19 @@ async fn a_crawls_headers_stay_with_the_origins_of_its_seeds() {
             .mount(&api.lab.site)
             .await;
         let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+        let mut headers = json!({
+            "X-Api-Key": "k-1", "X-Requested-With": "kage-test",
+            "Referer": "http://shop.kage.test/list?q=1",
+        });
+        if level == 0 {
+            headers["User-Agent"] = json!("my-tool/3.1");
+        }
         let body = json!({
             "type": "crawl", "seeds": [Api::url("/")], "same_site_only": false,
             // A level above 0 has a browser read the sitemap: at 0 the plain
             // client does, and the site sees with what.
             "use_sitemaps": level == 0,
-            "defaults": {
-                "level": level,
-                "headers": { "X-Api-Key": "k-1", "X-Requested-With": "kage-test" },
-            },
+            "defaults": { "level": level, "headers": headers },
         });
         let reply = api.post(&token, "/v1/jobs", &body).await;
         assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
@@ -2925,6 +2948,12 @@ async fn a_crawls_headers_stay_with_the_origins_of_its_seeds() {
                 (Some("k-1"), Some("kage-test")),
                 "{level}: {own}"
             );
+            let (_, referer) = came_with(&api, own).await;
+            assert_eq!(
+                referer.as_deref(),
+                Some("http://shop.kage.test/list?q=1"),
+                "{level}: {own}"
+            );
         }
         let mut others = vec![
             "shop.kage.test:8080/port",
@@ -2939,6 +2968,17 @@ async fn a_crawls_headers_stay_with_the_origins_of_its_seeds() {
         }
         for other in others {
             assert_eq!(with(other), (None, Some("kage-test")), "{level}: {other}");
+            let (agent, referer) = came_with(&api, other).await;
+            if level == 0 {
+                assert_eq!(agent.as_deref(), Some("my-tool/3.1"), "{other}");
+                assert_eq!(referer, None, "{other}");
+            } else {
+                assert_eq!(
+                    referer.as_deref(),
+                    Some("http://shop.kage.test/"),
+                    "{other}"
+                );
+            }
         }
         work.stop().await;
         api.shut_down().await;

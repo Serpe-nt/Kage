@@ -320,11 +320,12 @@ async fn a_cookie_set_in_the_chain_goes_to_its_later_hops_and_is_kept_by_nobody(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_callers_credentials_never_cross_to_another_origin() {
+async fn a_callers_own_headers_stay_with_the_requests_origin_and_go_again_on_the_way_back() {
     let world = World::start().await;
+    page(&world.site, "/go", redirect(302, "/near")).await;
     page(
         &world.site,
-        "/go",
+        "/near",
         redirect(302, "http://other.kage.test/land"),
     )
     .await;
@@ -343,7 +344,10 @@ async fn a_callers_credentials_never_cross_to_another_origin() {
             &[
                 ("Cookie", "session=s1"),
                 ("Authorization", "Bearer t0ken"),
-                ("X-Keep", "1"),
+                ("X-Api-Key", "k-1"),
+                ("User-Agent", "my-tool/3.1"),
+                ("Referer", "http://site.kage.test/list?q=1"),
+                ("X-Requested-With", "kage-test"),
             ],
         ))
         .await
@@ -353,18 +357,124 @@ async fn a_callers_credentials_never_cross_to_another_origin() {
 
     let site = received(&world.site).await;
     let other = received(&world.other).await;
-    // At the request's origin, first and last: the caller's credentials.
-    for request in [&site[0], &site[1]] {
+    // At the request's origin, a redirect within it and the way back from
+    // another one included: everything the caller gave.
+    assert_eq!(site.len(), 3);
+    for request in &site {
         assert_eq!(header(request, "cookie").as_deref(), Some("session=s1"));
         assert_eq!(
             header(request, "authorization").as_deref(),
             Some("Bearer t0ken")
         );
+        assert_eq!(header(request, "x-api-key").as_deref(), Some("k-1"));
+        assert_eq!(
+            header(request, "referer").as_deref(),
+            Some("http://site.kage.test/list?q=1")
+        );
+        assert_eq!(
+            header(request, "user-agent").as_deref(),
+            Some("my-tool/3.1")
+        );
+        assert_eq!(
+            header(request, "x-requested-with").as_deref(),
+            Some("kage-test")
+        );
     }
-    // At another origin: neither, and the rest as given.
-    assert_eq!(header(&other[0], "cookie"), None);
-    assert_eq!(header(&other[0], "authorization"), None);
-    assert_eq!(header(&other[0], "x-keep").as_deref(), Some("1"));
+    // At another origin: who asks, and what is known to carry no credential.
+    assert_eq!(other.len(), 1);
+    for name in ["cookie", "authorization", "x-api-key", "referer"] {
+        assert_eq!(header(&other[0], name), None, "{name}");
+    }
+    assert_eq!(
+        header(&other[0], "user-agent").as_deref(),
+        Some("my-tool/3.1")
+    );
+    assert_eq!(
+        header(&other[0], "x-requested-with").as_deref(),
+        Some("kage-test")
+    );
+}
+
+/// F307: an origin is a scheme, a host and a port. A redirect that changes
+/// any of them takes along the caller's `User-Agent`, `Accept-Language` and
+/// the headers known to carry no credential, and nothing else.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_of_scheme_host_or_port_leaves_a_callers_own_headers_behind() {
+    let world = World::start().await;
+    // The echo's name over plain HTTP too, so that only the scheme changes.
+    world
+        .proxy
+        .route("echo.kage.test:80", *world.site.address());
+    world
+        .proxy
+        .route("www.site.kage.test:80", *world.other.address());
+    world
+        .proxy
+        .route("site.kage.test:8080", *world.other.address());
+    page(&world.other, "/land", ResponseTemplate::new(200)).await;
+    let https = TestEcho::url("/land");
+    let client = world.client();
+
+    for (at, from, to) in [
+        ("/scheme", "http://echo.kage.test", https.as_str()),
+        (
+            "/host",
+            "http://site.kage.test",
+            "http://www.site.kage.test/land",
+        ),
+        (
+            "/port",
+            "http://site.kage.test",
+            "http://site.kage.test:8080/land",
+        ),
+        (
+            "/site",
+            "http://site.kage.test",
+            "http://other.kage.test/land",
+        ),
+    ] {
+        page(&world.site, at, redirect(302, to)).await;
+        let fetched = client
+            .fetch(&with_headers(
+                get(&format!("{from}{at}")),
+                &[
+                    ("User-Agent", "my-tool/3.1"),
+                    ("Accept", "application/json"),
+                    ("Accept-Language", "de"),
+                    ("Cookie", "session=s1"),
+                    ("Authorization", "Bearer t0ken"),
+                    ("X-Api-Key", "k-1"),
+                    ("X-Trace", "7"),
+                    ("Referer", "http://site.kage.test/list?q=1"),
+                    ("X-Requested-With", "kage-test"),
+                ],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(fetched.status, 200, "{at}");
+        assert_eq!(fetched.final_url.as_str(), to);
+        // The echo says what it was asked with; the proxy saw the others.
+        let arrived = if to == https.as_str() {
+            Observed::parse(&fetched.body).unwrap().headers
+        } else {
+            let seen = world.proxy.plain().pop().unwrap();
+            assert_eq!(seen.target, to);
+            seen.headers()
+        };
+        let value = |name: &str| {
+            arrived
+                .iter()
+                .find(|(found, _)| found.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.as_str())
+        };
+        for name in ["cookie", "authorization", "x-api-key", "x-trace", "referer"] {
+            assert_eq!(value(name), None, "{at}: {name}");
+        }
+        assert_eq!(value("user-agent"), Some("my-tool/3.1"), "{at}");
+        assert_eq!(value("accept-language"), Some("de"), "{at}");
+        assert_eq!(value("accept"), Some("application/json"), "{at}");
+        assert_eq!(value("x-requested-with"), Some("kage-test"), "{at}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

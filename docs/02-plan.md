@@ -3033,9 +3033,17 @@ and what came of it, all by [Serpe-nt/Kage#144](https://github.com/Serpe-nt/Kage
 - **F306 (high, fixed):** the `headers` of a crawl's `defaults` went to
   every page the crawl found. A page whose origin is no seed's gets only
   those known to carry no credential.
-- **F307 (the owner's to decide):** at level 0 a redirect to another origin
-  takes along every header of the caller's but `Cookie` and
+- **F307 (decided, for after 2.2.0):** at level 0 a redirect to another
+  origin took along every header of the caller's but `Cookie` and
   `Authorization`; level 1 takes only those known to carry no credential.
+  Asked "Should level 0 also hold back every header that could be a key, as
+  level 1 already does?", the owner answered "Yes, hold them back", and on
+  2026-12-23, asked about `User-Agent` and `Accept-Language`, "Yes, let both
+  follow". So these two and level 1's list go on at level 0, but for a
+  caller's `Referer`, which level 0 would send whole. A page of a level-0
+  crawl whose origin is no seed's gets the same. Level 1 is unchanged. A
+  redirect back to the request's origin has the caller's headers again, as
+  `Cookie` and `Authorization` had before.
 - **F308 (documented):** the values of a caller's other headers are kept
   readable with the stored request. The runbook says so.
 - **rel-01 (high, fixed by [Serpe-nt/Kage#143](https://github.com/Serpe-nt/Kage/pull/143)):** level 1 took a caller's

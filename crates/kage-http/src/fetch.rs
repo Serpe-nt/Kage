@@ -43,7 +43,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::{Bytes, BytesMut};
-use http::header::{ACCEPT, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION, REFERER};
+use http::header::{
+    ACCEPT, ACCEPT_LANGUAGE, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION, REFERER, USER_AGENT,
+};
 use http::{Method, StatusCode, Uri, Version};
 use http_body_util::BodyExt;
 use kage_core::domain::{Header, Timing};
@@ -516,12 +518,23 @@ const CARRIED_ACROSS_ORIGINS: [&str; 9] = [
 ];
 
 /// Whether a caller's header of this name goes on to another origin than the
-/// one it was given for: only one known to carry no credential does. A
-/// redirect at level 1 and the pages of a crawl keep to the same names.
+/// one it was given for, at level 1: only one known to carry no credential
+/// does. A redirect and the pages of a crawl keep to the same names. Level 0
+/// has a rule of its own, [`carried_across_origins_plain`].
 pub fn carried_across_origins(name: &str) -> bool {
     CARRIED_ACROSS_ORIGINS
         .iter()
         .any(|carried| name.eq_ignore_ascii_case(carried))
+}
+
+/// [`carried_across_origins`] for level 0 (F307), a redirect and the pages of
+/// a crawl alike. A caller's `User-Agent` and `Accept-Language` go on too:
+/// neither is a secret, and at level 1 both are the persona's. A caller's
+/// `Referer` stays behind: level 1 cuts it down to what a browser would send,
+/// and a plain client sends it whole.
+pub fn carried_across_origins_plain(name: &str) -> bool {
+    let is = |other: HeaderName| name.eq_ignore_ascii_case(other.as_str());
+    is(USER_AGENT) || is(ACCEPT_LANGUAGE) || (carried_across_origins(name) && !is(REFERER))
 }
 
 /// What goes on of a caller's headers to another origin than the one they

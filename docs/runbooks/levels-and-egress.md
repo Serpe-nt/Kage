@@ -450,9 +450,12 @@ and `Authorization` included; only the transport's own headers,
 `X-Real-IP`, …) and `Accept-Encoding` are refused (`header_denied`).
 
 - A caller's `Cookie` and `Authorization` go to the request's origin only
-  and are dropped on a redirect to another origin.
-- They are never logged, and the stored request keeps their names with
-  `[redacted]` values.
+  and are dropped on a redirect to another origin (another scheme, host or
+  port). So is every other header but ten, `X-Api-Key` and a `Referer`
+  included; the caller's `User-Agent` and `Accept-Language` go on (F307).
+  Ask for the final address. The list is in [api.md](api.md#what-only-the-http-path-sends).
+- `Cookie` and `Authorization` are never logged, and the stored request
+  keeps their names with `[redacted]` values.
 - A job refuses them (`header_denied`): a job keeps its items until they
   run. A fetch that is carried on as a job after a restart is not made
   again without them; it ends `interrupted`.
