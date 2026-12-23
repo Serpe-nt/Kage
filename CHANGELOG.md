@@ -255,6 +255,9 @@ version's date is the day, in UTC, its tag was made.
   few pixels smaller. Nothing has to be done: the stored persona stays as
   it is, and so do its cookies and its profile. Chrome personas are not
   affected.
+- **A card is drawn that fits the processor of a new Firefox persona
+  (F303).** The same seed may give a new persona another card than before,
+  and everything else as before. Personas that exist stay as they are.
 
 ## [2.2.0] - 2026-12-23
 

@@ -23,7 +23,7 @@ profile and an authenticated proxy. No script of Kage's runs in any page.
 | time zone, languages, `Accept-Language`, `Intl` locale, position | the open request, always from Kage; nothing is looked up from the proxy's address |
 | the browser's own language (`Intl`'s default, form validation messages, the PDF viewer) | the persona's Firefox UI locale, requested at startup: the build carries all of Firefox's language packs |
 | `hardwareConcurrency` | the fingerprint; the browser also runs under a CPU mask of that size, at most the host's |
-| WebGL vendor, renderer, parameters, extensions | a graphics card of the claimed system, drawn from the launcher's table by the persona's seed |
+| WebGL vendor, renderer, parameters, extensions | a graphics card of the claimed system, for a new persona one that fits its processor, drawn from the launcher's table by the persona's seed |
 | fonts | the claimed system's own font files, which the build ships, through a fontconfig file Kage writes per persona |
 | audio variation | the build's own, from a seed drawn from the persona's seed: one stable device per persona |
 | canvas pixels, text metrics | the host's (Mesa and FreeType), the same for every persona of a host: the 156 build no longer reads the per-persona canvas and font-spacing seeds (a known tell below) |
@@ -226,6 +226,12 @@ Measured in M5 over 200 seeds per system:
   on Windows only, and SwiftShader is Chrome's software fallback, nothing a
   Firefox reports. The engine never draws a renderer that names another
   system or that is a program (`plausibleRenderer`, engine-firefox).
+- For a new persona a card is drawn that fits the processor: a computer with
+  both was sold (`cardFits`, engine-firefox, with its sources; F303, owner
+  decision, 2026-12-23). The cards that fit keep the launcher's proportions.
+  A count the rule does not know leaves the draw as the launcher has it, and
+  the sidecar logs `no computer Kage knows has this many processors`: add
+  the count there, with its source. A stored persona stays as it is.
 
 M6 decides whether a pool of twenty personas needs more variety than this
 (a screen constraint per persona is the lever that exists).
