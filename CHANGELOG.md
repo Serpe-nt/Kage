@@ -441,6 +441,13 @@ version's date is the day, in UTC, its tag was made.
 - **A link entry's click answered with a `304` Chrome kept no page for is
   that answer (F260).** It ended as a timeout, or behind a redirect as a `download`;
   the result now has the site's `304`, as a typed address has.
+- **A flow's `back` from a page whose next one has not answered goes back
+  (F352).** With `human: false`, a step after a click to a slow address
+  failed (`net::ERR_ABORTED` in Chrome, `NS_BINDING_CANCELLED_OLD_LOAD` in
+  Firefox) though the browser went back, and the result could name the slow
+  address as `unanswered_url`, or the page the flow had left. A redirect of
+  that load the browser tells of only as it goes back, or after, is not
+  taken for the page that came back either (F351, F353).
 
 ## [2.2.0] - 2026-12-23
 

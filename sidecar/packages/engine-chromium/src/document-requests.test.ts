@@ -97,6 +97,54 @@ describe('the main frame’s document requests as the debugger saw them (F167)',
   });
 });
 
+describe('where the last redirect of a load that ended led (F351)', () => {
+  const LAST = { from: 'http://site.test/2', to: 'http://site.test/3', hops: 2 };
+  const redirected = (requests: DocumentRequests) => {
+    requests.requested(asked('A', 'http://site.test/1'));
+    requests.requested(asked('A', 'http://site.test/2', true));
+    requests.requested(asked('A', 'http://site.test/3', true));
+  };
+
+  it('is known once the load failed or another took its place, and until the tab is sent there by itself', () => {
+    const failing = new DocumentRequests(MAIN);
+    redirected(failing);
+    expect(failing.gaveUpAt).toBeNull();
+    failing.failed({ requestId: 'other', canceled: true });
+    expect(failing.gaveUpAt).toBeNull();
+    failing.failed({ requestId: 'A', canceled: true });
+    expect(failing.gaveUpAt).toEqual(LAST);
+    // The page before is asked for again, then the address itself.
+    failing.requested(asked('B', 'http://site.test/0'));
+    expect(failing.gaveUpAt).toEqual(LAST);
+    failing.requested(asked('C', 'http://site.test/3#part'));
+    expect(failing.gaveUpAt).toBeNull();
+
+    const replaced = new DocumentRequests(MAIN);
+    redirected(replaced);
+    replaced.requested(asked('B', 'http://site.test/0'));
+    expect(replaced.gaveUpAt).toEqual(LAST);
+  });
+
+  it('is nowhere for a load with no redirect, or one a document came of', () => {
+    const straight = new DocumentRequests(MAIN);
+    straight.requested(asked('A', 'http://site.test/1'));
+    straight.failed({ requestId: 'A', canceled: true });
+    expect(straight.gaveUpAt).toBeNull();
+
+    const arrived = new DocumentRequests(MAIN);
+    redirected(arrived);
+    arrived.answered({
+      requestId: 'A',
+      type: 'Document',
+      response: { url: 'http://site.test/3', status: 200, headers: {} },
+    });
+    arrived.failed({ requestId: 'A', canceled: true });
+    expect(arrived.gaveUpAt).toBeNull();
+    arrived.requested(asked('B', 'http://site.test/0'));
+    expect(arrived.gaveUpAt).toBeNull();
+  });
+});
+
 describe('Chrome’s own page for the latest load (F261)', () => {
   const ERROR_URL = 'chrome-error://chromewebdata/';
 

@@ -424,6 +424,14 @@ export interface SessionDriver {
    */
   brokeOff?(): boolean;
   /**
+   * The last redirect of a load of the tab's document that failed or was
+   * given up; `null` for none, and once the tab was sent to where it led by
+   * itself. Chrome's driver may report the request for it only after it said
+   * that the load failed, as a navigation of its own: with no redirect
+   * before it, and with no word of its end (F351).
+   */
+  gaveUpAt?(): GivenUp | null;
+  /**
    * The files the browser saves (F225). An engine without it hands none
    * over, and a result answered with a file does not name it.
    */
@@ -509,6 +517,42 @@ interface Sending {
    * chain goes on with that hop (the second review of #112).
    */
   readonly redirected: boolean;
+}
+
+/** The last redirect of a load that ended with no document (F351). */
+export interface GivenUp {
+  /** The address it was answered at. */
+  readonly from: string;
+  /** Where it led. */
+  readonly to: string;
+  /** How many redirects the load had been answered with, this one included. */
+  readonly hops: number;
+}
+
+/** A request for a document of the tab that failed. */
+interface FailedLoad {
+  readonly request: DriverRequest;
+  /** Whether the tab still waited for it. */
+  readonly awaited: boolean;
+  /** How many documents the tab had asked for. */
+  readonly asked: number;
+}
+
+/** How many failed loads are kept: a redirect of one may be told that much later. */
+const FAILED_LOADS_KEPT = 4;
+
+/** The navigation a way back leaves, while it goes back (F351). */
+interface Leaving {
+  /** The request it began with. */
+  readonly chain: DriverRequest;
+  /** Where it led to so far. */
+  to: string;
+  /** Whether it was answered with a page, which may still come before the tab goes back. */
+  answered: boolean;
+  /** Whether the tab showed its page after all, before it went back. */
+  shown: boolean;
+  /** What its hops say of the page, in order: for the page only where the tab does not go back. */
+  readonly told: (() => void)[];
 }
 
 /** A read that was cut because the page does not answer (F103). */
@@ -1720,6 +1764,21 @@ export class PageSession {
    */
   private sending: Sending | null = null;
   /**
+   * The navigation the tab still waited for as a way back began, until that
+   * is over. The driver may tell its redirects only then, or later still
+   * (Chrome's tells a hop once it was let on or failed): they say nothing
+   * of the page that comes back (F351, F353).
+   */
+  private leaving: Leaving | null = null;
+  /** The navigations a way back left for good, by the request each began with. */
+  private readonly leftBehind = new WeakSet<DriverRequest>();
+  /** The latest requests for a document of the tab that failed, the last one last. */
+  private failedLoads: FailedLoad[] = [];
+  /** The request before one whose driver does not say that a redirect led to it (F351). */
+  private readonly ledFrom = new WeakMap<DriverRequest, DriverRequest>();
+  /** The failed loads whose last hop was told since. */
+  private readonly toldLast = new WeakSet<DriverRequest>();
+  /**
    * Whether the latest navigation of the main frame failed, the browser
    * showing its own page for it or about to, however late (F261). Firefox
    * may keep the page instead ({@link PageSession.failure}).
@@ -2438,7 +2497,6 @@ export class PageSession {
         }
         try {
           if (asked.isNavigationRequest() && asked.frame() === this.page.mainFrame()) {
-            this.documentsAsked += 1;
             // A redirect's next hop goes on with the wait of its chain: the
             // hops of one navigation are one wait (review of #112).
             const before = asked.redirectedFrom();
@@ -2446,10 +2504,30 @@ export class PageSession {
             if (document !== null) {
               this.documentOf.set(asked, document);
             }
-            this.document.sentTo = asked.url();
-            this.lastAsked = asked;
+            const over = this.lateHop(asked);
+            if (over !== null) {
+              this.ledFrom.set(asked, over.request);
+              this.toldLast.add(over.request);
+              if (!this.wasLeft(asked) && (!over.awaited || over.asked !== this.documentsAsked)) {
+                // Another navigation took that load's place since.
+                return;
+              }
+            }
+            this.ofThePage(asked, () => {
+              this.documentsAsked += 1;
+              this.document.sentTo = asked.url();
+              this.lastAsked = asked;
+            });
+            if (over !== null) {
+              // The load is over: the tab waits for nothing of it.
+              return;
+            }
             const sending = this.sending;
             const carried = sending !== null && before !== null && before === sending.request;
+            if (!carried && this.wasLeft(asked)) {
+              // Told late: the tab waits for it no more.
+              return;
+            }
             this.sending = carried
               ? { ...sending, request: asked, redirected: false }
               : {
@@ -2499,6 +2577,20 @@ export class PageSession {
       heard((failed: DriverRequest) => {
         if (live()) {
           this.received(failed);
+          if (this.asksDocument(failed)) {
+            if (this.leaving?.chain === this.beganWith(failed)) {
+              // Its page comes no more, where the tab does not show it yet.
+              this.leaving.answered = false;
+            }
+            this.failedLoads = [
+              ...this.failedLoads.slice(1 - FAILED_LOADS_KEPT),
+              {
+                request: failed,
+                awaited: this.sending?.request === failed,
+                asked: this.documentsAsked,
+              },
+            ];
+          }
         }
         // The document the tab waited for will not come (flow-01).
         if (live() && (this.sending?.request ?? this.silent) === failed) {
@@ -2561,6 +2653,10 @@ export class PageSession {
       heard((frame: DriverFrame) => {
         if (live() && frame === page.mainFrame()) {
           const address = withoutFragment(page.url());
+          const { leaving } = this;
+          if (leaving?.answered === true && address === withoutFragment(leaving.to)) {
+            leaving.shown = true;
+          }
           const { document } = this;
           this.arrived(address);
           if (document.response !== null && withoutFragment(document.response.url()) === address) {
@@ -3302,6 +3398,8 @@ export class PageSession {
       this.listen(this.page);
       this.shown.clear();
       this.documentsAsked = 0;
+      this.leaving = null;
+      this.failedLoads = [];
     }
     // The request's own use of the tab: work of a request before it that
     // still runs (a step its flow gave up on) keeps its own, and reads and
@@ -3473,16 +3571,144 @@ export class PageSession {
     };
   }
 
+  /** Whether a request is one for a document of the tab: a service worker's has no frame. */
+  private asksDocument(asked: DriverRequest): boolean {
+    try {
+      return asked.isNavigationRequest() && asked.frame() === this.page.mainFrame();
+    } catch {
+      return false;
+    }
+  }
+
+  /** The request a navigation began with: a redirect's hop leads back to it. */
+  private beganWith(asked: DriverRequest): DriverRequest {
+    let first = asked;
+    for (;;) {
+      const before = first.redirectedFrom() ?? this.ledFrom.get(first);
+      if (before === undefined) {
+        return first;
+      }
+      first = before;
+    }
+  }
+
+  /**
+   * The load that was over before the driver told this request of it, which
+   * it names no redirect for ({@link SessionDriver.gaveUpAt}); `null` for a
+   * navigation of its own.
+   */
+  private lateHop(asked: DriverRequest): FailedLoad | null {
+    const last = this.parts.driver.gaveUpAt?.() ?? null;
+    if (
+      last === null ||
+      asked.redirectedFrom() !== null ||
+      withoutFragment(asked.url()) !== withoutFragment(last.to)
+    ) {
+      return null;
+    }
+    const hops = (request: DriverRequest): number => {
+      const before = request.redirectedFrom();
+      return before === null ? 0 : 1 + hops(before);
+    };
+    return (
+      this.failedLoads.findLast(
+        ({ request }) =>
+          withoutFragment(request.url()) === withoutFragment(last.from) &&
+          // The driver told of all but the last hop.
+          hops(request) === last.hops - 1 &&
+          !this.toldLast.has(request),
+      ) ?? null
+    );
+  }
+
+  /** Whether a way back leaves, or left, the navigation `asked` is of (F351). */
+  private wasLeft(asked: DriverRequest): boolean {
+    const chain = this.beganWith(asked);
+    return this.leaving?.chain === chain || this.leftBehind.has(chain);
+  }
+
+  /**
+   * Notes what a document's request or its answer says of the page, unless
+   * a way back leaves that navigation: then it is kept until the tab went
+   * back or did not, and forgotten once it did (F351, F353). The documents a
+   * result lists name it either way: the site was asked for it.
+   */
+  private ofThePage(asked: DriverRequest, note: () => void): void {
+    if (!this.wasLeft(asked)) {
+      note();
+    } else if (this.leaving?.chain === this.beganWith(asked)) {
+      this.leaving.to = asked.url();
+      this.leaving.told.push(note);
+    }
+  }
+
+  /** Makes the answer to a navigation of the main frame the page's. */
+  private documentAnswered(asked: DriverRequest, response: DriverResponse): void {
+    if (
+      this.freshOnNavigation !== 'never' &&
+      asked.redirectedFrom() === null &&
+      // A `goto` answered with no page is a document left too, though
+      // Chrome names no response for its `304` (review of #106).
+      (loadedFrom(this.document) !== null || this.document.brokenOff !== null)
+    ) {
+      // A new document after a click: what was collected belongs to the page that was left.
+      const left = this.sentOnFrom(this.document);
+      this.leave(this.document);
+      this.left = this.document;
+      this.document = newDocument();
+      this.document.sentFrom = left;
+      if (this.freshOnNavigation === 'once') {
+        this.freshOnNavigation = 'never';
+      }
+    } else {
+      if (!isFollowed(response)) {
+        // A file leaves the tab on the page it shows, with all that page
+        // has (the review of #119).
+        this.document.before = shownBefore(this.document);
+      }
+      if (holdsNoDocument(this.document)) {
+        // What came to the page since the navigation began, or since a
+        // `goto` was answered with no page, is the page the tab still shows,
+        // which no check of this document's capture sees: it goes, and so
+        // does what a `goto` answered with no page left behind, where a
+        // navigation of the page before takes its state over (review of
+        // #106).
+        this.document.turn += 1;
+        this.document.xhr.length = 0;
+        this.document.bodies.length = 0;
+        this.document.scriptUrls.clear();
+        this.document.console.length = 0;
+        this.document.domContentLoaded = null;
+        this.document.load = null;
+        this.logTo(this.document);
+      }
+    }
+    // The latest one counts: after a challenge resolved itself, the
+    // document behind it is the result.
+    this.document.response = response;
+    this.document.settled = null;
+    this.document.brokenOff = null;
+    const brings = !isFollowed(response) && noContentStatus(response) === null;
+    if (brings) {
+      this.document.held = true;
+      this.document.shownBy = response;
+    }
+    if (this.savedEarly === withoutFragment(response.url())) {
+      this.savedEarly = null;
+      this.saves(withoutFragment(response.url()));
+      this.document.fileId ??= this.savedEarlyId;
+    }
+    this.document.ttfb ??= Date.now() - this.document.started;
+    // A redirect sends the tab on, though no request may follow it: one
+    // to an address the browser refuses to ask for (a `file:` URL).
+    if (isFollowed(response)) {
+      this.document.sentTo = redirectTarget(response) ?? this.document.sentTo;
+    }
+  }
+
   private onResponse(response: DriverResponse): void {
     const asked = response.request();
-    const navigation = (() => {
-      try {
-        // A request without a frame (a service worker's) is no navigation of the page.
-        return asked.isNavigationRequest() && asked.frame() === this.page.mainFrame();
-      } catch {
-        return false;
-      }
-    })();
+    const navigation = this.asksDocument(asked);
     if (navigation && response.status() === 407) {
       // The proxy asking for credentials is no document: the browser
       // answers it and asks again, or the navigation fails.
@@ -3505,67 +3731,17 @@ export class PageSession {
           this.shown.delete(this.shown.values().next().value ?? address);
         }
       }
-      if (
-        this.freshOnNavigation !== 'never' &&
-        asked.redirectedFrom() === null &&
-        // A `goto` answered with no page is a document left too, though
-        // Chrome names no response for its `304` (review of #106).
-        (loadedFrom(this.document) !== null || this.document.brokenOff !== null)
-      ) {
-        // A new document after a click: what was collected belongs to the page that was left.
-        const left = this.sentOnFrom(this.document);
-        this.leave(this.document);
-        this.left = this.document;
-        this.document = newDocument();
-        this.document.sentFrom = left;
-        if (this.freshOnNavigation === 'once') {
-          this.freshOnNavigation = 'never';
-        }
-      } else {
-        if (!isFollowed(response)) {
-          // A file leaves the tab on the page it shows, with all that page
-          // has (the review of #119).
-          this.document.before = shownBefore(this.document);
-        }
-        if (holdsNoDocument(this.document)) {
-          // What came to the page since the navigation began, or since a
-          // `goto` was answered with no page, is the page the tab still shows,
-          // which no check of this document's capture sees: it goes, and so
-          // does what a `goto` answered with no page left behind, where a
-          // navigation of the page before takes its state over (review of
-          // #106).
-          this.document.turn += 1;
-          this.document.xhr.length = 0;
-          this.document.bodies.length = 0;
-          this.document.scriptUrls.clear();
-          this.document.console.length = 0;
-          this.document.domContentLoaded = null;
-          this.document.load = null;
-          this.logTo(this.document);
-        }
-      }
-      // The latest one counts: after a challenge resolved itself, the
-      // document behind it is the result.
-      this.document.response = response;
-      this.document.settled = null;
-      this.document.brokenOff = null;
-      const brings = !isFollowed(response) && noContentStatus(response) === null;
-      if (brings) {
-        this.document.held = true;
-        this.document.shownBy = response;
-      }
-      this.unshown = brings && this.sending?.request === asked ? this.sending : null;
-      if (this.savedEarly === withoutFragment(response.url())) {
-        this.savedEarly = null;
-        this.saves(withoutFragment(response.url()));
-        this.document.fileId ??= this.savedEarlyId;
-      }
-      this.document.ttfb ??= Date.now() - this.document.started;
-      // A redirect sends the tab on, though no request may follow it: one
-      // to an address the browser refuses to ask for (a `file:` URL).
       const followed = isFollowed(response);
-      if (followed) {
-        this.document.sentTo = redirectTarget(response) ?? this.document.sentTo;
+      const brings = !followed && noContentStatus(response) === null;
+      const waited = this.sending?.request === asked;
+      if (waited || !this.wasLeft(asked)) {
+        this.unshown = brings && waited ? this.sending : null;
+      }
+      this.ofThePage(asked, () => {
+        this.documentAnswered(asked, response);
+      });
+      if (brings && this.leaving?.chain === this.beganWith(asked)) {
+        this.leaving.answered = true;
       }
       if (this.sending?.request === asked) {
         // The document the tab waited for is answered: it comes now
@@ -3914,8 +4090,17 @@ export class PageSession {
         this.remembered?.has(addressKey(shown)) !== true
       );
     };
+    // The page the way back leaves may still come first: the tab goes back
+    // from that one then, to the page at the mark where the keys ask.
+    const stays = () => {
+      const address = this.page.url();
+      const left = this.leaving;
+      return left?.shown === true
+        ? withoutFragment(address) === withoutFragment(left.to)
+        : address === since.address;
+    };
     for (;;) {
-      while (!answered() && (this.page.url() === since.address || relabeled())) {
+      while (!answered() && (stays() || relabeled())) {
         if (Date.now() > limit) {
           return null;
         }
@@ -4109,14 +4294,78 @@ export class PageSession {
     }
     const deadline = Date.now() + timeout;
     // A redirect that led to an answer with no page is over (review of #106).
-    const abandoning = isRedirectHop(this.document) && this.document.brokenOff === null;
-    if (abandoning) {
+    const redirecting = isRedirectHop(this.document) && this.document.brokenOff === null;
+    if (redirecting) {
       // Going back while a redirect is still under way: the page that comes
       // back names nothing of it (review of #95): the way back broke it
       // off, so its target is no address of this request's any more,
       // whichever page the tab shows once the way back is done.
       this.document.sentFrom = null;
     }
+    // What the tab still waits for, or was answered with and does not show
+    // yet, is left with the page, whatever the driver tells of it from now
+    // on (F351).
+    const last =
+      this.awaited()?.request ?? (redirecting ? (this.document.response?.request() ?? null) : null);
+    const leaving: Leaving | null =
+      last === null
+        ? null
+        : {
+            chain: this.beganWith(last),
+            to: last.url(),
+            answered: this.sending === null && this.unshown !== null,
+            shown: false,
+            told: [],
+          };
+    const asked = this.documentsAsked;
+    this.leaving = leaving;
+    try {
+      return await this.wentBack(timeout, deadline, by);
+    } finally {
+      if (leaving !== null && this.leaving === leaving) {
+        this.leaving = null;
+        if (this.documentsAsked === asked) {
+          // The tab did not go back: that navigation is still its own.
+          // Of the tab, not of a step that may be given up by now.
+          outsideRequest(() => {
+            for (const note of leaving.told) {
+              note();
+            }
+          });
+        } else {
+          // Another navigation took its place in the tab.
+          this.leftBehind.add(leaving.chain);
+        }
+      }
+    }
+  }
+
+  /** The tab went back: the navigation it left is none of its own any more (F351). */
+  private leftForGood(asked: number): void {
+    const { leaving } = this;
+    if (leaving === null) {
+      return;
+    }
+    this.leaving = null;
+    this.leftBehind.add(leaving.chain);
+    if (this.sending !== null && this.beganWith(this.sending.request) === leaving.chain) {
+      this.sending = null;
+    }
+    if (this.unshown !== null && this.beganWith(this.unshown.request) === leaving.chain) {
+      this.unshown = null;
+    }
+    if (this.documentsAsked === asked) {
+      this.document.sentTo = null;
+    }
+  }
+
+  /** Goes back and follows the tab, for {@link PageSession.goBack}. */
+  private async wentBack(
+    timeout: number,
+    deadline: number,
+    by?: () => Promise<void>,
+  ): Promise<WentBack> {
+    const abandoning = this.leaving !== null;
     const since = this.mark();
     // A tab that waits for its next document is not asked which one it
     // shows: Chrome's answer would wait for that document, which may never
@@ -4132,6 +4381,7 @@ export class PageSession {
     this.loadFailed = false;
     this.failure = null;
     this.silent = null;
+    let brokenOff: Error | null = null;
     if (by === undefined) {
       // The driver is asked for the commit only, and the page itself for
       // the rest: a page that comes back out of the back/forward cache
@@ -4139,12 +4389,14 @@ export class PageSession {
       try {
         await this.page.goBack({ waitUntil: 'commit', timeout });
       } catch (error) {
-        // From a redirect still under way the driver's wait sees that load
-        // broken off and gives up, while the browser goes back all the same
-        // (review of #101): where it went is the page's to say, below.
+        // From a page whose next one is still under way the driver's wait
+        // sees that load broken off and gives up, while the browser goes back
+        // all the same (review of #101, F352): where it went is the page's to
+        // say, below.
         if (!abandoning || !(error instanceof Error) || !BROKEN_OFF.test(error.message)) {
           throw error;
         }
+        brokenOff = error;
       }
     } else {
       await by();
@@ -4153,6 +4405,10 @@ export class PageSession {
     if (how === null && this.documentsAsked !== asked) {
       // The browser has asked for the page before and holds no answer
       // yet: keys return at once, where the driver waits for the commit.
+      if (brokenOff !== null && this.sending === null && this.page.url() === since.address) {
+        // The way back itself was broken off, and the tab stays.
+        throw brokenOff;
+      }
       how = await this.departed(since, deadline);
       if (how === null) {
         return 'unanswered';
@@ -4161,12 +4417,28 @@ export class PageSession {
     if (how === null) {
       // Neither a response nor another address. The entry before may
       // still be another document at this very address; the page knows.
-      const after = await this.read<{ born: number }>(READ_SHOWN).catch(() => null);
+      // Where it was not asked before, there is nothing to compare: the tab
+      // is not read then, since that may wait for the document it waits for.
+      const after =
+        before === null ? null : await this.read<{ born: number }>(READ_SHOWN).catch(() => null);
       if (before === null || after === null || after.born === before.born) {
+        if (brokenOff !== null) {
+          throw brokenOff;
+        }
         return 'nowhere';
       }
       how = 'unanswered';
     }
+    if (
+      brokenOff !== null &&
+      how === 'answered' &&
+      noContentStatus(this.document.response) !== null &&
+      this.page.url() === since.address
+    ) {
+      // The site has no page there now: the tab stays.
+      throw brokenOff;
+    }
+    this.leftForGood(asked);
     if (how === 'unanswered') {
       await this.adoptShown({ asked });
     }

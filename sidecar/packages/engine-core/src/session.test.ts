@@ -42,6 +42,7 @@ import {
   type DriverRequest,
   type DriverResponse,
   type DriverTab,
+  type GivenUp,
   type SessionDriver,
   type TabHistory,
 } from './session.js';
@@ -255,6 +256,16 @@ interface Tabs {
   whileRead: (() => void) | null;
   /** What happens while the page is asked which document it is, once. */
   whileAsked: (() => void) | null;
+  /**
+   * What the driver does as it is asked to go back, once: `went` has the tab
+   * show the page before. `true` where it gives up though the browser goes
+   * back, as at a load the way back broke off (F351).
+   */
+  onBack: ((went: () => void) => boolean) | null;
+  /** The last redirect of a load that is over, as Chrome's debugger saw it (F351). */
+  gaveUpAt: GivenUp | null;
+  /** An answer of a document's request, which a redirect at `from` led to. */
+  answer: (url: string, status?: number, to?: string, from?: DriverRequest) => DriverResponse;
   /** Reports an event of the open tab as the driver does. */
   reports: (event: string, value: unknown) => void;
   /** Every stop of what the open tab loads, and whether it was of a load that failed (F261). */
@@ -382,6 +393,11 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     writes: () => undefined,
     whileRead: null,
     whileAsked: null,
+    onBack: null,
+    gaveUpAt: null,
+    answer: () => {
+      throw new Error('no page is open');
+    },
     reports: () => undefined,
     stops: [],
     stop: () => Promise.resolve(),
@@ -529,6 +545,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
       };
     };
     tabs.reports = emit;
+    tabs.answer = (url, status, to, from) => answer(url, status, to, from);
     tabs.brings = (url) => {
       address = url;
       moved();
@@ -1195,6 +1212,19 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
         return Promise.resolve(response);
       },
       goBack: () => {
+        const tells = tabs.onBack;
+        tabs.onBack = null;
+        if (tells !== null) {
+          const gaveUp = tells(() => {
+            history.pop();
+            address = history.at(-1) ?? 'about:blank';
+            committing = null;
+            moved();
+          });
+          return gaveUp
+            ? Promise.reject(new Error('page.goBack: net::ERR_ABORTED'))
+            : Promise.resolve(null);
+        }
         if ((history[history.length - 2] ?? '').includes('backaborts')) {
           // The page before is asked for again and answered with no page:
           // the browser breaks the way back off, the tab stays.
@@ -1391,6 +1421,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
       return Promise.resolve();
     },
     unansweredRedirects: () => unanswered,
+    gaveUpAt: () => tabs.gaveUpAt,
     shownHead: (response) =>
       Promise.resolve(
         response.status() === 304
@@ -2049,6 +2080,394 @@ describe('the tab a request runs in (F96)', () => {
     // Nothing of it is left for the next page.
     const next = await navigate(on, site('/a'));
     expect([next.documents, next.documents_truncated]).toEqual([[site('/a')], false]);
+  });
+
+  describe('a way back from a page whose next one is still under way (F351, F352, F353)', () => {
+    const FIRST = site('/hop1');
+    const SECOND = site('/hop2');
+    const SILENT = site('/silent');
+    /**
+     * Goes to a page and on to another, whose script then sends the tab to
+     * `FIRST`, and back. `pending` gets that request as the way back
+     * is about to begin; `back` tells what the driver does then, and `after`
+     * happens once the way back is over.
+     */
+    const goingBack = async (
+      on: PageSession,
+      tabs: Tabs,
+      pending: (first: DriverRequest) => void,
+      back: (first: DriverRequest, went: () => void) => boolean,
+      after: () => void = () => undefined,
+    ) => {
+      const events: FlowEvent[] = [];
+      await on.flow(
+        {
+          actions: [
+            { action: 'goto', url: site('/a') },
+            { action: 'goto', url: site('/onward') },
+            { action: 'back', human: false, timeout_ms: 3000 },
+          ],
+          capture,
+        },
+        env,
+        (event) => {
+          events.push(event);
+          if (event.type === 'step' && event.index === 1) {
+            const first = tabs.answer(FIRST).request();
+            tabs.reports('request', first);
+            pending(first);
+            tabs.onBack = (went) => back(first, went);
+          } else if (event.type === 'step' && event.index === 2) {
+            after();
+          }
+        },
+      );
+      const steps = events.flatMap((event) => (event.type === 'step' ? [event] : []));
+      const final = events.flatMap((event) => (event.type === 'final' ? [event] : []))[0];
+      if (final === undefined) {
+        throw new Error('the flow sent no final event');
+      }
+      return { steps, final, result: final.result };
+    };
+    /** A redirect at `from` to `to`, as patchright reports it: the hop finished, then the next asked. */
+    const hop = (tabs: Tabs, from: DriverRequest, to: string): DriverRequest => {
+      const answered = tabs.answer(from.url(), 302, to, from.redirectedFrom() ?? undefined);
+      tabs.reports('response', { ...answered, request: () => from });
+      tabs.reports('requestfinished', from);
+      const next = tabs.answer(to, 200, undefined, from).request();
+      tabs.reports('request', next);
+      return next;
+    };
+    const fails = (tabs: Tabs, asked: DriverRequest) => {
+      tabs.failure = 'net::ERR_ABORTED';
+      tabs.reports('requestfailed', asked);
+    };
+    const isBack = ({ steps, final, result }: Awaited<ReturnType<typeof goingBack>>) => {
+      expect(steps.at(-1)).toMatchObject({ action: 'back', ok: true, error: null });
+      expect(final.ok).toBe(true);
+      expect(result).toMatchObject({
+        error: null,
+        status: 200,
+        final_url: site('/a'),
+        unanswered_url: null,
+      });
+    };
+
+    it('names nothing of a last hop Chrome tells of with no redirect before it, once the load failed (measured on 155)', async () => {
+      for (const when of ['going back', 'as the page is asked', 'as the result is read']) {
+        const { session: on, tabs } = session();
+        let second: DriverRequest | null = null;
+        const tellsLast = () => {
+          tabs.reports('request', tabs.answer(SILENT).request());
+        };
+        const run = await goingBack(
+          on,
+          tabs,
+          (first) => {
+            second = hop(tabs, first, SECOND);
+          },
+          (_, went) => {
+            tabs.gaveUpAt = { from: SECOND, to: SILENT, hops: 2 };
+            if (second !== null) {
+              fails(tabs, second);
+            }
+            if (when === 'going back') {
+              tellsLast();
+            } else if (when === 'as the page is asked') {
+              tabs.whileAsked = tellsLast;
+            } else {
+              tabs.whileRead = tellsLast;
+            }
+            went();
+            return true;
+          },
+        );
+        expect(run.steps.at(-1)?.error, when).toBeNull();
+        isBack(run);
+        expect(run.result.documents, when).toContain(SILENT);
+      }
+    });
+
+    it('takes a page the tab is sent to by itself for its own, though a redirect led there before', async () => {
+      const { session: on, tabs } = session();
+      let second: DriverRequest | null = null;
+      const run = await goingBack(
+        on,
+        tabs,
+        (first) => {
+          second = hop(tabs, first, SECOND);
+        },
+        (_, went) => {
+          if (second !== null) {
+            fails(tabs, second);
+          }
+          went();
+          // The page that came back sends the tab there: no load that is over led there.
+          tabs.gaveUpAt = null;
+          tabs.reports('request', tabs.answer(SILENT).request());
+          return true;
+        },
+      );
+      expect(run.result).toMatchObject({ final_url: site('/a'), unanswered_url: SILENT });
+    });
+
+    it('knows such a hop by its load, where that led back to itself and another failed since', async () => {
+      const { session: on, tabs } = session();
+      let second: DriverRequest | null = null;
+      const run = await goingBack(
+        on,
+        tabs,
+        (first) => {
+          second = hop(tabs, first, FIRST);
+        },
+        (_, went) => {
+          tabs.gaveUpAt = { from: FIRST, to: FIRST, hops: 2 };
+          if (second !== null) {
+            fails(tabs, second);
+          }
+          went();
+          return true;
+        },
+        () => {
+          // The page that came back sends the tab on, which fails at once.
+          const other = tabs.answer(site('/other')).request();
+          tabs.reports('request', other);
+          fails(tabs, other);
+          tabs.reports('request', tabs.answer(FIRST).request());
+        },
+      );
+      expect(run.result).toMatchObject({
+        final_url: site('/a'),
+        status: 200,
+        unanswered_url: site('/other'),
+      });
+    });
+
+    it('names such a hop where no way back left its load, unless the tab was sent elsewhere since', async () => {
+      for (const elsewhere of [false, true]) {
+        const { session: on, tabs } = session();
+        const events: FlowEvent[] = [];
+        await on.flow(
+          { actions: [{ action: 'goto', url: site('/onward') }], capture },
+          env,
+          (event) => {
+            events.push(event);
+            if (event.type === 'step') {
+              const first = tabs.answer(FIRST).request();
+              tabs.reports('request', first);
+              const second = hop(tabs, first, SECOND);
+              tabs.gaveUpAt = { from: SECOND, to: SILENT, hops: 2 };
+              fails(tabs, second);
+              if (elsewhere) {
+                const other = tabs.answer(site('/other')).request();
+                tabs.reports('request', other);
+                fails(tabs, other);
+              }
+              tabs.reports('request', tabs.answer(SILENT).request());
+            }
+          },
+        );
+        const final = events.flatMap((event) => (event.type === 'final' ? [event] : []))[0];
+        expect(final?.result.unanswered_url).toBe(elsewhere ? site('/other') : SILENT);
+        if (!elsewhere) {
+          // The load is over: nothing is waited for.
+          expect(final?.result.error).toBeNull();
+        }
+      }
+    });
+
+    it('goes back to the page its next one, still unanswered, leads to as well', async () => {
+      // The page's link leads to where the tab came from, and has not answered.
+      const { session: on, tabs } = session();
+      const events: FlowEvent[] = [];
+      await on.flow(
+        {
+          actions: [
+            { action: 'goto', url: site('/a') },
+            { action: 'goto', url: site('/onward') },
+            { action: 'back', human: false, timeout_ms: 3000 },
+          ],
+          capture,
+        },
+        env,
+        (event) => {
+          events.push(event);
+          if (event.type === 'step' && event.index === 1) {
+            const home = tabs.answer(site('/a')).request();
+            tabs.reports('request', home);
+            tabs.onBack = (went) => {
+              fails(tabs, home);
+              setTimeout(went, 20);
+              return true;
+            };
+          }
+        },
+      );
+      const step = events.flatMap((event) => (event.type === 'step' ? [event] : [])).at(-1);
+      expect(step).toMatchObject({ action: 'back', ok: true, error: null });
+      const final = events.flatMap((event) => (event.type === 'final' ? [event] : []))[0];
+      expect(final?.result).toMatchObject({
+        status: 200,
+        final_url: site('/a'),
+        unanswered_url: null,
+      });
+    });
+
+    it('goes back from the page left where that one came first', async () => {
+      const { session: on, tabs } = session();
+      const run = await goingBack(
+        on,
+        tabs,
+        () => undefined,
+        (first, went) => {
+          // Its answer was on its way: the tab shows it, and goes back from there.
+          tabs.reports('response', { ...tabs.answer(FIRST), request: () => first });
+          tabs.reports('requestfinished', first);
+          tabs.brings(FIRST);
+          setTimeout(went, 300);
+          return false;
+        },
+      );
+      isBack(run);
+    });
+
+    it('names nothing of its redirects told as the page that came back is asked which it is', async () => {
+      const { session: on, tabs } = session();
+      let second: DriverRequest | null = null;
+      const run = await goingBack(
+        on,
+        tabs,
+        (first) => {
+          second = hop(tabs, first, SECOND);
+        },
+        (_, went) => {
+          went();
+          tabs.whileAsked = () => {
+            if (second !== null) {
+              fails(tabs, hop(tabs, second, SILENT));
+            }
+          };
+          return false;
+        },
+      );
+      isBack(run);
+      // The site was asked for it all the same.
+      expect(run.result.documents).toContain(SILENT);
+    });
+
+    it('takes no redirect told after it went back for the answer of the page that came back', async () => {
+      const { session: on, tabs } = session();
+      let second: DriverRequest | null = null;
+      const run = await goingBack(
+        on,
+        tabs,
+        (first) => {
+          second = hop(tabs, first, SECOND);
+        },
+        (_, went) => {
+          went();
+          return false;
+        },
+        () => {
+          if (second !== null) {
+            fails(tabs, hop(tabs, second, SILENT));
+          }
+        },
+      );
+      isBack(run);
+    });
+
+    it('takes no redirect told while it goes back for its own answer', async () => {
+      const { session: on, tabs } = session();
+      const run = await goingBack(
+        on,
+        tabs,
+        () => undefined,
+        (first, went) => {
+          fails(tabs, hop(tabs, hop(tabs, first, SECOND), SILENT));
+          // The tab shows the page before only a while later.
+          setTimeout(went, 300);
+          return true;
+        },
+      );
+      isBack(run);
+      expect(run.result.documents).toEqual(expect.arrayContaining([FIRST, SECOND, SILENT]));
+    });
+
+    it('goes back though the driver gives up at the load it broke off', async () => {
+      const { session: on, tabs } = session();
+      const run = await goingBack(
+        on,
+        tabs,
+        () => undefined,
+        (first, went) => {
+          fails(tabs, first);
+          setTimeout(went, 20);
+          return true;
+        },
+      );
+      isBack(run);
+    });
+
+    it('goes back from a page that was answered and is not shown yet', async () => {
+      const { session: on, tabs } = session();
+      const run = await goingBack(
+        on,
+        tabs,
+        (first) => {
+          tabs.reports('response', { ...tabs.answer(FIRST), request: () => first });
+        },
+        (first, went) => {
+          fails(tabs, first);
+          setTimeout(went, 20);
+          return true;
+        },
+      );
+      isBack(run);
+    });
+
+    it('fails where the way back itself is broken off or answered with no page, and says so', async () => {
+      for (const status of [null, 204]) {
+        const { session: on, tabs } = session();
+        const run = await goingBack(
+          on,
+          tabs,
+          () => undefined,
+          (first) => {
+            fails(tabs, first);
+            const before = tabs.answer(site('/a'), status ?? 200);
+            tabs.reports('request', before.request());
+            if (status !== null) {
+              tabs.reports('response', before);
+            }
+            fails(tabs, before.request());
+            return true;
+          },
+        );
+        const back = run.steps.at(-1);
+        expect(back, String(status)).toMatchObject({ action: 'back', ok: false });
+        expect(back?.error, String(status)).toContain('net::ERR_ABORTED');
+        expect(run.result.final_url, String(status)).toBe(site('/onward'));
+      }
+    });
+
+    it('names where the redirects told meanwhile lead where the tab did not go back', async () => {
+      const { session: on, tabs } = session();
+      const run = await goingBack(
+        on,
+        tabs,
+        () => undefined,
+        (first) => {
+          hop(tabs, hop(tabs, first, SECOND), SILENT);
+          return true;
+        },
+      );
+      expect(run.steps.at(-1)).toMatchObject({ action: 'back', ok: false });
+      expect(run.result).toMatchObject({
+        final_url: site('/onward'),
+        unanswered_url: SILENT,
+      });
+    });
   });
 
   it('names every document from the first look at the page on (F53)', async () => {

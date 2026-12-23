@@ -3212,19 +3212,28 @@ After 2.2.0:
   `scripts/e2e-policies.test.mjs` holds the suite to it. No other step was at
   risk; `guard.sh` had been, until 2026-11-05. The list of every script is in
   `docs/runbooks/repo.md`.
-- **F351 (low, seen once):** in Chrome, after a flow went back from a
-  redirect that never answered, the result still named its address
-  (`unanswered_url`). A parity test failed over it in CI, on a change that
-  touches no file of the sidecars, and passed when it ran again. Reading
-  gives two orders of events that end like this, and a caller can meet at
-  least one: nothing records which navigation a way back leaves, so what is
-  told of it late counts as new. Built after F282, with F352 and F353.
-- **F352 (low, by reading):** in Chrome, a flow's `back` with `human: false`
-  fails with `net::ERR_ABORTED` where the page a click asked for has not
-  answered at all, though the browser goes back. No parity case has it.
-- **F353 (low, by reading):** a redirect told late counts as the answer of
-  the way back, and the flow may then read the page it is leaving. It needs
-  the same late order as F351, and has its fix.
+- **F351 (done):** in Chrome, after a flow went back from a redirect that
+  never answered, the result still named its address (`unanswered_url`). A
+  parity test failed over it in CI, on a change that touches no file of the
+  sidecars, and passed when it ran again. A caller can meet it. Measured in
+  100 runs of that test's flow, half of them with every CPU busy: one busy
+  run failed so. The way back came after Chrome had asked for the last hop
+  and before the driver told of it: the driver then says that the hop before
+  failed, and next tells of the last one as a navigation of its own, with no
+  redirect before it. Such a request is known by the chain Chrome's debugger
+  saw, and nothing told of the navigation a way back leaves is taken for the
+  page that came back.
+- **F352 (done):** a flow's `back` with `human: false` failed where the page
+  a click asked for had not answered at all, though the browser went back:
+  with `net::ERR_ABORTED` in Chrome, and in Firefox too, with
+  `NS_BINDING_CANCELLED_OLD_LOAD`. The driver's word for the load that a way
+  back breaks off is no failure of the way back now, unless the tab stays. A
+  parity case holds both browsers to it, by the driver and by the keys.
+- **F353 (done):** a redirect told late counted as the answer of the way
+  back, and the flow could then read the page it was leaving. Such a
+  redirect was told while the tab went back in 6 of 210 measured runs of the
+  old code; the wrong page was seen only in the scripted tests. Fixed with
+  F351.
 - **F356 (low, by arithmetic):** a navigation's PDF is not bounded by its
   caller's time, as a flow's is: after a slow screenshot, a print that waits
   could pass the server's 25 s of slack. Looked at with F345's wait.

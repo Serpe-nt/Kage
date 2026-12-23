@@ -37,6 +37,7 @@ import {
   type DriverResponse,
   type EngineContext,
   type EngineLog,
+  type GivenUp,
   type OperationEnv,
   type Point,
   type SessionDriver,
@@ -477,6 +478,10 @@ export class ChromiumContext implements EngineContext, SessionDriver {
   /** The wire's `304` Chrome broke the load off at, having kept no page for it (class-02). */
   unshownAnswer(url: string): ShownHead | null {
     return this.requests.notModified(url);
+  }
+
+  gaveUpAt(): GivenUp | null {
+    return this.requests.gaveUpAt;
   }
 
   brokeOff(): boolean {
