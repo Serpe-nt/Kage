@@ -40,6 +40,8 @@ const requests = [];
 const reports = [];
 /** How often /twice was served since the last reset. */
 let twice = 0;
+/** How many of `/download?endless` a browser gave up. */
+let givenUp = 0;
 /** The `flip` names /spa has answered with its page once: every later answer is a `204`. */
 const flipped = new Set();
 /** How often /hangup closed the connection of each `as` since the last reset. */
@@ -1065,8 +1067,26 @@ ${
     res.writeHead(302, { location: `/no-content?status=204&via=redirect${delay === null ? '' : `&delay=${delay}`}` });
     res.end();
   },
-  '/download': (_req, res) =>
-    send(res, 200, 'application/octet-stream', 'file body', { 'content-disposition': 'attachment; filename="file.bin"' }),
+  // A file: nine bytes, `bytes` of them, or one that never ends (`endless`).
+  '/download': (_req, res, url) => {
+    const saved = { 'content-disposition': 'attachment; filename="file.bin"' };
+    if (!url.searchParams.has('endless')) {
+      const bytes = Number(url.searchParams.get('bytes') ?? '0');
+      const body = bytes > 0 ? Buffer.alloc(bytes, 'a') : 'file body';
+      setTimeout(() => send(res, 200, 'application/octet-stream', body, saved), Number(url.searchParams.get('late') ?? '0'));
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/octet-stream', ...saved });
+    const beat = setInterval(() => res.write(Buffer.alloc(65_536, 'a')), 50);
+    res.on('close', () => {
+      clearInterval(beat);
+      givenUp += 1;
+    });
+  },
+  // A page that opens an endless file in a tab it tells nothing of itself.
+  '/downloads/popup': (_req, res) =>
+    html(res, page('Opens a file', '<p><a id="file" target="_blank" rel="noopener" href="/download?endless&popup" style="display:block;width:420px;height:90px">A file in a tab of its own</a></p>')),
+  '/downloads/given-up': (_req, res) => json(res, givenUp),
   '/status/404': (_req, res) => html(res, page('Not found', '<h1>404</h1>'), {}, 404),
   // A page that counts what reaches it of the persona's keys, buttons and
   // wheel, and how often its form was submitted: `options` fills its select,

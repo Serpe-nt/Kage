@@ -10,7 +10,7 @@
  */
 import dgram from 'node:dgram';
 import { appendFileSync, readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { networkInterfaces, tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -2742,6 +2742,271 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    describe('a file the browser saves', () => {
+      const FILE: CaptureOptions = { ...NO_CAPTURE, raw: true };
+      const byLink = (path: string, change: Partial<NavigateRequest> = {}) => ({
+        capture: FILE,
+        behavior: {
+          seed: SEEDS.other,
+          entry: { strategy: 'link', from_url: named(path), fallback: 'none' },
+        } satisfies BehaviorOptions,
+        ...change,
+      });
+      const givenUp = async () =>
+        (await (await fetch(`http://127.0.0.1:${site.port}/downloads/given-up`)).json()) as number;
+      /** The files the drivers' browsers have on the disk. */
+      const onDisk = async () => {
+        const kept: string[] = [];
+        for (const name of await readdir(tmpdir())) {
+          if (/^(playwright|patchright|kage-downloads-)/.test(name)) {
+            kept.push(...(await readdir(path.join(tmpdir(), name)).catch(() => [])));
+          }
+        }
+        return kept;
+      };
+
+      it('is the result, asked for once, and is gone from the disk after it (F225)', async () => {
+        await withContext('file', async (context) => {
+          await site.reset();
+          const typed = await go(context, named('/download?typed'), {
+            capture: { ...FILE, dom: true, pdf: {} },
+          });
+          expect(typed).toMatchObject({
+            error: { code: 'aborted' },
+            status: 200,
+            final_url: named('/download?typed'),
+            dom_html: null,
+            raw_body: { data: 'file body', encoding: 'utf8', bytes: 9, truncated: false },
+            download: { file_name: 'file.bin' },
+            missing: [
+              { what: 'dom_html', reason: 'no_document' },
+              { what: 'pdf', reason: 'no_document' },
+            ],
+          });
+          // Whoever asks for the document gets the file in its place.
+          const asDocument = await go(context, named('/download?document'), { capture: DOM });
+          expect(asDocument.raw_body?.data).toBe('file body');
+          // Only its name, where neither was asked for, or no file is wanted.
+          const named_ = await go(context, named('/download?endless&unwanted'), {
+            capture: { ...DOM, file: false },
+          });
+          expect(named_).toMatchObject({
+            raw_body: null,
+            download: { file_name: 'file.bin' },
+            missing: [{ what: 'dom_html', reason: 'no_document' }],
+          });
+          const unread = await go(context, named('/download?unread'));
+          expect(unread).toMatchObject({
+            raw_body: null,
+            download: { file_name: 'file.bin' },
+            missing: [],
+          });
+          const via = await go(
+            context,
+            named(`/guard/redirect?to=${encodeURIComponent('/download?via')}`),
+            { capture: FILE },
+          );
+          expect(via).toMatchObject({
+            status: 200,
+            final_url: named('/download?via'),
+            raw_body: { data: 'file body' },
+            unanswered_url: null,
+          });
+          // Clicked: the file of the link, a frame's, one a script made.
+          for (const [link, data] of [
+            ['/archive.zip', 'PK file body'],
+            ['/archive.zip?frame', 'file body'],
+            ['/archive.zip?blob', null],
+          ] as const) {
+            const clicked = await go(context, named(link), byLink('/downloading/from'));
+            expect(clicked, link).toMatchObject({
+              error: { code: 'aborted' },
+              missing: [],
+              behavior: { clicks: 1 },
+            });
+            expect(clicked.download, link).not.toBeNull();
+            if (data === null) {
+              expect(clicked.raw_body?.bytes, link).toBeGreaterThan(0);
+            } else {
+              expect(clicked.raw_body?.data, link).toBe(data);
+            }
+            // The address its bytes came from, which Kage checks.
+            expect(clicked.final_url, link).toBe(
+              link === '/archive.zip?frame' ? named('/download?in-frame') : named(link),
+            );
+          }
+          for (const path of ['/download?typed', '/download?document', '/download?via']) {
+            expect(await askedFor(path), path).toEqual([path]);
+          }
+          expect(await askedFor('/download?in-frame')).toHaveLength(1);
+          await expect.poll(onDisk, { timeout: 20_000 }).toEqual([]);
+          // A page after a file has none.
+          const page = await go(context, named('/landing'), { capture: FILE });
+          expect(page).toMatchObject({ error: null, download: null, missing: [] });
+        });
+      });
+
+      it('is cut at its limit, and given up there, when its time is over and when its caller leaves (F225)', async () => {
+        await withContext('endless-file', async (context) => {
+          const before = await givenUp();
+          const long = await go(context, named('/download?bytes=3000000'), {
+            capture: FILE,
+            max_body_bytes: 1000,
+          });
+          expect(long.raw_body).toMatchObject({ truncated: true, data: 'a'.repeat(1000) });
+          expect(long.raw_body?.bytes).toBeGreaterThan(1000);
+
+          const endless = await go(context, named('/download?endless'), {
+            capture: FILE,
+            max_body_bytes: 500_000,
+          });
+          expect(endless.raw_body).toMatchObject({ truncated: true });
+          expect(endless.raw_body?.data).toHaveLength(500_000);
+          await expect.poll(givenUp, { timeout: 5000 }).toBe(before + 1);
+
+          const late = await go(context, named('/download?endless'), {
+            capture: FILE,
+            timeout_ms: 3000,
+          });
+          // As the http path fails with a body it did not get in time.
+          expect(late).toMatchObject({
+            error: { code: 'timeout' },
+            final_url: named('/download?endless'),
+            raw_body: null,
+            download: null,
+            missing: [],
+          });
+          await expect.poll(givenUp, { timeout: 5000 }).toBe(before + 2);
+
+          const caller = new AbortController();
+          setTimeout(() => {
+            caller.abort();
+          }, 2500);
+          await context
+            .navigate(
+              {
+                url: named('/download?endless'),
+                wait: { until: 'load' },
+                capture: FILE,
+                timeout_ms: 60_000,
+              },
+              { ...env, signal: caller.signal },
+            )
+            .catch(() => undefined);
+          await expect.poll(givenUp, { timeout: 5000 }).toBe(before + 3);
+          await expect.poll(onDisk, { timeout: 5000 }).toEqual([]);
+        });
+      });
+    });
+
+    it('holds a file of a tab the page opened to the limits too, whoever reports it (F225)', async () => {
+      await withContext('popup-file', async (context) => {
+        const count = async () =>
+          (await (
+            await fetch(`http://127.0.0.1:${site.port}/downloads/given-up`)
+          ).json()) as number;
+        for (const reported of [true, false]) {
+          if (!reported) {
+            // As where the driver knows nothing of the tab: the file is found
+            // in the directory, and given up by its name there.
+            (
+              context as unknown as {
+                parts: { context: { removeAllListeners(event: string): void } };
+              }
+            ).parts.context.removeAllListeners('download');
+          }
+          const before = await count();
+          await context.flow(
+            {
+              actions: [
+                { action: 'goto', url: named('/downloads/popup') },
+                { action: 'click', selector: '#file' },
+                // Ten megabytes come in some eight seconds.
+                { action: 'wait_for', ms: 12_000 },
+              ],
+              capture: NO_CAPTURE,
+            },
+            env,
+            () => undefined,
+          );
+          await expect.poll(count, { timeout: 20_000 }).toBe(before + 1);
+        }
+      });
+    });
+
+    it('comes by a click to a page it kept and the site answers `304` for as to that page, and to what a slow redirect leads to (F225, F260)', async () => {
+      await withContext('clicked-late', async (context) => {
+        const click = (link: string, more: Partial<NavigateRequest> = {}) =>
+          go(context, named(link), {
+            capture: { ...DOM, raw: true },
+            timeout_ms: 30_000,
+            behavior: {
+              seed: SEEDS.other,
+              entry: {
+                strategy: 'link',
+                from_url: named(`/guard/link?to=${encodeURIComponent(link)}`),
+                fallback: 'none',
+              },
+            },
+            ...more,
+          });
+        const via = (to: string) => `/guard/redirect?to=${encodeURIComponent(to)}`;
+        const kept = '/cached/revalidated?id=clicked';
+        await go(context, named(kept), { capture: DOM });
+        await site.reset();
+        const again = await click(kept);
+        expect(again).toMatchObject({ error: null, status: 200, final_url: named(kept) });
+        expect(again.dom_html).toContain('id="kept"');
+        // The browser's own load ends at the redirect, its target seconds later.
+        const page = await click(via('/slow?ms=3000'));
+        expect(page).toMatchObject({
+          error: null,
+          status: 200,
+          final_url: named('/slow?ms=3000'),
+          download: null,
+        });
+        expect(page.dom_html).toContain('Slow');
+        const file = await click(via('/download?late=3000'));
+        expect(file).toMatchObject({
+          error: { code: 'aborted' },
+          status: 200,
+          final_url: named('/download?late=3000'),
+          raw_body: { data: 'file body' },
+          download: { file_name: 'file.bin' },
+          missing: [{ what: 'dom_html', reason: 'no_document' }],
+        });
+      });
+    });
+
+    it('comes by a click to a `304` it kept no page for as by its address, straight and behind a redirect (F260)', async () => {
+      await withContext('clicked-304', async (context) => {
+        for (const how of ['straight', 'redirect']) {
+          const at = `/status/not-modified?id=clicked-${how}`;
+          const link = how === 'straight' ? at : `/guard/redirect?to=${encodeURIComponent(at)}`;
+          const from = named(`/guard/link?to=${encodeURIComponent(link)}`);
+          const began = Date.now();
+          const clicked = await go(context, named(link), {
+            capture: DOM,
+            timeout_ms: 30_000,
+            behavior: {
+              seed: SEEDS.other,
+              entry: { strategy: 'link', from_url: from, fallback: 'none' },
+            },
+          });
+          expect(clicked, how).toMatchObject({
+            status: 304,
+            final_url: named(at),
+            download: null,
+            behavior: { clicks: 1, entry: { outcome: 'arrived', referer: from } },
+          });
+          expect([null, 'aborted'], how).toContain(clicked.error?.code ?? null);
+          expect(clicked.dom_html ?? '', how).not.toContain('the next page');
+          expect(clicked.unanswered_url ?? null, how).toBeNull();
+          expect(Date.now() - began, how).toBeLessThan(20_000);
+        }
+      });
+    });
+
     it('gives a page the way back brought back what it asks and logs as it is shown, and the page left nothing of it (the review of #119)', async () => {
       const wanted: CaptureOptions = {
         ...NO_CAPTURE,
@@ -2805,15 +3070,13 @@ export function defineParitySuite(subject: ParitySubject): void {
         // A typed address answered with a file, its body asked for: a load
         // broken off in either engine, the tab still on what it showed
         // (nothing of the file in its document), and of the body the
-        // file's bytes or nothing (Chrome hands over none), never the
-        // tab's. Kage returns none of either: no page, no body (QA round
-        // three, crawl-04).
+        // file's bytes, never the tab's (F225).
         const saved = await go(context, named('/download?raw'), {
           capture: { ...NO_CAPTURE, dom: true, raw: true },
         });
         expect(saved.error).toMatchObject({ code: 'aborted' });
         expect(saved.dom_html ?? '').not.toContain('file body');
-        expect([null, 'file body']).toContain(saved.raw_body?.data ?? null);
+        expect(saved.raw_body?.data).toBe('file body');
 
         // A `304` to a request that asked for no revalidation, which the
         // browser kept no page for: the wire's `304` and its own fields in
@@ -3121,7 +3384,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         const file = await enter('file', '/download?from=odd', 'none');
         expect(file.result.error).toMatchObject({ code: 'aborted' });
         expect(file.result).toMatchObject({
-          status: null,
+          download: { file_name: 'file.bin' },
           title: null,
           final_url: secure('/download?from=odd'),
         });
@@ -3867,7 +4130,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         const file = await attempt('file', '/download?from=odd', 'none');
         expect(file.result.error).toMatchObject({ code: 'aborted' });
         expect(file.result).toMatchObject({
-          status: null,
+          download: { file_name: 'file.bin' },
           title: null,
           final_url: secure('/download?from=odd'),
         });
