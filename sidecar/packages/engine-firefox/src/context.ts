@@ -258,6 +258,8 @@ export class FirefoxContext implements EngineContext, SessionDriver {
    * one whose prints still come (F262): whose a file is would not be certain.
    */
   private printer: PdfPrinter | null = null;
+  /** How many tabs the browser opened since the prints are listened to, less those known to print nothing more. */
+  private openedTabs = 0;
   /** Why this browser is to be replaced, whatever its printer says. */
   private spent: string | null = null;
 
@@ -281,6 +283,9 @@ export class FirefoxContext implements EngineContext, SessionDriver {
       }
     };
     parts.context.on('close', ended);
+    parts.onTabOpened(() => {
+      this.openedTabs += 1;
+    });
     if (parts.page.isClosed()) {
       ended();
     }
@@ -465,6 +470,56 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     return others === null || others.some((tab) => !this.clicks || !tab.own);
   }
 
+  /**
+   * How many tabs that opened since the prints are listened to are gone, and
+   * are not known to print nothing more (F346). None where nobody can tell
+   * the tabs: nothing is printed then anyway.
+   */
+  private goneTabs(): number {
+    const others = this.parts.otherTabs(this.current);
+    return others === null ? 0 : this.openedTabs - others.length;
+  }
+
+  /** The refusal of a PDF where such a tab may still print, which makes the browser one to replace. */
+  private mayStillPrint(): PrintUnavailable {
+    const why = 'a tab a page opened is gone, and its page may still print';
+    this.wearOut(why);
+    return new PrintUnavailable(why);
+  }
+
+  /**
+   * Whether no print can begin any more of a tab that opened since the
+   * prints are listened to and is gone, whoever closed it (F346). A print
+   * begins in the process of its page: so the open tab's is the only process
+   * left, and the open page answers, which it does not while a script of
+   * another page holds that process.
+   */
+  private async goneTabsPrintNoMore(): Promise<boolean> {
+    const gone = this.goneTabs();
+    if (gone <= 0) {
+      return true;
+    }
+    const alone = async () => {
+      const until = performance.now() + PROCESS_GRACE_MS;
+      while (this.parts.processes.now().length !== 1) {
+        if (performance.now() >= until) {
+          return false;
+        }
+        await sleep(CLOSE_LOOK_MS);
+      }
+      return true;
+    };
+    const ended = await Promise.all([
+      alone(),
+      endsWithin(this.current.evaluate('0'), PROCESS_GRACE_MS),
+    ]);
+    if (ended.includes(false)) {
+      return false;
+    }
+    this.openedTabs -= gone;
+    return true;
+  }
+
   /** Listens to the prints of the open tab, which has loaded nothing yet, and prints its pages. */
   private async watchPrints(): Promise<void> {
     let watch: PrintWatch;
@@ -484,11 +539,16 @@ export class FirefoxContext implements EngineContext, SessionDriver {
       return;
     }
     this.watch = watch;
+    this.openedTabs = 0;
     // Through the gate, as every key of the persona's: a `pdf` step whose
     // time ran out presses nothing once its grant is revoked (review of #96).
     this.printer = new PdfPrinter(watch, async (sent) => {
       if (!(await this.holdsKeys())) {
         throw new PrintUnavailable('a window in front of the page has the keys that print it');
+      }
+      if (this.goneTabs() > 0) {
+        // It went while the page was waited for to have the keys (F346).
+        throw this.mayStillPrint();
       }
       await pressPrint(new GatedInput(await this.device()), sleep, sent);
     });
@@ -801,15 +861,19 @@ export class FirefoxContext implements EngineContext, SessionDriver {
         'a PDF is asked for in a tab kept from before, and whose prints this browser runs is not certain';
       throw new PrintUnavailable(this.spent);
     }
-    if (this.parts.otherTabs(this.current)?.length !== 0) {
+    const [quiet] = await Promise.all([
+      this.goneTabsPrintNoMore(),
       // One the page opened may be in front without the session knowing of it
       // (its site has not answered yet), and would be given the keys. Its
-      // window has them where it opened at a size of its own (F282).
-      // Twice the time: its waits alone may take 1 s.
-      await endsWithin(this.front(), 2 * PROCESS_GRACE_MS);
-    } else {
-      // A dialog of the browser's may have them (a colour to choose).
-      await this.refocus();
+      // window has them where it opened at a size of its own (F282), and a
+      // dialog of the browser's may have them with no tab (a colour to
+      // choose). Twice the time: the waits of a tab alone may take 1 s.
+      this.parts.otherTabs(this.current)?.length === 0
+        ? this.refocus()
+        : endsWithin(this.front(), 2 * PROCESS_GRACE_MS),
+    ]);
+    if (!quiet) {
+      throw this.mayStillPrint();
     }
     const data = await this.printer.print();
     return { data, sideEffects: ['beforeprint', 'afterprint'] };

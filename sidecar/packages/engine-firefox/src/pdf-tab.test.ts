@@ -529,6 +529,57 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
     expect(said).toEqual([true]);
   });
 
+  it('let the next page of a crawl print once none of a tab that is gone can', async () => {
+    await clickedPage();
+    browser.opens();
+    // Its process ends a while after its tab.
+    browser.running.push(90);
+    await context.closeOtherTabs();
+    await run(false, true, 'job');
+    setTimeout(() => {
+      browser.running = browser.running.filter((pid) => pid !== 90);
+    }, 100);
+    expect(await printed()).toBe(true);
+    expect(browser.running).toHaveLength(1);
+    expect(context.worn).toBeNull();
+  });
+
+  it.each([
+    ['its process stays', () => browser.running.push(90)],
+    ['the open page does not answer', () => (browser.answers = false)],
+  ])(
+    'print nothing where one that opened is gone, whoever closed it, and %s',
+    async (_what, holds) => {
+      await run(false, true, 'job');
+      holds();
+      // Nothing opened yet: what is there is no page's that is gone.
+      const tabs = context as unknown as { goneTabsPrintNoMore(): Promise<boolean> };
+      expect(await tabs.goneTabsPrintNoMore()).toBe(true);
+      browser.opens();
+      await expect(context.pdf()).rejects.toThrow('is gone, and its page may still print');
+      expect(context.worn).toContain('is gone, and its page may still print');
+    },
+  );
+
+  it('print nothing where one goes while the page is waited for to have the keys', async () => {
+    await run(false, true, 'job');
+    const { press } = (
+      context as unknown as { printer: { press: (sent: () => void) => Promise<void> } }
+    ).printer;
+    browser.unreported = [{}];
+    browser.opens();
+    Object.assign(context.page, {
+      evaluate: () => {
+        browser.unreported = [];
+        return Promise.resolve(true);
+      },
+    });
+    const sent = vi.fn();
+    await expect(press(sent)).rejects.toThrow('is gone, and its page may still print');
+    expect(sent).not.toHaveBeenCalled();
+    expect(context.worn).toContain('is gone, and its page may still print');
+  });
+
   it('give the browser’s window the keyboard again once they are closed, as a window manager does where a window closes', async () => {
     await run(false, false);
     browser.unreported = [{}];

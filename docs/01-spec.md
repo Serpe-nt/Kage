@@ -2497,7 +2497,13 @@ page every tab is asked once, for at most 1 s, from the driver's own world:
 a document that answers has begun no print whose file is not there, and one
 that does not answer may print unheard, so that the next PDF is refused. A
 kept tab nobody listened to prints nothing (the PDF fails as below, and the
-next open replaces the browser).
+next open replaces the browser). Where a tab opened since the browser is
+listened to and is gone, whoever closed it, a print of its page may still be
+to come (F346): before the keys go out, the open tab's process is the only
+one left that holds a page, and the open page answers, both within 1 s, and
+no tab goes after that while the page is waited for to have the keys. Else
+the PDF is refused and the browser is one to replace, also where something
+else, a service worker for one, holds another process.
 
 **The limits.** Two are left, each within one request, or one crawl, of one
 caller. Where a page keeps the keys from the browser (`preventDefault` on

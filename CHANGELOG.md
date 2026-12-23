@@ -233,6 +233,11 @@ version's date is the day, in UTC, its tag was made.
   seat on the later sites of a flow. All of it goes back now.
 - **A site named by an IPv6 address has readers (F283).** The choice of its
   scout, and of its plain exit, took a persona that had read the site.
+- **A Firefox PDF holds the page it was asked for, also after another tab
+  was open (F346).** While a tab that was open before may still have a print
+  of its own to finish, the PDF is refused and the browser is replaced for
+  the next request. In 2.2.0 and earlier such a print could be taken for the
+  page's own.
 
 ## [2.2.0] - 2026-12-23
 
