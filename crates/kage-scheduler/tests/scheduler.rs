@@ -14,11 +14,13 @@ use kage_browser::contract::{EXAMPLES_JSON, PageResult};
 use kage_browser::{BrowserError, Navigation};
 use kage_core::domain::{BreakerState, DomainBreaker, IDLE_DOMAIN, Render};
 use kage_core::outcome::Outcome;
-use kage_core::schedule::planner::{Completion, Refusal};
+use kage_core::persona::place;
+use kage_core::schedule::planner::{Completion, Leg, Refusal, Work};
 use kage_core::schedule::politeness::Courtesy;
 use kage_core::schedule::queue::Priority;
 use kage_persona::{BrowserGate, Held, Judged, Purpose};
-use kage_scheduler::{Meter, SchedulerGate};
+use kage_scheduler::{Backend as _, Meter, SchedulerGate};
+use tokio::sync::Notify;
 
 const ANSWERED: Completion = Completion {
     courtesy: Courtesy::Answered,
@@ -115,6 +117,252 @@ async fn a_grant_holds_a_persona_and_a_session_until_it_ends() {
     assert_eq!(again.dispatch().persona, id(0));
     again.complete(ANSWERED);
     world.shut_down().await;
+}
+
+/// F283: a turn that nobody used, because its caller stopped waiting while
+/// it was counted, or let go of it before the attempt, is no page of the
+/// persona's day on any of its sites, and gives the breakers' trials back.
+#[tokio::test(start_paused = true)]
+async fn a_turn_that_nobody_used_leaves_nothing_behind() {
+    let sites = ["a.example", "b.example"];
+    let mut world = World::new(1, DEFAULT_DOMAINS);
+    let earlier = world.now();
+    world
+        .backend
+        .with_domain_state(id(0), "b.example", |state| {
+            state.last_request_at = Some(earlier);
+        });
+    for site in sites {
+        let rules = world.verdicts.breaker_rules(site);
+        for _ in 0..rules.threshold {
+            let now = world.now();
+            let blocked = world.backend.breaker_block(site, &rules, now).await;
+            blocked.unwrap();
+        }
+    }
+    tokio::time::sleep(Duration::from_hours(3)).await;
+    let flow = |world: &World| {
+        let work = world.work("a.example", Render::Browser, Priority::Sync);
+        let later = Leg {
+            domain: "b.example".to_owned(),
+            pacing: work.pacing,
+            active_hours: work.active_hours,
+            breaker_threshold: work.breaker_threshold,
+            breaker_pause: work.breaker_pause,
+            gap_floor: None,
+        };
+        Work {
+            legs: vec![later],
+            ..work
+        }
+    };
+    let left = |world: &World| {
+        sites.map(|site| {
+            let state = world.backend.domain_state(id(0), site);
+            let breaker = world.backend.breaker(site).unwrap();
+            (
+                state.map(|state| (state.requests_today, state.last_request_at)),
+                breaker.trial_started_at.is_some(),
+            )
+        })
+    };
+    let nothing = [(Some((0, None)), false), (Some((0, Some(earlier))), false)];
+
+    // Its caller goes while the first site is being counted.
+    let counting = Arc::new(Notify::new());
+    world.backend.hold_counting(Some(Arc::clone(&counting)));
+    let scheduler = Arc::clone(&world.scheduler);
+    let work = flow(&world);
+    let caller = tokio::spawn(async move { scheduler.acquire(work).await });
+    settle().await;
+    assert_eq!(world.scheduler.in_flight(Render::Browser), 1);
+    caller.abort();
+    assert!(caller.await.unwrap_err().is_cancelled());
+    counting.notify_one();
+    settle().await;
+    world.backend.hold_counting(None);
+    counting.notify_one();
+    settle().await;
+    assert_eq!(world.scheduler.in_flight(Render::Browser), 0);
+    assert_eq!(left(&world), nothing);
+
+    // Its caller has it and lets go of it before the attempt. The next work
+    // is the trial at once.
+    let grant = world.scheduler.acquire(flow(&world)).await.unwrap();
+    let now = Some(world.now());
+    assert!(grant.dispatch().trial && grant.dispatch().legs[0].trial);
+    assert_eq!(left(&world), [(Some((1, now)), true); 2]);
+    drop(grant);
+    settle().await;
+    assert_eq!(left(&world), nothing);
+
+    // An attempt that began may have asked: it is counted.
+    let mut grant = world.scheduler.acquire(flow(&world)).await.unwrap();
+    let now = Some(world.now());
+    grant.begins();
+    drop(grant);
+    settle().await;
+    assert_eq!(left(&world), [(Some((1, now)), true); 2]);
+    world.shut_down().await;
+}
+
+/// F283: a store that fails halfway takes the page back once, however often
+/// the scheduler tries.
+#[tokio::test(start_paused = true)]
+async fn a_turn_whose_give_back_fails_goes_back_once() {
+    let mut world = World::new(1, DEFAULT_DOMAINS);
+    let rules = world.verdicts.breaker_rules("a.example");
+    for _ in 0..rules.threshold {
+        let now = world.now();
+        let blocked = world.backend.breaker_block("a.example", &rules, now).await;
+        blocked.unwrap();
+    }
+    tokio::time::sleep(Duration::from_hours(3)).await;
+    let today = place::local_day(world.now(), "Europe/Berlin");
+    world
+        .backend
+        .with_domain_state(id(0), "a.example", |state| {
+            state.requests_today = 5;
+            state.counter_day = Some(today);
+        });
+    let work = world.work("a.example", Render::Browser, Priority::Sync);
+    let grant = world.scheduler.acquire(work).await.unwrap();
+    assert!(grant.dispatch().trial);
+    world.backend.fail_releases(2);
+    drop(grant);
+    tokio::time::sleep(Duration::from_mins(5)).await;
+    let state = world.backend.domain_state(id(0), "a.example").unwrap();
+    assert_eq!(state.requests_today, 5);
+    let breaker = world.backend.breaker("a.example").unwrap();
+    assert_eq!(breaker.trial_started_at, None);
+    world.shut_down().await;
+}
+
+/// F283: a turn whose taking back is cut short goes back all the same.
+#[tokio::test(start_paused = true)]
+async fn a_give_back_that_is_cut_short_is_finished() {
+    let mut world = World::new(1, DEFAULT_DOMAINS);
+    let work = world.work("a.example", Render::Browser, Priority::Sync);
+    let mut grant = world.scheduler.acquire(work).await.unwrap();
+    let giving = Arc::new(Notify::new());
+    world.backend.hold_giving_back(Some(Arc::clone(&giving)));
+    let cut = tokio::time::timeout(Duration::from_secs(1), grant.take_back()).await;
+    assert!(cut.is_err());
+    world.backend.hold_giving_back(None);
+    drop(grant);
+    settle().await;
+    let state = world.backend.domain_state(id(0), "a.example").unwrap();
+    assert_eq!((state.requests_today, state.last_request_at), (0, None));
+    world.shut_down().await;
+}
+
+/// F283: a turn that comes back while a pass reads the facts is not counted
+/// in what that pass decides: here the last page of the persona's day.
+#[tokio::test(start_paused = true)]
+async fn a_turn_that_comes_back_while_the_facts_are_read_is_not_counted() {
+    for dropped in [true, false] {
+        comes_back_while_the_facts_are_read(dropped).await;
+    }
+}
+
+/// The turn comes back by being dropped, or by being taken back.
+async fn comes_back_while_the_facts_are_read(dropped: bool) {
+    let mut world = World::new(1, DEFAULT_DOMAINS);
+    let work = world.work("a.example", Render::Browser, Priority::Sync);
+    let today = place::local_day(world.now(), "Europe/Berlin");
+    let last = work.pacing.daily_cap_per_persona_per_domain - 1;
+    world
+        .backend
+        .with_domain_state(id(0), "a.example", |state| {
+            state.requests_today = last;
+            state.counter_day = Some(today);
+        });
+    let mut grant = world.scheduler.acquire(work.clone()).await.unwrap();
+    let looking = Arc::new(Notify::new());
+    world.backend.hold_looking(Some(Arc::clone(&looking)));
+    let next = Work {
+        wall_ends: Some(world.now() + Span::minutes(3)),
+        ..work
+    };
+    let scheduler = Arc::clone(&world.scheduler);
+    let caller = tokio::spawn(async move { scheduler.acquire(next).await });
+    settle().await;
+    if dropped {
+        drop(grant);
+    } else {
+        grant.take_back().await.unwrap();
+        grant.complete(ANSWERED);
+    }
+    world.backend.hold_looking(None);
+    looking.notify_one();
+    let grant = caller.await.unwrap().unwrap();
+    assert_eq!(grant.dispatch().persona, id(0));
+    drop(grant);
+    world.shut_down().await;
+}
+
+/// F283: a visit that a turn nobody used was to begin holds no seat on the
+/// site: another persona reads there without waiting for its gap.
+#[tokio::test(start_paused = true)]
+async fn a_turn_that_nobody_used_begins_no_visit() {
+    let patient = "defaults: { pacing: patient, active_hours: ignore }\ndomains: {}\n";
+    let mut world = World::new(2, patient);
+    let mut work = world.work("a.example", Render::Browser, Priority::Job);
+    work.pacing.domain_concurrency = 1;
+    let later = Leg {
+        domain: "b.example".to_owned(),
+        pacing: work.pacing,
+        active_hours: work.active_hours,
+        breaker_threshold: work.breaker_threshold,
+        breaker_pause: work.breaker_pause,
+        gap_floor: None,
+    };
+    let flow = Work {
+        legs: vec![later],
+        ..work.clone()
+    };
+    let on_the_later = world.work("b.example", Render::Browser, Priority::Job);
+    let grant = world.scheduler.acquire(flow).await.unwrap();
+    let first = grant.dispatch().persona;
+    assert!(grant.dispatch().starts_visit && grant.dispatch().legs[0].starts_visit);
+    drop(grant);
+    for (site, next) in [
+        ("a.example", work.clone()),
+        (
+            "b.example",
+            Work {
+                pacing: work.pacing,
+                ..on_the_later
+            },
+        ),
+    ] {
+        let asked = world.now();
+        let grant = world.scheduler.acquire(next).await.unwrap();
+        // The site's own spacing of requests, and no gap of a visit.
+        let waited = world.now() - asked;
+        assert!(waited < Span::seconds(5), "{site}: {waited}");
+        assert_ne!(grant.dispatch().persona, first, "{site}");
+        drop(grant);
+    }
+    world.shut_down().await;
+}
+
+/// F283: the pass that ends with the server takes back what nobody used.
+#[tokio::test(start_paused = true)]
+async fn a_turn_nobody_used_goes_back_when_the_server_stops_too() {
+    let mut world = World::new(1, DEFAULT_DOMAINS);
+    let counting = Arc::new(Notify::new());
+    world.backend.hold_counting(Some(Arc::clone(&counting)));
+    let scheduler = Arc::clone(&world.scheduler);
+    let work = world.work("a.example", Render::Browser, Priority::Sync);
+    let caller = tokio::spawn(async move { scheduler.acquire(work).await });
+    settle().await;
+    caller.abort();
+    assert!(caller.await.unwrap_err().is_cancelled());
+    counting.notify_one();
+    world.shut_down().await;
+    let state = world.backend.domain_state(id(0), "a.example").unwrap();
+    assert_eq!((state.requests_today, state.last_request_at), (0, None));
 }
 
 #[tokio::test(start_paused = true)]

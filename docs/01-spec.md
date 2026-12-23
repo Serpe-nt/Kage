@@ -3620,7 +3620,10 @@ never fetch what the file disallows, keep to its `Crawl-delay`).
   another.
   A fetch that waited for its turn meanwhile is no reader yet, so the
   site's scout is looked at again when the turn is granted, before
-  anything is sent: a session's request is then refused as one whose
+  anything is sent (the turn is then given back whole: the persona's page
+  of the day, when it last asked, the breakers' trials, and the seat on
+  every site of a flow; F283; so is a turn whose caller left before its
+  attempt began): a session's request is then refused as one whose
   persona was the scout from the start (a job's item ends with the error
   `session_persona_conflict`), and any other goes to another persona
   with no attempt spent.

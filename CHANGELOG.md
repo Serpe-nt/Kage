@@ -224,6 +224,15 @@ version's date is the day, in UTC, its tag was made.
   signature file's `settings.max_body_bytes` (16 MiB as shipped) bounds
   only what the patterns scan; the counts are of the whole body. A page
   that was neither cut nor longer than that is judged as before.
+- **A turn that was not used leaves nothing behind (F283).** A caller that
+  went away just as its fetch got its persona, and a persona that became the
+  site's scout while the fetch waited, left things counted for a page nobody
+  asked for: the page of the persona's day; the one trial of a paused
+  site, which then stayed paused until that trial timed out; the persona
+  as a reader of the site, which could not be its scout for 30 days; and its
+  seat on the later sites of a flow. All of it goes back now.
+- **A site named by an IPv6 address has readers (F283).** The choice of its
+  scout, and of its plain exit, took a persona that had read the site.
 
 ## [2.2.0] - 2026-12-23
 

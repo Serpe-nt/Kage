@@ -68,23 +68,27 @@ pub trait Backend: Send + Sync + fmt::Debug {
 
     /// Counts a request of a persona to a domain that leaves at `at`, on
     /// the day of the persona's own zone, and notes the trial of a
-    /// half-open breaker.
+    /// half-open breaker. Returns when the persona had last asked the
+    /// domain before.
     async fn dispatched(
         &self,
         persona: PersonaId,
         domain: &str,
         trial: Option<BreakerRules>,
         at: DateTime<Utc>,
-    ) -> Result<(), SchedulerError>;
+    ) -> Result<Option<DateTime<Utc>>, SchedulerError>;
 
-    /// Takes back the request [`Self::dispatched`] counted for an attempt
-    /// that was never made (the persona's context was busy, QA round
-    /// three, flows-01): it is no page of the persona's day on the domain.
+    /// Takes back the request [`Self::dispatched`] counted at `at` for an
+    /// attempt that was never made (the persona's context was busy, QA
+    /// round three, flows-01): it is no page of the persona's day on the
+    /// domain, and the persona last asked it `before`, as
+    /// [`Self::dispatched`] said.
     async fn undispatched(
         &self,
         persona: PersonaId,
         domain: &str,
         at: DateTime<Utc>,
+        before: Option<DateTime<Utc>>,
     ) -> Result<(), SchedulerError>;
 
     /// Records how an attempt of a persona on a domain ended, with the
@@ -411,17 +415,18 @@ impl Backend for StoreBackend {
         persona: PersonaId,
         domain: &str,
         at: DateTime<Utc>,
+        before: Option<DateTime<Utc>>,
     ) -> Result<(), SchedulerError> {
-        let zone = self
-            .store
-            .personas()
-            .get(persona)
-            .await?
-            .map_or_else(|| "UTC".to_owned(), |persona| persona.timezone);
-        let today = place::local_day(at, &zone);
+        let Some(known) = self.store.personas().get(persona).await? else {
+            // Its counts went with it.
+            return Ok(());
+        };
+        let day = place::local_day(at, &known.timezone);
         self.store
             .persona_domain_state()
-            .modify(persona, domain, |state| state.take_back_request(today))
+            .modify(persona, domain, |state| {
+                state.take_back_request(at, day, before);
+            })
             .await?;
         Ok(())
     }
@@ -432,7 +437,7 @@ impl Backend for StoreBackend {
         domain: &str,
         trial: Option<BreakerRules>,
         at: DateTime<Utc>,
-    ) -> Result<(), SchedulerError> {
+    ) -> Result<Option<DateTime<Utc>>, SchedulerError> {
         // The day is the persona's own: its daily cap turns at its
         // midnight.
         let zone = self
@@ -442,9 +447,14 @@ impl Backend for StoreBackend {
             .await?
             .map_or_else(|| "UTC".to_owned(), |persona| persona.timezone);
         let today = place::local_day(at, &zone);
-        self.store
+        let before = self
+            .store
             .persona_domain_state()
-            .modify(persona, domain, |state| state.record_request(at, today))
+            .modify(persona, domain, |state| {
+                let before = state.last_request_at;
+                state.record_request(at, today);
+                before
+            })
             .await?;
         if let Some(rules) = trial {
             self.store
@@ -456,7 +466,7 @@ impl Backend for StoreBackend {
                 })
                 .await?;
         }
-        Ok(())
+        Ok(before)
     }
 
     async fn record_outcome(

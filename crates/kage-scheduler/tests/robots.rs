@@ -1275,6 +1275,56 @@ async fn sessions_never_leave_a_sites_level_0_without_an_address() {
     }
 }
 
+/// F283: a request of level 0 that waits for the site's one place leaves by
+/// the address the site has when its turn comes, not by that of the scout
+/// it had before.
+#[tokio::test(start_paused = true)]
+async fn level_0_that_waited_leaves_by_the_address_of_the_scout_there_is_now() {
+    let mut world = World::new(
+        3,
+        "defaults: { pacing: patient, active_hours: ignore }\ndomains: {}\n",
+    );
+    world.script.takes(Duration::from_secs(20));
+    let ask = |path: &str| {
+        let pipeline = world.pipeline.clone();
+        let order = FetchOrder {
+            level: Level::Plain,
+            ..get(&format!("https://quiet.example/{path}"))
+        };
+        tokio::spawn(async move { pipeline.fetch(order).await.unwrap() })
+    };
+    let first = ask("a");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let waiting = ask("b");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    // The first is under way, the second waits for it.
+    assert_eq!(world.script.plain_seen().len(), 1);
+    let new = world.pipeline.replace_scout("quiet.example").await;
+    let new = new.unwrap().unwrap();
+    let before = new.previous.unwrap();
+
+    assert_eq!(first.await.unwrap().outcome, Outcome::Ok);
+    assert_eq!(waiting.await.unwrap().outcome, Outcome::Ok);
+    let exit_of = |scout: PersonaId| {
+        (0..3)
+            .map(|number| common::persona(number, true))
+            .find(|persona| persona.id == scout)
+            .unwrap()
+            .proxy_id
+    };
+    let routes: Vec<PlainRoute> = world
+        .script
+        .plain_seen()
+        .iter()
+        .map(|seen| seen.job.route)
+        .collect();
+    assert_eq!(
+        routes,
+        [before, new.scout].map(|scout| PlainRoute::Pool(exit_of(scout)))
+    );
+    world.shut_down().await;
+}
+
 /// Review of #122: the key with the most sessions for a site gives its
 /// scout where it has a persona to itself.
 #[tokio::test(start_paused = true)]
@@ -1677,6 +1727,15 @@ async fn a_turn_waits_for_a_choice_of_the_sites_scout_under_way() {
 /// A flow over `a.example` and `free.enforced.example`, whose persona
 /// becomes the scout of the second site while its turn is looked at.
 async fn flow_turned_back(world: &World, pin: Option<PersonaId>) -> (PersonaId, FetchReport) {
+    flow_as(world, pin, Priority::Sync).await
+}
+
+/// The same with a priority of its own.
+async fn flow_as(
+    world: &World,
+    pin: Option<PersonaId>,
+    priority: Priority,
+) -> (PersonaId, FetchReport) {
     let choosing = world.pipeline.choosing_scouts("enforced.example").await;
     let goto = |url: &str| FlowAction::Goto {
         human: None,
@@ -1691,6 +1750,7 @@ async fn flow_turned_back(world: &World, pin: Option<PersonaId>) -> (PersonaId, 
                 .to_vec(),
             typos: false,
         }),
+        priority,
         ..get("https://a.example/1")
     };
     let pipeline = world.pipeline.clone();
@@ -1759,6 +1819,8 @@ async fn a_turn_given_back_gives_back_the_breakers_trial() {
         assert_eq!(breaker.trial_started_at, None, "{site}");
         let state = world.backend.domain_state(id(0), site).unwrap();
         assert_eq!(state.requests_today, 0, "{site}");
+        // Nor did it ever ask: it is no reader of the site for it (F283).
+        assert_eq!(state.last_request_at, None, "{site}");
         // The next fetch is the trial.
         let next = world
             .pipeline
@@ -1811,6 +1873,27 @@ async fn a_turn_given_back_gives_back_the_visitors_seat() {
     let waited = world.now() - turned_back;
     assert!(waited < Span::minutes(1), "it waited {waited}");
     world.shut_down().await;
+}
+
+/// F283: a flow's persona that became the scout of its second site leaves
+/// the one seat of that site too, and that of the first, whose visit was to
+/// begin with the flow: whoever makes the flow next waits for neither.
+#[tokio::test(start_paused = true)]
+async fn a_flow_turned_back_gives_back_the_seat_of_every_site() {
+    const PATIENT: &str = "defaults: { pacing: patient, active_hours: ignore }\n\
+                           domains:\n  enforced.example: { robots: enforce }\n  \
+                           free.enforced.example: { robots: ignore }\n";
+    for priority in [Priority::Sync, Priority::Job] {
+        let mut world = World::new(3, PATIENT);
+        let asked_at = world.now();
+        let (scout, report) = flow_as(&world, None, priority).await;
+        assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+        assert_eq!(report.attempts.len(), 1);
+        assert_ne!(report.attempts[0].persona_id, Some(scout));
+        let waited = report.attempts[0].started_at - asked_at;
+        assert!(waited < Span::minutes(1), "{priority:?}: {waited}");
+        world.shut_down().await;
+    }
 }
 
 /// F264: a session for a site that enforces its file and has no scout is

@@ -2260,6 +2260,15 @@ impl Planner {
         }
     }
 
+    /// Ends the visit of a persona to a domain: it reads no more of it, and
+    /// its seat there is free. An attempt's own domain says so with
+    /// [`Completion::blocked`]; this is for its later sites.
+    pub fn end_visit(&mut self, persona: PersonaId, domain: &str) {
+        if let Some(cadence) = self.cadences.get_mut(&(persona, domain.to_owned())) {
+            cadence.visiting = false;
+        }
+    }
+
     /// Reports that an attempt ended at `now`. `false` for a grant the
     /// planner does not hold: it is reported once.
     pub fn complete(&mut self, grant: GrantId, now: DateTime<Utc>, completion: Completion) -> bool {
