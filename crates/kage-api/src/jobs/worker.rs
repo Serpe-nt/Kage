@@ -1591,6 +1591,10 @@ impl Runner {
             {
                 return;
             }
+            // What failed inside is over; what the job waits for is what
+            // its items say. Given back for longer as `error`, neither a
+            // cancel nor its deadline would end it (F362).
+            self.job.paused_reason.take_if(|reason| reason == "error");
         }
         let worked = match self.job.kind {
             JobKind::Batch => self.batch().await,

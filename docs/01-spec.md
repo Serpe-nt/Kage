@@ -4793,7 +4793,8 @@ so does a fetch carried on as a job (F322): a page or a flow that waits for
 its persona is taken back, one under way is finished. A job nobody works
 then (queued behind `jobs.max_running`, or paused) is claimed at once to be
 ended, past that limit, as a cancelled one is (F321): nothing of it is
-fetched any more. The items left fail with
+fetched any more. One whose last run failed inside Kage waits for its next
+try first (F362). The items left fail with
 `expired: <what it waited for>`, each its own: the reason it was given
 itself, also when its time had come and it was with the scheduler again,
 else that of the site it waits with, else
@@ -4979,8 +4980,10 @@ under way is finished, never cut, but a flow's, which stops at the step
 under way (F175). A job that nobody works when it is
 cancelled, or when its deadline comes (F321), is claimed at once to be
 ended, past `jobs.max_running`: nothing of it is fetched any more. It may
-be queued behind that limit, paused, or its worker gone. An item that ends without its page (cancelled,
-expired, failed before an attempt) ends its request with it, so that
+be queued behind that limit, paused, or its worker gone. One whose last run
+failed inside Kage waits for its next try first, half a minute, as any job
+does (F362). An item that ends without its page (cancelled, expired, failed
+before an attempt) ends its request with it, so that
 `GET /v1/results/{id}` answers `200` with what ended it (F109).
 
 **A server that stops (F39).** A page that is being read when the server

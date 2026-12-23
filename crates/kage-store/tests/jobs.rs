@@ -503,6 +503,51 @@ async fn a_job_that_is_over_waits_after_a_run_that_failed() {
     assert_eq!(over(worker, again).await, 1);
 }
 
+/// F362: as past the limit, so with a free place: the wait after a run that
+/// failed inside holds for a job that is late and for one that was
+/// cancelled. What a job waits for otherwise ends with either.
+#[tokio::test]
+async fn a_run_that_failed_is_not_repeated_at_once_for_a_job_that_is_over() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let start = now();
+    let jobs = db.store.jobs();
+    let again = start + Duration::seconds(30);
+    let worker = Uuid::now_v7();
+    let claimed = async |at: DateTime<Utc>| {
+        let taken = jobs.claim(worker, at, at + Duration::minutes(1), 5);
+        taken
+            .await
+            .unwrap()
+            .iter()
+            .map(|job| job.id)
+            .collect::<Vec<_>>()
+    };
+    let mut late = job(key.id, start, 1);
+    late.deadline = Some(start);
+    let mut cancelled = job(key.id, start + Duration::seconds(1), 1);
+    cancelled.cancel_requested = true;
+    for one in [&late, &cancelled] {
+        jobs.create(one, &[], start).await.unwrap();
+    }
+    for (reason, before) in [
+        ("no_persona", vec![late.id, cancelled.id]),
+        ("error", vec![]),
+    ] {
+        assert_eq!(claimed(start).await, [late.id, cancelled.id], "{reason}");
+        for one in [&late, &cancelled] {
+            let held = Lease::new(one.id, worker);
+            jobs.release(held, Some((again, reason))).await.unwrap();
+        }
+        let early = claimed(again - Duration::milliseconds(1)).await;
+        assert_eq!(early, before, "{reason}");
+        for id in early {
+            jobs.release(Lease::new(id, worker), None).await.unwrap();
+        }
+    }
+    assert_eq!(claimed(again).await, [late.id, cancelled.id]);
+}
+
 #[tokio::test]
 async fn the_counters_of_a_job_move_with_its_items_and_never_twice() {
     let db = TestDb::migrated().await;
