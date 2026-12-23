@@ -2912,7 +2912,8 @@ What the round's fixes, reviews and runs found:
   the display's focus as it is shown, as a window manager does, and the
   persona goes back from it once its page has the focus. Chrome still
   tells only the pointer (§10.5).
-- **F283 (low):** of F264's fix (#122's reviews): level 0 fetches queued
+- **F283 (low; fixed after 2.2.0 by the page-judging lane, but for what is
+  accepted below):** of F264's fix (#122's reviews): level 0 fetches queued
   before a site's scout changed leave by the old scout's address; a
   reader's row stays after a turn given back; a caller who leaves while a
   fetch waits for a persona that `still_reads` keeps the page and the
@@ -2923,6 +2924,14 @@ What the round's fixes, reviews and runs found:
   request's own `robots: enforce` at a `report` site can still be
   `robots_no_scout` while sessions hold every persona; a persona whose first
   fetch waits for its turn is no reader yet when a scout is chosen.
+  Level 0 that waited came right with F74 (a test holds it). A turn nobody
+  used now goes back whole: the persona's page of the day, when it last
+  asked, the breaker's trial and the seat on every site of a flow. The
+  readers of a site named by an IPv6 address are found. Accepted and
+  documented: a `409` after a wait is a page of the key's day; a request's
+  own `enforce` takes no persona from a session for its scout.
+  Accepted as they are: the odds of the last resort, and the persona whose
+  first fetch still waits.
 - **F284 (low; fixed by the CI and harness lane, but for the mouse parity
   test, which waits for the lane that has `testing/parity.ts`):** CI's
   leftovers (#120's review): `release.yaml` checks
@@ -2949,7 +2958,12 @@ What the round's fixes, reviews and runs found:
   waits its whole wall time and is never told `no_persona` with a
   `retry_at`; the first level 0 fetch under the pool costs a small pool one
   reader; `a_key_is_shown_without_its_secret` fails when the key's random
-  id contains `abab` (#123's and #125's lanes).
+  id contains `abab` (#123's and #125's lanes). The last three are done
+  after 2.2.0 by the page-judging lane: a synchronous fetch is refused
+  `no_persona` with its `retry_at` at once when every persona that may take
+  it cools or is at its daily cap until after its wall time; the reader a
+  small pool loses is documented (ADR 0013: one plain exit avoids it); the
+  test's key has a fixed id.
 - **F286 (high, security; fixed in 2.1.0 by [Serpe-nt/Kage#125](https://github.com/Serpe-nt/Kage/pull/125), [Serpe-nt/Kage#126](https://github.com/Serpe-nt/Kage/pull/126) and [Serpe-nt/Kage#127](https://github.com/Serpe-nt/Kage/pull/127)):**
   a page could stop the Chromium sidecar, from v1.0.0 to v2.0.4. The page
   opened a tab to an address that never answered. As Kage closed the

@@ -172,7 +172,10 @@ a person.** A persona that read a site from an address that also said
    `robots.txt` and never reads the site (chosen by the scout rule when the
    site has none, and its scout from then on). The scout's address is
    already the one marked for the site by its `robots.txt`, so one address
-   per site is marked, not two.
+   per site is marked, not two. In a pool without a plain exit of its own
+   the first level 0 fetch of a site therefore costs the site one reader:
+   its scout reads none of its pages at levels 1 to 3. In a small pool one
+   entry without a country avoids that.
 
 `robots.txt` and sitemaps of a level-0 request are asked for by the plain
 client from the same exit, and read from what it got, as a scout's browser's

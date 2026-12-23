@@ -68,7 +68,7 @@ working, `kage key revoke <id>` otherwise, then read what it did:
 |---|---|---|
 | Requests per minute, per key | 60 | `429 rate_limited`, `limit: requests_per_minute` |
 | Requests in flight, per key | 4 | `429 concurrency_limited`; a fetch whose client hangs up gives its slot back and leaves the queue (F128) |
-| Pages a day (UTC), per key | none | `429 budget_exhausted`; `Retry-After` is the time to midnight UTC |
+| Pages a day (UTC), per key | none | `429 budget_exhausted`; `Retry-After` is the time to midnight UTC. Every fetch that went to the scheduler is a page, whatever came of it: a `no_persona` counts, and so does a `409` after a wait. An answer from the cache, and a request refused before (a `409` at once), cost none |
 | Open jobs (queued, running, paused), per key | `jobs.max_open_per_key` 20 | `429 jobs_limited` with `open_jobs` and `max_open_jobs`; `Retry-After` a minute. The jobs the key asked for: a fetch carried on as a job (`origin: sync_overflow`) is not one of them, nor its item a waiting item |
 | Fetches carried on as jobs open (`origin: sync_overflow`), per key | `jobs.max_open_carried_per_key` 20 (at least 1) | the next `POST /v1/fetch` is `429 jobs_limited` with `open_carried` and `max_open_carried`, counted when it is accepted, before anything is fetched or spent; fetches still within `scheduler.sync_wall_time` are no jobs yet, so up to `max_open_carried_per_key + max_concurrent - 1` (23 by default) may be open; `Retry-After` a minute; wait for one to end or end it with `POST /v1/jobs/{id}/cancel` (one held by a breaker may wait up to `jobs.max_age`) |
 | Items of a key's open jobs waiting, the new job's included | `jobs.max_queued_items_per_key`, unset twice `jobs.max_items` and at least 20 000 | `429 jobs_limited` with `queued_items` and `max_queued_items`; a crawl counts its `max_pages` from its acceptance, less the pages it has begun |
@@ -396,7 +396,11 @@ domains:
   site not counted (F264): where that key puts its sessions does not move
   the draw, though other keys can raise the odds against one persona by
   opening sessions on all the others. The session whose persona is taken
-  meets one `409` and opens another.
+  meets one `409` and opens another. A request's own `enforce`
+  takes no persona so: where the policy says `report`, that request ends
+  `robots_no_scout` while sessions hold every persona that could ask, since a caller could else end another key's
+  session with a request. An operator who wants the file kept to there
+  sets `enforce` in the policy, ends a session, or adds a persona.
   For a request at level 0 the file is asked for
   by the plain client from the site's plain exit, which under the pool is
   the scout's proxy; under `egress.mode: direct` from the host, where a
@@ -494,6 +498,16 @@ nobody may read it within five minutes (every persona cooling or at its
 daily cap on the site, the night), its job is `paused` with the reason
 and the moment (`no_persona` and the end of the cooling, F130), and
 nothing of it waits in the queue of synchronous requests.
+
+A fetch is not kept waiting for nobody: when every persona that may read
+for it cools on the site or has reached its daily cap there until after
+`scheduler.sync_wall_time`, it is answered at once with `provider_error`,
+the reason `no_persona` and `retry_at`, the moment the first of them may
+read again (F285). No page was asked of the site. A fetch that was blocked
+once and has nobody for its retry waits as before, and gets a `202`.
+**Send work that may wait that long as a job** (`POST /v1/jobs`): a job's page waits, and so does a fetch that was
+carried on. A session's fetch waits for the session's persona alone, and is
+told the same way.
 
 A client that hangs up before the answer (its own timeout, a killed
 `curl`) takes its fetch out of the queue: nothing is asked of the site
