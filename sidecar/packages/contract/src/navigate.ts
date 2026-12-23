@@ -82,7 +82,7 @@ export const ScreenshotOptionsSchema = z
     full_page: z
       .boolean()
       .describe(
-        'False: the visible viewport, which no page can observe. True: the whole document, which fires `resize` in the page (once or twice); the result names that side effect.',
+        'False: the visible viewport, which no page can observe. True: the whole document, which fires `resize` in the page (once or twice); the result names that side effect. Firefox draws at most 32767 pixels a side and 472907776 in all: of a larger page the picture holds the first part, and `capture_notes` says so (F333).',
       ),
     format: ScreenshotFormatSchema.describe('Image format.'),
     quality: z
@@ -106,9 +106,21 @@ export type PaperFormat = z.infer<typeof PaperFormatSchema>;
 /** PDF request. */
 export const PdfOptionsSchema = z
   .strictObject({
-    format: PaperFormatSchema.optional().describe('Paper size; default `a4`.'),
-    landscape: z.boolean().optional().describe('Landscape orientation; default false.'),
-    print_background: z.boolean().optional().describe('Print background graphics; default true.'),
+    format: PaperFormatSchema.optional().describe(
+      'Paper size; default `a4`. Firefox ignores it, and `capture_notes` says so where it was `letter` (F340).',
+    ),
+    landscape: z
+      .boolean()
+      .optional()
+      .describe(
+        'Landscape orientation; default false. Firefox ignores it, and `capture_notes` says so where it was true (F340).',
+      ),
+    print_background: z
+      .boolean()
+      .optional()
+      .describe(
+        'Print background graphics; default true. Firefox always prints them, and `capture_notes` says so where it was false (F340).',
+      ),
   })
   .meta({
     id: 'PdfOptions',
@@ -578,6 +590,37 @@ export const SideEffectSchema = z.enum(['resize', 'beforeprint', 'afterprint']).
 });
 export type SideEffect = z.infer<typeof SideEffectSchema>;
 
+/** Which picture of the page a note is about. */
+export const NotedCaptureSchema = z.enum(['screenshot', 'pdf']).meta({
+  id: 'NotedCapture',
+  description: 'Which picture of the page a note is about.',
+});
+export type NotedCapture = z.infer<typeof NotedCaptureSchema>;
+
+/** What a capture did other than it was asked. */
+export const CaptureNoteKindSchema = z.enum(['cut', 'not_taken', 'options_ignored']).meta({
+  id: 'CaptureNoteKind',
+  description:
+    'What came of a capture. `cut`: the file holds the first part of the page, from its top left corner. `not_taken`: there is no file. `options_ignored`: the file is there, made without an option the browser cannot follow.',
+});
+export type CaptureNoteKind = z.infer<typeof CaptureNoteKindSchema>;
+
+/** Most characters of a note about a capture. */
+export const MAX_NOTE_LENGTH = 500;
+
+/** A capture that is not what was asked for, and why. */
+export const CaptureNoteSchema = z
+  .strictObject({
+    capture: NotedCaptureSchema.describe('Which capture.'),
+    kind: CaptureNoteKindSchema.describe('What came of it.'),
+    message: z.string().max(MAX_NOTE_LENGTH).describe('Why, in a sentence.'),
+  })
+  .meta({
+    id: 'CaptureNote',
+    description: 'A capture that is not what was asked for, and why.',
+  });
+export type CaptureNote = z.infer<typeof CaptureNoteSchema>;
+
 /** How an entry ended. */
 export const EntryOutcomeSchema = z
   .enum(['arrived', 'fell_back', 'link_not_found', 'result_not_found', 'blocked'])
@@ -820,12 +863,19 @@ export const PageResultSchema = z
     challenge: ChallengeSignalsSchema.describe('Bot-protection signals.'),
     screenshot: ArtifactRefSchema.nullable().describe('The screenshot file; null without one.'),
     pdf: ArtifactRefSchema.nullable().describe(
-      'The PDF file; null without one. Of the final page of a flow it may be null though one was asked for and the flow succeeded: the browser could not print the page, and `missing` says so (`print_unavailable`, since 1.13.0; the sidecar logs the details).',
+      'The PDF file; null without one. Of the final page of a flow it may be null though one was asked for and the flow succeeded: the browser could not print the page. `missing` says so (`print_unavailable`, since 1.13.0) and `capture_notes` says why (since 1.15.0).',
     ),
     side_effects: z
       .array(SideEffectSchema)
       .describe(
         'Events the captures fired in the page, in order, or may have fired, where a print was asked for and gave no file (`pdf` is null). Empty when the page could notice nothing.',
+      ),
+    capture_notes: z
+      .array(CaptureNoteSchema)
+      .max(8)
+      .optional()
+      .describe(
+        'The screenshot or PDF that is not what was asked for, and why: a full-page screenshot of a page larger than the browser draws holds the first part of it. The page itself is whole: `error` says nothing of it. Empty when there is nothing to say of one. A PDF of Firefox always has a note. A picture in another format than asked for has none: its `content_type` says so. Absent from a sidecar of before 1.15.0. Since 1.15.0 (F333).',
       ),
     error: NavigationErrorSchema.nullable().describe(
       'Why the navigation did not arrive; null when it did. Whatever was captured is still present.',

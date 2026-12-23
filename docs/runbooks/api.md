@@ -144,7 +144,10 @@ stored as artifacts for `artifacts.retention_days` (14) and named in
 `artifacts`; `GET /v1/artifacts/{id}` streams one. A screenshot is WebP
 unless `screenshot.format` says otherwise, except from a firefox persona,
 whose browser encodes PNG and JPEG only: read the artifact's
-`Content-Type`.
+`Content-Type`. `capture_notes` names a screenshot or PDF that is not what
+was asked for: Firefox draws no picture of more than 32,767 pixels a side,
+so a full-page screenshot of a larger page holds its first part (`cut`; at
+1920 pixels wide, 25,000 of its height).
 
 ### What a fetch costs, and what a request may shorten
 
@@ -309,8 +312,8 @@ answered with it: `cached: true`, `cached_at` (when the page was
 fetched), `attempts: []`. Nothing is asked of the site, no persona
 visits, the page does not count against the key's daily budget, and the
 answer comes while the site is paused or every persona sleeps. It still
-counts against the key's requests per minute. `behavior`, `console` and
-`side_effects` of such an answer are those of the visit that got the
+counts against the key's requests per minute. `behavior`, `console`,
+`side_effects` and `capture_notes` of such an answer are those of the visit that got the
 page (how far it was scrolled matters for what the document holds);
 `pacing` is the request's own, with `waited_ms: 0`.
 
@@ -908,9 +911,8 @@ A flow is a script of steps in one browser, by one persona:
   page the flow ended on, always the flow's own page. Its PDF may be
   missing though the flow succeeded (a page that keeps the print shortcut
   from the browser, a print that took too long; firefox personas): the
-  `artifacts` of that result have no `pdf`, and the sidecar's log says why
-  ("a flow ends without the PDF it asked for"). A `pdf` step that could
-  not print fails.
+  `artifacts` of that result have no `pdf`, `missing` lists it and
+  `capture_notes` says why. A `pdf` step that could not print fails.
 - A tab the flow's page opens (a link with `target=_blank`) is the flow's
   (F184): the step during which it opened names its address in
   `opened_tabs`, no later step acts on it (the persona's hand and keys stay

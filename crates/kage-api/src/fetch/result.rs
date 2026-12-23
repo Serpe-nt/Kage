@@ -521,6 +521,19 @@ pub(crate) struct XhrView {
     pub(crate) dropped: u64,
 }
 
+/// A screenshot or PDF that is not what was asked for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub(crate) struct CaptureNoteView {
+    /// `screenshot` or `pdf`.
+    pub(crate) capture: String,
+    /// `cut`: the file holds the first part of the page, from its top left
+    /// corner. `not_taken`: there is no file. `options_ignored`: the file
+    /// was made without an option the browser cannot follow.
+    pub(crate) kind: String,
+    /// Why, in a sentence.
+    pub(crate) message: String,
+}
+
 /// One entry of the browser's log.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub(crate) struct ConsoleView {
@@ -641,7 +654,7 @@ pub(crate) struct FetchResult {
     /// What was stored of the page, by kind (`dom_html`, `raw_body`,
     /// `screenshot`, `pdf`): ids for `GET /v1/artifacts/{id}`. The page a
     /// flow ended on may have no `pdf` though one was asked for and the flow
-    /// succeeded: `missing` says why.
+    /// succeeded: `missing` says so, and `capture_notes` says why.
     pub(crate) artifacts: BTreeMap<String, String>,
     /// The file the browser saved, when the site answered with one instead
     /// of a page (the reason `download`, levels 2 and 3): its bytes are
@@ -656,6 +669,11 @@ pub(crate) struct FetchResult {
     /// screenshot on chromium, `beforeprint` and `afterprint` for a PDF), or
     /// may have fired, where a print was asked for and gave no file.
     pub(crate) side_effects: Vec<String>,
+    /// The screenshot or PDF that is not what was asked for, and why. The
+    /// page itself is whole. A PDF of a firefox persona always has a note.
+    /// Empty when there is nothing to say, and for a result stored before
+    /// Kage kept these notes.
+    pub(crate) capture_notes: Vec<CaptureNoteView>,
     /// Time per phase of the last attempt.
     pub(crate) timing: TimingView,
     /// The persona of the last attempt.
@@ -1121,6 +1139,7 @@ struct VisitViews {
     side_effects: Vec<String>,
     download: Option<DownloadView>,
     missing: Vec<MissingView>,
+    capture_notes: Vec<CaptureNoteView>,
 }
 
 fn visit_of(
@@ -1165,6 +1184,15 @@ fn visit_of(
             .map(|part| MissingView {
                 what: part.what.clone(),
                 reason: part.reason.clone(),
+            })
+            .collect(),
+        capture_notes: kept
+            .capture_notes
+            .iter()
+            .map(|note| CaptureNoteView {
+                capture: note.capture.clone(),
+                kind: note.kind.clone(),
+                message: note.message.clone(),
             })
             .collect(),
     }
@@ -1256,6 +1284,7 @@ pub(crate) fn from_report(
         download: visit.download,
         missing: visit.missing,
         side_effects: visit.side_effects,
+        capture_notes: visit.capture_notes,
         timing: last.map(|last| last.timing.into()).unwrap_or_default(),
         persona: report
             .persona
@@ -1322,6 +1351,7 @@ pub(crate) fn from_stored(
         download: visit.download,
         missing: visit.missing,
         side_effects: visit.side_effects,
+        capture_notes: visit.capture_notes,
         timing: last
             .map(|attempt| attempt.timing.into())
             .unwrap_or_default(),

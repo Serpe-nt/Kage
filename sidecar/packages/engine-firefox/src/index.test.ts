@@ -9,6 +9,7 @@ import type { ClaimedOs, OpenContextRequest } from '@kage/contract';
 import {
   EngineError,
   FingerprintDocumentSchema,
+  MESSAGE_LIMITS,
   SeededRandom,
   checkBodies,
   silentLog,
@@ -62,6 +63,7 @@ import {
   type CamoufoxConfig,
   type HostFacts,
 } from './index.js';
+import { isTooLarge, pictureOf } from './picture-size.js';
 
 const require = createRequire(import.meta.url);
 
@@ -1429,6 +1431,28 @@ describe('classifyNavigationError', () => {
       code: 'navigation_failed',
       message: 'odd',
     });
+  });
+});
+
+describe('a picture larger than Firefox draws (F333)', () => {
+  it('is cut to the longest side and to what one answer of the driver holds', () => {
+    expect(pictureOf({ width: 1200, height: 40_000 })).toEqual({ width: 1200, height: 32_767 });
+    expect(pictureOf({ width: 40_000, height: 900 })).toEqual({ width: 32_767, height: 900 });
+    const kept = pictureOf({ width: 1920, height: 40_000 });
+    expect(kept).toEqual({ width: 1920, height: 25_000 });
+    // Three bytes a pixel, in base64, with room for what is around them.
+    expect(kept.width * kept.height * 4).toBeLessThan(MESSAGE_LIMITS.answer * 0.96);
+    expect(pictureOf({ width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 });
+  });
+
+  it('is told from any other failure by the words of the driver', () => {
+    for (const [words, told] of [
+      ['Cannot take screenshot larger than 32767', true],
+      ['Cannot take screenshot with more than 472907776 pixels', true],
+      ['Target page, context or browser has been closed', false],
+    ] as const) {
+      expect(isTooLarge(new Error(`Protocol error (Page.screenshot): ${words}`)), words).toBe(told);
+    }
   });
 });
 

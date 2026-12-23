@@ -79,9 +79,10 @@ describe('contract basics', () => {
     // a report that judged nothing no longer says it passed (F77). 1.13.0 adds the file a
     // browser saved (`download` of a page result, with `max_file_bytes` and `capture.file` of a
     // navigation, F225) and what a result lacks (`missing`, F266). 1.14.0 adds what draws the
-    // device of a Firefox persona (`generator` of a generate request, F63, ADR 0019). All of it
-    // is optional in a request and additional in an answer.
-    expect(CONTRACT_SEMVER).toBe('1.14.0');
+    // device of a Firefox persona (`generator` of a generate request, F63, ADR 0019). 1.15.0
+    // adds what a capture could not do as asked (`capture_notes` of a page result, F333). All
+    // of it is optional in a request and additional in an answer.
+    expect(CONTRACT_SEMVER).toBe('1.15.0');
     expect(HEALTH_PATH).toBe('/v1/health');
     expect(METRICS_PATH).toBe('/v1/metrics');
     for (const endpoint of Object.values<Endpoint>(ENDPOINTS)) {

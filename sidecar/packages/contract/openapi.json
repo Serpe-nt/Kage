@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Kage browser sidecar",
-    "version": "1.14.0",
+    "version": "1.15.0",
     "description": "Internal contract between Kage and its browser sidecars (spec §10.2). Generated from the zod schemas in sidecar/packages/contract; do not edit by hand. Regenerate with `just openapi`.",
     "license": {
       "name": "MIT OR Apache-2.0",
@@ -1329,6 +1329,40 @@
           "base64"
         ],
         "description": "How a captured body is written: as text, or base64 when it is not valid UTF-8."
+      },
+      "CaptureNote": {
+        "type": "object",
+        "properties": {
+          "capture": {
+            "description": "Which capture.",
+            "$ref": "#/components/schemas/NotedCapture"
+          },
+          "kind": {
+            "description": "What came of it.",
+            "$ref": "#/components/schemas/CaptureNoteKind"
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Why, in a sentence."
+          }
+        },
+        "required": [
+          "capture",
+          "kind",
+          "message"
+        ],
+        "additionalProperties": false,
+        "description": "A capture that is not what was asked for, and why."
+      },
+      "CaptureNoteKind": {
+        "type": "string",
+        "enum": [
+          "cut",
+          "not_taken",
+          "options_ignored"
+        ],
+        "description": "What came of a capture. `cut`: the file holds the first part of the page, from its top left corner. `not_taken`: there is no file. `options_ignored`: the file is there, made without an option the browser cannot follow."
       },
       "CaptureOptions": {
         "type": "object",
@@ -3978,6 +4012,14 @@
         ],
         "description": "Why a navigation did not arrive. `timeout`: the budget ran out. `proxy_failed`: the proxy refused, failed or could not be reached. `navigation_failed`: the browser reported a network error for the target. `aborted`: the page turned into a download or was closed, or the entry did not find its link (`behavior.entry.outcome` says so)."
       },
+      "NotedCapture": {
+        "type": "string",
+        "enum": [
+          "screenshot",
+          "pdf"
+        ],
+        "description": "Which picture of the page a note is about."
+      },
       "OpenContextRequest": {
         "type": "object",
         "properties": {
@@ -4377,7 +4419,7 @@
                 "type": "null"
               }
             ],
-            "description": "The PDF file; null without one. Of the final page of a flow it may be null though one was asked for and the flow succeeded: the browser could not print the page, and `missing` says so (`print_unavailable`, since 1.13.0; the sidecar logs the details)."
+            "description": "The PDF file; null without one. Of the final page of a flow it may be null though one was asked for and the flow succeeded: the browser could not print the page. `missing` says so (`print_unavailable`, since 1.13.0) and `capture_notes` says why (since 1.15.0)."
           },
           "side_effects": {
             "type": "array",
@@ -4385,6 +4427,14 @@
               "$ref": "#/components/schemas/SideEffect"
             },
             "description": "Events the captures fired in the page, in order, or may have fired, where a print was asked for and gave no file (`pdf` is null). Empty when the page could notice nothing."
+          },
+          "capture_notes": {
+            "description": "The screenshot or PDF that is not what was asked for, and why: a full-page screenshot of a page larger than the browser draws holds the first part of it. The page itself is whole: `error` says nothing of it. Empty when there is nothing to say of one. A PDF of Firefox always has a note. A picture in another format than asked for has none: its `content_type` says so. Absent from a sidecar of before 1.15.0. Since 1.15.0 (F333).",
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CaptureNote"
+            }
           },
           "error": {
             "anyOf": [
@@ -4943,15 +4993,15 @@
         "type": "object",
         "properties": {
           "format": {
-            "description": "Paper size; default `a4`.",
+            "description": "Paper size; default `a4`. Firefox ignores it, and `capture_notes` says so where it was `letter` (F340).",
             "$ref": "#/components/schemas/PaperFormat"
           },
           "landscape": {
-            "description": "Landscape orientation; default false.",
+            "description": "Landscape orientation; default false. Firefox ignores it, and `capture_notes` says so where it was true (F340).",
             "type": "boolean"
           },
           "print_background": {
-            "description": "Print background graphics; default true.",
+            "description": "Print background graphics; default true. Firefox always prints them, and `capture_notes` says so where it was false (F340).",
             "type": "boolean"
           }
         },
@@ -5286,7 +5336,7 @@
         "properties": {
           "full_page": {
             "type": "boolean",
-            "description": "False: the visible viewport, which no page can observe. True: the whole document, which fires `resize` in the page (once or twice); the result names that side effect."
+            "description": "False: the visible viewport, which no page can observe. True: the whole document, which fires `resize` in the page (once or twice); the result names that side effect. Firefox draws at most 32767 pixels a side and 472907776 in all: of a larger page the picture holds the first part, and `capture_notes` says so (F333)."
           },
           "format": {
             "description": "Image format.",

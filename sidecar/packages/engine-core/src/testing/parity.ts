@@ -171,6 +171,20 @@ const NO_CAPTURE: CaptureOptions = {
 };
 const DOM: CaptureOptions = { ...NO_CAPTURE, dom: true };
 
+/** How many pixels high a PNG or a baseline or progressive JPEG is. */
+function heightOf(image: Buffer): number {
+  if (image.subarray(1, 4).toString('latin1') === 'PNG') {
+    return image.readUInt32BE(20);
+  }
+  // The segments of a JPEG, up to the one that begins its frame.
+  for (let at = 2; at < image.length; at += 2 + image.readUInt16BE(at + 2)) {
+    if ([0xc0, 0xc1, 0xc2].includes(image.readUInt8(at + 1))) {
+      return image.readUInt16BE(at + 5);
+    }
+  }
+  throw new Error('no size in the picture');
+}
+
 /**
  * The recognisers Kage sends from the shipped `policies/consent-dialogs.yaml`
  * (F89), as `kage-core` writes them; a Rust test keeps the file equal to
@@ -583,6 +597,44 @@ export function defineParitySuite(subject: ParitySubject): void {
         await sleep(300);
         expect(await events('printed')).toEqual(['ready', 'beforeprint', 'afterprint']);
         expect(await events('plain')).toEqual(['ready']);
+      });
+    });
+
+    it('keeps a page taller than a picture may be, with the picture cut where the browser cannot draw it whole (F333)', async () => {
+      await withContext('tall', async (context) => {
+        for (const format of ['png', 'jpeg'] as const) {
+          const result = await go(context, named('/tall'), {
+            capture: { ...DOM, screenshot: { full_page: true, format } },
+          });
+          expect(result.error).toBeNull();
+          expect(result.dom_html).toContain('A tall page');
+          const image = await readFile(path.join(root, 'artifacts', result.screenshot?.path ?? ''));
+          const height = heightOf(image);
+          if (subject.name === 'chromium') {
+            expect(height).toBeGreaterThanOrEqual(40_000);
+          } else {
+            expect(height).toBeLessThan(40_000);
+            expect(result.capture_notes?.[0]?.message).toContain(` by ${height}`);
+          }
+          expect(result.capture_notes).toEqual(
+            subject.name === 'chromium'
+              ? []
+              : [
+                  {
+                    capture: 'screenshot',
+                    kind: 'cut',
+                    message: expect.stringContaining('it holds its first') as string,
+                  },
+                ],
+          );
+        }
+        // The same context goes on, and a page that fits is taken as ever.
+        const next = await go(context, named('/'), {
+          capture: { ...DOM, screenshot: { full_page: true, format: 'png' } },
+        });
+        expect(next.error).toBeNull();
+        expect(next.screenshot).not.toBeNull();
+        expect(next.capture_notes).toEqual([]);
       });
     });
 
@@ -7155,6 +7207,9 @@ export function defineParitySuite(subject: ParitySubject): void {
         }
         expect(run.final.result.pdf).toBeNull();
         expect(run.final.result.side_effects).toEqual(['beforeprint', 'afterprint']);
+        expect(run.final.result.capture_notes).toMatchObject([
+          { capture: 'pdf', kind: 'not_taken' },
+        ]);
         // No file will come: the next operation runs in a fresh browser.
         expect(context.worn).toContain('a print ended without its file');
       });

@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use kage_browser::contract::{ConsentReport, PageResult, ScrollEnd};
 use kage_core::domain::{
-    BehaviorDone, ConsentDone, ConsoleEntry, MissingPart, PacingApplied, SavedFile, Visit,
+    BehaviorDone, CaptureNote, ConsentDone, ConsoleEntry, MissingPart, PacingApplied, SavedFile,
+    Visit,
 };
 use kage_core::outcome::Outcome;
 
@@ -135,17 +136,36 @@ pub(super) fn of(
             .filter(|_| readable)
             .and_then(|page| page.download.as_ref())
             .map(|file| SavedFile::named(file.file_name.as_deref())),
-        missing: page
+        missing: page.filter(|_| readable).map_or_else(Vec::new, missing),
+        capture_notes: page
             .filter(|_| readable)
-            .and_then(|page| page.missing.as_deref())
-            .unwrap_or_default()
-            .iter()
-            .map(|part| MissingPart {
-                what: part.what.as_str().to_owned(),
-                reason: part.reason.as_str().to_owned(),
-            })
-            .collect(),
+            .map_or_else(Vec::new, capture_notes),
     }
+}
+
+/// What the sidecar says the page lacks of what it was asked for.
+pub(super) fn missing(page: &PageResult) -> Vec<MissingPart> {
+    page.missing
+        .iter()
+        .flatten()
+        .map(|part| MissingPart {
+            what: part.what.as_str().to_owned(),
+            reason: part.reason.as_str().to_owned(),
+        })
+        .collect()
+}
+
+/// What the sidecar says of a page's screenshot and PDF.
+pub(super) fn capture_notes(page: &PageResult) -> Vec<CaptureNote> {
+    page.capture_notes
+        .iter()
+        .flatten()
+        .map(|note| CaptureNote {
+            capture: note.capture.as_str().to_owned(),
+            kind: note.kind.as_str().to_owned(),
+            message: note.message.clone(),
+        })
+        .collect()
 }
 
 /// What an answer from the response cache keeps: the page is the one a

@@ -449,6 +449,17 @@ pub struct ConsentDone {
     pub layer: Option<u8>,
 }
 
+/// A screenshot or PDF that is not what was asked for (spec §10.2, F333).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaptureNote {
+    /// `screenshot` or `pdf`.
+    pub capture: String,
+    /// `cut`, `not_taken` or `options_ignored`.
+    pub kind: String,
+    /// Why, in a sentence.
+    pub message: String,
+}
+
 /// One entry of the browser's log (spec §10.2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConsoleEntry {
@@ -556,6 +567,9 @@ pub struct Visit {
     /// answered, and why (F266).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<MissingPart>,
+    /// The screenshot or PDF that is not what was asked for, and why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capture_notes: Vec<CaptureNote>,
 }
 
 impl Visit {
@@ -567,6 +581,7 @@ impl Visit {
             && self.side_effects.is_empty()
             && self.download.is_none()
             && self.missing.is_empty()
+            && self.capture_notes.is_empty()
     }
 
     /// The log entries a result keeps of what a browser logged: the first
@@ -649,10 +664,10 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        ArtifactEncoding, ArtifactKind, ArtifactRef, BehaviorDone, ConsoleEntry, ContentHash,
-        FetchRecord, Header, InvalidContentHash, MAX_CONSOLE_ENTRIES, MAX_CONSOLE_TEXT_BYTES,
-        MissingPart, PacingApplied, PersonaSummary, REDACTED_COOKIE, RobotsVerdict, SavedFile,
-        Timing, Visit, redact_set_cookie,
+        ArtifactEncoding, ArtifactKind, ArtifactRef, BehaviorDone, CaptureNote, ConsoleEntry,
+        ContentHash, FetchRecord, Header, InvalidContentHash, MAX_CONSOLE_ENTRIES,
+        MAX_CONSOLE_TEXT_BYTES, MissingPart, PacingApplied, PersonaSummary, REDACTED_COOKIE,
+        RobotsVerdict, SavedFile, Timing, Visit, redact_set_cookie,
     };
     use crate::domain::{ClaimedOs, Engine};
     use crate::ids::{ArtifactId, PersonaId, RequestId, ResultId};
@@ -882,6 +897,11 @@ mod tests {
                 what: "pdf".to_owned(),
                 reason: "print_unavailable".to_owned(),
             }],
+            capture_notes: vec![CaptureNote {
+                capture: "screenshot".to_owned(),
+                kind: "cut".to_owned(),
+                message: "the page is too tall".to_owned(),
+            }],
         };
         assert!(!visit.is_empty());
         let stored = serde_json::to_value(&visit).unwrap();
@@ -916,15 +936,17 @@ mod tests {
             "side_effects",
             "download",
             "missing",
+            "capture_notes",
         ] {
             let mut one = Visit::default();
             match part {
                 "pacing" => one.pacing.clone_from(&visit.pacing),
                 "behavior" => one.behavior.clone_from(&visit.behavior),
                 "console" => one.console = Some(Vec::new()),
+                "side_effects" => one.side_effects.clone_from(&visit.side_effects),
                 "download" => one.download = Some(SavedFile::default()),
                 "missing" => one.missing.clone_from(&visit.missing),
-                _ => one.side_effects.clone_from(&visit.side_effects),
+                _ => one.capture_notes.clone_from(&visit.capture_notes),
             }
             assert!(!one.is_empty(), "{part}");
         }

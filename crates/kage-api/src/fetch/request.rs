@@ -395,7 +395,9 @@ pub(crate) enum ScreenshotFormatField {
 pub(crate) struct ScreenshotField {
     /// False, the default: the visible viewport, which no page can
     /// observe. True: the whole document, which fires `resize` in the page
-    /// on chromium; the result names that side effect.
+    /// on chromium; the result names that side effect. Firefox draws at
+    /// most 32767 pixels a side: of a larger page the picture holds the
+    /// first part, and `capture_notes` of the result says so.
     #[serde(default)]
     pub(crate) full_page: bool,
     /// The image format; WebP unless said. A firefox persona's browser
@@ -425,13 +427,17 @@ pub(crate) enum PaperFormatField {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PdfField {
-    /// The paper size.
+    /// The paper size. A firefox persona's browser ignores it: its page has
+    /// the size of the persona's screen, and `capture_notes` of the result
+    /// says so.
     #[serde(default)]
     pub(crate) format: PaperFormatField,
-    /// Landscape orientation.
+    /// Landscape orientation. Ignored by a firefox persona's browser, as
+    /// `format` is.
     #[serde(default)]
     pub(crate) landscape: bool,
-    /// Print background graphics.
+    /// Print background graphics. A firefox persona's browser always
+    /// does, and it is said so where it was false.
     #[serde(default = "yes")]
     pub(crate) print_background: bool,
 }

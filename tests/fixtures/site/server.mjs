@@ -1002,6 +1002,9 @@ ${
   '/opener/new': (_req, res) => html(res, OPENER_NEW_PAGE),
   '/launch.html': (_req, res) => html(res, LAUNCH_PAGE.replace('<html lang="en">', '<html lang="de">')),
   '/cached.html': (_req, res) => html(res, page('Cached', '<h1>Cached for ten minutes</h1>'), { 'cache-control': 'max-age=600' }),
+  // Taller than any picture Firefox draws (F333).
+  '/tall': (_req, res) =>
+    html(res, page('Tall', '<div style="height: 40000px">A tall page</div>')),
   // A document of more characters than one read brings back.
   '/long-document': (_req, res) =>
     html(
