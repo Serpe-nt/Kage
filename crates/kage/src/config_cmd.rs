@@ -108,6 +108,20 @@ fn proxies(config: &Config, static_proxies: usize) -> serde_json::Value {
             plain_exits.join(", ")
         ));
     }
+    // By name: where a list is served is a secret.
+    let sources = kage_proxy::list_sources(config);
+    let undeclared: Vec<&str> = sources
+        .iter()
+        .filter(|source| source.country.is_none())
+        .map(|source| source.name.as_str())
+        .collect();
+    if !undeclared.is_empty() {
+        warnings.push(format!(
+            "list_url.sources without a country: {}; their proxies get no persona and serve as \
+             plain exits (level 0) only",
+            undeclared.join(", ")
+        ));
+    }
     let endpoints = kage_proxy::health::Endpoints::from_config(config);
     if config.egress.mode == EgressMode::Direct {
         warnings.push(
@@ -129,12 +143,12 @@ fn proxies(config: &Config, static_proxies: usize) -> serde_json::Value {
     // A declared list may be the operator's own proxies, which can reach
     // the operator's networks: then a name that resolves there must be
     // refused before a proxy is asked for it (spec §19, F57).
-    if static_proxies > 0
+    if (static_proxies > 0 || !sources.is_empty())
         && config.egress.mode == EgressMode::Proxies
         && !config.security.resolve_on_host
     {
         warnings.push(
-            "the declared proxy list is used without security.resolve_on_host: if any of its \
+            "a proxy list of yours is used without security.resolve_on_host: if any of its \
              proxies can reach your own networks, a page or a redirect can send a browser or \
              the http path to a name that resolves there; turn security.resolve_on_host on \
              unless every proxy is a provider's"
@@ -148,6 +162,18 @@ fn proxies(config: &Config, static_proxies: usize) -> serde_json::Value {
         "unsupported": capabilities.map(|capabilities| capabilities.unsupported()),
         "static_proxies": static_proxies,
         "plain_exits": plain_exits,
+        "list_sources": sources
+            .iter()
+            .map(|source| {
+                serde_json::json!({
+                    "name": source.name,
+                    "country": source.country,
+                    "locale": source.locale,
+                    "timezone": source.timezone,
+                    "city": source.city,
+                })
+            })
+            .collect::<Vec<_>>(),
         "health_endpoints": endpoints,
         "reputation": config.reputation.abuseipdb_key.is_some(),
         "warnings": warnings,
@@ -393,6 +419,32 @@ mod tests {
                 .unwrap()
                 .contains("whose operator sees every proxy address"),
             "{warnings:?}"
+        );
+    }
+
+    #[test]
+    fn the_lists_served_at_a_url_are_named_and_their_urls_are_not() {
+        let output = run(
+            None,
+            env(
+                &shipped_policies(),
+                &[(
+                    "KAGE__LIST_URL__SOURCES",
+                    "sources:\n  - {name: vienna, url: 'https://v.example/hidden-1', country: AT}\n  \
+                     - {name: exits, url: 'https://v.example/hidden-2'}\n",
+                )],
+            ),
+        )
+        .unwrap();
+        assert!(!output.contains("hidden") && !output.contains("v.example"));
+        let served: serde_json::Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(served["proxies"]["provider"], "list_url");
+        assert_eq!(served["proxies"]["list_sources"][0]["name"], "vienna");
+        assert_eq!(served["proxies"]["list_sources"][0]["country"], "AT");
+        let warnings = served["proxies"]["warnings"].to_string();
+        assert!(
+            warnings.contains("list_url.sources without a country: exits;"),
+            "{warnings}"
         );
     }
 

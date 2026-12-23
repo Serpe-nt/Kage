@@ -34,6 +34,7 @@ mod egress;
 mod extract;
 mod http;
 mod jobs;
+mod list_url;
 mod personas;
 mod proxies;
 mod scheduler;
@@ -64,6 +65,7 @@ pub use jobs::{
     JobsConfig, MAX_JOB_ITEMS, MAX_WEBHOOK_RETRIES, MAX_WIND_DOWN,
     MIN_DEFAULT_QUEUED_ITEMS_PER_KEY, WebhooksConfig, origin_of,
 };
+pub use list_url::{ListSource, ListSourceError, ListUrlConfig};
 pub use personas::{
     ActiveHoursConfig, ClockTime, DelayRange, GapConfig, InvalidClockTime, LANGUAGE_PLACEHOLDER,
     MAX_WARMUP_SITES, MAX_WARMUP_VISITS, PersonasConfig, SessionsConfig, VisitRange, WarmupConfig,
@@ -111,7 +113,7 @@ pub struct SecretSpec {
 }
 
 /// Every secret (spec §17).
-pub const SECRETS: [SecretSpec; 6] = [
+pub const SECRETS: [SecretSpec; 7] = [
     SecretSpec {
         key: "database.url",
         env: "KAGE__DATABASE__URL",
@@ -145,6 +147,13 @@ pub const SECRETS: [SecretSpec; 6] = [
     SecretSpec {
         key: "proxies.static_list",
         env: "KAGE__PROXIES__STATIC_LIST",
+        required: false,
+    },
+    // Where proxy lists are served: the URLs hold tokens. Required when
+    // `proxies.provider` is `list_url`.
+    SecretSpec {
+        key: "list_url.sources",
+        env: "KAGE__LIST_URL__SOURCES",
         required: false,
     },
 ];
@@ -409,6 +418,9 @@ pub struct Config {
     /// The Webshare account.
     #[serde(default)]
     pub webshare: WebshareConfig,
+    /// The proxy lists served at a URL.
+    #[serde(default)]
+    pub list_url: ListUrlConfig,
     /// IP reputation lookups.
     #[serde(default)]
     pub reputation: ReputationConfig,
@@ -665,6 +677,7 @@ impl Config {
         server::validate(&self.server).map_err(ConfigError::Invalid)?;
         proxies::validate(&self.webshare, &self.reputation, &self.proxies)
             .map_err(ConfigError::Invalid)?;
+        list_url::validate(&self.list_url).map_err(ConfigError::Invalid)?;
         http::validate(&self.http, &self.selftest, &self.engines).map_err(ConfigError::Invalid)?;
         personas::validate(
             &self.personas,
@@ -692,6 +705,11 @@ impl Config {
             self.artifacts.retention_days,
         )
         .map_err(ConfigError::Invalid)?;
+        self.provider_secret()
+    }
+
+    /// The provider the operator named has the secret it reads with.
+    fn provider_secret(&self) -> Result<(), ConfigError> {
         match self.proxies.provider {
             ProviderChoice::Webshare if self.webshare.api_key.is_none() => {
                 return Err(ConfigError::MissingSecrets(vec!["KAGE__WEBSHARE__API_KEY"]));
@@ -700,6 +718,9 @@ impl Config {
                 return Err(ConfigError::MissingSecrets(vec![
                     "KAGE__PROXIES__STATIC_LIST",
                 ]));
+            }
+            ProviderChoice::ListUrl if self.list_url.sources.is_none() => {
+                return Err(ConfigError::MissingSecrets(vec!["KAGE__LIST_URL__SOURCES"]));
             }
             _ => {}
         }
@@ -732,17 +753,21 @@ impl Config {
     }
 
     /// The proxy provider in force. `auto` resolves to Webshare when its API
-    /// key is set, else to the static list when one is set, else to none.
+    /// key is set, else to the static list when one is set, else to the
+    /// lists served at a URL when sources are set, else to none.
     pub const fn proxy_provider(&self) -> ResolvedProvider {
         match self.proxies.provider {
             ProviderChoice::Webshare => ResolvedProvider::Webshare,
             ProviderChoice::Static => ResolvedProvider::Static,
+            ProviderChoice::ListUrl => ResolvedProvider::ListUrl,
             ProviderChoice::None => ResolvedProvider::None,
             ProviderChoice::Auto => {
                 if self.webshare.api_key.is_some() {
                     ResolvedProvider::Webshare
                 } else if self.proxies.static_list.is_some() {
                     ResolvedProvider::Static
+                } else if self.list_url.sources.is_some() {
+                    ResolvedProvider::ListUrl
                 } else {
                     ResolvedProvider::None
                 }
@@ -1273,6 +1298,36 @@ urls:
         assert_eq!(provider(&[key]).unwrap(), ResolvedProvider::Webshare);
         assert_eq!(provider(&[list]).unwrap(), ResolvedProvider::Static);
         assert_eq!(provider(&[key, list]).unwrap(), ResolvedProvider::Webshare);
+        let sources = (
+            "KAGE__LIST_URL__SOURCES",
+            "sources: [{name: a, url: 'https://vendor.example/hidden'}]",
+        );
+        assert_eq!(provider(&[sources]).unwrap(), ResolvedProvider::ListUrl);
+        assert_eq!(
+            provider(&[sources, list]).unwrap(),
+            ResolvedProvider::Static
+        );
+        assert_eq!(
+            provider(&[sources, list, ("KAGE__PROXIES__PROVIDER", "list_url")]).unwrap(),
+            ResolvedProvider::ListUrl
+        );
+        assert!(matches!(
+            provider(&[list, ("KAGE__PROXIES__PROVIDER", "list_url")]),
+            Err(ConfigError::MissingSecrets(names)) if names == ["KAGE__LIST_URL__SOURCES"]
+        ));
+        // Where the lists are is a secret: never printed, never in a file's
+        // or a check's message.
+        let shown = Config::load(None, with(&[sources])).unwrap().redacted();
+        assert_eq!(shown["list_url"]["sources"], "[redacted]");
+        let refused = invalid(Config::load(
+            None,
+            with(&[(
+                "KAGE__LIST_URL__SOURCES",
+                "sources: [{url: 'https://hidden'}]",
+            )]),
+        ));
+        assert!(refused.contains("list_url.sources"), "{refused}");
+        assert!(!refused.contains("hidden"), "{refused}");
         // named
         let choose = |choice: &'static str| ("KAGE__PROXIES__PROVIDER", choice);
         assert_eq!(
@@ -1722,6 +1777,10 @@ reputation:
                     "KAGE__PROXIES__STATIC_LIST",
                     "198.51.100.10:8080:user-c41d:pass-77aa",
                 ),
+                (
+                    "KAGE__LIST_URL__SOURCES",
+                    "sources: [{name: a, url: 'https://list-e2b0.example/token-e2b0'}]",
+                ),
             ]),
         )
         .unwrap();
@@ -1734,6 +1793,7 @@ reputation:
             "abuse-key-93bd",
             "user-c41d",
             "pass-77aa",
+            "e2b0",
         ];
 
         let redacted = config.redacted();
@@ -1768,6 +1828,7 @@ reputation:
         assert!(redacted["webshare"]["api_key"].is_null());
         assert!(redacted["reputation"]["abuseipdb_key"].is_null());
         assert!(redacted["proxies"]["static_list"].is_null());
+        assert!(redacted["list_url"]["sources"].is_null());
     }
 
     #[test]
@@ -1783,6 +1844,8 @@ reputation:
                 "KAGE__REPUTATION__ABUSEIPDB_KEY",
                 // Added in M2 for the static provider.
                 "KAGE__PROXIES__STATIC_LIST",
+                // F70: where proxy lists are served.
+                "KAGE__LIST_URL__SOURCES",
             ]
         );
         for spec in SECRETS {

@@ -85,7 +85,7 @@ pub fn check(
         }
         if !place::is_zone(zone.trim()) || zone.trim() != zone {
             return Err(format!(
-                "{}: {zone:?} is not an IANA time zone, as Europe/Vienna",
+                "{} is not an IANA time zone, as Europe/Vienna",
                 key("timezone")
             ));
         }

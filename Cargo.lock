@@ -2561,6 +2561,7 @@ dependencies = [
  "axum",
  "chacha20poly1305",
  "chrono",
+ "http-body-util",
  "kage-core",
  "kage-http",
  "kage-store",

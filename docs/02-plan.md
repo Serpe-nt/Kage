@@ -1428,6 +1428,13 @@ and `CLAUDE.md` for the plain-exit rule.
   URL per source with its declared country, locale and city; plain wreq,
   https only, no redirects, a size cap, the URL never logged; list-only
   capabilities); whoever writes it notes where the guide fell short.
+  *Done (after 2.2.0):* `ListUrlProvider`, migration 0027. The list is
+  fetched from the host's own address, and the rule about it was corrected
+  with it (D60, ADR 0023). The guide did not say: that a provider's client
+  is one of the few that leave from that address, what to do when the URL
+  itself is the secret (wreq's errors name it), that a proxy may have no
+  login, whose word a list is, the operator's certificates, a cap on
+  answers, and which tests and documents name every provider. It does now.
 - **F71 (M16, first commit):** a proxy that never answered gets a
   persona once its backoff ends, because `backoff_expired` makes it
   `degraded` and usable; generate only for a proxy with one successful

@@ -669,8 +669,9 @@ pub(crate) struct ProxyAdminView {
     /// The proxy's id.
     #[schema(value_type = String, format = Uuid)]
     pub(crate) id: ProxyId,
-    /// `webshare`, `static` (the operator's declared list) or `host` (the
-    /// host's own connection under `egress.mode: direct`).
+    /// `webshare`, `static` (the operator's declared list), `list_url` (a
+    /// list served at a URL) or `host` (the host's own connection under
+    /// `egress.mode: direct`).
     pub(crate) provider: String,
     /// Its address.
     pub(crate) host: String,

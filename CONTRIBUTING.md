@@ -161,10 +161,11 @@ this plan", is the source):
 A provider is where the pool's list of proxies comes from, and, when the
 vendor offers it, who replaces a burned proxy, keeps a log of replaced
 proxies, reports the account and counts the traffic (spec §7.1, ADR 0013).
-Kage ships two: `WebshareProvider` (everything) and `StaticListProvider`,
-the operator's declared list (lists only). **A vendor with no API needs no
-provider**: its proxies run as a declared list
-(`docs/runbooks/proxies.md`, "A declared list"). Write a provider when the
+Kage ships three: `WebshareProvider` (everything), `StaticListProvider`,
+the operator's declared list, and `ListUrlProvider`, a list a vendor serves
+at a URL (both list only). **A vendor with no API needs no provider**: its
+proxies run as a declared list, or as a list at a URL when it has a
+download link (`docs/runbooks/proxies.md`). Write a provider when the
 vendor's API brings what a list cannot: replacement, a replaced log, the
 account, traffic stats.
 
@@ -257,22 +258,40 @@ impl ProxyProvider for <Vendor>Provider {
 What the module must hold to:
 
 - **HTTP through wreq only**, plain (no browser emulation), with an honest
-  `User-Agent`, never through a proxy, never following a redirect to
-  another host, and to an `https` root (plain `http` only to localhost,
-  for a mock).
+  `User-Agent`, never through a proxy (`no_proxy()`, which also ignores a
+  proxy named in the environment), and to an `https` root (plain `http`
+  only to localhost, for a mock). A redirect never leaves the host; where
+  the URL itself is the secret, none is followed at all.
+- **It leaves from the host's own address**, as a provider may (ADR 0023).
+  It is one of the few clients that do: add its file to the list in
+  `crates/kage/tests/direct_calls.rs` and its row to "What leaves from the
+  host's own address" in `docs/runbooks/proxies.md`. It asks the vendor and
+  nobody else; a client for anything else is the owner's decision.
+- **The operator's own certificates**: take `http.ca_file`'s anchors as the
+  two others do (`kage_http::client::public_roots_and`), or the provider
+  fails behind a proxy that inspects TLS.
+- **A cap on every answer** that is read whole.
 - **The vendor's limits, kept from below**: a `crate::rate::TokenBucket`
   per limit under the documented rate, `Retry-After` honoured on a 429,
   reads retried, and **a request that changes something never sent twice**
   after a failure that may have applied it
   (`ProviderError::OutcomeUnknown`).
 - **Typed errors**: `Transport` for no answer, `Unauthorized` for a refused
-  key, `RateLimited` once the retries are spent, `Status` with the vendor's
+  key, `RateLimited` once the retries are spent (both name the list, for a
+  provider that reads several), `Status` with the vendor's
   code, `Decode` for an answer its documentation does not describe,
   `QuotaExhausted` and `Busy` for a replacement the vendor refuses.
   `Unsupported` only for what `capabilities` says is not offered.
 - **No credential anywhere it could be read**: not in a log line, a
   `Debug` output or an error's text. `Secret` holds credentials; write
-  `Debug` by hand.
+  `Debug` by hand. **wreq's errors name the URL**: when it holds a token,
+  say what kind of failure it was in words of your own and drop the error;
+  a vendor's error text may repeat the token too.
+- **A proxy without a login**: when the vendor lets the host in by its
+  address, `username` and `password` are both empty, never one of them.
+- **Whose word is the list?** `list_is_the_operators_own` is `false` by
+  default: a list less than half as long as the pool is then not believed.
+  Only a list the operator writes answers `true`.
 - **Identity**: does the vendor *state* where an address is (Kage then
   trusts the geo lookup and the vendor's country is a fallback, as for
   Webshare), or does the operator *declare* it (as for a list)? That is
@@ -283,12 +302,19 @@ What the module must hold to:
 - `ProxyProviderKind::<Vendor>` in `crates/kage-core/src/domain/proxy.rs`,
   with its stable name, and its arm in `declares_identity`; a migration
   that adds the name to the `proxies.provider` check constraint
-  (`crates/kage-store/migrations/`), then `just sqlx-prepare`.
+  (`crates/kage-store/migrations/`), then `just sqlx-prepare`; and the new
+  name in the documentation of the admin API's `provider`
+  (`crates/kage-api/src/admin.rs`), then `just openapi` and the API
+  client's `schema.ts` (`tests/api-client`).
 - `ProviderChoice::<Vendor>` and `ResolvedProvider::<Vendor>` in
   `crates/kage-core/src/config/proxies.rs`, and whether `auto` may pick it.
 - The arm in `kage_proxy::provider::capabilities_of` and in
   `Pool::from_config`.
 - `pub use` of the provider in `provider/mod.rs` and `lib.rs`.
+- The tests that name every provider or secret fail until yours is in them:
+  the secret table and the provider's choice in
+  `crates/kage-core/src/config.rs`, the redaction test beside them, and
+  `kage config check`'s (`crates/kage/src/config_cmd.rs`).
 
 ### 4. Its configuration section
 
@@ -297,7 +323,10 @@ A `<Vendor>Config` in `crates/kage-core/src/config/` with
 the section's `validate` (an API root that carries a key must be `https`).
 Its key is a secret: a `SecretSpec` in `SECRETS` (`config.rs`), set only by
 `KAGE__<VENDOR>__API_KEY` or `_FILE`, refused in the configuration file.
-Every non-secret key goes into `deploy/kage.example.yaml`.
+Every non-secret key goes into `deploy/kage.example.yaml` at its default,
+which a test compares, and the secret into its header, into
+`deploy/compose.yaml` and into `docs/runbooks/rotating-keys.md`. A secret
+need not be a key: `list_url.sources` holds URLs.
 
 ### 5. The mock
 

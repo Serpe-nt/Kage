@@ -99,7 +99,8 @@ until curl --silent --fail http://127.0.0.1:8080/readyz > /dev/null; do sleep 5;
 
 `dev-secrets.sh` writes random local secrets to `deploy/.env`, which git
 ignores. Under `direct`, **every site you fetch sees your address**. For a
-proxy pool, set `KAGE_WEBSHARE_API_KEY` or `KAGE_STATIC_LIST_FILE` instead
+proxy pool, set `KAGE_WEBSHARE_API_KEY`, `KAGE_STATIC_LIST_FILE` or
+`KAGE_LIST_SOURCES_FILE` instead
 ([below](#where-requests-leave-from)). Without the warm-up line, a new
 persona first spends a few hours reading popular neutral sites, as a new
 household browser would.
@@ -183,8 +184,9 @@ to four personas stand for the host, placed where a lookup finds it or at
 browser and client goes through Kage's forwarder, so the SSRF guard and the
 byte count always hold.
 
-With `proxies.provider: auto`, Kage takes Webshare when its key is set and a
-declared list otherwise; `kage config check` says which, and what it can't
+With `proxies.provider: auto`, Kage takes Webshare when its key is set, else a
+declared list, else the lists your vendor serves at a URL
+(`KAGE_LIST_SOURCES_FILE`); `kage config check` says which, and what it can't
 do. Webshare places each persona where a geo lookup finds its address and
 replaces a burned address automatically, within a monthly budget. A declared
 list is one `host:port:username:password:country[:locale]` per line, or YAML

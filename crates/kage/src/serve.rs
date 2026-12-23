@@ -1157,8 +1157,9 @@ async fn start_proxy_pool(
             .len();
         if stored == 0 {
             tracing::warn!(
-                "no proxy provider is configured (KAGE__WEBSHARE__API_KEY or \
-                 KAGE__PROXIES__STATIC_LIST): the proxy pool is empty and nothing can be fetched"
+                "no proxy provider is configured (KAGE__WEBSHARE__API_KEY, \
+                 KAGE__PROXIES__STATIC_LIST or KAGE__LIST_URL__SOURCES): the proxy pool is empty and nothing can be \
+                 fetched"
             );
             return Ok(Started {
                 tasks: Vec::new(),
@@ -1237,6 +1238,18 @@ fn warn_of_plain_exits(config: &Config) {
             entries = ?plain,
             "entries of the declared proxy list name no country: they get no persona and serve as \
              plain exits (level 0) only"
+        );
+    }
+    let plain: Vec<String> = kage_proxy::list_sources(config)
+        .into_iter()
+        .filter(|source| source.country.is_none())
+        .map(|source| source.name)
+        .collect();
+    if !plain.is_empty() {
+        tracing::warn!(
+            sources = ?plain,
+            "sources of list_url.sources name no country: their proxies get no persona and serve \
+             as plain exits (level 0) only"
         );
     }
 }

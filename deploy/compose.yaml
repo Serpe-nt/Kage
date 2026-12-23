@@ -128,6 +128,10 @@ services:
       # read-only below and read again at every sync. Unset, no list (an
       # empty value counts as not set).
       KAGE__PROXIES__STATIC_LIST_FILE: ${KAGE_STATIC_LIST_FILE:+/run/kage/static-list}
+      # Proxy lists a vendor serves at a URL (docs/runbooks/proxies.md): the
+      # file KAGE_LIST_SOURCES_FILE names, mounted read-only below. Read at
+      # start; the lists themselves are read again at every sync.
+      KAGE__LIST_URL__SOURCES_FILE: ${KAGE_LIST_SOURCES_FILE:+/run/kage/list-sources}
       # The forwarder (follow-up F10): the one proxy every persona's browser
       # and http client is given. The sidecars reach it by the service name
       # on the compose network; it is never published on the host. The
@@ -160,6 +164,11 @@ services:
       - type: bind
         source: ${KAGE_STATIC_LIST_FILE:-/dev/null}
         target: /run/kage/static-list
+        read_only: true
+      # The same for KAGE_LIST_SOURCES_FILE: its URLs open the lists.
+      - type: bind
+        source: ${KAGE_LIST_SOURCES_FILE:-/dev/null}
+        target: /run/kage/list-sources
         read_only: true
     mem_limit: 1g
     cpus: 2

@@ -17,8 +17,9 @@
 //! | [`rate_limits`] | a 429 with `Retry-After` is waited out before the next request (not applicable to a provider without an API) |
 //! | [`typed_errors`] | what the capabilities say is unsupported answers `Unsupported` with the kind and the operation, nothing else does; a refused key is `Unauthorized`; a source that cannot be read is the provider's typed error for it |
 //!
-//! Subjects: the Webshare provider against `MockWebshare` and the declared
-//! list over a file must pass every rule; a provider written to break each
+//! Subjects: the Webshare provider against `MockWebshare`, the declared
+//! list over a file and the lists served at a URL against a server of the
+//! test's own must pass every rule; a provider written to break each
 //! rule once must make every rule report. A contributor adds a subject for
 //! a new provider: a [`World`] over a mock written from the provider's
 //! documentation (`CONTRIBUTING.md`, "Adding a proxy provider").
@@ -41,7 +42,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, TimeZone, Utc};
 use common::{MASTER_KEY_BYTES, MockWebshare, PROXY_PASS, PROXY_USER, TestDb, WEBSHARE_TOKEN};
 use kage_core::alert::MemoryAlertSink;
-use kage_core::config::{ProxiesConfig, WebshareConfig};
+use kage_core::config::{ListSource, ListUrlConfig, ProxiesConfig, WebshareConfig};
 use kage_core::domain::{
     HealthFailure, Proxy, ProxyHealth, ProxyProviderKind, ProxyScheme, ProxyState, ReplaceReason,
 };
@@ -51,9 +52,9 @@ use kage_core::secret::{SealedSecret, Secret};
 use kage_core::seed::Seed;
 use kage_proxy::machine::{ExitObservation, ProbeReport};
 use kage_proxy::{
-    Capabilities, Clock, CredentialCipher, ManualClock, Operation, Pool, PoolParts, PoolRules,
-    ProviderError, ProviderProxy, ProxyProvider, ReplaceSpec, ReplaceState, ReplaceTicket,
-    ReplacedProxy, ReplacementOutcome, StaticListProvider, WebshareProvider,
+    Capabilities, Clock, CredentialCipher, ListUrlProvider, ManualClock, Operation, Pool,
+    PoolParts, PoolRules, ProviderError, ProviderProxy, ProxyProvider, ReplaceSpec, ReplaceState,
+    ReplaceTicket, ReplacedProxy, ReplacementOutcome, StaticListProvider, WebshareProvider,
 };
 use serde_json::json;
 use wiremock::matchers::any;
@@ -820,6 +821,131 @@ impl World for DeclaredWorld {
     }
 }
 
+/// What a vendor's list server holds: the proxies' addresses and lines, and
+/// the answers that come before the list, `(status, Retry-After)`.
+#[derive(Default)]
+struct ServedState {
+    lines: Vec<(String, String)>,
+    first: Vec<(u16, u64)>,
+}
+
+struct ServedResponder(Arc<Mutex<ServedState>>);
+
+impl Respond for ServedResponder {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let mut state = self.0.lock().unwrap();
+        if let Some((status, seconds)) = state.first.pop() {
+            // The body and a header repeat the URL, as a server may.
+            return ResponseTemplate::new(status)
+                .insert_header("Retry-After", seconds.to_string().as_str())
+                .insert_header("Location", request.url.as_str())
+                .set_body_string(format!("not for {}", request.url));
+        }
+        let lines: Vec<&str> = state.lines.iter().map(|(_, line)| line.as_str()).collect();
+        ResponseTemplate::new(200).set_body_string(lines.join("\r\n"))
+    }
+}
+
+/// A list served at a URL that holds a token.
+struct ServedWorld {
+    _server: MockServer,
+    state: Arc<Mutex<ServedState>>,
+    next: AtomicU32,
+    provider: Arc<ListUrlProvider>,
+}
+
+/// What opens the made-up list.
+const LIST_OPENER: &str = "made-up-list-opener";
+
+impl ServedWorld {
+    fn provider_at(root: &str) -> ListUrlProvider {
+        let source = ListSource {
+            name: "vendor".to_owned(),
+            url: Secret::new(format!("{root}/{LIST_OPENER}/proxies.txt?t={LIST_OPENER}")),
+            country: Some("AT".parse().unwrap()),
+            locale: Some("de-AT".to_owned()),
+            timezone: None,
+            city: Some("Vienna".to_owned()),
+        };
+        let config = ListUrlConfig {
+            requests_per_minute: 60_000,
+            timeout: HumanDuration::from_secs(5),
+            ..ListUrlConfig::default()
+        };
+        ListUrlProvider::new(vec![source], &config, None).unwrap()
+    }
+
+    async fn start() -> Box<dyn World> {
+        let server = MockServer::start().await;
+        let state = Arc::new(Mutex::new(ServedState::default()));
+        Mock::given(any())
+            .respond_with(ServedResponder(Arc::clone(&state)))
+            .mount(&server)
+            .await;
+        let provider = Arc::new(Self::provider_at(&server.uri()));
+        Box::new(Self {
+            _server: server,
+            state,
+            next: AtomicU32::new(1),
+            provider,
+        })
+    }
+}
+
+impl World for ServedWorld {
+    fn provider(&self) -> Arc<dyn ProxyProvider> {
+        self.provider.clone()
+    }
+
+    fn list(&self, count: u32) {
+        for _ in 0..count {
+            let n = self.next.fetch_add(1, Ordering::SeqCst);
+            let host = format!("198.51.100.{n}");
+            let line = format!("{host}:8080:user-served-{n}:pass-served-{n}");
+            self.state.lock().unwrap().lines.push((host, line));
+        }
+    }
+
+    fn take_first(&self) -> Option<String> {
+        let mut state = self.state.lock().unwrap();
+        (!state.lines.is_empty()).then(|| state.lines.remove(0).0)
+    }
+
+    fn replace_first_by_itself(&self) -> Option<String> {
+        None
+    }
+
+    fn complete_replacements(&self) {}
+
+    fn fail_next_replacement(&self) {}
+
+    fn rate_limit_next(&self, seconds: u64) -> bool {
+        self.state.lock().unwrap().first.push((429, seconds));
+        true
+    }
+
+    fn refuse_key(&self) -> bool {
+        self.state.lock().unwrap().first.push((403, 0));
+        true
+    }
+
+    fn unreadable(&self) -> Option<Unreadable> {
+        Some((
+            Arc::new(Self::provider_at("http://127.0.0.1:9")),
+            |error| matches!(error, ProviderError::Transport(_)),
+            "Transport",
+        ))
+    }
+
+    fn secrets(&self) -> Vec<String> {
+        let last = self.next.load(Ordering::SeqCst);
+        (1..last)
+            .flat_map(|n| [format!("user-served-{n}"), format!("pass-served-{n}")])
+            .chain([LIST_OPENER.to_owned()])
+            .collect()
+    }
+}
+
 /// What the broken provider's "API" holds.
 #[derive(Debug, Default)]
 struct BrokenState {
@@ -1041,6 +1167,11 @@ async fn the_webshare_provider_conforms() {
 #[tokio::test(flavor = "current_thread")]
 async fn the_declared_list_conforms() {
     assert_conforms(|| Box::pin(std::future::ready(DeclaredWorld::start()))).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_lists_served_at_a_url_conform() {
+    assert_conforms(|| Box::pin(ServedWorld::start())).await;
 }
 
 /// A provider that breaks each rule once is caught by each rule: the
