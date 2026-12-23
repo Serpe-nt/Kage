@@ -939,8 +939,8 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   }
 
   windowOrigin(): Point {
-    // The window sits at the display's origin; the position a page reads
-    // is the fingerprint's.
+    // The window sits at the display's origin, and a page reads the same
+    // (`shownWindow`, F298).
     return { x: 0, y: 0 };
   }
 

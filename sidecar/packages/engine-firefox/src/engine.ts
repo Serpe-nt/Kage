@@ -248,7 +248,7 @@ export class FirefoxEngine implements Engine {
       browser = await firefox.launchPersistentContext(paths.userData, {
         executablePath: CAMOUFOX_WRAPPER,
         headless: false,
-        // No viewport override: the window is the fingerprint's.
+        // No viewport override: the window is the plan's.
         viewport: null,
         timeout: LAUNCH_TIMEOUT_MS,
         firefoxUserPrefs: { ...plan.preferences },

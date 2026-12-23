@@ -359,8 +359,9 @@ persona has it ask for a site's files itself (it is its own scout).
    sent back on every session open. The sidecar MUST apply it
    deterministically, and applies it as far as the engine's browser reads
    it: on firefox the keys the pinned build declares `removed` and the two
-   privacy signals are left out (§10.3), so that a document generated for
-   one build opens unchanged on the next.
+   privacy signals are left out, and the window is put where that build can
+   show it (§10.3), so that a document generated for one build opens
+   unchanged on the next.
 4. **wreq profile.** Kage maps (engine, browser_major, claimed_os) to a
    wreq-util profile (`kage_http::profile::resolve`). An exact match is the
    profile of the same major, among the newest eight majors wreq-util ships
@@ -440,8 +441,9 @@ persona has it ask for a site's files itself (it is its own scout).
 - A firefox persona claims Windows or macOS and is made inside the
   browser (Camoufox), from a configuration that is generated once from the
   persona's seed, persisted whole in the fingerprint document and applied
-  unchanged on every open. M5 measured it on Camoufox 152.0.4-beta.30
-  under the same bar, extended by what only measuring shows: the font
+  on every open by the same rules, as far as the pinned build can show it
+  (§10.3). M5 measured it on Camoufox 152.0.4-beta.30 under the same bar,
+  extended by what only measuring shows: the font
   families a line of text measures differently in, and the WebGL strings
   and parameters, read in the window, every kind of iframe and an
   `OffscreenCanvas` of a dedicated and of a blob worker. Every value is
@@ -485,7 +487,9 @@ persona has it ask for a site's files itself (it is its own scout).
   personas volume, which Kage deletes after `personas.upgrade_backup_days`
   (7). The way back within that window is
   `docs/runbooks/upgrading-an-engine.md`; `--allow-downgrade` is never
-  used.
+  used. A fix may change what stored personas show, once, and only by the
+  owner's decision: the place of the Firefox window (F298, 2026-12-23;
+  §10.3) is such a one. The stored document stays as it is.
 
 ### 6.3 Lifecycle
 
@@ -1827,15 +1831,19 @@ plan from that document. The plan sends the build only what it reads: the
 keys its `properties.json` declares `removed` are left out, and
 `navigator.doNotTrack` and `navigator.globalPrivacyControl` are never
 applied (the generator draws them, and a stock Firefox sends neither
-signal unless its user turns it on). Its preferences reach the build at
-startup through `CAMOU_PREFS` and through the driver: the persona's
-Firefox UI locale (`intl.locale.requested`, from a table per country
-checked against the build's locales, so that `Intl` and the browser's own
-messages speak the persona's language), WebGPU where Firefox 156 has it
-(Windows, and macOS claims whose graphics card is Apple's), and the memory
-cache and compression dictionaries as in stock. The launcher's `launchOptions` is not called: it
-is not reproducible, points fontconfig at a directory the pinned build
-does not have, and depends on ua-parser-js (ADR 0008). Language, time
+signal unless its user turns it on). The window is placed and sized as the
+pinned build can show it (`shownWindow`, engine-firefox; F298, F302; owner
+decision, 2026-12-23). This holds for every persona from its next start;
+its document keeps the recorded window. The
+plan's preferences reach the build at startup through `CAMOU_PREFS` and
+through the driver: the persona's Firefox UI locale
+(`intl.locale.requested`, from a table per country checked against the
+build's locales, so that `Intl` and the browser's own messages speak the
+persona's language), WebGPU where Firefox 156 has it (Windows, and macOS
+claims whose graphics card is Apple's), and the memory cache and
+compression dictionaries as in stock. The launcher's `launchOptions` is not
+called: it is not reproducible, points fontconfig at a directory the pinned
+build does not have, and depends on ua-parser-js (ADR 0008). Language, time
 zone and position come from the open request (`geoip` is never used),
 `humanize` stays off (the shared behavior engine drives input), no addon
 is loaded, and autoplay is Firefox's own default (the 156 build ships it;

@@ -49,6 +49,7 @@ import {
   profileMajor,
   profilePaths,
   readArchiveEntry,
+  shownWindow,
   upgradeFingerprint,
   validateConfig,
   webgpuPreferences,
@@ -591,6 +592,9 @@ describe('what Kage asks the generator for (spec §6.1)', () => {
   });
 });
 
+/** The keys of a configuration that place the window and size it. */
+const WINDOW_KEYS = ['window.screenX', 'window.screenY', 'window.outerWidth', 'window.outerHeight'];
+
 describe('launchPlan', () => {
   it('is a pure function of the document, the request and the host', () => {
     const document = generate('windows');
@@ -614,6 +618,11 @@ describe('launchPlan', () => {
     );
     expect(plan.config).toMatchObject({
       ...sent,
+      // The window alone is put where the build can show it (below).
+      'window.screenX': 0,
+      'window.screenY': 0,
+      'window.outerWidth': 1600,
+      'window.outerHeight': 900,
       'locale:language': 'de',
       'locale:region': 'DE',
       'locale:all': 'de-DE, de, en',
@@ -623,8 +632,8 @@ describe('launchPlan', () => {
       'geolocation:accuracy': 35,
     });
     expect(plan.layout).toBe('de');
-    // The display holds the screen and a maximized window that is larger than it.
-    expect(plan.display).toEqual({ width: 1616, height: 916, depth: 24 });
+    // The display is the screen: no window is wider than it.
+    expect(plan.display).toEqual({ width: 1600, height: 900, depth: 24 });
     expect(plan.proxy).toEqual({
       server: 'http://203.0.113.10:6540',
       username: 'u',
@@ -739,9 +748,9 @@ describe('launchPlan', () => {
       for (const key of Object.keys(plan.config)) {
         expect(host.removedProperties.has(key), key).toBe(false);
       }
-      // What stays is what was generated: the document is not touched.
+      // What stays is what was generated, but for the window's place and size.
       for (const [key, value] of Object.entries(plan.config)) {
-        if (key in config) {
+        if (key in config && !WINDOW_KEYS.includes(key)) {
           expect(value, key).toEqual(config[key]);
         }
       }
@@ -749,6 +758,77 @@ describe('launchPlan', () => {
     // The generator's records say DNT "1" for every persona; the sample
     // must hold one, or this test proves nothing.
     expect(generatedOf(generate('windows')).config['navigator.doNotTrack']).toBe('1');
+  });
+
+  it('puts the window of every persona where the build shows one, and leaves its document alone (F298)', () => {
+    let moved = 0;
+    let narrowed = 0;
+    for (const os of ['windows', 'macos'] as const) {
+      for (const [width, height] of SCREEN_CLASSES[os]) {
+        for (let n = 0; n < 12; n += 1) {
+          const document = generateFingerprint(
+            {
+              seed: seedOf(n),
+              claimed_os: os,
+              languages: LANGUAGES,
+              screen: {
+                min_width: width,
+                max_width: width,
+                min_height: height,
+                max_height: height,
+              },
+            },
+            host,
+          );
+          const stored = structuredClone(document);
+          const { config, display } = launchPlan(document, request(document), host, '/p/page.pdf');
+          const recorded = generatedOf(document).config;
+          const label = `${os} ${width}x${height} ${n}`;
+          expect(config['window.screenX'], label).toBe(0);
+          expect(config['window.screenY'], label).toBe(0);
+          expect(config['window.outerWidth'], label).toBe(
+            Math.min(recorded['window.outerWidth'] as number, width),
+          );
+          expect(config['window.outerHeight'], label).toBeLessThanOrEqual(height);
+          expect(display, label).toEqual({ width, height, depth: 24 });
+          expect(document, label).toEqual(stored);
+          moved += recorded['window.screenX'] === 0 && recorded['window.screenY'] === 0 ? 0 : 1;
+          narrowed += config['window.outerWidth'] === recorded['window.outerWidth'] ? 0 : 1;
+        }
+      }
+    }
+    // The sample holds windows the rule changes, or it would prove nothing.
+    expect(moved).toBeGreaterThan(0);
+    expect(narrowed).toBeGreaterThan(0);
+  }, 60_000);
+
+  it('changes the size of a window wider than its screen, and of no other (F298, F302)', () => {
+    const shown = (outerWidth: number, outerHeight: number, x = 0, y = 0) => {
+      const config = shownWindow({
+        'screen.width': 1920,
+        'screen.height': 1080,
+        'window.outerWidth': outerWidth,
+        'window.outerHeight': outerHeight,
+        'window.screenX': x,
+        'window.screenY': y,
+      });
+      expect([config['window.screenX'], config['window.screenY']]).toEqual([0, 0]);
+      return [config['window.outerWidth'], config['window.outerHeight']];
+    };
+    // Maximized, with a border of 8 pixels: what it covers without one.
+    expect(shown(1936, 1048, -8, -8)).toEqual([1920, 1032]);
+    expect(shown(1936, 1056, 1912, -8)).toEqual([1920, 1040]);
+    // As wide as the screen, and smaller, anywhere.
+    expect(shown(1920, 1040)).toEqual([1920, 1040]);
+    expect(shown(1280, 700, 300, 120)).toEqual([1280, 700]);
+    // Spread over two screens: no border accounts for its width.
+    expect(shown(3000, 1000)).toEqual([1920, 984]);
+    // A document that says nothing of the window gets its place alone.
+    expect(shownWindow({ 'screen.width': 1920 })).toEqual({
+      'screen.width': 1920,
+      'window.screenX': 0,
+      'window.screenY': 0,
+    });
   });
 
   it('starts the browser in the interface language a person of the persona’s country installs', () => {
