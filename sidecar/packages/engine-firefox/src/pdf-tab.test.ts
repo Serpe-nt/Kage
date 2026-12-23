@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FirefoxContext, type FirefoxContextParts } from './context.js';
 import type { PageProcess } from './page-processes.js';
 import { makePrintDir, printDirName } from './print-dir.js';
+import type { PrintWatch } from './print-watch.js';
 
 /** A tab the driver reports as it closes, which it keeps as `kept`. */
 const closedPage = (kept: object) =>
@@ -569,6 +570,50 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
       expect(context.worn).toContain('is gone, and its page may still print');
     },
   );
+
+  it('are told of to a print that waits for its images where one opened and went unreported (F345)', async () => {
+    await run(false, true);
+    const { watch } = context as unknown as { watch: PrintWatch };
+    browser.closes = false;
+    browser.unreported = [{}];
+    browser.opens();
+    expect([watch.hidden, watch.lapsed]).toEqual([true, false]);
+    browser.unreported = [];
+    expect([watch.hidden, watch.lapsed]).toEqual([false, true]);
+  });
+
+  it('are told of a tab that went even once it can print nothing more (F345)', async () => {
+    await run(false, true);
+    const { watch } = context as unknown as { watch: PrintWatch };
+    const tabs = context as unknown as { goneTabsPrintNoMore(): Promise<boolean> };
+    expect(await tabs.goneTabsPrintNoMore()).toBe(true);
+    expect(watch.lapsed).toBe(false);
+    browser.opens();
+    expect(await tabs.goneTabsPrintNoMore()).toBe(true);
+    // A print it began may still wait for an image.
+    expect(watch.lapsed).toBe(true);
+  });
+
+  it('take the time that readies the page off the time for its images (F356)', async () => {
+    await run(false, true);
+    const { printer } = context as unknown as { printer: { print(ms?: number): Promise<Buffer> } };
+    const given: (number | undefined)[] = [];
+    printer.print = (ms) => {
+      given.push(ms);
+      return Promise.resolve(Buffer.from(''));
+    };
+    Object.assign(context, {
+      goneTabsPrintNoMore: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        return true;
+      },
+    });
+    await context.pdf({}, 5_000);
+    await context.pdf({});
+    expect(given[0]).toBeLessThanOrEqual(4_801);
+    expect(given[0]).toBeGreaterThan(2_000);
+    expect(given[1]).toBeUndefined();
+  });
 
   it('print nothing where one goes while the page is waited for to have the keys', async () => {
     await run(false, true, 'job');

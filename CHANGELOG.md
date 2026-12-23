@@ -239,6 +239,12 @@ version's date is the day, in UTC, its tag was made.
   `pdf.format`, `pdf.landscape` and `pdf.print_background: false` have no
   effect on them. The PDF itself is as before; `capture_notes` now says so
   (`options_ignored`), and the documents are corrected.
+- **A page whose print loads an image of its own gets its PDF from Firefox
+  (F345).** Where that image took some hundred milliseconds the visit
+  failed. The PDF now waits for it, up to 16 s; where the image never comes
+  the page is kept without its PDF, and `capture_notes` says why. Where the
+  page or a frame wrote itself anew, or a tab opened and went, such a page
+  still gets no PDF and the visit fails, as before.
 - **A former provider's proxy is no longer the new provider's business
   (F343).** After a change of `proxies.provider` the new provider was asked
   to replace addresses it does not have, and a replacement the former one

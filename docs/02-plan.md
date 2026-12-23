@@ -3215,9 +3215,8 @@ The release review of the browser side (2026-12-22, the same commits):
   answer, the persona rests on the new document before the first turn of the
   wheel, as on any page.
 - **F340 (medium, the documents and the note fixed after 2.2.0, the paper to
-  come):** a PDF printed by
-  Firefox has a page of the persona's screen (1440 by 810 points at 1920 by
-  1080), where the runbook said A4. Camoufox gives the printing device the
+  come):** a PDF printed by Firefox has a page of the persona's screen (1440
+  by 810 points at 1920 by 1080), where the runbook said A4. Camoufox gives the printing device the
   size of `screen.width` and `screen.height`, too, so the paper preferences
   have no effect. The Firefox captures lane corrected the documents, and
   the result says with every PDF of Firefox that `format` and `landscape`
@@ -3227,6 +3226,17 @@ The release review of the browser side (2026-12-22, the same commits):
   after the persona fixes, with the full self-test. Firefox's own
   header and footer (title, address, page number, date) stay, as a person
   gets them.
+- **F345 (medium, fixed by the Firefox captures lane, after 2.2.0):** a page
+  whose print styles load an image of their own got no PDF from Firefox
+  where the image took a while (3 of 3 at 500 ms): the visit failed and the
+  browser was replaced. Firefox makes the print's file only once the image
+  came, and the engine judged 20 ms after the page answered. It now waits
+  up to 16 s, in a flow no longer than its caller does. It takes no file
+  where a document may have printed unheard, before the keys or since: one
+  that stopped listening, went without saying that it still did, or does not
+  answer, and a tab that went. Where the image never comes the visit
+  is kept without the PDF and with the reason (`capture_notes`), and the
+  browser is still replaced.
 - **F346 (medium, fixed; in 2.2.0 and earlier):** in Firefox the print of a
   tab that was open before could be taken for the PDF of the page asked for.
   While such a print may still come, the PDF is refused now and the browser

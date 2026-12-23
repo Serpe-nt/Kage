@@ -150,7 +150,9 @@ so a full-page screenshot of a larger page holds its first part (`cut`; at
 1920 pixels wide, 25,000 of its height). A PDF from Firefox has pages of the
 size of the persona's screen, whatever `pdf.format` and `pdf.landscape` ask
 for, and always says so (`options_ignored`); ask for a Chrome persona
-(`persona.engines: [chromium]`) where the paper matters.
+(`persona.engines: [chromium]`) where the paper matters. `not_taken` says
+that there is no file, and why: the rest of the page is there, and asking
+again may bring it.
 
 ### What a fetch costs, and what a request may shorten
 

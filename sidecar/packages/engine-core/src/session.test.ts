@@ -4643,12 +4643,15 @@ describe('a page that stops answering (F103)', () => {
     // The flow's step was refused before its keys; its final page's print
     // reached the browser, which wrote no file.
     let asked = 0;
+    const waits: (number | undefined)[] = [];
     Object.assign(driver, {
-      pdf: () => {
+      pdf: (_options: object, imagesMs?: number) => {
         asked += 1;
+        waits.push(imagesMs);
         return Promise.reject(
           asked === 1
-            ? new PrintUnavailable('the print before it is still running')
+            ? // What a page holds up itself fails a step too (F345).
+              new PrintUnavailable('the print before it is still running', false, true)
             : new PrintUnavailable('no file came', asked === 2),
         );
       },
@@ -4663,6 +4666,7 @@ describe('a page that stops answering (F103)', () => {
     const events: FlowEvent[] = [];
     await on.flow(
       {
+        timeout_ms: 20_000,
         actions: [
           { action: 'goto', url: site('/a') },
           { action: 'pdf', options: {} },
@@ -4686,10 +4690,29 @@ describe('a page that stops answering (F103)', () => {
       capture_notes: [{ capture: 'pdf', kind: 'not_taken', message: 'no file came' }],
     });
     expect(final?.result.dom_html).toContain('A page');
+    // No print of a flow waits for its images past what its caller waits (F345).
+    expect(waits).toHaveLength(2);
+    for (const wait of waits) {
+      expect(wait).toBeGreaterThan(0);
+      expect(wait).toBeLessThanOrEqual(24_000);
+    }
     // A navigation of its own is asked for again by its caller, whole.
     await expect(navigate(on, site('/b'), { capture: wanted })).rejects.toBeInstanceOf(
       PrintUnavailable,
     );
+    // Not where the page itself holds its print up: no other try does
+    // better, and the page is kept (F345).
+    Object.assign(driver, {
+      pdf: () => Promise.reject(new PrintUnavailable('its image did not come', true, true)),
+    });
+    expect(await navigate(on, site('/b'), { capture: wanted })).toMatchObject({
+      status: 200,
+      error: null,
+      pdf: null,
+      side_effects: ['beforeprint', 'afterprint'],
+      capture_notes: [{ capture: 'pdf', kind: 'not_taken', message: 'its image did not come' }],
+      missing: [{ what: 'pdf', reason: 'print_unavailable' }],
+    });
   });
 
   it('says that a file answered where Firefox went on to it by itself, and ends every request’s files (F225)', async () => {

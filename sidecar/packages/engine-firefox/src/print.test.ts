@@ -99,6 +99,8 @@ interface Printing {
   readonly given?: 'up' | 'half';
   /** How much later than its `beforeprint` its file comes. */
   readonly fileAfter?: number;
+  /** Its page answers before the file is there: the print loads images of its own (F345). */
+  readonly loads?: boolean;
   /** Its file was gone before it could be opened. */
   readonly missed?: boolean;
 }
@@ -113,9 +115,12 @@ class FakeBrowser implements BrowserPrints, PrintClock {
   readonly heard: number[] = [];
   deaf = false;
   strangers = false;
+  lapsed = false;
+  hidden = false;
   private clock = 0;
   private due: { at: number; run: () => void }[] = [];
   private count = 0;
+  private unheard = false;
   private held: (PrintedFile | null)[] | null = null;
   private events: PrintEvent[] = [];
   private answersAt = 0;
@@ -146,12 +151,16 @@ class FakeBrowser implements BrowserPrints, PrintClock {
     this.later(print.after, () => {
       if (print.of !== 'unheard') {
         this.heard.push(this.date());
+      } else {
+        this.unheard = true;
       }
       if (print.of === undefined) {
         this.events.push({ at: this.date(), inKey: print.inKey ?? false });
       }
       const fileAfter = print.fileAfter ?? 0;
-      this.answersAt = Math.max(this.answersAt, this.clock + fileAfter);
+      if (print.loads !== true) {
+        this.answersAt = Math.max(this.answersAt, this.clock + fileAfter);
+      }
       if (print.given === 'up') {
         return;
       }
@@ -178,6 +187,8 @@ class FakeBrowser implements BrowserPrints, PrintClock {
 
   arm = () => {
     this.log.push('arm');
+    // As a document is asked that dropped its listeners.
+    this.lapsed ||= this.unheard;
     return Promise.resolve(true);
   };
   files = () => this.count;
@@ -320,7 +331,18 @@ describe('whose print a PDF is (F262)', () => {
       { ...PAGE, given: 'up' },
       { data: 'the frame', after: 12, of: 'frame' },
     ],
-    'the page’s own print dies and nothing else comes': [{ ...PAGE, given: 'up' }],
+    'another page prints while the page’s own print waits for its images': [
+      { ...PAGE, loads: true, fileAfter: 3_000 },
+      { data: 'another page', after: 500, of: 'frame', fileAfter: 100 },
+    ],
+    'one nobody heard of lands while the page’s own print waits for its images': [
+      { ...PAGE, loads: true, fileAfter: 3_000 },
+      { data: 'another page', after: 500, of: 'unheard' },
+    ],
+    'the page prints itself while its print waits for its images': [
+      { ...PAGE, loads: true, fileAfter: 3_000 },
+      { data: 'its own', after: 500, fileAfter: 100 },
+    ],
     'the page’s own print dies and an unheard one lands': [
       { ...PAGE, given: 'up', fileAfter: 400 },
       { data: 'another page', after: 200, of: 'unheard' },
@@ -344,6 +366,122 @@ describe('whose print a PDF is (F262)', () => {
     await expect(printed(printer)).rejects.toBeInstanceOf(PrintUnavailable);
     expect(presses()).toBe(1);
   });
+
+  it.each([0, 500, 3_000])(
+    'is the page’s where its print loads an image for %d ms (F345)',
+    async (fileAfter) => {
+      const { browser, printer } = printing([{ ...PAGE, loads: true, fileAfter, takes: 100 }]);
+      expect(await printed(printer)).toBe('the page');
+      expect(browser.now()).toBeGreaterThanOrEqual(fileAfter);
+      expect(printer.worn).toBeNull();
+    },
+  );
+
+  it('is none within its time where its image never answers, and the browser is replaced (F345)', async () => {
+    const { browser, printer, presses } = printing([{ ...PAGE, loads: true, given: 'up' }]);
+    await expect(printed(printer)).rejects.toMatchObject({
+      message: expect.stringMatching(/made no file within 1[56]\d{3} ms/) as string,
+      sent: true,
+      began: true,
+    });
+    expect(browser.now()).toBeLessThanOrEqual(18_000 + 100);
+    // Its file may still come: the browser is one to replace, and prints
+    // nothing before that is known.
+    expect(printer.worn).toContain('ended without its file');
+    await expect(printed(printer)).rejects.toThrow('still running');
+    expect(presses()).toBe(1);
+  });
+
+  it.each([
+    ['as the wait begins', 2],
+    ['once the file is there', 3],
+  ])(
+    'is nobody’s where a tab does not answer while the print waits for its images, %s (F345)',
+    async (_when, silent) => {
+      const { browser, printer } = printing([{ ...PAGE, loads: true, fileAfter: 500 }]);
+      let nth = 0;
+      browser.arm = () => {
+        nth += 1;
+        return Promise.resolve(nth !== silent);
+      };
+      await expect(printed(printer)).rejects.toThrow(/a tab did not answer.*is not certain/);
+      expect(printer.worn).toContain('is not certain');
+    },
+  );
+
+  it('is nobody’s where a tab is there that cannot be asked, while the print waits for its images (F345)', async () => {
+    const { browser, printer } = printing([{ ...PAGE, loads: true, fileAfter: 500 }]);
+    browser.hidden = true;
+    await expect(printed(printer)).rejects.toThrow(/a tab did not answer.*is not certain/);
+  });
+
+  it('is nobody’s where the page’s print waits for its images, and one nobody heard of before the keys may still do so (F345)', async () => {
+    const { browser, printer } = printing([{ ...PAGE, loads: true, fileAfter: 8_000 }]);
+    browser.begins({
+      data: 'a receipt',
+      after: 0,
+      of: 'unheard',
+      loads: true,
+      fileAfter: 4_000,
+    });
+    await browser.wait(50);
+    await expect(printed(printer)).rejects.toThrow(/may have printed unheard.*is not certain/);
+    // A page whose own print has its file at once is not held to it.
+    const at = printing([PAGE]);
+    at.browser.begins({
+      data: 'a receipt',
+      after: 0,
+      of: 'unheard',
+      loads: true,
+      fileAfter: 4_000,
+    });
+    await at.browser.wait(50);
+    expect(await printed(at.printer)).toBe('the page');
+  });
+
+  it('waits for the print before it no longer than for images (F345)', async () => {
+    const { browser, printer, presses } = printing([{ ...PAGE, loads: true, given: 'up' }]);
+    const within = (ms: number) => withInputGrant(new InputGrant(), () => printer.print(ms));
+    await expect(within(4_000)).rejects.toMatchObject({ sent: true });
+    const began = browser.now();
+    await expect(within(3_000)).rejects.toThrow('the print before it is still running');
+    expect(browser.now() - began).toBeLessThanOrEqual(3_100);
+    expect(presses()).toBe(1);
+  });
+
+  it('waits for the images of a print no longer than it is told, and then says nothing of another browser (F345)', async () => {
+    const { browser, printer } = printing([{ ...PAGE, loads: true, given: 'up' }]);
+    await expect(
+      withInputGrant(new InputGrant(), () => printer.print(4_000)),
+    ).rejects.toMatchObject({ sent: true, began: false });
+    expect(browser.now()).toBeLessThanOrEqual(4_200);
+    expect(printer.worn).toContain('ended without its file');
+  });
+
+  it.each(['lapsed', 'hidden', 'silent'] as const)(
+    'leaves the browser one to replace after a file that may be another print’s, seen as %s (F345)',
+    async (how) => {
+      // The page's print is over without its file, and a file comes then.
+      const { browser, printer } = printing([{ ...PAGE, loads: true, fileAfter: 6_000 }]);
+      await expect(
+        withInputGrant(new InputGrant(), () => printer.print(4_000)),
+      ).rejects.toMatchObject({ sent: true });
+      if (how === 'silent') {
+        browser.arm = () => Promise.resolve(false);
+      } else {
+        Object.assign(browser, { [how]: true });
+      }
+      await browser.wait(10_000);
+      expect(printer.worn).toContain('ended without its file');
+      // The same file, where every document was heard, ends the wait.
+      const clean = printing([{ ...PAGE, loads: true, fileAfter: 6_000 }]);
+      await expect(
+        withInputGrant(new InputGrant(), () => clean.printer.print(4_000)),
+      ).rejects.toMatchObject({ sent: true });
+      await clean.browser.wait(10_000);
+      expect(clean.printer.worn).toBeNull();
+    },
+  );
 
   it('is nobody’s where the page goes as it is printed', async () => {
     const { browser, printer } = printing([PAGE]);
@@ -518,7 +656,7 @@ describe('the prints of one browser, one after another (F252, the reviews of #11
       await new Promise((resolve) => setImmediate(resolve));
     }
     expect(browser.now()).toBeGreaterThanOrEqual(120_000);
-    expect(printer.lost).toContain('began no print within 120000 ms');
+    expect(printer.lost).toContain('made no file of a print within 120000 ms');
     expect(printer.worn).toBe(printer.lost);
     await expect(printed(printer)).rejects.toBeInstanceOf(PrintUnavailable);
     expect(presses()).toBe(1);

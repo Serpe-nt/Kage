@@ -863,7 +863,7 @@ export const PageResultSchema = z
     challenge: ChallengeSignalsSchema.describe('Bot-protection signals.'),
     screenshot: ArtifactRefSchema.nullable().describe('The screenshot file; null without one.'),
     pdf: ArtifactRefSchema.nullable().describe(
-      'The PDF file; null without one. Of the final page of a flow it may be null though one was asked for and the flow succeeded: the browser could not print the page. `missing` says so (`print_unavailable`, since 1.13.0) and `capture_notes` says why (since 1.15.0).',
+      'The PDF file; null without one. It may be null though one was asked for and nothing else failed: of the final page of a flow where the browser could not print it, and of a page whose print waited for an image that did not come (F345). `missing` says so (`print_unavailable`, since 1.13.0) and `capture_notes` says why (since 1.15.0).',
     ),
     side_effects: z
       .array(SideEffectSchema)

@@ -54,10 +54,12 @@ export class EngineError extends Error {
 export class PrintUnavailable extends EngineError {
   /**
    * @param sent whether the print was asked of the browser all the same: the page may have seen its events (the third review of #116).
+   * @param began whether the page's own print is known to have begun and only its file did not come, for so long that what the page loads for its print is taken to hold it up, in another browser too (F345).
    */
   constructor(
     message: string,
     readonly sent = false,
+    readonly began = false,
   ) {
     super('internal', message);
   }

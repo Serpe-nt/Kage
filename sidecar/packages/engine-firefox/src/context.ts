@@ -268,6 +268,8 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   private printer: PdfPrinter | null = null;
   /** How many tabs the browser opened since the prints are listened to, less those known to print nothing more. */
   private openedTabs = 0;
+  /** How many of the tabs that opened since then are gone and known to print nothing more: one of their prints may still wait for images (F345). */
+  private settledTabs = 0;
   /** Why this browser is to be replaced, whatever its printer says. */
   private spent: string | null = null;
 
@@ -350,7 +352,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     });
     page.on('console', (message) => {
       const text = message.text();
-      if (this.watch?.tells(text) === true) {
+      if (PrintWatch.tells(text)) {
         return;
       }
       this.console.add({
@@ -537,6 +539,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
       return false;
     }
     this.openedTabs -= gone;
+    this.settledTabs += gone;
     return true;
   }
 
@@ -549,6 +552,11 @@ export class FirefoxContext implements EngineContext, SessionDriver {
         this.parts.printDir,
         () => this.current,
         () => this.foreignTab(),
+        () => {
+          const others = this.parts.otherTabs(this.current);
+          return others === null || others.length >= this.parts.context.pages().length;
+        },
+        () => this.settledTabs + this.goneTabs() > 0,
       );
     } catch (error) {
       const why = error instanceof Error ? error.message.split('\n')[0] : String(error);
@@ -560,6 +568,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     }
     this.watch = watch;
     this.openedTabs = 0;
+    this.settledTabs = 0;
     // Through the gate, as every key of the persona's: a `pdf` step whose
     // time ran out presses nothing once its grant is revoked (review of #96).
     this.printer = new PdfPrinter(watch, async (sent) => {
@@ -914,9 +923,12 @@ export class FirefoxContext implements EngineContext, SessionDriver {
    * No option is followed: a page is as large as the persona's screen,
    * with backgrounds, whatever is asked (F340). What was asked for and
    * ignored is said.
+   *
+   * @param imagesMs how long the print may wait for images of its own (F345); the print's own time by default.
    */
   async pdf(
     options: PdfOptions,
+    imagesMs?: number,
   ): Promise<{ data: Buffer; sideEffects: SideEffect[]; ignored?: string }> {
     if (this.printer === null || this.spent !== null) {
       // A tab that did not close, for one, may print (F280).
@@ -924,6 +936,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
         'a PDF is asked for in a tab kept from before, and whose prints this browser runs is not certain';
       throw new PrintUnavailable(this.spent);
     }
+    const asked = performance.now();
     const [quiet] = await Promise.all([
       this.goneTabsPrintNoMore(),
       // One the page opened may be in front without the session knowing of it
@@ -938,7 +951,9 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     if (!quiet) {
       throw this.mayStillPrint();
     }
-    const data = await this.printer.print();
+    const data = await this.printer.print(
+      imagesMs === undefined ? undefined : imagesMs - (performance.now() - asked),
+    );
     return {
       data,
       sideEffects: ['beforeprint', 'afterprint'],

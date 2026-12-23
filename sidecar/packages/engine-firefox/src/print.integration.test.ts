@@ -62,7 +62,23 @@ const refusal = (prints: number, own: number, files: number) =>
 const UNHEARD =
   'a page before this one, or a frame in a process of its own, may have printed unheard: whose file Firefox wrote is not certain, so none is taken';
 
+/** The same where the page's own print began and has no file: the page before did not say that it went (F345). */
+const LAPSED =
+  'the page’s print waits for its images, and another document may have printed unheard: whose file Firefox wrote is not certain, so none is taken';
+
+/** Why the browser is replaced where a print began and no file came. */
+const AWAITED =
+  'a print ended without its file, which Firefox may still write beside the next one’s';
+
 const FRAME = '<iframe src="/inner"></iframe>';
+
+/** What makes a print load an image of its own, which answers after so many milliseconds. */
+const printImage = (after: string) =>
+  `<style>@media print { h1 { background-image: url(/image?${after}) } }</style>`;
+
+/** A receipt of one page, whose print loads an image too. */
+const RECEIPT =
+  '<p>receipt<style>@media print { p { background-image: url(http://print.localhost/image?500) } }</style>';
 
 /** A page that prints itself with nine pages, tells the server so, and is held up for 3 s as it does; `?leave` sends its tab on first. */
 const HELD = JSON.stringify(
@@ -97,6 +113,80 @@ const PAGES: Readonly<Record<string, string>> = {
     4,
     "asPrinted(() => { stall(location.search.includes('long') ? 4000 : 400); document.documentElement.remove(); });",
   ),
+  // Its print loads an image the page does not: "/image?500" answers after
+  // 500 ms, "/image?never" never ends (F345).
+  ...Object.fromEntries(
+    ['0', '500', '3000', 'never'].map((after) => [
+      `/image-${after}`,
+      page(4, 4, '', printImage(after)),
+    ]),
+  ),
+  // The same with a frame, which hears of the page's print too.
+  '/image-framed': page(4, 4, '', `${printImage('500')}${FRAME}`),
+  // As it is printed, and its print waits for an image: a frame writes itself
+  // anew, so that nobody hears it, and prints a receipt; `?gone` takes it
+  // away then, `?on` sends it on before its file is there.
+  '/receipt-meanwhile': page(
+    9,
+    4,
+    `const frame = document.createElement('iframe'); document.body.prepend(frame);
+     asPrinted(() => setTimeout(() => {
+       const inner = frame.contentDocument; inner.open(); inner.write('<p>receipt'); inner.close();
+       setTimeout(() => { frame.contentWindow.print(); if (location.search === '?gone') setTimeout(() => frame.remove(), 100); if (location.search === '?on') frame.src = '/inner'; }, 100);
+     }, 300));`,
+    printImage('3000'),
+  ),
+  // The same at once, before the wait for the page's file begins. The receipt has an
+  // image of its own, so that its file comes while the page's is waited for.
+  '/receipt-at-once': page(
+    9,
+    4,
+    `const frame = document.createElement('iframe'); document.body.prepend(frame);
+     asPrinted(() => setTimeout(() => {
+       const inner = frame.contentDocument; inner.open(); inner.write(${JSON.stringify(RECEIPT)}); inner.close();
+       frame.contentWindow.print();
+     }, 0));`,
+    printImage('3000'),
+  ),
+  // The same as the page loads, long before the keys: the receipt's image
+  // takes 4 s; `?gone` takes the frame away at once.
+  '/receipt-before': page(
+    9,
+    4,
+    `const frame = document.createElement('iframe'); document.body.prepend(frame);
+     const inner = frame.contentDocument; inner.open(); inner.write(${JSON.stringify(RECEIPT.replace('500', '4000'))}); inner.close();
+     setTimeout(() => { frame.contentWindow.print(); document.body.dataset.printed = ''; if (location.search === '?gone') setTimeout(() => frame.remove(), 100); }, 100);`,
+    printImage('9000'),
+  ),
+  // As advertisements do while the page is printed: one frame goes, one comes,
+  // one moves on, one moves within its page, and one may run no script.
+  '/image-busy': page(
+    4,
+    4,
+    `const [gone, moves, within] = document.querySelectorAll('iframe');
+     asPrinted(() => setTimeout(() => {
+       gone.remove(); moves.src = '/inner?next'; within.contentWindow.location.hash = 'a';
+       const come = document.createElement('iframe'); come.src = '/inner?come'; come.style = 'position:absolute;top:0'; document.body.append(come);
+       void come.contentDocument.title;
+     }, 500));
+     const early = document.createElement('iframe'); early.src = '/inner?early'; early.style = 'position:absolute;top:0'; document.body.append(early);
+     early.contentDocument.title = 'touched before its page came';`,
+    `${printImage('3000')}${FRAME.repeat(3)}<iframe sandbox src="/inner"></iframe><iframe src="http://frame.localhost/inner"></iframe>`,
+  ),
+  // The same with a tab the click opened, whose site has not answered, so
+  // that the driver never reports it: it is printed and closed.
+  '/tab-at-once': page(
+    9,
+    4,
+    `let other; onclick = () => { other = open('/withheld'); };
+     asPrinted(() => {
+       other.document.write(${JSON.stringify(RECEIPT)}); other.document.close(); other.print(); other.close();
+       navigator.sendBeacon('/receipt-printed');
+     });`,
+    printImage('3000'),
+  ),
+  // Prints itself with nine pages and an image that takes 3 s.
+  '/prints-slowly': page(9, 4, 'setTimeout(() => call(), 300);', printImage('3000')),
   // Prints itself just after the keys.
   '/echo': page(
     2,
@@ -288,6 +378,29 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
         });
         return;
       }
+      if (url.pathname === '/image') {
+        if (url.search === '?never') {
+          // A byte a second and no end: Firefox gives a silent connection up
+          // 5 s after the machine's network changed, as when a container ends.
+          response.writeHead(200, { 'content-type': 'image/svg+xml' });
+          const more = setInterval(() => response.write(' '), 1_000);
+          response.on('close', () => {
+            clearInterval(more);
+          });
+        } else {
+          setTimeout(
+            () => {
+              response.writeHead(200, {
+                'content-type': 'image/svg+xml',
+                'cache-control': 'no-store',
+              });
+              response.end('<svg xmlns="http://www.w3.org/2000/svg" width="3" height="3"/>');
+            },
+            Number(url.search.slice(1)),
+          );
+        }
+        return;
+      }
       response.writeHead(body === undefined ? 404 : 200, {
         'content-type': url.pathname.endsWith('.js') ? 'text/javascript' : 'text/html',
         ...(url.searchParams.has('cookie') ? { 'set-cookie': 'own=1; Path=/' } : {}),
@@ -455,11 +568,127 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
       expect(await load(context, 'asked', { pdf: true, tab: 'job' })).toBe(4);
       await load(context, 'late?isolated', { tab: 'job' });
       const printed = await load(context, 'gone?slow', { pdf: true, tab: 'job' });
-      expect([refusal(1, 1, 0), UNHEARD]).toContain(printed);
+      // Its print has begun and has no file, as one that waits for an image. The
+      // page before may still be held up by its own, and has not said that it went.
+      expect([null, UNHEARD, LAPSED]).toContain(printed);
       // Its next request gets another browser.
-      expect(context.worn).toBe(printed);
+      expect(context.worn).toBe(printed ?? AWAITED);
     });
   });
+
+  it.each(['image-0', 'image-500', 'image-3000', 'image-framed', 'image-busy'])(
+    'is the page’s, where its print loads an image of its own: %s (F345)',
+    async (address) => {
+      await withContext(async (context) => {
+        expect(await load(context, address, { pdf: true })).toBe(4);
+        expect(context.worn).toBeNull();
+      });
+    },
+  );
+
+  it.each(['meanwhile', 'meanwhile?gone', 'meanwhile?on', 'at-once'])(
+    'is never that of a frame that prints unheard while the page’s print waits for its image (%s, F345)',
+    async (when) => {
+      await withContext(async (context) => {
+        const printed = await load(context, `receipt-${when}`, { pdf: true });
+        expect(printed).toEqual(expect.stringContaining('is not certain'));
+        expect(context.worn).toBe(printed);
+      });
+    },
+  );
+
+  it.each(['', '?gone'])(
+    'is never that of a frame that printed unheard before the keys, and whose print waits for an image, too (receipt-before%s, F345)',
+    async (how) => {
+      await withContext(async (context) => {
+        asked = [];
+        const printed = await load(context, `receipt-before${how}`, { pdf: true, restMs: 400 });
+        expect(printed).toEqual(expect.stringContaining('may have printed unheard'));
+        // Both prints asked for their image.
+        expect(asked.filter((what) => what === '/image')).toHaveLength(2);
+        expect(context.worn).toBe(printed);
+      });
+    },
+  );
+
+  it('is never that of such a frame of the page before in the same tab (F345)', async () => {
+    await withContext(async (context) => {
+      await load(context, 'asked', { pdf: true, tab: 'job' });
+      asked = [];
+      await load(context, 'receipt-before', { tab: 'job', restMs: 400 });
+      const printed = await load(context, 'image-3000', { pdf: true, tab: 'job' });
+      expect(printed).toEqual(expect.stringContaining('may have printed unheard'));
+      expect(asked.filter((what) => what === '/image')).toHaveLength(2);
+    });
+  });
+
+  it('is never that of such a frame of the page a flow left (F345)', async () => {
+    await withContext(async (context) => {
+      asked = [];
+      const events: FlowEvent[] = [];
+      await context.flow(
+        {
+          actions: [
+            { action: 'goto', url: 'http://print.localhost/receipt-before' },
+            { action: 'wait_for', selector: 'body[data-printed]' },
+            { action: 'goto', url: 'http://print.localhost/image-3000' },
+            { action: 'pdf', options: {} },
+          ],
+          capture: capture(false),
+        },
+        env(),
+        (event) => events.push(event),
+      );
+      expect(events.at(-2)).toMatchObject({
+        action: 'pdf',
+        ok: false,
+        error: expect.stringContaining('may have printed unheard') as string,
+      });
+      expect(asked.filter((what) => what === '/image')).toHaveLength(2);
+    });
+  });
+
+  it('is none, with the reason, where the image of the print never comes, and the page is kept (F345)', async () => {
+    await withContext(async (context) => {
+      const result = await context.navigate(
+        {
+          url: 'http://print.localhost/image-never',
+          wait: { until: 'load' },
+          capture: { ...capture(true), dom: true },
+        },
+        env(),
+      );
+      expect(result).toMatchObject({
+        error: null,
+        status: 200,
+        pdf: null,
+        side_effects: ['beforeprint', 'afterprint'],
+        capture_notes: [{ capture: 'pdf', kind: 'not_taken' }],
+      });
+      expect(result.capture_notes?.[0]?.message).toContain('made no file');
+      expect(result.dom_html).toContain('print');
+      // Its file could still come beside the next one's.
+      expect(context.worn).toContain('ended without its file');
+    });
+  });
+
+  it.each([
+    ['image-500', 4, 2],
+    // Its own print dies: the only file that comes is the other's.
+    ['gone', null, 1],
+  ])(
+    'is never that of the page before, whose print still waits for its image: %s (F345)',
+    async (address, own, images) => {
+      await withContext(async (context) => {
+        await load(context, 'asked', { pdf: true, tab: 'job' });
+        asked = [];
+        await load(context, 'prints-slowly', { tab: 'job', restMs: 800 });
+        expect(await load(context, address, { pdf: true, tab: 'job' })).toBe(own);
+        // The page before did print: its image was asked for, too.
+        expect(asked.filter((what) => what === '/image')).toHaveLength(images);
+      });
+    },
+  );
 
   it('is the page’s or none, where the page prints itself just after the keys', async () => {
     await withContext(async (context) => {
@@ -535,7 +764,7 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
         expect(await load(context, 'asked', { pdf: true })).toBe(4);
         await hold(context, address);
         // Were that print still to come, its file would be taken for this page's.
-        expect(await load(context, 'gone?long', { pdf: true })).toBe(refusal(1, 1, 0));
+        expect(await load(context, 'gone?long', { pdf: true })).toBeNull();
       });
     },
   );
@@ -633,6 +862,34 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
     Object.assign(context, { closeOtherTabs: () => Promise.resolve() });
   };
 
+  it('is never that of a tab that printed unheard and went while the page’s print waits for its image (F345)', async () => {
+    await withContext(async (context) => {
+      keepingTabs(context);
+      withheld = [];
+      asked = [];
+      const events: FlowEvent[] = [];
+      await context.flow(
+        {
+          actions: [
+            { action: 'goto', url: 'http://print.localhost/tab-at-once' },
+            { action: 'click', selector: 'h1' },
+            { action: 'pdf', options: {} },
+          ],
+          capture: capture(false),
+        },
+        env(),
+        (event) => events.push(event),
+      );
+      expect(asked).toContain('/receipt-printed');
+      expect(events.at(-2)).toMatchObject({
+        action: 'pdf',
+        ok: false,
+        error: expect.stringContaining('is not certain') as string,
+      });
+      expect(context.worn).toContain('is not certain');
+    });
+  });
+
   it.each([
     ['', 150],
     // As the fresh tab opens, as the other closes, and as its process would be ended.
@@ -655,7 +912,7 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
         asked = [];
         const answered = setTimeout(answer, after);
         const began = performance.now();
-        expect(await load(context, 'gone?long', { pdf: true })).toBe(refusal(1, 1, 0));
+        expect(await load(context, 'gone?long', { pdf: true })).toBeNull();
         expect(performance.now() - began).toBeLessThan(60_000);
         clearTimeout(answered);
         if (after > 1_000) {
