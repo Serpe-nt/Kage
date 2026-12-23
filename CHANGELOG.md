@@ -212,6 +212,9 @@ version's date is the day, in UTC, its tag was made.
   that waited for its persona then ended up to five minutes late, which
   showed with a `jobs.max_age` of a few minutes. A page that is being read
   is finished.
+- **A flow whose key was disabled while the server was away counts no page
+  twice (F323).** A page of a second site that one of its steps names was
+  counted a second time against the persona's day there.
 - **One cookie with a very long name no longer keeps a whole jar from being
   saved (F319).** Postgres refuses an index entry of more than 2704 bytes,
   and a cookie's name alone may have 4096. A cookie whose domain, path and

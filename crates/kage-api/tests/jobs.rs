@@ -3157,6 +3157,135 @@ async fn a_carried_fetch_ends_at_its_jobs_deadline_unless_its_page_is_being_read
     api.shut_down().await;
 }
 
+/// F323: a flow goes to a second site; its server went away once the attempt
+/// was stored, and its key was disabled before the next one began. Its
+/// request ends with the flow's steps known, so that the page of the second
+/// site, counted when the attempt began, is not counted again.
+#[tokio::test]
+async fn a_flow_of_a_disabled_key_counts_no_page_twice() {
+    const OTHER: &str = "shop.other.test";
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    let (key, token) = api.key_with(&[Scope::Jobs], common::ROOMY).await;
+    let elsewhere = format!("http://{OTHER}/open");
+    let flow = json!({
+        "type": "flow", "level": 3,
+        "actions": [
+            { "action": "goto", "url": Api::url("/visit/1") },
+            { "action": "goto", "url": elsewhere },
+        ],
+    });
+    let created = api.post(&token, "/v1/jobs", &flow).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    let job = created.json()["id"].as_str().unwrap().to_owned();
+
+    // What such a server leaves: both sites counted as the attempt began,
+    // the request with its attempt, and the first item naming it.
+    let persona = api.lab.personas[0].id;
+    let request = RequestId::new();
+    let began = Utc::now() - chrono::Duration::seconds(20);
+    for host in [SITE, OTHER] {
+        let backend = &api.lab.backend;
+        backend
+            .dispatched(persona, host, None, began)
+            .await
+            .unwrap();
+    }
+    let store = api.lab.store();
+    store
+        .requests()
+        .insert(&RequestRecord {
+            id: request,
+            api_key_id: Some(key),
+            job_id: Some(job.parse().unwrap()),
+            session_id: None,
+            url: Api::url("/visit/1"),
+            method: "GET".to_owned(),
+            domain: SITE.to_owned(),
+            render: RenderMode::Browser,
+            level: Some(Level::Human),
+            spec: flow.clone(),
+            created_at: began,
+            finished_at: None,
+            outcome: None,
+        })
+        .await
+        .unwrap();
+    store
+        .attempts()
+        .insert(&Attempt {
+            id: AttemptId::new(),
+            request_id: request,
+            n: 1,
+            persona_id: Some(persona),
+            engine: Some(Engine::Chromium),
+            exit: None,
+            render: Render::Browser,
+            started_at: began + chrono::Duration::seconds(1),
+            finished_at: began + chrono::Duration::seconds(9),
+            status: Some(200),
+            final_url: Some(elsewhere),
+            redirects: Vec::new(),
+            truncated: false,
+            outcome: Outcome::Ok,
+            block: None,
+            timing: Timing::default(),
+            seed: None,
+            reason: None,
+            patience_ms: None,
+        })
+        .await
+        .unwrap();
+    for change in [
+        "UPDATE job_items SET request_id = $2 WHERE job_id = $1::uuid AND seq = 0",
+        "UPDATE api_keys SET disabled_at = now() WHERE id = \
+         (SELECT api_key_id FROM requests WHERE job_id = $1::uuid AND id = $2)",
+    ] {
+        let changed = sqlx::query(change)
+            .bind(&job)
+            .bind(request.as_uuid())
+            .execute(store.pool())
+            .await
+            .unwrap();
+        assert_eq!(changed.rows_affected(), 1, "{change}");
+    }
+
+    let work = api.work();
+    let mut end: Option<(Option<String>, Option<String>)> = None;
+    for _ in 0..200 {
+        end = sqlx::query_as(
+            "SELECT job.error, result.reason FROM jobs job
+             LEFT JOIN results result ON result.request_id = $2
+             WHERE job.id = $1::uuid AND job.finished_at IS NOT NULL",
+        )
+        .bind(&job)
+        .bind(request.as_uuid())
+        .fetch_optional(store.pool())
+        .await
+        .unwrap();
+        if end.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let why = Some("key_disabled".to_owned());
+    assert_eq!(end, Some((why.clone(), why)));
+    let counted: Vec<(String, i32)> = sqlx::query_as(
+        "SELECT domain, requests_today FROM persona_domain_state
+         WHERE persona_id = $1 AND domain = ANY($2) ORDER BY domain",
+    )
+    .bind(persona.as_uuid())
+    .bind([SITE, OTHER])
+    .fetch_all(store.pool())
+    .await
+    .unwrap();
+    let once = |host: &str| (host.to_owned(), 1);
+    let mut both = [once(SITE), once(OTHER)];
+    both.sort();
+    assert_eq!(counted, both);
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// Review of F317: a flow that a worker began and another one ends without
 /// running it has its request ended like a batch's and a crawl's, which is
 /// where what its attempts were led to is written down.
