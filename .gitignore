@@ -24,6 +24,11 @@ coverage/
 .env.*
 !.env.example
 
+# What an upgrade or an export leaves in this folder (docs/runbooks/fetching.md, api.md):
+# the database's backup and the audit trail
+/*.dump
+/audit*.csv
+
 # OS-generated files
 .DS_Store
 Thumbs.db
