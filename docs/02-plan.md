@@ -3135,15 +3135,10 @@ and what came of it, all by [Serpe-nt/Kage#144](https://github.com/Serpe-nt/Kage
   works (queued behind `jobs.max_running`, or paused) ended only when a
   running job left its place. The claim of cancelled jobs, which no limit
   holds back (F109), takes those past their deadline too (spec §16.6).
-- **F322 (low, by reading):** a single fetch carried on as a job does not
-  watch the job's deadline, and can wait up to five minutes past it for
-  its persona. It shows only with a `jobs.max_age` of a few minutes. To
-  see it: `jobs.max_age: 1m`, one persona whose next page is due later than
-  that, and a `POST /v1/fetch` that outlasts its wall time; the job is
-  still `running` past its `deadline`. Smallest fix: `wait_or_cancel` in
-  the job worker also wakes at the deadline and takes the fetch out of the
-  queue, as for a cancel; the job is then given back, and whoever claims
-  it ends it `expired`. A page under way is finished.
+- **F322 (low, fixed after 2.2.0):** a single fetch carried on as a job did
+  not watch the job's deadline, and could wait up to five minutes past it
+  for its persona. It is taken out of the queue at the deadline, as for a
+  cancel, and its job ends `expired`; a page under way is finished.
 - **F323 (low, by reading):** a flow whose key was disabled while the
   server was away, after one of its attempts was stored, has its request
   ended without the flow's steps, so that a site one of them names passes

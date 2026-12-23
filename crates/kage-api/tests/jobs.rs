@@ -3104,6 +3104,59 @@ async fn a_job_nobody_works_ends_at_its_deadline_behind_the_limit() {
     api.shut_down().await;
 }
 
+/// F322: a fetch carried on as a job ends at the job's deadline when it
+/// waits for its persona then, and its request with it. One whose page is
+/// being read then is finished.
+#[tokio::test]
+async fn a_carried_fetch_ends_at_its_jobs_deadline_unless_its_page_is_being_read() {
+    let mut api = Api::start_with(1, 149, FAST, |config| {
+        quick(config);
+        config.scheduler.sync_wall_time = HumanDuration::new(Duration::from_millis(300));
+        // Less than a configuration may say: the test does not wait a minute.
+        config.jobs.max_age = HumanDuration::new(Duration::from_secs(4));
+    })
+    .await;
+    pages(
+        &api,
+        "/slow",
+        page("Slow").set_delay(Duration::from_secs(10)),
+    )
+    .await;
+    pages(&api, "/wait", page("Waited")).await;
+    let token = api.key(&[Scope::Fetch, Scope::Jobs]).await;
+    let work = api.work();
+    let carried = async |path: &str| -> (String, String) {
+        let fetch = json!({
+            "url": Api::url(path), "level": 1, "max_retries": 0, "pacing": one_seat(120_000),
+        });
+        let reply = api.post(&token, "/v1/fetch", &fetch).await;
+        assert_eq!(reply.status, StatusCode::ACCEPTED, "{:?}", reply.json());
+        let of = |name: &str| reply.json()[name].as_str().unwrap().to_owned();
+        (of("id"), of("job_id"))
+    };
+    // Its page takes ten seconds, and its job's deadline comes after four.
+    let (_, job) = carried("/slow/1").await;
+    let done = api.job_until(&token, &job, ended).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+    let moment = |name: &str| -> DateTime<Utc> { done[name].as_str().unwrap().parse().unwrap() };
+    assert!(moment("deadline") < moment("finished_at"), "{done}");
+    assert_eq!(asked(&api, "/slow/").await.len(), 1);
+
+    // The one persona reads its next page in two minutes.
+    let (request, job) = carried("/wait/1").await;
+    let done = api.job_until(&token, &job, ended).await;
+    assert_eq!(done["state"], "failed", "{done}");
+    let items = api.job_items(&token, &job).await;
+    assert_eq!(items[0]["error"], "expired: waiting", "{items:?}");
+    let result = api.get(&token, &format!("/v1/results/{request}")).await;
+    assert_eq!(result.status, StatusCode::OK, "{:?}", result.json());
+    assert_eq!(result.json()["outcome"], "provider_error");
+    assert_eq!(result.json()["reason"], "expired: waiting");
+    assert_eq!(asked(&api, "/wait/").await.len(), 0);
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// Review of F317: a flow that a worker began and another one ends without
 /// running it has its request ended like a batch's and a crawl's, which is
 /// where what its attempts were led to is written down.

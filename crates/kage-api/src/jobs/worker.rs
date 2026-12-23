@@ -2739,24 +2739,31 @@ pub(crate) async fn carry_on(
     Ok(id)
 }
 
-/// Waits for a fetch that is carried on as a job, and cancels it when the
-/// job's signal says so (F109).
-async fn wait_or_cancel(
-    running: Running,
+/// Waits for a fetch that is carried on as a job, and takes it out of the
+/// scheduler's queue when the job's signal says it was cancelled (F109) and
+/// when the job's deadline comes, in `left` (F322), also when nobody is left
+/// to signal it. An attempt that is under way is finished.
+async fn wait_or_cancel<T>(
+    waiting: impl Future<Output = T>,
+    cancel: impl Fn(),
     mut told: watch::Receiver<Signal>,
-) -> Result<JobFetch, SchedulerError> {
-    let canceller = running.canceller();
-    let waiting = running.wait();
+    left: Duration,
+) -> T {
     tokio::pin!(waiting);
+    let deadline = tokio::time::sleep(left);
+    tokio::pin!(deadline);
+    let (mut over, mut untold) = (false, false);
     loop {
         tokio::select! {
             fetched = &mut waiting => return fetched,
-            changed = told.changed() => {
-                if changed.is_err() {
-                    return waiting.await;
-                }
-                if *told.borrow() == Signal::Cancel {
-                    canceller.cancel();
+            () = &mut deadline, if !over => {
+                over = true;
+                cancel();
+            }
+            changed = told.changed(), if !untold => {
+                untold = changed.is_err();
+                if !untold && *told.borrow() == Signal::Cancel {
+                    cancel();
                 }
             }
         }
@@ -2778,7 +2785,9 @@ async fn adopt_carried(state: &ApiState, job: JobId, item: &JobItem) {
 /// to into the job: its end, or that the job worker is to take it up
 /// again. A cancel of the job reaches the fetch at once: what waits for a
 /// persona is taken out of the scheduler's queue and the request ends
-/// `cancelled`; an attempt that is under way is finished (F109).
+/// `cancelled`; an attempt that is under way is finished (F109). At the
+/// job's deadline it is taken out as well, and the job worker that takes the
+/// job up ends it as expired (F322).
 async fn carried(
     state: ApiState,
     key: Arc<ApiKey>,
@@ -2810,7 +2819,9 @@ async fn carried(
     ));
     let told = signal.clone();
     let runner = Runner::new(work, job, signal);
-    let fetched = wait_or_cancel(running, told).await;
+    let left = runner.or_deadline(Duration::MAX);
+    let canceller = running.canceller();
+    let fetched = wait_or_cancel(running.wait(), || canceller.cancel(), told, left).await;
     adopt_carried(&state, id, &item).await;
     let cancel = *runner.signal.borrow() == Signal::Cancel;
     let written = match fetched {
@@ -2841,8 +2852,8 @@ async fn carried(
             }
             .await
         }
-        // It waits, or the server stops: the job worker takes it up again
-        // under its request.
+        // It waits, its job's deadline came, or the server stops: the job
+        // worker takes it up again under its request.
         Ok(JobFetch::Deferred(deferred)) => {
             let until = deferred
                 .retry_at
@@ -2888,7 +2899,7 @@ mod tests {
         Alone, AloneWait, Hold, ItemEnd, JobsHub, PageEnd, Signal, Told, alone_until, default_wait,
         error_of, expired, expired_in_flight, first_counted, holds_again, is_counted, is_spent,
         later, page_ended_on, page_lifts_alone, put_back, raise, scout_unknown, told_to,
-        waits_alone,
+        wait_or_cancel, waits_alone,
     };
     use kage_core::domain::{JobItem, JobItemState};
     use kage_core::ids::{JobId, JobItemId, PersonaId};
@@ -2971,6 +2982,26 @@ mod tests {
         raise(&signal, Signal::Lost);
         raise(&signal, Signal::Run);
         assert_eq!(*seen.borrow(), Signal::Lost);
+    }
+
+    /// F322: nobody tells a carried fetch anything any more once its lease
+    /// is lost. Its job's deadline still ends its wait.
+    #[tokio::test(start_paused = true)]
+    async fn a_carried_fetch_whose_lease_is_lost_still_ends_at_the_deadline() {
+        let (signal, told) = watch::channel(Signal::Run);
+        raise(&signal, Signal::Lost);
+        drop(signal);
+        let stopped = tokio::sync::Notify::new();
+        let begun = tokio::time::Instant::now();
+        let waiting = async {
+            tokio::select! {
+                () = stopped.notified() => "stopped",
+                () = tokio::time::sleep(Duration::from_secs(300)) => "read",
+            }
+        };
+        let left = Duration::from_secs(10);
+        let fetched = wait_or_cancel(waiting, || stopped.notify_one(), told, left).await;
+        assert_eq!((fetched, begun.elapsed()), ("stopped", left));
     }
 
     #[test]
