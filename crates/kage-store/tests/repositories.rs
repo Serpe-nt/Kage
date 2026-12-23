@@ -2365,6 +2365,36 @@ async fn what_is_known_of_a_robots_txt_is_kept_until_it_is_asked_for_again() {
     );
 }
 
+/// F283: a request's domain holds an IPv6 address in its brackets, and the
+/// site's name has none. No reader of such a site was ever found, neither
+/// for the choice of its scout nor for that of its plain exit.
+#[tokio::test]
+async fn a_reader_of_a_site_named_by_its_ipv6_address_is_found() {
+    let db = TestDb::migrated().await;
+    let mut exit = common::proxy("exit");
+    exit.country = None;
+    db.store.proxies().insert(&exit).await.unwrap();
+    let reader = common::persona(exit.id);
+    db.store.personas().insert(&reader).await.unwrap();
+    db.store
+        .persona_domain_state()
+        .modify(reader.id, "[2001:db8::7]", |state| {
+            state.record_request(now(), now().date_naive());
+        })
+        .await
+        .unwrap();
+
+    let lately = now() - Duration::days(30);
+    let scouts = db.store.site_scouts();
+    let exits = db.store.site_exits();
+    for (site, found) in [("2001:db8::7", true), ("2001:db8::", false)] {
+        let readers = scouts.readers(site, lately).await.unwrap();
+        assert_eq!(readers.contains(&reader.id), found, "{site}");
+        let met = exits.read_by_persona(site, None).await.unwrap();
+        assert_eq!(met.contains(&exit.id), found, "{site}");
+    }
+}
+
 #[tokio::test]
 async fn a_site_has_one_scout_and_everybody_else_who_asked_it_is_a_reader() {
     let db = TestDb::migrated().await;
