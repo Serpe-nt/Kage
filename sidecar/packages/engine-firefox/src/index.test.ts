@@ -23,11 +23,13 @@ import {
   NEVER_APPLIED,
   OSCPU,
   basePreferences,
+  cardFits,
   classifyNavigationError,
   configEnvironment,
   cpuListOf,
   detectHost,
   drawWebgl,
+  fittingCards,
   firefoxUiLocale,
   firefoxUserAgentOf,
   joinedHeaders,
@@ -36,6 +38,7 @@ import {
   generatorId,
   keepBeforeUpgrade,
   keptProfileDir,
+  knowsProcessors,
   launchPlan,
   launcherVersion,
   localeConfig,
@@ -364,7 +367,7 @@ describe('generateFingerprint', () => {
     for (const os of SYSTEMS) {
       const drawn = new Set<string>();
       for (let index = 0; index < 400; index += 1) {
-        const { config } = drawWebgl(os, new SeededRandom(SEED, `webgl ${index}`));
+        const { config } = drawWebgl(os, 8, new SeededRandom(SEED, `webgl ${index}`));
         const renderer = config['webGl:renderer'];
         expect(typeof renderer).toBe('string');
         drawn.add(renderer as string);
@@ -375,6 +378,128 @@ describe('generateFingerprint', () => {
       }
     }
   });
+
+  it('draws only cards that fit, for every pair the launcher can give (F303)', () => {
+    // The launcher's own data, whole: the processors its generator may give a system.
+    const fromLauncher = createRequire(require.resolve('camoufox-js'));
+    const { FingerprintGenerator } = fromLauncher('fingerprint-generator') as {
+      FingerprintGenerator: new (options: object) => {
+        fingerprintGeneratorNetwork: {
+          nodesByName: {
+            hardwareConcurrency: {
+              nodeDefinition: {
+                conditionalProbabilities: { deeper: Record<string, Record<string, number>> };
+              };
+            };
+          };
+        };
+      };
+    };
+    const { deeper } = new FingerprintGenerator({ browsers: ['firefox'] })
+      .fingerprintGeneratorNetwork.nodesByName.hardwareConcurrency.nodeDefinition
+      .conditionalProbabilities;
+    const counts = (userAgents: RegExp) =>
+      [
+        ...new Set(
+          Object.entries(deeper)
+            .filter(([userAgent]) => userAgents.test(userAgent))
+            .flatMap(([, given]) => Object.keys(given))
+            .map((value) => Number(value.replace('*STRINGIFIED*', ''))),
+        ),
+      ].sort((a, b) => a - b);
+
+    // Per system the launcher's processor counts, and the cards that were
+    // sold with some of them only. A launcher with other counts needs its
+    // cards looked at, with a source.
+    const systems: {
+      os: ClaimedOs;
+      userAgents: RegExp;
+      processors: number[];
+      sold: Map<string, number[]>;
+    }[] = [
+      {
+        os: 'windows',
+        userAgents: /Windows.*Firefox\//,
+        processors: [2, 8, 12, 16, 24, 32],
+        sold: new Map([
+          ['ANGLE (Intel, Intel 945GM Direct3D11 vs_4_0 ps_4_0)', [2]],
+          ['ANGLE (Intel, Intel(R) HD Graphics Direct3D11 vs_4_0 ps_4_0)', [2]],
+          ['ANGLE (Intel, Intel(R) HD Graphics Direct3D11 vs_4_1 ps_4_1)', [2, 8]],
+          ['ANGLE (Intel, Intel(R) HD Graphics Direct3D11 vs_4_1 ps_4_1), or similar', [2, 8]],
+        ]),
+      },
+      {
+        os: 'macos',
+        userAgents: /Macintosh.*Firefox\//,
+        processors: [8, 10, 12, 14, 16],
+        sold: new Map([
+          ['Intel(R) HD Graphics 400, or similar', [8, 12, 16]],
+          ['Intel(R) HD Graphics, or similar', [8]],
+        ]),
+      },
+      {
+        os: 'linux',
+        userAgents: /Linux.*Firefox\//,
+        processors: [2, 4, 8, 12, 16],
+        sold: new Map(),
+      },
+    ];
+    for (const { os, userAgents, processors: launcher, sold } of systems) {
+      expect(counts(userAgents), os).toEqual(launcher);
+      // One processor goes with every card of each system's table: it is
+      // below every limit, and no Mac Kage knows has it.
+      const all = fittingCards(os, 1);
+      expect(all.map((card) => card.renderer)).toEqual(expect.arrayContaining([...sold.keys()]));
+      for (const processors of launcher) {
+        const name = `${os}, ${processors} processors`;
+        expect(knowsProcessors(os, processors), name).toBe(true);
+        const cards = fittingCards(os, processors);
+        // Exactly those that fit, with the launcher's own weights.
+        expect(cards, name).toEqual(
+          all.filter((card) => sold.get(card.renderer)?.includes(processors) ?? true),
+        );
+        // And each is drawn in the middle of its share of what fits.
+        const total = cards.reduce((sum, card) => sum + card.weight, 0);
+        let before = 0;
+        for (const card of cards) {
+          const middle = (before + card.weight / 2) / total;
+          const { config } = drawWebgl(os, processors, {
+            next: () => middle,
+          } as unknown as SeededRandom);
+          expect(config['webGl:renderer'], name).toBe(card.renderer);
+          before += card.weight;
+        }
+      }
+    }
+    // Reads the generator's data, and the launcher's table once a draw.
+  }, 60_000);
+
+  it('holds old Intel graphics to the most threads sold with them (F303)', () => {
+    // The limits themselves: the launcher's counts leave gaps around them.
+    for (const [model, most] of [
+      ['vs_4_0 ps_4_0', 4],
+      ['vs_4_1 ps_4_1', 8],
+    ] as const) {
+      const card = `ANGLE (Intel, Intel(R) HD Graphics Direct3D11 ${model})`;
+      expect(cardFits('windows', card, most), model).toBe(true);
+      expect(cardFits('windows', card, most + 1), model).toBe(false);
+    }
+  });
+
+  it('gives a persona a card that fits its own processors (F303)', () => {
+    for (const os of ['windows', 'macos'] as const) {
+      const counts = new Set<number>();
+      for (let n = 0; n < 300; n += 1) {
+        const document = generate(os, seedOf(n));
+        const renderer = generatedOf(document).config['webGl:renderer'] as string;
+        const processors = document.native.hardware_concurrency;
+        counts.add(processors);
+        expect(cardFits(os, renderer, processors), `${n}: ${renderer}, ${processors}`).toBe(true);
+      }
+      expect(counts.size, os).toBeGreaterThan(3);
+    }
+    // Hundreds of fingerprints take a few seconds.
+  }, 60_000);
 
   it('describes each system it may claim in every value that names one', () => {
     const marks: Record<ClaimedOs, [RegExp, string, RegExp, string]> = {
@@ -1101,6 +1226,35 @@ describe('moving a persona to a newer Firefox (contract 1.4.0)', () => {
     expect(() => upgradeFingerprint(asOf(made, '157.0'), host.version)).toThrow(
       expect.objectContaining({ code: 'browser_major_mismatch' }) as Error,
     );
+  });
+
+  it('leaves a persona the graphics card it was made with (F303)', () => {
+    // A persona made before the rule. It holds for later changes: nothing
+    // touched a stored card before F303 either.
+    const cards = Array.from({ length: 200 }, (_, n) => generate('macos', seedOf(n))).map(
+      (document) => ({ document, card: generatedOf(document).config['webGl:renderer'] as string }),
+    );
+    const [made, card] =
+      cards
+        .flatMap(({ document }) =>
+          cards.map((other): [FingerprintDocument, string] => [document, other.card]),
+        )
+        .find(
+          ([document, other]) => !cardFits('macos', other, document.native.hardware_concurrency),
+        ) ?? [];
+    if (made === undefined || card === undefined) {
+      throw new Error('every card fits every Mac');
+    }
+    const generated = generatedOf(made);
+    const before: FingerprintDocument = {
+      ...made,
+      generated: { ...generated, config: { ...generated.config, 'webGl:renderer': card } },
+    };
+    expect(launchPlan(before, request(before), host, '/p/page.pdf').config['webGl:renderer']).toBe(
+      card,
+    );
+    const moved = upgradeFingerprint(asOf(before, '152.0.4'), host.version);
+    expect(moved).toEqual({ document: before, upgraded: true });
   });
 
   it('moves a document through the engine', async () => {

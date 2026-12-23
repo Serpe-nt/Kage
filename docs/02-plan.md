@@ -3064,6 +3064,9 @@ What the round's fixes, reviews and runs found:
 - **F302 (the width fixed with F298; the rest waits until Kage pins a
   Camoufox build of Firefox 159):** a window recorded wider than its screen
   gets the screen's width.
+- **F303 (fixed for new personas; the owner's decision of 2026-12-23):** a
+  card is drawn that fits the processor of a new Firefox persona. Stored
+  personas stay as they are.
 - **F305 (closed on 2026-12-23, no fault):** a `304` to a request that asked
   for no revalidation. Chrome breaks the load off and Firefox shows an empty
   page; the caller gets `ok` with the site's `304` from both, as spec §10

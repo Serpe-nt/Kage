@@ -1825,7 +1825,8 @@ context on its own Xvfb display, started through a wrapper that sets the
 persona's CPU affinity. The fingerprint is generated from a 64-hex seed
 with the parts of camoufox-js (the real-device generator under the seeded
 swap, the mapping to the browser's configuration, the font list and a
-graphics card of the claimed system drawn from the launcher's table) and
+graphics card of the claimed system drawn from the launcher's table, one
+that fits the drawn processor, F303) and
 persisted as the complete browser configuration; opening is a pure launch
 plan from that document. The plan sends the build only what it reads: the
 keys its `properties.json` declares `removed` are left out, and

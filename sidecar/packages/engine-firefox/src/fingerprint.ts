@@ -140,7 +140,8 @@ export function validateConfig(
   }
 }
 
-interface WebglRow {
+/** A graphics card of the launcher's table: its WebGL values as JSON, and how often devices have it. */
+export interface WebglRow {
   readonly renderer: string;
   readonly data: string;
   readonly weight: number;
@@ -165,15 +166,124 @@ export function plausibleRenderer(os: ClaimedOs, renderer: string): boolean {
 }
 
 /**
- * Draws a graphics card for a claimed system from the launcher's table,
- * each in proportion to how often real devices of that system have it,
- * leaving out the rows that cannot be that system's
- * ({@link plausibleRenderer}).
+ * The processor counts of the Macs sold with each maker's graphics, as cores
+ * and as threads: Firefox tells a page a Mac's cores where macOS lets it turn
+ * Hyper-Threading off for a process, and its threads otherwise
+ * (`RuntimeService::ClampedHardwareConcurrency`, `nsMacUtilsImpl`;
+ * Mozilla bugs 1546544 and 1630089). An Intel core has one thread or two.
+ *
+ * Firefox names Intel's graphics by two of them (`SanitizeRenderer.cpp`):
+ * "HD Graphics 400" stands for a model number below 1000 or from 5000 on,
+ * "HD Graphics" for one between them and for none.
+ *
+ * Read on 2026-12-23, "support" being `https://support.apple.com/en-us/`:
+ *
+ * - Intel's with such a number: MacBook Air 2018, 2 cores (support 111933);
+ *   Mac mini 2018, 4 and 6 (support 111912); MacBook Pro 16-inch 2019, 6
+ *   and 8 (support 111932).
+ * - Intel's without: MacBook Air 2020, 2 and 4 cores (support 111991);
+ *   MacBook Pro 13-inch 2020, 4 (support 111339). None with more was found
+ *   (Wikipedia, "MacBook Pro (Intel-based)").
+ * - AMD's: Mac Pro 2013, 4 to 12 cores (support 112025); iMac Pro 2017, 8,
+ *   10, 14 and 18 (support 111995); Mac Pro 2019, 8, 12, 16, 24 and 28, each
+ *   with two threads (support 118461); iMac 27-inch 2020, 6, 8 and 10
+ *   (support 111913).
+ * - Apple's: the cores of the chip are the count. MacBook Neo, 6 (support
+ *   126322); the chips M1 to M5 (Wikipedia, "Apple M1" to "Apple M5").
+ *
+ * A Mac that is sold with another count is added here with its source.
  */
-export function drawWebgl(
-  os: ClaimedOs,
-  random: SeededRandom,
-): { config: CamoufoxConfig; webgl2: boolean } {
+const MAC_GRAPHICS: readonly {
+  readonly renderer: RegExp;
+  readonly processors: ReadonlySet<number>;
+}[] = [
+  // The first that names a card is its own: the numbered ones before the others.
+  { renderer: /\bIntel\b.*\bGraphics 400\b/, processors: new Set([2, 4, 6, 8, 12, 16]) },
+  { renderer: /\bIntel\b/, processors: new Set([2, 4, 8]) },
+  {
+    renderer: /\b(AMD|ATI|Radeon)\b/,
+    processors: new Set([4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 56]),
+  },
+  {
+    renderer: /\bApple\b/,
+    processors: new Set([6, 8, 10, 11, 12, 14, 15, 16, 18, 20, 24, 28, 30, 32, 36]),
+  },
+];
+
+/**
+ * Intel's graphics that do no more than Direct3D 10, by the shader model in
+ * the renderer's name, and the most threads of a processor that was sold
+ * with them. An Intel core has at most two threads (datasheets 324641 and
+ * 322909, "Intel Hyper-Threading Technology"). Read on 2026-12-23, all of it
+ * Intel's own:
+ *
+ * "vs_4_0" is Direct3D 10.0, four threads:
+ *
+ * - "HD Graphics": the first of that name have DirectX 10 and Shader Model
+ *   4.0 (developer's guide 321671-004, section 2.1, with their processors in
+ *   table 3); those after them have 10.1. Their processors have two cores:
+ *   on the desktop datasheet 322909, "two cores"; the mobile i7-600, i5-500,
+ *   i5-400 and i3-300 specification update 322814 (for one, the page of the
+ *   Core i7-640LM: 2 cores, 4 threads). No page of Intel's was found for
+ *   the mobile Pentium and Celeron of their time.
+ * - "Intel 945GM" is Firefox's name for every Intel chip that does not call
+ *   itself "Graphics", with Direct3D 10 those of the G35, GM965 and 4 Series
+ *   chipsets (guide 321671-003, figure 1; support article 000005524). They
+ *   take up to a Core 2 Quad, or its mobile kind, or an Extreme QX9000
+ *   (datasheets 317607, 316273 and 319970, specification update 320121).
+ *   Those have four cores of one thread: the architecture manual 253665-093
+ *   draws them with one logical processor for each core (section 2.2.9,
+ *   figure 2-7; figure 2-6 has a processor with two).
+ *
+ * "vs_4_1" is Direct3D 10.1, eight threads:
+ *
+ * - HD Graphics 2000 and 3000, and the HD Graphics of the Pentium and
+ *   Celeron of their time (support article 000005524). Core i3, i5 and i7 of
+ *   the 2nd generation and Xeon E3-1200 have at most four cores ("Products
+ *   formerly Sandy Bridge", 86 products); on the desktop with their Pentium
+ *   and Celeron, "four or two execution cores" (datasheet 324641). No page
+ *   of Intel's was found for all of their mobile Pentium and Celeron.
+ */
+const DIRECT3D_10_INTEL: readonly { readonly renderer: RegExp; readonly threads: number }[] = [
+  { renderer: /\bIntel\b.*\bvs_4_0\b/, threads: 4 },
+  { renderer: /\bIntel\b.*\bvs_4_1\b/, threads: 8 },
+];
+
+/** Whether Kage knows which computers of a system have a number of processors ({@link cardFits}). */
+export function knowsProcessors(os: ClaimedOs, processors: number): boolean {
+  return os !== 'macos' || MAC_GRAPHICS.some((maker) => maker.processors.has(processors));
+}
+
+/**
+ * Whether a graphics card fits the processors of a persona (F303): a
+ * computer with this card and this processor count was sold.
+ *
+ * The rule holds what is known for certain: of Macs, whose card and
+ * processors were sold together, and on Windows of old graphics that were
+ * part of an Intel processor or its chipset. A count it does not know, and a
+ * card of a maker it does not know, fit: the draw is as the launcher's table
+ * has it then.
+ */
+export function cardFits(os: ClaimedOs, renderer: string, processors: number): boolean {
+  if (os === 'windows') {
+    return !DIRECT3D_10_INTEL.some(
+      (old) => old.renderer.test(renderer) && processors > old.threads,
+    );
+  }
+  if (os !== 'macos' || !knowsProcessors(os, processors)) {
+    return true;
+  }
+  const maker = MAC_GRAPHICS.find((known) => known.renderer.test(renderer));
+  return maker === undefined || maker.processors.has(processors);
+}
+
+/**
+ * The rows of the launcher's table a persona's card is drawn from, each with
+ * its weight there: how often real devices of the system have it. Left out
+ * are those that cannot be that system's ({@link plausibleRenderer}) and
+ * those that do not fit the persona's processors ({@link cardFits}).
+ */
+export function fittingCards(os: ClaimedOs, processors: number): WebglRow[] {
   const column = SHORT[os];
   const database = new Database(WEBGL_TABLE, { readonly: true, fileMustExist: true });
   let rows: WebglRow[];
@@ -186,7 +296,23 @@ export function drawWebgl(
   } finally {
     database.close();
   }
-  rows = rows.filter((row) => plausibleRenderer(os, row.renderer));
+  return rows.filter(
+    (row) => plausibleRenderer(os, row.renderer) && cardFits(os, row.renderer, processors),
+  );
+}
+
+/**
+ * Draws a graphics card for a claimed system and a processor count from
+ * {@link fittingCards}, in the proportions the launcher gives them. It takes
+ * one number of `random` whatever the processors are, so that a seed gives
+ * everything drawn later as before.
+ */
+export function drawWebgl(
+  os: ClaimedOs,
+  processors: number,
+  random: SeededRandom,
+): { config: CamoufoxConfig; webgl2: boolean } {
+  const rows = fittingCards(os, processors);
   const total = rows.reduce((sum, row) => sum + row.weight, 0);
   let threshold = random.next() * total;
   const chosen =
@@ -220,9 +346,10 @@ export const OSCPU: Record<ClaimedOs, string> = {
  * with, so that opening a context never generates anything: the same
  * document gives the same browser every time. Everything random comes from
  * the persona's seed: the real-device fingerprint (the generator's
- * `Math.random` is replaced for the draw), the graphics card, and the seeds
- * of the browser's own canvas, audio and text-metric variation, which make
- * a persona one stable device and twenty personas twenty.
+ * `Math.random` is replaced for the draw), a graphics card that fits the
+ * device's processors, and the seeds of the browser's own canvas, audio
+ * and text-metric variation, which make a persona one stable device and
+ * twenty personas twenty.
  *
  * @throws {EngineError} `browser_major_mismatch`, or `invalid_request` when
  *   no fingerprint satisfies the constraints.
@@ -287,8 +414,16 @@ export function generateFingerprint(
     config['navigator.oscpu'] = OSCPU[request.claimed_os];
   }
 
+  const number = (key: string, fallback: number) => {
+    const value = config[key];
+    return typeof value === 'number' ? value : fallback;
+  };
+  const processors = Math.max(
+    1,
+    Math.min(256, Math.trunc(number('navigator.hardwareConcurrency', 4))),
+  );
   const random = new SeededRandom(request.seed, 'camoufox-config');
-  const webgl = drawWebgl(request.claimed_os, random);
+  const webgl = drawWebgl(request.claimed_os, processors, random);
   const seed = () => random.integer(1, 4_294_967_295);
   Object.assign(config, webgl.config, {
     fonts: [...FONTS[SHORT[request.claimed_os]]],
@@ -321,10 +456,6 @@ export function generateFingerprint(
     }
     return value;
   };
-  const number = (key: string, fallback: number) => {
-    const value = config[key];
-    return typeof value === 'number' ? value : fallback;
-  };
   const generated: GeneratedFirefox = { fingerprint, config, webgl2: webgl.webgl2 };
   return {
     schema: FINGERPRINT_SCHEMA,
@@ -344,10 +475,7 @@ export function generateFingerprint(
         dpr: 1,
         color_depth: Math.max(24, Math.min(32, number('screen.colorDepth', 24))),
       },
-      hardware_concurrency: Math.max(
-        1,
-        Math.min(256, Math.trunc(number('navigator.hardwareConcurrency', 4))),
-      ),
+      hardware_concurrency: processors,
     },
     host_bound: [...HOST_BOUND],
     inject: 'none',
@@ -382,7 +510,9 @@ export function firefoxUserAgentOf(userAgent: string, from: number, to: number):
  *
  * Generating from the same seed on the new build gives the same document as
  * moving one from the old build (the generator is the same; the unit tests
- * hold it), so a persona that moves and one made new are alike.
+ * hold it), so a persona that moves and one made new are alike. A persona
+ * made before a fix of the generator keeps what it was given, its graphics
+ * card above all (F303).
  *
  * @throws {EngineError} `invalid_request` for a document of another engine,
  *   `browser_major_mismatch` for one of a newer major.

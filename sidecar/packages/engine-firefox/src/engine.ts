@@ -28,7 +28,7 @@ import {
 import { firefox, type BrowserContext } from 'playwright-core';
 
 import { FirefoxContext } from './context.js';
-import { generateFingerprint, upgradeFingerprint } from './fingerprint.js';
+import { generateFingerprint, knowsProcessors, upgradeFingerprint } from './fingerprint.js';
 import type { HostFacts } from './host.js';
 import { EAR_SCRIPT } from './key-ear.js';
 import { cpuListOf, launchPlan } from './launch-plan.js';
@@ -156,6 +156,13 @@ export class FirefoxEngine implements Engine {
   generatePersona(request: GeneratePersonaRequest): Promise<GeneratePersonaResponse> {
     try {
       const document = generateFingerprint(request, this.host);
+      const { claimed_os, native } = document;
+      if (!knowsProcessors(claimed_os, native.hardware_concurrency)) {
+        this.options.log.warn(
+          { claimed_os, hardware_concurrency: native.hardware_concurrency },
+          'no computer Kage knows has this many processors: the graphics card was drawn without looking at them',
+        );
+      }
       return Promise.resolve({ fingerprint: document, summary: summarize(document) });
     } catch (error) {
       return Promise.reject(error instanceof Error ? error : new Error(String(error)));
