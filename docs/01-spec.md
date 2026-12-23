@@ -4773,11 +4773,12 @@ stands still for the long break of one of them while another reads
 of 146 minutes in the simulation of the release's load test, and take
 61, as long as when every page may wait as long as it must). A job may wait `jobs.max_age` (7 days)
 from its acceptance; at that deadline a batch, a crawl or a flow that is
-being worked ends with what it has, whatever it waits for then (F320): a
-page or a flow that waits for its persona is taken back, one under way is
-finished. A job nobody works then (queued behind `jobs.max_running`, or
-paused) is claimed at once to be ended, past that limit, as a cancelled
-one is (F321): nothing of it is fetched any more. The items left fail with
+being worked ends with what it has, whatever it waits for then (F320), and
+so does a fetch carried on as a job (F322): a page or a flow that waits for
+its persona is taken back, one under way is finished. A job nobody works
+then (queued behind `jobs.max_running`, or paused) is claimed at once to be
+ended, past that limit, as a cancelled one is (F321): nothing of it is
+fetched any more. The items left fail with
 `expired: <what it waited for>`, each its own: the reason it was given
 itself, also when its time had come and it was with the scheduler again,
 else that of the site it waits with, else

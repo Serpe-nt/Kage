@@ -208,6 +208,10 @@ version's date is the day, in UTC, its tag was made.
   queued behind `jobs.max_running`, or paused, ended only when a running
   job left its place. It is now taken up to be ended whatever the running
   jobs do, as a cancelled job is.
+- **A fetch carried on as a job ends at the job's deadline (F322).** One
+  that waited for its persona then ended up to five minutes late, which
+  showed with a `jobs.max_age` of a few minutes. A page that is being read
+  is finished.
 - **One cookie with a very long name no longer keeps a whole jar from being
   saved (F319).** Postgres refuses an index entry of more than 2704 bytes,
   and a cookie's name alone may have 4096. A cookie whose domain, path and
