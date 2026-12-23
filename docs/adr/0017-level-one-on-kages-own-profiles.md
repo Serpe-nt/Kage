@@ -164,9 +164,10 @@ What the pinned crates can express (wreq 0.16.1, wreq-util 0.2.0, btls
   name and the echo never ends one, so neither Camoufox nor the http
   path is seen resuming. A site that issues tickets sees it on a
   persona's second connection. Measured since (2026-12-23): the http path
-  does resume, and its GREASE `encrypted_client_hello` then has another
-  length than Firefox's ([ADR 0022](0022-patched-boringssl-for-firefox-ech.md),
-  "Correction").
+  does resume. With a TLS 1.3 session its extensions are Firefox's, in its
+  order, and the GREASE `encrypted_client_hello` has Firefox's length since
+  F299 ([ADR 0022](0022-patched-boringssl-for-firefox-ech.md),
+  "Correction"); a test of the gate holds both.
 - Rejected: git pins on unreleased wreq and btls (an unreviewed
   BoringSSL under every profile, a supply-chain policy change, and still
   no record of Chrome's trust anchor list); waiting for releases for

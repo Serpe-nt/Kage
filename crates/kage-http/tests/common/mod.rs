@@ -101,6 +101,8 @@ struct ProxyShared {
     refused: AtomicUsize,
     /// Milliseconds the proxy waits before it opens a tunnel or forwards.
     delay_ms: AtomicU64,
+    /// Tells every open tunnel to close.
+    drop_tunnels: tokio::sync::Notify,
 }
 
 /// A local HTTP proxy with Basic authentication.
@@ -156,6 +158,7 @@ impl TestProxy {
             up: AtomicBool::new(true),
             refused: AtomicUsize::new(0),
             delay_ms: AtomicU64::new(0),
+            drop_tunnels: tokio::sync::Notify::new(),
         });
         let task = tokio::spawn({
             let shared = Arc::clone(&shared);
@@ -234,6 +237,12 @@ impl TestProxy {
     /// Takes the proxy down (connections are closed at once) or up again.
     pub fn set_up(&self, up: bool) {
         self.shared.up.store(up, Ordering::SeqCst);
+    }
+
+    /// Closes every open tunnel, so that a client's next request needs a new
+    /// connection.
+    pub fn drop_tunnels(&self) {
+        self.shared.drop_tunnels.notify_waiters();
     }
 
     /// Makes the proxy wait before it serves each request, as a slow
@@ -315,7 +324,12 @@ async fn serve(mut client: TcpStream, shared: &ProxyShared) -> std::io::Result<(
             .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             .await?;
         upstream.write_all(&rest).await?;
-        tokio::io::copy_bidirectional(&mut client, &mut upstream).await?;
+        tokio::select! {
+            copied = tokio::io::copy_bidirectional(&mut client, &mut upstream) => {
+                copied?;
+            }
+            () = shared.drop_tunnels.notified() => {}
+        }
         return Ok(());
     }
 
@@ -378,7 +392,7 @@ impl Drop for TestEcho {
     }
 }
 
-/// A throwaway certificate authority and a certificate for the echo's two
+/// A throwaway certificate authority and a certificate for the echo's
 /// names, all PEM.
 pub struct TestCertificates {
     pub ca_pem: String,
@@ -388,6 +402,11 @@ pub struct TestCertificates {
 
 impl TestCertificates {
     pub fn generate() -> Self {
+        Self::for_names(&[])
+    }
+
+    /// As [`TestCertificates::generate`], for more names or addresses.
+    pub fn for_names(more: &[String]) -> Self {
         let ca_key = rcgen::KeyPair::generate().unwrap();
         let mut ca = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
         ca.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
@@ -401,9 +420,9 @@ impl TestCertificates {
         let issuer = rcgen::Issuer::new(ca, ca_key);
 
         let leaf_key = rcgen::KeyPair::generate().unwrap();
-        let mut leaf =
-            rcgen::CertificateParams::new(vec![ECHO_HOST.to_owned(), ECHO_H1_HOST.to_owned()])
-                .unwrap();
+        let mut names = vec![ECHO_HOST.to_owned(), ECHO_H1_HOST.to_owned()];
+        names.extend_from_slice(more);
+        let mut leaf = rcgen::CertificateParams::new(names).unwrap();
         leaf.distinguished_name
             .push(rcgen::DnType::CommonName, ECHO_HOST);
         leaf.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
@@ -419,7 +438,13 @@ impl TestCertificates {
 
 impl TestEcho {
     pub async fn start() -> Self {
-        let certificates = TestCertificates::generate();
+        Self::start_for(&[]).await
+    }
+
+    /// An echo that is also reached by `names`: host names, or addresses
+    /// without brackets.
+    pub async fn start_for(names: &[String]) -> Self {
+        let certificates = TestCertificates::for_names(names);
         let tls = EchoTls::from_pem(
             certificates.cert_pem.as_bytes(),
             certificates.key_pem.as_bytes(),

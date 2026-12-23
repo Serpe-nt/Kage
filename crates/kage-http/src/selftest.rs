@@ -124,9 +124,9 @@ pub struct CapturedTls {
 /// The shape of a GREASE `encrypted_client_hello`: its key derivation
 /// function and lengths. Its AEAD and configuration id are drawn per
 /// connection by Firefox and by BoringSSL alike, and are not recorded.
-/// Firefox pads the payload of a fresh connection to a name of at most 107
-/// bytes, as the echo's is, to one length, which Kage's BoringSSL does for
-/// it (ADR 0022), and the gate requires that length;
+/// Firefox computes the payload's length from the host name and the session
+/// it offers, as Kage's BoringSSL does for it (ADR 0022): every fresh
+/// connection to the echo has the same, and the gate requires that length;
 /// Chrome draws one of four, so that a capture of it holds the length of
 /// one connection, and the gate requires one of the four.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

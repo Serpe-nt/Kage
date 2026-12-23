@@ -281,8 +281,10 @@ moves btls-sys:
    `UPSTREAM_PATCHES` in `scripts/boringssl-source.sh`.
 2. Run `scripts/boringssl-source.sh`. If Kage's patch no longer applies,
    it fails: rebase `patches/boringssl/ech-grease-firefox.patch` on the
-   new `ssl/encrypted_client_hello.cc`. If wreq has gained an option for
-   the length of the GREASE ECH payload, use that and drop the patch.
+   new `ssl/encrypted_client_hello.cc`, `ssl/extensions.cc` and
+   `ssl/internal.h`. If wreq has gained an option for the length of the
+   GREASE ECH payload that computes it as Firefox does, use that and drop
+   the patch.
 3. Put the path `scripts/boringssl-source.sh --path` prints into
    `.cargo/config.toml` (any change to the script or a patch moves it),
    and the version, the tarball's and the patch's sha256 into
@@ -290,8 +292,19 @@ moves btls-sys:
    (`build/config.rs`) are those `crates/kage-http/build/boringssl.rs`
    refuses.
 4. Run `just deny` and the fingerprint gate. `firefox_156` must send 240
-   on every connection of the gate (fresh, to a short name) and `chrome_149` must still vary, and
+   on every fresh connection to the echo's names and Firefox's length with
+   a session and for longer names and addresses
+   (`the_ech_payload_has_firefoxs_length_with_a_session_and_for_every_host`),
+   `chrome_149` must still vary, and
    `only_firefox_profiles_send_ech_grease_without_grease` must hold.
+
+When the Firefox major moves, check the length again, too. The patch holds
+one number that depends on Firefox's `ClientHello`: 108, for 15 cipher
+suites and 10 extensions that TLS 1.3 keeps (ADR 0022). A cipher suite more
+is 2 bytes, an extension more is 2. The test above computes the length from
+the hello itself and fails when the two disagree. NSS can change the rule as
+well: read `tls13_MaybeGreaseEch` in its `lib/ssl/tls13ech.c`, and measure a
+name of 107 and one of 108 bytes and a resumed session on the new build.
 
 ### Chrome 155: browser-only
 

@@ -7,6 +7,18 @@ version's date is the day, in UTC, its tag was made.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Level 1's GREASE `encrypted_client_hello` is as long as Firefox's on
+  every connection (F299).** Kage's patch to BoringSSL wrote 240 bytes
+  always. Firefox computes the length: it sends more when it resumes a
+  session or the host name has 108 bytes or more, and less for a long IPv6
+  address. The patch now computes it as the pinned Firefox does (ADR 0022).
+  The tree that BoringSSL is built from has a new path: run
+  `scripts/boringssl-source.sh`, as every `just` recipe does. The
+  fingerprint echo reports the length of an offered session as
+  `tls.pre_shared_key_len`.
+
 ## [2.2.0] - 2026-12-23
 
 2.2.0 adds level 1 for Firefox personas, a persona's answer to a site's

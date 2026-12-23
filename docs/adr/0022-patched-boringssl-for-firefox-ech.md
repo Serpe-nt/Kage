@@ -1,7 +1,8 @@
 # ADR 0022: Kage builds BoringSSL with one patch of its own, for Firefox's ECH GREASE
 
 Status: accepted on 2026-12-21 by the owner: "Patch the TLS library
-in-repo". It amends [ADR 0007](0007-wreq-stable-line-exact-pins.md) for
+in-repo"; the length is computed since the owner's decision of 2026-12-23
+(F299). It amends [ADR 0007](0007-wreq-stable-line-exact-pins.md) for
 one crate, `btls-sys`, and closes the known difference
 [ADR 0017](0017-level-one-on-kages-own-profiles.md) had recorded.
 
@@ -30,37 +31,72 @@ lengths from one client show it as well. No option of BoringSSL, btls
 
 240 is not Firefox's length on every connection. The 24 above were all
 fresh ones to two short names. NSS computes the length from the
-`ClientHello` it would encrypt. Measured on the pinned Camoufox
-156.0.1-beta.39 on loopback, every one of 150 connections, 51 of them
-resumed, fits
+`ClientHello` it would encrypt (`tls13_MaybeGreaseEch` in
+`lib/ssl/tls13ech.c`, read at the tag `FIREFOX_156_0_1_RELEASE`). For the
+`ClientHello` of Firefox 156:
 
-`16 + (117 + max(100, host) + resumed, rounded up to a multiple of 32)`
+- for a host name: `117 + max(100, name) + session`
+- for an address: `208 - address + session`
 
-where `host` is the length of the host name and `resumed` that of the
-whole `pre_shared_key` extension with its 4-byte header, 0 without one.
-Both borders were measured to the byte: 107 to 108 without a session, and
-108 to 109 with one whose extension has 95 bytes.
+rounded up to a multiple of 32, plus the 16 bytes of the AEAD's tag. `name`
+is the length of the host name, `address` that of the address as text
+without brackets, and `session` that of the whole `pre_shared_key`
+extension with its 4-byte header, 0 without one. 117 is 108 and the 9 bytes
+that `server_name` adds to a name. 108 holds the parts that are the same on
+every connection: 41 bytes and 2 for each of 15 cipher suites, 5 for the
+inner `encrypted_client_hello`, 7 for `supported_versions`, 5 for the list
+of the other extensions and 2 for each of the 10 in it. The four that TLS
+1.3 does not know (`extended_master_secret`, `renegotiation_info`,
+`ec_point_formats`, `session_ticket`) are not counted.
 
-| Case | Firefox 156 | `firefox_156` |
-|---|---|---|
-| Host name of 11 to 107 bytes, or an address | 240 | 240 |
-| Host name of 108 to 139, 140 to 165, 200, 240 bytes | 272, 304, 336, 400 | 240 |
-| Session resumed, host name of 20 bytes, extension of 79 to 303 bytes | 336 to 560, more for a longer ticket | 240 |
-| HTTP/1.1 only, no ML-KEM or no P-256 share, after a `HelloRetryRequest` | 240 | 240 |
+Measured on the pinned Camoufox 156.0.1-beta.39 on loopback, every one of
+267 connections, 116 of them resumed, fits; 52 of them were to Kage's own
+echo. (In 7 the length of `pre_shared_key` was not recorded and is worked
+out from the hello's size.) The borders were measured to the
+byte: names of 107 and 108 bytes without a session, 108 and 109 with an
+extension of 95 bytes, addresses of 15 and 16 characters.
 
-The right column is what the patch below writes for any connection; it was
-measured on fresh and on resumed ones. The http path does resume (a second connection to one host at the same
-time was enough), so this shows on ordinary sites that issue tickets, not
-only on long names. The patch as decided below stays right for every
-fresh connection to a name of at most 107 bytes. Whether it is to compute
-the length as NSS does is open.
+| Case | Firefox 156 |
+|---|---|
+| Host name of 11 to 107 bytes | 240 |
+| Host name of 108 to 139, 140 to 165, 200, 240 bytes | 272, 304, 336, 400 |
+| Address of 3 to 15 characters (every IPv4 address) | 240 |
+| Address of 16 to 39 characters | 208 |
+| Session resumed, host name of 20 bytes, extension of 79 to 303 bytes | 336 to 560, more for a longer ticket |
+| Session resumed, address of 3 to 28 characters, extension of 79 bytes | 304 |
+| Session resumed, address of 3 to 15 characters, extension of 271 bytes | 496 |
+| Session resumed, address of 39 characters, extension of 79 and 271 bytes | 272, 464 |
+| A TLS 1.2 session offered, by ticket or by id | as without one |
+| Second hello after a `HelloRetryRequest`, with and without a session | the first one's |
+| HTTP/1.1 only, no ML-KEM or no P-256 share | as with them |
+
+Not measured:
+
+- `early_data` adds 2 bytes (read in the source).
+- An IPv6 address that holds an IPv4 one (`::ffff:…`). The patch counts its
+  text with the IPv4 part in dots, and a URL has it in hex, which is a few
+  characters shorter.
+- A ticket of about 30 kilobytes or more. It counts twice in the hello,
+  whose extensions have at most 65535 bytes, so that resuming with one
+  fails.
+
+The patch as first decided wrote 240 on every connection. The http path does
+resume (a second connection to one host at the same time was enough), so the
+difference showed on ordinary sites that issue tickets, not only on long
+names. On 2026-12-23 the owner decided to correct it in Kage's own patch, in
+a pull request of its own; the decision below is as amended.
 
 ## Decision
 
-1. **One patch.** `patches/boringssl/ech-grease-firefox.patch` pads the
-   payload to 240 bytes on every connection of a context whose GREASE
+1. **One patch.** `patches/boringssl/ech-grease-firefox.patch` gives the
+   payload the length above on every connection of a context whose GREASE
    (RFC 8701) is off, and keeps the random length of one whose GREASE is
-   on. Nothing else of BoringSSL changes.
+   on. The session's part is what BoringSSL's own function for the length
+   of `pre_shared_key` returns, which the patch makes visible to the code
+   that writes the GREASE. BoringSSL is given no name for an address, so
+   its text is written from the address the certificate is checked
+   against (`inet_ntop`, so the tree builds on POSIX systems only). After a `HelloRetryRequest` BoringSSL sends the first hello's
+   extension again, as NSS does. Nothing else of BoringSSL changes.
 2. **The coupling to GREASE, and why.** An option of its own would need
    the setter bound in btls and exposed in wreq, three patched crates
    instead of none. "ECH GREASE on, GREASE off" describes NSS: Firefox
@@ -96,7 +132,11 @@ the length as NSS does is open.
    derived in that checkout.
 5. **The gate holds it.** The fingerprint gate requires the capture's
    payload length, 240, of `firefox_156` on 24 fresh connections, and
-   that `chrome_149` still varies among BoringSSL's four. A capture is
+   that `chrome_149` still varies among BoringSSL's four. The rule is
+   written out a second time in the gate, from the source, and checked
+   against the measured lengths; `firefox_156` must send what it gives on a
+   first and on a resumed connection, for names and addresses on both sides
+   of the borders. The echo reports the length of `pre_shared_key` for it. A capture is
    compared by the exact length only for a Firefox profile; for a browser
    that draws the length, the captured and the sent one must both be among
    the four.
@@ -109,6 +149,11 @@ the length as NSS does is open.
   applies (the script fails), put the new path
   (`scripts/boringssl-source.sh --path`) into `.cargo/config.toml`, and
   run the gate. `docs/runbooks/fingerprint-echo.md` has the steps.
+- **The rule is Firefox 156's.** 108 stands for its cipher suites and
+  extensions, so a new Firefox major checks it again (the runbook has the
+  steps). The 18 profiles of wreq-util get the same number, though older
+  ones send other lists, and what Firefox did in those majors was not
+  checked; no engine of Kage's runs them.
 - **The tree without Kage's patch is what stock btls-sys builds.**
   Compared on 2026-12-21 with the source btls-sys had patched itself in a
   stock build: 1435 files, none different. The fixtures of the 48 mapped
@@ -128,4 +173,4 @@ the length as NSS does is open.
   issue asking for one is drafted; posting it is the owner's decision.
 - Rejected: turning ECH GREASE off (no `fe0d` at all is a larger
   difference); level 1 off; accepting the difference; vendoring the crate
-  (30 MB for one line).
+  (30 MB for a patch to three files).
