@@ -2983,8 +2983,11 @@ is booked the timeout (QA round four, sched-01). The hop names it only
 for the page it was sent on from, while the tab still shows that page (a
 navigation started while another redirect was still under way left the
 page the tab shows, not that hop's own address): a way back taken before
-the redirect came drops it (and goes back: the load it broke off is no
-failure of the step's), a page the way back brought back names nothing
+the redirect came, or before anything answered at all, drops it (and goes
+back: the load it broke off is no failure of the step's; and whenever the
+browser tells of that load's redirects, as the tab goes back or after it,
+they are neither the way back's answer nor the page's, though `documents`
+names them, F351 to F353), a page the way back brought back names nothing
 it was once sent on to (that departure was answered) unless its own
 script sent the tab on since, and a redirect that arrived names nothing,
 nor one whose target answered with no page (a `304` Chrome kept no page

@@ -1,4 +1,5 @@
 import type { RedirectHop } from '@kage/contract';
+import type { GivenUp } from '@kage/engine-core';
 
 /** A proxy's request for credentials, which is no answer of the site. */
 const PROXY_CHALLENGE = 407;
@@ -131,6 +132,8 @@ export function wireLines(text: string, status: number): { name: string; value: 
  */
 export class DocumentRequests {
   private latest: Latest | null = null;
+  /** The last redirect of the latest load with one that ended with no document. */
+  private ended: GivenUp | null = null;
   /** Whether the tab shows Chrome's own page. */
   private errorPage = false;
 
@@ -176,6 +179,15 @@ export class DocumentRequests {
       }
       return;
     }
+    // Chrome gives up the load another one takes the place of.
+    this.ends(latest);
+    if (
+      this.ended !== null &&
+      withoutFragment(this.ended.to) === withoutFragment(event.request.url)
+    ) {
+      // The tab is sent there by itself now.
+      this.ended = null;
+    }
     this.latest = {
       id: event.requestId,
       shows: false,
@@ -196,9 +208,28 @@ export class DocumentRequests {
    * (measured on 155, F261).
    */
   failed(event: LoadingFailed): void {
-    if (this.latest?.id === event.requestId && event.canceled === true) {
-      this.latest.canceled = true;
+    const { latest } = this;
+    if (latest?.id !== event.requestId) {
+      return;
     }
+    latest.canceled ||= event.canceled === true;
+    this.ends(latest);
+  }
+
+  /** Notes the last redirect of a load that is over, where no document came of it. */
+  private ends(load: Latest | null): void {
+    const [from, to] = load?.urls.slice(-2) ?? [];
+    if (load?.answered === false && from !== undefined && to !== undefined) {
+      this.ended = { from, to, hops: load.urls.length - 1 };
+    }
+  }
+
+  /**
+   * The last redirect of the latest load that ended with no document, until
+   * the tab is sent to where it led by itself (F351).
+   */
+  get gaveUpAt(): GivenUp | null {
+    return this.ended;
   }
 
   /** Whether Chrome gave the latest document request up. */

@@ -7306,20 +7306,61 @@ export function defineParitySuite(subject: ParitySubject): void {
           ],
         }),
       );
-      // The way back broke the redirect off and went to the page before;
-      // the driver's word for the load it broke off is no failure of the
-      // way back's (review of #101).
-      expect(back.final.result.final_url).toBe(named('/'));
-      expect(back.final.result.unanswered_url ?? null).toBeNull();
+      const { status, final_url, unanswered_url, error, documents } = back.final.result;
+      const said = JSON.stringify({
+        status,
+        documents,
+        steps: back.steps.map((step) => [step.action, step.ok, step.duration_ms, step.error]),
+      });
       // Chrome's reads wait for the redirect still under way: none of the
       // steps took the page for one that answers no read, and the way back
       // saw its page load (QA round four flow-01, F253).
-      expect(
-        back.final.ok,
-        JSON.stringify(back.steps.map((step) => [step.action, step.error])),
-      ).toBe(true);
-      expect(back.steps.at(-1)).toMatchObject({ action: 'back', ok: true, error: null });
-      expect(back.final.result.error).toBeNull();
+      expect(back.final.ok, said).toBe(true);
+      expect(back.steps.at(-1), said).toMatchObject({ action: 'back', ok: true, error: null });
+      // The way back broke the redirect off and went to the page before;
+      // the driver's word for the load it broke off is no failure of the
+      // way back's (review of #101), and what it tells of that load late
+      // says nothing of the page that came back (F351, F353).
+      expect({ status, final_url, unanswered_url: unanswered_url ?? null, error }, said).toEqual({
+        status: 200,
+        final_url: named('/'),
+        unanswered_url: null,
+        error: null,
+      });
+    });
+
+    it('goes back from a page whose next one has not answered at all, by the driver as by the keys (F352)', async () => {
+      await withContext('flow-back-unanswered', async (context) => {
+        for (const human of [false, true]) {
+          const back = await flow(context, {
+            timeout_ms: 40_000,
+            actions: [
+              { action: 'goto', url: named('/') },
+              { action: 'goto', url: named('/onward') },
+              { action: 'click', selector: '#onward', timeout_ms: 8000 },
+              { action: 'back', human, timeout_ms: 8000 },
+            ],
+          });
+          const { status, final_url, unanswered_url, error, documents } = back.final.result;
+          const said = JSON.stringify({
+            human,
+            documents,
+            steps: back.steps.map((step) => [step.action, step.ok, step.duration_ms, step.error]),
+          });
+          expect(back.final.ok, said).toBe(true);
+          expect(
+            { status, final_url, unanswered_url: unanswered_url ?? null, error },
+            said,
+          ).toEqual({
+            status: 200,
+            final_url: named('/'),
+            unanswered_url: null,
+            error: null,
+          });
+          // The site was asked for it all the same.
+          expect(documents, said).toContain(named('/slow?ms=15000'));
+        }
+      });
     });
 
     it('names the last hop of a second navigation started while a redirect was under way (review of #101)', async () => {
