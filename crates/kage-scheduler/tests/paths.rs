@@ -361,10 +361,11 @@ async fn a_personas_cookies_flow_between_its_http_path_and_its_browser() {
     )
     .await;
     serve(&lab, "/after", page("Behind the wall")).await;
-    // What the browser earns when it loads the page: the clearance.
+    // What the browser earns when it loads the page: the clearance. The
+    // sidecar is asked for the https form of a page's origin (F326).
     lab.chromium.with(|sidecar| {
         sidecar.cookies.insert(
-            format!("http://{SITE}"),
+            format!("https://{SITE}"),
             vec![cookie("cf_clearance", "xyz")],
         );
     });
@@ -404,12 +405,12 @@ async fn a_personas_cookies_flow_between_its_http_path_and_its_browser() {
     assert_eq!(proxy["password"], lab.tokens.token(persona.id));
     assert!(!opened[0].to_string().contains(PROXY_PASS));
 
-    // Before the page: what the http path had stored for the origin went
+    // Before the page: what the http path had stored for the host went
     // into the browser, which was asked first what it holds itself.
     let last = report.last.as_ref().unwrap();
     assert_eq!(last.cookies_to_browser, Some(1));
     assert_eq!(imported.len(), 1);
-    assert_eq!(imported[0]["origin"], format!("http://{SITE}"));
+    assert_eq!(imported[0]["origin"], format!("https://{SITE}"));
     assert_eq!(imported[0]["cookies"][0]["name"], "pre");
     assert_eq!(imported[0]["cookies"][0]["value"], "1");
 
@@ -455,7 +456,7 @@ async fn a_personas_cookies_flow_between_its_http_path_and_its_browser() {
         u64::try_from(lab.config.browser.timeout.get().as_millis()).ok()
     );
 
-    // After the page: what the browser holds for the origin went to the
+    // After the page: what the browser holds for the host went to the
     // http jar, and the browser stays open for the visit.
     assert_eq!(exported.len(), 2);
     assert_eq!(last.cookies_to_http, Some(2));

@@ -506,15 +506,25 @@ persona has it ask for a site's files itself (it is its own scout).
 ### 6.4 State export and import (http ↔ browser)
 
 After a browser attempt, the sidecar can export cookies and the relevant
-storage for the origin. Kage stores them on the persona and loads cookies
+storage for an origin. Kage stores them on the persona and loads cookies
 into that persona's wreq jar. The http path MAY reuse them only when
 `wreq_profile` is non-null and the persona's engine major equals the profile
 major.
 
-An export replaces what the jar holds for that origin: a cookie the browser
+Kage asks for the https form of the page's origin whatever its scheme, so
+that the question is what the browser holds for the host: a page asked for
+over http may have led to https and got a `Secure` cookie there (F326). The
+scheme decides only what is sent, and the browser and the jar each apply that
+rule themselves. What a site sees is one browser with one jar: level 1 sends
+over https a `Secure` cookie the browser got behind an http page. The host is
+the requested one: after a redirect to another host (`shop.example` to
+`www.shop.example`) a cookie of that host alone does not move until a page of
+it is asked for; one with a `Domain` both hosts share does.
+
+An export replaces what the jar holds for that host: a cookie the browser
 no longer has goes from the jar. In the other direction the browser is given
 only what a response of the http path itself stored, deleted or let expire
-since, before the next browser attempt for that origin; where that is
+since, before the next browser attempt for that host; where that is
 nothing, the sidecar is asked nothing. A site sees which cookies a browser
 sends, so an old one never comes back: with each change the jar keeps what
 the browser held before it (table `http_cookie_changes`), and a change goes
@@ -532,8 +542,7 @@ have had and lost it. One the browser refuses is over. A session cookie the
 browser lost as it was closed is not brought back either. Where the browser
 held no such cookie, and an open page got one and lost it again since the
 cookies were last read, the browser looks as it did before: a cookie of
-level 1 then still goes in. A page over http shows no `Secure` cookie, so a
-change of that flag waits for the next page over https.
+level 1 then still goes in.
 
 A cookie is one name, domain, path and host-only flag, and a deletion ends
 that one alone. Partitions are the limit: the pinned Firefox's driver lists
@@ -554,8 +563,8 @@ never inherits cookies, because a new address presenting the old cookies
 links the two. Both directions of the handoff
 (`PersonaManager::browser_to_http`, `http_to_browser`) are refused when the
 persona has no profile or its stored profile is not the one its engine
-major resolves to; only the cookies a browser would send to the origin
-move.
+major resolves to; only the cookies of the page's host move, those of a
+parent domain with a `Domain` attribute included.
 
 The operator lists and clears the jars with `kage cookies list|clear`
 (F8): every jar or one proxy's, a domain and its subdomains, or both. A
