@@ -421,7 +421,7 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
   });
 
   /** A page of a crawl come to by a click, which also opened a tab that has not answered. */
-  const clickedPage = async () => {
+  const clickedPage = async (behavior: object = { entry: { strategy: 'link' } }) => {
     context.onOpenedTab(() => undefined);
     await run(false, true, 'job');
     Object.assign(context, {
@@ -434,15 +434,16 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
         close: () => undefined,
       },
     });
-    await context.navigate(
-      {
-        ...asks(true, 'job'),
-        behavior: { entry: { strategy: 'link' } },
-      } as unknown as NavigateRequest,
-      env,
-    );
+    await context.navigate({ ...asks(true, 'job'), behavior }, env);
     expect(strangers()).toBe(false);
   };
+
+  it('are the request’s own where the answer to a consent dialog led to one, and no other', async () => {
+    await clickedPage({ consent: { answer: 'reject', platforms: [] } });
+    // One that nobody is named for is another request's all the same.
+    browser.led = false;
+    expect(strangers()).toBe(true);
+  });
 
   it('are closed as a request ends, those the driver has not reported too, which costs the next page of a crawl nothing', async () => {
     await clickedPage();

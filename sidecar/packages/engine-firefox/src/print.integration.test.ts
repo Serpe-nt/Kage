@@ -150,6 +150,13 @@ const PAGES: Readonly<Record<string, string>> = {
   '/worker.js':
     "addEventListener('install', () => skipWaiting()); addEventListener('fetch', () => undefined);",
   '/shop': page(4, 4),
+  // A consent dialog whose answer also opens a tab: the page `?to` names.
+  '/asks': page(
+    4,
+    4,
+    "document.querySelector('button').onclick = () => { document.getElementById('ask').remove(); open(new URL(location).searchParams.get('to'), '_blank'); };",
+    '<div id=ask class=cookie-box><button>Reject all</button> <button>Accept all</button></div>',
+  ),
   // Opens a tab whose address the server answers when the test says so:
   // until then the driver does not report that tab.
   '/opens': page(
@@ -355,7 +362,15 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
       tab,
       restMs = 0,
       linkOf,
-    }: { pdf?: boolean; tab?: string; restMs?: number; linkOf?: string } = {},
+      answers = false,
+    }: {
+      pdf?: boolean;
+      tab?: string;
+      restMs?: number;
+      linkOf?: string;
+      /** Whether the persona answers the page's consent dialog; it has one then. */
+      answers?: boolean;
+    } = {},
   ): Promise<number | string | null> => {
     try {
       const result = await context.navigate(
@@ -376,9 +391,28 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
                 },
               }
             : {}),
+          ...(answers
+            ? {
+                behavior: {
+                  seed: 'cd'.repeat(32),
+                  consent: {
+                    answer: 'reject' as const,
+                    platforms: [],
+                    text: {
+                      container: ['cookie'],
+                      reject: ['reject all'],
+                      accept: ['accept all'],
+                    },
+                  },
+                },
+              }
+            : {}),
         },
         env(),
       );
+      if (answers) {
+        expect(result.behavior?.consent).toMatchObject({ outcome: 'answered' });
+      }
       if (result.error?.code === 'aborted') {
         // Firefox loads nothing into a tab whose page is about to print.
         return await load(context, address, { pdf, restMs, ...(tab === undefined ? {} : { tab }) });
@@ -545,6 +579,17 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
       });
     });
   });
+
+  it.each(['inner', 'withheld'])(
+    'is the page’s, where the answer to its consent dialog opened a tab (%s)',
+    async (to) => {
+      await withContext(async (context) => {
+        withheld = [];
+        expect(await load(context, `asks?to=/${to}`, { pdf: true, answers: true })).toBe(4);
+        expect(context.worn).toBeNull();
+      });
+    },
+  );
 
   /** Runs a flow that loads a page and clicks on it; how many pages the PDF of its final page has. */
   const click = async (
