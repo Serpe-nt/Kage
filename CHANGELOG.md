@@ -111,6 +111,8 @@ version's date is the day, in UTC, its tag was made.
   nothing, and so does a list from a provider's API that came back shorter
   than half the pool. The log and `kage proxy list --sync` (`"sync"` in
   `--json`) say how many entries went and how many proxies were retired.
+- **A declared proxy's `url` may name port 80 (F341).** It was refused as a
+  `url` that names no port.
 
 ## [2.2.0] - 2026-12-23
 
