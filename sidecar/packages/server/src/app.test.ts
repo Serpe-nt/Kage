@@ -9,6 +9,8 @@ import {
   HealthResponseSchema,
   OpenContextResponseSchema,
   PageResultSchema,
+  type ExportStateResponse,
+  type FlowEvent,
   type NavigateRequest,
   type OpenContextRequest,
   type PageResult,
@@ -67,6 +69,14 @@ async function open(app: App, change: Partial<OpenContextRequest> = {}): Promise
   expect(response.statusCode, response.body).toBe(201);
   return OpenContextResponseSchema.parse(response.json()).context_id;
 }
+
+const contextOf = (engine: FakeEngine) => {
+  const [context] = engine.contexts;
+  if (context === undefined) {
+    throw new Error('no context was opened');
+  }
+  return context;
+};
 
 const expectError = (
   response: { statusCode: number; json: () => unknown },
@@ -523,6 +533,113 @@ describe('operations on a context', () => {
       400,
       'invalid_request',
     );
+  });
+});
+
+describe('a text of a page that holds half a character pair (F370)', () => {
+  // Kage's reading of the answers is held to the same table (kage-browser).
+  const rows = JSON.parse(
+    readFileSync(
+      fileURLToPath(new URL('../../../../tests/fixtures/answer-texts.json', import.meta.url)),
+      'utf8',
+    ),
+  ) as { what: string; json: string; written: string; readable: boolean }[];
+  const page = (change: (page: PageResult) => void): PageResult => {
+    const answer = exampleOf<PageResult>('PageResult');
+    change(answer);
+    return answer;
+  };
+  /** The texts of a page's result, each with the place a text is put into. */
+  const PLACES: Record<string, (text: string) => PageResult> = {
+    'a line of the console': (text) =>
+      page((answer) => {
+        answer.console = [{ level: 'info', source: 'console-api', text, url: null }];
+      }),
+    'the address of such a line': (text) =>
+      page((answer) => {
+        answer.console = [{ level: 'info', source: 'console-api', text: '', url: text }];
+      }),
+    'the title': (text) => page((answer) => void (answer.title = text)),
+    'the document': (text) => page((answer) => void (answer.dom_html = text)),
+    'the value of a header': (text) =>
+      page((answer) => {
+        answer.headers = [{ name: 'x-page', value: text }];
+      }),
+    'the message of a failure': (text) =>
+      page((answer) => {
+        answer.error = { code: 'aborted', message: text, net_error: null };
+      }),
+  };
+
+  it('is written so that Kage can read it, wherever in an answer it stands', async () => {
+    expect(rows.length).toBeGreaterThan(10);
+    const { app, engine } = await start();
+    const id = await open(app);
+    const flow = vi.spyOn(contextOf(engine), 'flow');
+    for (const { what, json, written, readable } of rows) {
+      const text = JSON.parse(json) as string;
+      const kept = JSON.parse(written) as string;
+      expect(JSON.stringify(text), what).toBe(json);
+      expect(readable, what).toBe(written === json);
+      for (const [place, withText] of Object.entries(PLACES)) {
+        engine.onNavigate = () => Promise.resolve(withText(text));
+        const answer = await post(app, `/v1/contexts/${id}/navigate`, exampleOf('NavigateRequest'));
+        expect(answer.statusCode, answer.body).toBe(200);
+        expect(answer.headers['content-type']).toBe('application/json; charset=utf-8');
+        expect(answer.body, `${what}, ${place}`).toBe(JSON.stringify(withText(kept)));
+        expect(answer.body, `${what}, ${place}`).toContain(written);
+
+        // The pages and the last page of a flow, a line each.
+        const events = (part: string) => [
+          { ...exampleOf<FlowEvent & { type: 'step' }>('FlowEvent', 0), capture: withText(part) },
+          { ...exampleOf<FlowEvent & { type: 'final' }>('FlowEvent', 2), result: withText(part) },
+        ];
+        flow.mockImplementation((_request, _env, emit) => {
+          events(text).forEach(emit);
+          return Promise.resolve();
+        });
+        const lines = await post(app, `/v1/contexts/${id}/flow`, exampleOf('FlowRequest'));
+        expect(lines.body, `${what}, ${place}`).toBe(
+          events(kept)
+            .map((event) => `${JSON.stringify(event)}\n`)
+            .join(''),
+        );
+      }
+      // A refusal may quote a page as well.
+      engine.onNavigate = () => Promise.reject(new EngineError('context_busy', text));
+      const refused = await post(app, `/v1/contexts/${id}/navigate`, exampleOf('NavigateRequest'));
+      expect(refused.body, what).toBe(JSON.stringify({ code: 'context_busy', message: kept }));
+    }
+  });
+
+  it('is never another one in the state of an origin, which goes on to the http path', async () => {
+    const { app, engine } = await start();
+    const id = await open(app);
+    const state = exampleOf<ExportStateResponse>('ExportStateResponse');
+    state.cookies = state.cookies.map((cookie) => ({ ...cookie, value: 'a\ud83dz' }));
+    expect(state.cookies.length).toBeGreaterThan(0);
+    vi.spyOn(contextOf(engine), 'exportState').mockResolvedValue(state);
+    const answer = await post(
+      app,
+      `/v1/contexts/${id}/state/export`,
+      exampleOf('ExportStateRequest'),
+    );
+    expect(answer.statusCode, answer.body).toBe(200);
+    expect(answer.headers['content-type']).toBe('application/json; charset=utf-8');
+    expect(answer.body).toBe(JSON.stringify(state));
+
+    // A refusal of it is one like any other.
+    vi.spyOn(contextOf(engine), 'exportState').mockRejectedValue(
+      new EngineError('context_busy', 'a\ud83dz'),
+    );
+    const refused = await post(
+      app,
+      `/v1/contexts/${id}/state/export`,
+      exampleOf('ExportStateRequest'),
+    );
+    expectError(refused, 409, 'context_busy');
+    expect(refused.headers['content-type']).toBe('application/json; charset=utf-8');
+    expect(refused.body).toContain('"a\ufffdz"');
   });
 });
 

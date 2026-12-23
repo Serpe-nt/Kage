@@ -349,6 +349,10 @@ version's date is the day, in UTC, its tag was made.
   and 3.** A script can write one, and Kage could not read the sidecar's
   answer that held it unless the document was cut. It is U+FFFD now, as it
   was in a document that was cut.
+- **The same holds for every other text of a page (F370).** Half a character
+  pair in one line of the console, captured with `console`, made the whole
+  answer unreadable. The sidecar now writes U+FFFD for one in every text of
+  a page. Its answer about a site's cookies is as before.
 - **A turn that was not used is given back whole (F283).** A caller that
   went away just as its fetch got its persona, and a persona that became the
   site's scout while the fetch waited, left things counted for a page nobody

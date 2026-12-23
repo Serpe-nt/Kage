@@ -45,6 +45,7 @@ import Fastify, {
 import type { DestinationStream } from 'pino';
 import type { z } from 'zod';
 
+import { answerText } from './answer.js';
 import type { LogLevel } from './config.js';
 import { ContextManager } from './context-manager.js';
 import { lineShape } from './log.js';
@@ -322,6 +323,9 @@ export function buildApp(options: AppOptions): App {
       : null;
   stallTimer?.unref();
 
+  // The refusals; an answer is written where it was validated.
+  server.setReplySerializer(answerText);
+
   server.addHook('onRequest', async (request, reply) => {
     const given = request.headers[TOKEN_HEADER];
     if (typeof given !== 'string' || !sameSecret(given, options.token)) {
@@ -407,6 +411,7 @@ export function buildApp(options: AppOptions): App {
       request: FastifyRequest,
       reply: FastifyReply,
     ) => Promise<z.infer<Response>> | z.infer<Response>,
+    write: (value: unknown) => string = answerText,
   ): void {
     server.route({
       method: endpoint.method,
@@ -424,7 +429,10 @@ export function buildApp(options: AppOptions): App {
             `${endpoint.operation} produced an answer outside the contract: ${describeIssues(checked.error)}`,
           );
         }
-        await reply.code(endpoint.response.status).send(checked.data);
+        await reply
+          .code(endpoint.response.status)
+          .type('application/json; charset=utf-8')
+          .send(write(checked.data));
       },
     });
   }
@@ -566,7 +574,7 @@ export function buildApp(options: AppOptions): App {
       if (checked.data.type === 'final') {
         stream.ok = checked.data.ok;
       }
-      reply.raw.write(`${JSON.stringify(checked.data)}\n`);
+      reply.raw.write(`${answerText(checked.data)}\n`);
     };
     try {
       await traced(
@@ -613,6 +621,9 @@ export function buildApp(options: AppOptions): App {
     ExportStateResponseSchema,
     (body, request) =>
       manager.run(contextId(request), 'reads', (context) => context.exportState(body)),
+    // Cookies go on to the http path: one that holds half a character pair
+    // is not given there as another one than the browser has.
+    JSON.stringify,
   );
 
   json<typeof ENDPOINTS.importState.request, typeof ImportStateResponseSchema>(

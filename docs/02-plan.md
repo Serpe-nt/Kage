@@ -3268,9 +3268,11 @@ What the lanes found beside their work (2026-12-23):
 - **F368 (low, by reading):** the sidecar contract's pattern of an origin
   takes no IPv6 address and no host with `_`: their cookies are never handed
   over between the levels.
-- **F370 (low, by reading):** half a character pair in a line of the console
-  makes the sidecar's answer unreadable where `console` is captured, as one
-  in the document did.
+- **F370 (low; fixed, but for cookies):** half a character pair in a line of
+  the console made the sidecar's answer unreadable where `console` is
+  captured, as one in the document did. The sidecar writes U+FFFD for one in
+  every text of a page now, and leaves the answer about an origin's state
+  (its cookies) as it was.
 - **F372 (medium, measured beside F357):** in Chrome, an accent typed with
   two keys (`é`) can leave its sign alone in the field (`a´bcd`) where a tab
   opens just then, and the step says `ok`: 37 of 83 texts aimed at that

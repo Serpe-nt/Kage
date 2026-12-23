@@ -1,0 +1,98 @@
+[
+  {
+    "what": "a first half in a text",
+    "json": "\"a\\ud83dz\"",
+    "written": "\"a\ufffdz\"",
+    "readable": false
+  },
+  {
+    "what": "a second half in a text",
+    "json": "\"a\\ude00z\"",
+    "written": "\"a\ufffdz\"",
+    "readable": false
+  },
+  {
+    "what": "a half at the end",
+    "json": "\"a\\ud83d\"",
+    "written": "\"a\ufffd\"",
+    "readable": false
+  },
+  {
+    "what": "the first and the last half there is",
+    "json": "\"\\ud800 \\udbff \\udc00 \\udfff\"",
+    "written": "\"\ufffd \ufffd \ufffd \ufffd\"",
+    "readable": false
+  },
+  {
+    "what": "two halves in the wrong order",
+    "json": "\"\\ude00\\ud83d\"",
+    "written": "\"\ufffd\ufffd\"",
+    "readable": false
+  },
+  {
+    "what": "a half before a whole pair",
+    "json": "\"\\ud83d\ud83d\ude00\"",
+    "written": "\"\ufffd\ud83d\ude00\"",
+    "readable": false
+  },
+  {
+    "what": "a half after a backslash",
+    "json": "\"\\\\\\ud83d\"",
+    "written": "\"\\\\\ufffd\"",
+    "readable": false
+  },
+  {
+    "what": "a half after a line break",
+    "json": "\"\\n\\ud83d\"",
+    "written": "\"\\n\ufffd\"",
+    "readable": false
+  },
+  {
+    "what": "a half before its own digits",
+    "json": "\"\\ud83dud83d\"",
+    "written": "\"\ufffdud83d\"",
+    "readable": false
+  },
+  {
+    "what": "a pair",
+    "json": "\"\ud83d\ude00\"",
+    "written": "\"\ud83d\ude00\"",
+    "readable": true
+  },
+  {
+    "what": "a page's own spelling of a half",
+    "json": "\"\\\\ud83d\"",
+    "written": "\"\\\\ud83d\"",
+    "readable": true
+  },
+  {
+    "what": "the same after a backslash",
+    "json": "\"\\\\\\\\ud83d\"",
+    "written": "\"\\\\\\\\ud83d\"",
+    "readable": true
+  },
+  {
+    "what": "the neighbours of the halves",
+    "json": "\"\ud7ff\ue000\"",
+    "written": "\"\ud7ff\ue000\"",
+    "readable": true
+  },
+  {
+    "what": "quotes, breaks and controls",
+    "json": "\"\\\"\\\\\\n\\t\\u0001\u2028\"",
+    "written": "\"\\\"\\\\\\n\\t\\u0001\u2028\"",
+    "readable": true
+  },
+  {
+    "what": "U+FFFD of the page",
+    "json": "\"\ufffd\"",
+    "written": "\"\ufffd\"",
+    "readable": true
+  },
+  {
+    "what": "nothing",
+    "json": "\"\"",
+    "written": "\"\"",
+    "readable": true
+  }
+]
