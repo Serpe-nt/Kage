@@ -3241,6 +3241,7 @@ every F number on 2026-12-21 corrected it:
 2. **After 2.2.0:**
    - Merged: [Serpe-nt/Kage#146](https://github.com/Serpe-nt/Kage/pull/146) (F299); [Serpe-nt/Kage#148](https://github.com/Serpe-nt/Kage/pull/148) (F40, F230, F268, F289, F317,
      F319, F320; F284, F78, F275, F294, F347, F25, F199).
+   - Proxies: F70 (D60, ADR 0023), F72, F73, F74 and F341.
    - [Serpe-nt/Kage#139](https://github.com/Serpe-nt/Kage/pull/139): F282 (ADR 0021, D59). The owner allowed a third driver
      statement on 2026-12-22 ("Add the statement"), and then had it wait:
      where a page opens a window that closes as it loads, the page heard
@@ -3281,7 +3282,6 @@ every F number on 2026-12-21 corrected it:
      second half.
    - What the release review leaves: F310's rest, F314, F315, F316, F318,
      F332 to F337, F340 and F351.
-   - Proxies: F70, F72, F73 and F74.
    - CI, the harness and the documents: F84, F94, and F13's end-to-end
      run of the compose `echo` profile.
    - F14's milestone and its ADR.
