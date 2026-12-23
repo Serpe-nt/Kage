@@ -10,7 +10,7 @@ import {
   cookieNames,
   COMMON_DENY,
   consentIn,
-  coolingAt,
+  coolingFor,
   crawlRequest,
   dealPersonas,
   domainsFile,
@@ -20,6 +20,7 @@ import {
   jsRegex,
   leaks,
   localTime,
+  mayHaveBegun,
   median,
   pagesAllowed,
   parseSites,
@@ -320,14 +321,28 @@ test('a block that cools the persona past the day ends the batch; a short one do
   assert.throws(() => afterBlock(cooling(['shop.example', null]), shop, end), /without its end/);
 });
 
-test('a persona cools for a site by any host of it, and by one the site sent it to', () => {
-  const now = new Date('2026-10-26T08:00:00Z');
-  const at = (...list) => coolingAt({ cooldowns: list.map(([domain, cooling_until]) => ({ domain, cooling_until })) }, { domain: 'shop.example' }, now, ['queue.vendor.test']);
-  assert.deepEqual(at(['help.shop.example', '2026-10-26T15:00:00Z'], ['shop.example', '2026-10-26T09:00:00Z']), new Date('2026-10-26T15:00:00Z'));
-  assert.deepEqual(at(['queue.vendor.test', '2026-10-26T15:00:00Z']), new Date('2026-10-26T15:00:00Z'));
-  assert.equal(at(['shop.example', '2026-10-26T08:00:00Z'], ['workshop.example', '2026-10-27T00:00:00Z']), null);
-  assert.equal(at(), null);
-  assert.throws(() => at(['shop.example', null]), /without its end/);
+test('a persona cools for a site by any host it was sent to there, a control\'s reader by the control\'s', () => {
+  const cooling = (list) => ({ cooldowns: list.map(([domain, cooling_until]) => ({ domain, cooling_until })) });
+  const at = (site, options, ...list) => coolingFor(cooling(list), site, options);
+  const shop = { domain: 'shop.example' };
+  const early = '2026-10-26T09:00:00Z';
+  const late = '2026-10-26T15:00:00Z';
+  assert.deepEqual(at(shop, {}, ['help.shop.example', late], ['shop.example', early]), { host: 'help.shop.example', until: new Date(late) });
+  assert.deepEqual(at(shop, {}, ['queue.vendor.test', late]), { host: 'queue.vendor.test', until: new Date(late) });
+  assert.equal(at(shop, { spared: ['www.warm.test'] }, ['warm.test', late]), null);
+  assert.equal(at(shop, { spared: ['warm.test'], sentTo: ['warm.test'] }, ['warm.test', late]).host, 'warm.test');
+  const control = { domain: 'shop.example', control: true };
+  assert.equal(at(control, {}, ['another.example', late], ['workshop.example', late]), null);
+  assert.equal(at(control, {}, ['www.shop.example', late]).host, 'www.shop.example');
+  assert.equal(at(control, { sentTo: ['vendor.test'] }, ['www.vendor.test', late]).host, 'www.vendor.test');
+  assert.equal(at(shop, {}), null);
+  assert.throws(() => at(shop, {}, ['shop.example', null]), /without its end/);
+});
+
+test('a job may be there after a lost answer or a 500, not after a refusal', () => {
+  const cut = (code) => Object.assign(new TypeError('fetch failed'), { cause: { code } });
+  for (const error of [cut('ECONNRESET'), new DOMException('timeout', 'TimeoutError'), { status: 500 }, { status: 502 }]) assert.equal(mayHaveBegun(error), true);
+  for (const error of [cut('ECONNREFUSED'), { status: 503 }, { status: 429 }, { status: 404 }]) assert.equal(mayHaveBegun(error), false);
 });
 
 test('an address has the host Kage books it by', () => {
@@ -430,6 +445,12 @@ test('a committed text may name no site, no address, no id and no token', () => 
   assert.deepEqual(found('exit 2001:db8:0:0:1:2:3:4'), ['an IPv6 address']);
   for (const text of ['exit 2001:db8::1', 'exit 2001:db8::1:', 'exit [2001:db8::1]:443', 'from fe80::']) assert.deepEqual(found(text), ['an IPv6 address'], text);
   for (const text of ['at 12:30:45', 'kage::serve', 'the :: of a path', 'face: bad']) assert.deepEqual(found(text), [], text);
+  assert.deepEqual(found('_2001:db8::1_'), ['an IPv6 address']);
+  assert.deepEqual(found('_203.0.113.9_'), ['an IPv4 address']);
+  for (const text of ['_ops@corp.test_', 'ops_@corp.test']) assert.deepEqual(found(text), ['an e-mail address'], text);
+  assert.deepEqual(found(`s${PERSONA_A}`), ['a long token']);
+  assert.deepEqual(found(`_${PERSONA_A}_`), ["an id (a persona's or a request's)"]);
+  assert.deepEqual(found('_p_0123456789abcdef_'), ['a persona handle']);
   assert.deepEqual(found('mail ops@corp.example'), ['an e-mail address']);
   assert.deepEqual(found(`persona ${PERSONA_A}`), ["an id (a persona's or a request's)"]);
   assert.deepEqual(found('persona p_0123456789abcdef'), ['a persona handle']);
@@ -462,6 +483,32 @@ test('a host a page was sent to is a name the report may not carry', () => {
   assert.deepEqual(redirectHosts([{ pages: [], unread: [{ url: 'https://unread.test/' }] }]), ['unread.test']);
   // A name in its own letters, whose host is written in others.
   assert.deepEqual(leaks('Müller asked', parsed, ['www.xn--mller-kva.test']), ['the name "müller"']);
+  // However it is written: in words, joined otherwise, accented either way.
+  const names = (text, ...sentTo) => leaks(text, parsed, sentTo);
+  assert.deepEqual(names('the Parent Group', 'parent-group.test'), ['the name "parent-group"']);
+  assert.deepEqual(names('an Odd-Hats page', 'oddhats.test'), ['the name "oddhats"']);
+  for (const text of ['M\u00fcller', 'Mu\u0308ller', 'Mueller']) assert.equal(names(text, 'mueller.test', 'xn--mller-kva.test').length > 0, true, text);
+  assert.deepEqual(names('Herm\u00e8s', 'www.hermes.test'), ['the name "hermes"']);
+  // Under a platform's domain or a country's own, and by a site's own host.
+  for (const host of ['oddbrand.platform.test', 'www2.oddbrand.or.at', 'www2.oddbrand.gouv.fr', 'login.oddbrand.co.uk']) assert.deepEqual(names('Oddbrand', host), ['the name "oddbrand"'], host);
+  assert.deepEqual(leaks('Shopbrand', { sites: [{ domain: 'www.shopbrand.fr', names: [] }] }), ['the name "shopbrand"']);
+  // As its host has it, and with what a name is followed by.
+  for (const text of ['at xn--mller-kva.test', 'xn--mller-kva']) assert.notDeepEqual(names(text, 'xn--mller-kva.test'), [], text);
+  for (const text of ['Oddhats\u2122', 'Oddhats\u00b2']) assert.deepEqual(names(text, 'oddhats.test'), ['the name "oddhats"'], text);
+  assert.deepEqual(leaks('by O-2', { sites: [{ domain: 'site.test', names: ['O-2'] }] }), ['the name "o-2"']);
+  for (const [text, host] of [['the NHS', 'help.nhs.uk'], ['at gov.uk', 'www.gov.uk']]) assert.notDeepEqual(names(text, host), [], text);
+  assert.deepEqual(names('a Retail page', 'retail.co.uk'), ['the name "retail"']);
+  assert.deepEqual(leaks('the shop', { sites: [{ domain: 'shop.brand.test', names: [] }] }), ['the name "shop"']);
+  // What a host is for is no name, nor what a report writes of itself.
+  assert.deepEqual(names('captcha 2, challenge_passed 1, on 2026-10-25', 'captcha.brand.test', 'challenge.brand.test', '2026.brand.test'), []);
+  assert.deepEqual(names('a login wall, by its help page', 'login.brand.test', 'help.brand.test'), []);
+  // An owner called by an ordinary word is found in every such word.
+  assert.deepEqual(names('## Site 7: FR retail', 'retail.test'), ['the name "retail"']);
+  // A host of digits is kept as one, and found.
+  const digits = redirectHosts([scrubPrivate({ pages: [{ url: 'https://0800123456.test/x', final_url: null }] })]);
+  assert.deepEqual(names('it is 0800123456', ...digits), ['the name "0800123456"']);
+  // Kage is this program, whoever has a host of that name.
+  assert.deepEqual(names("Kage's verdicts", 'fixture.kage.test'), []);
   // A vendor is named on purpose.
   assert.deepEqual(leaks('Blocked by datadome.', parsed, ['geo.datadome.co']), []);
 });

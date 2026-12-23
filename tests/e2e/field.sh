@@ -239,7 +239,14 @@ check "the control was read by the persona named for it, and nothing blocked it"
 
 echo "==> the report: no host, no address, no id; the private record has them"
 field warmup
-field report "${scratch}/report.md" --title "Field report (e2e)"
+# Site 2 is `wall.field.test`, so the word "field" is an owner's name here and
+# the runner's own title would be refused for it (F94).
+if field report "${scratch}/report.md" > "${scratch}/refused-report" 2>&1; then
+    fail "a report with a word of a site's host in its title was written"
+fi
+grep --quiet 'the report would carry the name "field": nothing written' "${scratch}/refused-report" \
+    || fail "the refusal does not say why: $(cat "${scratch}/refused-report")"
+field report "${scratch}/report.md" --title "Round report (e2e)"
 grep --quiet '^## Warm-up (F85)' "${scratch}/report.md" || fail "the report has no warm-up section"
 grep --quiet 'In all 0 warm-up visits made and 0 skipped by 3 personas' "${scratch}/report.md" \
     || fail "the warm-up section does not count a stack without warm-up: $(grep -A 12 'Warm-up' "${scratch}/report.md")"

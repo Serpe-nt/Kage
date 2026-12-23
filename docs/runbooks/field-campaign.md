@@ -148,8 +148,7 @@ at any moment with a word.
   have `robots: report`.
 - **A batch** (`just field <index>`): the preflight (the stack ready, the
   pool and the bandwidth under the stops, the site's persona ready and not
-  cooling for a host of the site or one its pages were sent to before, the
-  policy in force as written, the breaker closed, the site's window, the
+  cooling, the policy in force as written, the breaker closed, the site's window, the
   budget: one batch a site a day), then one crawl from the site's start
   page (`max_pages` 10, `max_depth` 2, no sitemaps, a deny list that keeps
   the reader off sign-in, account, basket, checkout and search pages, at
@@ -157,10 +156,15 @@ at any moment with a word.
   cancelled at a block that cools the persona past the day, at the end of
   the window, or at a stop. How long a block cools the persona is Kage's
   own figure, `cooldowns` of `GET /v1/admin/personas/{id}`; the preflight
-  refuses a Kage that does not give it (2.1.0 and earlier). Then the
-  record: the queries above for the batch's job, every page, the bytes, the
-  vendor hints of good pages (`kage_attempts_total` and the response
-  headers), the robots verdicts.
+  refuses a Kage that does not give it (2.2.0 and earlier). Kage books a
+  cooldown on the host that refused: the preflight begins no batch while the
+  persona cools on any host but those of its warm-up and of the round's
+  other sites (it reads the controls and may be another site's scout; a
+  control's reader: on a host of the control or one it sent its pages to).
+  A batch under way whose persona cools for less than the day goes on, also
+  on another host of the same site. Then the record: the queries above for
+  the batch's job, every page, the bytes, the vendor hints of good pages
+  (`kage_attempts_total` and the response headers), the robots verdicts.
 - **When the stack does not answer.** Every call of the watch is made six
   times before it counts as failed: over about a minute where the call is
   refused a connection, so a restart of Kage costs nothing, and over three
@@ -176,7 +180,8 @@ at any moment with a word.
   tries for some minutes. Another Ctrl-C, a second or more after the first,
   ends it on the spot. While the crawl is asked for it has no id yet: the
   line then says to look for it among the running jobs. Stopped after the
-  batch's end, it says the `record` command.
+  batch's end, it says the `record` command. A record is made of a crawl that
+  has ended only: a cancelled one ends with the page it is reading.
   Killed outright (`kill -9`, a machine that goes down) it can do neither:
   the line of the accepted crawl has the two calls to make.
 - **The bytes of a batch** are the site's of its hours, less what the first
@@ -196,4 +201,4 @@ at any moment with a word.
   name, and a report too few is better than a name too many. The error says
   which word it was. Where it stands in the sites file (`category`) or in
   the round's own prelude, write another there and make the report again; do
-  not switch the check off.
+  not switch the check off. A title is given with `--title`.

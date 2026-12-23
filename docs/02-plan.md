@@ -3031,7 +3031,7 @@ What the round's fixes, reviews and runs found:
   than 8192 characters can break the answer of its flow, as
   `unanswered_url` did until [Serpe-nt/Kage#142](https://github.com/Serpe-nt/Kage/pull/142): `opened_tabs` takes no longer
   one, and `openedTabs()` passes it on as it is.
-- **F294 (low):** the tests `cli.rs` and `key_cli.rs` give `kage serve` a
+- **F294 (low, fixed by [Serpe-nt/Kage#148](https://github.com/Serpe-nt/Kage/pull/148)):** the tests `cli.rs` and `key_cli.rs` give `kage serve` a
   port that was free a moment before, and do not say so when it is taken
   meanwhile. `proxy_cli.rs` does since [Serpe-nt/Kage#142](https://github.com/Serpe-nt/Kage/pull/142).
 - **F295 (low):** what F282's fix leaves on Firefox ([Serpe-nt/Kage#139](https://github.com/Serpe-nt/Kage/pull/139)'s
