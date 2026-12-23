@@ -150,6 +150,10 @@ version's date is the day, in UTC, its tag was made.
   all the pages a flow left, the latest first: what is over is cut and
   says `truncated`. The addresses in `xhr` are named up to their first
   8192 characters, and `script_hosts` those of a page's first 4000 scripts.
+- **A page whose tab closed while it was read is reported as
+  `aborted`.** The answer named no error and had an empty document before.
+  This holds for a tab that closed by itself and for one that went with its
+  browser.
 - **Refusals made before the scheduler is asked are counted (F67).**
   `kage_scheduler_refusals_total` now has level 0's
   `plain_exit_unavailable`, an enforced `robots.txt` that cannot be had,
