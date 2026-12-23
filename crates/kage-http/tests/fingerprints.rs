@@ -21,17 +21,23 @@ mod common;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use common::{TestEcho, TestProxy, factory, observation, spec};
+use common::{TestCertificates, TestEcho, TestProxy, factory, observation, spec};
 use kage_core::domain::{ClaimedOs, Engine};
-use kage_http::echo::{Observation, TlsObservation};
+use kage_http::echo::{EchoTls, Observation, TlsObservation};
 use kage_http::headers::{DEFAULT_LANGUAGES, IdentityOverride, accept_language};
 use kage_http::profile::{
     self, BROWSER_ONLY_MAJORS, Family, OWN_PROFILES, VERIFIED_MAJORS, mapping_table,
 };
 use kage_http::selftest::{self, BrowserCapture, CapturedEch, CapturedTls, Expected, Observed};
-use kage_http::{ClientFactory, ClientSpec, FetchSpec, ProfileChoice};
+use kage_http::{ClientFactory, ClientSpec, FetchSpec, HttpClient, ProfileChoice};
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::server::ProducesTickets;
+use rustls::{ServerConfig, SupportedProtocolVersion};
 
 fn fixture_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/fingerprints")
@@ -57,7 +63,7 @@ fn in_url(host: &str) -> String {
 
 struct Bench {
     proxy: TestProxy,
-    _echo: TestEcho,
+    echo: TestEcho,
     factory: ClientFactory,
 }
 
@@ -69,16 +75,21 @@ impl Bench {
     /// A bench whose echo is also reached by `names`, which are host names
     /// or addresses without brackets.
     async fn start_for(names: &[String]) -> Self {
-        let proxy = TestProxy::start().await;
-        let echo = TestEcho::start_for(names).await;
-        echo.route_through(&proxy);
+        let bench = Self::with(TestEcho::start_for(names).await).await;
         for name in names {
-            proxy.route(&format!("{}:443", in_url(name)), echo.addr);
+            let authority = format!("{}:443", in_url(name));
+            bench.proxy.route(&authority, bench.echo.addr);
         }
+        bench
+    }
+
+    async fn with(echo: TestEcho) -> Self {
+        let proxy = TestProxy::start().await;
+        echo.route_through(&proxy);
         let factory = factory(&echo);
         Self {
             proxy,
-            _echo: echo,
+            echo,
             factory,
         }
     }
@@ -128,22 +139,28 @@ impl Bench {
             .client(spec, &self.proxy.endpoint())
             .await
             .unwrap();
-        let request = FetchSpec::operator_get(url.clone());
-        let fetch = || client.fetch(&request);
-        let first = observation(&fetch().await.unwrap().body).tls;
+        let first = self.again(&client, url).await;
         for _ in 0..20 {
-            self.proxy.drop_tunnels();
-            tokio::time::sleep(Duration::from_millis(20)).await;
-            // A request may still meet the closed connection.
-            let Ok(fetched) = fetch().await else {
-                continue;
-            };
-            let tls = observation(&fetched.body).tls;
+            let tls = self.again(&client, url).await;
             if tls.pre_shared_key_len.is_some() {
                 return (first, tls);
             }
         }
         panic!("{}: no session was offered to {url}", spec.profile);
+    }
+
+    /// The hello of a kept client on a connection of its own to `url`: the
+    /// proxy closes the tunnels first.
+    async fn again(&self, client: &HttpClient, url: &url::Url) -> TlsObservation {
+        for _ in 0..20 {
+            self.proxy.drop_tunnels();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            // A request may still meet the closed connection.
+            if let Ok(fetched) = client.fetch(&FetchSpec::operator_get(url.clone())).await {
+                return observation(&fetched.body).tls;
+            }
+        }
+        panic!("no answer from {url}");
     }
 
     /// One typed navigation of a fresh client to the echo.
@@ -1180,6 +1197,98 @@ async fn the_ech_payload_has_firefoxs_length_with_a_session_and_for_every_host()
         let payload = tls.ech.unwrap().payload_len;
         assert!(BORINGSSL_ECH_PAYLOADS.contains(&payload), "{payload}");
     }
+}
+
+/// Tickets of rustls whose stated lifetime the test sets, in seconds.
+#[derive(Debug)]
+struct Tickets {
+    inner: Arc<dyn ProducesTickets>,
+    lifetime: AtomicU32,
+}
+
+impl Tickets {
+    fn lasting(seconds: u32) -> Arc<Self> {
+        Arc::new(Self {
+            inner: rustls::crypto::ring::Ticketer::new().unwrap(),
+            lifetime: AtomicU32::new(seconds),
+        })
+    }
+}
+
+impl ProducesTickets for Tickets {
+    fn enabled(&self) -> bool {
+        true
+    }
+
+    fn lifetime(&self) -> u32 {
+        self.lifetime.load(Ordering::SeqCst)
+    }
+
+    fn encrypt(&self, plain: &[u8]) -> Option<Vec<u8>> {
+        self.inner.encrypt(plain)
+    }
+
+    fn decrypt(&self, cipher: &[u8]) -> Option<Vec<u8>> {
+        self.inner.decrypt(cipher)
+    }
+}
+
+/// An echo that speaks `version` only and gives out `tickets`.
+async fn echo_with(
+    version: &'static SupportedProtocolVersion,
+    tickets: Arc<dyn ProducesTickets>,
+) -> TestEcho {
+    let certificates = TestCertificates::generate();
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut config = ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[version])
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![CertificateDer::from_pem_slice(certificates.cert_pem.as_bytes()).unwrap()],
+            PrivateKeyDer::from_pem_slice(certificates.key_pem.as_bytes()).unwrap(),
+        )
+        .unwrap();
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    config.ticketer = tickets;
+    TestEcho::serve(certificates.ca_pem, EchoTls::from_config(config)).await
+}
+
+/// ADR 0017: where the TLS library would not offer the stored session,
+/// because it is one of TLS 1.2 or has expired, `firefox_156` sends the
+/// hello of a first visit. Firefox always sends `session_ticket` or
+/// `pre_shared_key`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_that_cannot_be_offered_leaves_the_hello_of_a_first_visit() {
+    let firefox = spec("firefox_156", ClaimedOs::Windows);
+    let url = TestEcho::url("/");
+
+    let echo = echo_with(&rustls::version::TLS12, Tickets::lasting(3600)).await;
+    let bench = Bench::with(echo).await;
+    let proxy = bench.proxy.endpoint();
+    let client = bench.factory.client(&firefox, &proxy).await.unwrap();
+    let first = bench.again(&client, &url).await;
+    assert!(first.extensions.contains(&"0023".to_owned()));
+    for visit in 2..=4 {
+        let tls = bench.again(&client, &url).await;
+        assert_eq!(tls.extensions, first.extensions, "TLS 1.2, visit {visit}");
+        assert_eq!(tls.ja4, first.ja4, "TLS 1.2, visit {visit}");
+    }
+
+    let tickets = Tickets::lasting(1);
+    let echo = echo_with(&rustls::version::TLS13, tickets.clone()).await;
+    let bench = Bench::with(echo).await;
+    let proxy = bench.proxy.endpoint();
+    let client = bench.factory.client(&firefox, &proxy).await.unwrap();
+    let first = bench.again(&client, &url).await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    tickets.lifetime.store(3600, Ordering::SeqCst);
+    let late = bench.again(&client, &url).await;
+    assert_eq!(late.extensions, first.extensions, "expired sessions");
+    assert_eq!(late.ja4, first.ja4, "expired sessions");
+    // The expired ones are gone, and the new ones are offered.
+    let resumed = bench.again(&client, &url).await;
+    assert!(resumed.pre_shared_key_len.is_some());
 }
 
 /// ADR 0022: Kage's BoringSSL gives the GREASE `encrypted_client_hello` of

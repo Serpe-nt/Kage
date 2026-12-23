@@ -450,13 +450,19 @@ impl TestEcho {
             certificates.key_pem.as_bytes(),
         )
         .unwrap();
+        Self::serve(certificates.ca_pem, tls).await
+    }
+
+    /// An echo with a TLS side of the test's own, whose certificate `ca_pem`
+    /// signed.
+    pub async fn serve(ca_pem: String, tls: EchoTls) -> Self {
         let server = EchoServer::bind("127.0.0.1:0".parse().unwrap(), tls)
             .await
             .unwrap();
         let addr = server.local_addr().unwrap();
         Self {
             addr,
-            ca_pem: certificates.ca_pem,
+            ca_pem,
             task: tokio::spawn(server.serve()),
         }
     }

@@ -168,6 +168,16 @@ What the pinned crates can express (wreq 0.16.1, wreq-util 0.2.0, btls
   order, and the GREASE `encrypted_client_hello` has Firefox's length since
   F299 ([ADR 0022](0022-patched-boringssl-for-firefox-ech.md),
   "Correction"); a test of the gate holds both.
+- Level 1 resumes sessions of TLS 1.3 only, and only while they are valid
+  (2026-12-23). Firefox always sends `session_ticket` or, when it resumes
+  with TLS 1.3, `pre_shared_key` in its place. wreq leaves the first out as
+  soon as its session cache returns a session, and BoringSSL adds the second
+  for a valid session of TLS 1.3 only. Kage's own cache
+  (`TimedSessionCache`) therefore gives wreq no other session, so that every
+  other connection sends the hello of a first visit; a test of the gate holds
+  it. The cost: a site with TLS 1.2 never sees level 1 resume. Whether a
+  Chrome profile, for which wreq keeps `session_ticket`, resumes there is to
+  be decided with that profile.
 - Rejected: git pins on unreleased wreq and btls (an unreviewed
   BoringSSL under every profile, a supply-chain policy change, and still
   no record of Chrome's trust anchor list); waiting for releases for
