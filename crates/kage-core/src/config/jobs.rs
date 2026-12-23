@@ -168,7 +168,7 @@ impl JobsConfig {
 }
 
 /// Webhooks: the events of a job, posted to the receiver the job names
-/// (spec §16.6). They are the one request Kage makes from its own address.
+/// (spec §16.6). They leave from the host's own address (ADR 0023).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WebhooksConfig {

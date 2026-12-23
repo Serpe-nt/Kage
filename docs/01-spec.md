@@ -4713,8 +4713,8 @@ pages are fetched again when the lease has run out.
 **Webhooks.** `webhook: { url, secret, progress_every? }` on a job. The
 receiver must be an origin the operator listed in
 `webhooks.allowed_origins` (none by default: no job may have a webhook
-then); another one is `422 webhook_origin_not_allowed`. A webhook is the
-one request Kage makes from its own address, and under any other rule a
+then); another one is `422 webhook_origin_not_allowed`. A webhook leaves
+from the host's own address, and under any other rule a
 key with the `jobs` scope could make that address post a signed request at
 any public site, a target among them (D17). A listed origin passes the
 SSRF guard like a target, unless it is also in `webhooks.private_origins`:
@@ -5212,7 +5212,9 @@ are gzip-compressed on disk.
   can change its answer between the two lookups (the security review's
   G2, accepted).
 
-  A webhook is the one request that leaves from the host's own address, so
+  A webhook leaves from the host's own address, to an address a caller
+  names (the other requests that do go only where the operator's
+  configuration says, ADR 0023), so
   the guard alone is not its rule: it goes only to an origin the operator
   listed (`webhooks.allowed_origins`), and its sender always resolves the
   name itself, checks every address, connects to a checked address and to
@@ -5220,8 +5222,15 @@ are gzip-compressed on disk.
   `webhooks.private_origins` may resolve to a private or loopback address;
   `kage config check` refuses a private origin that is not listed as
   allowed.
-- **Egress (§25).** Under `egress.mode: proxies` nothing leaves from the
-  host's own address but the webhooks and the host's address lookup; under
+- **Egress (§25).** Under `egress.mode: proxies` no request to a site
+  leaves from the host's own address. What does leave from it goes to
+  outside services on a closed list (ADR 0023, D60: the webhooks, the
+  lookup of the host's own address, the proxy provider's API or list, the
+  reputation lookups) and to the operator's own services at the addresses
+  the operator configures (the sidecars, the database, the trace
+  collector);
+  `docs/runbooks/proxies.md`, "What leaves from the host's own address",
+  names each with its setting. Under
   `direct` everything does and nothing leaves through the pool. Never
   both for one installation: a site that sees a visitor move from a
   residential address to the host's has seen a bot. With no proxy to
@@ -5564,7 +5573,7 @@ are gzip-compressed on disk.
   as the client and on the sidecar's as the server, joined by the W3C
   `traceparent` of Kage's own request to the sidecar. A job's page is a
   trace of its own from `job.item`; a webhook attempt is `webhook.deliver`.
-  No span holds a URL's path or query, an address, a seed, a token, a
+  No span holds a URL's path or query, a proxy's address, a seed, a token, a
   fingerprint or a body, nor does an event of a span: a log line written in
   a span leaves with it, so the attempt's line holds no seed (F182; the
   seed is kept as `attempts.seed`). This does not rest on each line: the

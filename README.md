@@ -176,13 +176,14 @@ the 1.x upgrade:
 
 `egress.mode` is `proxies` (the default) or `direct`, and `kage config check`
 refuses a mix: a visitor who jumps from a residential address to the host's
-is a bot. Under `proxies`, only the provider's API, the webhooks and the
-host's own lookups see the host's address, and level 0 leaves from one
-address per site (a plain exit, else the site's scout). Under `direct`, one
-to four personas stand for the host, placed where a lookup finds it or at
-`egress.direct.country`, and level 0 leaves from the host. Either way, every
-browser and client goes through Kage's forwarder, so the SSRF guard and the
-byte count always hold.
+is a bot. Under `proxies`, no site sees the host's address; the provider's
+API or list, the webhooks and two lookups do
+([all of them](docs/runbooks/proxies.md#what-leaves-from-the-hosts-own-address)).
+Level 0 leaves from one address per site (a plain exit, else the site's
+scout). Under `direct`, one to four personas stand for the host, placed
+where a lookup finds it or at `egress.direct.country`, and level 0 leaves
+from the host. Either way, every browser and client goes through Kage's
+forwarder, so the SSRF guard and the byte count always hold.
 
 With `proxies.provider: auto`, Kage takes Webshare when its key is set, else a
 declared list, else the lists your vendor serves at a URL

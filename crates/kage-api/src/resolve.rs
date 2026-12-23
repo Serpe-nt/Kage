@@ -166,8 +166,8 @@ pub async fn guard(
 
 /// The guard for a webhook URL (spec §16.6, §19): the address Kage itself
 /// would post a job's events to. It passes the same checks as a target,
-/// and here they matter most: a webhook is the one request Kage makes
-/// that does not leave through a proxy's network.
+/// and here they matter most: a webhook leaves from the host's own
+/// address, to one a caller names (ADR 0023).
 ///
 /// # Errors
 ///

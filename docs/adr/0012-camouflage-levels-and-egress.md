@@ -4,7 +4,10 @@ Status: accepted, 2026-10-19, by the owner (the question round of the
 2.0 phase, recorded in `docs/00-decisions.md` D50). Changes the
 non-negotiable "never add a direct (non-proxy) connection path to
 targets" of `CLAUDE.md` and the floors of D40 for the levels below 3.
-Ships in 2.0.0 (M14).
+Ships in 2.0.0 (M14). Amended on 2026-12-22 by
+[ADR 0023](0023-what-leaves-from-the-hosts-own-address.md): "nothing
+leaves the host's own address" means no request to a site; the few others
+that do are a closed list.
 
 ## Context
 
@@ -91,7 +94,8 @@ policy is the operator saying how little they will accept for that site.
 - `CLAUDE.md`'s rule becomes: no request leaves the host's own address
   unless the operator configured `egress.mode: direct` or
   (`egress.plain` is `host | pool` and is `host` only under `direct`);
-  under `proxies` nothing does, as before.
+  under `proxies` nothing does, as before (no request to a site; ADR 0023
+  lists what else does).
 - D40's floors apply at level 3 and, for the dwell, at level 2; level 0
   has no persona to protect, and level 1 has no page behaviour.
 - The runbook and the OpenAPI say what each level costs and what a site

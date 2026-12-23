@@ -2,11 +2,12 @@
 //! connection carries the traffic, where level 0 leaves from, and the
 //! persona that stands for the host's own connection.
 //!
-//! There is no mixed mode. Under `proxies` nothing leaves the host's own
-//! address; under `direct` nothing goes through the pool. A visitor that
-//! moves from a residential address to the host's has shown a site a bot,
-//! so the two are never used for one site by turns, and the configuration
-//! refuses both crossings of `egress.plain`.
+//! There is no mixed mode. Under `proxies` no request to a site leaves from
+//! the host's own address (what else does is a closed list, ADR 0023);
+//! under `direct` nothing goes through the pool. A visitor that moves from
+//! a residential address to the host's has shown a site a bot, so the two
+//! are never used for one site by turns, and the configuration refuses both
+//! crossings of `egress.plain`.
 
 use serde::{Deserialize, Serialize};
 

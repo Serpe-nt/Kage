@@ -216,8 +216,9 @@ proxies:
     platform: windows
 
 # Egress (spec §25, ADR 0012): which connection carries the traffic. There
-# is no mixed mode: under proxies nothing leaves the host's own address,
-# under direct nothing goes through the pool.
+# is no mixed mode: under proxies no request to a site leaves from the
+# host's own address (what else does: docs/runbooks/proxies.md), under
+# direct nothing goes through the pool.
 egress:
   # proxies: every persona on its own proxy of the pool (the default).
   # direct: the host's own connection, with egress.direct.personas

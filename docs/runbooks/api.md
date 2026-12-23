@@ -1034,8 +1034,9 @@ A job may name a receiver for its events:
 ```
 
 **No job may have a webhook until you list its receiver.** Under
-`egress.mode: proxies` a webhook is the one request Kage makes from this
-host's own address (under `direct` every request is), and it goes only
+`egress.mode: proxies` a webhook is one of the few requests that leave from
+this host's own address ([the whole list](proxies.md#what-leaves-from-the-hosts-own-address);
+under `direct` every request does), and it goes only
 where the operator said:
 
 ```yaml

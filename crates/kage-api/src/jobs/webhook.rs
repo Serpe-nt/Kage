@@ -22,7 +22,7 @@
 //!
 //! # Where it goes, and from where
 //!
-//! A webhook is the one request Kage makes from its own address, so it
+//! A webhook leaves from the host's own address (ADR 0023), so it
 //! goes only to an origin the operator listed (`webhooks.allowed_origins`).
 //! The sender resolves the receiver's name itself, refuses a name any of
 //! whose addresses is not public (unless the operator listed the origin as
