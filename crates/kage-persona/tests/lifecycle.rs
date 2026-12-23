@@ -31,6 +31,7 @@ use kage_persona::{PersonaError, PersonaEvent, PersonaManager, PersonaParts, Sid
 use kage_proxy::Clock;
 use kage_proxy::health::GeoLookup;
 use kage_proxy::machine::{ExitObservation, ProbeReport};
+use kage_store::repo::HttpAsset;
 use serde_json::json;
 
 const COUNTRIES: [&str; 5] = ["AT", "DE", "FR", "GB", "IT"];
@@ -710,6 +711,50 @@ async fn a_persona_cools_with_its_proxy_and_follows_its_geo_record() {
     assert_eq!(still.cooling_reason, Some(CoolingReason::GeoChanged));
 }
 
+/// An asset as a persona's http path remembers it.
+fn remembered(url: &str) -> HttpAsset {
+    HttpAsset {
+        url: url.to_owned(),
+        host: "shop.example".to_owned(),
+        etag: Some("\"1\"".to_owned()),
+        last_modified: None,
+        fresh_until: None,
+        policy: String::new(),
+        varied_by: None,
+        stored_at: chrono::Utc::now(),
+    }
+}
+
+/// A persona whose retirement was cut off before its deletions, with rows of
+/// its http path left (F26): the sweep deletes them, and leaves a live
+/// persona's.
+#[tokio::test]
+async fn the_sweep_deletes_what_a_retired_personas_http_path_still_remembers() {
+    let harness = Harness::with(149, 151, |_| {}).await;
+    let assets = harness.store().http_assets();
+    let asset = remembered("https://shop.example/a.js");
+    let (_, cut_off) = harness.persona("DE").await;
+    let (_, live) = harness.persona("IT").await;
+    for owner in [&cut_off, &live] {
+        let saved = assets
+            .save(owner.id, owner.proxy_id, std::slice::from_ref(&asset), &[])
+            .await;
+        assert!(saved.unwrap());
+    }
+    harness
+        .store()
+        .personas()
+        .modify(cut_off.id, |persona| {
+            persona.state = PersonaState::Retired;
+            persona.retired_at = Some(harness.clock.now());
+        })
+        .await
+        .unwrap();
+    harness.manager.archive_due().await.unwrap();
+    assert_eq!(assets.count(cut_off.id).await.unwrap(), 0);
+    assert_eq!(assets.count(live.id).await.unwrap(), 1);
+}
+
 #[tokio::test]
 async fn replacing_a_proxy_retires_its_persona_and_its_profile_is_archived_then_deleted() {
     let harness = Harness::with(149, 151, |_| {}).await;
@@ -754,6 +799,18 @@ async fn replacing_a_proxy_retires_its_persona_and_its_profile_is_archived_then_
     client.persist().await;
     let cookies = harness.store().http_cookies();
     assert_eq!(cookies.count(old_proxy.id).await.unwrap(), 1);
+    // What its http path remembers of a site's assets (F26), and the same
+    // of a persona that stays.
+    let assets = harness.store().http_assets();
+    let asset = remembered("https://shop.example/a.js");
+    for (owner, proxy) in [(old.id, old_proxy.id), (kept.id, kept.proxy_id)] {
+        assert!(
+            assets
+                .save(owner, proxy, std::slice::from_ref(&asset), &[])
+                .await
+                .unwrap()
+        );
+    }
     harness
         .manager
         .domains()
@@ -793,6 +850,9 @@ async fn replacing_a_proxy_retires_its_persona_and_its_profile_is_archived_then_
     assert_eq!(event.kind, "persona_retired");
     assert_eq!(event.details["sessions_ended"], json!(1));
     assert_eq!(event.details["http_cookies_deleted"], json!(1));
+    assert_eq!(event.details["http_assets_deleted"], json!(1));
+    assert_eq!(assets.count(old.id).await.unwrap(), 0);
+    assert_eq!(assets.count(kept.id).await.unwrap(), 1);
     assert!(matches!(
         harness.manager.route(&retired).await,
         Err(PersonaError::Retired(id)) if id == old.id

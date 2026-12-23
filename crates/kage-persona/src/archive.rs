@@ -54,13 +54,17 @@ async fn exists(path: &Path) -> Result<bool, PersonaError> {
 impl PersonaManager {
     /// Archives the profiles of personas retired `personas.archive_after`
     /// ago or longer, and deletes the archives that are older than the
-    /// retention. Returns how many were archived and how many deleted.
+    /// retention. What a retired persona's http path still remembers of a
+    /// site's assets goes at once. Returns how many profiles were archived
+    /// and how many deleted.
     ///
     /// # Errors
     ///
     /// Fails when the store fails. A directory that cannot be moved or
     /// removed is logged and tried again at the next sweep.
     pub async fn archive_due(&self) -> Result<(u32, u32), PersonaError> {
+        // What the deletion at a retirement did not reach (F26).
+        self.store.http_assets().delete_retired().await?;
         let now = self.now();
         let root = self.config.personas.dir.clone();
         // A span too long for a date reaches back before anything was

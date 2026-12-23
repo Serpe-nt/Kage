@@ -34,11 +34,11 @@ use kage_core::domain::{ClaimedOs, ProxyEndpoint};
 use kage_core::ids::{PersonaId, ProxyId};
 use tokio::sync::Mutex;
 
+use crate::asset_cache::{AssetBackend, AssetCache, AssetOwner};
 use crate::cookies::{CookieBackend, CookieJar, JarOwner, MemoryCookies};
 use crate::error::HttpError;
 use crate::headers::{DEFAULT_LANGUAGES, Identity, IdentityOverride};
 use crate::profile::ProfileChoice;
-use crate::subresources::AssetCache;
 use crate::timing::{ConnectTimingLayer, TimedSessionCache};
 
 /// What subresource emulation may fetch.
@@ -271,6 +271,7 @@ struct Cached {
 pub struct ClientFactory {
     settings: HttpSettings,
     cookies: Arc<dyn CookieBackend>,
+    assets: Option<Arc<dyn AssetBackend>>,
     resolver: Option<Arc<dyn HopResolver>>,
     trust_anchors: Vec<Vec<u8>>,
     clients: Mutex<HashMap<ClientKey, Cached>>,
@@ -281,6 +282,7 @@ impl fmt::Debug for ClientFactory {
         f.debug_struct("ClientFactory")
             .field("settings", &self.settings)
             .field("cookies", &self.cookies)
+            .field("assets", &self.assets)
             .field("resolver", &self.resolver)
             .field("trust_anchors", &self.trust_anchors.len())
             .finish_non_exhaustive()
@@ -293,6 +295,7 @@ impl ClientFactory {
         Self {
             settings,
             cookies,
+            assets: None,
             resolver: None,
             trust_anchors: Vec::new(),
             clients: Mutex::new(HashMap::new()),
@@ -302,6 +305,21 @@ impl ClientFactory {
     /// A factory whose clients keep their cookies in memory only.
     pub fn in_memory(settings: HttpSettings) -> Self {
         Self::new(settings, Arc::new(MemoryCookies::new()))
+    }
+
+    /// Keeps what a persona's clients remember of the assets they fetched
+    /// in `assets` across restarts (F26). Without it, and for a client that
+    /// is no persona, that is kept in memory only.
+    #[must_use]
+    pub fn with_assets(mut self, assets: Arc<dyn AssetBackend>) -> Self {
+        self.assets = Some(assets);
+        self
+    }
+
+    /// Whether a persona's cache is kept across restarts
+    /// ([`ClientFactory::with_assets`]).
+    pub const fn keeps_assets(&self) -> bool {
+        self.assets.is_some()
     }
 
     /// Runs the address check of the SSRF guard on every hop with this
@@ -341,9 +359,10 @@ impl ClientFactory {
     }
 
     /// The client of `spec` that leaves through `proxy`. It is built on
-    /// first use, with the proxy's stored cookies, and kept. When the
-    /// proxy's address or login, or the client's identity, changed since
-    /// then, the client is rebuilt and keeps its cookies.
+    /// first use, with the proxy's stored cookies, and kept; what a persona
+    /// remembers of its assets is read when a fetch first wants assets. When the proxy's address or
+    /// login, or the client's identity, changed since then, the client is
+    /// rebuilt and keeps both.
     ///
     /// # Errors
     ///
@@ -365,23 +384,39 @@ impl ClientFactory {
             os: spec.profile.os(),
         };
         let mut clients = self.clients.lock().await;
-        let jar = match clients.get(&key) {
+        let (jar, assets) = match clients.get(&key) {
             Some(cached) if cached.spec == *spec && same_endpoint(&cached.endpoint, proxy) => {
                 return Ok(Arc::clone(&cached.client));
             }
-            // Same persona, new address or login: the cookies stay.
-            Some(cached) => Arc::clone(&cached.client.jar),
+            // Same persona, new address or login: the cookies stay, and so
+            // does the cache.
+            Some(cached) => (
+                Arc::clone(&cached.client.jar),
+                Arc::clone(&cached.client.assets),
+            ),
             None => {
                 let stored = self.cookies.load(owner).await?;
-                Arc::new(CookieJar::from_stored(
+                let jar = Arc::new(CookieJar::from_stored(
                     stored.cookies,
                     stored.changes,
                     Utc::now(),
                     self.settings.session_cookie_idle,
-                ))
+                ));
+                // Read when a fetch first wants assets, not here: every
+                // client waits for this lock.
+                let assets = match (&self.assets, spec.persona) {
+                    (Some(backend), Some(persona)) => {
+                        AssetCache::stored(backend.digest_key(persona))
+                    }
+                    _ => AssetCache::default(),
+                };
+                (jar, Arc::new(assets))
             }
         };
-        let client = Arc::new(self.build(spec, proxy, jar, Some(Arc::clone(&self.cookies)))?);
+        let mut client = self.build(spec, proxy, jar, Some(Arc::clone(&self.cookies)))?;
+        client.assets = assets;
+        client.asset_backend.clone_from(&self.assets);
+        let client = Arc::new(client);
         clients.insert(
             key,
             Cached {
@@ -471,7 +506,8 @@ impl ClientFactory {
             backend,
             settings: self.settings,
             resolver: self.resolver.clone(),
-            assets: AssetCache::default(),
+            assets: Arc::new(AssetCache::default()),
+            asset_backend: None,
         })
     }
 }
@@ -488,7 +524,8 @@ pub struct HttpClient {
     pub(crate) backend: Option<Arc<dyn CookieBackend>>,
     pub(crate) settings: HttpSettings,
     pub(crate) resolver: Option<Arc<dyn HopResolver>>,
-    pub(crate) assets: AssetCache,
+    pub(crate) assets: Arc<AssetCache>,
+    pub(crate) asset_backend: Option<Arc<dyn AssetBackend>>,
 }
 
 impl fmt::Debug for HttpClient {
@@ -538,11 +575,46 @@ impl HttpClient {
         self.resolver.as_ref()
     }
 
-    /// Saves the cookies when they changed and the client keeps any.
+    /// What the client remembers of the assets it fetched.
+    pub fn assets(&self) -> &AssetCache {
+        &self.assets
+    }
+
+    /// Saves the cookies and what the client remembers of its assets, each
+    /// when it changed and the client keeps any.
     ///
-    /// A failure is logged and the jar stays marked as changed, so the next
-    /// fetch tries again: losing a save must not fail a fetch that worked.
+    /// A failure is logged and what changed stays marked, so the next fetch
+    /// tries again: losing a save must not fail a fetch that worked.
     pub async fn persist(&self) {
+        // At the same time: without a database a fetch waits for the cookies
+        // as long as the store lets them wait, and no longer for the assets.
+        tokio::join!(self.persist_cookies(), self.persist_assets());
+    }
+
+    /// Where the client's asset cache is stored, and whose it is.
+    fn stored_assets(&self) -> Option<(&dyn AssetBackend, AssetOwner)> {
+        let owner = AssetOwner {
+            proxy: self.proxy,
+            persona: self.persona?,
+        };
+        Some((self.asset_backend.as_deref()?, owner))
+    }
+
+    /// Reads the stored asset cache, when there is one that was not read
+    /// yet.
+    pub(crate) async fn read_assets(&self) {
+        if let Some((backend, owner)) = self.stored_assets() {
+            self.assets.read(backend, owner).await;
+        }
+    }
+
+    async fn persist_assets(&self) {
+        if let Some((backend, owner)) = self.stored_assets() {
+            self.assets.save(backend, owner).await;
+        }
+    }
+
+    async fn persist_cookies(&self) {
         let Some(backend) = &self.backend else {
             return;
         };

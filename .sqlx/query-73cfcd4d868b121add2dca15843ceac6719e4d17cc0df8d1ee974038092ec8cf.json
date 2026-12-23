@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO http_assets (persona_id, url, host, etag, last_modified,\n                                          fresh_until, policy, varied_by, stored_at)\n                 SELECT $1, asset.url, asset.host, asset.etag, asset.last_modified,\n                        asset.fresh_until, asset.policy, asset.varied_by, asset.stored_at\n                 FROM UNNEST($2::text[], $3::text[], $4::text[], $5::text[],\n                             $6::timestamptz[], $7::text[], $8::text[], $9::timestamptz[])\n                      AS asset (url, host, etag, last_modified, fresh_until, policy, varied_by,\n                                stored_at)\n                 ON CONFLICT (persona_id, url) DO UPDATE\n                 SET host = EXCLUDED.host, etag = EXCLUDED.etag,\n                     last_modified = EXCLUDED.last_modified,\n                     fresh_until = EXCLUDED.fresh_until,\n                     policy = EXCLUDED.policy, varied_by = EXCLUDED.varied_by,\n                     stored_at = EXCLUDED.stored_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TimestamptzArray",
+        "TextArray",
+        "TextArray",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "73cfcd4d868b121add2dca15843ceac6719e4d17cc0df8d1ee974038092ec8cf"
+}

@@ -1037,8 +1037,9 @@ impl PersonaManager {
         Ok(())
     }
 
-    /// Retires a persona (spec §6.3): its sessions end and its http
-    /// cookies are deleted at once, and its profile directory is archived
+    /// Retires a persona (spec §6.3): its sessions end, its http cookies
+    /// and what its http path remembers of a site's assets are deleted at
+    /// once, and its profile directory is archived
     /// and later deleted by the sweep. Retiring a retired persona changes
     /// nothing.
     ///
@@ -1069,6 +1070,7 @@ impl PersonaManager {
         let sessions = self.store.sessions().delete_for_persona(id).await?;
         self.http.forget_persona(id).await;
         let cookies = self.store.http_cookies().delete_for_persona(id).await?;
+        let assets = self.store.http_assets().delete_for_persona(id).await?;
         for render in [Render::Http, Render::Browser] {
             self.settle(&crate::selftest::alert_key(id, render));
         }
@@ -1081,6 +1083,7 @@ impl PersonaManager {
                 "reason": reason,
                 "sessions_ended": sessions,
                 "http_cookies_deleted": cookies,
+                "http_assets_deleted": assets,
             }),
         )
         .await;

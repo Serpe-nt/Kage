@@ -499,7 +499,7 @@ persona has it ask for a site's files itself (it is its own scout).
 | Event | Effect |
 |---|---|
 | Proxy enters `backoff` or `replacing` | Persona `cooling` (`proxy_backoff`); no new sessions; existing sessions finish. Active again when the proxy is usable. |
-| Proxy `retired` (replaced, by Kage or by the provider itself) | Persona `retired`: its sessions end and its http cookies are deleted at once; `personas.archive_after` (10 min) later its profile directory is moved to `.archive/<persona id>` on the personas volume with a `persona.json` (ids, engine, system, the proxy's address without credentials, reason, times), and the archive is deleted after `personas.retention_days` (default 7). The row, the fingerprint, the per-domain state and the self-test runs stay. New persona generated for the replacement proxy; it inherits nothing. |
+| Proxy `retired` (replaced, by Kage or by the provider itself) | Persona `retired`: its sessions end and its http cookies and remembered assets are deleted at once; `personas.archive_after` (10 min) later its profile directory is moved to `.archive/<persona id>` on the personas volume with a `persona.json` (ids, engine, system, the proxy's address without credentials, reason, times), and the archive is deleted after `personas.retention_days` (default 7). The row, the fingerprint, the per-domain state and the self-test runs stay. New persona generated for the replacement proxy; it inherits nothing. |
 | Geo record of the address changes | Same country: time zone and position follow, event `persona_geo_updated` at info. Another country (or a region of another language): locale and languages follow too, the event is a warning and the persona is `cooling` (`geo_changed`) until a self-test passes. Seed, fingerprint, screen and profile never change. For a declared row only a lookup that agrees on the declared country moves the zone and the position; one that does not changes nothing (§6.1). |
 | Declaration corrected: another country, or a locale in another language | Persona `retired` (`declaration_changed`), archived as any; a new persona is generated from the corrected declaration and warms up. Its cookies and history were made under the wrong identity (ADR 0013, M15 consult 3c). The same for a host row whose `egress.direct.*` changed between two starts, and for a 1.x static entry whose persona the lookup had placed elsewhere, at the first 2.0 start. |
 | Declaration corrected: another zone or city, same country and language | The persona follows at once (`persona_geo_updated`, info), no cooling. |
@@ -565,7 +565,8 @@ value and expiry from one it left alone: a change of level 1 then still goes
 in.
 
 Each persona has its own http jar (table `http_cookies`, keyed by proxy and
-persona, §9). It dies with the persona and with the proxy: a replacement
+persona, §9), and beside it what it remembers of the assets it fetched
+(`http_assets`, §9), which dies with it as the jar does. The jar dies with the persona and with the proxy: a replacement
 never inherits cookies, because a new address presenting the old cookies
 links the two. Both directions of the handoff
 (`PersonaManager::browser_to_http`, `http_to_browser`) are refused when the
@@ -1470,7 +1471,8 @@ one job's, begun once and ended once (QA round three's flows-03).
   to 40 ms after the body arrived, then the favicon 100 to 600 ms after the
   last of them. The pauses come from a recorded seed. Each request carries
   its kind's `Sec-Fetch-Dest` and header table. An asset the client already
-  holds fresh is not fetched again and a stale one is revalidated. Bodies
+  holds fresh is not fetched again and a stale one is revalidated ("What a
+  persona remembers of its assets" below). Bodies
   are read to the end and dropped (2 MB each, 8 MB per page); a failing
   asset never fails the fetch; counts and bytes are reported. The markup
   is read as decoded in the document's own encoding, and an asset's query
@@ -1478,6 +1480,40 @@ one job's, begun once and ended once (QA round three's flows-03).
   passes the SSRF guard's URL check, and under `security.resolve_on_host`
   its name is resolved on the host and refused before it is asked for, as
   the page's own hops are (F148).
+- **What a persona remembers of its assets** (F26). Of each asset the
+  subresource emulation fetched, the client keeps the validators and the
+  freshness, never the body. A persona's are stored in `http_assets`,
+  read before the first page whose assets are wanted and saved after a
+  fetch that changed them, so a restart is no cleared cache. For either a
+  fetch waits 2 s at most and goes on without: what was not read is read
+  before the next such page, and what was not saved goes with a later save.
+  (The cookies are not spared so: a persona's client is not made without
+  its jar, §6.4.) They are the persona's own, as its
+  cookies are: no other persona is given them, and they go when it retires.
+  At most 4096 assets and 2 MiB of text per persona, the oldest first; an
+  address with a login in it, an address over 2048 bytes and a validator
+  over 1024 stay in memory. Level 0 keeps nothing here, and no request for
+  an asset carries a caller's header (D50). An address is never logged.
+  When an asset is asked for again is Firefox's rule, captured from the
+  pinned Camoufox (`tests/fixtures/http-cache/`): the lifetime is
+  `max-age`, else `Expires` less `Date`, else a tenth of the time from
+  `Last-Modified` to `Date`, a week at most; what has passed of it by
+  `Date` and `Age` counts; `immutable` changes nothing; a `304` renews
+  what it names, never the `ETag`, and one with another `Last-Modified`
+  drops the entry, as any answer but a `200` and a `304` does. A response
+  with `Vary` is used unasked only while
+  every header it names is as its request carried it, the persona's
+  cookies for the address included; else, and for `*`, `TE` and
+  `Priority` always, it is asked for by its `ETag` alone. Stored of those
+  headers is a digest keyed by the master key and the persona, never a
+  value: under another master key such an entry is asked for again. Known
+  not to be done as Firefox does it: a check under
+  `stale-while-revalidate` is sent as any other, without the
+  `Cache-Control: max-age=0` and the priority Firefox gives it; an asset
+  answered with `410` is asked for again, which Firefox never does, and no
+  other answer but a `200` is remembered; a script answered with an error
+  is asked for once, where Firefox asks a second time, and so is a
+  stylesheet that is no longer fresh. A Chrome persona's rules are to be captured before it has an http path.
 - **Fingerprint self-test.** kage-http contains its own echo (`kage echo
   serve`; compose profile `echo`, off by default). It terminates TLS and
   reports the JA4 of the ClientHello, the Akamai HTTP/2 string and the
@@ -5274,7 +5310,9 @@ Tables: `proxies`, `personas`, `persona_domain_state`, `sessions`,
 `http_cookies` (one row per cookie, keyed by proxy and persona; rows die
 with the persona and with the proxy), `http_cookie_changes` (what of them
 the http path changed and the persona's browser has not been given, §6.4;
-it goes where they go), `bandwidth_usage` (bytes up and down
+it goes where they go), `http_assets` (what the http path remembers of a
+persona's assets, one row per persona and address; rows die with the
+persona; §9), `bandwidth_usage` (bytes up and down
 through the forwarder per hour, persona and domain; §7.5),
 `webhook_deliveries` and `webhook_attempts` (one row per event of a job on
 its way to the job's webhook, and one per attempt at it; §16.6). A

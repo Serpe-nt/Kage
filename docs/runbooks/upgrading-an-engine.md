@@ -31,7 +31,11 @@ its runbook; this page is what they share and the order to keep.
    otherwise,
    [levels-and-egress.md](levels-and-egress.md)): a major that moves a
    deployment from one to the other changes which levels its callers may
-   ask for.
+   ask for. For Firefox also record how it treats its cache
+   (`scripts/capture-browser-cache.sh`, about a minute, on this machine
+   alone) and run `cargo test --package kage-http --lib asset_cache`: the
+   test replays the file in `tests/fixtures/http-cache/` and names every
+   visit on which the http path would ask otherwise.
 4. **Tell the deployment** the new major: `engines.chromium.browser_major`
    or `engines.firefox.browser_major` (`KAGE_CHROMIUM_BROWSER_MAJOR`,
    `KAGE_FIREFOX_BROWSER_MAJOR` in compose). The stack's smoke test fails

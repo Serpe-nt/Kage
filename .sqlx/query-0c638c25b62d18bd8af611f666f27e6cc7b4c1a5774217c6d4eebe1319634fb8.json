@@ -1,0 +1,114 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT asset.url, asset.host, asset.etag, asset.last_modified, asset.fresh_until,\n                    asset.policy, asset.varied_by, asset.stored_at\n             FROM http_assets asset\n             JOIN personas persona ON persona.id = asset.persona_id\n             WHERE asset.persona_id = $1 AND persona.proxy_id = $2\n               AND persona.state <> 'retired'\n             ORDER BY asset.stored_at DESC, asset.url\n             LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "http_assets",
+            "name": "url"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "host",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "http_assets",
+            "name": "host"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "etag",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "http_assets",
+            "name": "etag"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "last_modified",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "http_assets",
+            "name": "last_modified"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "fresh_until",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "http_assets",
+            "name": "fresh_until"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "policy",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "http_assets",
+            "name": "policy"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "varied_by",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "http_assets",
+            "name": "varied_by"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "stored_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "http_assets",
+            "name": "stored_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "0c638c25b62d18bd8af611f666f27e6cc7b4c1a5774217c6d4eebe1319634fb8"
+}

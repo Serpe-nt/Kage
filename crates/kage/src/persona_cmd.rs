@@ -25,7 +25,7 @@ use kage_core::domain::{
 };
 use kage_core::ids::PersonaId;
 use kage_core::persona::mix::MixEntry;
-use kage_http::{ClientFactory, CookieBackend, HttpSettings, StoreCookies};
+use kage_http::{ClientFactory, CookieBackend, HttpSettings, StoreAssets, StoreCookies};
 use kage_persona::identity::http_spec;
 use kage_persona::manager::REASON_OPERATOR;
 use kage_persona::selftest::{BrowserRun, HttpRun, Verdict, pages};
@@ -106,10 +106,7 @@ pub(crate) fn build(
             })
         })
         .transpose()?;
-    let http = Arc::new(http_factory(
-        config,
-        Arc::new(StoreCookies::new(store.clone())),
-    )?);
+    let http = Arc::new(persona_http(config, store)?);
     PersonaManager::new(PersonaParts {
         store: store.clone(),
         pool,
@@ -120,6 +117,19 @@ pub(crate) fn build(
         echo_trust_anchor,
     })
     .context("cannot set up the persona manager")
+}
+
+/// The client factory of the personas: what a client gets from a site, its
+/// cookies and what it remembers of the assets, is kept in the store.
+fn persona_http(config: &Config, store: &Store) -> anyhow::Result<ClientFactory> {
+    let master_key = config
+        .secrets
+        .master_key_bytes()
+        .context("secrets.master_key is not 32 bytes of hexadecimal")?;
+    Ok(
+        http_factory(config, Arc::new(StoreCookies::new(store.clone())))?
+            .with_assets(Arc::new(StoreAssets::new(store.clone(), master_key))),
+    )
 }
 
 /// The client factory of the http path, the server's and a command's
@@ -1078,7 +1088,7 @@ mod tests {
 
     use super::{
         NO_ECHO, Part, Paths, SelftestOptions, Tested, distribution, echo_of, failure_of,
-        http_factory, verdict_of, write_browser, write_http,
+        http_factory, persona_http, verdict_of, write_browser, write_http,
     };
 
     fn config() -> Config {
@@ -1105,6 +1115,19 @@ mod tests {
             echo: echo.map(str::to_owned),
             json: false,
         }
+    }
+
+    /// F26: the personas' clients keep what they remember of the assets.
+    #[tokio::test]
+    async fn the_personas_clients_keep_their_assets_in_the_store() {
+        let pool = sqlx::PgPool::connect_lazy("postgres://kage@localhost/kage").unwrap();
+        let factory = persona_http(&config(), &kage_store::Store::from_pool(pool)).unwrap();
+        assert!(factory.keeps_assets());
+        assert!(
+            !http_factory(&config(), Arc::new(MemoryCookies::new()))
+                .unwrap()
+                .keeps_assets()
+        );
     }
 
     #[test]
