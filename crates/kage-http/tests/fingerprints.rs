@@ -870,8 +870,8 @@ async fn verified_as_recorded(bench: &Bench, engine: Engine, major: u32, capture
 /// (`ssl/encrypted_client_hello.cc`, `setup_ech_grease`).
 const BORINGSSL_ECH_PAYLOADS: [usize; 4] = [144, 176, 208, 240];
 
-/// Whether the profile's browser pads its GREASE ECH payload to one length:
-/// Firefox does (NSS), and Kage's patch pads exactly wreq-util's Firefox
+/// Whether the profile's browser pads its GREASE ECH payload to one length on
+/// a fresh connection to the echo's names: Firefox does (NSS), and Kage's patch pads exactly wreq-util's Firefox
 /// profiles (ADR 0022; `kage-http`'s own tests pin the list). Every other
 /// browser with ECH GREASE is BoringSSL's and draws a length per connection.
 fn pads_ech(spec: &ClientSpec) -> bool {
@@ -937,9 +937,9 @@ fn the_ech_payload_is_compared_exactly_only_where_its_length_is_fixed() {
 }
 
 /// ADR 0022: Kage's BoringSSL pads the GREASE `encrypted_client_hello` of
-/// a context without GREASE, as NSS does, to 240 bytes on every
-/// connection, and leaves the random length of one with GREASE, as Chrome
-/// sends it. Each profile over many fresh connections.
+/// a context without GREASE to 240 bytes, as NSS does on a fresh connection
+/// to a short name, and leaves the random length of one with GREASE, as
+/// Chrome sends it. Each profile over many fresh connections.
 #[tokio::test(flavor = "multi_thread")]
 async fn firefox_pads_its_grease_ech_and_chrome_draws_its_length() {
     let bench = Bench::start().await;

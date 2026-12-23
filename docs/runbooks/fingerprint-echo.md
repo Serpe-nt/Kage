@@ -290,7 +290,7 @@ moves btls-sys:
    (`build/config.rs`) are those `crates/kage-http/build/boringssl.rs`
    refuses.
 4. Run `just deny` and the fingerprint gate. `firefox_156` must send 240
-   on every connection and `chrome_149` must still vary, and
+   on every connection of the gate (fresh, to a short name) and `chrome_149` must still vary, and
    `only_firefox_profiles_send_ech_grease_without_grease` must hold.
 
 ### Chrome 155: browser-only
