@@ -76,7 +76,8 @@ use tracing::Instrument;
 use uuid::Uuid;
 
 use super::request::{
-    Checks, FlowJob, JobRequest, StepKeep, plan_flow, stored_progress, stored_request,
+    Checks, FlowJob, JobRequest, StepKeep, flow_as_stored, plan_flow, stored_progress,
+    stored_request,
 };
 use super::webhook::{self, WebhookSender};
 use crate::advisory::site_of;
@@ -1642,8 +1643,6 @@ impl Runner {
     async fn fail_all(&mut self, reason: &str) -> Result<(), WorkError> {
         if self.job.kind == JobKind::Flow {
             // Its items are steps, and tell nothing of the request (F323).
-            // Where the flow cannot be planned any more, its request ends
-            // with its item below.
             let open = self.store().job_items().open(self.job.id).await?;
             let request = open.iter().find_map(|item| item.request_id);
             self.end_flow_request(request, reason).await?;
@@ -2333,7 +2332,8 @@ impl Runner {
     }
 
     /// Ends the request of a flow that is not run any more, when it was
-    /// written and has no result: with the plan of the flow's steps, so that
+    /// written and has no result: with the plan of the flow's steps, or what
+    /// is stored of them when it cannot be planned any more (F361), so that
     /// the sites they name, counted when its attempts began, are told from
     /// those it was led to (F317, F323).
     async fn end_flow_request(
@@ -2344,12 +2344,13 @@ impl Runner {
         let Some(request) = request else {
             return Ok(());
         };
-        if !matches!(self.store().requests().get(request).await, Ok(Some(_)))
-            || !matches!(
-                self.store().results().get_by_request(request).await,
-                Ok(None)
-            )
-        {
+        let Ok(Some(record)) = self.store().requests().get(request).await else {
+            return Ok(());
+        };
+        if !matches!(
+            self.store().results().get_by_request(request).await,
+            Ok(None)
+        ) {
             return Ok(());
         }
         let Ok(JobRequest::Flow(flow)) = stored_request(&self.job.spec) else {
@@ -2362,7 +2363,11 @@ impl Runner {
             resolver: self.work.state.resolver(),
             key: self.work.key.id,
         };
-        let Ok(planned) = plan_flow(&flow, checks).await else {
+        let order = match plan_flow(&flow, checks).await {
+            Ok(planned) => Some(planned.planned.order),
+            Err(_) => flow_as_stored(&flow, &record),
+        };
+        let Some(order) = order else {
             return Ok(());
         };
         let earlier = self
@@ -2376,7 +2381,7 @@ impl Runner {
             api_key: Some(self.work.key.id),
             job: Some(self.job.id),
             spec: self.job.spec.clone(),
-            ..planned.planned.order
+            ..order
         };
         // A lost lease ends the runner's writes here (review of #113); any
         // other failure leaves the request as it is, and says so.

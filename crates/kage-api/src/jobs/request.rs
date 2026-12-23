@@ -25,10 +25,11 @@ use std::time::Duration;
 
 use kage_browser::contract::{CaptureOptions, FlowAction};
 use kage_core::config::{Config, MAX_ATTEMPT_TIMEOUT};
-use kage_core::domain::Level;
+use kage_core::domain::{Level, RequestRecord};
 use kage_core::ids::ApiKeyId;
 use kage_core::pacing::PacingProfiles;
 use kage_core::policy::{DomainPolicies, PolicySet};
+use kage_core::schedule::queue::Priority;
 use kage_scheduler::{FetchOrder, FlowPlan, Keep};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -1498,6 +1499,31 @@ pub(crate) async fn plan_flow(flow: &FlowJob, checks: Checks<'_>) -> ApiResult<P
         planned,
         keeps,
         site,
+    })
+}
+
+/// What the ending of a flow's request needs of a flow that cannot be planned
+/// any more (a policy refuses it now, a host has no address): the address
+/// and the level of its request, and the pages its steps name, whose sites
+/// were counted when its attempts began (F323, F361). Nothing of it is run.
+/// `None` when the request's address is none.
+pub(crate) fn flow_as_stored(flow: &FlowJob, request: &RequestRecord) -> Option<FetchOrder> {
+    let url = Url::parse(&request.url).ok()?;
+    let named = flow.actions.iter().filter_map(|step| match step {
+        FlowStepField::Goto(goto) => Some(FlowAction::Goto {
+            human: None,
+            timeout_ms: None,
+            url: goto.url.clone(),
+        }),
+        _ => None,
+    });
+    Some(FetchOrder {
+        level: request.level.unwrap_or(Level::Human),
+        flow: Some(FlowPlan {
+            actions: named.collect(),
+            typos: false,
+        }),
+        ..FetchOrder::get(url, Priority::Job)
     })
 }
 

@@ -3199,6 +3199,164 @@ async fn a_flow_that_waits_after_a_failed_run_is_cancelled_at_once() {
     api.shut_down().await;
 }
 
+/// The stored attempt of a flow that `persona` ran from a second after
+/// `began` on, for eight seconds, to the page `last`.
+fn flow_attempt(
+    request: RequestId,
+    persona: PersonaId,
+    began: DateTime<Utc>,
+    last: String,
+) -> Attempt {
+    Attempt {
+        id: AttemptId::new(),
+        request_id: request,
+        n: 1,
+        persona_id: Some(persona),
+        engine: Some(Engine::Chromium),
+        exit: None,
+        render: Render::Browser,
+        started_at: began + chrono::Duration::seconds(1),
+        finished_at: began + chrono::Duration::seconds(9),
+        status: Some(200),
+        final_url: Some(last),
+        redirects: Vec::new(),
+        truncated: false,
+        outcome: Outcome::Ok,
+        block: None,
+        timing: Timing::default(),
+        seed: None,
+        reason: None,
+        patience_ms: None,
+    }
+}
+
+/// F361: a flow that a worker began, that another one ends without running
+/// it, and that cannot be planned any more (its `timeout_ms` is past what
+/// this release takes) has its request ended all the same, by a cancel and by
+/// the deadline. The page an earlier attempt was led to is counted then,
+/// once; that of a site a step names was counted when the attempt began and
+/// is not counted again. Whoever asks for the result is told the reason.
+#[tokio::test]
+async fn a_flow_that_cannot_be_planned_any_more_has_its_request_ended() {
+    const NAMED: &str = "shop.named.test";
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    let (key, token) = api
+        .key_with(&[Scope::Jobs, Scope::Fetch], common::ROOMY)
+        .await;
+    let named = format!("http://{NAMED}/open");
+    let flow = json!({
+        "type": "flow", "level": 3,
+        "actions": [
+            { "action": "goto", "url": Api::url("/visit/1") },
+            { "action": "goto", "url": named },
+        ],
+    });
+    let persona = api.lab.personas[0].id;
+    let began = Utc::now() - chrono::Duration::seconds(20);
+    let backend = &api.lab.backend;
+    backend
+        .dispatched(persona, NAMED, None, began)
+        .await
+        .unwrap();
+    let mut jobs = Vec::new();
+    for (change, state, reason, led) in [
+        (
+            "cancel_requested = true",
+            "cancelled",
+            "cancelled",
+            "www.led-one.test",
+        ),
+        (
+            "deadline = now()",
+            "failed",
+            "expired: waiting",
+            "www.led-two.test",
+        ),
+    ] {
+        let created = api.post(&token, "/v1/jobs", &flow).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+        let job = created.json()["id"].as_str().unwrap().to_owned();
+        let request = RequestId::new();
+        let store = api.lab.store();
+        store
+            .requests()
+            .insert(&RequestRecord {
+                id: request,
+                api_key_id: Some(key),
+                job_id: Some(job.parse().unwrap()),
+                session_id: None,
+                url: Api::url("/visit/1"),
+                method: "GET".to_owned(),
+                domain: SITE.to_owned(),
+                render: RenderMode::Browser,
+                level: Some(Level::Human),
+                spec: flow.clone(),
+                created_at: began,
+                finished_at: None,
+                outcome: None,
+            })
+            .await
+            .unwrap();
+        // The page it ended on led from the named site to a third one.
+        let read = Attempt {
+            redirects: vec![named.clone()],
+            ..flow_attempt(request, persona, began, format!("http://{led}/"))
+        };
+        store.attempts().insert(&read).await.unwrap();
+        for change in [
+            "UPDATE job_items SET request_id = $2 WHERE job_id = $1::uuid AND seq = 0".to_owned(),
+            format!(
+                "UPDATE jobs SET spec = jsonb_set(spec, '{{timeout_ms}}', '999999999'), {change} \
+                 WHERE id = $1::uuid AND $2::uuid IS NOT NULL"
+            ),
+        ] {
+            let changed = sqlx::query(sqlx::AssertSqlSafe(change))
+                .bind(&job)
+                .bind(request.as_uuid())
+                .execute(store.pool())
+                .await
+                .unwrap();
+            assert_eq!(changed.rows_affected(), 1);
+        }
+        jobs.push((job, request, state, reason));
+    }
+    let work = api.work();
+    for (job, request, state, reason) in jobs {
+        let done = api.job_until(&token, &job, ended).await;
+        assert_eq!(done["state"], state, "{done}");
+        let result = api.get(&token, &format!("/v1/results/{request}")).await;
+        assert_eq!(result.status, StatusCode::OK, "{:?}", result.json());
+        assert_eq!(result.json()["reason"], reason, "{:?}", result.json());
+        let stored: Option<(bool, Option<String>, String, Option<String>)> = sqlx::query_as(
+            "SELECT request.finished_at IS NOT NULL, request.outcome,
+                    result.outcome, result.reason
+             FROM requests request JOIN results result ON result.request_id = request.id
+             WHERE request.id = $1",
+        )
+        .bind(request.as_uuid())
+        .fetch_optional(api.lab.store().pool())
+        .await
+        .unwrap();
+        let error = "provider_error".to_owned();
+        let end = (true, Some(error.clone()), error, Some(reason.to_owned()));
+        assert_eq!(stored, Some(end), "{done}");
+    }
+    let flows = api.lab.chromium.with(|sidecar| sidecar.flows.len());
+    assert_eq!(flows, 0);
+    let counted: Vec<(String, i32)> = sqlx::query_as(
+        "SELECT domain, requests_today FROM persona_domain_state
+         WHERE persona_id = $1 ORDER BY domain",
+    )
+    .bind(persona.as_uuid())
+    .fetch_all(api.lab.store().pool())
+    .await
+    .unwrap();
+    let once = ["shop.named.test", "www.led-one.test", "www.led-two.test"];
+    assert_eq!(counted, once.map(|host| (host.to_owned(), 1)));
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// F323: a flow goes to a second site; its server went away once the attempt
 /// was stored, and its key was disabled before the next one began. Its
 /// request ends with the flow's steps known, so that the page of the second
@@ -3252,31 +3410,8 @@ async fn a_flow_of_a_disabled_key_counts_no_page_twice() {
         })
         .await
         .unwrap();
-    store
-        .attempts()
-        .insert(&Attempt {
-            id: AttemptId::new(),
-            request_id: request,
-            n: 1,
-            persona_id: Some(persona),
-            engine: Some(Engine::Chromium),
-            exit: None,
-            render: Render::Browser,
-            started_at: began + chrono::Duration::seconds(1),
-            finished_at: began + chrono::Duration::seconds(9),
-            status: Some(200),
-            final_url: Some(elsewhere),
-            redirects: Vec::new(),
-            truncated: false,
-            outcome: Outcome::Ok,
-            block: None,
-            timing: Timing::default(),
-            seed: None,
-            reason: None,
-            patience_ms: None,
-        })
-        .await
-        .unwrap();
+    let read = flow_attempt(request, persona, began, elsewhere);
+    store.attempts().insert(&read).await.unwrap();
     for change in [
         "UPDATE job_items SET request_id = $2 WHERE job_id = $1::uuid AND seq = 0",
         "UPDATE api_keys SET disabled_at = now() WHERE id = \
