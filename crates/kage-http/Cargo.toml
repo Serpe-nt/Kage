@@ -57,6 +57,8 @@ wreq-proto = { workspace = true }
 # `Accept-Encoding`; `emulation-serde` parses a profile name such as
 # `chrome_149`.
 wreq-util = { workspace = true, features = ["emulation-compression", "emulation-serde"] }
+# Wipes the master key the asset store holds.
+zeroize = { workspace = true }
 
 [build-dependencies]
 # The build script checks the derived BoringSSL tree against the hash of

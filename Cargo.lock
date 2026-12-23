@@ -2526,6 +2526,7 @@ dependencies = [
  "wreq",
  "wreq-proto",
  "wreq-util",
+ "zeroize",
 ]
 
 [[package]]

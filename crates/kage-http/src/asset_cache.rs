@@ -61,6 +61,7 @@ use kage_store::repo::{
 use kage_store::{Store, StoreError};
 use sha2::Sha256;
 use url::Url;
+use zeroize::Zeroizing;
 
 use crate::asset_rules::{ADDED_LATE, Policy, joined};
 
@@ -679,7 +680,8 @@ pub trait AssetBackend: Send + Sync + fmt::Debug {
 #[derive(Clone)]
 pub struct StoreAssets {
     store: Store,
-    master_key: [u8; 32],
+    /// Wiped when it is dropped.
+    master_key: Zeroizing<[u8; 32]>,
 }
 
 impl fmt::Debug for StoreAssets {
@@ -691,8 +693,11 @@ impl fmt::Debug for StoreAssets {
 impl StoreAssets {
     /// Caches in this store, their digests' keys derived from the master
     /// key.
-    pub const fn new(store: Store, master_key: [u8; 32]) -> Self {
-        Self { store, master_key }
+    pub fn new(store: Store, master_key: [u8; 32]) -> Self {
+        Self {
+            store,
+            master_key: Zeroizing::new(master_key),
+        }
     }
 }
 
@@ -745,6 +750,14 @@ mod tests {
     use super::{
         AssetBackend, AssetBackendError, AssetCache, AssetOwner, CacheDecision, DigestKey,
         MAX_ASSET_BYTES, MAX_ASSETS,
+    };
+
+    /// The master key a store of asset caches holds is wiped when it is
+    /// dropped. Read by the compiler: no test can look at freed memory
+    /// without `unsafe`.
+    const _: fn(&super::StoreAssets) = |assets| {
+        const fn wiped<T: zeroize::ZeroizeOnDrop>(_: &T) {}
+        wiped(&assets.master_key);
     };
 
     fn url(text: &str) -> Url {
