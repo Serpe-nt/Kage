@@ -71,7 +71,9 @@ How to read it:
   first part (F88). Its status alone tells then: with a 403, a 429 or a 5xx
   it is a `generic` block instead of the vendor's, with any other `ok`. Ask
   again with a higher `max_body_bytes`; the default of 10 MB cuts no such
-  wall.
+  wall. At levels 2 and 3 that takes a request with `raw`, or a flow with a
+  step that captures a page: any other page is judged before it is cut to
+  the request's limit.
 
 ## A site that is blocked often
 

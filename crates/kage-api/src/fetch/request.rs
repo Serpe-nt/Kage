@@ -685,7 +685,8 @@ pub(crate) struct FetchRequest {
     /// The operator's limit (`http.max_body_bytes`, 10 MB unless set) caps
     /// it: a request may ask for less, never for more, and a larger value
     /// is taken as that limit. Kage may not recognise a block page that
-    /// this cuts.
+    /// this cuts at level 0 or 1, or with `raw` in `include`; any other
+    /// page is judged before it is cut.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(minimum = 1, maximum = 100_000_000)]
     pub(crate) max_body_bytes: Option<u64>,

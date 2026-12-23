@@ -1405,6 +1405,87 @@ async fn the_answer_says_what_it_read_of_a_page_and_the_cache_keeps_only_whole_o
     api.shut_down().await;
 }
 
+/// F88, second step: a browser hands over more of a document than the
+/// caller keeps, for the verdict alone. The answer, the extraction, the
+/// stored body and the stored result are the caller's cut. A cut page is not
+/// put into the cache; a page within the limit is, for requests that name
+/// the same limit.
+#[tokio::test]
+async fn only_the_callers_cut_of_a_browsers_page_goes_on() {
+    let mut api = Api::start(3, 155, BROWSER_FAST).await;
+    let token = api.key(&[Scope::Fetch]).await;
+    let words = (0..300)
+        .map(|n| format!("wörd{n}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let page = format!(
+        "<html><head><title>Big</title></head><body><article><p>{words}</p>\
+         <p>THEVERYEND</p></article></body></html>"
+    );
+    api.lab.chromium.with(|sidecar| {
+        sidecar.pages.insert(
+            Api::url("/big"),
+            json!({ "title": "Big", "dom_html": page }),
+        );
+    });
+    // A limit inside a character.
+    let limit = (900..page.len())
+        .find(|at| !page.is_char_boundary(*at))
+        .unwrap();
+    let cut = json!({
+        "url": Api::url("/big"),
+        "level": 3,
+        "include": ["dom", "extract"],
+        "max_body_bytes": limit,
+        "cache_ttl_s": 600,
+    });
+    let first = api.post(&token, "/v1/fetch", &cut).await.json();
+    assert_eq!(first["outcome"], "ok", "{first}");
+    assert_eq!(first["dom_html"], page[..limit - 1]);
+    assert_eq!(first["truncated"], true);
+    assert_eq!(first["attempts"][0]["truncated"], true);
+    assert_eq!(first["extract"]["truncated"], "max_body_bytes");
+    let text = first["extract"]["text"].as_str().unwrap();
+    assert!(text.contains("wörd10 ") && !text.contains("wörd299"));
+    let stored = api
+        .get(
+            &token,
+            &format!("/v1/results/{}", first["id"].as_str().unwrap()),
+        )
+        .await
+        .json();
+    assert_eq!(stored["dom_html"], first["dom_html"]);
+    assert_eq!(stored["extract"], first["extract"]);
+    assert_eq!(count(&api, "response_cache").await, 0);
+
+    // No limit: a visit of its own, whole and kept.
+    let mut whole = cut.clone();
+    whole.as_object_mut().unwrap().remove("max_body_bytes");
+    let kept = api.post(&token, "/v1/fetch", &whole).await.json();
+    assert_eq!(
+        (&kept["cached"], &kept["truncated"]),
+        (&json!(false), &json!(false))
+    );
+    assert_eq!(kept["dom_html"], page);
+    assert_eq!(count(&api, "response_cache").await, 1);
+    // The cut request is not answered with it.
+    let again = api.post(&token, "/v1/fetch", &cut).await.json();
+    assert_eq!(again["cached"], false, "{again}");
+    assert_eq!(again["dom_html"], first["dom_html"]);
+    assert_eq!(count(&api, "response_cache").await, 1);
+    // A limit the page is within: whole, and an entry of its own.
+    let mut roomy = cut.clone();
+    roomy["max_body_bytes"] = json!(page.len());
+    for cached in [false, true] {
+        let within = api.post(&token, "/v1/fetch", &roomy).await.json();
+        assert_eq!(within["cached"], cached, "{within}");
+        assert_eq!(within["truncated"], false);
+        assert_eq!(within["dom_html"], page);
+        assert_eq!(count(&api, "response_cache").await, 2);
+    }
+    api.shut_down().await;
+}
+
 /// QA round one's extract-06 (F123): at levels 2 and 3 the links an
 /// extraction lists are those the browser shows; one a style sheet hides
 /// is left out, as a crawl leaves it out. The browser is asked for them.

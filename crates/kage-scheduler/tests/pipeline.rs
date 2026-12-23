@@ -125,8 +125,8 @@ async fn a_page_is_fetched_by_one_persona_and_everything_about_it_is_stored() {
 
 /// The operator's `http.max_body_bytes` bounds a browser page as it bounds
 /// one of the http path (QA round three, extract-07): the sidecar is sent
-/// the request's limit, else the operator's, and never more than the
-/// operator's.
+/// at most the operator's, and what is kept is the request's limit, else
+/// the operator's, and never more than the operator's.
 #[tokio::test(start_paused = true)]
 async fn a_browser_attempt_keeps_to_the_operators_body_limit() {
     let mut world = World::with(
@@ -146,6 +146,8 @@ async fn a_browser_attempt_keeps_to_the_operators_body_limit() {
         let job = &seen.last().unwrap().job;
         assert_eq!(job.render, Render::Browser);
         assert_eq!(job.max_body_bytes, Some(sent), "asked {asked:?}");
+        // What is judged is the operator's to bound, not the request's.
+        assert_eq!(job.judged_bytes, Some(2000), "asked {asked:?}");
     }
     world.shut_down().await;
 
