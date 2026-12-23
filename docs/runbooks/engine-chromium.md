@@ -101,7 +101,7 @@ review.
 | `history.length` counts the driver's `about:blank` start page | nobody: the same as for a person who opened a new tab and typed | — |
 | every request starts in a fresh tab (F96): the page that was open sees `blur`, `visibilitychange` and `pagehide` as its tab closes, and the next page a window with the same values | the page that is left, which could record it; a person who opens a new tab does the same to the page they leave | a persona's tab must hold nothing of another request (spec §10.5, §16.5); only a crawl's pages share a tab |
 | a character the persona's layout has no key for and no dead key makes (`ñ` on a German layout, Cyrillic, emoji) is typed on a spare key lent before the text: the page sees its own `key` with an empty `code` | a page's key listener | no key of the layout gives it; a real person would use an input method; up to 2.0.4 Chrome named such a key `"\u0000"` and held it 0 to 29 ms (QA round three, browser-07), and after that every key lent after Chrome's first key on the display was still `"\u0000"`: Chrome reads the key map only at its first key and when the display announces a new keyboard, which lending a text's spare keys and giving them back now do (QA round four typing-01, #105) |
-| past the twelve spare keys of the German layout, the further distinct characters of one text are typed on the one key lent at the press, which since #105 announces a new keyboard when it is lent (not when it is given back at the release): before #105 Chrome named it `"\u0000"` (empty `code`) and it and its neighbours were held 1 to 51 ms, as before 2.0.4; what Chrome names it and how long they are held since is not measured | a page's key listener | measured with sixteen distinct Cyrillic letters, before #105; a text with more than twelve such characters is rare for a persona of the layout's country |
+| past the twelve spare keys of the German layout, the text's keys are lent again as it is typed (F229): the page sees nothing beyond the empty `code` above; a character that finds no key of its own at its press (another typing holds the spare keys) is still typed on the one key lent at the press, out of its hold | a page's key listener | measured with twenty-five distinct letters: each named, held 67 ms or more and 61 to 180 ms after the key before it (spec §10.4) |
 | a letter a dead key makes (`é` on a German layout) is typed `´` then `e`, and the page hears what Chrome on a Linux desktop sends: `keydown` `Process`/`Equal`, `keyup` `Dead`/`Equal`, `keydown` `Process`/`KeyE`, `keyup` `e`/`KeyE`, then the composed `é` | a page's key listener | it is Chrome's own handling of real X key events through GTK's input method, as on any Linux desktop, and a Chromium persona claims Linux (ADR 0009). Under `allow_cross_os_claims` a Windows claim would not match: Chrome on Windows sends `keydown` `Dead` and then `keydown` `é` (the UI Events specification's dead-key sequence; not measured here, no Windows host) |
 | `^` and `` ` ``, which the German layout has only as dead keys, are typed as the dead key and then the space bar, as a German typist types them (F244; they were typed on a lent key): the page hears `keydown` `Process`/`Backquote` (`Process`/`Equal` with Shift for `` ` ``), `keydown` `Process`/`Space`, then the composed accent; a lent capital (`Ñ`; `Ç` on AZERTY, whose `ç` keeps its own key) is typed with Shift on its small letter's lent key | a page's key listener | Chrome's own composing through GTK, as for `é` above |
 
@@ -113,7 +113,7 @@ Set in `deploy/.env` (`deploy/.env.example` lists them) or on the container.
 |---|---|---|---|
 | `KAGE_SIDECAR_TOKEN` | `SIDECAR_TOKEN` or `SIDECAR_TOKEN_FILE` | none, required | The shared secret. Every route needs it, health and metrics included. At least 24 characters. |
 | `KAGE_SIDECAR_MAX_CONTEXTS` | `SIDECAR_MAX_CONTEXTS` | 3 | Contexts at once. One more answers `context_limit`. |
-| `KAGE_SIDECAR_CONTEXT_IDLE_MS` | `SIDECAR_CONTEXT_IDLE_MS` | 120000 | An unused context is closed after this; the profile stays. |
+| `KAGE_SIDECAR_CONTEXT_IDLE_MS` | `SIDECAR_CONTEXT_IDLE_MS` | 360000 in compose, 120000 elsewhere | An unused context is closed after this; the profile stays. Kage closes a persona's context itself after `scheduler.context_idle` (5 minutes): keep this above it. |
 | `KAGE_SIDECAR_MAX_PAGES_PER_BROWSER` | `SIDECAR_MAX_PAGES_PER_BROWSER` | 500 | A browser is restarted after this many navigations. |
 | `KAGE_SIDECAR_STALL_MS` | `SIDECAR_STALL_MS` | 30000 | How long the sidecar may stop answering (its event loop, or an operation that outlasted its bound and does not end) before it ends itself, so that compose starts it again (F103; see "A page that stops the engine"). 0 never; else 2000 to 3600000. |
 | `KAGE_SIDECAR_GL` | `SIDECAR_GL` | `llvmpipe` | `llvmpipe`, `swiftshader`, `none` or `host`. |
@@ -459,7 +459,9 @@ flow-01; the review of #112). The engine says so of itself
 (`readsWaitForCommit`), and the session counts the read limit from when
 the navigation was asked, its redirect hops included (patchright reports
 a hop's request finished before the next hop is asked: that ends no
-wait), and never lets a read wait past the end of a flow: once that is
+wait), and never lets a read wait past the end of the request, a flow, a
+navigation or a self-test page (F273; for the last two with the capture's
+reserve, 4 s, past it): once that is
 over, every read fails at once without asking Chrome anything ("the page
 the tab was sent to (…) did not answer within … ms of being asked") until
 the navigation ends. A step that read meanwhile fails
