@@ -1410,8 +1410,11 @@ one job's, begun once and ended once (QA round three's flows-03).
   QA round three's level0-05). One more ends the attempt `provider_error`, reason
   `too_many_redirects`, not retried, at every level: a browser's chain
   that the check after the navigation finds too long ends the same way,
-  nothing of it kept (F181). 301 and 302 turn a POST into a GET, 303 turns everything but a
-  HEAD into a GET, 307 and 308 repeat the request. Host names are resolved
+  nothing of it kept (F181). 301, 302 and 303 turn a `POST` into a `GET`
+  without its body and the headers that describe one (`Content-Type`,
+  `Content-Encoding`, `Content-Language`, `Content-Location`); any other
+  request, and every one at 307 and 308, goes on as it was, at level 0 as
+  at level 1 (F358). Host names are resolved
   by the proxy; under `security.resolve_on_host` (§19) Kage also resolves
   every hop on the host before it is asked for, with the persona's client
   and the plain client of level 0 alike, and refuses a hop with any address

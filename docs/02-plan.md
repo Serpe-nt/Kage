@@ -3217,6 +3217,10 @@ After 2.2.0:
   of 126 texts lost one with F282's fix and 11 of 126 without it; with a
   window, 20 of 126 on both. The letter whose own `keydown` opens a window
   is lost each time (6 of 6). Not started.
+- **F358 (low, fixed by the http-path lane; in 2.2.0 and earlier):** at
+  level 0 a `GET` lost its `Content-Type` at a `303`, and a `POST` that
+  became a `GET` kept three of the four headers that describe a body. Both
+  levels have one rule now, the one captured for level 1 (F32).
 
 ---
 

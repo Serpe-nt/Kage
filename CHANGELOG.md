@@ -132,6 +132,10 @@ version's date is the day, in UTC, its tag was made.
 
 ### Fixed
 
+- **A level-0 request keeps its `Content-Type` over a `303` (F358).** Only a
+  `POST` that a redirect turns into a `GET` leaves the headers of its body
+  behind, as at level 1, and then all four: `Content-Encoding`,
+  `Content-Language` and `Content-Location` used to go along.
 - **A former provider's proxy is no longer the new provider's business
   (F343).** After a change of `proxies.provider` the new provider was asked
   to replace addresses it does not have, and a replacement the former one

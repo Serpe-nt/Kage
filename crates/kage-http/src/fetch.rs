@@ -865,8 +865,9 @@ async fn drained(response: wreq::Response, started: Instant, deadline: Instant) 
 
 /// Whether a redirect of this status makes a `GET` without a body of the
 /// request: 301, 302 and 303 of a `POST`. A `GET` and a `HEAD` go on with
-/// the headers they had, and 307 and 308 repeat any request as it was.
-fn continues_as_get(status: StatusCode, method: &Method) -> bool {
+/// the headers they had, and 307 and 308 repeat any request as it was. At
+/// level 0 as at level 1.
+pub(crate) fn continues_as_get(status: StatusCode, method: &Method) -> bool {
     *method == Method::POST
         && matches!(
             status,
@@ -876,7 +877,7 @@ fn continues_as_get(status: StatusCode, method: &Method) -> bool {
 
 /// A caller's headers once a redirect turned its `POST` into a `GET`: what
 /// described the body goes with it.
-fn without_body_headers(caller: CallerHeaders) -> CallerHeaders {
+pub(crate) fn without_body_headers(caller: CallerHeaders) -> CallerHeaders {
     [
         CONTENT_TYPE,
         CONTENT_ENCODING,
