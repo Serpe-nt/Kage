@@ -5133,7 +5133,8 @@ and then by name, at most 20; `sites_total` counts them all. An entry is
   logs a warning once a day for the key; a restart forgets them all. The
   pages of open jobs are read from the store with one query of the key's
   open jobs (and one of its open crawls) when a request is accepted. The
-  first reads the waiting items of the request's sites alone (F316); a
+  first reads the waiting items of the request's sites alone (F316), the
+  second the crawl's own count of its items and none of them (F363); a
   store that cannot be read counts none, with a warning, and the request
   is accepted all the same. A page answered from the cache is no visit:
   a fetch the cache answers has no advisory and is not counted. A
