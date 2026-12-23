@@ -2968,6 +2968,15 @@ and what came of it, all by [Serpe-nt/Kage#144](https://github.com/Serpe-nt/Kage
 - **F320 (low):** a batch or a crawl can notice its `deadline` up to five
   minutes late.
 
+The release review of the browser side (2026-12-22, the same commits):
+
+- **F331 (medium, fixed):** in Firefox a visit that asked for a PDF failed
+  where the click that answered a consent dialog also opened a tab.
+- **F332 (low):** the search for a consent dialog by visible text can press
+  a "Decline" that refuses no cookies, in a box whose name says `cookie`.
+- **F333 (medium, as in 2.1.0):** in Firefox a full-page screenshot of a
+  page taller than 32,767 pixels fails the visit, and its context is closed.
+
 ---
 
 ## After 2.0.0
@@ -3142,7 +3151,8 @@ every F number on 2026-12-21 corrected it:
    - The self-test and the generator: F23, F77 and F63.
    - Jobs and the scheduler: F268, F283, F289, F40, F88, F230, F317, F320,
      F285's parts in Rust, and F90's second half.
-   - What the release review leaves: F310's rest, F314, F315, F316 and F318.
+   - What the release review leaves: F310's rest, F314, F315, F316, F318,
+     F332 and F333.
    - Proxies: F70, F72, F73 and F74.
    - CI, the harness and the documents:
      - F284, F78, F84, F275, F94 and F294;
