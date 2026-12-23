@@ -5,6 +5,7 @@ import {
   type ConsentOptions,
   type ConsentPlatform,
   type ConsentReport,
+  type ConsentText,
 } from '@kage/contract';
 
 import { systemClock, type Clock, type Point } from './behavior/device.js';
@@ -77,7 +78,16 @@ export type ConsentFind =
       readonly phrases: readonly string[];
       /** Phrases of which one is said by another button in reach of the same dialog. */
       readonly beside?: readonly string[];
+      /**
+       * Those of `phrases` that are one word, which does not say what it
+       * refuses ("Decline"): one counts only in a dialog whose text says
+       * "cookie", with a control that says one of `accept` (F332).
+       */
+      readonly bare?: { readonly phrases: readonly string[]; readonly accept: readonly string[] };
     };
+
+/** What finds a button of the fallback. */
+type TextFind = Extract<ConsentFind, { readonly phrases: readonly string[] }>;
 
 /** What one look at the page found. */
 export interface ConsentLook {
@@ -87,7 +97,11 @@ export interface ConsentLook {
   readonly index: number;
   /** Whether a platform's marker is on the page. */
   readonly marker: boolean;
-  /** Whether the control that refuses is in the hand's reach. */
+  /**
+   * Whether the control that refuses is in the hand's reach. One of the
+   * fallback that does not say what it refuses is none: its box is a dialog
+   * the persona saw and leaves (F332).
+   */
   readonly reject: boolean;
   /** Whether the control that accepts is in the hand's reach. */
   readonly accept: boolean;
@@ -117,7 +131,11 @@ export interface ConsentLook {
  * one word every language of the file shares, and so no newsletter or age
  * gate that names a privacy policy. Words that two buttons of one dialog
  * say are neither's: a "Reject" beside each purpose turns that purpose, and
- * is no refusal of them all. One look reads a bounded part of a page.
+ * is no refusal of them all. Nor does an element's name say what a refusal
+ * of one word ("Decline") refuses: it counts only where the dialog's text
+ * says "cookie" and something in the dialog accepts too, be it a link or a
+ * button of a form, which are never pressed (F332). One look reads a bounded
+ * part of a page.
  */
 const FINDER = `
   let steps = 200000;
@@ -181,15 +199,16 @@ const FINDER = `
     }
     return true;
   };
-  const saying = (find) => {
+  const plain = (phrase) => phrase.replace(/\\s+/g, ' ').trim().toLowerCase();
+  const saying = (find, pressed = true) => {
     const words = find.container.map((word) => word.toLowerCase()).filter((word) => word !== '');
     if (words.length === 0 || !document.body) return [];
-    const phrases = new Set(find.phrases.map((phrase) => phrase.replace(/\\s+/g, ' ').trim().toLowerCase()));
+    const phrases = new Set(find.phrases.map(plain));
     const found = [];
-    for (const element of document.querySelectorAll('button, input[type="button" i], a, [role="button" i]')) {
+    for (const element of document.querySelectorAll('button, input[type="button" i], input[type="submit" i], a, [role="button" i]')) {
       if (!spend(1)) return [];
       const said = sayingOf(element);
-      if (said === null || !phrases.has(said) || !pressable(element)) continue;
+      if (said === null || !phrases.has(said) || (pressed && !pressable(element))) continue;
       const dialog = outermostOf(element, words);
       if (dialog === null) continue;
       const shown = shownBoxes(element);
@@ -221,11 +240,14 @@ const FINDER = `
       return null;
     }
     const found = saying(find);
+    const bare = new Set(find.bare ? find.bare.phrases.map(plain) : []);
+    const accepting = found.some((one) => bare.has(one.said)) ? saying({ container: find.container, phrases: find.bare.accept }, false) : [];
     for (const one of found) {
       if (!spend(found.length)) return null;
       if (found.some((other) => other.said === one.said && other.dialog === one.dialog && !same(one, other))) continue;
       const seen = one.shown.filter(inReach);
       if (seen.length === 0) continue;
+      if (bare.has(one.said) && !(accepting.some((other) => other.dialog === one.dialog) && saysCookie(one.dialog))) continue;
       if (find.beside && !saying({ container: find.container, phrases: find.beside }).some((other) => other.dialog === one.dialog && other.shown.some(inReach))) continue;
       return { element: one.element, seen, dialog: one.dialog };
     }
@@ -314,16 +336,21 @@ export function consentLookExpression(options: ConsentOptions): string {
     }
     const text = ${text};
     if (text !== null) {
-      // A dialog of the fallback is a refusal or an acceptance in reach; a
-      // settings button alone is a site's way back to its settings, no dialog.
+      // A dialog of the fallback is a refusal or an acceptance in reach, a
+      // refusal that is left included; a settings button alone is a site's
+      // way back to its settings, no dialog. The settings are opened only in
+      // a dialog that has no refusal, pressed or left.
       const own = (phrases) => ({ container: text.container, phrases });
-      const reject = findIn(own(text.reject)) !== null;
+      const reject = findIn(${JSON.stringify(refusalOf(options))}) !== null;
       const accepting = findIn(own(text.accept));
       const accept = accepting !== null;
-      const settings = !reject && accept
-        && !saying(own(text.reject)).some((other) => other.dialog === accepting.dialog)
-        && findIn({ ...own(text.settings || []), beside: text.accept }) !== null;
-      if (reject || accept) return { platform: ${JSON.stringify(CONSENT_TEXT_ID)}, index: -1, marker, reject, accept, settings };
+      // The refusals are read first: where the look has read all it may, it
+      // then finds no settings to open, not no refusal.
+      const refusals = !reject && accept ? saying(own(text.reject)) : [];
+      const opening = !reject && accept ? findIn({ ...own(text.settings || []), beside: text.accept }) : null;
+      const settings = opening !== null
+        && !refusals.some((other) => other.dialog === accepting.dialog || other.dialog === opening.dialog);
+      if (reject || accept || findIn(own(text.reject)) !== null) return { platform: ${JSON.stringify(CONSENT_TEXT_ID)}, index: -1, marker, reject, accept, settings };
     }
     return { platform: null, index: -1, marker, reject: false, accept: false, settings: false };
   })()`;
@@ -393,6 +420,25 @@ export function consentShownExpression(find: ConsentFind): string {
   })()`;
 }
 
+/**
+ * The refusals of the fallback that are one word, with what accepts beside
+ * them (F332); none for a persona that accepts, which presses no refusal.
+ */
+function bareOf(options: ConsentOptions, text: ConsentText): Pick<TextFind, 'bare'> {
+  const phrases = (options.answer === 'reject' ? text.reject : []).filter(
+    (phrase) => !/\s/.test(phrase.trim()),
+  );
+  return phrases.length === 0 ? {} : { bare: { phrases, accept: text.accept } };
+}
+
+/** What finds the refusal of the fallback's first layer; `null` without a fallback. */
+function refusalOf(options: ConsentOptions): TextFind | null {
+  const text = options.text ?? null;
+  return text === null
+    ? null
+    : { container: text.container, phrases: text.reject, ...bareOf(options, text) };
+}
+
 /** What finds the control of an answer, for what a look found. */
 export function controlOf(
   options: ConsentOptions,
@@ -406,7 +452,10 @@ export function controlOf(
       : { host: platform.shadow_host ?? null, selectors: platform[answer] };
   }
   const text = options.text ?? null;
-  return text === null ? null : { container: text.container, phrases: text[answer] };
+  if (text === null || answer === 'reject') {
+    return refusalOf(options);
+  }
+  return { container: text.container, phrases: text.accept };
 }
 
 /** What finds the dialog itself, for what a look found: a platform's dialog, or any of the fallback's buttons. */
@@ -420,7 +469,13 @@ export function dialogOf(options: ConsentOptions, look: ConsentLook): ConsentFin
   const text = options.text ?? null;
   return text === null
     ? null
-    : { container: text.container, phrases: [...text.reject, ...text.accept] };
+    : {
+        container: text.container,
+        phrases: [...text.reject, ...text.accept],
+        // After a refusal, a one-word refusal the persona would leave is no
+        // sign that the dialog it answered still shows.
+        ...bareOf(options, text),
+      };
 }
 
 /** What finds the control on the first layer that opens the settings layer, for what a look found. */

@@ -1,4 +1,6 @@
-import { Script } from 'node:vm';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { Script, runInNewContext } from 'node:vm';
 
 import { CONSENT_ANSWER_ALLOWANCE_MS, type ConsentOptions } from '@kage/contract';
 import { describe, expect, it } from 'vitest';
@@ -787,6 +789,250 @@ describe('the answer to a consent dialog (F89)', () => {
     expect(dialogOf({ ...OPTIONS, text: null }, text)).toBeNull();
     expect(controlOf(OPTIONS, { ...ONETRUST, index: 9 }, 'reject')).toBeNull();
     expect(dialogOf(OPTIONS, { ...ONETRUST, index: 9 })).toBeNull();
+  });
+
+  describe("the fallback's refusal, in a document (F332)", () => {
+    /** The words Kage sends from the shipped file. */
+    const shipped = JSON.parse(
+      readFileSync(
+        fileURLToPath(new URL('../../../../tests/fixtures/consent/shipped.json', import.meta.url)),
+        'utf8',
+      ),
+    ) as Omit<ConsentOptions, 'answer'>;
+    const options: ConsentOptions = { ...shipped, answer: 'reject', platforms: [] };
+    const COOKIES = 'This site uses cookies.';
+
+    /** A box of the page: its attributes, what it says, and its buttons. */
+    interface Box {
+      readonly attributes: Record<string, string>;
+      readonly says: string;
+      readonly buttons: readonly string[];
+      /** Those of `buttons` that are something else: a link to another page, or what submits a form. */
+      readonly others?: Record<string, 'a' | 'input'>;
+    }
+    const named = (name: string, says: string, ...buttons: string[]): Box => ({
+      attributes: { class: name },
+      says,
+      buttons,
+    });
+
+    /** Evaluates a read as a browser does, in a document that holds these boxes and nothing else. */
+    const read = (expression: string, boxes: readonly Box[], links = 0): unknown => {
+      let laid = 0;
+      interface Node {
+        readonly nodeType: number;
+        readonly localName: string;
+        readonly data: string;
+        readonly children: Node[];
+        parentElement: Node | null;
+      }
+      const text = (data: string): Node => ({
+        nodeType: 3,
+        localName: '',
+        data,
+        children: [],
+        parentElement: null,
+      });
+      const element = (localName: string, attributes: Record<string, string>, children: Node[]) => {
+        // The buttons lie side by side, the first at 0, in the order of the page.
+        const left = 'value' in attributes ? 10 * laid++ : 0;
+        const node = {
+          nodeType: 1,
+          data: '',
+          localName,
+          children,
+          parentElement: null as Node | null,
+          id: attributes['id'] ?? '',
+          className: attributes['class'] ?? '',
+          type: localName === 'input' ? 'submit' : 'button',
+          value: attributes['value'],
+          form: null,
+          getAttribute: (name: string) => attributes[name] ?? null,
+          contains: (other: Node) => {
+            let within: Node | null = other;
+            while (within !== null && within !== node) {
+              within = within.parentElement;
+            }
+            return within !== null;
+          },
+          checkVisibility: () => true,
+          getClientRects: () => [
+            { x: left, y: 300, left, right: left + 9, top: 300, bottom: 330, width: 9, height: 30 },
+          ],
+        };
+        for (const child of children) {
+          child.parentElement = node;
+        }
+        return node;
+      };
+      const buttons: Node[] = [];
+      const more = Array.from({ length: links }, () =>
+        element('a', { href: '/more' }, [element('span', {}, [text('More')])]),
+      );
+      const body = element(
+        'body',
+        {},
+        boxes.map((box) => {
+          const own = box.buttons.map((says) =>
+            element(
+              box.others?.[says] ?? 'button',
+              { href: '/elsewhere', value: says },
+              box.others?.[says] === 'input' ? [] : [text(says)],
+            ),
+          );
+          buttons.push(...own);
+          return element('div', box.attributes, [element('p', {}, [text(box.says)]), ...own]);
+        }),
+      );
+      const all = (node: Node): Node[] => node.children.flatMap((child) => [child, ...all(child)]);
+      const root = { clientWidth: 1200, clientHeight: 800, scrollWidth: 1200, scrollHeight: 800 };
+      const value: unknown = runInNewContext(expression, {
+        innerWidth: 1200,
+        innerHeight: 800,
+        scrollX: 0,
+        scrollY: 0,
+        getComputedStyle: () => ({ direction: 'ltr', visibility: 'visible', opacity: '1' }),
+        document: {
+          documentElement: root,
+          body,
+          querySelectorAll: (selector: string) =>
+            [...more, ...buttons].filter((node) =>
+              selector
+                .split(', ')
+                .includes(node.localName === 'input' ? 'input[type="submit" i]' : node.localName),
+            ),
+          createTreeWalker: (from: Node) => {
+            const nodes = all(from);
+            const walker = {
+              currentNode: from,
+              nextNode: () => {
+                const next = nodes.shift();
+                walker.currentNode = next ?? walker.currentNode;
+                return next ?? null;
+              },
+            };
+            return walker;
+          },
+        },
+      });
+      return JSON.parse(JSON.stringify(value));
+    };
+    const look = (...boxes: Box[]) => read(consentLookExpression(options), boxes) as ConsentLook;
+    /** What the persona presses on a page that shows these boxes, by what the button says, and its report. */
+    const visit = async (...boxes: Box[]) => {
+      const { page } = fakePage([look(...boxes)]);
+      const { hand, done } = fakeHand();
+      const consent = new ConsentHand(options, page, hand, stream(), silentLog, fakeClock());
+      await consent.first();
+      const labels = boxes.flatMap((box) => box.buttons);
+      const pressed = done.flatMap((step, index) => {
+        const find =
+          done[index + 1] === 'press' ? consentFindOf(step.slice('hover '.length)) : null;
+        const at = find && (read(consentBoxExpression(find), boxes) as { x: number } | null);
+        return at ? [labels[at.x / 10]] : [];
+      });
+      return { outcome: consent.report.outcome, pressed };
+    };
+    const answered = (says: string) => ({ outcome: 'answered', pressed: [says] });
+    const LEFT = { outcome: 'no_control', pressed: [] };
+
+    it('is pressed where its words say what they refuse, in a box known by its name alone', async () => {
+      for (const says of [COOKIES, 'We value your privacy.', '']) {
+        for (const refusal of ['Reject all', 'Alle ablehnen', 'Necessary cookies only']) {
+          expect(await visit(named('cookie-bar', says, refusal))).toEqual(answered(refusal));
+        }
+      }
+    });
+
+    it('is pressed where it is one word, in a dialog that says "cookie" and can be accepted', async () => {
+      for (const [refusal, acceptance] of [
+        ['Decline', 'Accept'],
+        ['Reject', 'Accept all'],
+        ['Ablehnen', 'Alle akzeptieren'],
+        ['Refuser', 'Tout accepter'],
+        ['Rifiuta', 'Accetta'],
+        ['Rechazar', 'Aceptar'],
+        ['Weigeren', 'Accepteren'],
+      ] as const) {
+        const box = named('consent-bar', COOKIES, acceptance, refusal);
+        expect(await visit(box)).toEqual(answered(refusal));
+        const dialog: Box = { ...box, attributes: { role: 'dialog' } };
+        expect(await visit(dialog)).toEqual(answered(refusal));
+      }
+    });
+
+    it('takes a link or a submit that accepts for what the dialog says, and never presses it', async () => {
+      for (const other of ['a', 'input'] as const) {
+        const box = {
+          ...named('cookie-bar', COOKIES, 'Decline', 'Accept'),
+          others: { Accept: other },
+        };
+        expect(await visit(box)).toEqual(answered('Decline'));
+        expect(look(box)).toMatchObject({ reject: true, accept: false });
+      }
+    });
+
+    it('is left where it is one word and nothing says what it refuses, and the report says so', async () => {
+      // Nothing there accepts with a word Kage knows.
+      expect(await visit(named('cookie-club', 'The Cookie Club', 'Decline', 'Join'))).toEqual(LEFT);
+      expect(await visit(named('cookie-bar', COOKIES, 'Decline'))).toEqual(LEFT);
+      // Its text does not say "cookie".
+      expect(await visit(named('privacy-box', 'Our terms changed.', 'Decline', 'Accept'))).toEqual(
+        LEFT,
+      );
+      // What accepts in another box is not beside it.
+      expect(
+        await visit(
+          named('cookie-club', 'The Cookie Club', 'Decline', 'Join'),
+          named('cookie-bar', COOKIES, 'Accept all'),
+        ),
+      ).toEqual(LEFT);
+    });
+
+    it('keeps the settings of its dialog closed where it is left', async () => {
+      const terms = named('privacy-box', 'Our terms changed.', 'Decline', 'Accept', 'Settings');
+      const bar = named('cookie-bar', COOKIES, 'Accept all');
+      const plain = named('privacy-box', 'Our terms changed.', 'Decline', 'Accept');
+      const more = named('cookie-bar', COOKIES, 'Accept all', 'Settings');
+      for (const boxes of [[terms], [terms, bar], [bar, terms], [plain, more]]) {
+        expect(look(...boxes)).toMatchObject({ reject: false, accept: true, settings: false });
+        expect(await visit(...boxes)).toEqual(LEFT);
+      }
+    });
+
+    it('keeps settings closed that it cannot judge, on a page with more than one look reads', () => {
+      const terms = named('privacy-box', 'Our terms changed.', 'Decline', 'Accept', 'Settings');
+      for (let links = 10_000; links <= 15_000; links += 500) {
+        const seen = read(consentLookExpression(options), [terms], links);
+        expect(seen, String(links)).toMatchObject({ reject: false, settings: false });
+      }
+    });
+
+    it('is found in the dialog that says it, whatever box comes before', async () => {
+      const club = named('cookie-club', 'The Cookie Club', 'Decline', 'Join');
+      expect(await visit(club, named('cookie-bar', COOKIES, 'Accept all', 'Reject all'))).toEqual(
+        answered('Reject all'),
+      );
+    });
+
+    it('still shows its dialog after an acceptance, whatever is beside it', () => {
+      const accepting: ConsentOptions = { ...options, answer: 'accept' };
+      const find = dialogOf(accepting, look(named('cookie-bar', COOKIES, 'Decline', 'Accept')));
+      const after = named('cookie-bar', COOKIES, 'Decline', 'Saving');
+      expect(find !== null && read(consentShownExpression(find), [after])).toBe(true);
+    });
+
+    it('is found the same way by the hand and by the look that the dialog went away', () => {
+      const seen = look(named('cookie-bar', COOKIES, 'Decline', 'Accept'));
+      const finds = [controlOf(options, seen, 'reject'), dialogOf(options, seen)];
+      for (const find of finds) {
+        expect(find).not.toBeNull();
+        const shown = (...boxes: Box[]) =>
+          find !== null && read(consentShownExpression(find), boxes);
+        expect(shown(named('cookie-bar', COOKIES, 'Decline', 'Accept'))).toBe(true);
+        expect(shown(named('cookie-club', 'The Cookie Club', 'Decline', 'Join'))).toBe(false);
+      }
+    });
   });
 
   it('writes its looks as reads that name only what the recognisers name', () => {
