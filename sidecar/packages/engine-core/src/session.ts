@@ -1558,7 +1558,10 @@ interface EmptyTabLook {
   readonly end: () => void;
 }
 
-/** The tabs the page of a flow opened (F184). */
+/**
+ * The tabs the page of a flow opened (F184), or the page of a visit since
+ * the persona saw a consent dialog there (F338).
+ */
 interface FlowTabs {
   /** Those the persona was put back in front of. */
   readonly fronted: Set<DriverTab>;
@@ -1578,8 +1581,12 @@ interface FlowTabs {
   readonly drawLook: () => number;
   /** The stream of the looks, which the hand draws from too for what it does because it was away. */
   readonly random: () => SeededRandom;
+  /** Whether anything was drawn from that stream. */
+  readonly drawn: () => boolean;
   /** Hears that the persona is back at its page. */
   readonly back: () => void;
+  /** What the hand waits for while one is in front of the page. */
+  readonly lifted: () => Promise<unknown>;
 }
 
 export class PageSession {
@@ -1789,8 +1796,11 @@ export class PageSession {
   private readonly rearming = new Set<() => void>();
   /**
    * The tabs the page of the flow that runs opened (F184): those the
-   * persona was put back in front of, and those a step has reported. `null`
-   * outside a flow, where a tab a page opens is closed at once.
+   * persona was put back in front of, and those a step has reported. A
+   * visit has them from the first look that sees a consent dialog until the
+   * hand's work ends: what the answering click opens is looked at as in a
+   * flow (F338). `null` otherwise, where a tab a page opens is closed at
+   * once.
    */
   private flowTabs: FlowTabs | null = null;
   /** Whether the open tab is being replaced by a fresh one (F96). */
@@ -1811,7 +1821,8 @@ export class PageSession {
    * persona is put back in front of the flow's page at once, and the step
    * that runs reports it. Outside a flow no request asked for it, and it is
    * closed at once: nothing a page opens outlives the request it opened in,
-   * or reaches another.
+   * or reaches another. One the answer to a consent dialog opened is closed
+   * once the persona is back from it ({@link PageSession.backToVisit}).
    *
    * @param pending whether its site has not answered yet (F280): a flow
    *   looks at it for a moment and goes back to its page.
@@ -1829,6 +1840,44 @@ export class PageSession {
     } else {
       this.keepFront().catch(() => undefined);
     }
+  }
+
+  /**
+   * The tabs a page opens from now on, none yet (F184).
+   *
+   * @param seed the request's seed. The looks at empty tabs have a stream of
+   *   their own: the hand's draws are the same whether the page opened such a
+   *   tab or not (F280).
+   * @param back hears that the persona is back at its page, with that stream.
+   * @param lifted as {@link FlowTabs.lifted}.
+   */
+  private newFlowTabs(
+    seed: string,
+    back: (random: SeededRandom) => void,
+    lifted: () => Promise<unknown>,
+  ): FlowTabs {
+    let stream: SeededRandom | null = null;
+    const random = () =>
+      (stream ??= new SeededRandom(this.parts.personaSeed, `${EMPTY_TAB_LABEL}:${seed}`));
+    return {
+      fronted: new Set(),
+      reported: new Set(),
+      covered: false,
+      comings: this.parts.driver.comings?.() ?? 0,
+      look: null,
+      refused: false,
+      looks: 0,
+      random,
+      drawn: () => stream !== null,
+      drawLook: () => {
+        this.tempo ??= tempo(this.parts.personaSeed);
+        return drawEmptyTabLook(this.tempo, random());
+      },
+      back: () => {
+        back(random());
+      },
+      lifted,
+    };
   }
 
   /** Closes every tab of the context besides the open one (F184). */
@@ -1868,6 +1917,14 @@ export class PageSession {
       return false;
     }
     return (await this.focused()) || ((await this.parts.driver.withheld?.()) ?? false);
+  }
+
+  /**
+   * Whether something a page opened is in front of the open one, or on its
+   * way there (F282), as far as anybody asked since. Asks the page nothing.
+   */
+  private inTheWay(tabs: FlowTabs): boolean {
+    return tabs.covered || tabs.comings !== (this.parts.driver.comings?.() ?? 0);
   }
 
   /**
@@ -2030,6 +2087,41 @@ export class PageSession {
     throw new FlowStepError(
       `windows opened in front of the flow's page again each of the ${COMINGS_LOOKS} times it was put in front`,
     );
+  }
+
+  /**
+   * Brings the persona of a visit back from the tabs the answer to a consent
+   * dialog opened, as a flow's is brought back, and closes them (F338). A
+   * visit has no step to fail: where the page does not come back, or not in
+   * time, they are closed all the same and it goes on, and what opens after
+   * that is closed at once.
+   *
+   * @param until when the time of the answer is over.
+   */
+  private async backToVisit(tabs: FlowTabs, until: number): Promise<void> {
+    const { driver, log } = this.parts;
+    if (this.flowTabs !== tabs || (!this.inTheWay(tabs) && driver.otherTabs().length === 0)) {
+      return;
+    }
+    let back: number | null = null;
+    try {
+      const within = Math.max(0, until - Date.now());
+      // What waits for a window on its way, or puts the page in front, has
+      // bounds of its own, which a flow's step gives it.
+      back = await Promise.race([this.keepFront(within), sleep(within).then(() => null)]);
+    } catch (thrown) {
+      // Work of a request that is over ends here.
+      this.mine();
+      log.warn(
+        { err: thrown },
+        'the persona did not come back from a tab the answer to a consent dialog opened: it is closed',
+      );
+    }
+    if (back === null) {
+      tabs.look?.end();
+      this.flowTabs = null;
+    }
+    await this.closeOtherTabs();
   }
 
   /** Puts the tabs that were reported behind the flow's page, as {@link PageSession.keepFront} says. */
@@ -3115,6 +3207,8 @@ export class PageSession {
    * @param name the tab the request names; `null` for one that names none, as every flow and self-test.
    */
   private async tabFor(name: string | null): Promise<void> {
+    // What the request before it had opened is no longer looked at.
+    this.flowTabs = null;
     await this.takeBack();
     // A page that answers no read is given up, whoever named its tab (F103).
     // So is one whose tab waits for a document, in time or not: the next
@@ -4206,14 +4300,8 @@ export class PageSession {
         random: new SeededRandom(this.parts.personaSeed, `behavior:${requestSeed}`),
         ...(this.parts.driver.ear === undefined ? {} : { ear: this.parts.driver.ear }),
         cover: {
-          on: () => {
-            const tabs = this.flowTabs;
-            return (
-              tabs !== null &&
-              (tabs.covered || tabs.comings !== (this.parts.driver.comings?.() ?? 0))
-            );
-          },
-          lifted: () => this.keepFront(),
+          on: () => this.flowTabs !== null && this.inTheWay(this.flowTabs),
+          lifted: () => this.flowTabs?.lifted() ?? Promise.resolve(),
           came: () => this.parts.driver.comings?.() ?? 0,
           cameAt: (nth) => this.parts.driver.cameAt?.(nth),
           // The browser may give the keys to a window the display knows nothing new of.
@@ -5265,6 +5353,7 @@ export class PageSession {
       return;
     }
     this.idle = true;
+    this.flowTabs = null;
     // The tabs its page opened end with it, answered or not (F280); one the
     // page opens from now on is closed as it opens. The load is stopped
     // meanwhile, not after: a tab that does not close is waited for, and
@@ -5395,14 +5484,38 @@ export class PageSession {
     let scroll: ScrollReport | null = null;
     // When the looks of an answer under way saw a consent dialog.
     const sightings: number[] = [];
+    // What the answer leads to: the tabs its click opens (F338), when its
+    // time is over, and the document the persona answered on, with how many
+    // the tab had asked for until then (F339).
+    const answer: {
+      tabs: FlowTabs | null;
+      until: number;
+      asked: number;
+      shows: DriverResponse | null;
+    } = { tabs: null, until: 0, asked: 0, shows: null };
     // The answer to a consent dialog (F89), with a stream of its own.
     const consent =
       acting !== null && behavior?.consent !== undefined
         ? new ConsentHand(
             behavior.consent,
             this.consentPage(behavior.consent, () => {
-              sightings.push(Date.now());
+              const now = Date.now();
+              sightings.push(now);
               this.boundReads(ownEnd + CONSENT_ANSWER_ALLOWANCE_MS);
+              answer.until = now + CONSENT_ANSWER_ALLOWANCE_MS;
+              answer.asked = this.documentsAsked;
+              answer.shows = this.document.response;
+              if (answer.tabs === null) {
+                const tabs: FlowTabs = this.newFlowTabs(
+                  acting.seed,
+                  (random) => {
+                    acting.human.backOnPage(random);
+                  },
+                  () => this.backToVisit(tabs, answer.until),
+                );
+                answer.tabs = tabs;
+                this.flowTabs = tabs;
+              }
             }),
             acting.human,
             new SeededRandom(this.parts.personaSeed, `consent:${acting.seed}`),
@@ -5537,14 +5650,60 @@ export class PageSession {
               ownEnd = Math.max(deadline, Date.now() + patience + wanted);
               this.boundReads(ownEnd);
             }
+            // Whether the page went on to another document since the answer
+            // was given, by it or a moment after it: that one is waited for
+            // as after a click, and the hand comes to it as to any page (F339).
+            const wentOn = async (): Promise<boolean> => {
+              const { shows } = answer;
+              if (
+                consent?.report.answered == null ||
+                (this.documentsAsked === answer.asked && this.document.response === shows)
+              ) {
+                return false;
+              }
+              await this.afterClick(
+                shows,
+                request.wait.until,
+                Math.min(answer.until, Date.now() + MOVED_SETTLE_MS),
+                // Nothing came of it, and nothing is waited for any more.
+                () => this.sending === null && this.document.response === shows,
+              ).catch(() => false);
+              const { response } = this.document;
+              answer.asked = this.documentsAsked;
+              answer.shows = response;
+              if (response === null || response === shows || noContentStatus(response) !== null) {
+                return false;
+              }
+              acting.human.onNewPage();
+              return true;
+            };
             // The answer to a consent dialog may begin as that time ends. From
             // when one is seen its reads have the time both bounds of the
             // navigation count for an answer, and the request's own time grows
             // by what the answer took: a page with no dialog has none of it (F89).
-            const answering = async (answer: () => Promise<boolean>): Promise<boolean> => {
+            const answering = async (work: () => Promise<boolean>): Promise<boolean> => {
               sightings.length = 0;
               try {
-                return await answer();
+                let acted = false;
+                let moved: PageMoved | null = null;
+                try {
+                  acted = await work();
+                } catch (thrown) {
+                  // The document the answer was given on may go away under
+                  // the looks after it.
+                  if (!(thrown instanceof PageMoved) || consent?.report.answered == null) {
+                    throw thrown;
+                  }
+                  moved = thrown;
+                }
+                if (answer.tabs !== null && (acted || moved !== null)) {
+                  await this.backToVisit(answer.tabs, answer.until);
+                }
+                const another = await wentOn();
+                if (moved !== null && !another) {
+                  throw moved;
+                }
+                return acted || another;
               } finally {
                 const [since] = sightings;
                 if (since !== undefined) {
@@ -5610,6 +5769,11 @@ export class PageSession {
         } else if (!(thrown instanceof PageUnanswering)) {
           throw thrown;
         }
+      }
+      if (answer.tabs !== null) {
+        // The hand is done: what the capture finds is the page alone.
+        await this.backToVisit(answer.tabs, answer.until);
+        this.flowTabs = null;
       }
       if (error === null) {
         // The capture's reads have their reserve past the request's time,
@@ -5685,28 +5849,14 @@ export class PageSession {
     // The flow's seed, drawn here when the request has none, is reported once
     // anything was drawn from it.
     const seed = request.behavior?.seed ?? randomBytes(32).toString('hex');
-    const looks: { drawn: SeededRandom | null } = { drawn: null };
-    // A stream of its own: the hand's draws are the same whether the page
-    // opened such a tab or not.
-    const lookStream = () =>
-      (looks.drawn ??= new SeededRandom(this.parts.personaSeed, `${EMPTY_TAB_LABEL}:${seed}`));
-    this.flowTabs = {
-      fronted: new Set(),
-      reported: new Set(),
-      covered: false,
-      comings: this.parts.driver.comings?.() ?? 0,
-      look: null,
-      refused: false,
-      looks: 0,
-      random: lookStream,
-      drawLook: () => {
-        this.tempo ??= tempo(this.parts.personaSeed);
-        return drawEmptyTabLook(this.tempo, lookStream());
+    const tabs = this.newFlowTabs(
+      seed,
+      (random) => {
+        acting.current?.human.backOnPage(random);
       },
-      back: () => {
-        acting.current?.human.backOnPage(lookStream());
-      },
-    };
+      () => this.keepFront(),
+    );
+    this.flowTabs = tabs;
     const started = Date.now();
     const prefix = env.defaultArtifactPrefix;
     const acting: { current: { human: Human; seed: string } | null } = { current: null };
@@ -6070,7 +6220,7 @@ export class PageSession {
         ok: outcome.ok,
         result,
         behavior:
-          done === null && looks.drawn === null
+          done === null && !tabs.drawn()
             ? null
             : this.report(seed, done?.human.counts ?? noInput(), outcome.dwellMs, null),
       });

@@ -26,6 +26,7 @@ import {
   tempo,
   type InputDevice,
 } from './behavior/index.js';
+import { consentBoxExpression, consentLookExpression, consentShownExpression } from './consent.js';
 import { ConsoleLog } from './console-log.js';
 import { EngineError, PrintUnavailable, silentLog, type OperationEnv } from './engine.js';
 import { CAPTURE_RESERVE_MS } from './flow/executor.js';
@@ -6052,6 +6053,314 @@ describe('a tab a page opened whose site has not answered (F280)', () => {
       0,
     ]);
   });
+});
+
+describe('a visit whose page does more than close its consent dialog on the answer (F338, F339)', () => {
+  const env: OperationEnv = {
+    artifacts: new ArtifactWriter(path.join(tmpdir(), 'kage-answer-leads-unused')),
+    defaultArtifactPrefix: 'sidecar/test',
+  };
+  const capture = { dom: true, raw: false, xhr: null, console: false, screenshot: null, pdf: null };
+  const seed = 'b'.repeat(64);
+  const options = {
+    answer: 'reject',
+    platforms: [
+      { id: 'one', marker: [], dialog: ['#the-dialog'], reject: ['#no'], accept: ['#yes'] },
+    ],
+  } as const satisfies NonNullable<NavigateRequest['behavior']>['consent'];
+  const reads = {
+    look: consentLookExpression(options),
+    control: consentBoxExpression({ host: null, selectors: ['#no'] }),
+    dialog: consentShownExpression({ host: null, selectors: ['#the-dialog'], area: true }),
+  };
+  /**
+   * A page of some height with a consent dialog, whose answer has `pressed`
+   * run, and what came of it in order: the hand's input, `front` as the
+   * persona goes back to the page, `close` as the other tabs are closed.
+   */
+  const rig = (pressed: () => void) => {
+    const { driver, tabs } = scriptedDriver();
+    const done: { what: string; at: number }[] = [];
+    const note = (what: string) => {
+      done.push({ what, at: Date.now() });
+      return Promise.resolve();
+    };
+    let report: (pending?: boolean) => void = () => undefined;
+    const listens = driver.onOpenedTab.bind(driver);
+    driver.onOpenedTab = (listener) => {
+      report = listener;
+      listens(listener);
+    };
+    const front = driver.front.bind(driver);
+    driver.front = async () => {
+      await note('front');
+      await front();
+    };
+    driver.closeOtherTabs = async () => {
+      await note('close');
+      tabs.focused = true;
+      for (const tab of driver.otherTabs()) {
+        await driver.closeTab?.(tab);
+      }
+    };
+    let pointer = { x: 960, y: 540 };
+    let scrollY = 0;
+    let shows = true;
+    const quiet = () => Promise.resolve();
+    const device: InputDevice = {
+      screen: { width: 1920, height: 1080 },
+      pointerPosition: () => Promise.resolve(pointer),
+      pointerMove: (x, y) => {
+        pointer = { x, y };
+        return note('move');
+      },
+      buttonDown: () => {
+        shows = false;
+        const pressing = note('press');
+        pressed();
+        return pressing;
+      },
+      buttonUp: quiet,
+      wheelNotch: (direction) => {
+        scrollY += direction === 'down' ? 114 : -114;
+        return note(`wheel ${direction}`);
+      },
+      levelsOf: () => ({
+        shift: false,
+        altGr: false,
+        onLayout: true,
+        keycode: null,
+        compose: null,
+      }),
+      prepare: () => Promise.resolve({ characters: [] }),
+      unprepare: quiet,
+      keyDown: quiet,
+      keyUp: quiet,
+      flush: quiet,
+      close: quiet,
+    };
+    driver.openInput = () => Promise.resolve(device);
+    // Run as the persona reads the words of a page it has scrolled.
+    const on: { words: () => void } = { words: () => undefined };
+    const { page } = driver;
+    const evaluate = page.evaluate.bind(page);
+    Object.assign(page, {
+      evaluate: (expression: string) => {
+        if (expression === reads.look) {
+          const none = { platform: null, index: -1, reject: false, accept: false };
+          const one = { platform: 'one', index: 0, reject: true, accept: true };
+          return Promise.resolve({ ...(shows ? one : none), marker: false, settings: false });
+        }
+        if (expression === reads.control) {
+          return Promise.resolve({ x: 600, y: 600, width: 120, height: 40 });
+        }
+        if (expression === reads.dialog) {
+          return Promise.resolve(shows);
+        }
+        if (expression.includes('elementFromPoint')) {
+          return Promise.resolve(true);
+        }
+        if (expression.includes('iw: innerWidth')) {
+          return Promise.resolve({ iw: 1200, ih: 800, ow: 1200, oh: 885, sy: scrollY, sh: 4000 });
+        }
+        if (expression.includes('createTreeWalker')) {
+          on.words();
+          return Promise.resolve(5);
+        }
+        if (expression.includes('requestAnimationFrame')) {
+          return Promise.resolve(true);
+        }
+        return evaluate(expression);
+      },
+    });
+    const session = new PageSession({
+      driver,
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: silentLog,
+    });
+    const visit = () =>
+      session.navigate(
+        {
+          url: site('/a'),
+          wait: { until: 'load' },
+          capture,
+          behavior: {
+            seed,
+            scroll_depth: 0.6,
+            patience_ms: 15_000,
+            dwell: 'fixed',
+            wander: false,
+            consent: options,
+          },
+        },
+        env,
+      );
+    /** The browser shows an empty tab in front, and tells of it. */
+    const opens = () => {
+      tabs.focused = false;
+      report(true);
+    };
+    /** What there was of one kind after the first of another. */
+    const after = (since: string, what: string) => {
+      const from = done.findIndex((entry) => entry.what === since);
+      return done.slice(from + 1).filter((entry) => entry.what === what);
+    };
+    const pressedAt = () => done.find((entry) => entry.what === 'press')?.at ?? Number.NaN;
+    return { driver, tabs, done, note, on, session, visit, opens, after, pressedAt };
+  };
+  const answered = { error: null, behavior: { consent: { outcome: 'answered' } } };
+
+  it('looks at a tab the answer opened for the moment its seed gives, closes it as the persona is back, and turns the wheel then', async () => {
+    const look = drawEmptyTabLook(
+      tempo(PERSONA_SEED),
+      new SeededRandom(PERSONA_SEED, `${EMPTY_TAB_LABEL}:${seed}`),
+    );
+    const { done, visit, opens, after, pressedAt } = rig(() => {
+      opens();
+    });
+    expect(await visit()).toMatchObject(answered);
+    const [front] = after('press', 'front');
+    expect((front?.at ?? 0) - pressedAt()).toBeGreaterThanOrEqual(look - 5);
+    expect((front?.at ?? 0) - pressedAt()).toBeLessThan(look + 150);
+    expect(after('press', 'front')).toHaveLength(1);
+    // Nothing between the press and the way back: no turn, and the tab stays.
+    const press = done.findIndex((entry) => entry.what === 'press');
+    expect(done.slice(press, press + 3).map((entry) => entry.what)).toEqual([
+      'press',
+      'front',
+      'close',
+    ]);
+    expect(after('close', 'wheel down').length).toBeGreaterThan(0);
+  }, 20_000);
+
+  it('puts one that is answered meanwhile behind the page at once, and closes it', async () => {
+    const { tabs, visit, opens, after, pressedAt } = rig(() => {
+      opens();
+      setTimeout(() => {
+        tabs.open(site('/answered'));
+      }, 100);
+    });
+    expect(await visit()).toMatchObject(answered);
+    expect((after('press', 'front')[0]?.at ?? 0) - pressedAt()).toBeLessThan(500);
+    expect(tabs.opened.map((entry) => entry.closed)).toEqual([true]);
+  }, 20_000);
+
+  it('turns no wheel from when a window begins to open until the persona is back from it (F282)', async () => {
+    let came = 0;
+    let coming = false;
+    const { driver, tabs, done, visit, after } = rig(() => {
+      came += 1;
+      coming = true;
+      // Shown a while after, and reported after that.
+      setTimeout(() => {
+        coming = false;
+        tabs.focused = false;
+      }, 300);
+      setTimeout(() => {
+        tabs.open(site('/window'));
+      }, 500);
+    });
+    driver.comings = () => came;
+    driver.coming = () => coming;
+    expect(await visit()).toMatchObject(answered);
+    const press = done.findIndex((entry) => entry.what === 'press');
+    const kinds = done.slice(press + 1).map((entry) => entry.what);
+    expect(kinds.slice(0, kinds.indexOf('front'))).not.toContain('wheel down');
+    expect(kinds.slice(0, kinds.indexOf('close'))).toContain('front');
+    expect(after('close', 'wheel down').length).toBeGreaterThan(0);
+    expect(tabs.opened.map((entry) => entry.closed)).toEqual([true]);
+  }, 20_000);
+
+  it('waits for a window that is never shown no longer than the answer has', async () => {
+    let came = 0;
+    let within = Number.NaN;
+    const { driver, session, visit, after } = rig(() => {
+      came += 1;
+      const own = session as unknown as {
+        backToVisit(tabs: object, until: number): Promise<void>;
+      };
+      const back = own.backToVisit.bind(session);
+      own.backToVisit = async (tabs) => {
+        const began = Date.now();
+        await back(tabs, began + 200);
+        if (Number.isNaN(within)) {
+          within = Date.now() - began;
+        }
+      };
+    });
+    driver.comings = () => came;
+    driver.coming = () => came > 0;
+    expect(await visit()).toMatchObject(answered);
+    expect(within).toBeGreaterThanOrEqual(195);
+    expect(within).toBeLessThan(1000);
+    expect(after('press', 'wheel down').length).toBeGreaterThan(0);
+  }, 20_000);
+
+  it('goes on with the visit where the page does not come back, or the next tab opens each time', async () => {
+    for (const again of [true, false]) {
+      const { driver, note, visit, opens, after, pressedAt } = rig(() => {
+        opens();
+      });
+      driver.front = async () => {
+        await note('front');
+        if (!again) {
+          throw new Error('the tab was not put in front');
+        }
+        opens();
+      };
+      expect(await visit()).toMatchObject(answered);
+      expect([again, after('press', 'front').length]).toEqual([again, again ? 3 : 1]);
+      const turned = after('front', 'wheel down');
+      expect(turned.length).toBeGreaterThan(0);
+      // Three looks of two seconds at most.
+      expect((turned[0]?.at ?? Infinity) - pressedAt()).toBeLessThan(8000);
+    }
+  }, 40_000);
+
+  it('closes what a page opens once the visit is over as it opens', async () => {
+    const { done, visit, opens } = rig(() => undefined);
+    expect(await visit()).toMatchObject(answered);
+    done.length = 0;
+    opens();
+    await sleep(10);
+    expect(done.map((entry) => entry.what)).toEqual(['close']);
+  }, 20_000);
+
+  it('waits for the document the answer leads to, and moves the mouse over it before the wheel turns', async () => {
+    const { tabs, done, note, visit } = rig(() => {
+      tabs.sendOn(site('/a?again'));
+      setTimeout(() => {
+        void note('came');
+        tabs.goes(site('/a?again'));
+      }, 600);
+    });
+    // As in Firefox, the page before is read until the next one is there.
+    tabs.readsWait = false;
+    expect(await visit()).toMatchObject({ ...answered, final_url: site('/a?again') });
+    const kinds = done.map((entry) => entry.what);
+    const came = kinds.indexOf('came');
+    expect(kinds.slice(0, came)).not.toContain('wheel down');
+    expect(kinds.slice(came + 1).find((what) => what !== 'close')).toBe('move');
+    expect(kinds.slice(came)).toContain('wheel down');
+  }, 20_000);
+
+  it('does so where that document comes while the persona reads on', async () => {
+    const { tabs, done, note, on, visit } = rig(() => undefined);
+    let came = false;
+    on.words = () => {
+      if (!came) {
+        came = true;
+        void note('came');
+        tabs.goes(site('/a?later'));
+      }
+    };
+    expect(await visit()).toMatchObject({ ...answered, final_url: site('/a?later') });
+    const kinds = done.map((entry) => entry.what);
+    const next = kinds.slice(kinds.indexOf('came') + 1);
+    expect(next).toContain('wheel down');
+    expect(next.slice(0, next.indexOf('wheel down'))).toContain('move');
+  }, 20_000);
 });
 
 describe('a flow whose page opened a tab no site has answered (F280)', () => {

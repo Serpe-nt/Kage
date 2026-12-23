@@ -3135,6 +3135,12 @@ The release review of the browser side (2026-12-22, the same commits):
 - **F337 (low):** the documents behind the code that the report lists, the
   sidecar's idle time in the runbooks and `deploy/.env.example`, and
   ADR 0016's count of the driver's wrapped methods.
+- **F338 (low, fixed):** a tab the answer to a consent dialog opens is
+  looked at as in a flow (F280), and closed as the persona is back at its
+  page.
+- **F339 (low, fixed):** where a page goes on to another document on the
+  answer, the persona rests on the new document before the first turn of the
+  wheel, as on any page.
 - **F340 (medium, by reading as in 2.1.0):** a PDF printed by Firefox has
   pages of 1920 by 1080 points, not A4 as the runbook says; the API's
   document does not say that Firefox ignores `format` and `landscape`.

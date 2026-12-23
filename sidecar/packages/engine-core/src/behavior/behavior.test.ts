@@ -1383,6 +1383,10 @@ describe('a hand whose page a tab covers (F280)', () => {
       const first = log.findIndex((line) => /^(down|key|wheel) /.test(line));
       expect([act, state.lifted, log.indexOf('lifted') < first]).toEqual([act, 1, true]);
       if (act === 'click') {
+        // Nor does the pointer travel over a page that is not in front.
+        expect(log.findIndex((line) => line.startsWith('move '))).toBeGreaterThan(
+          log.indexOf('lifted'),
+        );
         const pressedAt = Number(/@(\d+)/.exec(log[first] ?? '')?.[1]) - 1000;
         expect(pressedAt - back).toBeGreaterThan(40);
       }
@@ -1733,6 +1737,46 @@ describe('a page that is not given every key (F282)', () => {
     const list = () => losing([1], () => ({ is: 'list' }));
     await expect(list().human.press('ArrowDown')).rejects.toMatchObject({ reason: 'unheard' });
     await list().human.press('Enter');
+  });
+});
+
+describe('a hand whose page goes on to another document (F339)', () => {
+  const kinds = (log: readonly string[]) => log.map((line) => line.split(' ')[0]);
+
+  it('moves the mouse over that one before the wheel turns, as on the first', async () => {
+    const { human, log } = rig();
+    await human.scrollTo(0.2);
+    expect(kinds(log)[0]).toBe('move');
+    log.length = 0;
+    // The same document: the mouse is over it.
+    await human.scrollTo(0.4);
+    expect(kinds(log)).not.toContain('move');
+    log.length = 0;
+    human.onNewPage();
+    await human.scrollTo(0.6);
+    expect(kinds(log)[0]).toBe('move');
+    expect(kinds(log)).toContain('wheel');
+  });
+
+  it('does so where the document comes between two turns of the wheel too, and not after what stays on the page', async () => {
+    for (const another of [true, false]) {
+      const { human, log } = rig();
+      let asked = 0;
+      let at = Number.NaN;
+      await human.scrollTo(0.8, Number.POSITIVE_INFINITY, () => {
+        asked += 1;
+        if (asked !== 2) {
+          return Promise.resolve(false);
+        }
+        if (another) {
+          human.onNewPage();
+        }
+        at = log.length;
+        return Promise.resolve(true);
+      });
+      expect([another, kinds(log)[at]]).toEqual([another, another ? 'move' : 'wheel']);
+      expect(kinds(log.slice(at))).toContain('wheel');
+    }
   });
 });
 

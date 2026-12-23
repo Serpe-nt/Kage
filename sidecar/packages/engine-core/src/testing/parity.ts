@@ -7930,6 +7930,101 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(wrote.documents).toEqual([written]);
       });
 
+      it('looks at a tab the answer opened as at one a flow’s page opened, and reads and prints its own page (F338)', async () => {
+        const [shortest, longest] = HUMAN_BOUNDS.emptyTabMs;
+        // Each in a persona of its own: one that answered is not asked again.
+        for (const [run, to] of [
+          ['opens', '/held'],
+          ['opens-answered', '/held?ms=300'],
+        ] as const) {
+          await withContext(`consent-${run}`, async (context) => {
+            await site.reset();
+            const own = context as unknown as Fronts;
+            const front = own.front.bind(own);
+            const fronts: { at: number; tabs: number }[] = [];
+            const spy = vi.spyOn(own, 'front').mockImplementation(async () => {
+              const at = Date.now();
+              fronts.push({ at, tabs: (await tabsOf(context)).length });
+              await front();
+            });
+            const page = named(`/consent/text?turns&run=${run}&opens=${encodeURIComponent(to)}`);
+            const result = await go(context, page, {
+              ...reading('reject'),
+              capture: { ...NO_CAPTURE, pdf: {} },
+            });
+            spy.mockRestore();
+            const which = JSON.stringify([to, fronts, result.error, result.behavior]);
+            expect(result, which).toMatchObject({ error: null, final_url: page });
+            expect(result.behavior?.consent, which).toEqual(answered('text', 'reject'));
+            expect(result.pdf, which).not.toBeNull();
+            const opened = (await site.requests()).find((asked) => asked.path.startsWith('/held'));
+            const away = (fronts[0]?.at ?? Number.NaN) - (opened?.at ?? 0);
+            const turned = (await consentReports(run)).filter((report) => 'turned' in report);
+            measured('a tab the answer to a consent dialog opened', { to, away, fronts, turned });
+            // The tab is there until the persona goes back, and gone by the end.
+            expect(fronts[0]?.tabs, which).toBe(2);
+            expect(await tabsOf(context)).toEqual([page]);
+            if (to === '/held') {
+              expect(fronts).toHaveLength(1);
+              expect(away).toBeGreaterThanOrEqual(shortest - 100);
+              expect(away).toBeLessThan(longest + 200);
+              // As a flow's page hears of such a tab (F280, F282), but for the
+              // button, which had the focus and went with its dialog.
+              const shown = 'visibilitychange';
+              expect(turned[0]?.['told']).toEqual(
+                subject.name === 'firefox'
+                  ? ['focus', 'blur', 'blur', shown, shown, 'focus', 'focus']
+                  : ['focus', 'blur'],
+              );
+            } else {
+              expect(away).toBeLessThan(shortest);
+            }
+            // The wheel turns the page, and only once the persona is back at it.
+            expect(turned).toHaveLength(1);
+            expect(result.behavior?.scroll_reached ?? 0, which).toBeGreaterThan(0.2);
+            expect(context.worn ?? null).toBeNull();
+          });
+        }
+      });
+
+      it('comes to a page that loads again on the answer as to any page, before the wheel turns (F339)', async () => {
+        // At once, and after the persona began to read the page it answered on.
+        for (const [name, reloads] of [
+          ['reloads', 0],
+          ['reloads-late', 1200],
+        ] as const) {
+          await withContext(`consent-${name}`, async (context) => {
+            await site.reset();
+            const page = named(`/consent/text?turns&run=${name}&reloads=${String(reloads)}`);
+            const result = await go(context, page, reading('reject'));
+            const which = JSON.stringify([result.error, result.behavior]);
+            expect(result, which).toMatchObject({ error: null, final_url: page });
+            expect(result.behavior?.consent, which).toEqual(answered('text', 'reject'));
+            const reports = await consentReports(name);
+            const loads = reports.filter((report) => 'shown' in report);
+            expect(loads.map((report) => report['shown'])).toEqual([true, false]);
+            // The first turn of the wheel on the document that came.
+            const turned = reports
+              .slice(reports.indexOf(loads[1] ?? {}))
+              .filter((report) => 'turned' in report);
+            measured('the first turn of the wheel on a page loaded again', { name, turned });
+            if (reloads > 0 && turned.length === 0) {
+              // It went away under a look of the reading: the hand's work ends (F192).
+              return;
+            }
+            // The mouse travelled over it first: a browser's own move after a load is one.
+            expect(Number(turned[0]?.['moves']), which).toBeGreaterThan(5);
+          });
+        }
+        // As on a page with no dialog.
+        await withContext('consent-reloads', async (context) => {
+          await go(context, named('/consent/none?turns&run=plain'), reading('reject'));
+          const turned = (await consentReports('plain')).filter((report) => 'turned' in report);
+          measured('the first turn of the wheel on a page with no dialog', { turned });
+          expect(Number(turned[0]?.['moves'])).toBeGreaterThan(5);
+        });
+      });
+
       it('accepts where asked, on the first layer only, and answers a dialog that shows late', async () => {
         await site.reset();
         await withContext('consent-other', async (context) => {

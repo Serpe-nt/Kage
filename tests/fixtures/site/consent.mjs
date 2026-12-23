@@ -19,7 +19,9 @@
 //                            no consent dialog's (a filter of a list).
 //                            `?leaves=<url>`: an answer sends the tab there;
 //                            `?writes=<path>`: it only writes that address
-//                            into the address bar
+//                            into the address bar; `?opens=<url>`: it opens
+//                            a tab there; `?reloads=<ms>`: it loads the page
+//                            again that much later
 //   /consent/settings-only   a banner that hides its refusal on a second
 //                            layer: "Accept All Cookies" and "Cookies
 //                            Settings" only. Its settings open a preference
@@ -56,7 +58,10 @@
 //   /consent/none            the same page with no dialog at all
 //
 // `?late=<ms>` shows the dialog that long after `load`; `?run=<name>` tells
-// one load from the next in the reports. Every page reports once it has
+// one load from the next in the reports; `?turns` reports the first turn of
+// the wheel (`turned`): how long after `load` it came, how often the mouse
+// moved before it, and what the page was told of the focus and of being
+// shown between the first press and it. Every page reports once it has
 // decided whether to show its dialog (`shown`), and every click on a
 // control of a dialog or on the page's own button (`clicked`), with what a
 // site sees of it: whether the browser says a person did it, the pointer
@@ -95,6 +100,13 @@ function script(platform, setup) {
   addEventListener('mousemove', () => { moves += 1; }, true);
   addEventListener('wheel', () => { wheels += 1; }, { capture: true, passive: true });
   addEventListener('pointerdown', (event) => { pointer = event.pointerType; }, true);
+  if (new URLSearchParams(location.search).has('turns')) {
+    let loaded = 0;
+    const told = [];
+    addEventListener('load', () => { loaded = performance.now(); });
+    for (const type of ['blur', 'focus', 'visibilitychange']) addEventListener(type, () => { if (pointer !== null) told.push(type); }, true);
+    addEventListener('wheel', () => report({ turned: Math.round(performance.now() - loaded), moves, told }), { capture: true, passive: true, once: true });
+  }
   const observer = new MutationObserver((records) => { foreign += records.length; });
   observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
   // What the page's own script changes is no one else's.
@@ -278,6 +290,8 @@ const TEXT_DIALOG = `({ own, clicked, cookie, keep, report }) => {
       box.remove();
     });
     const asked = new URLSearchParams(location.search);
+    if (asked.has('opens')) window.open(asked.get('opens'), '_blank');
+    if (asked.has('reloads')) setTimeout(() => location.reload(), Number(asked.get('reloads')));
     if (asked.has('leaves')) location.href = asked.get('leaves');
     if (asked.has('writes')) history.pushState({}, '', asked.get('writes'));
   };
