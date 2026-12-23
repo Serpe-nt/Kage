@@ -3010,6 +3010,18 @@ The release review of the browser side (2026-12-22, the same commits):
   pages of 1920 by 1080 points, not A4 as the runbook says; the API's
   document does not say that Firefox ignores `format` and `landscape`.
 
+After 2.2.0:
+
+- **F347 (medium, fixed after 2.2.0):** a step of the end-to-end suite
+  failed by chance and ended `main`'s run on the 2.2.0 commit
+  (51305681194). The world of `api.sh` has one Firefox persona, whose tenth
+  page of one host fell into a break of its `human` pacing, 643 s long; the
+  fetch was answered `202` after 180 s, as it should be. The worlds' default
+  is `fast` now (`tests/e2e/policies.sh`), and
+  `scripts/e2e-policies.test.mjs` holds the suite to it. No other step was at
+  risk; `guard.sh` had been, until 2026-11-05. The list of every script is in
+  `docs/runbooks/repo.md`.
+
 ---
 
 ## After 2.0.0
