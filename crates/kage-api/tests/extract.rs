@@ -1460,6 +1460,49 @@ async fn an_extraction_in_a_browser_lists_the_links_a_reader_sees() {
     api.shut_down().await;
 }
 
+/// Every file a `robots.txt` names counts towards `crawl.max_sitemaps`; the
+/// `robots.txt` of the seed's origin, which the crawl lists by itself, does
+/// not count there.
+#[tokio::test]
+async fn a_crawl_asks_for_as_many_files_of_a_robots_txt_as_it_may() {
+    let mut api = Api::start_with(3, 155, ENFORCED, |config| {
+        quick(config);
+        config.crawl.max_sitemaps = 2;
+    })
+    .await;
+    let named = ["/maps/robots.txt", "/maps/a.xml", "/maps/b.xml"];
+    let lines: String = named
+        .iter()
+        .map(|path| format!("Sitemap: {}\n", Api::url(path)))
+        .collect::<Vec<_>>()
+        .concat();
+    serve(&api, "/robots.txt", "text/plain", lines).await;
+    let home = article("Home", &[]);
+    serve(&api, "/", "text/html; charset=utf-8", home).await;
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let body = json!({
+        "type": "crawl", "seeds": [Api::url("/")], "use_sitemaps": true,
+        "defaults": { "level": 0 },
+    });
+    let reply = api.post(&token, "/v1/jobs", &body).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+    let done = api
+        .job_until(&token, &id, |job| job["finished_at"].is_string())
+        .await;
+    let listed: Vec<_> = done["crawl"]["sitemaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file["url"].as_str().unwrap().to_owned())
+        .collect();
+    let expected = ["/robots.txt", named[0], named[1]].map(Api::url);
+    assert_eq!(listed, expected, "{done}");
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// QA round one's crawl-01 (F118) and crawl-05 (F119), through the plain
 /// client of level 0: a crawl takes links from HTML only, never from the
 /// escaped quotes of a JSON body, a plain file or an XML file, which a

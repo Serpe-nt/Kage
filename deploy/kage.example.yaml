@@ -728,8 +728,8 @@ crawl:
   # word in a hundred changed and no two unrelated pages; 3 is stricter.
   near_duplicate_bits: 6
   # With use_sitemaps: most sitemap files read per site (the one at
-  # /sitemap.xml and those an index names) and most addresses read from
-  # one file.
+  # /sitemap.xml and those an index or a robots.txt names) and most
+  # addresses read from one file.
   max_sitemaps: 10
   max_sitemap_urls: 50000
   # Endings of addresses that are files and not pages, without the dot. A

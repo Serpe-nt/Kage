@@ -260,7 +260,9 @@ version's date is the day, in UTC, its tag was made.
   window's size on every start.
 - **A crawl lists up to 1000 of a site's sitemap files that it does not
   read.** Those are the files an index names beyond `crawl.max_sitemaps`,
-  in the state `not_read`.
+  in the state `not_read`. The limit counts every file that an index or a
+  `robots.txt` names, and a file whose address is longer than a request may
+  name is not listed.
 - **A Firefox flow whose page never came ends as a timeout, as in
   Chrome (F235).** A click that sent the tab where nothing answers left
   Firefox's flow `ok` with the page from before the click, and the dead
