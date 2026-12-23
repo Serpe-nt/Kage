@@ -22,6 +22,10 @@ class FakeDocument {
       addEventListener: (type: string, listener: (event: object) => void) => {
         this.listeners.set(type, (this.listeners.get(type) ?? new Set()).add(listener));
       },
+      dispatchEvent: (event: Event) => {
+        this.fire(event.type, event);
+      },
+      Event,
       console: { log: say },
       Date,
       crypto,
@@ -46,6 +50,7 @@ describe('the prints of a browser as they are seen (F262)', () => {
   let prints: PrintWatch;
   let script = '';
   let foreign = false;
+  let tabWent = false;
 
   beforeEach(async () => {
     directory = await mkdtemp(path.join(tmpdir(), 'kage-print-watch-'));
@@ -68,11 +73,14 @@ describe('the prints of a browser as they are seen (F262)', () => {
       pages: () => [tab],
     });
     foreign = false;
+    tabWent = false;
     prints = await PrintWatch.of(
       browser as unknown as BrowserContext,
       directory,
       () => documents[0] as unknown as Page,
       () => foreign,
+      () => false,
+      () => tabWent,
     );
     await Promise.all(documents.map((document) => document.evaluate(script)));
   });
@@ -170,6 +178,103 @@ describe('the prints of a browser as they are seen (F262)', () => {
     expect(await prints.own()).toHaveLength(1);
   });
 
+  it('tells of a document that may have printed unheard, however long ago (F345)', async () => {
+    const lapsed = async () => {
+      await prints.arm();
+      return prints.lapsed;
+    };
+    expect(await lapsed()).toBe(false);
+    // A frame that goes says so while it listens, and one that comes that it does.
+    const [, , last] = documents;
+    last?.fire('pagehide', PRINT);
+    documents = documents.slice(0, 2);
+    const say = (text: string) => browser.emit('console', { text: () => text });
+    const fresh = new FakeDocument(say, documents[0]);
+    documents.push(fresh);
+    await fresh.evaluate(script);
+    expect(await lapsed()).toBe(false);
+    // One that wrote itself anew goes without a word.
+    fresh.listeners.clear();
+    fresh.fire('pagehide', PRINT);
+    documents = documents.slice(0, 2);
+    expect(await lapsed()).toBe(true);
+    expect(await lapsed()).toBe(true);
+  });
+
+  it('tells of a document that listened no more as it was asked, for good (F345)', async () => {
+    documents[1]?.listeners.clear();
+    await prints.arm();
+    expect(prints.lapsed).toBe(true);
+    await prints.arm();
+    expect(prints.lapsed).toBe(true);
+  });
+
+  it('takes no page’s word for one that went or came (F345)', async () => {
+    const [, , last] = documents;
+    last?.fire('pagehide', { isTrusted: false });
+    last?.listeners.clear();
+    documents = documents.slice(0, 2);
+    await prints.arm();
+    expect(prints.lapsed).toBe(true);
+  });
+
+  it('waits a moment for the word of one that just went (F345)', async () => {
+    const [, , last] = documents;
+    documents = documents.slice(0, 2);
+    setTimeout(() => last?.fire('pagehide', PRINT), 100);
+    await prints.arm();
+    expect(prints.lapsed).toBe(false);
+  });
+
+  it('is told of one that listened no more, whose answer is lost as it goes (F345)', async () => {
+    const [, frame] = documents;
+    const { evaluate } = frame ?? {};
+    frame?.listeners.clear();
+    Object.assign(frame ?? {}, {
+      evaluate: async (given: string) => {
+        await evaluate?.(given);
+        throw new Error('the frame went');
+      },
+    });
+    await prints.arm();
+    documents.slice(1).forEach((gone) => {
+      gone.fire('pagehide', PRINT);
+    });
+    documents = documents.slice(0, 1);
+    await prints.arm();
+    expect(prints.lapsed).toBe(true);
+  });
+
+  it.each([
+    ['the blank page of a new tab', 'about:blank', null, false],
+    ['a tab a page opened', 'about:blank', {}, true],
+    ['a page', 'http://print.localhost/', null, true],
+  ])('asks one that never listened before: %s (F345)', async (_what, href, opener, lapsed) => {
+    const fresh = new FakeDocument((text) => browser.emit('console', { text: () => text }));
+    Object.assign(fresh.world, { location: { href }, opener, parent: fresh.world });
+    documents = [...documents, fresh];
+    await prints.arm();
+    expect(prints.lapsed).toBe(lapsed);
+  });
+
+  it('knows its word for one also where the browser took the script too late', () => {
+    expect(PrintWatch.tells(`kage-print-${'0'.repeat(24)} here 1 2`)).toBe(true);
+    expect(PrintWatch.tells('kage-print-list here')).toBe(false);
+  });
+
+  it('counts one that does not answer as unheard for as long, and a tab that went for good (F345)', async () => {
+    const [, frame] = documents;
+    const { evaluate } = frame ?? {};
+    Object.assign(frame ?? {}, { evaluate: () => new Promise<never>(() => undefined) });
+    await prints.arm();
+    expect(prints.lapsed).toBe(true);
+    Object.assign(frame ?? {}, { evaluate });
+    await prints.arm();
+    expect(prints.lapsed).toBe(false);
+    tabWent = true;
+    expect(prints.lapsed).toBe(true);
+  });
+
   it.each(['as it is asked', 'as the frame comes', 'as it goes'])(
     'knows a page with a frame nobody hears, %s',
     async (when) => {
@@ -183,14 +288,21 @@ describe('the prints of a browser as they are seen (F262)', () => {
       await prints.arm();
       // Not isolated: the frame is in the page's own process, and nothing more is listened to.
       expect(prints.deaf).toBe(false);
-      expect([...(top?.listeners.keys() ?? [])]).toEqual(['keydown', 'beforeprint', 'afterprint']);
+      expect([...(top?.listeners.keys() ?? [])]).toEqual([
+        expect.stringMatching(/^kage-print-[0-9a-f]{24}$/),
+        'pageshow',
+        'pagehide',
+        'keydown',
+        'beforeprint',
+        'afterprint',
+      ]);
       Object.assign(top?.world ?? {}, { crossOriginIsolated: true, length: 0 });
       await top?.evaluate(script);
       Object.assign(top?.world ?? {}, { length: 1 });
       if (when === 'as it is asked') {
         await prints.own();
       } else {
-        top?.fire(when === 'as it goes' ? 'pagehide' : 'load', {});
+        top?.fire(when === 'as it goes' ? 'pagehide' : 'load', PRINT);
       }
       expect(prints.deaf).toBe(true);
     },
@@ -219,6 +331,8 @@ describe('the prints of a browser as they are seen (F262)', () => {
           directory,
           () => documents[0] as unknown as Page,
           () => false,
+          () => false,
+          () => false,
         ),
       ).rejects.toThrow(why);
       expect(browser.listenerCount('console')).toBe(listening);
@@ -235,6 +349,8 @@ describe('the prints of a browser as they are seen (F262)', () => {
       browser as unknown as BrowserContext,
       directory,
       () => documents[0] as unknown as Page,
+      () => false,
+      () => false,
       () => false,
     );
     late.close();

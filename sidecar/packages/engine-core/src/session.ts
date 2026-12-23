@@ -368,8 +368,15 @@ export interface SessionDriver {
     format: ScreenshotFormat;
     cut?: string;
   }>;
-  /** Prints the page. `ignored` names the options the browser could not follow, where there are any. */
-  pdf(options: PdfOptions): Promise<{ data: Buffer; sideEffects: SideEffect[]; ignored?: string }>;
+  /**
+   * Prints the page. `ignored` names the options the browser could not follow, where there are any.
+   *
+   * @param imagesMs how long the print may wait for images it loads itself, where the browser waits for them (F345); the driver's own bound by default.
+   */
+  pdf(
+    options: PdfOptions,
+    imagesMs?: number,
+  ): Promise<{ data: Buffer; sideEffects: SideEffect[]; ignored?: string }>;
   /** The protocol a response arrived over, in the short form (`h2`, `http/1.1`); `null` when unknown. */
   protocolOf(response: DriverResponse): Promise<string | null>;
   /** The log of the context: an operation reports the entries added while it ran. */
@@ -5312,8 +5319,15 @@ export class PageSession {
       readonly wait: ChallengeWait;
       readonly behavior: BehaviorReport | null;
       readonly started: number;
-      /** Whether the capture goes on without a PDF the browser could not print. */
+      /**
+       * Whether the capture goes on without a PDF the browser could not
+       * print. Unsaid, for a navigation of its own: only where the page
+       * itself holds its print up (F345), so that no other try would do
+       * better.
+       */
       readonly spareThePdf?: boolean;
+      /** Until when a print may wait for its images: a flow's caller does not wait for the print's whole time (F345). */
+      readonly imagesUntil?: number;
       /** Whether the flow the page is the last of failed. */
       readonly failed?: boolean;
       /**
@@ -5609,25 +5623,38 @@ export class PageSession {
     const printing = options.pdf;
     if (loaded && this.unreadable(hold) === null && printing !== null) {
       this.mine();
-      const printed = await this.answer(() => driver.pdf(printing), ARTIFACT_READS, hold).catch(
-        (thrown: unknown) => {
-          if (extra.spareThePdf === true && thrown instanceof PrintUnavailable) {
-            printRefused = true;
-            this.parts.log.warn({ url, err: thrown }, 'a flow ends without the PDF it asked for');
-            notes.push({
-              capture: 'pdf',
-              kind: 'not_taken',
-              message: thrown.message.slice(0, MAX_NOTE_LENGTH),
-            });
-            if (thrown.sent) {
-              // Asked for all the same: the page may have seen the print.
-              sideEffects.push('beforeprint', 'afterprint');
-            }
-            return null;
+      const printed = await this.answer(
+        () =>
+          driver.pdf(
+            printing,
+            extra.imagesUntil === undefined
+              ? undefined
+              : Math.max(0, extra.imagesUntil - Date.now()),
+          ),
+        ARTIFACT_READS,
+        hold,
+      ).catch((thrown: unknown) => {
+        if (thrown instanceof PrintUnavailable && (extra.spareThePdf ?? thrown.began)) {
+          printRefused = true;
+          this.parts.log.warn(
+            { url, err: thrown },
+            extra.spareThePdf === true
+              ? 'a flow ends without the PDF it asked for'
+              : 'a page is kept without the PDF it was asked for',
+          );
+          notes.push({
+            capture: 'pdf',
+            kind: 'not_taken',
+            message: thrown.message.slice(0, MAX_NOTE_LENGTH),
+          });
+          if (thrown.sent) {
+            // Asked for all the same: the page may have seen the print.
+            sideEffects.push('beforeprint', 'afterprint');
           }
-          return unlessUnanswering(thrown);
-        },
-      );
+          return null;
+        }
+        return unlessUnanswering(thrown);
+      });
       if (printed !== null) {
         sideEffects.push(...printed.sideEffects);
         if (printed.ignored !== undefined) {
@@ -6392,7 +6419,8 @@ export class PageSession {
     await this.tabFor(null);
     // A read that waits for the tab's next document waits no longer than
     // the flow's time (review of #112).
-    this.waitEndsBy = asked + (request.timeout_ms ?? DEFAULT_FLOW_TIMEOUT_MS);
+    const flowEnds = asked + (request.timeout_ms ?? DEFAULT_FLOW_TIMEOUT_MS);
+    this.waitEndsBy = flowEnds;
     const page = this.page;
     // A tab the flow's page opens is the flow's until the flow ends (F184).
     // The flow's seed, drawn here when the request has none, is reported once
@@ -6501,6 +6529,7 @@ export class PageSession {
             behavior: null,
             started,
             spareThePdf: last !== null,
+            imagesUntil: flowEnds + CAPTURE_RESERVE_MS,
             failed: last?.failed === true,
             hold: true,
           },

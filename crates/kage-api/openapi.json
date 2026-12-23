@@ -4983,7 +4983,7 @@
           },
           "artifacts": {
             "type": "object",
-            "description": "What was stored of the page, by kind (`dom_html`, `raw_body`,\n`screenshot`, `pdf`): ids for `GET /v1/artifacts/{id}`. The page a\nflow ended on may have no `pdf` though one was asked for and the flow\nsucceeded: `missing` says so, and `capture_notes` says why.",
+            "description": "What was stored of the page, by kind (`dom_html`, `raw_body`,\n`screenshot`, `pdf`): ids for `GET /v1/artifacts/{id}`. There may be\nno `pdf` though one was asked for and the fetch succeeded: the browser\ncould not print the page a flow ended on, or a page's print waited for\nan image that did not come. `missing` says so, and `capture_notes` says\nwhy.",
             "additionalProperties": {
               "type": "string"
             },

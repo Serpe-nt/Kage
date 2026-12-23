@@ -1768,7 +1768,8 @@ part the request asked for. `missing` names each with a stable reason:
 picture or print), `unreadable` (a picture the browser could not draw at
 all among them), `not_kept` (the browser no longer held the
 body), `print_unavailable` (a flow's final PDF the browser could not
-print), `timeout` (the request's time was over before the body was read)
+print, or a page's whose print waited for an image that did not come,
+F345), `timeout` (the request's time was over before the body was read)
 and `download_held` (a file, above).
 A navigation that failed lists none: its error says why. A picture that
 was cut and a PDF made without an option are there, so `missing` names
@@ -2771,7 +2772,7 @@ that never ended wrote last: that may be lost.
 
 A crawl's pages share their tab, and all ask for the same formats, so that
 the tab is listened to from the crawl's first page on. Before each further
-page every tab is asked once, for at most 1 s, from the driver's own world:
+page every tab is asked once, for at most 1.3 s, from the driver's own world:
 a document that answers has begun no print whose file is not there, and one
 that does not answer may print unheard, so that the next PDF is refused. A
 kept tab nobody listened to prints nothing (the PDF fails as below, and the
@@ -2793,24 +2794,44 @@ writes itself anew after the question may print unheard: a page of a crawl
 before the next one arrives, a tab the click on it opened, the page a flow
 leaves for the next one, and a frame of the page, or a tab it opened in a
 flow. The file of such a print is taken for the page's only where the
-page's own print is told of and makes no file, as that of a page that
-removes itself as it is printed.
+page's own print is told of, and it lands before the page answers after
+its keys, with no file of the page's own beside it: that of a page that
+removes itself as it is printed, or whose print waits for an image. One
+that lands later, while the print waits for its file, is found out (F345).
 
-A print that ended before it is known to have begun (its step ended, or
-its keys failed after they went out) hands nothing over, presses nothing
-more, and holds the next one back until it began, never by the time
-alone. A print asked for meanwhile waits for it, no longer than its own
+A print that ended without its file (its step ended, its keys failed after
+they went out, or an image of it did not come) hands nothing over, presses
+nothing more, and holds the next one back until its file is there, never
+by the time alone. A print asked for meanwhile waits for it, no longer than its own
 time, which ends before the session's limit for a PDF, and then fails
-(the print before it is still running). One that has not begun 120 s
+(the print before it is still running). One that has no file 120 s
 after its keys is lost: the browser prints nothing more. From when a
-print's keys went out until it is known to have begun, the browser is
-one to replace once its operation ended: a page that keeps the keys from
+print's keys went out until its file is known, the browser is one to
+replace once its operation ended, and it stays one where the file that
+came may be that of a print nobody heard of: a page that keeps the keys from
 the browser has no print begin at all, and costs the persona one
 replacement for each operation that asked for a PDF in vain (F252; the
 reviews of #116). A PDF the browser could not print in time fails the
 step or navigation that asked for it; of a flow's final page it is left
 out, and the rest of the page is kept, its `side_effects` with the
-print's events where the keys went out and its `capture_notes` with why. One exception, Kage's own: a
+print's events where the keys went out and its `capture_notes` with why.
+So it is for a navigation of its own where the page's print is known to
+have begun and its file did not come in 10 s or more (F345): Firefox makes
+the file of a print that loads images of its own once they came, so the
+print waits for it within its time (some 16 s of 18; in a flow no longer
+than 4 s past the flow's budget), and another browser would hardly do
+better. That browser is one to replace, too, unless the file came
+meanwhile. While a print waits, its file is told from another's: every
+print told of before the keys had its file, exactly one is told of since,
+the open page's, and no document may have printed unheard since the
+browser is listened to, however long ago: its print may wait for an image,
+too. A document says that it listens as it begins and that it still does
+as it goes, so that a frame that moves on, comes or goes costs nothing. One
+that wrote itself anew (`document.open()`) goes without that word. Every tab and
+frame is asked as the wait begins and once the file is there; a document
+that stopped listening, went without its word or does not answer, a tab
+that opened and went, and one the driver does not report leave the PDF
+out. One exception, Kage's own: a
 crawl's pages name their job as their tab (contract 1.7.0, `tab`) and
 share it, so that the next page is reached by a click on the page before
 (§13); a navigation of another name, or of none, replaces the tab first.

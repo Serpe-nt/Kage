@@ -617,7 +617,15 @@ a page's own `@page` size a silent print takes the orientation alone, as
 Firefox's own code does. Backgrounds are always printed. So the request's
 `format`, `landscape` and `print_background: false` are not honored on this
 engine, and `capture_notes` of the result says so with every PDF
-(`options_ignored`). The PDF carries what Firefox prints on
+(`options_ignored`). A page whose print styles load images of their own
+gets its PDF once they came: Firefox makes the print's file only then, and
+the engine waits up to 16 s for it (F345). Where one never comes the page is
+kept without its PDF, `capture_notes` says so, and the browser is replaced
+before its next request unless the file came by then. Such a page gets no
+PDF, and the visit fails, where the page or a frame wrote itself anew
+(`document.open()`, as some advertisements do) or a tab opened and went
+since the browser is listened to: each may have printed something itself.
+Frames that load another page, come or go cost nothing. The PDF carries what Firefox prints on
 every page by default: the title and the address at the top, the page
 number and the date at the bottom (`print.print_header*` and
 `print.print_footer*`, which Kage leaves alone).
@@ -661,6 +669,7 @@ What a PDF goes through:
 | before the keys | every print told of has its file, within the print's 18 s | no PDF: "a print of a page before this one has not come to its file", and after 2 s "a page printed itself and nobody heard it" where a file is there that no document told of |
 | right before the `p`, and as its file is judged | no tab is there, or was, that may be another request's: any at all where nothing is clicked, in a flow or a visit that clicks its way in or may answer a consent dialog one its own tab did not lead to | no PDF: "a tab nobody asked for was there, and may have printed" |
 | after the `p` | one print in all tabs and frames, the open page's, and one file | no PDF: "after the keys 2 prints began, ..." |
+| while the print waits for images of its own (F345) | every tab answers as the wait begins and as the file is there; since the browser is listened to no document stopped listening or went without its word that it still did, and no tab went, one the driver never reported among them | no PDF: "a tab did not answer while a print waited for its images", or "the page’s print waits for its images, and another document may have printed unheard" |
 | when Firefox is done | the file is whole (`%%EOF`) | no PDF: "Firefox gave the print up" |
 
 Every refusal but the last, and those that say a page "may still print",

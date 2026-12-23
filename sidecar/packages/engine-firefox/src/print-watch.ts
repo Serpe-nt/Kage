@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
 import type { BrowserContext, Frame, Page } from 'playwright-core';
@@ -19,6 +20,8 @@ import { PRINTED_FILE, PRINT_FILE } from './print-dir.js';
 
 /** How long a document may take to say that it listens again. */
 const ARM_LIMIT_MS = 1_000;
+/** How long the word of a document that went may take to come. */
+const GONE_LIMIT_MS = 300;
 /**
  * How long the browser may take to have a script for every new document:
  * until each open tab's process took note, some 0.2 s at most as measured.
@@ -26,6 +29,9 @@ const ARM_LIMIT_MS = 1_000;
  * then, so that this is for a machine that is held up.
  */
 const TAKE_LIMIT_MS = 5_000;
+
+/** What every document's word begins with, whichever browser it is of. */
+const TOLD = /^kage-print-[0-9a-f]{24} /;
 
 const readAt = promisify(readDescriptor);
 
@@ -53,6 +59,8 @@ interface Listening {
   /** Whether it has a frame nobody hears ({@link BrowserPrints.deaf}). */
   readonly deaf: boolean;
   readonly list: readonly PrintEvent[];
+  /** Whether it had stopped to listen as it was asked, and may have printed unheard. */
+  readonly dropped: boolean;
 }
 
 /** What one document told of one print: the print of a page reaches every frame below it, too. */
@@ -107,6 +115,16 @@ export interface BrowserPrints {
    * a print's file is judged.
    */
   readonly strangers: boolean;
+  /**
+   * Whether a document may have printed unheard since this listens, as
+   * {@link BrowserPrints.arm} last saw it: one that listened no more
+   * (`document.open()` drops every listener), one that went without its word
+   * that it still did, or a tab that went. Its print may still wait for
+   * images, however long ago it began (F345).
+   */
+  readonly lapsed: boolean;
+  /** Whether a tab is there that the driver has not reported, and so cannot be asked. */
+  readonly hidden: boolean;
   /** How many prints have their file, this moment. */
   files(): number;
   /** From now on every new print's file is held open, until {@link BrowserPrints.leave}. */
@@ -118,6 +136,8 @@ export interface BrowserPrints {
   /**
    * The prints of the open document itself. A document that began to print
    * answers only once its print's file is there: its layout holds it up.
+   * Only where the print loads images of its own does it answer before
+   * (F345).
    */
   own(): Promise<readonly PrintEvent[]>;
 }
@@ -129,7 +149,8 @@ export interface BrowserPrints {
  * opened too.
  *
  * The documents tell it from the driver's own world, whose names, listeners
- * and console no page reads or replaces; only what the browser itself
+ * and console no page reads or replaces; each says as it begins that it
+ * listens, and as it goes that it still did. Only what the browser itself
  * dispatches counts. They must be listened to from the tab's first page on,
  * with no page left from before: a print nobody heard of could be taken for
  * another.
@@ -137,6 +158,12 @@ export interface BrowserPrints {
 export class PrintWatch implements BrowserPrints {
   private readonly told: Told[] = [];
   private unheard = false;
+  /** Whether a document was found that had stopped to listen. */
+  private dropped = false;
+  /** The documents that said that they listen, and not yet that they go. */
+  private readonly present = new Set<string>();
+  /** Whether one of them was not there when all were asked last. */
+  private missing = false;
   /** How many messages came. */
   private messages = 0;
   /** The document around each frame's, as far as they were asked. */
@@ -150,7 +177,8 @@ export class PrintWatch implements BrowserPrints {
   private open: number[] = [];
   /** What a document's message begins with: a page cannot guess it, and one that could would only stop prints. */
   private readonly token = `kage-print-${randomBytes(12).toString('hex')} `;
-  private readonly script: string;
+  /** What a document runs as it begins, and again whenever it is asked. */
+  private readonly script: (asked: boolean) => string;
   private readonly watcher: FSWatcher;
   /** Takes the script and the listener back. */
   private stop: () => void = () => undefined;
@@ -162,8 +190,11 @@ export class PrintWatch implements BrowserPrints {
     private readonly directory: string,
     private readonly page: () => Page,
     private readonly foreign: () => boolean,
+    private readonly unreported: () => boolean,
+    private readonly tabWent: () => boolean,
   ) {
-    this.script = `(() => {
+    this.script = (asked) => `(() => {
+      const known = window.kagePrints !== undefined;
       const prints = (window.kagePrints ??= (() => {
         const id = crypto.getRandomValues(new Uint32Array(4)).join('-');
         const found = { id, list: [], key: null };
@@ -185,6 +216,10 @@ export class PrintWatch implements BrowserPrints {
             tell('end');
           }
         };
+        // Its name is this browser's secret: no page can listen for it.
+        found.called = () => {
+          found.awake = true;
+        };
         found.deaf = () => {
           for (let nth = 0; window.crossOriginIsolated && nth < window.length; nth += 1) {
             try {
@@ -200,8 +235,33 @@ export class PrintWatch implements BrowserPrints {
             tell('deaf');
           }
         };
+        // One that dropped its listeners goes without a word.
+        found.here = (event) => {
+          if (event.isTrusted) {
+            tell('here');
+          }
+        };
+        found.gone = (event) => {
+          if (event.isTrusted) {
+            tell('gone');
+          }
+        };
+        found.tell = tell;
         return found;
       })());
+      prints.awake = false;
+      dispatchEvent(new Event(${JSON.stringify(this.token.trim())}));
+      // One that never ran this as it began was not listened to either. Only
+      // the blank page a tab opens with, which nobody writes to, is none.
+      const blank = window.parent === window && window.opener === null && location.href === 'about:blank';
+      const dropped = !prints.awake && (known || (${String(asked)} && !blank));
+      if (dropped) {
+        // Told, too: the answer is lost where the document goes meanwhile.
+        prints.tell('dropped');
+      }
+      addEventListener(${JSON.stringify(this.token.trim())}, prints.called, true);
+      addEventListener('pageshow', prints.here, true);
+      addEventListener('pagehide', prints.gone, true);
       addEventListener('keydown', prints.keyed, true);
       addEventListener('beforeprint', prints.print, true);
       addEventListener('afterprint', prints.printed, true);
@@ -210,7 +270,8 @@ export class PrintWatch implements BrowserPrints {
         document.addEventListener('load', prints.leave, true);
         addEventListener('pagehide', prints.leave, true);
       }
-      return { id: prints.id, deaf: prints.deaf(), list: prints.list };
+      prints.tell('here');
+      return { id: prints.id, deaf: prints.deaf(), list: prints.list, dropped };
     })()`;
     this.before = new Set(readdirSync(directory));
     // Told by the system, so that the file of a short print is seen too.
@@ -227,6 +288,8 @@ export class PrintWatch implements BrowserPrints {
    * @param directory where it prints ({@link makePrintDir}).
    * @param page the open tab.
    * @param foreign whether a tab is open whose prints may be another request's.
+   * @param unreported whether a tab is open that the driver has not reported.
+   * @param tabWent whether a tab that opened since is gone, also one the driver never reported.
    * @throws Error where the browser did not take it, or not in time: a tab that waits for its first document may never take note.
    */
   static async of(
@@ -234,13 +297,15 @@ export class PrintWatch implements BrowserPrints {
     directory: string,
     page: () => Page,
     foreign: () => boolean,
+    unreported: () => boolean,
+    tabWent: () => boolean,
   ): Promise<PrintWatch> {
-    const prints = new PrintWatch(browser, directory, page, foreign);
+    const prints = new PrintWatch(browser, directory, page, foreign, unreported, tabWent);
     const hear = (message: { text(): string }) => {
       prints.hear(message.text());
     };
     browser.on('console', hear);
-    const script = browser.addInitScript(prints.script);
+    const script = browser.addInitScript(prints.script(false));
     let takeBack = () => {
       // Not taken yet: as soon as it is.
       script.then((added) => added.dispose()).catch(() => undefined);
@@ -270,19 +335,35 @@ export class PrintWatch implements BrowserPrints {
     }
   }
 
-  /** Whether a console message is a document's word for this, and nothing of the page. */
-  tells(text: string): boolean {
-    return text.startsWith(this.token);
+  /**
+   * Whether a console message is a document's word for any of these, and
+   * nothing of the page: also for one the browser took too late, which is
+   * gone by the time its script runs.
+   */
+  static tells(text: string): boolean {
+    return TOLD.test(text);
   }
 
   private hear(text: string): void {
-    if (!this.tells(text)) {
+    if (!text.startsWith(this.token)) {
       return;
     }
     const [what, document = '', at] = text.slice(this.token.length).split(' ');
     const place = (this.messages += 1);
     if (what === 'begin') {
       this.told.push({ document, at: Number(at), begin: place, end: null, covered: false });
+      return;
+    }
+    if (what === 'here') {
+      this.present.add(document);
+      return;
+    }
+    if (what === 'gone') {
+      this.present.delete(document);
+      return;
+    }
+    if (what === 'dropped') {
+      this.dropped = true;
       return;
     }
     if (what === 'deaf') {
@@ -298,6 +379,14 @@ export class PrintWatch implements BrowserPrints {
 
   get deaf(): boolean {
     return this.unheard;
+  }
+
+  get lapsed(): boolean {
+    return this.dropped || this.missing || this.tabWent();
+  }
+
+  get hidden(): boolean {
+    return this.unreported();
   }
 
   get strangers(): boolean {
@@ -344,6 +433,8 @@ export class PrintWatch implements BrowserPrints {
 
   async arm(): Promise<boolean> {
     const tabs = new Set<Page>();
+    const expected = [...this.present];
+    const answered = new Set<string>();
     const armed = this.browser.pages().flatMap((page) => {
       const asked = new Map(
         page
@@ -352,10 +443,11 @@ export class PrintWatch implements BrowserPrints {
       );
       return [...asked].map(async ([frame, listens]) => {
         const parent = frame.parentFrame();
-        const [own, around] = await Promise.all([
-          listens,
-          parent === null ? undefined : asked.get(parent),
-        ]);
+        const own = await listens;
+        if (own !== undefined) {
+          answered.add(own.id);
+        }
+        const around = parent === null ? undefined : await asked.get(parent);
         if (own !== undefined && around !== undefined) {
           this.around.set(own.id, around.id);
         }
@@ -365,14 +457,21 @@ export class PrintWatch implements BrowserPrints {
       });
     });
     await endsWithin(Promise.all(armed), ARM_LIMIT_MS);
+    // The word of one that just went may be under way.
+    const until = performance.now() + GONE_LIMIT_MS;
+    const silent = () => expected.some((id) => this.present.has(id) && !answered.has(id));
+    while (silent() && performance.now() < until) {
+      await sleep(10);
+    }
+    this.missing = silent();
     return this.browser.pages().every((page) => tabs.has(page));
   }
 
   /**
    * Has the tabs speak for their prints before one loads another page: a
    * document that answers is not in a print, nor is any of its process, so
-   * every print it began has its file. One that does not answer may print
-   * unheard once it is gone.
+   * every print it began has its file, or was told of and waits for images
+   * (F345). One that does not answer may print unheard once it is gone.
    */
   async vouch(): Promise<void> {
     if (!(await this.arm())) {
@@ -386,8 +485,9 @@ export class PrintWatch implements BrowserPrints {
 
   /** Has a document listen, again if it stopped. */
   private async ask(document: Page | Frame): Promise<Listening> {
-    const listening = await document.evaluate<Listening>(this.script);
+    const listening = await document.evaluate<Listening>(this.script(true));
     this.unheard ||= listening.deaf;
+    this.dropped ||= listening.dropped;
     return listening;
   }
 

@@ -1892,9 +1892,11 @@ export interface components {
             advisories?: components["schemas"]["Advisory"][];
             /**
              * @description What was stored of the page, by kind (`dom_html`, `raw_body`,
-             *     `screenshot`, `pdf`): ids for `GET /v1/artifacts/{id}`. The page a
-             *     flow ended on may have no `pdf` though one was asked for and the flow
-             *     succeeded: `missing` says so, and `capture_notes` says why.
+             *     `screenshot`, `pdf`): ids for `GET /v1/artifacts/{id}`. There may be
+             *     no `pdf` though one was asked for and the fetch succeeded: the browser
+             *     could not print the page a flow ended on, or a page's print waited for
+             *     an image that did not come. `missing` says so, and `capture_notes` says
+             *     why.
              */
             artifacts: {
                 [key: string]: string;
