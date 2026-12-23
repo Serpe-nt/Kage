@@ -516,6 +516,10 @@ export function defineParitySuite(subject: ParitySubject): void {
       }
       const pdf = await readFile(path.join(root, 'artifacts', result.pdf?.path ?? ''));
       expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+      // Firefox prints as it was launched, and says so (F340).
+      expect(result.capture_notes?.map((note) => [note.capture, note.kind])).toEqual(
+        subject.name === 'chromium' ? [] : [['pdf', 'options_ignored']],
+      );
       // Everything went through the proxy, with the persona's credentials.
       const asked = proxy.log.slice(before).filter((entry) => entry.target.startsWith('fixture.'));
       const relayed = asked.filter((entry) => entry.relayed);
@@ -6533,11 +6537,13 @@ export function defineParitySuite(subject: ParitySubject): void {
           await site.reset();
           // The window is there as the print begins, and nothing but the
           // print puts the page in front of it, however slow the machine.
-          const printing = context as unknown as { pdf: () => Promise<unknown> };
+          const printing = context as unknown as {
+            pdf: (...given: unknown[]) => Promise<unknown>;
+          };
           const pdf = printing.pdf.bind(context);
-          printing.pdf = async () => {
+          printing.pdf = async (...given) => {
             await windowsShown(context, 2);
-            return pdf();
+            return pdf(...given);
           };
           const events: FlowEvent[] = [];
           await context.flow(

@@ -368,7 +368,8 @@ export interface SessionDriver {
     format: ScreenshotFormat;
     cut?: string;
   }>;
-  pdf(options: PdfOptions): Promise<{ data: Buffer; sideEffects: SideEffect[] }>;
+  /** Prints the page. `ignored` names the options the browser could not follow, where there are any. */
+  pdf(options: PdfOptions): Promise<{ data: Buffer; sideEffects: SideEffect[]; ignored?: string }>;
   /** The protocol a response arrived over, in the short form (`h2`, `http/1.1`); `null` when unknown. */
   protocolOf(response: DriverResponse): Promise<string | null>;
   /** The log of the context: an operation reports the entries added while it ran. */
@@ -5629,6 +5630,9 @@ export class PageSession {
       );
       if (printed !== null) {
         sideEffects.push(...printed.sideEffects);
+        if (printed.ignored !== undefined) {
+          notes.push({ capture: 'pdf', kind: 'options_ignored', message: printed.ignored });
+        }
         pdf = await env.artifacts.write(
           `${names.prefix}/${names.stamp}-page.pdf`,
           printed.data,

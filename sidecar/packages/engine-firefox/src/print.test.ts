@@ -8,7 +8,13 @@ import {
 } from '@kage/engine-core';
 import { describe, expect, it } from 'vitest';
 
-import { PdfPrinter, pressPrint, type PrintClock, type PrintPress } from './pdf-printer.js';
+import {
+  PdfPrinter,
+  ignoredPdfOptions,
+  pressPrint,
+  type PrintClock,
+  type PrintPress,
+} from './pdf-printer.js';
 import type { BrowserPrints, PrintEvent, PrintedFile } from './print-watch.js';
 
 function recording(): { acts: string[]; device: InputDevice } {
@@ -215,6 +221,18 @@ const printed = async (printer: PdfPrinter) =>
   (await withInputGrant(new InputGrant(), () => printer.print())).toString().split('%%EOF')[0];
 
 const PAGE = { data: 'the page', after: 10 };
+
+describe('the options of a PDF Firefox cannot follow (F340)', () => {
+  it('are said with every PDF, for its page is never the paper asked for', () => {
+    for (const options of [
+      {},
+      { format: 'a4', landscape: false, print_background: true },
+    ] as const) {
+      expect(ignoredPdfOptions(options)).toMatch(/whatever `format` and `landscape` ask for$/);
+    }
+    expect(ignoredPdfOptions({ print_background: false })).toMatch(/always with backgrounds$/);
+  });
+});
 
 describe('whose print a PDF is (F262)', () => {
   it('is the file that came with the open page’s own print, read once Firefox is done with it', async () => {

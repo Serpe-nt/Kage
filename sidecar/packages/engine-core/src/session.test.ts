@@ -4347,6 +4347,19 @@ describe('a page that stops answering (F103)', () => {
     expect(cut.capture_notes).toEqual([{ capture: 'screenshot', kind: 'cut', message: 'the top' }]);
     expect(cut.missing).toEqual([]);
 
+    Object.assign(driver, {
+      pdf: () =>
+        Promise.resolve({ data: Buffer.from('%PDF-'), sideEffects: [], ignored: 'letter' }),
+    });
+    const printed = await on.navigate(
+      { url: site('/printed'), wait: { until: 'load' }, capture: { ...capture, pdf: {} } },
+      artifacts,
+    );
+    expect(printed.pdf).not.toBeNull();
+    expect(printed.capture_notes).toEqual([
+      { capture: 'pdf', kind: 'options_ignored', message: 'letter' },
+    ]);
+
     // Any other failure of the driver is not taken for that one.
     await expect(shoots(() => Promise.reject(new Error('the browser is gone')))).rejects.toThrow(
       'the browser is gone',

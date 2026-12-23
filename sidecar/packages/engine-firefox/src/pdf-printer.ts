@@ -1,3 +1,4 @@
+import type { PdfOptions } from '@kage/contract';
 import {
   EngineError,
   PrintUnavailable,
@@ -38,6 +39,17 @@ export async function pressPrint(
     await device.keyUp('Control');
   }
   await device.flush();
+}
+
+/**
+ * What a print of Firefox does not follow, in a sentence. Every print is
+ * made as the browser was launched, with the persona's screen as its page
+ * (F340): no paper size is ever the one asked for, the default neither.
+ */
+export function ignoredPdfOptions(options: PdfOptions): string {
+  const page =
+    'Firefox prints on a page of the size of the visitor\u2019s screen, whatever `format` and `landscape` ask for';
+  return options.print_background === false ? `${page}, and always with backgrounds` : page;
 }
 
 /** How often a print looks whether something came. */

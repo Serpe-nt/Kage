@@ -234,6 +234,11 @@ version's date is the day, in UTC, its tag was made.
   with a picture of its first part, and the result's new `capture_notes`
   says so, for a flow's steps too. It also says why the last page of a
   flow has no PDF. The sidecar contract is 1.15.0 (an addition).
+- **A PDF from Firefox says what it did not follow (F340).** Its pages have
+  the size of the persona's screen, not A4 as the runbook said, and
+  `pdf.format`, `pdf.landscape` and `pdf.print_background: false` have no
+  effect on them. The PDF itself is as before; `capture_notes` now says so
+  (`options_ignored`), and the documents are corrected.
 - **A former provider's proxy is no longer the new provider's business
   (F343).** After a change of `proxies.provider` the new provider was asked
   to replace addresses it does not have, and a replacement the former one
