@@ -50,6 +50,7 @@ const { existsSync, readFileSync, writeFileSync } = require('node:fs');
 const query = readFileSync(0, 'utf8');
 const rows = () => {
   if (query.includes('AS today')) return [{ today: 0, site: 0, days: 0 }];
+  if (query.includes('persona_warmup_visit')) return [{ host: 'visited.test' }];
   if (query.includes('AS round')) return [{ round: 0 }];
   if (query.includes("usage.egress = 'pool'")) return [{ bytes: 0 }];
   if (query.includes('bandwidth_usage')) {
@@ -77,12 +78,13 @@ const page = (seq, result = {}) => ({
  * Runs a command of the runner against an API that answers `answer(call, n)`
  * (`[status, body]`, or null for a connection cut) where it has one for the
  * n-th call of its kind, and as a healthy Kage does otherwise. The runner
- * gets SIGTERM at its first `stopAt`, which is answered only once it said so:
- * what it does then, it does as a runner that was told to stop. The persona
- * has `cooledBefore`, and `cooldowns` once the crawl was asked for. `answered`
- * is when each call was, in the order of `log`.
+ * gets `signals`, all at once, at its `stopOn`-th `stopAt`, which is answered
+ * only once it said so: what it does then, it does as a runner that was told
+ * to stop. The persona has `cooledBefore`, and `cooldowns` once the crawl was
+ * asked for. `log` has every call as it came, and `answered` before it as it
+ * was answered.
  */
-async function field(args, { items = [page(0)], cooldowns = [], cooledBefore = [], states = ['running', 'succeeded'], answer = () => undefined, stopAt = null } = {}) {
+async function field(args, { items = [page(0)], cooldowns = [], cooledBefore = [], states = args[0] === 'record' ? ['succeeded'] : ['running', 'succeeded'], answer = () => undefined, stopAt = null, stopOn = 1, signals = ['SIGTERM'], keepalive = '240' } = {}) {
   const calls = [];
   const log = [];
   let told = false;
@@ -95,7 +97,7 @@ async function field(args, { items = [page(0)], cooldowns = [], cooledBefore = [
     if (path === `/v1/admin/personas/${PERSONA}`) {
       return [200, { id: PERSONA, state: 'active', ready: true, engine: 'firefox', country: 'FR', claimed_os: 'windows', cooldowns: calls.includes('POST /v1/jobs') ? cooldowns : cooledBefore }];
     }
-    if (path.startsWith('/v1/policies/domains/')) return [200, { policy: { ...ENTRY, countries: ['FR'], engines: ['firefox'] } }];
+    if (path.startsWith('/v1/policies/domains/')) return [200, { policy: { ...ENTRY, ...(sites.sites[0].control ? { robots: 'report' } : {}), countries: ['FR'], engines: ['firefox'] } }];
     if (path === '/v1/sessions') return [201, { id: 'the-session', persona: { id: PERSONA, engine: 'firefox', country: 'FR' } }];
     if (path.startsWith('/v1/sessions/')) return [204, null];
     if (path === '/v1/jobs') return [201, { id: JOB, state: 'queued', created_at: new Date().toISOString() }];
@@ -119,9 +121,9 @@ async function field(args, { items = [page(0)], cooldowns = [], cooledBefore = [
       const kind = calls.at(-1);
       log.push(kind);
       const n = calls.filter((one) => one === kind).length;
-      if (kind === stopAt && !told) {
+      if (kind === stopAt && n === stopOn && !told) {
         told = true;
-        child.kill('SIGTERM');
+        for (const signal of signals) child.kill(signal);
         while (!said.includes('stopped by') && child.exitCode === null && child.signalCode === null) await sleep(5);
       }
       const given = await answer(call, n, child);
@@ -145,6 +147,7 @@ async function field(args, { items = [page(0)], cooldowns = [], cooledBefore = [
       KAGE_FIELD_KEY: `kage_${'0'.repeat(32)}_test`,
       KAGE_FIELD_POSTGRES: 'a-stand-in',
       KAGE_FIELD_POLL_S: '0.01',
+      KAGE_FIELD_KEEPALIVE_S: keepalive,
       KAGE_FIELD_FLUSH_S: '0',
       KAGE_FIELD_RETRY_S: '0.001',
     },
@@ -195,6 +198,7 @@ test('a runner that is told to stop ends its batch first', async () => {
     assert.match(ran.said, new RegExp(`no longer watched; its record: .record 7 --job ${JOB}`));
     // Only the crawl that is on its way has no id to give yet.
     assert.equal(/look for a crawl of the round among the running jobs/.test(ran.said), stopAt === 'POST /v1/jobs', ran.said);
+    assert.equal(ran.said.includes(`crawl ${JOB} was accepted meanwhile; ends by hand with ${CANCEL}`), stopAt === 'POST /v1/jobs', ran.said);
   }
 });
 
@@ -205,11 +209,22 @@ test('a stopped runner begins no crawl, and ends one it may have begun', async (
   assert.equal(refused.status, 1, refused.said);
   assert.equal(count(refused, 'POST /v1/jobs'), 1, refused.said);
   assert.ok(!refused.calls.includes(CANCEL));
-  assert.match(refused.said, /WARNING: no answer to the crawl request came: look for a crawl/);
-  // Its answer was lost: the same request again says which crawl it was.
-  const lost = await field(['run', '7'], { stopAt: 'POST /v1/jobs', states: ['running'], answer: (call, n) => (call === 'POST /v1/jobs' && n === 1 ? null : undefined) });
-  assert.equal(count(lost, 'POST /v1/jobs'), 2, lost.said);
-  assert.ok(lost.calls.indexOf(CANCEL) > 0, lost.said);
+  // Kage says of a 503 that no job was stored.
+  assert.doesNotMatch(refused.said, /WARNING: no answer/);
+  assert.match(refused.said, /site 7's batch did not begin/);
+  const silent = await field(['run', '7'], { answer: (call) => (call === 'POST /v1/jobs' ? null : undefined) });
+  assert.match(silent.said, /WARNING: no answer to the crawl request came: look for a crawl/);
+  assert.match(silent.said, /site 7's batch may have begun/);
+  // Also where the last try alone went unanswered.
+  const last = await field(['run', '7'], { answer: (call, n) => (call === 'POST /v1/jobs' ? (n < 6 ? [503, {}] : null) : undefined) });
+  assert.match(last.said, /site 7's batch may have begun/);
+  // Its answer was lost, or the store as the job was written: the same
+  // request again says which crawl it was.
+  for (const unclear of [null, [500, {}]]) {
+    const lost = await field(['run', '7'], { stopAt: 'POST /v1/jobs', states: ['running'], answer: (call, n) => (call === 'POST /v1/jobs' && n === 1 ? unclear : undefined) });
+    assert.equal(count(lost, 'POST /v1/jobs'), 2, lost.said);
+    assert.ok(lost.calls.indexOf(CANCEL) > 0, lost.said);
+  }
   // Stopped before it: none is asked for.
   const before = await field(['run', '7'], { stopAt: 'POST /v1/sessions' });
   assert.ok(!before.calls.includes('POST /v1/jobs'), before.said);
@@ -227,6 +242,42 @@ test('a session on its way when the runner is stopped is closed after it opened,
   assert.equal(count(ran, 'POST /v1/sessions'), 1, ran.said);
   const opened = ran.log.indexOf('answered POST /v1/sessions');
   assert.ok(opened > 0 && ran.log.indexOf(CLOSE) > opened, ran.log.join('\n'));
+  // Refused for now: it is not asked for again.
+  const busy = await field(['run', '7'], { stopAt: 'POST /v1/sessions', answer: (call) => (call === 'POST /v1/sessions' ? [503, {}] : undefined) });
+  assert.equal(count(busy, 'POST /v1/sessions'), 1, busy.said);
+  // Stopped between two: the runner's own close takes long enough for a next
+  // one to be seen.
+  const between = await field(['run', '7'], { stopAt: CLOSE, answer: async (call, n) => {
+    if (call === 'POST /v1/sessions') return [201, other];
+    if (call.startsWith('DELETE') && n > 1) await sleep(300);
+    return undefined;
+  } });
+  assert.equal(between.status, 1, between.said);
+  assert.equal(count(between, 'POST /v1/sessions'), 1, between.said);
+});
+
+const OPEN = 'POST /v1/sessions';
+
+test('a session is kept while its batch is read, and not after a stop', async () => {
+  const states = ['running', 'running', 'running', 'succeeded'];
+  const kept = await field(['run', '7'], { states, keepalive: '0' });
+  assert.equal(kept.status, 0, kept.said);
+  assert.equal(count(kept, OPEN), 4, kept.log.join('\n'));
+  // Stopped at the last call before it: the session is not kept.
+  const slow = async (call) => { if (call === CANCEL) await sleep(300); };
+  const before = await field(['run', '7'], { states: ['running'], keepalive: '0', stopAt: 'GET /v1/admin/pool', stopOn: 2, answer: slow });
+  assert.equal(count(before, OPEN), 1, before.log.join('\n'));
+  // Stopped as it is kept: closed once that was answered, or it would open again.
+  const during = await field(['run', '7'], { states: ['running'], keepalive: '0', stopAt: OPEN, stopOn: 2, answer: async (call, n) => {
+    if (call === OPEN && n === 2) await sleep(300);
+  } });
+  assert.equal(during.log.slice(0, during.log.indexOf(CLOSE)).filter((one) => one === `answered ${OPEN}`).length, 2, during.log.join('\n'));
+  assert.equal(count(during, OPEN), 2);
+});
+
+test('a session that ended and opened on another persona ends the batch', async () => {
+  const ran = await field(['run', '7'], { states: ['running'], keepalive: '0', answer: (call, n) => (call === OPEN && n === 2 ? [201, { id: 'the-session', persona: { id: 'another' } }] : undefined) });
+  assert.match(ran.record.ended, /^cancelled by the runner: the session was opened again on another persona \(another\)/, ran.said);
 });
 
 test('a runner stopped after its batch says how to make the record', async () => {
@@ -254,7 +305,7 @@ test('another signal ends a stopped runner on the spot, one of the same moment d
   });
   assert.equal(ran.status, 1, ran.said);
   assert.ok(!ran.calls.includes(CLOSE), ran.said);
-  const twice = await field(['run', '7'], { stopAt: LOOK, states: ['running'], answer: (call, n, child) => { if (call === LOOK && n === 1) child.kill('SIGHUP'); } });
+  const twice = await field(['run', '7'], { stopAt: LOOK, states: ['running'], signals: ['SIGTERM', 'SIGHUP'] });
   assert.ok(twice.calls.includes(CANCEL) && twice.calls.includes(CLOSE), twice.said);
 });
 
@@ -262,12 +313,46 @@ test('a persona a site refused is not sent there while it cools', async () => {
   const cooled = (domain) => field(['run', '7'], { cooledBefore: [{ domain, cooling_until: hoursOn(5) }] });
   const own = await cooled('help.shop.example');
   assert.equal(own.status, 1, own.said);
-  assert.match(own.said, /refused: the site refused its persona, which cools until /);
+  assert.match(own.said, /refused: the site refused its persona, which cools for help\.shop\.example until /);
   assert.ok(!own.calls.includes('POST /v1/sessions') && !own.calls.includes('POST /v1/jobs'));
-  // A host that is none of the site's holds nothing, until a page was sent there.
-  assert.equal((await cooled('queue.vendor.test')).status, 0);
-  await field(['run', '7'], { items: [page(0, { final_url: 'https://queue.vendor.test/wall' })] });
-  assert.match((await cooled('queue.vendor.test')).said, /refused: the site refused its persona/);
+  // It reads this site alone: a host the site sent it to counts, whether or
+  // not a record says so, and one of its warm-up does not.
+  assert.match((await cooled('queue.vendor.test')).said, /refused: the site refused its persona, which cools for queue\.vendor\.test/);
+  sites.warmup_hosts = ['www.warm.test'];
+  for (const own of ['warm.test', 'visited.test']) assert.equal((await cooled(own)).status, 0, own);
+  // Nor does one of a control it reads besides, or of a site it is the scout of.
+  sites.sites.push({ ...sites.sites[0], index: 'C1', domain: 'control.test', seed: 'https://control.test/', control: true, persona: undefined });
+  sites.sites.push({ ...sites.sites[0], index: '8', domain: 'scouted.test', seed: 'https://scouted.test/', persona: '01900000-0000-7000-8000-00000000000b' });
+  for (const other of ['www.control.test', 'www.scouted.test']) assert.equal((await cooled(other)).status, 0, other);
+  // A control's reader has a site of its own, whose refusal is no matter here.
+  delete sites.warmup_hosts;
+  sites.sites = [{ ...sites.sites[0], index: 'C1', control: true, persona: undefined }];
+  const control = (domain) => field(['check', 'C1', '--persona', PERSONA], { cooledBefore: [{ domain, cooling_until: hoursOn(5) }] });
+  assert.match((await control('queue.vendor.test')).said, /the batch may begin/);
+  mkdirSync(join(dir, 'private', 'records'), { recursive: true });
+  writeFileSync(join(dir, 'private', 'records', 'site-C1-void-1.json'), JSON.stringify({ pages: [{ url: 'https://www.shop.example/', redirected_to: ['https://queue.vendor.test/wall'] }] }));
+  assert.match((await control('queue.vendor.test')).said, /refused: the site refused its persona, which cools for queue\.vendor\.test/);
+});
+
+test('a record is made of a crawl that ended, by the command the runner says', async () => {
+  const running = await field(['record', '7', '--job', JOB], { states: ['running'] });
+  assert.equal(running.status, 1);
+  assert.match(running.said, /the crawl is still running: its record is made once it has ended/);
+  assert.equal(running.record, null);
+  // A pass's change, and a control's reader, are part of the command.
+  const failing = { answer: (call) => (call === LOOK ? [404, {}] : undefined) };
+  const second = await field(['run', '7', '--pass', '2', '--change', "the site's level"], failing);
+  assert.ok(second.said.includes(`record 7 --job ${JOB} --pass 2 --change 'the site'\\''s level'`), second.said);
+  sites.sites = [{ ...sites.sites[0], index: 'C1', control: true, persona: undefined }];
+  const control = await field(['run', 'C1', '--persona', PERSONA], failing);
+  assert.ok(control.said.includes(`record C1 --job ${JOB} --persona ${PERSONA}`), control.said);
+});
+
+test('a batch stopped as its crawl is asked for keeps the count of bytes from before it', async () => {
+  const accepted = [200, { id: JOB, state: 'running', created_at: hoursOn(-0.01) }];
+  await field(['run', '7'], { stopAt: 'POST /v1/jobs', states: ['running'], answer: (call, n) => (call === 'POST /v1/jobs' ? (n === 1 ? null : accepted) : undefined) });
+  const made = await field(['record', '7', '--job', JOB]);
+  assert.deepEqual([made.record.bytes, made.record.bytes_before], [2_000_000, 5_000_000], made.said);
 });
 
 test('a session is never left open without a word', async () => {

@@ -503,17 +503,28 @@ export function afterBlock(persona, site, end, shownBy = null) {
 }
 
 /**
- * Until when a persona stays away from a site at `now`: the last cooldown a
- * host of the site, or one of `hosts` (where the site sent its pages before),
- * cost it. Null for none.
+ * The last cooldown that keeps a persona from a site's batch, `{ host, until }`;
+ * null for none. Kage lists those that are not over by its own clock. A
+ * site's persona reads that site, so what refused it was the site or a host
+ * the site sent it to: any but the `spared` ones, those of its warm-up and of
+ * the round's other sites (it reads the controls, and asks as a scout for
+ * another site's robots.txt). The reader of a control has a site of its own too: there, the
+ * control's own hosts count. `sentTo`, the hosts the site is known to have
+ * sent its pages to, count for either.
  */
-export function coolingAt(persona, site, now, hosts = []) {
-  const until = persona.cooldowns
-    .filter((one) => hostMatches(one.domain, site.domain) || hosts.includes(one.domain.replace(/^www\./, '')))
-    .map((one) => Date.parse(one.cooling_until))
-    .reduce((latest, at) => Math.max(latest, at), now.getTime());
-  if (Number.isNaN(until)) throw new Error("the persona's view has a cooldown without its end");
-  return until > now.getTime() ? new Date(until) : null;
+export function coolingFor(persona, site, { spared = [], sentTo = [] } = {}) {
+  const bare = (host) => host.replace(/^www\./, '');
+  const counts = ({ domain }) =>
+    hostMatches(domain, site.domain) ||
+    sentTo.includes(bare(domain)) ||
+    (!site.control && !spared.some((host) => hostMatches(domain, bare(host))));
+  let last = null;
+  for (const one of persona.cooldowns.filter(counts)) {
+    const until = new Date(one.cooling_until ?? NaN);
+    if (Number.isNaN(until.getTime())) throw new Error("the persona's view has a cooldown without its end");
+    if (last === null || until > last.until) last = { host: one.domain, until };
+  }
+  return last;
 }
 
 /** The host of an address as Kage books it (lower case, no dot at its end); null where it is none. */
@@ -521,6 +532,16 @@ export const hostOf = (address) => (URL.canParse(address ?? '') ? new URL(addres
 
 /** An error no second try can change: the API refused what was asked. */
 export class RefusedError extends Error {}
+
+/**
+ * Whether a job may have been stored by a request that failed so: its answer
+ * was lost, or the store was as Kage wrote the job (500). A 503 says that
+ * none was, and a connection that was refused carried nothing.
+ */
+export function mayHaveBegun(error) {
+  if (error.status !== undefined) return error.status >= 500 && error.status !== 503;
+  return error.cause?.code !== 'ECONNREFUSED';
+}
 
 /** How often a call of the watch is made, and the first wait between two. */
 export const TRIES = 6;
@@ -716,7 +737,8 @@ export function attemptsFromMetrics(text, domain) {
 const IPV4 = /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g;
 const IPV6 = /\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}\b|\b(?:[0-9a-f]{1,4}:){1,6}:(?:[0-9a-f]{1,4}:?){1,6}\b/gi;
 const EMAIL = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
-const PHONE = /(?<![\w.-])\+?\d[\d ()./-]{8,}\d(?![\w-])/g;
+// Not the digits of a host (`https://0800123456.example/`).
+const PHONE = /(?<![\w.-]|:\/\/)\+?\d[\d ()./-]{8,}\d(?![\w-])/g;
 const QUERY_TOKEN = /([?&;](?:token|key|sig|signature|auth|session|sid|jsessionid|code|ticket|hash)[^=&]*=)[^&#\s"']+/gi;
 
 /**
@@ -752,52 +774,94 @@ const VENDORS = new Set([
 /** Whether a text holds an IPv6 address, written out or shortened (`2001:db8::1`). */
 const hasIpv6 = (text) => [...String(text).matchAll(/(?<![\w:.])[0-9a-f:]{3,}(?!\w)/gi)].some(([word]) => /[0-9a-f]/i.test(word) && [word, word.replace(/:$/, '')].some(isIPv6));
 
-/** The domain a host was registered under, as far as its shape tells (`shop.co.uk`). */
+/** What a country registers names under (`shop.co.uk`, `shop.gouv.fr`). */
+const SECOND_LEVEL = /^(?:co|com|org|net|ac|gov|edu|or|ne|go|gob|gouv|gv|govt|nom|sch)$/;
+
+/**
+ * What a host is called for its work, not for its owner, the words a report
+ * writes itself among them (outcomes, kinds of a block, its headings).
+ */
+const SERVICES = new Set(
+  `account accounts api app apps assets auth browser cdn consent geo help home id image images img info login mail media mobile my
+  online pay queue reader retail secure security service shop signin site sites sso static status store support verify visit visits web
+  access answer bandwidth batch block blocked blocks challenge captcha control cookie cookies country decision denied document documents
+  engine error errors failed field forbidden hard http kind level limited network ok page pages passed persona proxy rate read redirect
+  redirects refused report robots round rule rules scroll soft stop time timeout tls typed vendor waf wait wall warm warmup word words`.split(/\s+/),
+);
+/** Whether a label of a host says no name: a service's, `www2`, a number. */
+const noName = (label) => SERVICES.has(label) || /^(?:www)?\d*$/.test(label);
+
+/** The domain a host was registered under, as far as its shape tells (`shop.co.uk`, but `gov.uk` of `www.gov.uk`). */
 function registrable(host) {
   const labels = host.split('.');
-  const second = /^(?:co|com|org|net|ac|gov|edu)$/.test(labels.at(-2) ?? '') && labels.at(-1).length === 2;
+  const second = SECOND_LEVEL.test(labels.at(-2) ?? '') && labels.at(-1).length === 2 && !/^(?:www\d*)?$/.test(labels.at(-3) ?? '');
   return labels.slice(second ? -3 : -2).join('.');
 }
 
 /**
+ * The names a host tells its owner by: the host, the domain it was
+ * registered under and that domain's own word, and every other word of the
+ * host that is no service's (`brand.platform.test` is Brand's).
+ */
+function namesOf(host) {
+  const domain = registrable(host);
+  const before = host.slice(0, -domain.length).split('.').filter((label) => !noName(label));
+  // A vendor is named in a report on purpose, whatever host it has.
+  return [host, domain, ...[domain.split('.')[0], ...before].filter((label) => !VENDORS.has(label))];
+}
+
+const PLAIN = { ß: 'ss', æ: 'ae', œ: 'oe', ø: 'o', ł: 'l', đ: 'd', ı: 'i' };
+/** A text in small letters without their marks: `Hermès`, however it is encoded, is `hermes`. */
+const folded = (text) =>
+  String(text).normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[ßæœøłđı]/g, (letter) => PLAIN[letter]);
+
+/**
  * Why a text meant for the repository may not be committed: every name of
- * a site of the round (its domain, the domain's first label, the hosts it
- * redirected to and their owners' names, each also as a person writes it
- * where it is not ASCII, the names the sites file lists), an IPv4 or IPv6
- * literal, an e-mail address, a persona id or handle, a long token. Empty
- * when it is clean. A name of one or two letters is not looked for: it is
- * in too many words' company to tell.
+ * a site of the round (its domain, the words of it, the hosts it redirected
+ * to and their owners' names, the names the sites file lists), however it is
+ * spaced, joined or accented, an IPv4 or IPv6 literal, an e-mail address, a
+ * persona id or handle, a long token. Empty when it is clean. A name of one
+ * or two letters is not looked for: it is in too many words' company to
+ * tell. It refuses an ordinary word that is an owner's name too.
  */
 export function leaks(text, round, extra = []) {
   const found = [];
-  const lower = String(text).toLowerCase();
-  const names = new Set(extra.map((name) => name.toLowerCase()));
-  for (const host of names) {
-    const owner = registrable(host);
-    names.add(owner);
-    // A vendor is named in a report on purpose, whatever host it has.
-    const label = owner.split('.')[0];
-    if (!VENDORS.has(label)) names.add(label);
-  }
+  const names = new Set(extra.flatMap((host) => namesOf(host.toLowerCase())));
   for (const site of round.sites) {
-    names.add(site.domain);
-    names.add(site.domain.split('.')[0]);
+    for (const name of namesOf(site.domain)) names.add(name);
+    // Its first word whatever it is: this one is a site of the round.
+    const [first] = site.domain.split('.');
+    if (!/^www\d*$/.test(first)) names.add(first);
     for (const name of site.names) names.add(name.toLowerCase());
   }
   for (const name of [...names]) if (name.includes('xn--')) names.add(domainToUnicode(name) || name);
-  // `example` is the reserved name the report's own keys use (RFC 2606).
-  names.delete('example');
+  // `example` is the reserved name the report's own keys use (RFC 2606), and
+  // Kage is named in every report.
+  for (const own of ['example', 'kage']) names.delete(own);
+  const lower = String(text).toLowerCase();
+  // `Müller` is written `mueller` in a host too.
+  const texts = [text, String(text).normalize('NFC').replace(/[äöü]/gi, (letter) => ({ ä: 'ae', ö: 'oe', ü: 'ue' })[letter.toLowerCase()])].map(folded);
   for (const name of names) {
-    if (name.length < 3) continue;
-    const pattern = new RegExp(`(^|[^a-z0-9])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`);
-    if (pattern.test(lower)) found.push(`the name ${JSON.stringify(name)}`);
+    // Letter for letter, and as it may be written besides: `parent-group` is
+    // "Parent Group" too, and `oddhats` "Odd-Hats".
+    const quoted = (word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const written = (pattern) => new RegExp(`(^|[^a-z0-9])${pattern}([^a-z0-9]|$)`);
+    const letters = [...folded(name).replace(/[\s_-]/g, '')];
+    if (
+      (name.length >= 3 && written(quoted(name)).test(lower)) ||
+      (letters.length >= 3 && texts.some((one) => written(letters.map(quoted).join('[\\s_-]?')).test(one)))
+    ) {
+      found.push(`the name ${JSON.stringify(name)}`);
+    }
   }
-  if (new RegExp(IPV4.source).test(text)) found.push('an IPv4 address');
-  if (hasIpv6(text)) found.push('an IPv6 address');
-  if (new RegExp(EMAIL.source).test(text)) found.push('an e-mail address');
-  if (/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i.test(text)) found.push("an id (a persona's or a request's)");
-  if (/\bp_[0-9a-f]{16}\b/.test(text)) found.push('a persona handle');
-  const withoutIds = String(text).replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '');
+  // Markdown's own marks touch what they mark (`_203.0.113.9_`).
+  const plain = String(text).replaceAll('_', ' ');
+  if (new RegExp(IPV4.source).test(plain)) found.push('an IPv4 address');
+  if (hasIpv6(plain)) found.push('an IPv6 address');
+  if ([text, plain].some((one) => new RegExp(EMAIL.source).test(one))) found.push('an e-mail address');
+  if (/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i.test(plain)) found.push("an id (a persona's or a request's)");
+  if (/(?<![a-z0-9])p_[0-9a-f]{16}(?![a-z0-9])/i.test(text)) found.push('a persona handle');
+  const withoutIds = String(text).replace(/(?<![a-z0-9])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![a-z0-9])/gi, '');
   if (/\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}\b/.test(withoutIds)) found.push('a long token');
   if (/https?:\/\/(?!site-[0-9a-z]+\.example)(?!shop\.example)[^\s)]+/i.test(text)) found.push('an address of a page');
   for (const time of String(text).matchAll(/\d{4}-\d\d-\d\dT\d\d:(\d\d)(?::(\d\d)(?:\.\d+)?)?/g)) {
