@@ -71,6 +71,7 @@ function result(over: Partial<FetchResult>): FetchResult {
     side_effects: [],
     download: null,
     missing: [],
+    capture_notes: [],
     timing: {
       total_ms: 12,
       connect_ms: null,

@@ -577,6 +577,7 @@ baseline M5 recorded on 2026-10-09, which it replaces):
 | the head of a page the browser keeps | the document's answer as the driver reports it, noted in the persona's profile (`kept-heads.json`) | nothing: the engine reads and writes the file, never the page |
 | console | the page's `console.*` calls and uncaught errors, reported by the browser to its driver | nothing (the probe's console check stays at zero) |
 | screenshot, viewport or full page | drawn from the browser side | nothing, also for a full page |
+| full-page screenshot of a page over 32,767 pixels a side, or 472,907,776 in all | refused by the driver before it draws, then taken of the first part, at most 32,767 pixels a side and 48,000,000 in all (1920 by 25,000); `capture_notes` says `cut` and both sizes (F333) | nothing beyond the row above |
 | screenshot as WebP | Firefox encodes PNG and JPEG only: a PNG is written and the artifact says `image/png` | nothing |
 | PDF | `Ctrl+P` on the display's keyboard; the profile prints silently into a file in the browser's own temporary directory | `beforeprint`, `afterprint`, and the two keys of the shortcut, as when a person prints |
 

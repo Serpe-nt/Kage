@@ -317,6 +317,7 @@ async fn a_page_is_fetched_in_a_browser_with_what_was_asked_for() {
                     "content_type": "image/webp",
                 },
                 "side_effects": ["resize"],
+                "capture_notes": [{ "capture": "screenshot", "kind": "cut", "message": "the page is too tall" }],
             }),
         );
     });
@@ -376,6 +377,10 @@ async fn a_page_is_fetched_in_a_browser_with_what_was_asked_for() {
     assert_eq!(result["console"][0]["level"], "error");
     assert_eq!(result["console"][0]["text"], "Failed to load resource");
     assert_eq!(result["side_effects"], json!(["resize"]));
+    assert_eq!(
+        result["capture_notes"],
+        json!([{ "capture": "screenshot", "kind": "cut", "message": "the page is too tall" }])
+    );
 
     // What the persona did is what the request asked for, and is said.
     let behavior = &result["behavior"];
@@ -437,6 +442,7 @@ async fn a_page_is_fetched_in_a_browser_with_what_was_asked_for() {
     assert_eq!(stored["console"], result["console"]);
     assert_eq!(stored["console"][0]["text"], "Failed to load resource");
     assert_eq!(stored["side_effects"], json!(["resize"]));
+    assert_eq!(stored["capture_notes"], result["capture_notes"]);
     assert_eq!(stored["behavior"], result["behavior"]);
     assert!(stored["behavior"]["dwell_ms"].is_u64(), "{stored}");
     assert_eq!(stored["pacing"], result["pacing"]);

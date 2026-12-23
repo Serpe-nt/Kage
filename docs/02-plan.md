@@ -3181,8 +3181,20 @@ The release review of the browser side (2026-12-22, the same commits):
   dialog's text says "cookie" and something in it accepts; else the dialog
   is left. The persona may answer another one in view, usually the real
   cookie dialog (the owner, 2026-12-23: "Yes, answer the other"; ADR 0018).
-- **F333 (medium, as in 2.1.0):** in Firefox a full-page screenshot of a
-  page taller than 32,767 pixels fails the visit, and its context is closed.
+- **F333 (medium, fixed by the Firefox captures lane, after 2.2.0):** a
+  full-page screenshot of a page over 32,767 pixels high failed the whole
+  visit in Firefox, and the server closed the context (3 of 3 at 40,000
+  px). The driver refuses such a picture before it draws anything, by its
+  longest side and by its pixels together. The engine then takes the first
+  part, of at most 32,767 pixels a side and 48,000,000 in all, and the
+  page result says so (`capture_notes`, contract 1.15.0, kept with the
+  result, a flow step's with the step's). Where even that fails the page
+  comes without a picture and with the reason, and is not put into the
+  response cache. Other failures of a capture still end the visit, as
+  before: any other error of the driver's first try
+  (Chrome that has drawn no frame for 2 s among them), a PDF that could
+  not be printed outside a flow's final page, a failing
+  `Page.printToPDF`, and an artifact that could not be written.
 - **F334 (low, as in 2.1.0):** a raw body of more than about 9 MB in Firefox
   and 15 MB in Chrome comes as null, and nothing says so.
 - **F335 (low, as in 2.1.0):** in Chrome a click to a file whose download

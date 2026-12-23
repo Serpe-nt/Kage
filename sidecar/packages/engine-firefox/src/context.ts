@@ -25,6 +25,7 @@ import {
   GatedInput,
   PageSession,
   PrintUnavailable,
+  ScreenshotUnavailable,
   X11Input,
   outsideRequest,
   cancelById,
@@ -53,6 +54,7 @@ import { keptTab, type OtherTab } from './other-tabs.js';
 import type { PageProcesses } from './page-processes.js';
 import { letGoOfError, letGoOfMessage, readInPage } from './page-reads.js';
 import { PdfPrinter, pressPrint } from './pdf-printer.js';
+import { READ_DOCUMENT_SIZE, isTooLarge, pictureOf, type PictureSize } from './picture-size.js';
 import { PRINT_DIR_LIMIT_BYTES, dropPrintDir, printDirBytes } from './print-dir.js';
 import { PrintWatch, endsWithin } from './print-watch.js';
 
@@ -824,17 +826,52 @@ export class FirefoxContext implements EngineContext, SessionDriver {
 
   async screenshot(
     options: ScreenshotOptions,
-  ): Promise<{ data: Buffer; sideEffects: SideEffect[]; format: 'png' | 'jpeg' }> {
+  ): Promise<{ data: Buffer; sideEffects: SideEffect[]; format: 'png' | 'jpeg'; cut?: string }> {
     // The driver draws the page from the browser side: the page neither
     // resizes nor scrolls, for the viewport and for the whole document
     // alike. Firefox encodes PNG and JPEG; a WebP request gets a PNG.
     const format = options.format === 'jpeg' ? 'jpeg' : 'png';
-    const data = await this.current.screenshot({
-      type: format,
-      fullPage: options.full_page,
-      ...(format === 'jpeg' ? { quality: options.quality ?? 80 } : {}),
-    });
-    return { data, sideEffects: [], format };
+    // The tab open as the picture is asked for, however long it takes.
+    const page = this.current;
+    const shoot = (clip?: PictureSize) =>
+      page.screenshot({
+        type: format,
+        fullPage: options.full_page,
+        ...(format === 'jpeg' ? { quality: options.quality ?? 80 } : {}),
+        ...(clip === undefined ? {} : { clip: { x: 0, y: 0, ...clip } }),
+      });
+    try {
+      return { data: await shoot(), sideEffects: [], format };
+    } catch (thrown) {
+      if (!isTooLarge(thrown)) {
+        throw thrown;
+      }
+    }
+    // Refused before anything was drawn: the page is larger than a picture
+    // may be, and its first part is taken (F333).
+    try {
+      const size = await page.evaluate<PictureSize>(READ_DOCUMENT_SIZE);
+      const kept = pictureOf(size);
+      const data = await shoot(kept);
+      if (kept.width === size.width && kept.height === size.height) {
+        // The page became smaller since: this is the whole of it.
+        return { data, sideEffects: [], format };
+      }
+      return {
+        data,
+        sideEffects: [],
+        format,
+        cut: `the page is ${size.width} by ${size.height} pixels, more than Firefox draws in one picture: it holds its first ${kept.width} by ${kept.height}`,
+      };
+    } catch (thrown) {
+      if (page.isClosed()) {
+        throw thrown;
+      }
+      throw new ScreenshotUnavailable(
+        'the page is larger than Firefox draws, and its first part could not be drawn either',
+        { cause: thrown },
+      );
+    }
   }
 
   private device(): Promise<X11Input> {

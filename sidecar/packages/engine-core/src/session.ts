@@ -6,6 +6,7 @@ import {
   DEFAULT_CHALLENGE_WAIT_MS,
   DEFAULT_MAX_BODY_BYTES,
   DEFAULT_NAVIGATE_TIMEOUT_MS,
+  MAX_NOTE_LENGTH,
   MAX_PAGE_DOCUMENTS,
   MAX_PAGE_LINKS,
   MAX_URL_LENGTH,
@@ -13,6 +14,7 @@ import {
   type ArtifactRef,
   type BehaviorOptions,
   type BehaviorReport,
+  type CaptureNote,
   type CapturedBody,
   type CaptureOptions,
   type ConsentOptions,
@@ -102,7 +104,13 @@ import {
 import type { ConsoleLog, LogSpan } from './console-log.js';
 import type { Downloads, FileRead } from './downloads.js';
 import { downloadId } from './driver-download.js';
-import { EngineError, PrintUnavailable, type EngineLog, type OperationEnv } from './engine.js';
+import {
+  EngineError,
+  PrintUnavailable,
+  ScreenshotUnavailable,
+  type EngineLog,
+  type OperationEnv,
+} from './engine.js';
 import {
   CAPTURE_RESERVE_MS,
   DEFAULT_FLOW_TIMEOUT_MS,
@@ -349,11 +357,17 @@ export interface SessionDriver {
   stopLoading(failed: boolean): Promise<void>;
   /**
    * Takes a screenshot. `format` is the format of the data, which is the
-   * one asked for wherever the browser can encode it.
+   * one asked for wherever the browser can encode it; `cut` says why the
+   * picture holds only the first part of the page, where it does.
+   *
+   * @throws ScreenshotUnavailable when the browser cannot draw the page; the browser is as it was.
    */
-  screenshot(
-    options: ScreenshotOptions,
-  ): Promise<{ data: Buffer; sideEffects: SideEffect[]; format: ScreenshotFormat }>;
+  screenshot(options: ScreenshotOptions): Promise<{
+    data: Buffer;
+    sideEffects: SideEffect[];
+    format: ScreenshotFormat;
+    cut?: string;
+  }>;
   pdf(options: PdfOptions): Promise<{ data: Buffer; sideEffects: SideEffect[] }>;
   /** The protocol a response arrived over, in the short form (`h2`, `http/1.1`); `null` when unknown. */
   protocolOf(response: DriverResponse): Promise<string | null>;
@@ -5550,6 +5564,7 @@ export class PageSession {
     }
 
     const sideEffects: SideEffect[] = [];
+    const notes: CaptureNote[] = [];
     let screenshot: ArtifactRef | null = null;
     let pdf: ArtifactRef | null = null;
     // A renderer that crashes while it paints the page, or one that does
@@ -5566,10 +5581,21 @@ export class PageSession {
       // The driver's picture is of the open tab, whoever asks (F252).
       this.mine();
       const shot = await this.answer(() => driver.screenshot(shooting), ARTIFACT_READS, hold).catch(
-        unlessUnanswering,
+        (thrown: unknown) => {
+          // The page loaded and was read: only its picture is missing (F333).
+          if (thrown instanceof ScreenshotUnavailable) {
+            this.parts.log.warn({ url, err: thrown }, 'a page is kept without its screenshot');
+            notes.push({ capture: 'screenshot', kind: 'not_taken', message: thrown.message });
+            return null;
+          }
+          return unlessUnanswering(thrown);
+        },
       );
       if (shot !== null) {
         sideEffects.push(...shot.sideEffects);
+        if (shot.cut !== undefined) {
+          notes.push({ capture: 'screenshot', kind: 'cut', message: shot.cut });
+        }
         const extension = shot.format === 'jpeg' ? 'jpg' : shot.format;
         screenshot = await env.artifacts.write(
           `${names.prefix}/${names.stamp}-screenshot.${extension}`,
@@ -5587,6 +5613,11 @@ export class PageSession {
           if (extra.spareThePdf === true && thrown instanceof PrintUnavailable) {
             printRefused = true;
             this.parts.log.warn({ url, err: thrown }, 'a flow ends without the PDF it asked for');
+            notes.push({
+              capture: 'pdf',
+              kind: 'not_taken',
+              message: thrown.message.slice(0, MAX_NOTE_LENGTH),
+            });
             if (thrown.sent) {
               // Asked for all the same: the page may have seen the print.
               sideEffects.push('beforeprint', 'afterprint');
@@ -5746,6 +5777,7 @@ export class PageSession {
       screenshot,
       pdf,
       side_effects: sideEffects,
+      capture_notes: notes,
       error: failure,
       behavior: extra.behavior,
       links: unread === null ? (links?.links ?? null) : null,

@@ -1674,8 +1674,13 @@ impl Pipeline {
             cached_at: None,
             reason: output.reason.clone(),
             // A capture point of a flow is no visit of its own: the flow's
-            // last result says what applied.
-            visit: Visit::default(),
+            // last result says what applied. What came of its screenshot
+            // and PDF, and what it lacks, is its own.
+            visit: Visit {
+                missing: visit::missing(page),
+                capture_notes: visit::capture_notes(page),
+                ..Visit::default()
+            },
             reading: None,
             created_at: now,
         };

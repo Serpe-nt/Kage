@@ -63,6 +63,13 @@ export class PrintUnavailable extends EngineError {
   }
 }
 
+/** The browser cannot draw the page as a picture: no other part of a capture is the worse for it (F333). */
+export class ScreenshotUnavailable extends EngineError {
+  constructor(message: string, options?: ErrorOptions) {
+    super('internal', message, options);
+  }
+}
+
 /** What an operation on a context may use besides its request. */
 export interface OperationEnv {
   /** Writes files below the artifacts volume. */

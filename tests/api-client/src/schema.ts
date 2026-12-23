@@ -1134,6 +1134,19 @@ export interface components {
             /** @description The vendor, for example `cloudflare`. */
             vendor: string;
         };
+        /** @description A screenshot or PDF that is not what was asked for. */
+        CaptureNoteView: {
+            /** @description `screenshot` or `pdf`. */
+            capture: string;
+            /**
+             * @description `cut`: the file holds the first part of the page, from its top left
+             *     corner. `not_taken`: there is no file. `options_ignored`: the file
+             *     was made without an option the browser cannot follow.
+             */
+            kind: string;
+            /** @description Why, in a sentence. */
+            message: string;
+        };
         /**
          * @description What of the request would change an advisory.
          * @enum {string}
@@ -1881,7 +1894,7 @@ export interface components {
              * @description What was stored of the page, by kind (`dom_html`, `raw_body`,
              *     `screenshot`, `pdf`): ids for `GET /v1/artifacts/{id}`. The page a
              *     flow ended on may have no `pdf` though one was asked for and the flow
-             *     succeeded: `missing` says why.
+             *     succeeded: `missing` says so, and `capture_notes` says why.
              */
             artifacts: {
                 [key: string]: string;
@@ -1901,6 +1914,13 @@ export interface components {
              * @description When the page of a result served from the cache was fetched.
              */
             cached_at: string | null;
+            /**
+             * @description The screenshot or PDF that is not what was asked for, and why. The
+             *     page itself is whole. A PDF of a firefox persona always has a note.
+             *     Empty when there is nothing to say, and for a result stored before
+             *     Kage kept these notes.
+             */
+            capture_notes: components["schemas"]["CaptureNoteView"][];
             /**
              * @description The browser's log; with `include: ["console"]`. At most the first
              *     1000 entries, each text cut at 4096 bytes.
@@ -2607,11 +2627,21 @@ export interface components {
          *     the page, as printing by hand does; the result names both.
          */
         PdfField: {
-            /** @description The paper size. */
+            /**
+             * @description The paper size. A firefox persona's browser ignores it: its page has
+             *     the size of the persona's screen, and `capture_notes` of the result
+             *     says so.
+             */
             format?: components["schemas"]["PaperFormatField"];
-            /** @description Landscape orientation. */
+            /**
+             * @description Landscape orientation. Ignored by a firefox persona's browser, as
+             *     `format` is.
+             */
             landscape?: boolean;
-            /** @description Print background graphics. */
+            /**
+             * @description Print background graphics. A firefox persona's browser always
+             *     does, and it is said so where it was false.
+             */
             print_background?: boolean;
         };
         /** @description Print a PDF at this point of the flow. */
@@ -3117,7 +3147,9 @@ export interface components {
             /**
              * @description False, the default: the visible viewport, which no page can
              *     observe. True: the whole document, which fires `resize` in the page
-             *     on chromium; the result names that side effect.
+             *     on chromium; the result names that side effect. Firefox draws at
+             *     most 32767 pixels a side: of a larger page the picture holds the
+             *     first part, and `capture_notes` of the result says so.
              */
             full_page?: boolean;
             /**

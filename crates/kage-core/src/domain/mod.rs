@@ -23,10 +23,10 @@ pub use access::{ApiKey, AuditActor, AuditEvent, AuditOutcome, KeyLimits, Scope}
 pub use bandwidth::{BandwidthUsage, IDLE_DOMAIN, hour_of};
 pub use cookie::{CookieChange, CookieSameSite, HeldCookie, HttpCookie, OfferedCookie};
 pub use fetch::{
-    Artifact, ArtifactEncoding, ArtifactKind, ArtifactRef, Attempt, BehaviorDone, ConsentDone,
-    ConsoleEntry, ContentHash, Exit, FetchRecord, Header, InvalidContentHash, MAX_CONSOLE_ENTRIES,
-    MAX_CONSOLE_TEXT_BYTES, MissingPart, PacingApplied, PersonaSummary, REDACTED_COOKIE,
-    RequestRecord, RobotsVerdict, SavedFile, Timing, Visit, redact_set_cookie,
+    Artifact, ArtifactEncoding, ArtifactKind, ArtifactRef, Attempt, BehaviorDone, CaptureNote,
+    ConsentDone, ConsoleEntry, ContentHash, Exit, FetchRecord, Header, InvalidContentHash,
+    MAX_CONSOLE_ENTRIES, MAX_CONSOLE_TEXT_BYTES, MissingPart, PacingApplied, PersonaSummary,
+    REDACTED_COOKIE, RequestRecord, RobotsVerdict, SavedFile, Timing, Visit, redact_set_cookie,
 };
 pub use health::{BreakerState, DomainBreaker, HealthEvent, SelftestRun, SubjectKind};
 pub use job::{

@@ -3650,6 +3650,29 @@
           }
         }
       },
+      "CaptureNoteView": {
+        "type": "object",
+        "description": "A screenshot or PDF that is not what was asked for.",
+        "required": [
+          "capture",
+          "kind",
+          "message"
+        ],
+        "properties": {
+          "capture": {
+            "type": "string",
+            "description": "`screenshot` or `pdf`."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`cut`: the file holds the first part of the page, from its top left\ncorner. `not_taken`: there is no file. `options_ignored`: the file\nwas made without an option the browser cannot follow."
+          },
+          "message": {
+            "type": "string",
+            "description": "Why, in a sentence."
+          }
+        }
+      },
       "ChangedBy": {
         "type": "string",
         "description": "What of the request would change an advisory.",
@@ -4925,6 +4948,7 @@
           "artifacts",
           "missing",
           "side_effects",
+          "capture_notes",
           "timing",
           "attempts",
           "cached",
@@ -4959,7 +4983,7 @@
           },
           "artifacts": {
             "type": "object",
-            "description": "What was stored of the page, by kind (`dom_html`, `raw_body`,\n`screenshot`, `pdf`): ids for `GET /v1/artifacts/{id}`. The page a\nflow ended on may have no `pdf` though one was asked for and the flow\nsucceeded: `missing` says why.",
+            "description": "What was stored of the page, by kind (`dom_html`, `raw_body`,\n`screenshot`, `pdf`): ids for `GET /v1/artifacts/{id}`. The page a\nflow ended on may have no `pdf` though one was asked for and the flow\nsucceeded: `missing` says so, and `capture_notes` says why.",
             "additionalProperties": {
               "type": "string"
             },
@@ -5007,6 +5031,13 @@
             ],
             "format": "date-time",
             "description": "When the page of a result served from the cache was fetched."
+          },
+          "capture_notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CaptureNoteView"
+            },
+            "description": "The screenshot or PDF that is not what was asked for, and why. The\npage itself is whole. A PDF of a firefox persona always has a note.\nEmpty when there is nothing to say, and for a result stored before\nKage kept these notes."
           },
           "console": {
             "type": [
@@ -6628,15 +6659,15 @@
         "properties": {
           "format": {
             "$ref": "#/components/schemas/PaperFormatField",
-            "description": "The paper size."
+            "description": "The paper size. A firefox persona's browser ignores it: its page has\nthe size of the persona's screen, and `capture_notes` of the result\nsays so."
           },
           "landscape": {
             "type": "boolean",
-            "description": "Landscape orientation."
+            "description": "Landscape orientation. Ignored by a firefox persona's browser, as\n`format` is."
           },
           "print_background": {
             "type": "boolean",
-            "description": "Print background graphics."
+            "description": "Print background graphics. A firefox persona's browser always\ndoes, and it is said so where it was false."
           }
         },
         "additionalProperties": false
@@ -7553,7 +7584,7 @@
           },
           "full_page": {
             "type": "boolean",
-            "description": "False, the default: the visible viewport, which no page can\nobserve. True: the whole document, which fires `resize` in the page\non chromium; the result names that side effect."
+            "description": "False, the default: the visible viewport, which no page can\nobserve. True: the whole document, which fires `resize` in the page\non chromium; the result names that side effect. Firefox draws at\nmost 32767 pixels a side: of a larger page the picture holds the\nfirst part, and `capture_notes` of the result says so."
           },
           "quality": {
             "type": [

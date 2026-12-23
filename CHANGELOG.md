@@ -228,6 +228,12 @@ version's date is the day, in UTC, its tag was made.
   `POST` that a redirect turns into a `GET` leaves the headers of its body
   behind, as at level 1, and then all four: `Content-Encoding`,
   `Content-Language` and `Content-Location` used to go along.
+- **A page too tall for one picture is kept (F333).** A full-page
+  screenshot of a page over 32,767 pixels failed the whole visit on
+  Firefox and closed the persona's browser. The page now comes back whole
+  with a picture of its first part, and the result's new `capture_notes`
+  says so, for a flow's steps too. It also says why the last page of a
+  flow has no PDF. The sidecar contract is 1.15.0 (an addition).
 - **A former provider's proxy is no longer the new provider's business
   (F343).** After a change of `proxies.provider` the new provider was asked
   to replace addresses it does not have, and a replacement the former one

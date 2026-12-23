@@ -1691,6 +1691,7 @@ async fn requests_attempts_and_results_round_trip() {
                 what: "pdf".to_owned(),
                 reason: "print_unavailable".to_owned(),
             }],
+            capture_notes: Vec::new(),
         },
         // What a crawl took from the page, until it recorded it (F49).
         reading: Some(serde_json::json!({

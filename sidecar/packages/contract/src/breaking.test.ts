@@ -431,7 +431,7 @@ describe('findBreakingChanges', () => {
     delete schemas['PageLink'];
     delete schemas['ScrollEnd'];
     before.info['version'] = '1.2.0';
-    expect(now.info['version']).toBe('1.14.0');
+    expect(now.info['version']).toBe('1.15.0');
     const current = now.components['schemas'] as Record<string, JsonObject>;
     // Asked for with optional fields only, so that a caller of 1.2.0 is still served.
     for (const [name, fields] of [
@@ -734,6 +734,19 @@ describe('findBreakingChanges', () => {
     expect(
       findBreakingChanges(now, before).map((change) => `${change.where}: ${change.what}`),
     ).toEqual(['POST /v1/personas/generate request.generator: is no longer accepted']);
+  });
+
+  it('takes the notes about captures (1.15.0) as an addition', () => {
+    const now = buildOpenApiDocument();
+    const before = structuredClone(now);
+    const schemas = before.components['schemas'] as Record<string, JsonObject>;
+    Reflect.deleteProperty(properties(schemas['PageResult']), 'capture_notes');
+    before.info['version'] = '1.14.0';
+    // Optional in an answer: a sidecar of before says nothing of it (F333).
+    const page = named(now.components['schemas'] as Record<string, JsonObject>, 'PageResult');
+    expect(properties(page)).toHaveProperty('capture_notes');
+    expect(page['required'] ?? []).not.toContain('capture_notes');
+    expect(checkBreaking(before, now)).toEqual({ changes: [], majorBumped: false, ok: true });
   });
 
   it('compares a schema used twice only once per direction', () => {

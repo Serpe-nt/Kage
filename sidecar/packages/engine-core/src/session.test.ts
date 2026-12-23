@@ -28,7 +28,13 @@ import {
 } from './behavior/index.js';
 import { consentBoxExpression, consentLookExpression, consentShownExpression } from './consent.js';
 import { ConsoleLog } from './console-log.js';
-import { EngineError, PrintUnavailable, silentLog, type OperationEnv } from './engine.js';
+import {
+  EngineError,
+  PrintUnavailable,
+  ScreenshotUnavailable,
+  silentLog,
+  type OperationEnv,
+} from './engine.js';
 import { CAPTURE_RESERVE_MS } from './flow/executor.js';
 import { SeededRandom } from './seeded-random.js';
 import {
@@ -4299,6 +4305,54 @@ describe('a page that stops answering (F103)', () => {
     expect(tabs.fresh).toBe(3);
   });
 
+  it('keeps a page whose picture the browser cannot draw, and says so (F333)', async () => {
+    const { driver } = scriptedDriver();
+    const artifacts: OperationEnv = {
+      artifacts: new ArtifactWriter(await mkdtemp(path.join(tmpdir(), 'kage-shots-'))),
+      defaultArtifactPrefix: 'sidecar/test',
+    };
+    const on = new PageSession({
+      driver,
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: silentLog,
+      readLimitMs: 200,
+    });
+    const shoots = (screenshot: () => Promise<unknown>) => {
+      Object.assign(driver, { screenshot });
+      return on.navigate(
+        {
+          url: site('/tall'),
+          wait: { until: 'load' },
+          capture: { ...capture, screenshot: { full_page: true, format: 'png' } },
+        },
+        artifacts,
+      );
+    };
+
+    const missing = await shoots(() => Promise.reject(new ScreenshotUnavailable('too large')));
+    expect(PageResultSchema.parse(missing)).toEqual(missing);
+    expect(missing).toMatchObject({ error: null, screenshot: null });
+    expect(missing.dom_html).toContain('A page');
+    expect(missing.capture_notes).toEqual([
+      { capture: 'screenshot', kind: 'not_taken', message: 'too large' },
+    ]);
+    // The list of what is not there names it as well (F266), and no part that is cut.
+    expect(missing.missing).toEqual([{ what: 'screenshot', reason: 'unreadable' }]);
+
+    const cut = await shoots(() =>
+      Promise.resolve({ data: Buffer.from('png'), sideEffects: [], format: 'png', cut: 'the top' }),
+    );
+    expect(cut.screenshot).not.toBeNull();
+    expect(cut.capture_notes).toEqual([{ capture: 'screenshot', kind: 'cut', message: 'the top' }]);
+    expect(cut.missing).toEqual([]);
+
+    // Any other failure of the driver is not taken for that one.
+    await expect(shoots(() => Promise.reject(new Error('the browser is gone')))).rejects.toThrow(
+      'the browser is gone',
+    );
+  });
+
   it('ends at once what waits for a renderer that crashed', async () => {
     const { session: on, tabs } = session(60_000);
     const began = Date.now();
@@ -4616,6 +4670,7 @@ describe('a page that stops answering (F103)', () => {
       side_effects: ['beforeprint', 'afterprint'],
       // The result says what it lacks and why, not only the log (F266).
       missing: [{ what: 'pdf', reason: 'print_unavailable' }],
+      capture_notes: [{ capture: 'pdf', kind: 'not_taken', message: 'no file came' }],
     });
     expect(final?.result.dom_html).toContain('A page');
     // A navigation of its own is asked for again by its caller, whole.

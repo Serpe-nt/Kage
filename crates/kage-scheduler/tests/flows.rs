@@ -12,7 +12,7 @@
 mod common;
 
 use common::lab::{HIDDEN, Lab, OnFlow, SITE};
-use kage_browser::contract::FlowAction;
+use kage_browser::contract::{FlowAction, PageResult};
 use kage_core::domain::{Attempt, BreakerState, Level, Render};
 use kage_core::ids::{AttemptId, RequestId};
 use kage_core::outcome::{Block, BlockType, Outcome, Vendor};
@@ -178,6 +178,17 @@ async fn a_flow_is_one_browser_attempt_paced_like_a_person_with_a_capture_per_st
 
     // A capture is kept as a request and a result of its own; the flow's
     // attempt stays with the flow's request.
+    let product = &PageResult {
+        capture_notes: serde_json::from_value(json!([
+            { "capture": "screenshot", "kind": "not_taken", "message": "the page is too tall" },
+        ]))
+        .unwrap(),
+        missing: serde_json::from_value(json!([
+            { "what": "screenshot", "reason": "unreadable" },
+        ]))
+        .unwrap(),
+        ..product.as_ref().clone()
+    };
     let kept = lab
         .pipeline
         .keep_capture(Capture {
@@ -217,6 +228,22 @@ async fn a_flow_is_one_browser_attempt_paced_like_a_person_with_a_capture_per_st
     assert_eq!(
         result.persona.as_ref().map(|persona| persona.id),
         Some(persona.id)
+    );
+    // What came of the step's own picture is said with its own result (F333).
+    let [note] = result.visit.capture_notes.as_slice() else {
+        panic!("one note, not {:?}", result.visit.capture_notes);
+    };
+    assert_eq!(
+        (note.capture.as_str(), note.kind.as_str()),
+        ("screenshot", "not_taken")
+    );
+    // So is what it lacks (F266).
+    let [part] = result.visit.missing.as_slice() else {
+        panic!("one part, not {:?}", result.visit.missing);
+    };
+    assert_eq!(
+        (part.what.as_str(), part.reason.as_str()),
+        ("screenshot", "unreadable")
     );
     assert_eq!(
         store

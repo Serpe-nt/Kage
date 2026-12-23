@@ -406,6 +406,7 @@ pub fn drop_captures(result: &mut PageResult) {
     result.console.clear();
     result.screenshot = None;
     result.pdf = None;
+    result.capture_notes = None;
     result.links = None;
     result.links_truncated = false;
     result.download = None;
@@ -1085,6 +1086,11 @@ mod tests {
             furniture: false,
         }]);
         page.links_truncated = true;
+        page.capture_notes = serde_json::from_value(serde_json::json!([
+            { "capture": "screenshot", "kind": "cut", "message": "the page is too tall" },
+        ]))
+        .unwrap();
+        assert!(page.capture_notes.is_some());
         page.challenge.vendors = vec!["cloudflare".to_owned()];
         page.challenge.script_hosts = vec!["scripts.lan".to_owned()];
         page.challenge.iframe_hosts = vec!["frames.lan".to_owned()];

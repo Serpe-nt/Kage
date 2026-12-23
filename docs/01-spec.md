@@ -1765,11 +1765,14 @@ persona, and the persona keeps visiting.
 **What a result lacks (F266).** A page that was reached may still lack a
 part the request asked for. `missing` names each with a stable reason:
 `no_document` (a file or no content came, so there is no document to read,
-picture or print), `unreadable`, `not_kept` (the browser no longer held the
+picture or print), `unreadable` (a picture the browser could not draw at
+all among them), `not_kept` (the browser no longer held the
 body), `print_unavailable` (a flow's final PDF the browser could not
 print), `timeout` (the request's time was over before the body was read)
 and `download_held` (a file, above).
-A navigation that failed lists none: its error says why.
+A navigation that failed lists none: its error says why. A picture that
+was cut and a PDF made without an option are there, so `missing` names
+neither; `capture_notes` does (below).
 
 A browser shows a page of its own in place of an error answer with an
 empty body (an empty `403`, as a provider's proxy refuses a plain
@@ -1804,6 +1807,17 @@ network events, never from request interception; the DOM is read in an
 isolated world. A capture a page can notice is opt-in per request, off by
 default, and named in `side_effects`: a full-page screenshot (`resize`)
 and a PDF (`beforeprint`, `afterprint`).
+
+A picture the browser cannot draw is no failure of the page (F333). Firefox
+draws at most 32,767 pixels a side and 472,907,776 in all: of a larger
+page a full-page screenshot holds the first part, from the top left corner,
+of at most 32,767 pixels a side and 48,000,000 in all.
+`capture_notes` of the page result (1.15.0) names the capture, what came of
+it (`cut`, `not_taken` where there is no file, which `missing` lists too,
+`options_ignored` where the browser cannot follow an option) and why;
+`error` stays null. (A navigation that failed and still has a picture to
+speak of says so here alone.) Chrome takes such a page whole. A flow step's capture
+carries its own notes.
 
 Reading a page grants it nothing. Both drivers mark an evaluation as a
 user gesture (patchright sends `userGesture: true`; the Juggler of the
@@ -1869,7 +1883,7 @@ with NDJSON: one `step` line per finished step as it finishes, then one
 before its first step is an ordinary error answer; a flow that breaks
 after lines were sent ends without its final line.
 
-The contract is at 1.14.0: everything M5 added (1.1.0) is optional in
+The contract is at 1.15.0: everything M5 added (1.1.0) is optional in
 requests and additional in responses, and so is what M9 added (1.2.0: a
 flow's `behavior.pace` and the `paced_ms` of a step, §10.5) and what M10
 added: `behavior.patience_ms` and what the scrolling came to
@@ -1932,7 +1946,9 @@ taken of one), and `context_busy` as an answer
 to an open. F63 added what draws the device of a Firefox persona (1.14.0:
 `generator` of a generate request, §10.3). Kage names it only when it is not
 `camoufox-js`, so a sidecar of before serves the default and answers `400`
-to the other.
+to the other. F333 added what came of a screenshot or PDF that is not as
+asked (1.15.0: `capture_notes` of a page result, above); a page of a sidecar
+of before says nothing of it.
 
 A breaking change of the contract needs a new major of the contract
 version; `just contract-check` compares the committed document with the
@@ -2033,7 +2049,8 @@ credentials goes through the driver's option; loopback is sent through it
 that would leave around it (`media.peerconnection.ice.proxy_only_if_behind_proxy`).
 The same captures as chromium, with three differences that the contract
 names or the runbook explains: the console holds the page's own calls, a
-full-page screenshot has no side effect, and a PDF is printed with the
+full-page screenshot has no side effect and holds only the first part of a
+very large page, and a PDF is printed with the
 keyboard shortcut into a file, always A4 portrait.
 
 **A second generator (F63, ADR 0019).** A generate request may name
@@ -2790,7 +2807,7 @@ replacement for each operation that asked for a PDF in vain (F252; the
 reviews of #116). A PDF the browser could not print in time fails the
 step or navigation that asked for it; of a flow's final page it is left
 out, and the rest of the page is kept, its `side_effects` with the
-print's events where the keys went out. One exception, Kage's own: a
+print's events where the keys went out and its `capture_notes` with why. One exception, Kage's own: a
 crawl's pages name their job as their tab (contract 1.7.0, `tab`) and
 share it, so that the next page is reached by a click on the page before
 (§13); a navigation of another name, or of none, replaces the tab first.
@@ -4758,7 +4775,7 @@ As built (the OpenAPI document is the contract):
 - `level` is the level the request was made at (null for a result of
   1.x). `attempts[].persona` and `attempts[].engine` are null at level 0,
   whose attempts say `exit` (`host` or `pool`, never an address); then
-  `reason`, `retry_at`, `session_id`, `side_effects`, `created_at`.
+  `reason`, `retry_at`, `session_id`, `side_effects`, `capture_notes`, `created_at`.
   `escalated` is gone with escalation.
 - `pacing` (`applied`, `request_ignored`, `waited_ms`) and `behavior`
   (`applied`: `policy` or `request`, `request_ignored`, `scroll_depth`,
@@ -4773,7 +4790,8 @@ As built (the OpenAPI document is the contract):
   site whose policy says `consent: leave`, a policy directory that
   recognises no dialog (§17) and a result of before 2.2,
   §10.4, F89) say what applied.
-  They, `console` and `side_effects` are kept with the result (F36): the
+  They, `console`, `side_effects` and `capture_notes` (each a `capture`, a
+  `kind` and a `message`, §10.2) are kept with the result (F36): the
   answer of `POST /v1/fetch`, `GET /v1/results/{id}` and an item's result
   in a job say the same. A result keeps at most the first 1000 entries of
   a browser's log, each text cut at 4096 bytes; the seed in `behavior` is
@@ -4803,9 +4821,9 @@ As built (the OpenAPI document is the contract):
 - `cached: true` says the result was served from the response cache:
   `cached_at` is when its page was fetched, `attempts` is empty, and
   `persona` is shown only to the key that had the page fetched. The page
-  is the one that visit got, so `behavior`, `console` and `side_effects`
-  are that visit's; `pacing` is the request's own, with `waited_ms: 0`:
-  it waited for nobody. Its `artifacts` are its own.
+  is the one that visit got, so `behavior`, `console`, `side_effects`
+  and `capture_notes` are that visit's; `pacing` is the request's own,
+  with `waited_ms: 0`: it waited for nobody. Its `artifacts` are its own.
 - A result and its artifacts are a key's own: another key gets `404`, a
   key with the admin scope reads all. Both live for
   `artifacts.retention_days`.
@@ -5614,8 +5632,8 @@ expires. A result served from the cache has `cached` and `cached_at`
 bodies; the daily page budget counts requests whose result is not
 `cached`. A result keeps what its answer says of the visit besides the
 page in `results.visit`, one document with a member for each part that
-has something to say: `pacing`, `behavior`, `console`, `side_effects`
-(§16.5; null for a result that keeps none of it), and, for a page of a
+has something to say: `pacing`, `behavior`, `console`, `side_effects`,
+`capture_notes` (§16.5; null for a result that keeps none of it), and, for a page of a
 crawl until the crawl has recorded it, what the crawl took from the page
 in `results.reading` (§13).
 Migrations in `crates/kage-store/migrations`, applied by `kage migrate` and

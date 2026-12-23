@@ -269,7 +269,7 @@ mod tests {
     use std::time::Duration;
 
     use chrono::{DateTime, TimeZone, Utc};
-    use kage_core::domain::{FetchRecord, Visit};
+    use kage_core::domain::{CaptureNote, FetchRecord, Visit};
     use kage_core::ids::{RequestId, ResultId};
     use kage_core::outcome::Outcome;
 
@@ -366,5 +366,21 @@ mod tests {
             ..record(Outcome::Ok, Some(200))
         };
         assert!(!worth_keeping(&served, false));
+        // A picture that was cut and a PDF made without an option are the
+        // same the next time (F333, F340).
+        for kind in ["cut", "options_ignored"] {
+            let noted = FetchRecord {
+                visit: Visit {
+                    capture_notes: vec![CaptureNote {
+                        capture: "screenshot".to_owned(),
+                        kind: kind.to_owned(),
+                        message: String::new(),
+                    }],
+                    ..Visit::default()
+                },
+                ..record(Outcome::Ok, Some(200))
+            };
+            assert!(worth_keeping(&noted, false), "{kind}");
+        }
     }
 }
