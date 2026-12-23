@@ -81,9 +81,9 @@ version's date is the day, in UTC, its tag was made.
   `scheduler.sync_wall_time` (180 s), the answer is `provider_error`,
   `no_persona`, with `retry_at`, the moment the first of them may read
   again. No page is asked of the site, and the fetch counts as a page of
-  the key's day as before. One that was blocked once still waits for its
-  retry. Until now it waited the whole 180 s and was then
-  carried on as a job (`202`). **Send work that may wait that long as a
+  the key's day as before. Until now it waited the whole 180 s and was then
+  carried on as a job (`202`), as a fetch that was blocked once still is
+  while it waits for its retry. **Send work that may wait that long as a
   job:** the pages of a job, a batch or a crawl wait as they did.
 
 ### Fixed
@@ -224,7 +224,7 @@ version's date is the day, in UTC, its tag was made.
   signature file's `settings.max_body_bytes` (16 MiB as shipped) bounds
   only what the patterns scan; the counts are of the whole body. A page
   that was neither cut nor longer than that is judged as before.
-- **A turn that was not used leaves nothing behind (F283).** A caller that
+- **A turn that was not used is given back whole (F283).** A caller that
   went away just as its fetch got its persona, and a persona that became the
   site's scout while the fetch waited, left things counted for a page nobody
   asked for: the page of the persona's day; the one trial of a paused
