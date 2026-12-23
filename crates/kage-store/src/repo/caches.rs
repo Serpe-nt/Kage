@@ -385,6 +385,21 @@ impl SiteExitRepo<'_> {
         Ok(proxies.into_iter().map(ProxyId::from_uuid).collect())
     }
 
+    /// How many sites have `proxy` as their plain exit.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the query fails.
+    pub async fn sites_of(&self, proxy: ProxyId) -> Result<u64, StoreError> {
+        let count = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "count!" FROM site_exits WHERE proxy_id = $1"#,
+            proxy.as_uuid(),
+        )
+        .fetch_one(self.pool)
+        .await?;
+        Ok(count.unsigned_abs())
+    }
+
     /// Takes a site's plain exit back, when it still is `proxy`: the site
     /// chooses again. That it was chosen stays on record.
     ///

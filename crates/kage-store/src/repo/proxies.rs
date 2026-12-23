@@ -239,6 +239,12 @@ impl ProxyRepo<'_> {
     /// transaction as the proxy, so that nobody reads a proxy in a state
     /// whose event is not there yet (follow-up F65).
     ///
+    /// A proxy that `change` gives to another provider, or another id, takes
+    /// the retired rows of its list's entry along, in the same transaction:
+    /// what a site knows of an address is found by the entry's name
+    /// ([`SiteExitRepo::former`](crate::repo::SiteExitRepo::former)), and
+    /// must not be forgotten because the name changed (F74, F343).
+    ///
     /// Returns `None` when the proxy does not exist; `change` is not called
     /// then.
     ///
@@ -255,8 +261,21 @@ impl ProxyRepo<'_> {
         let Some(mut proxy) = lock_row(&mut transaction, id).await? else {
             return Ok(None);
         };
+        let entry = (proxy.provider, proxy.provider_ref.clone());
         let (result, events) = change(&mut proxy);
         write(&mut transaction, &proxy).await?;
+        if entry.0 != proxy.provider || entry.1 != proxy.provider_ref {
+            sqlx::query!(
+                "UPDATE proxies SET provider = $3, provider_ref = $4
+                 WHERE provider = $1 AND provider_ref = $2 AND state = 'retired'",
+                entry.0.as_str(),
+                entry.1,
+                proxy.provider.as_str(),
+                proxy.provider_ref,
+            )
+            .execute(&mut *transaction)
+            .await?;
+        }
         for event in &events {
             insert_event(&mut transaction, event).await?;
         }
@@ -356,7 +375,7 @@ async fn write(connection: &mut PgConnection, proxy: &Proxy) -> Result<bool, Sto
              asn = $8, state = $9, consecutive_failures = $10, backoff_count = $11,
              backoff_until = $12, failing_since = $13, replacement_requested_at = $14,
              replacement_reason = $15, replacement_ticket = $16, last_health = $17,
-             retired_at = $18, locale = $19, timezone = $20
+             retired_at = $18, locale = $19, timezone = $20, provider = $21, provider_ref = $22
          WHERE id = $1",
         proxy.id.as_uuid(),
         proxy.host,
@@ -381,6 +400,8 @@ async fn write(connection: &mut PgConnection, proxy: &Proxy) -> Result<bool, Sto
         proxy.retired_at,
         proxy.locale,
         proxy.timezone,
+        proxy.provider.as_str(),
+        proxy.provider_ref,
     )
     .execute(connection)
     .await?;

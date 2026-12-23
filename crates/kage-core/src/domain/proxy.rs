@@ -406,7 +406,7 @@ impl Proxy {
     /// A declared entry without a country: it never carries a persona.
     /// The host's own rows are not: without a declared country they take
     /// the host's observed place (spec §25).
-    fn undeclared(&self) -> bool {
+    pub fn undeclared(&self) -> bool {
         self.provider.declares_identity()
             && self.provider != ProxyProviderKind::Host
             && self.country.is_none()

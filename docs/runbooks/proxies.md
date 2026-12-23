@@ -296,9 +296,8 @@ docker compose --file deploy/compose.yaml restart kage
   `provider_list_suspect`), unlike a file of your own: it is the
   vendor's word. That holds when you take a source out as well: to
   replace one, add the new source first and take the old one out when its
-  proxies are in the pool. **A list that is to stay under half of the pool
-  has no way in yet**: its alert stands, and the proxies that are gone stay
-  until they are half or less.
+  proxies are in the pool. When the list is right and is to stay that short, say so:
+  `kage proxy retire` ([below](#retiring-what-no-list-names)).
 - **Everything else is as for a declared list**: what you say about the
   country is a declaration, a source without one gives plain exits, and the
   probes read the public echo.
@@ -307,13 +306,8 @@ docker compose --file deploy/compose.yaml restart kage
 URLs.
 
 **One provider is synced at a time**: `proxies.provider` says which
-(`auto` prefers Webshare, then a declared list, then these). Changing it, in
-any direction, does not empty the pool: the former provider's proxies stay
-in use with the login they had, and nothing updates or retires them any
-more. A proxy that both name is in the pool twice then. The newer row is
-marked `proxy_exit_shared` and carries nothing while the older one answers;
-when that one fails for good, the newer takes over with a persona of its
-own. So choose the provider before the pool has personas worth keeping.
+(`auto` prefers Webshare, then a declared list, then these). What happens to
+the pool when you change it is [below](#changing-the-provider).
 
 ### Verification by the lookup
 
@@ -386,7 +380,8 @@ What this rule cannot know (F74):
   migration 0026 left no record of its sites.
 - An entry that was taken out and put back is recognised by its `id` and by
   the exit address. After `proxies.provider` changed, only the address is
-  left.
+  left, unless the new list names the same proxy: that one keeps its row, and
+  what the sites know of it and of the entry's earlier rows.
 - For an entry that loses its country, the address its persona had last
   counts, not every address the vendor gave it before.
 - A browser follows a redirect before anybody can tell where it leads: a
@@ -535,7 +530,7 @@ replaced, and says why:
 | this month's replacement budget is used up | Wait for the next month, or raise `proxies.replacements_per_month` for this one command: `KAGE__PROXIES__REPLACEMENTS_PER_MONTH=6 kage proxy replace <id>` |
 | the provider's plan has no replacements left | Buy replacements at Webshare, or wait for the plan to renew |
 | the provider has no proxy to offer in that country | Nothing is sent: Kage does not trade the pool's country mix for a faster replacement. Try later |
-| the provider does not offer replacement | A declared list: edit the list. The host's own row: nobody replaces the host |
+| the provider does not offer replacement | A declared list: edit the list. A proxy of a provider that is no longer configured: `kage proxy retire`. The host's own row: nobody replaces the host |
 | the proxy is `replacing` or `retired` | A replacement is already under way, or done |
 | the provider refused: ... | Webshare's own reason follows. One replacement runs at a time: wait for the pending one |
 
@@ -554,6 +549,71 @@ While the proxy is in backoff or being replaced, level 0 for those sites
 is answered `plain_exit_unavailable` and never sent from another address;
 after a replacement the site gets a new scout, and with it a new plain
 exit.
+
+## Changing the provider
+
+Kage syncs the pool with one provider, the configured one. After you change
+`proxies.provider` (or set a key that makes `auto` choose another one):
+
+- **A proxy that both providers name keeps its persona.** It is the same
+  proxy when the new list has it at the same host and port with the same
+  login (a new password alone is no other proxy, unless several share the
+  user name there, as behind some gateways). The first sync gives its row to the new provider, and the event
+  `proxy_provider_changed` says so. Sites that knew it as a plain exit are
+  still not read by its persona. When the new list declares another
+  country or language for it, that is a corrected declaration, and it gets a
+  new persona. A plain exit is not carried over to an entry with a country,
+  nor the reverse: that is another use of the address, and the entry is a
+  proxy of its own, which carries nothing while both leave by one address.
+  A proxy that was in the pool twice before Kage did this stays so: the
+  older row carries the traffic, and retiring it ends its persona, so
+  `kage proxy retire` leaves it out unless you name its id.
+- **The former provider's other proxies stay in use** with their personas,
+  and nothing retires them by itself: a key that went missing for a day must
+  not end your personas. Nothing syncs them either: a changed password does
+  not reach them, and nobody replaces one that dies. `kage proxy list`, the
+  log at start and `former_provider` in `GET /v1/admin/proxies` say how many
+  there are. When you no longer rent them, retire them.
+- A replacement the former provider was still working on is given up once
+  another provider is configured; the proxy is back in `backoff`. With none
+  configured it waits, since the provider may be back.
+
+### Retiring what no list names
+
+```bash
+kage proxy retire
+```
+
+shows the live proxies that no list in force names, with their personas and
+the number of sites whose plain exit each is: those of a former provider, and
+those the configured provider's list no longer holds. It changes nothing. Its
+last line is the command that retires what it showed:
+
+```bash
+kage proxy retire --confirm 11
+```
+
+**This cannot be undone.** Each proxy's persona ends with it, with its
+cookies and history; an address that comes back later gets a new one. The
+number is the one you were shown: when another number of proxies would go,
+nothing is changed. It is a count and no more: name the ids to retire exactly
+those (`kage proxy retire <proxy-id> --confirm 1`), and the output says which
+went.
+A running server ends the personas at its next sweep
+(`personas.sweep_interval`), and sites whose plain exit went choose another
+one.
+
+- **A plan or list cut by more than half**: no sync believes such a list
+  (`provider_list_suspect`), and dead proxies in it can hold
+  `pool_outage_suspected` for good. Check that the list is right, then retire
+  the rest; the next sync believes it.
+- **An empty list** looks like a mistake: nothing is shown unless you name
+  the ids.
+- **While the list cannot be read** nothing can be retired: it may name a
+  former provider's proxies too, and those keep their personas.
+- **Without a provider** every proxy of the pool is a former one's.
+- A proxy the list still names is refused, since the next sync would add it
+  again with a new persona. Take it off the list instead.
 
 ## The host's own rows (`egress.mode: direct`)
 
@@ -594,7 +654,7 @@ restart, and a `kage proxy` command, raise a still-standing alert once more.
 | `egress_unsafe` | critical | A proxy let the host's own address through. See the next section |
 | `proxy_leak` | critical | The proxy it happened on; it is parked in backoff |
 | `pool_outage_suspected` | critical | More than half of the pool fails at once. Check the host's network, the provider's status, and the echo endpoints. Counters are frozen; nothing is replaced |
-| `provider_list_suspect` | critical | The provider's list came back empty or shorter than half the pool, or the declared list is empty. Nothing was retired. Check the account, or the file |
+| `provider_list_suspect` | critical | The provider's list came back empty or shorter than half the pool, or the declared list is empty. Nothing was retired. Check the account, or the file. Where the list is right, `kage proxy retire` shows what it no longer names and retires it |
 | `replacement_budget_exhausted` | critical | A proxy qualifies for replacement but the monthly budget, or the plan's quota, is used up. It stays in backoff and recovers by itself if the address comes back |
 | `replacement_failed` | warning | A replacement was refused, failed at the provider or left no trace: the proxy is back in backoff and the budget slot is free. Also raised when a replacement has been pending at the provider for over an hour; that one is still waited for |
 | `pool_capacity_low` | warning | A quarter or more of the pool is in backoff or being replaced |
@@ -614,7 +674,9 @@ qualifies for a replacement its provider does not offer),
 `proxy_declaration_changed` (info: a host row took another declared
 place), `plain_exit_released` (warning: a plain exit was given a country;
 its sites choose another exit, and its persona never reads them), `proxy_updated` (info: the list changed
-credentials, country, locale, zone or city).
+credentials, country, locale, zone or city), `proxy_provider_changed`
+(info: a former provider's proxy is on the new one's list and went over to
+it, with its persona).
 
 ## A leak: `egress_unsafe`
 

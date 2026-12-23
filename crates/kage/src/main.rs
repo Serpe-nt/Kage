@@ -23,6 +23,7 @@ mod key_cmd;
 mod migrate;
 mod persona_cmd;
 mod proxy_cmd;
+mod proxy_retire_cmd;
 mod selftest_browser;
 mod selftest_cmd;
 mod serve;
@@ -521,6 +522,22 @@ enum ProxyCommand {
         #[arg(long, default_value = "5m", value_name = "DURATION")]
         wait_timeout: HumanDuration,
         /// Print one JSON document instead of a sentence.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the live proxies that no list in force names, and retire them:
+    /// those of a provider that is no longer configured, and those the
+    /// provider's list no longer holds. Nothing is changed without
+    /// `--confirm`. The persona of a retired proxy ends with it, for good.
+    Retire {
+        /// Only these proxies. Default: every one no list names.
+        #[arg(value_name = "PROXY_ID")]
+        ids: Vec<ProxyId>,
+        /// Retire them. The number is the one shown without this option;
+        /// where it no longer fits, nothing is changed.
+        #[arg(long, value_name = "HOW_MANY")]
+        confirm: Option<usize>,
+        /// Print one JSON document instead of a table.
         #[arg(long)]
         json: bool,
     },
@@ -1084,6 +1101,10 @@ async fn proxy(
             };
             proxy_cmd::replace(config, &options, out).await
         }
+        ProxyCommand::Retire { ids, confirm, json } => {
+            let options = proxy_retire_cmd::RetireOptions { ids, confirm, json };
+            proxy_retire_cmd::retire(config, &options, out).await
+        }
         ProxyCommand::Egress { clear, json } => proxy_cmd::egress(config, clear, json, out).await,
     }
 }
@@ -1488,6 +1509,22 @@ mod tests {
             Cli::try_parse_from(["kage", "proxy", "replace", id, "--wait-timeout", "soon"])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn proxy_retire_shows_by_default_and_acts_on_a_number() {
+        assert!(matches!(
+            proxy(&["retire"]),
+            ProxyCommand::Retire { ids, confirm: None, json: false } if ids.is_empty()
+        ));
+        let id = "0199c2f0-0000-7000-8000-000000000001";
+        assert!(matches!(
+            proxy(&["retire", id, "--confirm", "1", "--json"]),
+            ProxyCommand::Retire { ids, confirm: Some(1), json: true } if ids.len() == 1
+        ));
+        // Not by a bare word: the number is what was shown.
+        assert!(Cli::try_parse_from(["kage", "proxy", "retire", "--confirm"]).is_err());
+        assert!(Cli::try_parse_from(["kage", "proxy", "retire", "not-an-id"]).is_err());
     }
 
     #[test]

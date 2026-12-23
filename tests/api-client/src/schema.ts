@@ -2724,8 +2724,10 @@ export interface components {
             personas: components["schemas"]["FreeForm"];
             provider: components["schemas"]["FreeForm"] | null;
             /**
-             * @description The proxies: by state, how many are usable, whether a leak is on
-             *     record, and the replacement budget of the current term.
+             * @description The proxies: by state, how many are usable, how many are of a
+             *     provider that is no longer configured (`former_provider`: in use,
+             *     and nothing syncs them), whether a leak is on record, and the
+             *     replacement budget of the current term.
              */
             proxies: components["schemas"]["FreeForm"];
         };

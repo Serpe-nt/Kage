@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE proxies SET provider = $3, provider_ref = $4\n                 WHERE provider = $1 AND provider_ref = $2 AND state = 'retired'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e37108f8623af8b8548df26e4a78dcdfd5065cfbf0233acd051392820fab7e3a"
+}

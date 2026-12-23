@@ -38,8 +38,8 @@ pub use crypto::{CredentialCipher, CredentialField, CryptoError};
 pub use health::{CheckResult, HealthChecker, HealthSettings, HealthSetupError};
 pub use machine::PoolRules;
 pub use pool::{
-    BudgetWindow, Pool, PoolError, PoolEvent, PoolParts, PoolSummary, ProxyEndpoint,
-    ReconcileReport, ReplacementOutcome, TickReport, outage_suspected,
+    BudgetWindow, ListRead, Pool, PoolError, PoolEvent, PoolParts, PoolSummary, ProxyEndpoint,
+    ReconcileReport, ReplacementOutcome, TickReport, Unlisted, outage_suspected,
 };
 pub use provider::{
     AccountInfo, AutoReplace, Capabilities, ListUrlProvider, Operation, PUBLIC_ECHO_URL,

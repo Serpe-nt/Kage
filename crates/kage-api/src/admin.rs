@@ -865,7 +865,8 @@ fn replacement_view(outcome: &ReplacementOutcome) -> ReplacementView {
         ReplacementOutcome::Unsupported => (
             "unsupported",
             "the provider does not offer replacement: a declared list is edited by its \
-             operator, and nobody replaces the host's own connection"
+             operator, a proxy of a provider that is no longer configured is retired with \
+             `kage proxy retire`, and nobody replaces the host's own connection"
                 .to_owned(),
         ),
         ReplacementOutcome::NotEligible { state } => {
@@ -972,8 +973,10 @@ pub(crate) async fn check_proxy(
 /// The pool at a glance.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub(crate) struct PoolView {
-    /// The proxies: by state, how many are usable, whether a leak is on
-    /// record, and the replacement budget of the current term.
+    /// The proxies: by state, how many are usable, how many are of a
+    /// provider that is no longer configured (`former_provider`: in use,
+    /// and nothing syncs them), whether a leak is on record, and the
+    /// replacement budget of the current term.
     #[schema(value_type = FreeForm)]
     pub(crate) proxies: Value,
     /// The personas: how many per state and per engine, how many are
