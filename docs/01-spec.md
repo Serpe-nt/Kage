@@ -3665,6 +3665,7 @@ never fetch what the file disallows, keep to its `Crawl-delay`).
     scout where the pool has no plain exit of its own (§25), has one for
     each site it goes to all the same. The count is not stored: a job's
     page that is taken up again, whatever it waited for, begins it anew.
+    It is one request's: every page of a crawl or a batch has its own five.
   - A file that cannot be had refuses the page or lets a job's page wait,
     as above; a job's page that waits asks for that file again before it
     asks the site for anything. A wish is settled with the policy of
