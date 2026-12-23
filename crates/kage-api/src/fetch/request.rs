@@ -1169,11 +1169,12 @@ fn timeout_of(request: &FetchRequest, level: Level) -> ApiResult<Option<Duration
     Ok(Some(timeout))
 }
 
-fn pacing_of(
-    request: &FetchRequest,
+/// The pacing a request asks for, checked against the profiles there are.
+pub(crate) fn pacing_of(
+    asked: Option<&PacingField>,
     profiles: &PacingProfiles,
 ) -> ApiResult<Option<PacingRequest>> {
-    let Some(pacing) = &request.pacing else {
+    let Some(pacing) = asked else {
         return Ok(None);
     };
     let invalid =
@@ -1361,7 +1362,7 @@ pub(crate) fn plan(request: &FetchRequest, profiles: &PacingProfiles) -> ApiResu
     let wait = wait_of(request)?;
     let behavior = behavior_of(request)?;
     let timeout = timeout_of(request, level)?;
-    let pacing = pacing_of(request, profiles)?;
+    let pacing = pacing_of(request.pacing.as_ref(), profiles)?;
 
     if request
         .max_retries

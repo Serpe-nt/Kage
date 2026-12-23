@@ -6096,7 +6096,7 @@
               "string",
               "null"
             ],
-            "description": "Why the job as a whole ended before it was through, when it did for a\nreason that is not an item's: for example `key_disabled`, or\n`expired: waiting` for a crawl whose deadline came with pages left to\nread."
+            "description": "What ended the job as a whole, when something did: for example\n`key_disabled`, or `expired: waiting` for a crawl whose deadline came\nwith pages left to read."
           },
           "finished_at": {
             "type": [

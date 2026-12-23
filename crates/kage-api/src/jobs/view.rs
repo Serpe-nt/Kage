@@ -217,10 +217,9 @@ pub(crate) struct JobView {
     pub(crate) cancel_requested: bool,
     /// What a paused job waits for.
     pub(crate) paused: Option<PausedView>,
-    /// Why the job as a whole ended before it was through, when it did for a
-    /// reason that is not an item's: for example `key_disabled`, or
-    /// `expired: waiting` for a crawl whose deadline came with pages left to
-    /// read.
+    /// What ended the job as a whole, when something did: for example
+    /// `key_disabled`, or `expired: waiting` for a crawl whose deadline came
+    /// with pages left to read.
     pub(crate) error: Option<String>,
     /// `api` for a job that was submitted, `sync_overflow` for a fetch
     /// that outlasted its wall time and is carried on as a job.

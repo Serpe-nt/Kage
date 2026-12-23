@@ -44,7 +44,7 @@ use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::extract::typed_value;
 use crate::fetch::request::{
     ExtractField, FetchRequest, Include, PacingField, PdfField, PersonaHints, Planned,
-    ScreenshotField, XhrField, is_credential, level_of, plan, url_refused,
+    ScreenshotField, XhrField, is_credential, level_of, pacing_of, plan, url_refused,
 };
 use crate::fetch::terms::{CacheUse, check_level, settle};
 use crate::resolve::{HostResolver, guard};
@@ -1505,10 +1505,15 @@ pub(crate) async fn plan_flow(flow: &FlowJob, checks: Checks<'_>) -> ApiResult<P
 
 /// What the ending of a flow's request needs of a flow that cannot be planned
 /// any more (a policy refuses it now, a host has no address): the address
-/// and the level of its request, and the pages its steps name, whose sites
-/// were counted when its attempts began (F323, F361). Nothing of it is run.
+/// and the level of its request, the pacing its result names, and the pages
+/// its steps name, whose sites were counted when its attempts began (F323,
+/// F361). Nothing of it is run. A pacing profile that is gone is left out;
 /// `None` when the request's address is none.
-pub(crate) fn flow_as_stored(flow: &FlowJob, request: &RequestRecord) -> Option<FetchOrder> {
+pub(crate) fn flow_as_stored(
+    flow: &FlowJob,
+    request: &RequestRecord,
+    profiles: &PacingProfiles,
+) -> Option<FetchOrder> {
     let url = Url::parse(&request.url).ok()?;
     let named = flow.actions.iter().filter_map(|step| match step {
         FlowStepField::Goto(goto) => Some(FlowAction::Goto {
@@ -1524,6 +1529,7 @@ pub(crate) fn flow_as_stored(flow: &FlowJob, request: &RequestRecord) -> Option<
             actions: named.collect(),
             typos: false,
         }),
+        pacing: pacing_of(flow.pacing.as_ref(), profiles).unwrap_or_default(),
         ..FetchOrder::get(url, Priority::Job)
     })
 }

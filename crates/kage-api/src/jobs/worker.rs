@@ -2274,6 +2274,8 @@ impl Runner {
                     return Ok(());
                 }
                 ItemEnd::Failed { error, outcome } => {
+                    // Its request, when it was written, ends with it (F361).
+                    self.end_flow_request(Some(request), &error).await?;
                     for item in open {
                         self.finish_item(item, JobItemState::Failed, outcome, Some(error.clone()))
                             .await?;
@@ -2365,7 +2367,7 @@ impl Runner {
         };
         let order = match plan_flow(&flow, checks).await {
             Ok(planned) => Some(planned.planned.order),
-            Err(_) => flow_as_stored(&flow, &record),
+            Err(_) => flow_as_stored(&flow, &record, &policies.pacing),
         };
         let Some(order) = order else {
             return Ok(());
