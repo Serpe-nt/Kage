@@ -43,7 +43,8 @@
 //! the same and gives its jobs back; nothing is lost, an item that was
 //! being fetched is taken up again under its request. A job that waited as
 //! long as it may (`jobs.max_age`) ends with what it has; the items left
-//! fail with what they were waiting for.
+//! fail with what they were waiting for. Its deadline wakes it, whatever
+//! else it waits for ([`Runner::or_deadline`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -1553,13 +1554,24 @@ impl Runner {
         Ok(())
     }
 
-    /// Waits until `until`, unless something is said meanwhile. Returns
-    /// whether the time passed undisturbed.
-    async fn wait_until(&mut self, until: DateTime<Utc>) -> bool {
+    /// How long to sleep when there is nothing to do for `wait`: until the
+    /// job's deadline, when that comes first (F320).
+    fn or_deadline(&self, wait: Duration) -> Duration {
+        let left = self.job.deadline.map(|deadline| {
+            let left = deadline - self.now();
+            left.to_std().unwrap_or(Duration::ZERO)
+        });
+        left.map_or(wait, |left| left.min(wait))
+    }
+
+    /// Waits until `until`, unless something is said meanwhile or the job's
+    /// deadline comes.
+    async fn wait_until(&mut self, until: DateTime<Utc>) {
         let wait = (until - self.now()).to_std().unwrap_or(Duration::ZERO);
+        let wait = self.or_deadline(wait);
         tokio::select! {
-            () = tokio::time::sleep(wait) => true,
-            _ = self.signal.changed() => false,
+            () = tokio::time::sleep(wait) => {}
+            _ = self.signal.changed() => {}
         }
     }
 
@@ -1832,6 +1844,7 @@ impl Runner {
                     (until - now).to_std().unwrap_or(Duration::ZERO)
                 })
             };
+            let wake = self.or_deadline(wake);
             tokio::select! {
                 Some(joined) = set.join_next(), if !set.is_empty() => {
                     let ended = joined?;
@@ -2156,7 +2169,9 @@ impl Runner {
                 return Ok(());
             };
             if let Some(ending) = self.ending() {
-                return self.end_flow(ending, open, None).await;
+                // Begun by a worker that is gone: its request ends with it.
+                let request = open.iter().find_map(|item| item.request_id);
+                return self.end_flow(ending, open, request).await;
             }
             // Not before what it was told to wait for is over.
             let now = self.now();
@@ -2182,9 +2197,18 @@ impl Runner {
                 (self.stop.subscribe(), cancelled),
             );
             tokio::pin!(unit);
+            let deadline = tokio::time::sleep(self.or_deadline(Duration::MAX));
+            tokio::pin!(deadline);
+            let mut over = false;
             let (request, keeps, end) = loop {
                 tokio::select! {
                     done = &mut unit => break done,
+                    () = &mut deadline, if !over => {
+                        // As when the server stops: a flow that waits for a
+                        // persona comes back, one under way ends.
+                        over = true;
+                        let _ = self.stop.send(true);
+                    }
                     _ = self.signal.changed() => {
                         if let Some(ending) = self.ending() {
                             // What waits for a persona comes back.

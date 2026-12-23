@@ -3662,10 +3662,21 @@ never fetch what the file disallows, keep to its `Crawl-delay`).
     then, and the page waits for the verdict and is not read twice. A
     browser cannot be stopped before a redirect to a site whose scout its
     persona is: the persona has read that site then, and is its scout no
-    more from that moment (D46). The next file the site needs chooses
-    another, among the personas that have not read it for
-    `robots.scout_quarantine`; where the site's level 0 traffic leaves by
-    its scout's proxy (§25), it leaves by the new scout's from then on.
+    more from that moment (D46). The same holds for a flow, whichever step
+    sent its tab there, and for a tab its page opened, answered or not (the
+    sidecar does not say); a site a step names is the flow's own, and its
+    scout runs no such flow. A server that goes away before this is written
+    down leaves it to the claim that takes the request up again or ends it,
+    from what is stored of the attempt, and the page is counted once
+    (F317). What is stored of a flow is the way of the page it ended on: a
+    page of an earlier step is not known any more then. Neither is that of a fetch nobody takes up again (its caller
+    waited for it), nor where the steps of a flow led that was cut by a
+    cancel or ended with nothing kept (`ssrf_denied`,
+    `too_many_redirects`). The scout keeps its role in all of these.
+    The next file the site needs chooses another, among the personas that
+    have not read it for `robots.scout_quarantine`; where the site's level
+    0 traffic leaves by its scout's proxy (§25), it leaves by the new
+    scout's from then on.
   - *The scouts of every site on the way* make none of the request's
     later attempts, at any level and whatever the attempt is made again
     for. A job taken up again judges every address its last attempt went
@@ -4432,10 +4443,14 @@ stands still for the long break of one of them while another reads
 (follow-up F54: 200 pages under `human` with three visitors took a median
 of 146 minutes in the simulation of the release's load test, and take
 61, as long as when every page may wait as long as it must). A job may wait `jobs.max_age` (7 days)
-from its acceptance; past that deadline it ends with what it has, and the
-items left fail with `expired: <what it waited for>`, each its own: the
-reason it was given itself, also when its time had come and it was with
-the scheduler again, else that of the site it waits with, else
+from its acceptance; at that deadline a batch, a crawl or a flow that is
+being worked ends with what it has, whatever it waits for then (F320): a
+page or a flow that waits for its persona is taken back, one under way is
+finished. A job nobody works then (queued or paused) ends as soon as
+`jobs.max_running` leaves it a place. The items left fail with
+`expired: <what it waited for>`, each its own: the reason it was given
+itself, also when its time had come and it was with the scheduler again,
+else that of the site it waits with, else
 `waiting` (F268). A flow is one unit and has one.
 
 **A flow** (§10.5) is one unit: one browser attempt of one persona. Its

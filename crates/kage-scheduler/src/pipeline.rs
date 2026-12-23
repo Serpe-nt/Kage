@@ -66,6 +66,7 @@ mod cache;
 mod flights;
 mod gate;
 mod landing;
+mod led;
 mod read;
 mod visit;
 mod wind_down;
@@ -1388,7 +1389,7 @@ impl Pipeline {
                 .map(|view| view.network)
                 .collect()
         };
-        Ok(Course {
+        let course = Course {
             progress,
             order,
             request,
@@ -1417,7 +1418,11 @@ impl Pipeline {
             cancel: None,
             fence: None,
             resumed,
-        })
+        };
+        // What the attempts before this claim were led to may not have been
+        // written down (F317).
+        self.read_before(&course).await?;
+        Ok(course)
     }
 
     async fn fetch_as(

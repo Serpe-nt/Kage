@@ -2910,8 +2910,7 @@ async fn last_seq(api: &Api, job: &str) -> i64 {
 /// Review of F268: an item that is in the scheduler again at its job's
 /// deadline, its time having come, says what it was told before. Here the
 /// site's one persona has read a page and does not read the next for a
-/// minute; the job looks at its deadline when the wait of its other item, a
-/// second later, is over.
+/// minute. Nothing but the deadline wakes the job (F320).
 #[tokio::test]
 async fn an_item_in_the_scheduler_at_the_deadline_says_what_it_waited_for() {
     let mut api = Api::start_with(1, 149, FAST, quick).await;
@@ -2932,21 +2931,144 @@ async fn an_item_in_the_scheduler_at_the_deadline_says_what_it_waited_for() {
     api.job_until(&token, &first, ended).await;
     work.stop().await;
 
-    let job = ask_for(json!([Api::url("/visit/2"), "http://shop.other.test/open"])).await;
+    let job = ask_for(json!([Api::url("/visit/2")])).await;
     let last = last_seq(&api, &job).await;
-    put_off(&api, &job, last - 1, "no_persona", -1.0).await;
-    put_off(&api, &job, last, "domain_paused", 4.0).await;
-    sqlx::query("UPDATE jobs SET deadline = now() + interval '3 seconds' WHERE id = $1::uuid")
-        .bind(&job)
-        .execute(api.lab.store().pool())
-        .await
-        .unwrap();
+    put_off(&api, &job, last, "no_persona", -1.0).await;
+    due_in_five_seconds(&api, &job).await;
     let work = api.work();
     let done = api.job_until(&token, &job, ended).await;
     let items = api.job_items(&token, &job).await;
+    assert_eq!(first_claims(&api, &job).await, 1, "{done}");
     assert_eq!(items[0]["error"], "expired: no_persona", "{done} {items:?}");
-    assert_eq!(items[1]["error"], "expired: domain_paused", "{items:?}");
     assert_eq!(asked(&api, "/visit/2").await.len(), 0);
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// Has the job's deadline come in five seconds.
+async fn due_in_five_seconds(api: &Api, job: &str) {
+    sqlx::query("UPDATE jobs SET deadline = now() + interval '5 seconds' WHERE id = $1::uuid")
+        .bind(job)
+        .execute(api.lab.store().pool())
+        .await
+        .unwrap();
+}
+
+/// How often the first item of a job was given to the scheduler.
+async fn first_claims(api: &Api, job: &str) -> i32 {
+    sqlx::query_scalar("SELECT claims FROM job_items WHERE job_id = $1::uuid ORDER BY seq LIMIT 1")
+        .bind(job)
+        .fetch_one(api.lab.store().pool())
+        .await
+        .unwrap()
+}
+
+/// F320 for a flow and a crawl: the deadline of a job whose one page waits
+/// in the scheduler ends it, and nothing is asked of the site. The site's
+/// one persona has read a page and does not read the next for a minute.
+#[tokio::test]
+async fn a_flow_and_a_crawl_that_wait_for_a_persona_end_at_their_deadline() {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    pages(&api, "/visit", page("A page")).await;
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let work = api.work();
+    let ask_for = async |job: Value| -> String {
+        let created = api.post(&token, "/v1/jobs", &job).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+        created.json()["id"].as_str().unwrap().to_owned()
+    };
+    let pacing = one_seat(60_000);
+    let first = ask_for(json!({
+        "type": "batch",
+        "urls": [Api::url("/visit/1")],
+        "defaults": { "level": 1, "pacing": pacing },
+    }))
+    .await;
+    api.job_until(&token, &first, ended).await;
+    work.stop().await;
+
+    let flow = json!({
+        "type": "flow", "level": 3, "pacing": pacing,
+        "actions": [{ "action": "goto", "url": Api::url("/visit/2") }],
+    });
+    let crawl = json!({
+        "type": "crawl", "seeds": [Api::url("/visit/3")],
+        "defaults": { "level": 1, "pacing": pacing },
+    });
+    let mut jobs = Vec::new();
+    for job in [flow, crawl] {
+        let job = ask_for(job).await;
+        due_in_five_seconds(&api, &job).await;
+        jobs.push(job);
+    }
+    let work = api.work();
+    for job in &jobs {
+        let done = api.job_until(&token, job, ended).await;
+        // It waited in the scheduler when its deadline came.
+        assert_eq!(first_claims(&api, job).await, 1, "{done}");
+        for item in api.job_items(&token, job).await {
+            assert_eq!(item["error"], "expired: waiting", "{done} {item}");
+        }
+    }
+    for page in ["/visit/2", "/visit/3"] {
+        assert_eq!(asked(&api, page).await.len(), 0, "{page}");
+    }
+    let flows = api.lab.chromium.with(|sidecar| sidecar.flows.len());
+    assert_eq!(flows, 0);
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// Review of F317: a flow that a worker began and another one ends without
+/// running it has its request ended like a batch's and a crawl's, which is
+/// where what its attempts were led to is written down.
+#[tokio::test]
+async fn a_flow_that_is_cancelled_after_a_restart_has_its_request_ended() {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    pages(&api, "/visit", page("A page")).await;
+    let token = api.key(&[Scope::Jobs]).await;
+    let pacing = one_seat(60_000);
+    let work = api.work();
+    let first = json!({
+        "type": "batch",
+        "urls": [Api::url("/visit/1")],
+        "defaults": { "level": 1, "pacing": pacing },
+    });
+    let first = api.post(&token, "/v1/jobs", &first).await.json();
+    api.job_until(&token, first["id"].as_str().unwrap(), ended)
+        .await;
+
+    let flow = json!({
+        "type": "flow", "level": 3, "pacing": pacing,
+        "actions": [{ "action": "goto", "url": Api::url("/visit/2") }],
+    });
+    let flow = api.post(&token, "/v1/jobs", &flow).await.json();
+    let job = flow["id"].as_str().unwrap();
+    // It waits for the persona when its worker goes away.
+    for _ in 0..600 {
+        if first_claims(&api, job).await == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    work.stop().await;
+    assert_eq!(first_claims(&api, job).await, 1);
+    let cancel = format!("/v1/jobs/{job}/cancel");
+    let cancelled = api.post(&token, &cancel, &json!({})).await;
+    assert!(cancelled.status.is_success(), "{:?}", cancelled.json());
+    let work = api.work();
+    let done = api.job_until(&token, job, ended).await;
+    assert_eq!(done["state"], "cancelled", "{done}");
+    let reasons: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT result.reason FROM results result
+         JOIN requests request ON request.id = result.request_id
+         WHERE request.job_id = $1::uuid",
+    )
+    .bind(job)
+    .fetch_all(api.lab.store().pool())
+    .await
+    .unwrap();
+    assert_eq!(reasons, [Some("cancelled".to_owned())], "{done}");
     work.stop().await;
     api.shut_down().await;
 }

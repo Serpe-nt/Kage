@@ -3008,12 +3008,15 @@ and what came of it, all by [Serpe-nt/Kage#144](https://github.com/Serpe-nt/Kage
   as `level_unavailable`, though it gains level 1 once its browser opens.
 - **F316 (low):** the advisory reads all waiting items of a key at every
   fetch above level 0 (64 ms for 100 000 of them).
-- **F317 (low):** a site's scout that a browser led to a page of the site
-  can stay its scout after a crash, and in a flow.
+- **F317 (low, fixed after 2.2.0):** a site's scout that a browser led to a
+  page of the site could stay its scout after a crash, and in a flow. It
+  gives the role up in both cases; of a flow a crash cut off only the way
+  of the page it ended on is known (spec §14).
 - **F318 (low):** four log lines write a whole address where the origin is
   promised.
-- **F320 (low):** a batch or a crawl can notice its `deadline` up to five
-  minutes late.
+- **F320 (low, fixed after 2.2.0):** a batch or a crawl could notice its
+  `deadline` up to five minutes late. The deadline is one of the moments a
+  job is woken at, a waiting flow's too.
 
 The release review of the browser side (2026-12-22, the same commits):
 
@@ -3221,7 +3224,7 @@ every F number on 2026-12-21 corrected it:
    - Chromium downloads and results: F225, F260, F231, F266, and F285's
      `Tab` into the address bar.
    - The self-test and the generator: F23, F77 and F63.
-   - Jobs and the scheduler: F268, F283, F289, F40, F88, F230, F317, F320,
+   - Jobs and the scheduler: F268, F283, F289, F40, F88, F230,
      F285's parts in Rust, and F90's second half.
    - What the release review leaves: F310's rest, F314, F315, F316, F318,
      F332 to F337 and F340.

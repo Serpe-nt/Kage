@@ -65,6 +65,13 @@ version's date is the day, in UTC, its tag was made.
   survives a restart.
 - **`kage_attempts_total` counts an attempt whose record was refused
   (F268)**, as that of a server whose job another had taken over.
+- **A site's scout that was led to one of its pages gives the role up in
+  a flow too, and after a restart (F317).** A flow's redirect or click
+  left the persona the site's scout, and so did a server that went away
+  right after the attempt.
+- **A batch, a crawl or a flow that is being worked ends at its deadline
+  (F320).** One whose pages waited for a persona at that moment noticed it
+  only once one of them came back, up to five minutes later.
 
 ## [2.2.0] - 2026-12-23
 
