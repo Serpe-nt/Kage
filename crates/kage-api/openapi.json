@@ -6655,6 +6655,16 @@
             "$ref": "#/components/schemas/ClaimedOsField",
             "description": "The operating system it claims."
           },
+          "cooldowns": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/PersonaCooldownView"
+            },
+            "description": "The hosts it stays away from now, by name, each until its own\nmoment: what a refusal there cost it. Only where one persona is\nasked for by its id. A host it may go to is not listed, and neither\nthis nor a cooldown's end changes `state`."
+          },
           "cooling_reason": {
             "type": [
               "string",
@@ -6765,6 +6775,25 @@
             "format": "int32",
             "description": "Warm-up visits made.",
             "minimum": 0
+          }
+        }
+      },
+      "PersonaCooldownView": {
+        "type": "object",
+        "description": "A host a persona stays away from after a refusal.",
+        "required": [
+          "domain",
+          "cooling_until"
+        ],
+        "properties": {
+          "cooling_until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the persona may be sent there again."
+          },
+          "domain": {
+            "type": "string",
+            "description": "The host whose page refused the persona, in lower case: one of the\nsite's, or the host a redirect led to."
           }
         }
       },
