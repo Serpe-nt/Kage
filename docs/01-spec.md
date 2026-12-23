@@ -2582,7 +2582,10 @@ under way included (F265): the timeout is the named address's, and the
 page the tab went to last is the result's own address. A `wait_for` an
 element or an address fails at once where the tab shows the browser's
 own error page, `navigation_failed: …` naming the address the browser
-could not load, in place of waiting out its time (F273).
+could not load, in place of waiting out its time (F273). A navigation that
+failed is no such page yet: Firefox keeps the page a link was followed
+from where that link redirects to an app, `file:`, `about:` or a blocked
+port, and the flow goes on with it, as Chrome's does with an app's (F300).
 Nothing is named of where an answer points that the browser does not
 follow (a `300` or `305` with a `Location`, in Chrome and Firefox): the
 browser shows that answer. An address the
@@ -2739,7 +2742,12 @@ time is over (F235). Firefox may show the page before a while after the
 answer came, until enough of its body did; a read then is of that page,
 where Chrome's is of the new document (F278). A `wait_for` that meets the
 browser's own error page fails at once (F273); a wait for the element a
-step acts on is not looked at so. What acts on the page (a click, a key,
+step acts on is not looked at so. After a navigation failed, these reads
+wait (on Chrome all but an `assert`) until the tab shows that page, or
+that page is due no more: 0.3 s after a failure Firefox is known to keep
+its page for, 2 s after any other. The page before answers meanwhile,
+though it may be about to go (14 to 106 ms, measured on Camoufox 156), and
+is the flow's page once it is seen to stay (F300). What acts on the page (a click, a key,
 a hover, typing, a `select`, a scroll, and the hand's own looks at where
 it acts) is asked of the page the tab shows at once, as ever, so that
 what the site sees does not change; Chrome's hand waits for the document

@@ -216,6 +216,24 @@ interface Tabs {
    * empty body: Firefox shows its own page under that address (F189, F273).
    */
   refuses: (url: string) => void;
+  /**
+   * Has the page send the tab to `url`, answered with a redirect to `to`
+   * that Firefox does not follow (F300): `failure` is the name it gives,
+   * `null` where it says nothing more. Its error page comes `shows` ms
+   * later; `null` where it keeps the page. The driver says that it failed
+   * `after` ms late.
+   */
+  bounces: (
+    url: string,
+    to: string,
+    failure: string | null,
+    shows: number | null,
+    after?: number,
+  ) => void;
+  /** Until when the page answers no look at its document's address (F300). */
+  mute: number;
+  /** Has the page send the tab where nothing answers; the error page comes `shows` ms after it failed. */
+  drops: (url: string, failure: string, shows: number) => void;
   /** Reports an answer of another navigation of the tab, which goes on waiting (the fourth review of #112). */
   /** With `status` as that one: a `204` leaves the tab where it is. */
   answers: (url: string, status?: number) => void;
@@ -353,6 +371,9 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     },
     answers: () => undefined,
     refuses: () => undefined,
+    bounces: () => undefined,
+    mute: 0,
+    drops: () => undefined,
     asks: () => () => undefined,
     fetches: () => undefined,
     brings: () => undefined,
@@ -459,6 +480,38 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
       history.push(url);
       documentUri = `about:neterror?e=httpErrorPage&u=${encodeURIComponent(url)}&c=UTF-8`;
       moved();
+    };
+    const showsLater = (url: string, ms: number) => {
+      setTimeout(() => {
+        address = url;
+        documentUri = `about:neterror?e=netReset&u=${encodeURIComponent(url)}&c=UTF-8`;
+        moved();
+      }, ms);
+    };
+    tabs.bounces = (url, to, failure, shows, after = 0) => {
+      const hop = answer(url, 302, to);
+      emit('request', hop.request());
+      emit('response', hop);
+      if (failure !== null) {
+        tabs.failure = failure;
+        if (after === 0) {
+          emit('requestfailed', hop.request());
+        } else {
+          setTimeout(() => {
+            emit('requestfailed', hop.request());
+          }, after);
+        }
+      }
+      if (shows !== null) {
+        showsLater(url, shows);
+      }
+    };
+    tabs.drops = (url, failure, shows) => {
+      const asked = answer(url).request();
+      emit('request', asked);
+      tabs.failure = failure;
+      emit('requestfailed', asked);
+      showsLater(url, shows);
     };
     tabs.stalls = (url, status = 200) => {
       const there = answer(url, status);
@@ -602,6 +655,16 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
         }
         if (url.includes('fail')) {
           return Promise.reject(new Error('net::ERR_NAME_NOT_RESOLVED'));
+        }
+        if (url.includes('ffdead')) {
+          // Firefox shows its own page for it, under the address.
+          const asked = answer(url).request();
+          emit('request', asked);
+          tabs.failure = 'NS_ERROR_CONNECTION_REFUSED';
+          emit('requestfailed', asked);
+          address = url;
+          documentUri = `about:neterror?e=connectionFailure&u=${encodeURIComponent(url)}&c=UTF-8`;
+          return Promise.reject(new Error('page.goto: NS_ERROR_CONNECTION_REFUSED'));
         }
         if (url.includes('brokenoff')) {
           emit('request', answer(url).request());
@@ -1196,6 +1259,9 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
           if (readFailure !== null) {
             return Promise.reject(new Error(readFailure));
           }
+        }
+        if (expression === 'document.documentURI' && Date.now() < tabs.mute) {
+          return Promise.reject(new Error('page.evaluate: Execution context was destroyed'));
         }
         if (expression.includes("getEntriesByType('navigation')")) {
           const from = cameFrom ?? (written?.to === address ? written.from : address);
@@ -3974,6 +4040,184 @@ describe('a page that stops answering (F103)', () => {
         expect(failed?.duration_ms ?? Infinity, which).toBeLessThan(1000);
       }
     }
+  });
+
+  const FF_PAGE = site('/a');
+  /** A flow on Firefox whose page is sent on by `leaves` before its next steps. */
+  const sentFrom = async (
+    leaves: (tabs: ReturnType<typeof scriptedDriver>['tabs']) => void,
+    steps: FlowRequest['actions'],
+  ) => {
+    const { session: on, tabs } = session(5000);
+    tabs.readsWait = false;
+    const events: FlowEvent[] = [];
+    await on.flow(
+      { actions: [{ action: 'goto', url: FF_PAGE }, ...steps], capture, timeout_ms: 20_000 },
+      env,
+      (event) => {
+        events.push(event);
+        if (event.type === 'step' && event.index === 0) {
+          leaves(tabs);
+        }
+      },
+    );
+    const ran = events.flatMap((event) => (event.type === 'step' ? [event] : [])).slice(1);
+    const final = events.flatMap((event) => (event.type === 'final' ? [event.result] : []))[0];
+    return { on, tabs, ran, final };
+  };
+
+  // What Camoufox 156 told of each, after a link, a script, a form and a
+  // `meta` refresh alike.
+  it.each([
+    ['an app', 'whatsapp://send?text=hi', 'NS_ERROR_UNKNOWN_PROTOCOL'],
+    ['a telephone number', 'tel:+4930123', 'NS_ERROR_UNKNOWN_PROTOCOL'],
+    ['a mail address, of which the driver tells nothing more', 'mailto:a@shop.example', null],
+    ['a file', 'file:///etc/hosts', 'NS_ERROR_DOM_BAD_URI'],
+    ['a page of the browser', 'about:config', 'NS_ERROR_DOM_BAD_URI'],
+    ['a blocked port', site(':6000/x'), 'NS_ERROR_PORT_ACCESS_NOT_ALLOWED'],
+  ])(
+    'goes on with the page Firefox keeps where its link redirects to %s (F300)',
+    async (_what, to, failure) => {
+      for (const wait of [
+        { action: 'wait_for', selector: 'p', timeout_ms: 3000 },
+        { action: 'wait_for', url: FF_PAGE, timeout_ms: 3000 },
+        { action: 'wait_for', ms: 1 },
+      ] as const) {
+        const { ran, final } = await sentFrom(
+          (tab) => {
+            tab.bounces(site('/r'), to, failure, null);
+          },
+          [wait],
+        );
+        const which = JSON.stringify(wait);
+        expect(ran[0], which).toMatchObject({ ok: true, error: null });
+        expect(ran[0]?.duration_ms ?? Infinity, which).toBeLessThan(1000);
+        expect(final, which).toMatchObject({ final_url: FF_PAGE, error: null });
+      }
+    },
+  );
+
+  it.each([
+    ['a refused connection', 'NS_ERROR_CONNECTION_REFUSED', 110],
+    ['a name no one knows', 'NS_ERROR_UNKNOWN_HOST', 110],
+    ['a failure no one measured, on a slow machine', 'NS_ERROR_FAILURE', 900],
+  ])(
+    'lets no wait find the page that is about to go after %s (F300)',
+    async (_what, failure, shows) => {
+      const gone = site('/gone');
+      for (const wait of [
+        // The page before answers both until Firefox shows its own.
+        { action: 'wait_for', selector: 'p', timeout_ms: 5000 },
+        { action: 'wait_for', url: '**/*', timeout_ms: 5000 },
+      ] as const) {
+        const { ran, final } = await sentFrom(
+          (tab) => {
+            tab.drops(gone, failure, shows);
+          },
+          [wait],
+        );
+        const which = JSON.stringify(wait);
+        expect(ran[0]?.error ?? '', which).toMatch(
+          /^navigation_failed: the browser could not load /,
+        );
+        expect(ran[0]?.error, which).toContain(gone);
+        expect(ran[0]?.duration_ms ?? Infinity, which).toBeLessThan(shows + 1000);
+        expect(final?.error, which).toMatchObject({ code: 'navigation_failed' });
+      }
+    },
+  );
+
+  it.each([
+    ['an address that cannot be parsed', 'http://[bad/', 'NS_ERROR_CORRUPTED_CONTENT', 70],
+    ['a `data:` address, on a slow machine', 'data:text/html,x', 'NS_ERROR_CORRUPTED_CONTENT', 900],
+    // As after a typed address: the name alone does not say that the page stays.
+    ['an app, with an error page all the same', 'tel:+4930123', 'NS_ERROR_UNKNOWN_PROTOCOL', 70],
+  ])(
+    'fails a wait where Firefox shows its own page for a redirect to %s (F300)',
+    async (_what, to, failure, shows) => {
+      const { ran } = await sentFrom(
+        (tab) => {
+          tab.bounces(site('/r'), to, failure, shows);
+        },
+        [{ action: 'wait_for', selector: 'p', timeout_ms: 3000 }],
+      );
+      expect(ran[0]?.error ?? '').toMatch(/^navigation_failed: the browser could not load /);
+      expect(ran[0]?.duration_ms ?? Infinity).toBeLessThan(shows + 1000);
+    },
+  );
+
+  it('takes a failure the driver tells late for one all the same (F300)', async () => {
+    const { final } = await sentFrom(
+      (tab) => {
+        tab.bounces(site('/r'), 'data:text/html,x', 'NS_ERROR_CORRUPTED_CONTENT', 900, 600);
+      },
+      [{ action: 'wait_for', ms: 700 }],
+    );
+    expect(final?.error).toMatchObject({ code: 'navigation_failed' });
+  });
+
+  it('takes a page that answers no look for none that stays (F300)', async () => {
+    const { ran } = await sentFrom(
+      (tab) => {
+        tab.mute = Date.now() + 1000;
+        tab.bounces(site('/r'), 'tel:+4930123', 'NS_ERROR_UNKNOWN_PROTOCOL', 900);
+      },
+      [{ action: 'wait_for', selector: 'p', timeout_ms: 5000 }],
+    );
+    expect(ran[0]?.error ?? '').toMatch(/^navigation_failed: the browser could not load /);
+  });
+
+  it('names no page an entry was to start from as the page of its request (F300)', async () => {
+    const { session: on, tabs } = session(5000);
+    tabs.readsWait = false;
+    const result = await on.navigate(
+      {
+        url: site('/target'),
+        wait: { until: 'load' },
+        timeout_ms: 5000,
+        capture,
+        behavior: { seed: REQUEST_SEED, entry: { strategy: 'link', from_url: site('/ffdead') } },
+      },
+      env,
+    );
+    expect(result.behavior?.entry?.outcome).toBe('blocked');
+    expect(result).toMatchObject({ final_url: site('/target'), error: { code: 'aborted' } });
+  });
+
+  it('stops Chrome’s own page for a failure however late it comes (F261, F300)', async () => {
+    const { session: on, tabs } = session(5000);
+    tabs.failure = 'net::ERR_CONNECTION_REFUSED';
+    await on.flow(
+      { actions: [{ action: 'goto', url: site('/a') }], capture, timeout_ms: 20_000 },
+      env,
+      (event) => {
+        if (event.type === 'step') {
+          tabs.sendOn(site('/gone'), true, true);
+        }
+      },
+    );
+    expect(tabs.stops).toEqual([true]);
+  });
+
+  it('reads the last page of a flow only once Firefox shows which one it is (F300)', async () => {
+    const gone = site('/gone');
+    const { final } = await sentFrom((tab) => {
+      tab.drops(gone, 'NS_ERROR_CONNECTION_REFUSED', 110);
+    }, []);
+    expect(final).toMatchObject({ final_url: gone, error: { code: 'navigation_failed' } });
+  });
+
+  it('gives a failure whose error page never comes two seconds, and then the page (F300)', async () => {
+    const { ran, final } = await sentFrom(
+      (tab) => {
+        tab.failure = 'NS_ERROR_FAILURE';
+        tab.sendOn(site('/kept'), true, true);
+      },
+      [{ action: 'wait_for', selector: 'p', timeout_ms: 5000 }],
+    );
+    expect(ran[0]).toMatchObject({ ok: true, error: null });
+    expect(ran[0]?.duration_ms ?? 0).toBeGreaterThan(1500);
+    expect(final).toMatchObject({ final_url: FF_PAGE, error: null });
   });
 
   it('names the address a step timed out on, not the one the page sent the tab to after it, still unanswered (F265)', async () => {

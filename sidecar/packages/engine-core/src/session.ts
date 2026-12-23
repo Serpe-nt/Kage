@@ -556,6 +556,29 @@ const BACK_SETTLE_MS = 1000;
  * Firefox: `NS_BINDING_CANCELLED_OLD_LOAD`), not the way back itself.
  */
 const BROKEN_OFF = /net::ERR_ABORTED|NS_BINDING_(?:CANCELLED_OLD_LOAD|ABORTED)/;
+/**
+ * How Firefox names a redirect it does not follow while it keeps the page
+ * the redirect was asked from: to an app (`whatsapp:`, `tel:`), to `file:`
+ * or `about:`, to a port it blocks. The name alone settles nothing: for an
+ * address that was typed, the first brings Firefox's error page all the
+ * same (F300, measured on Camoufox 156).
+ */
+const MAY_KEEP_PAGE = /NS_ERROR_(?:UNKNOWN_PROTOCOL|DOM_BAD_URI|PORT_ACCESS_NOT_ALLOWED)/;
+/**
+ * How long after a navigation failed the browser's own error page is waited
+ * for before the page the tab shows counts as one that stays (F300). It
+ * came 14 to 106 ms after the failure on Camoufox 156, about 50 ms on
+ * Chrome 155.
+ */
+const ERROR_PAGE_DUE_MS = 2000;
+/** The same where the browser is known to keep the page: 70 ms at most, for a typed address. */
+const ERROR_PAGE_UNLIKELY_MS = 300;
+/**
+ * How long after a page was redirected to what is no web address the driver
+ * is given to say that this failed: 1 to 7 ms on Camoufox 156 where it says
+ * so at all (F300).
+ */
+const SILENT_REDIRECT_MS = 300;
 /** How long a page is given to finish loading after a click or a key led to it. */
 const ARRIVAL_LOAD_MS = 4000;
 /**
@@ -1220,6 +1243,20 @@ const FOLLOWED = new Set([301, 302, 303, 307, 308]);
 const isFollowed = (response: DriverResponse): boolean =>
   FOLLOWED.has(response.status()) && (response.headers()['location'] ?? '').trim() !== '';
 
+/** A navigation that failed, and what is known of the page the tab goes on with (F300). */
+interface Failure {
+  /** When the browser's error page is due no more: a tab that does not show it by then keeps its page. */
+  readonly settles: number;
+  /** Whether the tab was seen to show that page. */
+  shown: boolean;
+}
+
+/** A failure the driver names `name`, as of now. */
+const failureOf = (name: string): Failure => ({
+  settles: Date.now() + (MAY_KEEP_PAGE.test(name) ? ERROR_PAGE_UNLIKELY_MS : ERROR_PAGE_DUE_MS),
+  shown: false,
+});
+
 /** Where a redirect hop pointed, resolved against its address; `null` without one. */
 const targetOf = (hop: RedirectHop | null): string | null => {
   if (hop?.location == null) {
@@ -1516,9 +1553,17 @@ export class PageSession {
   private sending: Sending | null = null;
   /**
    * Whether the latest navigation of the main frame failed, the browser
-   * showing its own page for it or about to (F261).
+   * showing its own page for it or about to, however late (F261). Firefox
+   * may keep the page instead ({@link PageSession.failure}).
    */
   private loadFailed = false;
+  /**
+   * That failure, for what reads the page: `null` for none, once the tab is
+   * seen to keep its page all the same, and for the next request (F300).
+   */
+  private failure: Failure | null = null;
+  /** The request the tab waits for no more, though the driver said nothing of how it ended (F300). */
+  private silent: DriverRequest | null = null;
   /** The first request of a typed load that ran out of the time its request gave it (F261). */
   private overdue: DriverRequest | null = null;
   /** Whether no request has the open tab: the one it was given is over (F261). */
@@ -2047,6 +2092,8 @@ export class PageSession {
                   redirected: false,
                 };
             this.loadFailed = false;
+            this.failure = null;
+            this.silent = null;
             if (!carried) {
               // Firefox asks again, in a request of its own, once its proxy
               // wanted the credentials (a `407`, which is no answer of the
@@ -2086,10 +2133,12 @@ export class PageSession {
           this.received(failed);
         }
         // The document the tab waited for will not come (flow-01).
-        if (live() && this.sending?.request === failed) {
+        if (live() && (this.sending?.request ?? this.silent) === failed) {
           this.sending = null;
-          if (!BROKEN_OFF.test(failed.failure()?.errorText ?? '')) {
+          const name = failed.failure()?.errorText ?? '';
+          if (!BROKEN_OFF.test(name)) {
             this.loadFailed = true;
+            this.failure = failureOf(name);
             if (this.idle) {
               // Its request is over, and so is any stop it was given: the
               // page Chrome shows for it now would ask for it again (F261).
@@ -2312,6 +2361,7 @@ export class PageSession {
     if (this.sending === null && error.net_error !== null && !BROKEN_OFF.test(error.message)) {
       // The driver may say so before it reports the request as failed.
       this.loadFailed = true;
+      this.failure = failureOf(error.message);
     }
   }
 
@@ -2371,21 +2421,71 @@ export class PageSession {
 
   /**
    * Whether the tab shows the browser's own error page in place of the page
-   * it was sent to: its navigation failed, Chrome shows its page for it, or
-   * Firefox does for an error answer with an empty body (F189). The look at
-   * the document asks nothing of the site.
+   * it was sent to, by the page itself: its navigation failed, or was
+   * answered with an error and an empty body (F189). A failure alone does
+   * not say so: Firefox keeps the page a link to an app was followed from
+   * ({@link PageSession.settleFailure}, F300). The look at the document
+   * asks nothing of the site.
    */
   private async showsErrorPage(): Promise<boolean> {
+    return (await this.lookForErrorPage()) === true;
+  }
+
+  /** The look of {@link PageSession.showsErrorPage}; `null` where the page did not answer it. */
+  private async lookForErrorPage(): Promise<boolean | null> {
     const page = this.page;
-    if (this.loadFailed || isBrowserErrorPage(page.url())) {
+    if (isBrowserErrorPage(page.url())) {
       return true;
     }
-    if (this.sending !== null || !this.mayShowErrorPage()) {
+    if (this.sending !== null || (this.failure === null && !this.mayShowErrorPage())) {
       return false;
     }
     const looked = page.evaluate<string>(READ_DOCUMENT_URI);
     const uri = await Promise.race([looked, sleep(ERROR_PAGE_LOOK_MS * 5)]).catch(() => null);
-    return typeof uri === 'string' && isBrowserErrorPage(uri);
+    return typeof uri === 'string' ? isBrowserErrorPage(uri) : null;
+  }
+
+  /** Whether a navigation failed, and it is not known yet which page the tab goes on with (F300). */
+  private unsettled(): boolean {
+    return this.failure !== null && !this.failure.shown;
+  }
+
+  /**
+   * Waits, after a navigation failed, until the tab shows the browser's own
+   * error page, or that page is due no more: the tab then keeps the page it
+   * shows, and the failure is forgotten (F300). In between, the page before
+   * still answers, though it may be about to go. A page that does not
+   * answer the look is not seen to stay: it is asked for a while longer.
+   *
+   * @returns `false` when `until` came first.
+   */
+  private async settleFailure(until = Number.POSITIVE_INFINITY): Promise<boolean> {
+    for (;;) {
+      const { failure } = this;
+      if (failure === null || failure.shown || this.stale() !== null || this.unanswering !== null) {
+        return true;
+      }
+      const shows = await this.lookForErrorPage();
+      if (shows === true) {
+        failure.shown = true;
+        return true;
+      }
+      const now = Date.now();
+      if (now >= failure.settles + (shows === null ? ERROR_PAGE_DUE_MS : 0)) {
+        // Another navigation may have begun, and failed, during the look.
+        if (this.failure === failure) {
+          this.failure = null;
+        }
+        continue;
+      }
+      if (now >= (this.waitEndsBy ?? Number.POSITIVE_INFINITY)) {
+        return true;
+      }
+      if (now >= until) {
+        return false;
+      }
+      await sleep(HOLD_LOOK_MS);
+    }
   }
 
   /**
@@ -2487,19 +2587,27 @@ export class PageSession {
    * Chrome's does: until that document came, the navigation ended otherwise,
    * its time is over ({@link PageSession.waitEnds}), or `until`. Where its
    * time ran out the reads that hold for it fail from now on as a timeout of
-   * its address, as Chrome's do (F235). Asks the page nothing.
+   * its address, as Chrome's do (F235). Where the navigation failed, on
+   * either engine, it goes on until the tab shows which page it is on
+   * ({@link PageSession.settleFailure}). Asks the site nothing.
    *
    * @returns whether the tab waits for no document any more, or its wait
    *   was given up; `false` when `until` came first.
    */
   private async holdForDocument(until = Number.POSITIVE_INFINITY): Promise<boolean> {
-    if (this.parts.driver.readsWaitForCommit === true) {
-      return true;
-    }
+    const native = this.parts.driver.readsWaitForCommit === true;
+    const waits = () =>
+      native || this.stale() !== null || this.waitingOn(true) !== null ? null : this.waitsFor(true);
     for (;;) {
-      const sending = this.waitsFor(true);
-      if (sending === null || this.stale() !== null || this.waitingOn(true) !== null) {
-        return true;
+      const sending = waits();
+      if (sending === null) {
+        if (!(await this.settleFailure(until))) {
+          return false;
+        }
+        if (waits() === null) {
+          return true;
+        }
+        continue;
       }
       const ends = this.waitEnds(sending);
       if (Date.now() >= ends) {
@@ -2691,9 +2799,14 @@ export class PageSession {
       this.reading.set(cut, native || hold);
       this.rearming.add(rearm);
       const committed = async () => {
-        while (this.waitsFor(true) !== null && !over) {
-          await sleep(HOLD_LOOK_MS);
-        }
+        do {
+          while (this.waitsFor(true) !== null && !over) {
+            await sleep(HOLD_LOOK_MS);
+          }
+          if (!over) {
+            await this.settleFailure();
+          }
+        } while (this.waitsFor(true) !== null && !over);
       };
       const asked = (): Promise<T> => {
         asking = true;
@@ -2704,7 +2817,7 @@ export class PageSession {
         }
       };
       const work =
-        native || !hold || this.waitsFor(true) === null
+        native || !hold || (this.waitsFor(true) === null && !this.unsettled())
           ? asked()
           : committed().then(() => {
               if (over) {
@@ -2783,6 +2896,8 @@ export class PageSession {
       this.unshown = null;
       this.waitedFor = null;
       this.loadFailed = false;
+      this.failure = null;
+      this.silent = null;
       this.tabSpent = false;
       this.listen(this.page);
       this.shown.clear();
@@ -3054,6 +3169,18 @@ export class PageSession {
         // before the next is asked. The answer of another navigation ends
         // no wait for this one (the fourth review of #112).
         this.sending = followed ? { ...this.sending, redirected: true } : null;
+        const { sending } = this;
+        if (sending !== null && !/^https?:/i.test(redirectTarget(response) ?? 'http:')) {
+          // No request follows to what is no web address, and of one Firefox
+          // hands to an app it knows (`mailto:`) its driver does not even say
+          // that it failed: the page stays, and waits for nothing (F300).
+          setTimeout(() => {
+            if (this.sending === sending) {
+              this.sending = null;
+              this.silent = asked;
+            }
+          }, SILENT_REDIRECT_MS).unref();
+        }
       }
       return;
     }
@@ -3094,6 +3221,9 @@ export class PageSession {
     this.filters = filters.filter((filter): filter is XhrCapture => filter !== null);
     this.document = newDocument();
     this.freshOnNavigation = 'never';
+    // What failed before is no page of this one's: neither the request's
+    // before, nor the page's an entry was to start from (F300).
+    this.failure = null;
   }
 
   /**
@@ -3516,6 +3646,8 @@ export class PageSession {
     this.mine();
     // Whatever failed before is left by it, with no request to say so.
     this.loadFailed = false;
+    this.failure = null;
+    this.silent = null;
     if (by === undefined) {
       // The driver is asked for the commit only, and the page itself for
       // the rest: a page that comes back out of the back/forward cache
@@ -4372,7 +4504,9 @@ export class PageSession {
     const errorDocument =
       pageless !== null ||
       isBrowserErrorPage(shown) ||
-      seenResponse === null ||
+      // A tab whose navigation failed may have shown that page since, and
+      // the state it was given for it has no answer (F300).
+      (seenResponse === null && this.failure === null) ||
       unanswering !== null
         ? null
         : await this.read<string>(READ_DOCUMENT_URI, hold).then(
@@ -5409,7 +5543,9 @@ export class PageSession {
         }
         await this.heldFor(deadline, `the element ${selector}`);
         // The browser's own error page has no element of the site's: a wait
-        // for the page fails at once, as a `goto` that met it does (F273).
+        // for the page fails at once, as a `goto` that met it does (F273),
+        // before that page is asked for an element of its own.
+        await this.failIfErrorPage();
         const appeared = page.waitForSelector(selector, {
           state: 'attached',
           timeout: Math.max(1, deadline - Date.now()),
@@ -5440,6 +5576,7 @@ export class PageSession {
           }
           await sleep(40);
         }
+        await this.settleFailure(deadline);
         await this.failIfErrorPage();
         // Its page is the one the tab was sent to, on Firefox too (F235).
         if (!(await this.loaded(deadline, true))) {
@@ -5447,6 +5584,8 @@ export class PageSession {
             `the URL matched ${glob}, and its page did not finish loading within ${timeout} ms`,
           );
         }
+        // What loaded may be the browser's page for it (F300).
+        await this.failIfErrorPage();
       },
       waitForNetworkIdle: (timeout) => page.waitForLoadState('networkidle', { timeout }),
       mark: () => this.mark(),
