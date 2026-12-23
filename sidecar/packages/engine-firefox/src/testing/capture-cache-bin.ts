@@ -10,22 +10,16 @@
  * process on loopback, reached through the test proxy that relays nothing
  * else; `kage-http`'s cache is replayed against the file.
  */
-import { execFile } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import http2 from 'node:http2';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { promisify } from 'node:util';
 
-import { ArtifactWriter, silentLog, type FingerprintDocument } from '@kage/engine-core';
 import { startTestProxy } from '@kage/engine-core/testing';
 
-import { createEngine, profilePaths } from '../index.js';
-
-const run = promisify(execFile);
+import { captureBrowser, certificate } from './capture-site.js';
 
 /** Two hosts: only on the second do the page's address and cookie change. */
 const HOSTS = ['steady.kage.test', 'moving.kage.test'] as const;
@@ -281,38 +275,12 @@ const filled = (answer: Answer, now: number): Answer =>
     ]),
   );
 
-async function certificate(dir: string): Promise<{ key: string; cert: string; ca: string }> {
-  const at = (name: string) => path.join(dir, name);
-  const ec = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes'];
-  await run('openssl', [
-    ...['req', '-x509', ...ec, '-days', '2', '-subj', '/CN=kage capture authority'],
-    ...['-keyout', at('ca.key'), '-out', at('ca.pem')],
-  ]);
-  await run('openssl', [
-    ...['req', ...ec, '-subj', `/CN=${HOSTS[0]}`],
-    ...['-keyout', at('key.pem'), '-out', at('server.csr')],
-  ]);
-  writeFileSync(
-    at('ext.cnf'),
-    `subjectAltName=${HOSTS.map((host) => `DNS:${host}`).join(',')}\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n`,
-  );
-  await run('openssl', [
-    ...['x509', '-req', '-in', at('server.csr'), '-CA', at('ca.pem'), '-CAkey', at('ca.key')],
-    ...['-CAcreateserial', '-days', '2', '-extfile', at('ext.cnf'), '-out', at('cert.pem')],
-  ]);
-  return {
-    key: readFileSync(at('key.pem'), 'utf8'),
-    cert: readFileSync(at('cert.pem'), 'utf8'),
-    ca: at('ca.pem'),
-  };
-}
-
 const outFile = process.argv[process.argv.indexOf('--out') + 1];
 if (!process.argv.includes('--out') || outFile === undefined) {
   throw new Error('missing --out');
 }
 const root = mkdtempSync(path.join(tmpdir(), 'kage-capture-cache-'));
-const tls = await certificate(root);
+const tls = await certificate(root, HOSTS);
 const visits: Visit[] = [];
 let cookie = 0;
 
@@ -386,82 +354,29 @@ const proxy = await startTestProxy({
   httpPort: 1,
   tunnels: Object.fromEntries(HOSTS.map((host) => [`${host}:443`, port])),
 });
-const engine = await createEngine({
-  personasDir: path.join(root, 'personas'),
-  allowCrossOsClaims: false,
-  gl: 'llvmpipe',
-  selftestPages: [],
-  log: silentLog,
-});
-const database = profilePaths(path.join(root, 'personas', 'capture')).userData;
-await mkdir(database, { recursive: true, mode: 0o700 });
-await run('certutil', ['-d', `sql:${database}`, '-N', '--empty-password']);
-await run('certutil', [
-  ...['-d', `sql:${database}`, '-A', '-t', 'C,,', '-n', 'kage-capture', '-i', tls.ca],
-]);
-const { fingerprint } = await engine.generatePersona({
-  seed: 'ca97c2e04f1b3d5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2',
-  claimed_os: 'windows',
-  languages: ['en-US', 'en'],
-  screen: { min_width: 1600, max_width: 1920, min_height: 900, max_height: 1080 },
-});
-const document = fingerprint as FingerprintDocument;
-const env = {
-  artifacts: new ArtifactWriter(path.join(root, 'artifacts')),
-  defaultArtifactPrefix: 'capture',
-};
+const browser = await captureBrowser(root, tls.ca, proxy);
 
-let version = '';
-const session = async (names: readonly string[]) => {
-  const context = await engine.openContext({
-    persona_id: '0199c1f2-6b7a-7c3e-9d41-00000000cafe',
-    fingerprint: document,
-    proxy: { server: proxy.server, username: proxy.username, password: proxy.password },
-    locale: 'en-US',
-    languages: ['en-US', 'en'],
-    timezone: 'UTC',
-    geolocation: null,
-    screen: document.native.screen,
-    profile_dir: 'capture',
-  });
-  version = context.browserVersion;
-  try {
+const session = (names: readonly string[]) =>
+  browser.session(async (open) => {
     for (const name of names) {
       cookie += 1;
       visits.push({ name, at: new Date().toISOString(), exchanges: [] });
       for (const host of HOSTS) {
-        const result = await context.navigate(
-          {
-            url: `https://${host}/page${host === HOSTS[1] ? `?visit=${String(cookie)}` : ''}`,
-            wait: { until: 'load' },
-            capture: {
-              ...{ dom: false, raw: false, xhr: null, console: false },
-              ...{ screenshot: null, pdf: null },
-            },
-            timeout_ms: 30_000,
-          },
-          env,
-        );
-        if (result.error !== null) {
-          throw new Error(`${name} of ${host}: ${result.error.message}`);
-        }
+        await open(`https://${host}/page${host === HOSTS[1] ? `?visit=${String(cookie)}` : ''}`);
       }
       // Longer than `max-age=1`, and than Firefox waits to write an entry.
       await sleep(7_000);
     }
-  } finally {
-    await context.close();
-  }
-};
+  });
 try {
   await session(['first', 'same_session']);
   await session(['after_restart', 'once_more']);
 } finally {
-  await engine.close();
+  await browser.close();
   await proxy.stop();
   server.close();
 }
 writeFileSync(
   outFile,
-  `${JSON.stringify({ engine: 'firefox', browser_version: version, recorded: new Date().toISOString().slice(0, 10), os: 'windows', ...summary() }, null, 1)}\n`,
+  `${JSON.stringify({ engine: 'firefox', browser_version: browser.version(), recorded: new Date().toISOString().slice(0, 10), os: 'windows', ...summary() }, null, 1)}\n`,
 );
