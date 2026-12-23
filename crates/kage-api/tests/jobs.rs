@@ -3245,7 +3245,7 @@ async fn a_flow_that_cannot_be_planned_any_more_has_its_request_ended() {
         .await;
     let named = format!("http://{NAMED}/open");
     let flow = json!({
-        "type": "flow", "level": 3,
+        "type": "flow", "level": 3, "pacing": { "profile": "patient" },
         "actions": [
             { "action": "goto", "url": Api::url("/visit/1") },
             { "action": "goto", "url": named },
@@ -3271,6 +3271,13 @@ async fn a_flow_that_cannot_be_planned_any_more_has_its_request_ended() {
             "failed",
             "expired: waiting",
             "www.led-two.test",
+        ),
+        // Nothing ends it from outside: it is taken up again and refused.
+        (
+            "cancel_requested = false",
+            "failed",
+            "validation_failed",
+            "www.led-zero.test",
         ),
     ] {
         let created = api.post(&token, "/v1/jobs", &flow).await;
@@ -3327,6 +3334,7 @@ async fn a_flow_that_cannot_be_planned_any_more_has_its_request_ended() {
         let result = api.get(&token, &format!("/v1/results/{request}")).await;
         assert_eq!(result.status, StatusCode::OK, "{:?}", result.json());
         assert_eq!(result.json()["reason"], reason, "{:?}", result.json());
+        assert_eq!(result.json()["pacing"]["applied"], "patient");
         let stored: Option<(bool, Option<String>, String, Option<String>)> = sqlx::query_as(
             "SELECT request.finished_at IS NOT NULL, request.outcome,
                     result.outcome, result.reason
@@ -3351,7 +3359,12 @@ async fn a_flow_that_cannot_be_planned_any_more_has_its_request_ended() {
     .fetch_all(api.lab.store().pool())
     .await
     .unwrap();
-    let once = ["shop.named.test", "www.led-one.test", "www.led-two.test"];
+    let once = [
+        "shop.named.test",
+        "www.led-one.test",
+        "www.led-two.test",
+        "www.led-zero.test",
+    ];
     assert_eq!(counted, once.map(|host| (host.to_owned(), 1)));
     work.stop().await;
     api.shut_down().await;
