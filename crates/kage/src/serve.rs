@@ -235,6 +235,7 @@ pub(crate) async fn run(config: Config, bind: Option<SocketAddr>) -> anyhow::Res
         domains = current.domains.domains().len(),
         pacing_profiles = current.pacing.as_map().len(),
         signature_rules = current.signatures.rules().len(),
+        consent_platforms = current.consent.platforms.len(),
         hot_reload = config.policies.hot_reload,
         "policies loaded"
     );

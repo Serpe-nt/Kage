@@ -529,6 +529,17 @@ async fn proxies_the_pool_and_the_policies_are_an_admins_to_see_and_to_act_on() 
     assert_eq!(reloaded.json()["domains"], 2);
     assert!(reloaded.json()["pacing_profiles"].as_u64().unwrap() >= 2);
     assert!(reloaded.json()["signature_rules"].as_u64().unwrap() > 0);
+    // A directory without the recognisers says so, and one that got them
+    // says how many (F314).
+    assert_eq!(reloaded.json()["consent_platforms"], 0);
+    let shipped = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../policies/consent-dialogs.yaml");
+    std::fs::copy(shipped, api.lab.policy_dir().join("consent-dialogs.yaml")).unwrap();
+    let recognising = api
+        .post(&admin, "/v1/admin/policies/reload", &json!({}))
+        .await;
+    assert_eq!(recognising.status, StatusCode::OK);
+    assert!(recognising.json()["consent_platforms"].as_u64().unwrap() > 0);
     let preview = api
         .get(&admin, "/v1/policies/domains/www.news.example")
         .await
@@ -576,6 +587,12 @@ async fn proxies_the_pool_and_the_policies_are_an_admins_to_see_and_to_act_on() 
     assert_eq!(replace["details"]["result"]["outcome"], "unsupported");
     assert_eq!(last(&events, "admin.proxy.list")["outcome"], "success");
     assert_eq!(last(&events, "admin.pool.show")["outcome"], "success");
+    // The trail keeps what each reload put in force (F314).
+    let recognised = &recognising.json()["consent_platforms"];
+    assert!(events.iter().any(|event| {
+        event["action"] == "admin.policy.reload"
+            && event["details"]["result"]["consent_platforms"] == *recognised
+    }));
     let reloads: Vec<&str> = events
         .iter()
         .filter(|event| event["action"] == "admin.policy.reload")
@@ -583,7 +600,9 @@ async fn proxies_the_pool_and_the_policies_are_an_admins_to_see_and_to_act_on() 
         .collect();
     assert_eq!(
         reloads,
-        ["success", "failure", "failure", "failure", "failure"]
+        [
+            "success", "success", "failure", "failure", "failure", "failure"
+        ]
     );
     api.shut_down().await;
 }

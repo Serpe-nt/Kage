@@ -6877,9 +6877,15 @@
         "required": [
           "domains",
           "pacing_profiles",
-          "signature_rules"
+          "signature_rules",
+          "consent_platforms"
         ],
         "properties": {
+          "consent_platforms": {
+            "type": "integer",
+            "description": "Consent platforms whose dialogs are recognised by their own markup\n(`consent-dialogs.yaml`); without the file 0, and no dialog is\nanswered.",
+            "minimum": 0
+          },
           "domains": {
             "type": "integer",
             "description": "Domains with an entry of their own.",

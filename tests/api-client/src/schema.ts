@@ -2708,6 +2708,12 @@ export interface components {
         };
         /** @description What is in force after a reload. */
         PoliciesView: {
+            /**
+             * @description Consent platforms whose dialogs are recognised by their own markup
+             *     (`consent-dialogs.yaml`); without the file 0, and no dialog is
+             *     answered.
+             */
+            consent_platforms: number;
             /** @description Domains with an entry of their own. */
             domains: number;
             /** @description Pacing profiles. */
