@@ -371,6 +371,13 @@ version's date is the day, in UTC, its tag was made.
   token: what the SSRF guard refuses of a browser's page, its redirects
   and a flow's pages, and at `debug` a page of a crawl that `robots.txt`
   disallows.
+- **A sidecar that refuses an import whole no longer costs level 1's new
+  cookies.** When a sidecar answered `invalid_request` to the cookies level 1
+  hands over, Kage took them for sent, and a cookie the browser had never held
+  was not offered again. It is now, before the next page. A cookie whose path
+  is longer than 2,048 characters (one without a `Path`, set by a page with
+  such an address) made the sidecar refuse every other with it: it stays with
+  level 1.
 
 ## [2.2.0] - 2026-12-23
 

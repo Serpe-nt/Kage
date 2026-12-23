@@ -290,6 +290,9 @@ pub struct SidecarState {
     pub refuses_import: bool,
     /// Whether an import is refused `context_busy`, though an export is not.
     pub import_busy: bool,
+    /// Whether an import is refused `invalid_request`: a sidecar whose
+    /// contract does not know what it was sent.
+    pub import_invalid: bool,
     /// Whether an import does its work and its answer is lost on the way.
     pub loses_import_answer: bool,
     /// Whether an import refuses each cookie that expired and takes the
@@ -566,6 +569,22 @@ impl Respond for SidecarResponder {
                 answer
             }
             ("POST", "state/import") if state.refuses_import => ResponseTemplate::new(500),
+            // The contract bounds a cookie's path, as the sidecar does.
+            ("POST", "state/import")
+                if state.import_invalid
+                    || body["cookies"].as_array().is_some_and(|cookies| {
+                        cookies.iter().any(|cookie| {
+                            cookie["path"]
+                                .as_str()
+                                .is_some_and(|path| path.len() > 2048)
+                        })
+                    }) =>
+            {
+                ResponseTemplate::new(400).set_body_json(json!({
+                    "code": "invalid_request",
+                    "message": "cookies.0: refused",
+                }))
+            }
             ("POST", "state/import") => {
                 let cookies = body["cookies"].as_array().cloned().unwrap_or_default();
                 let (refused, cookies): (Vec<Value>, Vec<Value>) = cookies
@@ -624,6 +643,7 @@ impl MockSidecar {
             stalled: false,
             refuses_import: false,
             import_busy: false,
+            import_invalid: false,
             loses_import_answer: false,
             refuses_expired: false,
             contexts: BTreeMap::new(),

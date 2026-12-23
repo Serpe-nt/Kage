@@ -425,6 +425,8 @@ async fn a_flow_refused_before_its_first_step_is_a_refusal_like_any_other() {
 
     let invalid = client.flow(context(), &request).await.unwrap_err();
     assert_eq!(invalid.code(), Some(ErrorCode::InvalidRequest));
+    // Each was refused before anything began.
+    assert!(busy.was_not_done() && gone.was_not_done() && invalid.was_not_done());
 
     let gateway = client.flow(context(), &request).await.unwrap_err();
     assert!(

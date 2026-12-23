@@ -126,12 +126,15 @@ impl BrowserError {
     }
 
     /// Whether the operation certainly did nothing: the request was never
-    /// sent, or refused before anything began.
+    /// sent, or refused before anything began
+    /// ([`Self::is_invalid_request`] among them).
     pub const fn was_not_done(&self) -> bool {
         matches!(self, Self::Setup(_) | Self::Connect { .. })
             || matches!(
                 self.code(),
-                Some(ErrorCode::ContextBusy | ErrorCode::ContextNotFound)
+                Some(
+                    ErrorCode::ContextBusy | ErrorCode::ContextNotFound | ErrorCode::InvalidRequest
+                )
             )
     }
 
