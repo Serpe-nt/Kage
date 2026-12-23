@@ -976,10 +976,11 @@ image `kage-dev:m11` stays for M12. No live check was run.
   all-or-nothing replay of an identical crawl is the stealth-neutral way
   to serve it.
 - **F53 (M13, observe; a redirect's target is checked since
-  [Serpe-nt/Kage#124](https://github.com/Serpe-nt/Kage/pull/124)):** `Crawl-delay` is a floor per persona and host,
+  [Serpe-nt/Kage#124](https://github.com/Serpe-nt/Kage/pull/124), every document a tab reaches since [Serpe-nt/Kage#141](https://github.com/Serpe-nt/Kage/pull/141), and
+  a request asks for five files of where it was led at most since [Serpe-nt/Kage#144](https://github.com/Serpe-nt/Kage/pull/144)):**
+  `Crawl-delay` is a floor per persona and host,
   not per site; two visitors of one site may land closer than the delay
-  from two addresses. A redirect's target is not checked against
-  `robots.txt`. A fetch that ends `robots_denied` costs a page of the
+  from two addresses. A fetch that ends `robots_denied` costs a page of the
   daily budget. Thin content keeps a page out of the cache only when
   `extract` was asked for. Under `report`, a page already queued when
   the scout was chosen can still go to the scout (closed under
@@ -2904,6 +2905,67 @@ What the round's fixes, reviews and runs found:
 - **F291 (low, fixed after 2.1.0):** the test of F59 wanted 24 drawn
   dwells to be 24 different milliseconds, which two of them are not in
   about one run of fifty, and failed so on CI. It allows two repeats now.
+- **F292 (low, what a site sees; the owner decided on 2026-12-22: "Close
+  it like a person"):** on Firefox a click on `<input type=file>` opens the
+  browser's own dialog, which is modal and stays: later clicks and typed
+  text of the flow do not reach the page, though the steps say `ok`, nor
+  the page after a navigation in the same tab. After a short pause Kage is
+  to cancel it, and the page may hear `cancel`, as it does of a person.
+  Built after [Serpe-nt/Kage#139](https://github.com/Serpe-nt/Kage/pull/139).
+- **F293 (low, by reading):** a page that opens a tab at an address longer
+  than 8192 characters can break the answer of its flow, as
+  `unanswered_url` did until [Serpe-nt/Kage#142](https://github.com/Serpe-nt/Kage/pull/142): `opened_tabs` takes no longer
+  one, and `openedTabs()` passes it on as it is.
+- **F294 (low):** the tests `cli.rs` and `key_cli.rs` give `kage serve` a
+  port that was free a moment before, and do not say so when it is taken
+  meanwhile. `proxy_cli.rs` does since [Serpe-nt/Kage#142](https://github.com/Serpe-nt/Kage/pull/142).
+- **F296 (low, fixed by [Serpe-nt/Kage#143](https://github.com/Serpe-nt/Kage/pull/143)):** a persona's first virtual display was
+  given 10 seconds, which a machine that reads its libraries for the first
+  time can need; one more is started now, on another number.
+- **F297 (the owner's to decide):** the browsers' half of F90. A scout in a
+  browser whose request for `robots.txt` is answered `304` with nothing
+  kept does not ask a second time, since the site would see it.
+- **F305 (low, being looked at):** after a `304` to a request that asked for
+  no revalidation, Firefox's result reports the kept page, and the tab
+  shows none.
+
+The release review of the server (2026-12-22, `66c5aafe` against 2.1.0)
+and what came of it, all by [Serpe-nt/Kage#144](https://github.com/Serpe-nt/Kage/pull/144) where it says fixed:
+
+- **F306 (high, fixed):** the `headers` of a crawl's `defaults` went to
+  every page the crawl found. A page whose origin is no seed's gets only
+  those known to carry no credential.
+- **F307 (the owner's to decide):** at level 0 a redirect to another origin
+  takes along every header of the caller's but `Cookie` and
+  `Authorization`; level 1 takes only those known to carry no credential.
+- **F308 (documented):** the values of a caller's other headers are kept
+  readable with the stored request. The runbook says so.
+- **rel-01 (high, fixed by [Serpe-nt/Kage#143](https://github.com/Serpe-nt/Kage/pull/143)):** level 1 took a caller's
+  `Authorization`.
+- **rel-02 (high, fixed):** a Firefox persona's browser was given its http
+  jar's copy of its own cookies before every page. It is given only what
+  level 1 changed, where it still holds what level 1 went on from
+  (migration 0024).
+- **F309, F310 and F312 (medium, the documents fixed):** the way to 2.2 and
+  back. **Left of F310:** a sidecar of an older contract is named nowhere,
+  and a warm-up visit it refuses counts as made.
+- **F311 (medium, fixed):** an emptied `consent-dialogs.yaml` turned every
+  answer off on a reload.
+- **F313 (low, the owner's to decide):** after a redirect to another host
+  the consent answer of the host that was asked applies, not the one the
+  other site's policy names.
+- **F314 (low):** the start log and the reload's answer do not say how many
+  consent platforms are known.
+- **F315 (low):** a Firefox persona stored on an older major ends level 1
+  as `level_unavailable`, though it gains level 1 once its browser opens.
+- **F316 (low):** the advisory reads all waiting items of a key at every
+  fetch above level 0 (64 ms for 100 000 of them).
+- **F317 (low):** a site's scout that a browser led to a page of the site
+  can stay its scout after a crash, and in a flow.
+- **F318 (low):** four log lines write a whole address where the origin is
+  promised.
+- **F320 (low):** a batch or a crawl can notice its `deadline` up to five
+  minutes late.
 
 ---
 
@@ -3030,15 +3092,22 @@ every F number on 2026-12-21 corrected it:
    - [Serpe-nt/Kage#138](https://github.com/Serpe-nt/Kage/pull/138), with [Serpe-nt/Kage#131](https://github.com/Serpe-nt/Kage/pull/131) in it: consent dialogs (F89, ADR 0018, D56);
      level 1 for Firefox with F30 and F18 (ADR 0017, D55), and its patch
      of BoringSSL (ADR 0022).
+   - [Serpe-nt/Kage#140](https://github.com/Serpe-nt/Kage/pull/140): F288 and F291.
+   - [Serpe-nt/Kage#141](https://github.com/Serpe-nt/Kage/pull/141): F53's second part. Kage judges the documents a tab reaches
+     by a script, too, and a crawl does not go back in a tab over an
+     address it may not ask for (contract 1.11.0).
+   - [Serpe-nt/Kage#142](https://github.com/Serpe-nt/Kage/pull/142): what the last reviews of [Serpe-nt/Kage#141](https://github.com/Serpe-nt/Kage/pull/141) found.
+   - [Serpe-nt/Kage#143](https://github.com/Serpe-nt/Kage/pull/143): rel-01 and F296.
 2. **In flight:**
+   - [Serpe-nt/Kage#144](https://github.com/Serpe-nt/Kage/pull/144): what the release review found (F306, F309 to F312, rel-02),
+     F300, and F53's limit of five files. 2.2.0 is released once it is in
+     and both release reviews, of the server and of the browsers, have
+     tested again.
    - [Serpe-nt/Kage#139](https://github.com/Serpe-nt/Kage/pull/139): F282 (ADR 0021, D59). The owner allowed a third driver
      statement on 2026-12-22 ("Add the statement"), and then had it wait:
      where a page opens a window that closes as it loads, the page heard
      nothing of it once in about 45 openings, which a stock Firefox never
-     showed ("Close the gap first").
-   - F53's second part: Kage judges the documents a tab reaches by a
-     script, too, and a crawl does not go back in a tab over an address it
-     may not ask for (contract 1.11.0).
+     showed ("Close the gap first"). 2.2.0 does not wait for it.
 3. **What the field campaign found:**
    - **F89 (done):** the behaviour engine answers a consent dialog by hand
      before its first scroll:
@@ -3063,18 +3132,19 @@ every F number on 2026-12-21 corrected it:
        signatures read. The classifier test
        `a_page_whose_head_outgrows_a_mebibyte_is_judged_by_its_body`
        pins the 1 MiB soft-block verdict that F88 replaces.
-4. **Wave 2, after wave 1's lanes free the machine:**
+4. **Wave 2, in work since 2026-12-22, merged after 2.2.0:**
    - The http path: F26 (its cache is used now, and lost at a restart) and
      F32.
-   - What F277 and F278 leave open, and F290.
+   - What F277 and F278 leave open, F290, F292, F293 and F305.
    - Chromium downloads and results: F225, F260, F231, F266, and F285's
      `Tab` into the address bar.
    - The self-test and the generator: F23, F77 and F63.
-   - Jobs and the scheduler: F268, F283, F289, F40, F88, F230, F285's parts
-     in Rust, and F90's second half.
+   - Jobs and the scheduler: F268, F283, F289, F40, F88, F230, F317, F320,
+     F285's parts in Rust, and F90's second half.
+   - What the release review leaves: F310's rest, F314, F315, F316 and F318.
    - Proxies: F70, F72, F73 and F74.
    - CI, the harness and the documents:
-     - F284, F78, F84, F275 and F94;
+     - F284, F78, F84, F275, F94 and F294;
      - F13's end-to-end run of the compose `echo` profile;
      - F199's check of the Jaeger pin;
      - F25's documented spread.
