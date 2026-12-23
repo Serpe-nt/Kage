@@ -39,28 +39,24 @@
 //!   half-way is a tell and wastes the connection. Each asset and the page
 //!   as a whole have a byte limit.
 //! - **Cache.** A returning visitor has these assets cached. The client
-//!   keeps, in memory, each asset's validators and how long it stays fresh
+//!   keeps each asset's validators and how long it stays fresh
 //!   (`Cache-Control`, `Expires`, or a tenth of its age as browsers
 //!   estimate). A fresh asset is not asked for again; a stale one is
-//!   revalidated with `If-None-Match` or `If-Modified-Since`. The cache is
-//!   lost at a restart, which looks like a cleared cache.
+//!   revalidated with `If-None-Match` or `If-Modified-Since`. A persona's
+//!   cache outlives a restart ([`crate::asset_cache`], F26).
 //!
 //! A failing asset never fails the fetch. The header values of asset
 //! requests (their `Accept`, `Priority` and order) are written from
 //! published captures and are confirmed when M4 and M5 record the real
 //! browsers.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use futures_util::StreamExt;
-use http::header::{
-    CACHE_CONTROL, ETAG, EXPIRES, HeaderMap, HeaderName, HeaderValue, IF_MODIFIED_SINCE,
-    IF_NONE_MATCH, LAST_MODIFIED, LOCATION,
-};
+use http::header::LOCATION;
 use http::{Method, StatusCode};
 use kage_core::config::SubresourceScope;
 use kage_core::seed::Seed;
@@ -69,8 +65,8 @@ use kage_core::urlnorm::join_in;
 use tokio::time::Instant;
 use url::Url;
 
+use crate::asset_cache::CacheDecision;
 use crate::client::HttpClient;
-use crate::cookies::parse_http_date;
 use crate::fetch::{Fetched, Guard, Outgoing, check_target_addresses, read_body};
 use crate::headers::{CallerHeaders, FetchSite, RequestKind};
 use crate::site;
@@ -83,15 +79,6 @@ const ASSET_REDIRECTS: usize = 3;
 
 /// Longest the assets of one page may take together.
 const ASSETS_TIMEOUT: Duration = Duration::from_secs(20);
-
-/// Most assets the freshness cache remembers.
-const CACHE_ENTRIES: usize = 4096;
-
-/// Longest an asset is taken as fresh, whatever it claims.
-const MAX_FRESH: Duration = Duration::from_hours(365 * 24);
-
-/// Longest an asset without an expiry is taken as fresh by its age.
-const MAX_HEURISTIC_FRESH: Duration = Duration::from_hours(24);
 
 /// The contents of these elements are text, not markup.
 const RAW_TEXT: [&str; 9] = [
@@ -359,170 +346,6 @@ pub(crate) fn plan(
     (assets, if max == 0 { None } else { icon })
 }
 
-#[derive(Debug, Clone)]
-struct CacheEntry {
-    etag: Option<HeaderValue>,
-    last_modified: Option<HeaderValue>,
-    /// `None`: stored, but to be revalidated every time.
-    fresh_until: Option<DateTime<Utc>>,
-    stored_at: DateTime<Utc>,
-}
-
-/// What the client remembers about assets it has fetched: their validators
-/// and how long they stay fresh. Never a body.
-#[derive(Debug, Default)]
-pub struct AssetCache {
-    entries: Mutex<HashMap<String, CacheEntry>>,
-}
-
-/// What to do about an asset, given the cache.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum CacheDecision {
-    /// Still fresh: a browser would not ask.
-    Fresh,
-    /// Ask, with these validators.
-    Revalidate(Vec<(HeaderName, HeaderValue)>),
-    /// Never seen, or not cacheable: ask plainly.
-    Fetch,
-}
-
-fn cache_directives(headers: &HeaderMap) -> Vec<String> {
-    headers
-        .get_all(CACHE_CONTROL)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(','))
-        .map(|directive| directive.trim().to_ascii_lowercase())
-        .filter(|directive| !directive.is_empty())
-        .collect()
-}
-
-impl AssetCache {
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, CacheEntry>> {
-        self.entries.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn decide(&self, url: &Url, now: DateTime<Utc>) -> CacheDecision {
-        let entries = self.lock();
-        let Some(entry) = entries.get(url.as_str()) else {
-            return CacheDecision::Fetch;
-        };
-        if entry.fresh_until.is_some_and(|until| until > now) {
-            return CacheDecision::Fresh;
-        }
-        let mut validators = Vec::new();
-        if let Some(etag) = &entry.etag {
-            validators.push((IF_NONE_MATCH, etag.clone()));
-        }
-        if let Some(last_modified) = &entry.last_modified {
-            validators.push((IF_MODIFIED_SINCE, last_modified.clone()));
-        }
-        if validators.is_empty() {
-            CacheDecision::Fetch
-        } else {
-            CacheDecision::Revalidate(validators)
-        }
-    }
-
-    /// Records what a `200` or `304` response says about an asset.
-    fn record(&self, url: &Url, status: StatusCode, headers: &HeaderMap, now: DateTime<Utc>) {
-        let directives = cache_directives(headers);
-        let has = |name: &str| directives.iter().any(|directive| directive == name);
-        let mut entries = self.lock();
-        if has("no-store") {
-            entries.remove(url.as_str());
-            return;
-        }
-        let previous = entries.get(url.as_str()).cloned();
-        let (etag, last_modified) = if status == StatusCode::NOT_MODIFIED {
-            // A 304 may repeat the validators or leave them out.
-            (
-                headers
-                    .get(ETAG)
-                    .cloned()
-                    .or_else(|| previous.as_ref().and_then(|entry| entry.etag.clone())),
-                headers.get(LAST_MODIFIED).cloned().or_else(|| {
-                    previous
-                        .as_ref()
-                        .and_then(|entry| entry.last_modified.clone())
-                }),
-            )
-        } else {
-            (
-                headers.get(ETAG).cloned(),
-                headers.get(LAST_MODIFIED).cloned(),
-            )
-        };
-        let max_age = directives.iter().find_map(|directive| {
-            directive
-                .strip_prefix("max-age=")
-                .and_then(|seconds| seconds.trim_matches('"').parse::<u64>().ok())
-        });
-        let date = |name: HeaderName| {
-            headers
-                .get(name)
-                .and_then(|value| value.to_str().ok())
-                .and_then(parse_http_date)
-        };
-        let lifetime = if has("no-cache") {
-            None
-        } else if has("immutable") {
-            Some(MAX_FRESH)
-        } else if let Some(seconds) = max_age {
-            Some(Duration::from_secs(seconds).min(MAX_FRESH))
-        } else if let Some(expires) = date(EXPIRES) {
-            Some(
-                (expires - now)
-                    .to_std()
-                    .unwrap_or(Duration::ZERO)
-                    .min(MAX_FRESH),
-            )
-        } else {
-            // No expiry given: browsers take a tenth of the asset's age.
-            date(LAST_MODIFIED)
-                .and_then(|modified| (now - modified).to_std().ok())
-                .map(|age| (age / 10).min(MAX_HEURISTIC_FRESH))
-        };
-        let fresh_until = lifetime
-            .filter(|lifetime| !lifetime.is_zero())
-            .and_then(|lifetime| chrono::Duration::from_std(lifetime).ok())
-            .and_then(|lifetime| now.checked_add_signed(lifetime));
-        if fresh_until.is_none() && etag.is_none() && last_modified.is_none() {
-            // Nothing to be fresh by and nothing to revalidate with.
-            entries.remove(url.as_str());
-            return;
-        }
-        if entries.len() >= CACHE_ENTRIES
-            && !entries.contains_key(url.as_str())
-            && let Some(oldest) = entries
-                .iter()
-                .min_by_key(|(_, entry)| entry.stored_at)
-                .map(|(key, _)| key.clone())
-        {
-            entries.remove(&oldest);
-        }
-        entries.insert(
-            url.as_str().to_owned(),
-            CacheEntry {
-                etag,
-                last_modified,
-                fresh_until,
-                stored_at: now,
-            },
-        );
-    }
-
-    /// How many assets the cache remembers.
-    pub fn len(&self) -> usize {
-        self.lock().len()
-    }
-
-    /// Whether the cache remembers nothing.
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-}
-
 /// What became of one asset.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssetRecord {
@@ -587,34 +410,58 @@ impl AssetRun<'_> {
             revalidated: false,
             error: None,
         };
-        let conditional = match self.client.assets.decide(&asset.url, Utc::now()) {
-            CacheDecision::Fresh => {
-                record.from_cache = true;
-                return record;
-            }
-            CacheDecision::Revalidate(validators) => {
-                record.revalidated = true;
-                validators
-            }
-            CacheDecision::Fetch => Vec::new(),
-        };
-        if let Err(error) = self.request(&asset, &conditional, &mut record).await {
+        if let Err(error) = self.request(&asset, &mut record).await {
             record.error = Some(error);
         }
         record
     }
 
-    async fn request(
-        &self,
-        asset: &Asset,
-        conditional: &[(HeaderName, HeaderValue)],
-        record: &mut AssetRecord,
-    ) -> Result<(), String> {
+    fn is_the_pages_own(&self, url: &Url) -> bool {
+        match self.client.settings.subresources.scope {
+            SubresourceScope::SameSite => site::same_site(self.document, url),
+            SubresourceScope::SameOrigin => site::same_origin(self.document, url),
+        }
+    }
+
+    /// Asks for the asset and for what it redirects to, each address by what
+    /// the cache has of that address.
+    async fn request(&self, asset: &Asset, record: &mut AssetRecord) -> Result<(), String> {
         let started = Instant::now();
         let caller = CallerHeaders::none();
         let mut url = asset.url.clone();
         let mut site = FetchSite::between(self.document, &url);
         for _ in 0..=ASSET_REDIRECTS {
+            let mut outgoing = Outgoing {
+                kind: asset.kind,
+                method: &Method::GET,
+                url: &url,
+                site,
+                referrer: Some(self.document),
+                opaque_origin: false,
+                credentials: true,
+                body: None,
+                caller: &caller,
+                conditional: &[],
+                started,
+                deadline: self.deadline,
+            };
+            let mut sent = self
+                .client
+                .carried(&outgoing)
+                .map_err(|error| error.to_string())?;
+            let conditional = match self.client.assets.decide(&url, &sent, Utc::now()) {
+                CacheDecision::Fresh => {
+                    record.from_cache = true;
+                    return Ok(());
+                }
+                CacheDecision::Revalidate(validators) => {
+                    record.revalidated = true;
+                    validators
+                }
+                CacheDecision::Fetch => Vec::new(),
+            };
+            outgoing.conditional = &conditional;
+            sent.extend(conditional.iter().cloned());
             if let Guard::Target(policy) = self.guard {
                 let target = check_url(&url, policy).map_err(|denial| denial.to_string())?;
                 // Under `resolve_on_host` an asset's name is resolved before
@@ -627,26 +474,21 @@ impl AssetRun<'_> {
             }
             let incoming = self
                 .client
-                .send(Outgoing {
-                    kind: asset.kind,
-                    method: &Method::GET,
-                    url: &url,
-                    site,
-                    referrer: Some(self.document),
-                    opaque_origin: false,
-                    credentials: true,
-                    body: None,
-                    caller: &caller,
-                    conditional,
-                    started,
-                    deadline: self.deadline,
-                })
+                .send(outgoing)
                 .await
                 .map_err(|error| error.to_string())?;
             self.requests.fetch_add(1, Ordering::Relaxed);
             let status = incoming.response.status();
             let headers = incoming.response.headers().clone();
             record.status = Some(status.as_u16());
+            let remember = || {
+                (self.client.assets).record(&url, &sent, status, &headers, Utc::now());
+            };
+            let has_asset = status == StatusCode::OK || status == StatusCode::NOT_MODIFIED;
+            if !has_asset {
+                // Whatever its body: what was remembered goes.
+                remember();
+            }
 
             let each = self.client.settings.subresources.max_bytes_each;
             let allowance = each.min(self.budget.load(Ordering::Relaxed));
@@ -670,21 +512,15 @@ impl AssetRun<'_> {
                 .filter(|_| status != StatusCode::NOT_MODIFIED)
                 .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned());
             let Some(location) = location else {
-                if status == StatusCode::OK || status == StatusCode::NOT_MODIFIED {
-                    self.client
-                        .assets
-                        .record(&asset.url, status, &headers, Utc::now());
+                if has_asset {
+                    remember();
                 }
                 return Ok(());
             };
             let next = url
                 .join(location.trim())
                 .map_err(|_| "redirected to something that is not a URL".to_owned())?;
-            let stays = match self.client.settings.subresources.scope {
-                SubresourceScope::SameSite => site::same_site(self.document, &next),
-                SubresourceScope::SameOrigin => site::same_origin(self.document, &next),
-            };
-            if !stays {
+            if !self.is_the_pages_own(&next) {
                 return Err("redirected to another site".to_owned());
             }
             site = site.after_redirect(Some(self.document), &next);
@@ -776,21 +612,14 @@ impl HttpClient {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{DateTime, Duration, TimeZone, Utc};
-    use http::StatusCode;
-    use http::header::{HeaderMap, HeaderName, HeaderValue};
     use kage_core::config::SubresourceScope;
     use url::Url;
 
-    use super::{Asset, AssetCache, CacheDecision, Discovered, plan, scan};
+    use super::{Asset, Discovered, plan, scan};
     use crate::headers::RequestKind;
 
     fn url(text: &str) -> Url {
         Url::parse(text).unwrap()
-    }
-
-    fn now() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 10, 9, 12, 0, 0).unwrap()
     }
 
     fn style(href: &str) -> (RequestKind, String) {
@@ -1066,208 +895,6 @@ mod tests {
                 kind: RequestKind::Style,
                 url: url("http://site.kage.test/a.css")
             }]
-        );
-    }
-
-    fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
-        let mut map = HeaderMap::new();
-        for (name, value) in pairs {
-            map.append(
-                HeaderName::from_bytes(name.as_bytes()).unwrap(),
-                HeaderValue::from_str(value).unwrap(),
-            );
-        }
-        map
-    }
-
-    #[test]
-    fn a_fresh_asset_is_not_asked_for_again_and_a_stale_one_is_revalidated() {
-        let cache = AssetCache::default();
-        let asset = url("https://www.example.org/css/main.css");
-        assert_eq!(cache.decide(&asset, now()), CacheDecision::Fetch);
-        assert!(cache.is_empty());
-
-        cache.record(
-            &asset,
-            StatusCode::OK,
-            &headers(&[
-                ("cache-control", "public, max-age=600"),
-                ("etag", "\"v1\""),
-                ("last-modified", "Mon, 05 Oct 2026 08:00:00 GMT"),
-            ]),
-            now(),
-        );
-        assert_eq!(cache.len(), 1);
-        assert_eq!(
-            cache.decide(&asset, now() + Duration::seconds(599)),
-            CacheDecision::Fresh
-        );
-
-        let stale = cache.decide(&asset, now() + Duration::seconds(600));
-        let CacheDecision::Revalidate(validators) = stale else {
-            panic!("a stale asset with validators is revalidated, got {stale:?}");
-        };
-        assert_eq!(
-            validators,
-            [
-                (
-                    http::header::IF_NONE_MATCH,
-                    HeaderValue::from_static("\"v1\"")
-                ),
-                (
-                    http::header::IF_MODIFIED_SINCE,
-                    HeaderValue::from_static("Mon, 05 Oct 2026 08:00:00 GMT")
-                ),
-            ]
-        );
-
-        // A 304 without validators keeps the old ones and renews freshness.
-        let later = now() + Duration::seconds(700);
-        cache.record(
-            &asset,
-            StatusCode::NOT_MODIFIED,
-            &headers(&[("cache-control", "max-age=60")]),
-            later,
-        );
-        assert_eq!(
-            cache.decide(&asset, later + Duration::seconds(30)),
-            CacheDecision::Fresh
-        );
-        assert!(matches!(
-            cache.decide(&asset, later + Duration::seconds(61)),
-            CacheDecision::Revalidate(validators) if validators.len() == 2
-        ));
-    }
-
-    #[test]
-    fn freshness_follows_the_response_headers_the_way_a_browser_reads_them() {
-        let asset = url("https://www.example.org/js/app.js");
-        let fresh_for = |pairs: &[(&str, &str)]| -> Option<i64> {
-            let cache = AssetCache::default();
-            cache.record(&asset, StatusCode::OK, &headers(pairs), now());
-            let entries = cache.lock();
-            entries
-                .get(asset.as_str())
-                .and_then(|entry| entry.fresh_until)
-                .map(|until| (until - now()).num_seconds())
-        };
-
-        assert_eq!(fresh_for(&[("cache-control", "max-age=3600")]), Some(3600));
-        assert_eq!(
-            fresh_for(&[("cache-control", "public, immutable")]),
-            Some(365 * 24 * 3600)
-        );
-        assert_eq!(
-            fresh_for(&[("cache-control", "max-age=99999999999")]),
-            Some(365 * 24 * 3600)
-        );
-        assert_eq!(
-            fresh_for(&[("expires", "Fri, 09 Oct 2026 13:00:00 GMT")]),
-            Some(3600)
-        );
-        // max-age wins over Expires.
-        assert_eq!(
-            fresh_for(&[
-                ("cache-control", "max-age=60"),
-                ("expires", "Fri, 09 Oct 2026 13:00:00 GMT")
-            ]),
-            Some(60)
-        );
-        // No expiry: a tenth of the age, at most a day.
-        assert_eq!(
-            fresh_for(&[("last-modified", "Fri, 09 Oct 2026 02:00:00 GMT")]),
-            Some(3600)
-        );
-        assert_eq!(
-            fresh_for(&[("last-modified", "Fri, 09 Oct 2020 02:00:00 GMT")]),
-            Some(24 * 3600)
-        );
-        // To be revalidated every time, but remembered.
-        assert_eq!(
-            fresh_for(&[("cache-control", "no-cache"), ("etag", "\"a\"")]),
-            None
-        );
-        assert_eq!(
-            fresh_for(&[("cache-control", "max-age=0"), ("etag", "\"a\"")]),
-            None
-        );
-        assert_eq!(
-            fresh_for(&[
-                ("expires", "Thu, 01 Jan 1970 00:00:00 GMT"),
-                ("etag", "\"a\"")
-            ]),
-            None
-        );
-    }
-
-    #[test]
-    fn what_cannot_be_reused_is_not_remembered() {
-        let cache = AssetCache::default();
-        let asset = url("https://www.example.org/js/app.js");
-
-        // Nothing to be fresh by and nothing to revalidate with.
-        cache.record(&asset, StatusCode::OK, &headers(&[]), now());
-        assert!(cache.is_empty());
-        cache.record(
-            &asset,
-            StatusCode::OK,
-            &headers(&[("cache-control", "no-cache")]),
-            now(),
-        );
-        assert!(cache.is_empty());
-
-        cache.record(
-            &asset,
-            StatusCode::OK,
-            &headers(&[("etag", "\"a\"")]),
-            now(),
-        );
-        assert_eq!(cache.len(), 1);
-        assert!(matches!(
-            cache.decide(&asset, now()),
-            CacheDecision::Revalidate(_)
-        ));
-        // no-store forgets what was there.
-        cache.record(
-            &asset,
-            StatusCode::OK,
-            &headers(&[("cache-control", "no-store"), ("etag", "\"b\"")]),
-            now(),
-        );
-        assert!(cache.is_empty());
-        assert_eq!(cache.decide(&asset, now()), CacheDecision::Fetch);
-    }
-
-    #[test]
-    fn the_cache_forgets_its_oldest_entry_when_it_is_full() {
-        let cache = AssetCache::default();
-        let fresh = headers(&[("cache-control", "max-age=600")]);
-        for index in 0..super::CACHE_ENTRIES {
-            cache.record(
-                &url(&format!("https://www.example.org/a{index}.js")),
-                StatusCode::OK,
-                &fresh,
-                now() + Duration::seconds(i64::try_from(index).unwrap()),
-            );
-        }
-        assert_eq!(cache.len(), super::CACHE_ENTRIES);
-
-        let later = now() + Duration::hours(1);
-        cache.record(
-            &url("https://www.example.org/new.js"),
-            StatusCode::OK,
-            &fresh,
-            later,
-        );
-
-        assert_eq!(cache.len(), super::CACHE_ENTRIES);
-        assert_eq!(
-            cache.decide(&url("https://www.example.org/a0.js"), now()),
-            CacheDecision::Fetch
-        );
-        assert_eq!(
-            cache.decide(&url("https://www.example.org/new.js"), later),
-            CacheDecision::Fresh
         );
     }
 

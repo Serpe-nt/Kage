@@ -5,7 +5,7 @@
 
 mod common;
 
-use chrono::{Duration, NaiveDate};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use common::{TestDb, now};
 use kage_core::alert::{Alert, AlertKind, AlertSeverity};
 use kage_core::domain::{
@@ -27,8 +27,9 @@ use kage_core::secret::SealedSecret;
 use kage_core::seed::Seed;
 use kage_store::StoreError;
 use kage_store::repo::{
-    BrowserUpgrade, HeldPersona, Inserted, KeptFrom, Lease, OpenOfKey, ResponseCacheEntry,
-    RobotsCacheEntry, Upgraded,
+    BrowserUpgrade, HeldPersona, HttpAsset, Inserted, KeptFrom, Lease, MAX_ASSET_BYTES,
+    MAX_ASSET_VALIDATOR_BYTES, MAX_ASSETS, OpenOfKey, ResponseCacheEntry, RobotsCacheEntry,
+    Upgraded,
 };
 
 // One proxy followed through its whole life: each step needs the one before.
@@ -1308,7 +1309,7 @@ async fn audit_events_older_than_the_retention_are_swept_in_batches() {
     let db = TestDb::migrated().await;
     let audit = db.store.audit_events();
     let cutoff = now() - Duration::days(400);
-    let event = |at: chrono::DateTime<chrono::Utc>| AuditEvent {
+    let event = |at: DateTime<Utc>| AuditEvent {
         id: AuditEventId::new(),
         at,
         actor: AuditActor::Cli,
@@ -2421,7 +2422,7 @@ async fn a_site_has_one_scout_and_everybody_else_who_asked_it_is_a_reader() {
         .set("example.org", scout.id, at + Duration::hours(3))
         .await
         .unwrap();
-    let since: chrono::DateTime<chrono::Utc> =
+    let since: DateTime<Utc> =
         sqlx::query_scalar("SELECT since FROM site_scouts WHERE site = 'example.org'")
             .fetch_one(db.store.pool())
             .await
@@ -2940,16 +2941,18 @@ async fn the_operator_lists_and_clears_jars_by_proxy_and_domain() {
     // Both: one domain in one jar.
     assert_eq!(
         cookies
-            .delete_matching(Some(second.id), Some("www.example.org"))
+            .clear(Some(second.id), Some("www.example.org"))
             .await
-            .unwrap(),
+            .unwrap()
+            .cookies,
         0
     );
     assert_eq!(
         cookies
-            .delete_matching(Some(first.id), Some("example.org"))
+            .clear(Some(first.id), Some("example.org"))
             .await
-            .unwrap(),
+            .unwrap()
+            .cookies,
         1
     );
     assert_eq!(cookies.count(second.id).await.unwrap(), 2);
@@ -2960,9 +2963,10 @@ async fn the_operator_lists_and_clears_jars_by_proxy_and_domain() {
         .unwrap();
     assert_eq!(
         cookies
-            .delete_matching(None, Some("example.org"))
+            .clear(None, Some("example.org"))
             .await
-            .unwrap(),
+            .unwrap()
+            .cookies,
         2
     );
     assert_eq!(
@@ -2977,10 +2981,7 @@ async fn the_operator_lists_and_clears_jars_by_proxy_and_domain() {
     );
     // One proxy's whole jar.
     assert_eq!(
-        cookies
-            .delete_matching(Some(second.id), None)
-            .await
-            .unwrap(),
+        cookies.clear(Some(second.id), None).await.unwrap().cookies,
         1
     );
     assert_eq!(cookies.list_jars(None, None, false).await.unwrap(), []);
@@ -3110,10 +3111,7 @@ async fn the_changes_of_a_jar_live_and_die_with_its_cookies() {
         changes[..1]
     );
     write().await.unwrap();
-    cookies
-        .delete_matching(None, Some("example.org"))
-        .await
-        .unwrap();
+    cookies.clear(None, Some("example.org")).await.unwrap();
     assert_eq!(
         cookies.changes(proxy.id, persona).await.unwrap(),
         changes[..1]
@@ -3124,6 +3122,277 @@ async fn the_changes_of_a_jar_live_and_die_with_its_cookies() {
     write().await.unwrap();
     assert_eq!(cookies.delete_for_proxy(proxy.id).await.unwrap(), 1);
     assert_eq!(cookies.changes(proxy.id, persona).await.unwrap(), []);
+}
+
+fn http_asset(host: &str, at: &str, stored_at: DateTime<Utc>) -> HttpAsset {
+    HttpAsset {
+        url: format!("https://{host}/{at}"),
+        host: host.to_owned(),
+        etag: Some("\"1\"".to_owned()),
+        last_modified: Some("Mon, 05 Oct 2026 08:00:00 GMT".to_owned()),
+        fresh_until: Some(stored_at + Duration::hours(1)),
+        policy: "cache-control: max-age=3600".to_owned(),
+        varied_by: Some("cookie=0f0f origin".to_owned()),
+        stored_at,
+    }
+}
+
+/// What a persona's http path remembers (F26): written by what changed,
+/// read back by its persona alone, and gone with it.
+#[allow(clippy::too_many_lines)] // One cache through its life.
+#[tokio::test]
+async fn a_personas_assets_are_written_by_change_and_never_anothers() {
+    let db = TestDb::migrated().await;
+    let assets = db.store.http_assets();
+    let (first, second) = (common::proxy("ref-1"), common::proxy("ref-2"));
+    db.store.proxies().insert(&first).await.unwrap();
+    db.store.proxies().insert(&second).await.unwrap();
+    let (one, two) = (common::persona(first.id), common::persona(second.id));
+    db.store.personas().insert(&one).await.unwrap();
+    db.store.personas().insert(&two).await.unwrap();
+
+    let old = http_asset("www.example.org", "a.js?token=1", now());
+    let newer = http_asset("cdn.example.org", "b.js", now() + Duration::seconds(1));
+    let bare = HttpAsset {
+        etag: None,
+        last_modified: None,
+        varied_by: None,
+        ..http_asset("notexample.org", "c.js", now() + Duration::seconds(2))
+    };
+    let all = [old.clone(), newer.clone(), bare.clone()];
+    assert!(assets.save(one.id, first.id, &all, &[]).await.unwrap());
+    assert!(
+        assets
+            .save(two.id, second.id, std::slice::from_ref(&old), &[])
+            .await
+            .unwrap()
+    );
+    // The newest first, with everything they were written with.
+    assert_eq!(
+        assets.list(one.id, first.id).await.unwrap(),
+        [bare.clone(), newer.clone(), old.clone()]
+    );
+    assert_eq!(
+        assets.list(two.id, second.id).await.unwrap(),
+        std::slice::from_ref(&old)
+    );
+    // Not behind another proxy, for reading or for writing.
+    assert_eq!(assets.list(one.id, second.id).await.unwrap(), []);
+    assert!(!assets.save(one.id, second.id, &all, &[]).await.unwrap());
+
+    // A change touches what it names and nothing else.
+    let renewed = HttpAsset {
+        etag: Some("\"2\"".to_owned()),
+        stored_at: now() + Duration::seconds(9),
+        ..old.clone()
+    };
+    let gone = [newer.url.clone(), "https://never.example/".to_owned()];
+    assert!(
+        assets
+            .save(one.id, first.id, std::slice::from_ref(&renewed), &gone)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        assets.list(one.id, first.id).await.unwrap(),
+        [renewed, bare]
+    );
+    assert_eq!(assets.list(two.id, second.id).await.unwrap(), [old]);
+
+    // The operator's clearing: a domain is it and its subdomains.
+    let example = Some(".Example.ORG");
+    let jars = db.store.http_cookies();
+    let cleared = async |proxy, domain| jars.clear(proxy, domain).await.unwrap().assets;
+    assert_eq!(cleared(Some(first.id), example).await, 1);
+    assert_eq!(cleared(None, example).await, 1);
+    assert_eq!(assets.count(one.id).await.unwrap(), 1);
+    assert_eq!(cleared(Some(first.id), None).await, 1);
+
+    // A retired persona is written nothing, read nothing, and swept.
+    assert!(assets.save(one.id, first.id, &all, &[]).await.unwrap());
+    assert!(assets.save(two.id, second.id, &all, &[]).await.unwrap());
+    db.store
+        .personas()
+        .modify(one.id, |persona| {
+            persona.state = PersonaState::Retired;
+            persona.retired_at = Some(now());
+        })
+        .await
+        .unwrap();
+    assert_eq!(assets.list(one.id, first.id).await.unwrap(), []);
+    assert!(!assets.save(one.id, first.id, &all, &[]).await.unwrap());
+    assert_eq!(assets.count(one.id).await.unwrap(), 3);
+    assert_eq!(assets.delete_retired().await.unwrap(), 3);
+    assert_eq!(assets.count(two.id).await.unwrap(), 3);
+    assert_eq!(assets.delete_for_persona(two.id).await.unwrap(), 3);
+}
+
+/// The two limits hold in the table, whoever writes: the oldest rows go.
+#[tokio::test]
+async fn a_personas_assets_keep_to_their_limits() {
+    let db = TestDb::migrated().await;
+    let assets = db.store.http_assets();
+    let proxy = common::proxy("ref-1");
+    db.store.proxies().insert(&proxy).await.unwrap();
+    let persona = common::persona(proxy.id);
+    db.store.personas().insert(&persona).await.unwrap();
+    let at = |index: usize| now() + Duration::seconds(i64::try_from(index).unwrap());
+
+    let many: Vec<HttpAsset> = (0..MAX_ASSETS)
+        .map(|index| http_asset("www.example.org", &index.to_string(), at(index)))
+        .collect();
+    assert!(assets.save(persona.id, proxy.id, &many, &[]).await.unwrap());
+    assert_eq!(
+        assets.count(persona.id).await.unwrap(),
+        u64::try_from(MAX_ASSETS).unwrap()
+    );
+    let more = [
+        http_asset("www.example.org", "x", at(MAX_ASSETS)),
+        http_asset("www.example.org", "y", at(MAX_ASSETS + 1)),
+    ];
+    assets.save(persona.id, proxy.id, &more, &[]).await.unwrap();
+    let kept = assets.list(persona.id, proxy.id).await.unwrap();
+    assert_eq!(kept.len(), MAX_ASSETS);
+    assert_eq!(kept[0].url, "https://www.example.org/y");
+    assert_eq!(kept.last().unwrap().url, "https://www.example.org/2");
+
+    // The bytes: a kilobyte of validator each.
+    let heavy: Vec<HttpAsset> = (0..MAX_ASSET_BYTES / MAX_ASSET_VALIDATOR_BYTES)
+        .map(|index| HttpAsset {
+            etag: Some("e".repeat(MAX_ASSET_VALIDATOR_BYTES)),
+            last_modified: None,
+            ..http_asset(
+                "heavy.example",
+                &format!("{index:04}"),
+                at(2 * MAX_ASSETS + index),
+            )
+        })
+        .collect();
+    assets
+        .save(persona.id, proxy.id, &heavy, &[])
+        .await
+        .unwrap();
+    let kept = assets.list(persona.id, proxy.id).await.unwrap();
+    let bytes: usize = kept
+        .iter()
+        .map(|asset| {
+            asset.url.len()
+                + asset.etag.as_ref().unwrap().len()
+                + asset.policy.len()
+                + asset.varied_by.as_ref().unwrap().len()
+        })
+        .sum();
+    assert!(kept.len() < heavy.len());
+    assert!(kept.iter().all(|asset| asset.host == "heavy.example"));
+    assert!(bytes <= MAX_ASSET_BYTES, "{bytes}");
+    assert!(bytes > MAX_ASSET_BYTES - 2 * 1024, "{bytes}");
+}
+
+/// The operator's clearing deletes the cookies and the assets or neither: a
+/// command that failed deleted nothing it did not report.
+#[tokio::test]
+async fn a_clearing_that_fails_deletes_nothing() {
+    let db = TestDb::migrated().await;
+    let proxy = common::proxy("ref-1");
+    db.store.proxies().insert(&proxy).await.unwrap();
+    let persona = common::persona(proxy.id);
+    db.store.personas().insert(&persona).await.unwrap();
+    let assets = db.store.http_assets();
+    let asset = http_asset("www.example.org", "a.js", now());
+    assert!(
+        assets
+            .save(persona.id, proxy.id, &[asset], &[])
+            .await
+            .unwrap()
+    );
+    for statement in [
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql
+         AS 'BEGIN RAISE EXCEPTION ''refused''; END'",
+        "CREATE TRIGGER refuse BEFORE DELETE ON http_cookies
+         FOR EACH STATEMENT EXECUTE FUNCTION refuse()",
+    ] {
+        sqlx::query(statement)
+            .execute(db.store.pool())
+            .await
+            .unwrap();
+    }
+    assert!(db.store.http_cookies().clear(None, None).await.is_err());
+    assert_eq!(assets.count(persona.id).await.unwrap(), 1);
+}
+
+/// Two processes that save for one persona do it one after the other, so
+/// they never lock its rows in two orders. A save's own first statement
+/// lets nothing but another save's in between; a lock that only a save
+/// refuses stands in for the other one here.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_saves_for_one_persona_take_turns() {
+    let db = TestDb::migrated().await;
+    let proxy = common::proxy("ref-1");
+    db.store.proxies().insert(&proxy).await.unwrap();
+    let persona = common::persona(proxy.id);
+    db.store.personas().insert(&persona).await.unwrap();
+
+    let mut other = db.store.pool().begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM personas WHERE id = $1 FOR SHARE")
+        .bind(persona.id.as_uuid())
+        .execute(&mut *other)
+        .await
+        .unwrap();
+    let store = db.store.clone();
+    let (id, behind) = (persona.id, proxy.id);
+    let save = tokio::spawn(async move {
+        let asset = http_asset("www.example.org", "a.js", now());
+        store.http_assets().save(id, behind, &[asset], &[]).await
+    });
+    wait_for_the_persona_lock(&db, &save).await;
+    assert!(!save.is_finished());
+    other.commit().await.unwrap();
+    assert!(save.await.unwrap().unwrap());
+}
+
+/// Until `save` is over (it did not wait) or waits for the persona's row.
+async fn wait_for_the_persona_lock<T>(db: &TestDb, save: &tokio::task::JoinHandle<T>) {
+    while !save.is_finished() {
+        let waits: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                            WHERE wait_event_type = 'Lock' AND query LIKE '%NO KEY UPDATE%')",
+        )
+        .fetch_one(db.store.pool())
+        .await
+        .unwrap();
+        if waits {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
+/// A save that meets a retirement under way waits for it and then writes
+/// nothing: no row appears behind the deletion that follows.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_save_that_meets_a_retirement_writes_nothing() {
+    let db = TestDb::migrated().await;
+    let proxy = common::proxy("ref-1");
+    db.store.proxies().insert(&proxy).await.unwrap();
+    let persona = common::persona(proxy.id);
+    db.store.personas().insert(&persona).await.unwrap();
+
+    let mut retiring = db.store.pool().begin().await.unwrap();
+    sqlx::query("UPDATE personas SET state = 'retired', retired_at = now() WHERE id = $1")
+        .bind(persona.id.as_uuid())
+        .execute(&mut *retiring)
+        .await
+        .unwrap();
+    let store = db.store.clone();
+    let (id, behind) = (persona.id, proxy.id);
+    let save = tokio::spawn(async move {
+        let asset = http_asset("www.example.org", "a.js", now());
+        store.http_assets().save(id, behind, &[asset], &[]).await
+    });
+    wait_for_the_persona_lock(&db, &save).await;
+    retiring.commit().await.unwrap();
+    assert!(!save.await.unwrap().unwrap());
+    assert_eq!(db.store.http_assets().count(persona.id).await.unwrap(), 0);
 }
 
 // One jar followed through its whole life: each step needs the one before.

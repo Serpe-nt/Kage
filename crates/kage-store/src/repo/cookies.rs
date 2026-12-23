@@ -128,6 +128,15 @@ impl TryFrom<CookieRow> for HttpCookie {
     }
 }
 
+/// What [`HttpCookieRepo::clear`] deleted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Cleared {
+    /// Cookies.
+    pub cookies: u64,
+    /// Assets a persona remembered.
+    pub assets: u64,
+}
+
 /// A cookie as the operator's listing shows it (`kage cookies list`): the
 /// jar it is in, and its value only when the listing asked for values.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -485,18 +494,34 @@ impl HttpCookieRepo<'_> {
 
     /// Deletes, for the operator, the cookies of the jar of `proxy` when
     /// given, of `domain` and its subdomains when given, in every jar
-    /// when no proxy is; both left out deletes every jar. Returns how many
-    /// there were.
+    /// when no proxy is; both left out deletes every jar. What the personas
+    /// behind the same proxies remember of the assets of the same domains
+    /// goes with them (F26): both or, when a query fails, neither.
     ///
     /// # Errors
     ///
-    /// Fails when the query fails.
-    pub async fn delete_matching(
+    /// Fails when a query fails.
+    pub async fn clear(
         &self,
         proxy: Option<ProxyId>,
         domain: Option<&str>,
-    ) -> Result<u64, StoreError> {
-        let done = sqlx::query!(
+    ) -> Result<Cleared, StoreError> {
+        let proxy = proxy.map(|proxy| proxy.as_uuid());
+        let domain = domain.map(domain_key);
+        let mut transaction = self.pool.begin().await?;
+        let assets = sqlx::query!(
+            "DELETE FROM http_assets
+             WHERE ($1::uuid IS NULL
+                    OR persona_id IN (SELECT id FROM personas WHERE proxy_id = $1))
+               AND ($2::text IS NULL OR host = $2
+                    OR right(host, length($2) + 1) = '.' || $2)",
+            proxy,
+            domain,
+        )
+        .execute(&mut *transaction)
+        .await?
+        .rows_affected();
+        let cookies = sqlx::query!(
             "WITH changes AS (
                  DELETE FROM http_cookie_changes
                  WHERE ($1::uuid IS NULL OR proxy_id = $1)
@@ -506,11 +531,13 @@ impl HttpCookieRepo<'_> {
              WHERE ($1::uuid IS NULL OR proxy_id = $1)
                AND ($2::text IS NULL OR domain = $2
                     OR right(domain, length($2) + 1) = '.' || $2)",
-            proxy.map(|proxy| proxy.as_uuid()),
-            domain.map(domain_key),
+            proxy,
+            domain,
         )
-        .execute(self.pool)
-        .await?;
-        Ok(done.rows_affected())
+        .execute(&mut *transaction)
+        .await?
+        .rows_affected();
+        transaction.commit().await?;
+        Ok(Cleared { cookies, assets })
     }
 }

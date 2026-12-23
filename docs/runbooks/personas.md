@@ -300,8 +300,16 @@ kage cookies clear --proxy <id> --domain example.org
   keeps its jar the same way and takes no lock, so do not clear while one
   runs: what it saves at its end brings its jar back. `list` may run next
   to a server and shows the jars as it last saved them.
+- **The remembered assets go with them.** With
+  `http.fetch_subresources` the http path also remembers the validators
+  and the freshness of the stylesheets, scripts and icons a persona
+  fetched (`http_assets`, spec §9), and since F26 a restart keeps them.
+  An `ETag` can name a visitor as a cookie does, so `clear` deletes the
+  assets of the same scope too: of the persona behind `--proxy`, on
+  `--domain` and its subdomains. The command says how many, the JSON has
+  `assets_deleted`.
 - Each clear writes the audit event `cookies.clear` (its proxy as the
-  target, the domain and how many cookies were deleted). A clear whose
+  target, the domain, and how many cookies and assets were deleted). A clear whose
   event cannot be written is done and shown, and the command exits 1
   (spec §19).
 - A persona cleared of a site's cookies comes back to it as a browser

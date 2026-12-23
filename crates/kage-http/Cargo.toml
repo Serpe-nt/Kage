@@ -27,6 +27,8 @@ chardetng = { workspace = true }
 # Decodes a body by its declared or sniffed character encoding (F100).
 encoding_rs = { workspace = true }
 futures-util = { workspace = true }
+# Keys the digests of the asset cache.
+hmac = { workspace = true }
 http = { workspace = true }
 # Reads a response body frame by frame, so the size cap can stop it.
 http-body-util = { workspace = true }
@@ -67,6 +69,7 @@ rcgen = { workspace = true }
 # The store-backed cookie jar is tested against a real Postgres.
 testcontainers = { workspace = true }
 testcontainers-modules = { workspace = true, features = ["postgres"] }
+sqlx = { workspace = true }
 tower = { workspace = true, features = ["util"] }
 tokio = { workspace = true, features = ["io-util", "net", "rt-multi-thread", "test-util"] }
 wiremock = { workspace = true }

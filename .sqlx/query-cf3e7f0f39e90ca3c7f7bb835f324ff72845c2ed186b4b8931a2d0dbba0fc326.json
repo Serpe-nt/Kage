@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM http_assets asset\n                 USING (SELECT url,\n                               row_number() OVER newest AS place,\n                               sum(octet_length(url) + coalesce(octet_length(etag), 0)\n                                   + coalesce(octet_length(last_modified), 0)\n                                   + octet_length(policy)\n                                   + coalesce(octet_length(varied_by), 0))\n                                   OVER newest AS bytes\n                        FROM http_assets WHERE persona_id = $1\n                        WINDOW newest AS (ORDER BY stored_at DESC, url)) ranked\n                 WHERE asset.persona_id = $1 AND asset.url = ranked.url\n                   AND (ranked.place > $2 OR ranked.bytes > $3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cf3e7f0f39e90ca3c7f7bb835f324ff72845c2ed186b4b8931a2d0dbba0fc326"
+}

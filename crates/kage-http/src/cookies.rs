@@ -966,6 +966,31 @@ impl HopCookies {
     }
 }
 
+impl HopCookies {
+    /// The cookies of the request, each as `name=value`, in the order sent.
+    fn crumbs(&self) -> Vec<String> {
+        let pairs = self.jar.matching(&self.url, self.context, Utc::now());
+        pairs
+            .into_iter()
+            .map(|(name, value)| {
+                if name.is_empty() {
+                    value
+                } else {
+                    format!("{name}={value}")
+                }
+            })
+            .collect()
+    }
+
+    /// The cookies of the request as one header; `None` without any.
+    pub(crate) fn joined(&self) -> Option<HeaderValue> {
+        let crumbs = self.crumbs();
+        (!crumbs.is_empty())
+            .then(|| HeaderValue::from_str(&crumbs.join("; ")).ok())
+            .flatten()
+    }
+}
+
 impl CookieStore for HopCookies {
     fn set_cookies(&self, cookie_headers: &mut dyn Iterator<Item = &HeaderValue>, _uri: &Uri) {
         if !self.credentials {
@@ -989,28 +1014,21 @@ impl CookieStore for HopCookies {
         if !self.credentials {
             return Cookies::Empty;
         }
-        let pairs = self.jar.matching(&self.url, self.context, Utc::now());
-        if pairs.is_empty() {
+        let crumbs = self.crumbs();
+        if crumbs.is_empty() {
             return Cookies::Empty;
         }
-        let crumbs = pairs.into_iter().map(|(name, value)| {
-            if name.is_empty() {
-                value
-            } else {
-                format!("{name}={value}")
-            }
-        });
         if matches!(version, Version::HTTP_2 | Version::HTTP_3) {
             // Both browsers send one field per cookie on HTTP/2, which
             // compresses better.
             Cookies::Uncompressed(
                 crumbs
-                    .filter_map(|crumb| HeaderValue::from_str(&crumb).ok())
+                    .iter()
+                    .filter_map(|crumb| HeaderValue::from_str(crumb).ok())
                     .collect(),
             )
         } else {
-            HeaderValue::from_str(&crumbs.collect::<Vec<_>>().join("; "))
-                .map_or(Cookies::Empty, Cookies::Compressed)
+            HeaderValue::from_str(&crumbs.join("; ")).map_or(Cookies::Empty, Cookies::Compressed)
         }
     }
 }

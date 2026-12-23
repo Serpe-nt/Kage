@@ -16,10 +16,12 @@ use std::process::{Command, Output};
 
 use chrono::{DateTime, SubsecRound, Utc};
 use kage_core::domain::{
-    CookieSameSite, HttpCookie, Proxy, ProxyProviderKind, ProxyScheme, ProxyState,
+    ClaimedOs, CookieSameSite, Engine, HttpCookie, Persona, PersonaState, Proxy, ProxyProviderKind,
+    ProxyScheme, ProxyState, Screen,
 };
-use kage_core::ids::ProxyId;
+use kage_core::ids::{PersonaId, ProxyId};
 use kage_core::secret::SealedSecret;
+use kage_store::repo::HttpAsset;
 use kage_store::{ServerLock, Store};
 use serde_json::Value;
 use sqlx::postgres::PgPoolOptions;
@@ -125,6 +127,60 @@ fn cookie(domain: &str, name: &str, value: &str) -> HttpCookie {
     }
 }
 
+fn persona(proxy: ProxyId) -> Persona {
+    let id = PersonaId::new();
+    Persona {
+        id,
+        proxy_id: proxy,
+        engine: Engine::Chromium,
+        claimed_os: ClaimedOs::Linux,
+        browser_major: 149,
+        seed: kage_core::persona::seed_for(id),
+        fingerprint: serde_json::json!({ "schema": 1 }),
+        user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like \
+                     Gecko) Chrome/149.0.0.0 Safari/537.36"
+            .to_owned(),
+        hardware_concurrency: 8,
+        wreq_profile: Some("chrome_149".to_owned()),
+        country: Some("DE".parse().unwrap()),
+        locale: "de-DE".to_owned(),
+        languages: vec!["de-DE".to_owned(), "de".to_owned()],
+        timezone: "Europe/Berlin".to_owned(),
+        geolocation: None,
+        screen: Screen {
+            width: 1920,
+            height: 1080,
+            dpr: 1.0,
+            color_depth: 24,
+        },
+        tables_version: kage_core::persona::TABLES_VERSION.to_owned(),
+        profile_dir: kage_core::persona::profile_dir(Engine::Chromium, id),
+        state: PersonaState::Active,
+        cooling_reason: None,
+        warmup_visits: 0,
+        warmed_at: None,
+        created_at: now(),
+        retired_at: None,
+        retire_reason: None,
+        profile_archived_at: None,
+        profile_archive: None,
+        profile_deleted_at: None,
+    }
+}
+
+fn remembered(host: &str) -> HttpAsset {
+    HttpAsset {
+        url: format!("https://{host}/a.js"),
+        host: host.to_owned(),
+        etag: Some("\"1\"".to_owned()),
+        last_modified: None,
+        fresh_until: None,
+        policy: String::new(),
+        varied_by: None,
+        stored_at: now(),
+    }
+}
+
 /// The audit events of an action, as `(target, details)`.
 async fn audited(pool: &sqlx::PgPool, action: &str) -> Vec<(Option<String>, Value)> {
     sqlx::query_as("SELECT target, details FROM audit_events WHERE action = $1 ORDER BY at")
@@ -178,6 +234,14 @@ async fn the_jars_are_listed_without_values_and_cleared_only_with_no_server() {
     jars.replace(second.id, None, &[cookie("example.org", "sid", VALUE)])
         .await
         .unwrap();
+
+    // What the persona behind the first proxy remembers of two sites.
+    let visitor = persona(first.id);
+    let owner = visitor.id;
+    store.personas().insert(&visitor).await.unwrap();
+    let assets = store.http_assets();
+    let both = [remembered("cdn.example.org"), remembered("example.net")];
+    assert!(assets.save(owner, first.id, &both, &[]).await.unwrap());
 
     // Nothing stored is "nothing", and nothing is written.
     let none = ok(kage(&env).args(["cookies", "list", "--domain", "nowhere.example"]));
@@ -252,6 +316,7 @@ async fn the_jars_are_listed_without_values_and_cleared_only_with_no_server() {
         text(&refused.stderr)
     );
     assert_eq!(jars.list_jars(None, None, false).await.unwrap().len(), 3);
+    assert_eq!(assets.count(owner).await.unwrap(), 2);
     assert_eq!(audited(&pool, "cookies.clear").await.len(), 0);
     // A listing still works next to it.
     ok(kage(&env).args(["cookies", "list"]));
@@ -276,19 +341,27 @@ async fn the_jars_are_listed_without_values_and_cleared_only_with_no_server() {
     ])));
     assert_eq!(cleared["deleted"], 2);
     assert_eq!(cleared["domain"], "example.org");
+    // A validator names the visitor as a cookie does: it goes with them.
+    assert_eq!(cleared["assets_deleted"], 1);
+    assert_eq!(assets.count(owner).await.unwrap(), 1);
     let left = jars.list_jars(None, None, false).await.unwrap();
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].name, "consent");
     let cleared = ok(kage(&env).args(["cookies", "clear", "--proxy", &first.id.to_string()]));
     assert_eq!(
         cleared.trim(),
-        format!("deleted 1 cookie in the jar of proxy {}", first.id)
+        format!(
+            "deleted 1 cookie in the jar of proxy {}\nforgot 1 remembered asset of the same scope",
+            first.id
+        )
     );
+    assert_eq!(assets.count(owner).await.unwrap(), 0);
     assert_eq!(jars.list_jars(None, None, false).await.unwrap(), []);
     let events = audited(&pool, "cookies.clear").await;
     assert_eq!(events.len(), 3);
     assert_eq!(events[1].0, None);
     assert_eq!(events[1].1["deleted"], 2);
+    assert_eq!(events[1].1["assets_deleted"], 1);
     assert_eq!(events[2].0, Some(first.id.to_string()));
     assert_eq!(events[2].1["deleted"], 1);
     // A clear whose audit event cannot be written is done, shown, and

@@ -478,14 +478,18 @@ own tables).
   the engine host's CPUs when its context opens (ADR 0009), so twenty
   chromium personas on a small host report the same count whatever the
   generator drew. Size the host, or record the accepted spread.
-- **F26 (with the first engine major that has an http path):** persist the
-  asset freshness cache of the http path per persona. It is per persona
-  in memory already (one client per persona); both engines of this
-  release are browser-only, so nothing uses it yet. Still open after
-  [Serpe-nt/Kage#131](https://github.com/Serpe-nt/Kage/pull/131), which gives Firefox 156 personas the http path: the cache is used
-  now and lost at each restart. Left: a table (a migration) keyed by
-  persona and URL with the validators and freshness, loaded with the
-  persona's client and pruned with its retention.
+- **F26 (fixed by the http-path lane):** persist the asset freshness
+  cache of the http path per persona. It was in memory only, and lost at
+  each restart. The table `http_assets` (migration 0028) keeps it by
+  persona and address: validators, freshness, and for `Vary` a keyed
+  digest of what the request carried. It is read before the
+  persona's first page whose assets are wanted, bounded, and deleted when the persona retires, with the sweep
+  behind it; `kage cookies clear` clears it too. When an asset is asked
+  for again now follows a capture of the pinned Camoufox
+  (`tests/fixtures/http-cache/`), which changed four rules: `immutable`
+  no longer means a year, the limit without an expiry is a week and not a
+  day, `Date` and `Age` count, and a `304` is merged into what was
+  stored.
 - **F27 (M7):** one owner per persona context. The manager's own browser
   work (warm-up visits, scheduled self-tests) and the scheduler's real
   work open the same context of a persona; M7 must route both through one

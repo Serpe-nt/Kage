@@ -3,6 +3,7 @@
 
 mod access;
 mod artifacts;
+mod assets;
 mod bandwidth;
 mod caches;
 mod cookies;
@@ -15,12 +16,16 @@ mod webhooks;
 
 pub use access::{ApiKeyRepo, AuditRepo, HeldPersona, Inserted, OpenSessions, SessionRepo};
 pub use artifacts::ArtifactRepo;
+pub use assets::{
+    HttpAsset, HttpAssetRepo, MAX_ASSET_BYTES, MAX_ASSET_POLICY_BYTES, MAX_ASSET_URL_BYTES,
+    MAX_ASSET_VALIDATOR_BYTES, MAX_ASSET_VARIED_BYTES, MAX_ASSETS,
+};
 pub use bandwidth::{BandwidthRepo, Traffic};
 pub use caches::{
     KeptFrom, ResponseCacheEntry, ResponseCacheRepo, RobotsCacheEntry, RobotsCacheRepo,
     SiteExitRepo, SiteScoutRepo,
 };
-pub use cookies::{HttpCookieRepo, JarCookie};
+pub use cookies::{Cleared, HttpCookieRepo, JarCookie};
 pub use events::{BreakerRepo, HealthEventRepo, SelftestRepo};
 pub use fetch::{AttemptRepo, RequestRepo, ResultRepo};
 pub use jobs::{

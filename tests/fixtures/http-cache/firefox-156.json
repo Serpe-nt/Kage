@@ -1,0 +1,6557 @@
+{
+ "engine": "firefox",
+ "browser_version": "156.0.1",
+ "recorded": "2026-12-22",
+ "os": "windows",
+ "visits": [
+  {
+   "name": "first",
+   "at": "2026-12-22T22:08:18.890Z",
+   "requests": {
+    "steady.kage.test": [
+     [
+      ":method",
+      "GET"
+     ],
+     [
+      ":authority",
+      "steady.kage.test"
+     ],
+     [
+      ":scheme",
+      "https"
+     ],
+     [
+      "user-agent",
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:156.0) Gecko/20100101 Firefox/156.0"
+     ],
+     [
+      "accept",
+      "*/*"
+     ],
+     [
+      "accept-language",
+      "en-US,en;q=0.9"
+     ],
+     [
+      "accept-encoding",
+      "gzip, deflate, br, zstd"
+     ],
+     [
+      "referer",
+      "https://steady.kage.test/page"
+     ],
+     [
+      "cookie",
+      "visit=same"
+     ],
+     [
+      "sec-fetch-dest",
+      "script"
+     ],
+     [
+      "sec-fetch-mode",
+      "no-cors"
+     ],
+     [
+      "sec-fetch-site",
+      "same-origin"
+     ],
+     [
+      "priority",
+      "u=2"
+     ],
+     [
+      "te",
+      "trailers"
+     ]
+    ],
+    "moving.kage.test": [
+     [
+      ":method",
+      "GET"
+     ],
+     [
+      ":authority",
+      "moving.kage.test"
+     ],
+     [
+      ":scheme",
+      "https"
+     ],
+     [
+      "user-agent",
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:156.0) Gecko/20100101 Firefox/156.0"
+     ],
+     [
+      "accept",
+      "*/*"
+     ],
+     [
+      "accept-language",
+      "en-US,en;q=0.9"
+     ],
+     [
+      "accept-encoding",
+      "gzip, deflate, br, zstd"
+     ],
+     [
+      "referer",
+      "https://moving.kage.test/page?visit=1"
+     ],
+     [
+      "cookie",
+      "visit=1"
+     ],
+     [
+      "sec-fetch-dest",
+      "script"
+     ],
+     [
+      "sec-fetch-mode",
+      "no-cors"
+     ],
+     [
+      "sec-fetch-site",
+      "same-origin"
+     ],
+     [
+      "priority",
+      "u=2"
+     ],
+     [
+      "te",
+      "trailers"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "same_session",
+   "at": "2026-12-22T22:08:31.836Z",
+   "requests": {
+    "steady.kage.test": [
+     [
+      ":method",
+      "GET"
+     ],
+     [
+      ":authority",
+      "steady.kage.test"
+     ],
+     [
+      ":scheme",
+      "https"
+     ],
+     [
+      "user-agent",
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:156.0) Gecko/20100101 Firefox/156.0"
+     ],
+     [
+      "accept",
+      "*/*"
+     ],
+     [
+      "accept-language",
+      "en-US,en;q=0.9"
+     ],
+     [
+      "accept-encoding",
+      "gzip, deflate, br, zstd"
+     ],
+     [
+      "referer",
+      "https://steady.kage.test/page"
+     ],
+     [
+      "cookie",
+      "visit=same"
+     ],
+     [
+      "sec-fetch-dest",
+      "script"
+     ],
+     [
+      "sec-fetch-mode",
+      "no-cors"
+     ],
+     [
+      "sec-fetch-site",
+      "same-origin"
+     ],
+     [
+      "priority",
+      "u=2"
+     ],
+     [
+      "te",
+      "trailers"
+     ]
+    ],
+    "moving.kage.test": [
+     [
+      ":method",
+      "GET"
+     ],
+     [
+      ":authority",
+      "moving.kage.test"
+     ],
+     [
+      ":scheme",
+      "https"
+     ],
+     [
+      "user-agent",
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:156.0) Gecko/20100101 Firefox/156.0"
+     ],
+     [
+      "accept",
+      "*/*"
+     ],
+     [
+      "accept-language",
+      "en-US,en;q=0.9"
+     ],
+     [
+      "accept-encoding",
+      "gzip, deflate, br, zstd"
+     ],
+     [
+      "referer",
+      "https://moving.kage.test/page?visit=2"
+     ],
+     [
+      "cookie",
+      "visit=2"
+     ],
+     [
+      "sec-fetch-dest",
+      "script"
+     ],
+     [
+      "sec-fetch-mode",
+      "no-cors"
+     ],
+     [
+      "sec-fetch-site",
+      "same-origin"
+     ],
+     [
+      "priority",
+      "u=2"
+     ],
+     [
+      "te",
+      "trailers"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "after_restart",
+   "at": "2026-12-22T22:08:42.682Z",
+   "requests": {
+    "steady.kage.test": [
+     [
+      ":method",
+      "GET"
+     ],
+     [
+      ":authority",
+      "steady.kage.test"
+     ],
+     [
+      ":scheme",
+      "https"
+     ],
+     [
+      "user-agent",
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:156.0) Gecko/20100101 Firefox/156.0"
+     ],
+     [
+      "accept",
+      "*/*"
+     ],
+     [
+      "accept-language",
+      "en-US,en;q=0.9"
+     ],
+     [
+      "accept-encoding",
+      "gzip, deflate, br, zstd"
+     ],
+     [
+      "referer",
+      "https://steady.kage.test/page"
+     ],
+     [
+      "cookie",
+      "visit=same"
+     ],
+     [
+      "sec-fetch-dest",
+      "script"
+     ],
+     [
+      "sec-fetch-mode",
+      "no-cors"
+     ],
+     [
+      "sec-fetch-site",
+      "same-origin"
+     ],
+     [
+      "priority",
+      "u=2"
+     ],
+     [
+      "te",
+      "trailers"
+     ]
+    ],
+    "moving.kage.test": [
+     [
+      ":method",
+      "GET"
+     ],
+     [
+      ":authority",
+      "moving.kage.test"
+     ],
+     [
+      ":scheme",
+      "https"
+     ],
+     [
+      "user-agent",
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:156.0) Gecko/20100101 Firefox/156.0"
+     ],
+     [
+      "accept",
+      "*/*"
+     ],
+     [
+      "accept-language",
+      "en-US,en;q=0.9"
+     ],
+     [
+      "accept-encoding",
+      "gzip, deflate, br, zstd"
+     ],
+     [
+      "referer",
+      "https://moving.kage.test/page?visit=3"
+     ],
+     [
+      "cookie",
+      "visit=3"
+     ],
+     [
+      "sec-fetch-dest",
+      "script"
+     ],
+     [
+      "sec-fetch-mode",
+      "no-cors"
+     ],
+     [
+      "sec-fetch-site",
+      "same-origin"
+     ],
+     [
+      "priority",
+      "u=2"
+     ],
+     [
+      "te",
+      "trailers"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "once_more",
+   "at": "2026-12-22T22:08:50.476Z",
+   "requests": {
+    "steady.kage.test": [
+     [
+      ":method",
+      "GET"
+     ],
+     [
+      ":authority",
+      "steady.kage.test"
+     ],
+     [
+      ":scheme",
+      "https"
+     ],
+     [
+      "user-agent",
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:156.0) Gecko/20100101 Firefox/156.0"
+     ],
+     [
+      "accept",
+      "*/*"
+     ],
+     [
+      "accept-language",
+      "en-US,en;q=0.9"
+     ],
+     [
+      "accept-encoding",
+      "gzip, deflate, br, zstd"
+     ],
+     [
+      "referer",
+      "https://steady.kage.test/page"
+     ],
+     [
+      "cookie",
+      "visit=same"
+     ],
+     [
+      "sec-fetch-dest",
+      "script"
+     ],
+     [
+      "sec-fetch-mode",
+      "no-cors"
+     ],
+     [
+      "sec-fetch-site",
+      "same-origin"
+     ],
+     [
+      "priority",
+      "u=2"
+     ],
+     [
+      "te",
+      "trailers"
+     ]
+    ],
+    "moving.kage.test": [
+     [
+      ":method",
+      "GET"
+     ],
+     [
+      ":authority",
+      "moving.kage.test"
+     ],
+     [
+      ":scheme",
+      "https"
+     ],
+     [
+      "user-agent",
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:156.0) Gecko/20100101 Firefox/156.0"
+     ],
+     [
+      "accept",
+      "*/*"
+     ],
+     [
+      "accept-language",
+      "en-US,en;q=0.9"
+     ],
+     [
+      "accept-encoding",
+      "gzip, deflate, br, zstd"
+     ],
+     [
+      "referer",
+      "https://moving.kage.test/page?visit=4"
+     ],
+     [
+      "cookie",
+      "visit=4"
+     ],
+     [
+      "sec-fetch-dest",
+      "script"
+     ],
+     [
+      "sec-fetch-mode",
+      "no-cors"
+     ],
+     [
+      "sec-fetch-site",
+      "same-origin"
+     ],
+     [
+      "priority",
+      "u=2"
+     ],
+     [
+      "te",
+      "trailers"
+     ]
+    ]
+   }
+  }
+ ],
+ "assets": [
+  {
+   "host": "steady.kage.test",
+   "asset": "control",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.114Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "no-store"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.090Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "cache-control": "no-store"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.012Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "no-store"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.699Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "cache-control": "no-store"
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "no_store_etag",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.116Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "no-store, max-age=86400",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.093Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "cache-control": "no-store, max-age=86400",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.012Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "no-store, max-age=86400",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.699Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "cache-control": "no-store, max-age=86400",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "no_cache_etag",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.116Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "no-cache, max-age=86400",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.093Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "cache-control": "no-cache, max-age=86400",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.013Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "no-cache, max-age=86400",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.700Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "cache-control": "no-cache, max-age=86400",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "pragma_beside",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.116Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "pragma": "no-cache",
+      "etag": "\"e-1\"",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.094Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "pragma": "no-cache",
+      "etag": "\"e-1\"",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.013Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "pragma": "no-cache",
+      "etag": "\"e-1\"",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.701Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "pragma": "no-cache",
+      "etag": "\"e-1\"",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "expires_zero",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.117Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "expires": "0",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.094Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "expires": "0",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.013Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "expires": "0",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.701Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "expires": "0",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "pragma_etag",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.117Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "pragma": "no-cache",
+      "etag": "\"e-1\"",
+      "expires": "Wed, 23 Dec 2026 22:08:24 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.095Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "pragma": "no-cache",
+      "etag": "\"e-1\"",
+      "expires": "Wed, 23 Dec 2026 22:08:32 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.013Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "pragma": "no-cache",
+      "etag": "\"e-1\"",
+      "expires": "Wed, 23 Dec 2026 22:08:43 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.702Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "pragma": "no-cache",
+      "etag": "\"e-1\"",
+      "expires": "Wed, 23 Dec 2026 22:08:50 GMT"
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "nothing",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.117Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.096Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.013Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.703Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT"
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "etag_only",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.117Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.097Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.014Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.707Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "fresh",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.118Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "stale_both",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.118Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "cache-control": "max-age=1"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.100Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ],
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "cache-control": "max-age=1"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.014Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ],
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "cache-control": "max-age=1"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.708Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ],
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "cache-control": "max-age=1"
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "stale_bare",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.120Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.105Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "cache-control": "max-age=1"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.014Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "max-age=1"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.708Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "cache-control": "max-age=1"
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "stale_immutable",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.121Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1, immutable",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.105Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "cache-control": "max-age=1, immutable",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.014Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "max-age=1, immutable",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.709Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "cache-control": "max-age=1, immutable",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "immutable_alone",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.124Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "immutable",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.105Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "cache-control": "immutable",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.014Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "immutable",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.710Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "cache-control": "immutable",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "tenth_2_days_in",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.125Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Sun, 20 Dec 2026 22:08:24 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "tenth_8_days_in",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.125Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Mon, 14 Dec 2026 22:08:24 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.106Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Mon, 14 Dec 2026 22:08:32 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.015Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Mon, 14 Dec 2026 22:08:43 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.711Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Mon, 14 Dec 2026 22:08:50 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "date_too_old",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.125Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 20:08:24 GMT",
+      "cache-control": "max-age=3600",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.106Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 20:08:32 GMT",
+      "cache-control": "max-age=3600",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.015Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 20:08:43 GMT",
+      "cache-control": "max-age=3600",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.711Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 20:08:50 GMT",
+      "cache-control": "max-age=3600",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "age_too_old",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.125Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "age": "7200",
+      "cache-control": "max-age=3600",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.107Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "age": "7200",
+      "cache-control": "max-age=3600",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.015Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "age": "7200",
+      "cache-control": "max-age=3600",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.712Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "age": "7200",
+      "cache-control": "max-age=3600",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "age_young",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.126Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "age": "1800",
+      "cache-control": "max-age=3600",
+      "etag": "\"e-1\""
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "expires_by_date",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.126Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 20:08:24 GMT",
+      "expires": "Tue, 22 Dec 2026 21:08:24 GMT",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.108Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 20:08:32 GMT",
+      "expires": "Tue, 22 Dec 2026 21:08:32 GMT",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.015Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 20:08:43 GMT",
+      "expires": "Tue, 22 Dec 2026 21:08:43 GMT",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.714Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 20:08:50 GMT",
+      "expires": "Tue, 22 Dec 2026 21:08:50 GMT",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "expires_later",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.126Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "expires": "Wed, 23 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\""
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "expires_past_modified",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.126Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "expires": "Tue, 22 Dec 2026 21:08:24 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.109Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "expires": "Tue, 22 Dec 2026 21:08:32 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.015Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "expires": "Tue, 22 Dec 2026 21:08:43 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.715Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "expires": "Tue, 22 Dec 2026 21:08:50 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "swr",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.126Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1, stale-while-revalidate=86400",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.219Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ],
+      [
+       "priority",
+       "u=6"
+      ],
+      [
+       "cache-control",
+       "max-age=0"
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "cache-control": "max-age=1, stale-while-revalidate=86400",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.101Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ],
+      [
+       "priority",
+       "u=6"
+      ],
+      [
+       "cache-control",
+       "max-age=0"
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "max-age=1, stale-while-revalidate=86400",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.815Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ],
+      [
+       "priority",
+       "u=6"
+      ],
+      [
+       "cache-control",
+       "max-age=0"
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "cache-control": "max-age=1, stale-while-revalidate=86400",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "renewed_etag",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.126Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.110Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-2\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.015Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-2\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.716Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-2\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "renewed_life",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.126Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.111Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "renewed_silent",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.126Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 20:08:24 GMT",
+      "cache-control": "max-age=3600",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.112Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT"
+     }
+    },
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "renewed_modified",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.126Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "cache-control": "max-age=1"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.112Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ],
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "last-modified": "Mon, 21 Dec 2026 22:08:32 GMT",
+      "cache-control": "max-age=1"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.015Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "cache-control": "max-age=1"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.717Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ],
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "last-modified": "Mon, 21 Dec 2026 22:08:50 GMT",
+      "cache-control": "max-age=1"
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "renewed_vary",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.126Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.113Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "cache-control": "max-age=86400",
+      "vary": "Cookie"
+     }
+    },
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "then_404",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.126Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.113Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 404,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT"
+     },
+     "asked_again": 1
+    },
+    {
+     "at": "2026-12-22T22:08:43.016Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.718Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "then_404_etag",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.126Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.113Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 404,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "etag": "\"e-9\"",
+      "cache-control": "max-age=86400"
+     },
+     "asked_again": 1
+    },
+    {
+     "at": "2026-12-22T22:08:43.016Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.719Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "then_410",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.127Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.118Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 410,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT"
+     }
+    },
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "then_403",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.127Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.118Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 403,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT"
+     },
+     "asked_again": 1
+    },
+    {
+     "at": "2026-12-22T22:08:43.017Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.720Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "then_500",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.127Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.119Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 500,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT"
+     },
+     "asked_again": 1
+    },
+    {
+     "at": "2026-12-22T22:08:43.017Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.722Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "then_503",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.127Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.120Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 503,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "retry-after": "1"
+     },
+     "asked_again": 1
+    },
+    {
+     "at": "2026-12-22T22:08:43.017Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.723Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "then_302",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.127Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.121Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 302,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "location": "/landing.js"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.017Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.724Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "then_301",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.127Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.121Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 301,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "location": "/landing.js"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.017Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.724Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_star_etag",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.127Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.122Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "etag": "\"e-1\"",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.018Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "etag": "\"e-1\"",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.725Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "etag": "\"e-1\"",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_star_modified",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.127Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.123Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.018Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.726Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_star_both",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.127Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.124Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.019Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.727Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_star_bare",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.127Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.125Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.019Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.729Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_cookie_etag",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.128Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_cookie_modified",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.128Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_cookie_both",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.128Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_cookie_bare",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.128Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "vary": "Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_accept_encoding_etag",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.128Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Accept-Encoding",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_accept_encoding_modified",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.128Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Accept-Encoding",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_accept_encoding_both",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.129Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Accept-Encoding",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_accept_encoding_bare",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.129Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "vary": "Accept-Encoding",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_origin_etag",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.129Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Origin",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_origin_modified",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.130Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Origin",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_origin_both",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.130Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Origin",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_origin_bare",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.130Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "vary": "Origin",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_user_agent_cookie_etag",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.130Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "User-Agent, Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_user_agent_cookie_modified",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.130Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "User-Agent, Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_user_agent_cookie_both",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.130Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "User-Agent, Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_user_agent_cookie_bare",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.130Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "vary": "User-Agent, Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_accept",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.130Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Accept",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_accept_language",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.130Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Accept-Language",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_user_agent",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.131Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "User-Agent",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_referer",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.131Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Referer",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_host",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.131Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Host",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_connection",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.131Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Connection",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_te",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.131Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "TE",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.146Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "etag": "\"e-1\"",
+      "vary": "TE",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.020Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "etag": "\"e-1\"",
+      "vary": "TE",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.742Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "etag": "\"e-1\"",
+      "vary": "TE",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_sec_fetch_dest",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.131Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Sec-Fetch-Dest",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_sec_fetch_mode",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.131Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Sec-Fetch-Mode",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_sec_fetch_site",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.131Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Sec-Fetch-Site",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_priority",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.131Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Priority",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.150Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Priority",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.021Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Priority",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.744Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Priority",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_upgrade_insecure_requests",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.131Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Upgrade-Insecure-Requests",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_if_none_match",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.132Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "If-None-Match",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_x_requested_with",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.132Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "X-Requested-With",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_accept_encoding_star",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.132Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Accept-Encoding, *",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.157Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Accept-Encoding, *",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.022Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Accept-Encoding, *",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.747Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Accept-Encoding, *",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "steady.kage.test",
+   "asset": "vary_cookie_stale",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.132Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Cookie",
+      "cache-control": "max-age=1"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.157Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ],
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Cookie",
+      "cache-control": "max-age=1"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.022Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ],
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Cookie",
+      "cache-control": "max-age=1"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:50.748Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ],
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:50 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Cookie",
+      "cache-control": "max-age=1"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "control",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.724Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "no-store"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.492Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "cache-control": "no-store"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.387Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "no-store"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.054Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "cache-control": "no-store"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "no_store_etag",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.724Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "no-store, max-age=86400",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.493Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "cache-control": "no-store, max-age=86400",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.387Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "no-store, max-age=86400",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.055Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "cache-control": "no-store, max-age=86400",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "no_cache_etag",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.724Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "no-cache, max-age=86400",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.494Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "cache-control": "no-cache, max-age=86400",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.388Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "no-cache, max-age=86400",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.055Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "cache-control": "no-cache, max-age=86400",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "pragma_beside",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.725Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "pragma": "no-cache",
+      "etag": "\"e-1\"",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.495Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "pragma": "no-cache",
+      "etag": "\"e-1\"",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.388Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "pragma": "no-cache",
+      "etag": "\"e-1\"",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.056Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "pragma": "no-cache",
+      "etag": "\"e-1\"",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "expires_zero",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.725Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "expires": "0",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.495Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "expires": "0",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.388Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "expires": "0",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.056Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "expires": "0",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "pragma_etag",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.725Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "pragma": "no-cache",
+      "etag": "\"e-1\"",
+      "expires": "Wed, 23 Dec 2026 22:08:24 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.496Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "pragma": "no-cache",
+      "etag": "\"e-1\"",
+      "expires": "Wed, 23 Dec 2026 22:08:32 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.388Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "pragma": "no-cache",
+      "etag": "\"e-1\"",
+      "expires": "Wed, 23 Dec 2026 22:08:43 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.057Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "pragma": "no-cache",
+      "etag": "\"e-1\"",
+      "expires": "Wed, 23 Dec 2026 22:08:51 GMT"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "nothing",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.725Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.496Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.388Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.058Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "etag_only",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.725Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.497Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.388Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.059Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "fresh",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.725Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "stale_both",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.725Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "cache-control": "max-age=1"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.498Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ],
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "cache-control": "max-age=1"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.388Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ],
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "cache-control": "max-age=1"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.062Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ],
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "cache-control": "max-age=1"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "stale_bare",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.725Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.499Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "cache-control": "max-age=1"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.389Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "max-age=1"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.063Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "cache-control": "max-age=1"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "stale_immutable",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.725Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1, immutable",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.500Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "cache-control": "max-age=1, immutable",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.389Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "max-age=1, immutable",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.063Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "cache-control": "max-age=1, immutable",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "immutable_alone",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.725Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "immutable",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.501Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "cache-control": "immutable",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.389Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "immutable",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.064Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "cache-control": "immutable",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "tenth_2_days_in",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.725Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Sun, 20 Dec 2026 22:08:24 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "tenth_8_days_in",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.726Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Mon, 14 Dec 2026 22:08:24 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.502Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Mon, 14 Dec 2026 22:08:32 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.389Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Mon, 14 Dec 2026 22:08:43 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.065Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Mon, 14 Dec 2026 22:08:51 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "date_too_old",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.726Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 20:08:24 GMT",
+      "cache-control": "max-age=3600",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.503Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 20:08:32 GMT",
+      "cache-control": "max-age=3600",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.389Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 20:08:43 GMT",
+      "cache-control": "max-age=3600",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.065Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 20:08:51 GMT",
+      "cache-control": "max-age=3600",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "age_too_old",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.726Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "age": "7200",
+      "cache-control": "max-age=3600",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.505Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "age": "7200",
+      "cache-control": "max-age=3600",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.389Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "age": "7200",
+      "cache-control": "max-age=3600",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.066Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "age": "7200",
+      "cache-control": "max-age=3600",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "age_young",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.726Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "age": "1800",
+      "cache-control": "max-age=3600",
+      "etag": "\"e-1\""
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "expires_by_date",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.727Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 20:08:24 GMT",
+      "expires": "Tue, 22 Dec 2026 21:08:24 GMT",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.507Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 20:08:32 GMT",
+      "expires": "Tue, 22 Dec 2026 21:08:32 GMT",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.389Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 20:08:43 GMT",
+      "expires": "Tue, 22 Dec 2026 21:08:43 GMT",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.067Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 20:08:51 GMT",
+      "expires": "Tue, 22 Dec 2026 21:08:51 GMT",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "expires_later",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.727Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "expires": "Wed, 23 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\""
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "expires_past_modified",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.727Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "expires": "Tue, 22 Dec 2026 21:08:24 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.508Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "expires": "Tue, 22 Dec 2026 21:08:32 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.390Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "expires": "Tue, 22 Dec 2026 21:08:43 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.068Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "expires": "Tue, 22 Dec 2026 21:08:51 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "swr",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.727Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1, stale-while-revalidate=86400",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.644Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ],
+      [
+       "priority",
+       "u=6"
+      ],
+      [
+       "cache-control",
+       "max-age=0"
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "cache-control": "max-age=1, stale-while-revalidate=86400",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.476Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ],
+      [
+       "priority",
+       "u=6"
+      ],
+      [
+       "cache-control",
+       "max-age=0"
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "max-age=1, stale-while-revalidate=86400",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.165Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ],
+      [
+       "priority",
+       "u=6"
+      ],
+      [
+       "cache-control",
+       "max-age=0"
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "cache-control": "max-age=1, stale-while-revalidate=86400",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "renewed_etag",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.727Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.509Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-2\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.390Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-2\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.069Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-2\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "renewed_life",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.727Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.510Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "renewed_silent",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.727Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 20:08:24 GMT",
+      "cache-control": "max-age=3600",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.511Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT"
+     }
+    },
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "renewed_modified",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.727Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "cache-control": "max-age=1"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.512Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ],
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "last-modified": "Mon, 21 Dec 2026 22:08:32 GMT",
+      "cache-control": "max-age=1"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.390Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "cache-control": "max-age=1"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.071Z",
+     "added": [
+      [
+       "if-modified-since",
+       "Fri, 05 Jun 2026 22:07:46 GMT"
+      ],
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "last-modified": "Mon, 21 Dec 2026 22:08:51 GMT",
+      "cache-control": "max-age=1"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "renewed_vary",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.727Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.512Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "cache-control": "max-age=86400",
+      "vary": "Cookie"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.390Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "max-age=86400",
+      "vary": "Cookie"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.071Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "cache-control": "max-age=86400",
+      "vary": "Cookie"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "then_404",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.727Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.513Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 404,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT"
+     },
+     "asked_again": 1
+    },
+    {
+     "at": "2026-12-22T22:08:43.390Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.072Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "then_404_etag",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.727Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.513Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 404,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "etag": "\"e-9\"",
+      "cache-control": "max-age=86400"
+     },
+     "asked_again": 1
+    },
+    {
+     "at": "2026-12-22T22:08:43.390Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.072Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "then_410",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.728Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.514Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 410,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT"
+     }
+    },
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "then_403",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.728Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.514Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 403,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT"
+     },
+     "asked_again": 1
+    },
+    {
+     "at": "2026-12-22T22:08:43.391Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.074Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "then_500",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.728Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.515Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 500,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT"
+     },
+     "asked_again": 1
+    },
+    {
+     "at": "2026-12-22T22:08:43.391Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.074Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "then_503",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.728Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.515Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 503,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "retry-after": "1"
+     },
+     "asked_again": 1
+    },
+    {
+     "at": "2026-12-22T22:08:43.391Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.075Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "then_302",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.728Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.516Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 302,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "location": "/landing.js"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.391Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.075Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "then_301",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.728Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.517Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 301,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "location": "/landing.js"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.391Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.076Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "cache-control": "max-age=1",
+      "etag": "\"e-1\""
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_star_etag",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.728Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.517Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "etag": "\"e-1\"",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.391Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "etag": "\"e-1\"",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.076Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "etag": "\"e-1\"",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_star_modified",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.729Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.518Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.391Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.078Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_star_both",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.729Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.519Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.392Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.079Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_star_bare",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.729Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.519Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.392Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.079Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "vary": "*",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_cookie_etag",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.729Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.520Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.392Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.080Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Cookie",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_cookie_modified",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.729Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.523Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.392Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.080Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Cookie",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_cookie_both",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.729Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.526Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.392Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.081Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Cookie",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_cookie_bare",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.729Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "vary": "Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.527Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "vary": "Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.393Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "vary": "Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.082Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "vary": "Cookie",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_accept_encoding_etag",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.729Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Accept-Encoding",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_accept_encoding_modified",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.729Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Accept-Encoding",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_accept_encoding_both",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.740Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Accept-Encoding",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_accept_encoding_bare",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.741Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "vary": "Accept-Encoding",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_origin_etag",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.741Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Origin",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_origin_modified",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.741Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Origin",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_origin_both",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.741Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Origin",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_origin_bare",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.741Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "vary": "Origin",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_user_agent_cookie_etag",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.741Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "User-Agent, Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.535Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "etag": "\"e-1\"",
+      "vary": "User-Agent, Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.393Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "etag": "\"e-1\"",
+      "vary": "User-Agent, Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.088Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "etag": "\"e-1\"",
+      "vary": "User-Agent, Cookie",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_user_agent_cookie_modified",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.741Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "User-Agent, Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.537Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "User-Agent, Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.394Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "User-Agent, Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.088Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "User-Agent, Cookie",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_user_agent_cookie_both",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.741Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "User-Agent, Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.542Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "User-Agent, Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.394Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "User-Agent, Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.089Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "User-Agent, Cookie",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_user_agent_cookie_bare",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.742Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "vary": "User-Agent, Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.544Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "vary": "User-Agent, Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.394Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "vary": "User-Agent, Cookie",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.089Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "vary": "User-Agent, Cookie",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_accept",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.742Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Accept",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_accept_language",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.742Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Accept-Language",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_user_agent",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.742Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "User-Agent",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_referer",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.742Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Referer",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.554Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Referer",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.394Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Referer",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.092Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Referer",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_host",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.742Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Host",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_connection",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.742Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Connection",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_te",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.742Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "TE",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.559Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "etag": "\"e-1\"",
+      "vary": "TE",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.394Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "etag": "\"e-1\"",
+      "vary": "TE",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.095Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "etag": "\"e-1\"",
+      "vary": "TE",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_sec_fetch_dest",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.742Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Sec-Fetch-Dest",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_sec_fetch_mode",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.742Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Sec-Fetch-Mode",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_sec_fetch_site",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.742Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Sec-Fetch-Site",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_priority",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.742Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Priority",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.565Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Priority",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.394Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Priority",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.097Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Priority",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_upgrade_insecure_requests",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.742Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Upgrade-Insecure-Requests",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_if_none_match",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.742Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "If-None-Match",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_x_requested_with",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.743Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "X-Requested-With",
+      "cache-control": "max-age=86400"
+     }
+    },
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_accept_encoding_star",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.743Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Accept-Encoding, *",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.575Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Accept-Encoding, *",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.395Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Accept-Encoding, *",
+      "cache-control": "max-age=86400"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.100Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "etag": "\"e-1\"",
+      "vary": "Accept-Encoding, *",
+      "cache-control": "max-age=86400"
+     }
+    }
+   ]
+  },
+  {
+   "host": "moving.kage.test",
+   "asset": "vary_cookie_stale",
+   "visits": [
+    {
+     "at": "2026-12-22T22:08:24.743Z",
+     "added": [],
+     "status": 200,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:24 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Cookie",
+      "cache-control": "max-age=1"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:32.576Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:32 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Cookie",
+      "cache-control": "max-age=1"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:43.395Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:43 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Cookie",
+      "cache-control": "max-age=1"
+     }
+    },
+    {
+     "at": "2026-12-22T22:08:51.101Z",
+     "added": [
+      [
+       "if-none-match",
+       "\"e-1\""
+      ]
+     ],
+     "status": 304,
+     "response": {
+      "date": "Tue, 22 Dec 2026 22:08:51 GMT",
+      "etag": "\"e-1\"",
+      "last-modified": "Fri, 05 Jun 2026 22:07:46 GMT",
+      "vary": "Cookie",
+      "cache-control": "max-age=1"
+     }
+    }
+   ]
+  }
+ ]
+}

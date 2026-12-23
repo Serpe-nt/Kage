@@ -9,6 +9,18 @@ version's date is the day, in UTC, its tag was made.
 
 ### Added
 
+- **A restart no longer empties the http path's asset cache (F26).** With
+  `http.fetch_subresources` on, what a persona remembers of a site's
+  stylesheets, scripts and icon (their validators and how long they stay
+  fresh, never a body) is stored in the new table `http_assets`
+  (migration 0028) and read back after a restart. It is one persona's alone,
+  at most 4096 assets and 2 MiB of text, and deleted when the persona
+  retires. No header of a request is stored, only a keyed digest of those
+  a response varies by. Level 0 keeps nothing there, and when the
+  database does not answer, a page whose assets are wanted waits for this
+  cache 2 s at most before it and as long after it. `kage cookies
+  clear` deletes the remembered assets of the same scope and says how many
+  (`assets_deleted`).
 - **`GET /v1/jobs` and `kage job list` (F40).** A key lists its own jobs,
   newest first, 50 a page and at most 200, each as `GET /v1/jobs/{id}`
   shows it without the deliveries of its webhook; `next_cursor` leads to
@@ -109,6 +121,15 @@ version's date is the day, in UTC, its tag was made.
   (F343).** After a change of `proxies.provider` the new provider was asked
   to replace addresses it does not have, and a replacement the former one
   was still working on held up every other for good.
+- **The http path asks for a cached asset when Firefox would.** Captured
+  from the pinned Camoufox: `immutable` no longer keeps an asset for a
+  year whatever its `max-age`; without an expiry the limit is a week, not
+  a day; the time a response had already spent in caches (`Date`, `Age`)
+  counts; a `304` renews what it names and never replaces the `ETag`; and
+  `Vary` is honoured, by comparing what was sent then with what would be
+  sent now, cookies included. An answer that is neither a `200` nor a
+  `304` ends what was remembered. An asset behind a redirect is remembered
+  under its own address, no longer under the one that led there.
 - **Level 1's GREASE `encrypted_client_hello` is as long as Firefox's on
   every connection (F299).** Kage's patch to BoringSSL wrote 240 bytes
   always. Firefox computes the length: it sends more when it resumes a

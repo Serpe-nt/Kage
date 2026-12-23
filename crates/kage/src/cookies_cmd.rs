@@ -13,8 +13,12 @@
 //! memory, keeps sending its cookies and writes the whole jar back at its
 //! next save, so a clear next to it would not hold. It holds the server
 //! lock while it runs, so that no server starts meanwhile, and writes an
-//! audit event. A `kage fetch` keeps its jar the same way and takes no
-//! lock: the operator does not clear while one runs (personas runbook).
+//! audit event. It deletes what the same personas remember of the assets of
+//! the same domains too (`http_assets`, F26): a validator a site handed out
+//! names the visitor it gave it to as a cookie does, and a jar cleared
+//! beside it would not make a new visitor. A `kage fetch` keeps its jar the
+//! same way and takes no lock: the operator does not clear while one runs
+//! (personas runbook).
 
 use std::io::Write;
 
@@ -23,7 +27,7 @@ use chrono::{DateTime, Utc};
 use kage_core::config::Config;
 use kage_core::domain::{AuditActor, AuditEvent, AuditOutcome, CookieSameSite};
 use kage_core::ids::{AuditEventId, ProxyId};
-use kage_store::repo::JarCookie;
+use kage_store::repo::{Cleared, JarCookie};
 use kage_store::{ServerLock, Store};
 use serde_json::{Value, json};
 
@@ -287,28 +291,25 @@ async fn clear_in(
     else {
         bail!(SERVER_RUNS);
     };
-    let deleted = store
+    let cleared = store
         .http_cookies()
-        .delete_matching(options.proxy, domain)
+        .clear(options.proxy, domain)
         .await
         .context("cannot clear the cookies");
     if let Err(error) = lock.release().await {
         // Its session ends with the command anyway, and the lock with it.
         tracing::warn!(%error, "cannot give the server lock back");
     }
-    let deleted = deleted?;
-    audit(
-        store,
-        "cookies.clear",
-        options.proxy,
-        json!({ "proxy": options.proxy, "domain": domain, "deleted": deleted }),
-    )
-    .await;
+    let Cleared {
+        cookies: deleted,
+        assets,
+    } = cleared?;
+    let report = json!({
+        "proxy": options.proxy, "domain": domain, "deleted": deleted, "assets_deleted": assets,
+    });
+    audit(store, "cookies.clear", options.proxy, report.clone()).await;
     if options.json {
-        serde_json::to_writer_pretty(
-            &mut *out,
-            &json!({ "proxy": options.proxy, "domain": domain, "deleted": deleted }),
-        )?;
+        serde_json::to_writer_pretty(&mut *out, &report)?;
         writeln!(out)?;
     } else {
         let scope = match (options.proxy, domain) {
@@ -319,6 +320,13 @@ async fn clear_in(
         };
         let cookies = if deleted == 1 { "cookie" } else { "cookies" };
         writeln!(out, "deleted {deleted} {cookies} {scope}")?;
+        if assets > 0 {
+            let entries = if assets == 1 { "asset" } else { "assets" };
+            writeln!(
+                out,
+                "forgot {assets} remembered {entries} of the same scope"
+            )?;
+        }
     }
     Ok(())
 }

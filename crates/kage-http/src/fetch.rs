@@ -44,7 +44,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use bytes::{Bytes, BytesMut};
 use http::header::{
-    ACCEPT, ACCEPT_LANGUAGE, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION, REFERER, USER_AGENT,
+    ACCEPT, ACCEPT_LANGUAGE, CONTENT_TYPE, COOKIE, HeaderMap, HeaderName, HeaderValue, LOCATION,
+    REFERER, USER_AGENT,
 };
 use http::{Method, StatusCode, Uri, Version};
 use http_body_util::BodyExt;
@@ -57,7 +58,7 @@ use url::Url;
 use crate::client::{HopResolver, HttpClient};
 use crate::cookies::{CookieContext, HopCookies};
 use crate::error::{HttpError, Stage, from_wreq};
-use crate::headers::{self, CallerHeaders, FetchSite, HeaderPlan, RequestKind};
+use crate::headers::{self, CallerHeaders, FetchSite, HeaderOrder, HeaderPlan, RequestKind};
 use crate::site;
 use crate::subresources::SubresourceReport;
 use crate::timing::{self, ConnectionSetup, Phases};
@@ -344,7 +345,7 @@ impl Fetched {
 /// (RFC 9110 §15.5.8, §11.7.1). A 407 without it is the site's own answer,
 /// returned as `ok` with its status like any other 4xx (spec §8.3; QA round
 /// one's policy-11, F143). Through a tunnel only the site answers.
-pub(crate) fn proxy_asked(url: &Url, status: StatusCode, headers: &http::HeaderMap) -> bool {
+pub(crate) fn proxy_asked(url: &Url, status: StatusCode, headers: &HeaderMap) -> bool {
     url.scheme() == "http"
         && status == StatusCode::PROXY_AUTHENTICATION_REQUIRED
         && headers.contains_key(http::header::PROXY_AUTHENTICATE)
@@ -470,6 +471,21 @@ pub(crate) struct Outgoing<'a> {
     /// When the fetch this request belongs to began, for error messages.
     pub started: Instant,
     pub deadline: Instant,
+}
+
+impl Outgoing<'_> {
+    /// Which cookies the request is given. A cookie counts as sent to its own
+    /// site unless a page of another site caused this request; a redirect
+    /// chain does not change that.
+    fn cookies(&self) -> CookieContext {
+        CookieContext {
+            same_site: self
+                .referrer
+                .is_none_or(|page| site::same_site(page, self.url)),
+            top_level_navigation: self.kind == RequestKind::Document,
+            safe_method: matches!(*self.method, Method::GET | Method::HEAD),
+        }
+    }
 }
 
 /// A response whose headers have arrived.
@@ -782,6 +798,21 @@ impl HttpClient {
         outcome
     }
 
+    /// Whether the page's assets are wanted too; then the stored cache is
+    /// read before the page is asked for, so that the site sees no pause
+    /// between the two.
+    async fn ready_for_assets(&self, spec: &FetchSpec) -> bool {
+        let wants = spec.kind == RequestKind::Document
+            && spec.method != Method::HEAD
+            && spec
+                .fetch_subresources
+                .unwrap_or(self.settings.fetch_subresources);
+        if wants {
+            self.read_assets().await;
+        }
+        wants
+    }
+
     async fn navigate(&self, spec: &FetchSpec, asked: &mut Vec<Url>) -> Result<Fetched, HttpError> {
         if !matches!(spec.method, Method::GET | Method::HEAD | Method::POST) {
             return Err(HttpError::Method(spec.method.to_string()));
@@ -813,6 +844,7 @@ impl HttpClient {
             .unwrap_or(self.settings.max_body_bytes)
             .min(self.settings.max_body_bytes);
         let mut trail = Trail::start(&spec.url, spec.guard, max_redirects)?;
+        let wants_assets = self.ready_for_assets(spec).await;
         let started = Instant::now();
         let deadline = started + spec.timeout.unwrap_or(self.settings.timeout);
 
@@ -867,12 +899,7 @@ impl HttpClient {
             text_cache: TextCache::default(),
         };
         // Only a page that was asked for with a GET has a first paint.
-        if arrived.method == Method::GET
-            && spec.kind == RequestKind::Document
-            && spec
-                .fetch_subresources
-                .unwrap_or(self.settings.fetch_subresources)
-        {
+        if arrived.method == Method::GET && wants_assets {
             fetched.subresources = self
                 .fetch_assets(&fetched, spec.guard, spec.seed, deadline)
                 .await;
@@ -994,10 +1021,8 @@ impl HttpClient {
         }
     }
 
-    /// Sends one request with the headers and cookies the client's browser
-    /// would give it, and waits for the response headers.
-    #[allow(clippy::too_many_lines)] // One request, from its plan to its response's head.
-    pub(crate) async fn send(&self, outgoing: Outgoing<'_>) -> Result<Incoming, HttpError> {
+    /// The headers of a request and their order, all but its cookies.
+    fn headers_of(&self, outgoing: &Outgoing<'_>) -> Result<(HeaderMap, HeaderOrder), HttpError> {
         let Outgoing {
             kind,
             method,
@@ -1005,20 +1030,18 @@ impl HttpClient {
             site,
             referrer,
             opaque_origin,
-            credentials,
-            body,
+            ref body,
             caller,
             conditional,
-            started,
-            deadline,
-        } = outgoing;
+            ..
+        } = *outgoing;
         let referer = referrer.and_then(|page| site::referer_for(page, url));
         let origin = if opaque_origin {
             Some("null".to_owned())
         } else {
             referrer.map(site::serialize_origin)
         };
-        let (headers, order) = headers::build(&HeaderPlan {
+        Ok(headers::build(&HeaderPlan {
             identity: &self.identity,
             kind,
             method,
@@ -1029,7 +1052,41 @@ impl HttpClient {
             has_body: body.is_some(),
             caller,
             conditional,
-        })?;
+        })?)
+    }
+
+    /// The headers a request carries to its target, cookies included, in no
+    /// order: what a cached response's `Vary` is compared with.
+    pub(crate) fn carried(&self, outgoing: &Outgoing<'_>) -> Result<HeaderMap, HttpError> {
+        let (mut headers, _) = self.headers_of(outgoing)?;
+        if outgoing.credentials {
+            let jar = HopCookies::new(
+                Arc::clone(&self.jar),
+                outgoing.url.clone(),
+                outgoing.cookies(),
+            );
+            if let Some(cookies) = jar.joined() {
+                headers.insert(COOKIE, cookies);
+            }
+        }
+        Ok(headers)
+    }
+
+    /// Sends one request with the headers and cookies the client's browser
+    /// would give it, and waits for the response headers.
+    #[allow(clippy::too_many_lines)] // One request, from its plan to its response's head.
+    pub(crate) async fn send(&self, outgoing: Outgoing<'_>) -> Result<Incoming, HttpError> {
+        let (headers, order) = self.headers_of(&outgoing)?;
+        let cookies = outgoing.cookies();
+        let Outgoing {
+            method,
+            url,
+            credentials,
+            body,
+            started,
+            deadline,
+            ..
+        } = outgoing;
         let uri: Uri = url
             .as_str()
             .parse()
@@ -1055,13 +1112,6 @@ impl HttpClient {
                 after: started.elapsed(),
             });
         }
-        // A cookie counts as sent to its own site unless a page of another
-        // site caused this request; a redirect chain does not change that.
-        let cookies = CookieContext {
-            same_site: referrer.is_none_or(|page| site::same_site(page, url)),
-            top_level_navigation: kind == RequestKind::Document,
-            safe_method: matches!(*method, Method::GET | Method::HEAD),
-        };
         let sending = wreq::RequestBuilder::from_parts(self.wreq.clone(), request)
             .default_headers(false)
             .cookie_provider(Arc::new(

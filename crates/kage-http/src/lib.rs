@@ -2,6 +2,8 @@
 //! a browser's at every layer a server can see without running JavaScript.
 //!
 //! - [`aside`]: reading a large body off the async threads.
+//! - [`asset_cache`]: what a client remembers of the assets it fetched,
+//!   persisted per persona through `kage-store`.
 //! - [`charset`]: how a body is read as text, by the encoding a browser
 //!   would take for it (its byte order mark, its `Content-Type`, its
 //!   `<meta>`, the fallback).
@@ -34,6 +36,8 @@
 #![forbid(unsafe_code)]
 
 pub mod aside;
+pub mod asset_cache;
+mod asset_rules;
 pub mod charset;
 pub mod client;
 pub mod cookies;
@@ -48,6 +52,9 @@ pub mod site;
 pub mod subresources;
 pub mod timing;
 
+pub use asset_cache::{
+    AssetBackend, AssetBackendError, AssetCache, AssetOwner, DigestKey, StoreAssets,
+};
 pub use client::{ClientFactory, ClientSpec, HopResolver, HttpClient, HttpSettings};
 pub use cookies::{
     CookieBackend, CookieBackendError, CookieJar, JarOwner, MemoryCookies, StoreCookies, StoredJar,

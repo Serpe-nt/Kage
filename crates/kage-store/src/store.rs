@@ -14,9 +14,9 @@ use tokio::sync::watch;
 use crate::StoreError;
 use crate::repo::{
     ApiKeyRepo, ArtifactRepo, AttemptRepo, AuditRepo, BandwidthRepo, BreakerRepo, FrontierRepo,
-    HealthEventRepo, HttpCookieRepo, JobItemRepo, JobRepo, PersonaDomainStateRepo, PersonaRepo,
-    ProxyRepo, RequestRepo, ResponseCacheRepo, ResultRepo, RobotsCacheRepo, SelftestRepo,
-    SessionRepo, SiteExitRepo, SiteScoutRepo, WebhookRepo,
+    HealthEventRepo, HttpAssetRepo, HttpCookieRepo, JobItemRepo, JobRepo, PersonaDomainStateRepo,
+    PersonaRepo, ProxyRepo, RequestRepo, ResponseCacheRepo, ResultRepo, RobotsCacheRepo,
+    SelftestRepo, SessionRepo, SiteExitRepo, SiteScoutRepo, WebhookRepo,
 };
 
 /// The migrations in `crates/kage-store/migrations`, embedded at compile time.
@@ -387,6 +387,11 @@ impl Store {
     /// Cookie jars of the http path.
     pub const fn http_cookies(&self) -> HttpCookieRepo<'_> {
         HttpCookieRepo::new(&self.pool)
+    }
+
+    /// What the http path remembers of the assets each persona fetched.
+    pub const fn http_assets(&self) -> HttpAssetRepo<'_> {
+        HttpAssetRepo::new(&self.pool)
     }
 
     /// Personas.
