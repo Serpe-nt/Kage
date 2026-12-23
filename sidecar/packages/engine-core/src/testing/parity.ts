@@ -992,6 +992,36 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(report?.['stored']).toBe(subject.thirdPartyStoragePartitioned ? null : 'first-party');
     });
 
+    // What Kage's http jar rests on (spec §6.4): a browser that began to mark
+    // these cookies, or to reach them, would call for another rule there.
+    it('lists a cookie of a frame’s partition unmarked, and deletes none there', async () => {
+      await withContext('partitioned-cookie', async (context) => {
+        await go(
+          context,
+          named(`/partition/top?frame=${encodeURIComponent(secure('/partition/cookie'))}`),
+          { wait: { until: 'load', selector: 'body[data-done]' } },
+        );
+        // Only an https origin is told of `Secure` cookies.
+        const origin = 'https://fixture.localhost';
+        const framed = async () =>
+          (await context.exportState({ origin })).cookies.filter(
+            (cookie) => cookie.name === 'framed',
+          );
+        const [cookie = never(), ...others] = await framed();
+        expect(others).toEqual([]);
+        expect(cookie).toMatchObject({ value: '1', host_only: true, path: '/' });
+        const deleted = await context.importState({
+          origin,
+          cookies: [{ ...cookie, value: '', expires_at: '2020-01-01T00:00:00.000Z' }],
+        });
+        expect(deleted).toEqual({
+          imported: 0,
+          rejected: [{ name: 'framed', domain: cookie.domain, reason: 'expired' }],
+        });
+        expect(await framed()).toEqual([cookie]);
+      });
+    });
+
     it('blocks a window a page opens with nobody’s click before it', async () => {
       await site.reset();
       await withContext('popup', (context) =>
@@ -1046,6 +1076,57 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(sent).toContain('persistent=p1');
         // The path-scoped cookie is not sent to another path.
         expect(sent).not.toContain('scoped=');
+
+        // A cookie that expired deletes the browser's: a host's own, one of
+        // the domain, and one it does not have, which is gone as well. It
+        // deletes that one only: the same name for another path or for the
+        // hosts below as well is another cookie.
+        const persistent = byName.get('persistent') ?? never();
+        const wide = { ...persistent, name: 'wide', host_only: false };
+        const twins = [
+          { ...persistent, value: 'deeper', path: '/account' },
+          { ...persistent, value: 'below', host_only: false },
+          { ...wide, value: 'own', host_only: true },
+        ];
+        await context.importState({ origin: named(''), cookies: [wide, ...twins] });
+        const past = new Date(Date.now() - 1000).toISOString();
+        const deleted = await context.importState({
+          origin: named(''),
+          cookies: [persistent, wide, { ...persistent, name: 'absent' }].map((cookie) => ({
+            ...cookie,
+            value: '',
+            http_only: false,
+            same_site: null,
+            expires_at: past,
+          })),
+        });
+        expect(deleted).toEqual({ imported: 3, rejected: [] });
+        const left = await context.exportState({ origin: named('') });
+        expect(left.cookies.map((cookie) => `${cookie.name}=${cookie.value}`).sort()).toEqual([
+          'persistent=below',
+          'persistent=deeper',
+          'scoped=c1',
+          'session_only=s1',
+          'wide=own',
+        ]);
+
+        // Deleted and set again by one import, in that order: it is there.
+        const again = { ...persistent, value: 'p2' };
+        await context.importState({
+          origin: named(''),
+          cookies: [{ ...persistent, value: '', expires_at: past }, again],
+        });
+        const back = await context.exportState({ origin: named('') });
+        const { name, value, path: under } = again;
+        expect(
+          back.cookies.some(
+            (cookie) =>
+              cookie.name === name &&
+              cookie.value === value &&
+              cookie.path === under &&
+              cookie.host_only,
+          ),
+        ).toBe(true);
       });
     });
 

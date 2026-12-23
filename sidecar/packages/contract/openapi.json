@@ -1981,7 +1981,7 @@
           "expired",
           "refused_by_browser"
         ],
-        "description": "Why a cookie was not imported. `foreign_domain`: it does not belong to the origin. `expired`: its expiry is in the past. `refused_by_browser`: the browser's own cookie rules refused it."
+        "description": "Why a cookie was not imported. `foreign_domain`: it does not belong to the origin. `expired`: its expiry is in the past, and the browser still holds the cookie it was to delete. `refused_by_browser`: the browser's own cookie rules refused it."
       },
       "DwellMode": {
         "type": "string",
@@ -3540,7 +3540,7 @@
             "items": {
               "$ref": "#/components/schemas/Cookie"
             },
-            "description": "The cookies to set."
+            "description": "The cookies to set. One whose expiry is in the past deletes the browser's, as a response that sets such a cookie does (since 1.11.0; refused as `expired` before)."
           }
         },
         "required": [
@@ -3575,7 +3575,7 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991,
-            "description": "Cookies now in the browser."
+            "description": "Cookies now in the browser, and deleted ones that are no longer in it."
           },
           "rejected": {
             "type": "array",

@@ -509,8 +509,44 @@ After a browser attempt, the sidecar can export cookies and the relevant
 storage for the origin. Kage stores them on the persona and loads cookies
 into that persona's wreq jar. The http path MAY reuse them only when
 `wreq_profile` is non-null and the persona's engine major equals the profile
-major. Cookies set by the http path are imported back into the browser
-context before the next browser attempt for that origin.
+major.
+
+An export replaces what the jar holds for that origin: a cookie the browser
+no longer has goes from the jar. In the other direction the browser is given
+only what a response of the http path itself stored, deleted or let expire
+since, before the next browser attempt for that origin; where that is
+nothing, the sidecar is asked nothing. A site sees which cookies a browser
+sends, so an old one never comes back: with each change the jar keeps what
+the browser held before it (table `http_cookie_changes`), and a change goes
+in only while the browser, asked for its cookies first, still holds that. A
+browser that holds anything else moved on by itself (a request of an open
+page, a page whose export failed or that was a wall, another host of the
+site under one domain cookie), or it is not clear which side is newer; its
+own cookie then stands, and replaces the jar's. A cookie the browser no
+longer has counts as moved on, also where it would have run out by now. An
+import that failed is made up for before the next attempt, by the same rule,
+whether or not a page was read in between. Where the answer was lost the
+import may have arrived: what was sent then counts as what the browser held,
+and a cookie it never held before and lacks is not sent again, since it may
+have had and lost it. One the browser refuses is over. A session cookie the
+browser lost as it was closed is not brought back either. Where the browser
+held no such cookie, and an open page got one and lost it again since the
+cookies were last read, the browser looks as it did before: a cookie of
+level 1 then still goes in. A page over http shows no `Secure` cookie, so a
+change of that flag waits for the next page over https.
+
+A cookie is one name, domain, path and host-only flag, and a deletion ends
+that one alone. Partitions are the limit: the pinned Firefox's driver lists
+the cookies of the browser's partitions (`Partitioned` ones, and those a
+frame got in another site) without marking them, and writes and deletes
+outside the partitions only. What level 1 does to a `Partitioned` cookie is
+therefore not handed over, and holds in its jar until the next page in the
+browser, whose cookies replace it. Of a cookie the browser lists twice the
+jar keeps the value it has where that is one of the two, and none otherwise;
+one that only a frame in another site got is listed once and taken for the
+site's own. Nor can Kage tell a cookie the site set again with the same
+value and expiry from one it left alone: a change of level 1 then still goes
+in.
 
 Each persona has its own http jar (table `http_cookies`, keyed by proxy and
 persona, §9). It dies with the persona and with the proxy: a replacement
@@ -1559,7 +1595,9 @@ denied hop is reported as `ssrf_denied` and the captures are dropped.
 
 `state/export` and `state/import` speak the fields of an `http_cookies`
 row (§6.4), so a cookie moves between the http path and a browser without
-translation. `selftest` takes its page list from the request and defaults
+translation. An imported cookie whose expiry is past deletes the browser's,
+as a response that sets one does; `expired` says that the browser still
+holds it. `selftest` takes its page list from the request and defaults
 to the sidecar's own pages (the coherence probe and the fingerprint echo);
 third-party detection pages are loaded only when a request names them
 (§7.4).
@@ -1618,7 +1656,10 @@ are upgraded together. F53 added the documents a page's tab asked for
 the places of those no answer came for, of a page result, §14; and `backs`
 of an entry whose page held no such link says how far it had gone back,
 §10.4); a page
-of a sidecar of before reads as one that names none.
+of a sidecar of before reads as one that names none. The same version lets
+an imported cookie whose expiry is past delete the browser's (§6.4). A
+sidecar of before refuses that cookie (`expired`) and takes the others of
+the import: the browser then keeps the cookie the site ended.
 
 A breaking change of the contract needs a new major of the contract
 version; `just contract-check` compares the committed document with the
@@ -4913,7 +4954,9 @@ Tables: `proxies`, `personas`, `persona_domain_state`, `sessions`,
 (with how often the breaker opened since the domain last answered well,
 `trips`, and when its one trial was let through, `trial_started_at`),
 `http_cookies` (one row per cookie, keyed by proxy and persona; rows die
-with the persona and with the proxy), `bandwidth_usage` (bytes up and down
+with the persona and with the proxy), `http_cookie_changes` (what of them
+the http path changed and the persona's browser has not been given, §6.4;
+it goes where they go), `bandwidth_usage` (bytes up and down
 through the forwarder per hour, persona and domain; §7.5),
 `webhook_deliveries` and `webhook_attempts` (one row per event of a job on
 its way to the job's webhook, and one per attempt at it; §16.6). A

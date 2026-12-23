@@ -263,7 +263,10 @@ async fn the_http_paths_cookies_wait_for_a_busy_context() {
     assert_eq!(opened.outcome, Outcome::Ok, "{:?}", opened.reason);
     assert_eq!(lab.chromium.with(|sidecar| sidecar.imported.len()), 1);
 
-    // The context runs something else for 3 s when the next page comes.
+    // The http path earns it anew, and the context runs something else for
+    // 3 s when the next page comes.
+    let again = lab.pipeline.fetch(http("/start")).await.unwrap();
+    assert_eq!(again.outcome, Outcome::Ok, "{:?}", again.reason);
     let since = std::time::Instant::now();
     lab.chromium.with(|sidecar| {
         let contexts: Vec<String> = sidecar
@@ -287,7 +290,7 @@ async fn the_http_paths_cookies_wait_for_a_busy_context() {
     assert_eq!(imported[1]["cookies"][0]["name"], "pre");
     assert_eq!(
         refused.first().map(String::as_str),
-        Some("POST state/import")
+        Some("POST state/export")
     );
     lab.shut_down().await;
 }
@@ -319,6 +322,8 @@ async fn the_http_paths_cookies_go_into_the_browser_that_replaces_a_worn_one() {
     // Worn while nothing ran on it, then worn by an operation the attempt's
     // open found running.
     for busy in [None, Some(Duration::from_secs(2))] {
+        let again = lab.pipeline.fetch(http("/start")).await.unwrap();
+        assert_eq!(again.outcome, Outcome::Ok, "{:?}", again.reason);
         lab.chromium.with(|sidecar| {
             sidecar.worn.insert(context.clone());
             if let Some(busy) = busy {
@@ -398,8 +403,8 @@ async fn a_personas_cookies_flow_between_its_http_path_and_its_browser() {
     assert_eq!(proxy["password"], lab.tokens.token(persona.id));
     assert!(!opened[0].to_string().contains(PROXY_PASS));
 
-    // Before the page: what the http jar held for the origin went into
-    // the browser.
+    // Before the page: what the http path had stored for the origin went
+    // into the browser, which was asked first what it holds itself.
     let last = report.last.as_ref().unwrap();
     assert_eq!(last.cookies_to_browser, Some(1));
     assert_eq!(imported.len(), 1);
@@ -451,7 +456,7 @@ async fn a_personas_cookies_flow_between_its_http_path_and_its_browser() {
 
     // After the page: what the browser holds for the origin went to the
     // http jar, and the browser stays open for the visit.
-    assert_eq!(exported.len(), 1);
+    assert_eq!(exported.len(), 2);
     assert_eq!(last.cookies_to_http, Some(2));
     assert_eq!(lab.chromium.with(|sidecar| sidecar.closed.len()), 0);
     assert_eq!(lab.manager.contexts().open(), [persona.id]);

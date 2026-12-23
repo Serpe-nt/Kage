@@ -259,10 +259,14 @@ persona's own readiness (active and warmed up), not its proxy's.
 The http path keeps one cookie jar per proxy, written by the persona
 behind it (`http_cookies`, spec §6.4). `kage cookies` lists and clears
 those jars (F8). A browser's cookies are in the persona's profile, not
-in a jar: these commands neither show nor clear them, and the next
-handoff from the browser to the http path brings back what the profile
-holds for that origin. To be rid of a persona's browser cookies too,
-regenerate the persona.
+in a jar: these commands neither show nor clear them, and after the next
+page in the browser the jar holds for that origin what the profile holds,
+but for what level 1 changed and the browser has not been given, and a
+cookie the browser lists twice (a frame's in another site beside the site's
+own), of which the jar may hold none. The browser in turn is given only what level 1 stored or
+deleted since, and only where it still holds the cookie level 1 went on
+from; otherwise its own stands (spec §6.4). To be rid of a persona's
+browser cookies too, regenerate the persona.
 
 ```bash
 kage cookies list                           # every jar; values hidden

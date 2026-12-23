@@ -5,7 +5,8 @@
 
 mod common;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use chrono::{Duration as Span, Utc};
 use common::{Harness, selftest_answer};
@@ -14,16 +15,19 @@ use kage_core::config::{
     DelayRange, GapConfig, SelftestPageConfig, SelftestPageKind, VisitRange, WarmupSite,
 };
 use kage_core::domain::{
-    ClaimedOs, CookieSameSite, CoolingReason, Engine, HttpCookie, PersonaState, Render, SessionId,
+    ClaimedOs, CookieSameSite, CoolingReason, Engine, HttpCookie, Persona, PersonaState, Render,
+    SessionId,
 };
 use kage_core::duration::HumanDuration;
 use kage_core::outcome::Outcome;
 use kage_core::persona::mix::MixEntry;
+use kage_http::HttpClient;
+use kage_persona::handoff::Handoff;
 use kage_persona::identity::{HttpPathOff, http_spec};
 use kage_persona::selftest::{Verdict, pages};
 use kage_persona::{Eligibility, Held, Opening, PersonaError, PersonaEvent, SessionError, Via};
 use kage_proxy::Clock;
-use serde_json::json;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 fn id(text: &str) -> SessionId {
@@ -46,7 +50,7 @@ async fn a_key_at_its_cap_is_refused_before_and_when_a_session_is_stored() {
     harness.persona("DE").await;
     let sessions = harness.manager.sessions();
     let alice = harness.api_key("alice").await;
-    let everyone = |_: &kage_core::domain::Persona| true;
+    let everyone = |_: &Persona| true;
     let mut prepared = Vec::new();
     for _ in 0..2 {
         match sessions.prepare(alice, None, everyone).await.unwrap() {
@@ -76,7 +80,7 @@ async fn sessions_pin_a_callers_requests_to_one_persona_until_they_end() {
     let (_, second) = harness.persona("FR").await;
     let sessions = harness.manager.sessions();
     let (alice, bob) = (harness.api_key("alice").await, harness.api_key("bob").await);
-    let everyone = |_: &kage_core::domain::Persona| true;
+    let everyone = |_: &Persona| true;
 
     // A caller's id opens a session; the same id is the same session on
     // the same persona.
@@ -226,7 +230,7 @@ async fn sessions_pin_a_callers_requests_to_one_persona_until_they_end() {
         })
         .await
         .unwrap();
-    let pinned_only = |persona: &kage_core::domain::Persona| persona.id == pinned.persona.id;
+    let pinned_only = |persona: &Persona| persona.id == pinned.persona.id;
     let Opening::New(prepared) = sessions.prepare(alice, None, pinned_only).await.unwrap() else {
         panic!("no session is open under no id");
     };
@@ -425,6 +429,612 @@ fn stored_cookie(domain: &str, name: &str) -> HttpCookie {
     }
 }
 
+/// A cookie of `shop.example`'s pages as the sidecar exports one, for a
+/// month.
+fn held(domain: &str, name: &str, value: &str) -> Value {
+    json!({
+        "domain": domain, "host_only": false, "path": "/", "name": name, "value": value,
+        "secure": true, "http_only": false, "same_site": "lax",
+        "expires_at": (Utc::now() + Span::days(30)).to_rfc3339(),
+    })
+}
+
+/// A Firefox persona whose browser and http jar both hold what the site set:
+/// the state after a page in the browser.
+struct Shop {
+    harness: Harness,
+    persona: Persona,
+    context: Uuid,
+}
+
+impl Shop {
+    const ORIGIN: &str = "https://www.shop.example";
+
+    async fn after_a_page_with(cookies: &[(&str, &str)]) -> Self {
+        let harness = Harness::with(155, 156, |config| {
+            config.personas.mix = only(Engine::Firefox, ClaimedOs::Windows);
+        })
+        .await;
+        let (_, persona) = harness.persona("DE").await;
+        assert_eq!(persona.wreq_profile.as_deref(), Some("firefox_156"));
+        let shop = Self {
+            harness,
+            persona,
+            context: Uuid::now_v7(),
+        };
+        for (name, value) in cookies {
+            shop.browser_gets(name, value);
+        }
+        shop.page_read().await.unwrap();
+        shop
+    }
+
+    /// The browser holds a cookie from now on: a page's request renewed it.
+    fn browser_gets(&self, name: &str, value: &str) {
+        self.browser_loses(name);
+        self.harness.firefox.with(|state| {
+            let cookies = state.export_cookies.as_array_mut().unwrap();
+            cookies.push(held("shop.example", name, value));
+        });
+    }
+
+    fn browser_loses(&self, name: &str) {
+        self.harness.firefox.with(|state| {
+            let cookies = state.export_cookies.as_array_mut().unwrap();
+            cookies.retain(|cookie| cookie["name"] != name);
+        });
+    }
+
+    fn browser(&self) -> BTreeMap<String, String> {
+        self.harness.firefox.with(|state| {
+            state
+                .export_cookies
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|cookie| {
+                    let text = |field: &str| cookie[field].as_str().unwrap().to_owned();
+                    (text("name"), text("value"))
+                })
+                .collect()
+        })
+    }
+
+    async fn client(&self) -> Arc<HttpClient> {
+        let (_, endpoint) = self.harness.manager.route(&self.persona).await.unwrap();
+        self.harness
+            .http
+            .client(&http_spec(&self.persona).unwrap(), &endpoint)
+            .await
+            .unwrap()
+    }
+
+    /// A response at level 1 sets a cookie, from a host of the shop's.
+    async fn level_one_sets(&self, from: &str, header: &str) {
+        let client = self.client().await;
+        client
+            .jar()
+            .store(&from.parse().unwrap(), header, Utc::now());
+        client.persist().await;
+    }
+
+    async fn jar(&self) -> BTreeMap<String, String> {
+        let client = self.client().await;
+        client
+            .jar()
+            .snapshot(Utc::now())
+            .into_iter()
+            .map(|cookie| (cookie.name, cookie.value))
+            .collect()
+    }
+
+    /// The process ends, and another reads the jar from the store.
+    async fn restart(&self) {
+        self.harness.http.forget_persona(self.persona.id).await;
+    }
+
+    async fn page_read(&self) -> Result<Handoff, PersonaError> {
+        self.harness
+            .manager
+            .browser_to_http(&self.persona, self.context, Self::ORIGIN)
+            .await
+    }
+
+    async fn next_page(&self) -> Result<Handoff, PersonaError> {
+        self.harness
+            .manager
+            .http_to_browser(&self.persona, self.context, Self::ORIGIN)
+            .await
+    }
+
+    /// The names the sidecar was asked to import, call by call.
+    fn imports(&self) -> Vec<BTreeSet<String>> {
+        self.harness.firefox.with(|state| {
+            state
+                .imported
+                .iter()
+                .map(|body| {
+                    body["cookies"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|cookie| cookie["name"].as_str().unwrap().to_owned())
+                        .collect()
+                })
+                .collect()
+        })
+    }
+}
+
+fn pairs(cookies: &[(&str, &str)]) -> BTreeMap<String, String> {
+    cookies
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+        .collect()
+}
+
+/// The review of 2.2: the jar's copy of the browser's own cookies was put
+/// back before every page, over what a request in the background had
+/// renewed or deleted since, though nobody ever asked for level 1.
+#[tokio::test]
+async fn a_browser_is_given_nothing_while_the_http_path_changed_nothing() {
+    let shop = Shop::after_a_page_with(&[("sid", "v1"), ("consent", "yes")]).await;
+    shop.browser_gets("sid", "v2");
+    shop.browser_loses("consent");
+    let asked = shop.harness.firefox.with(|state| state.exported.len());
+
+    assert_eq!(shop.next_page().await.unwrap().moved, 0);
+    assert_eq!(shop.browser(), pairs(&[("sid", "v2")]));
+    assert_eq!(shop.imports(), []);
+    // The sidecar is not asked at all.
+    assert_eq!(
+        shop.harness.firefox.with(|state| state.exported.len()),
+        asked
+    );
+
+    // After a restart as before it.
+    shop.restart().await;
+    assert_eq!(shop.next_page().await.unwrap().moved, 0);
+    assert_eq!(shop.imports(), []);
+
+    // The next page's export replaces the jar's copy: what the browser no
+    // longer has is gone from it, and another site's cookie is not.
+    shop.level_one_sets("https://elsewhere.example/", "other=1; Path=/; Secure")
+        .await;
+    shop.page_read().await.unwrap();
+    assert_eq!(shop.jar().await, pairs(&[("other", "1"), ("sid", "v2")]));
+    shop.restart().await;
+    assert_eq!(shop.jar().await, pairs(&[("other", "1"), ("sid", "v2")]));
+}
+
+#[tokio::test]
+async fn a_browser_is_given_what_the_http_path_changed_and_nothing_else() {
+    let shop =
+        Shop::after_a_page_with(&[("sid", "v1"), ("consent", "yes"), ("theme", "dark")]).await;
+    // Level 1 between two pages: one cookie renewed, one deleted, one new,
+    // one that came and went, and one that runs out before the next page.
+    for header in [
+        "sid=v2; Domain=shop.example; Path=/; Secure; Max-Age=86400",
+        "consent=; Domain=shop.example; Path=/; Secure; Max-Age=0",
+        "cart=3; Domain=shop.example; Path=/; Secure",
+        "flash=1; Path=/; Secure",
+        "flash=; Path=/; Secure; Max-Age=0",
+    ] {
+        shop.level_one_sets("https://www.shop.example/a", header)
+            .await;
+    }
+    // A page of the browser's renewed what the http path left alone.
+    shop.browser_gets("theme", "light");
+    // Kept across a restart, the deletion too.
+    shop.restart().await;
+
+    let handed = shop.next_page().await.unwrap();
+    assert_eq!((handed.moved, handed.rejected.len()), (3, 0));
+    assert_eq!(
+        shop.imports(),
+        [["cart", "consent", "sid"].map(str::to_owned).into()]
+    );
+    let holds = pairs(&[("cart", "3"), ("sid", "v2"), ("theme", "light")]);
+    assert_eq!(shop.browser(), holds);
+    assert_eq!(shop.jar().await, holds);
+
+    // It is over with that, in the store as well.
+    assert_eq!(shop.next_page().await.unwrap().moved, 0);
+    shop.restart().await;
+    assert_eq!(shop.next_page().await.unwrap().moved, 0);
+    assert_eq!(shop.imports().len(), 1);
+
+    // A cookie that replaced the browser's for a second and ran out: the
+    // browser loses the one it replaced.
+    shop.level_one_sets(
+        "https://www.shop.example/a",
+        "sid=short; Domain=shop.example; Path=/; Secure; Max-Age=1",
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+    assert_eq!(shop.next_page().await.unwrap().moved, 1);
+    assert_eq!(shop.browser(), pairs(&[("cart", "3"), ("theme", "light")]));
+}
+
+#[tokio::test]
+async fn a_browser_that_moved_on_since_keeps_its_own_cookies() {
+    let shop =
+        Shop::after_a_page_with(&[("sid", "v1"), ("consent", "yes"), ("theme", "dark")]).await;
+    // Both sides changed the same cookies: the http path from the copy it
+    // had, a request in the background from the browser's own.
+    for header in [
+        "sid=v2; Domain=shop.example; Path=/; Secure; Max-Age=86400",
+        "consent=yes; Domain=shop.example; Path=/; Secure; Max-Age=86400",
+        "theme=; Domain=shop.example; Path=/; Secure; Max-Age=0",
+        "cart=1; Domain=shop.example; Path=/; Secure",
+    ] {
+        shop.level_one_sets("https://www.shop.example/a", header)
+            .await;
+    }
+    shop.browser_gets("sid", "v3");
+    shop.browser_loses("consent");
+    shop.browser_gets("theme", "light");
+    shop.browser_gets("cart", "2");
+    let holds = shop.browser();
+
+    assert_eq!(shop.next_page().await.unwrap().moved, 0);
+    assert_eq!(shop.imports(), []);
+    assert_eq!(shop.browser(), holds);
+    // Nor does the http path go on with its own.
+    assert_eq!(shop.jar().await, holds);
+}
+
+/// An export or an import that failed, a page that was a wall (nothing is
+/// exported then) and a restart leave the jar behind the browser. None of
+/// them brings an old value back.
+#[tokio::test]
+async fn nothing_that_fails_on_the_way_brings_an_old_cookie_back() {
+    let shop = Shop::after_a_page_with(&[("sid", "v1"), ("consent", "yes")]).await;
+    let site = "https://www.shop.example/a";
+
+    // The page renewed one and deleted one, and its export failed.
+    shop.browser_gets("sid", "v2");
+    shop.browser_loses("consent");
+    shop.harness.firefox.with(|state| state.failing = true);
+    shop.page_read().await.unwrap_err();
+    shop.harness.firefox.with(|state| state.failing = false);
+    shop.restart().await;
+    // Level 1 goes on with the old copy, and the site renews that.
+    shop.level_one_sets(
+        site,
+        "consent=yes; Domain=shop.example; Path=/; Secure; Max-Age=60",
+    )
+    .await;
+    assert_eq!(shop.next_page().await.unwrap().moved, 0);
+    assert_eq!(shop.browser(), pairs(&[("sid", "v2")]));
+
+    // An import that failed is made up for by the next one ...
+    shop.level_one_sets(
+        site,
+        "sid=v3; Domain=shop.example; Path=/; Secure; Max-Age=60",
+    )
+    .await;
+    shop.harness
+        .firefox
+        .with(|state| state.refuses_import = true);
+    shop.next_page().await.unwrap_err();
+    shop.harness
+        .firefox
+        .with(|state| state.refuses_import = false);
+    shop.restart().await;
+    assert_eq!(shop.next_page().await.unwrap().moved, 1);
+    assert_eq!(shop.browser(), pairs(&[("sid", "v3")]));
+
+    // ... unless a page came in between, one that was a wall and exported
+    // nothing.
+    shop.level_one_sets(
+        site,
+        "sid=v4; Domain=shop.example; Path=/; Secure; Max-Age=60",
+    )
+    .await;
+    shop.harness
+        .firefox
+        .with(|state| state.refuses_import = true);
+    shop.next_page().await.unwrap_err();
+    shop.harness
+        .firefox
+        .with(|state| state.refuses_import = false);
+    shop.browser_gets("sid", "v5");
+    assert_eq!(shop.next_page().await.unwrap().moved, 0);
+    assert_eq!(shop.browser(), pairs(&[("sid", "v5")]));
+    assert_eq!(shop.jar().await, pairs(&[("sid", "v5")]));
+}
+
+/// The page is loaded though the import before it failed, and is read as
+/// ever: what level 1 changed is still newer than what the browser holds.
+#[tokio::test]
+async fn a_page_after_a_failed_import_does_not_bring_the_old_cookie_back() {
+    let shop = Shop::after_a_page_with(&[("sid", "v1"), ("consent", "yes")]).await;
+    for header in [
+        "sid=v2; Domain=shop.example; Path=/; Secure; Max-Age=60",
+        "consent=; Domain=shop.example; Path=/; Secure; Max-Age=0",
+    ] {
+        shop.level_one_sets("https://www.shop.example/a", header)
+            .await;
+    }
+    shop.harness
+        .firefox
+        .with(|state| state.refuses_import = true);
+    shop.next_page().await.unwrap_err();
+    shop.harness
+        .firefox
+        .with(|state| state.refuses_import = false);
+
+    shop.browser_gets("theme", "dark");
+    shop.page_read().await.unwrap();
+    let newest = pairs(&[("sid", "v2"), ("theme", "dark")]);
+    assert_eq!(shop.jar().await, newest);
+    assert_eq!(shop.next_page().await.unwrap().moved, 2);
+    assert_eq!(shop.browser(), newest);
+}
+
+/// An import whose answer never came may have arrived. A cookie the browser
+/// lacks then is not sent again: the page may have ended it.
+#[tokio::test]
+async fn a_cookie_that_was_sent_and_is_gone_is_not_sent_again() {
+    let shop = Shop::after_a_page_with(&[("sid", "v1")]).await;
+    let cart = "cart=1; Domain=shop.example; Path=/; Secure";
+    shop.level_one_sets("https://www.shop.example/a", cart)
+        .await;
+    shop.harness
+        .firefox
+        .with(|state| state.loses_import_answer = true);
+    shop.next_page().await.unwrap_err();
+    assert_eq!(shop.browser(), pairs(&[("cart", "1"), ("sid", "v1")]));
+    shop.harness
+        .firefox
+        .with(|state| state.loses_import_answer = false);
+    shop.browser_loses("cart");
+    shop.restart().await;
+    assert_eq!(shop.next_page().await.unwrap().moved, 0);
+    assert_eq!(shop.browser(), pairs(&[("sid", "v1")]));
+    assert_eq!(shop.jar().await, pairs(&[("sid", "v1")]));
+}
+
+/// A refused import certainly did not arrive: the executor waits for a busy
+/// context and asks again, and a cookie the browser never held goes in then.
+#[tokio::test]
+async fn a_new_cookie_waits_for_a_context_that_is_busy() {
+    let shop = Shop::after_a_page_with(&[("sid", "v1")]).await;
+    let cart = "cart=1; Domain=shop.example; Path=/; Secure";
+    shop.level_one_sets("https://www.shop.example/a", cart)
+        .await;
+    shop.harness.firefox.with(|state| state.import_busy = true);
+    let refused = shop.next_page().await.unwrap_err();
+    assert!(matches!(&refused, PersonaError::Browser(error) if error.is_context_busy()));
+    shop.harness.firefox.with(|state| state.import_busy = false);
+    shop.restart().await;
+    assert_eq!(shop.next_page().await.unwrap().moved, 1);
+    assert_eq!(shop.browser(), pairs(&[("cart", "1"), ("sid", "v1")]));
+}
+
+/// What arrived without an answer is Kage's own, not the browser's: level 1
+/// goes on from it, whether it renews, ends or keeps the cookie.
+#[tokio::test]
+async fn level_one_goes_on_from_what_arrived_without_an_answer() {
+    let shop = Shop::after_a_page_with(&[("sid", "v1")]).await;
+    let site = "https://www.shop.example/a";
+    let set = |cookie: &str| format!("{cookie}; Domain=shop.example; Path=/; Secure");
+    for cookie in ["sid=v2", "ended=1", "renewed=1", "kept=1"] {
+        shop.level_one_sets(site, &set(cookie)).await;
+    }
+    shop.harness
+        .firefox
+        .with(|state| state.loses_import_answer = true);
+    shop.next_page().await.unwrap_err();
+    shop.harness
+        .firefox
+        .with(|state| state.loses_import_answer = false);
+    for cookie in ["sid=v3", "ended=; Max-Age=0", "renewed=2"] {
+        shop.level_one_sets(site, &set(cookie)).await;
+    }
+    shop.restart().await;
+    shop.next_page().await.unwrap();
+    let newest = pairs(&[("kept", "1"), ("renewed", "2"), ("sid", "v3")]);
+    assert_eq!(shop.browser(), newest);
+    assert_eq!(shop.jar().await, newest);
+    // A deletion that arrived, and the cookie set anew at level 1.
+    shop.level_one_sets(site, &set("sid=; Max-Age=0")).await;
+    shop.harness
+        .firefox
+        .with(|state| state.loses_import_answer = true);
+    shop.next_page().await.unwrap_err();
+    shop.harness
+        .firefox
+        .with(|state| state.loses_import_answer = false);
+    shop.level_one_sets(site, &set("sid=v4")).await;
+    assert_eq!(shop.next_page().await.unwrap().moved, 1);
+    assert_eq!(shop.browser()["sid"], "v4");
+}
+
+/// Level 1 made a cookie `Secure`, or no longer `Secure`, and nobody knows
+/// whether that arrived. A page over http can't tell either, whichever the
+/// browser holds: the change waits for the next one over https.
+#[tokio::test]
+async fn a_change_of_secure_without_an_answer_waits_for_https() {
+    let cases = (0..8).map(|bits| (bits & 1 == 0, bits & 2 == 0, bits & 4 == 0));
+    for (made_secure, arrives, ended) in cases {
+        let case = format!("made secure: {made_secure}, arrives: {arrives}, ended: {ended}");
+        let shop = Shop::after_a_page_with(&[]).await;
+        shop.harness.firefox.with(|state| {
+            let mut cookie = held("shop.example", "sid", "v1");
+            cookie["secure"] = json!(!made_secure);
+            state.export_cookies = json!([cookie]);
+        });
+        shop.page_read().await.unwrap();
+        let site = "https://www.shop.example/a";
+        let flag = if made_secure { "; Secure" } else { "" };
+        shop.level_one_sets(site, &format!("sid=v2; Domain=shop.example; Path=/{flag}"))
+            .await;
+        let answers = |lost: bool| {
+            shop.harness.firefox.with(|state| {
+                state.loses_import_answer = lost && arrives;
+                state.refuses_import = lost && !arrives;
+            });
+        };
+        answers(true);
+        shop.next_page().await.unwrap_err();
+        answers(false);
+        if ended {
+            shop.level_one_sets(site, "sid=; Domain=shop.example; Path=/; Max-Age=0")
+                .await;
+        }
+        shop.restart().await;
+        let (manager, http) = (&shop.harness.manager, "http://www.shop.example");
+        let given = manager
+            .http_to_browser(&shop.persona, shop.context, http)
+            .await
+            .unwrap();
+        assert_eq!(given.moved, 0, "{case}");
+        manager
+            .browser_to_http(&shop.persona, shop.context, http)
+            .await
+            .unwrap();
+        assert_eq!(shop.next_page().await.unwrap().moved, 1, "{case}");
+        let newest = if ended {
+            BTreeMap::new()
+        } else {
+            pairs(&[("sid", "v2")])
+        };
+        assert_eq!(shop.browser(), newest, "{case}");
+        assert_eq!(shop.jar().await, newest, "{case}");
+    }
+}
+
+/// The browser's cookie would have run out by now, but it is not known that
+/// it did: the open page may have ended it before.
+#[tokio::test]
+async fn a_cookie_the_browser_lost_before_it_would_run_out_stays_lost() {
+    let shop = Shop::after_a_page_with(&[]).await;
+    shop.harness.firefox.with(|state| {
+        let mut short = held("shop.example", "sid", "v1");
+        short["expires_at"] = json!((Utc::now() + Span::hours(1)).to_rfc3339());
+        state.export_cookies = json!([short]);
+    });
+    shop.page_read().await.unwrap();
+    let renewed = "sid=v2; Domain=shop.example; Path=/; Secure; Max-Age=86400";
+    shop.level_one_sets("https://www.shop.example/a", renewed)
+        .await;
+    shop.browser_loses("sid");
+    // Two hours on, as the persona's clock tells it.
+    let clock = &shop.harness.clock;
+    clock.advance(Utc::now() + Span::hours(2) - clock.now());
+    assert_eq!(shop.next_page().await.unwrap().moved, 0);
+    assert_eq!(shop.browser(), pairs(&[]));
+}
+
+/// A domain cookie is every host's of the site: whichever of them renewed
+/// it last, no other host's page brings the old one back.
+#[tokio::test]
+async fn a_sibling_host_under_one_domain_cookie_brings_no_old_one_back() {
+    let shop = Shop::after_a_page_with(&[("sid", "v1")]).await;
+    let sibling = "https://api.shop.example/a";
+
+    // Another host's page in the browser renewed it, unread by Kage, and
+    // level 1 there renewed the old one.
+    shop.level_one_sets(
+        sibling,
+        "sid=v2; Domain=shop.example; Path=/; Secure; Max-Age=60",
+    )
+    .await;
+    shop.browser_gets("sid", "v3");
+    assert_eq!(shop.next_page().await.unwrap().moved, 0);
+    assert_eq!(shop.browser(), pairs(&[("sid", "v3")]));
+
+    // What level 1 at the sibling renewed last goes to this host's page;
+    // the sibling's own cookie does not.
+    for header in [
+        "sid=v4; Domain=shop.example; Path=/; Secure; Max-Age=60",
+        "own=1; Path=/; Secure",
+    ] {
+        shop.level_one_sets(sibling, header).await;
+    }
+    assert_eq!(shop.next_page().await.unwrap().moved, 1);
+    assert_eq!(shop.browser(), pairs(&[("sid", "v4")]));
+    // And an export of this host leaves the sibling's own in the jar.
+    shop.page_read().await.unwrap();
+    assert_eq!(shop.jar().await, pairs(&[("own", "1"), ("sid", "v4")]));
+}
+
+/// A deletion ends exactly the cookie the site ended, whatever other cookie
+/// has its name.
+#[tokio::test]
+async fn a_deletion_reaches_the_one_cookie_the_site_ended() {
+    let shop = Shop::after_a_page_with(&[]).await;
+    let twin = |path: &str, host_only: bool, value: &str| {
+        let domain = if host_only {
+            "www.shop.example"
+        } else {
+            "shop.example"
+        };
+        let mut cookie = held(domain, "sid", value);
+        cookie["path"] = json!(path);
+        cookie["host_only"] = json!(host_only);
+        cookie
+    };
+    let same_host = |value: &str| {
+        let mut cookie = twin("/", true, value);
+        cookie["host_only"] = json!(false);
+        cookie
+    };
+    shop.harness.firefox.with(|state| {
+        state.export_cookies = json!([
+            twin("/", true, "own"),
+            twin("/account", true, "deeper"),
+            same_host("host-and-below"),
+            twin("/", false, "wide"),
+        ]);
+    });
+    shop.page_read().await.unwrap();
+
+    shop.level_one_sets(
+        "https://www.shop.example/account/a",
+        "sid=; Path=/; Secure; Max-Age=0",
+    )
+    .await;
+    assert_eq!(shop.next_page().await.unwrap().moved, 1);
+    let left = shop.harness.firefox.with(|state| {
+        let cookies = state.export_cookies.as_array().unwrap();
+        cookies
+            .iter()
+            .map(|cookie| cookie["value"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(left, ["deeper", "host-and-below", "wide"]);
+}
+
+/// A sidecar of before contract 1.11.0 refuses a cookie that expired, that
+/// one only: the others arrive, and the browser's own stands.
+#[tokio::test]
+async fn an_older_sidecar_that_deletes_nothing_still_takes_the_rest() {
+    let shop = Shop::after_a_page_with(&[("sid", "v1"), ("consent", "yes")]).await;
+    shop.harness
+        .firefox
+        .with(|state| state.refuses_expired = true);
+    for header in [
+        "sid=v2; Domain=shop.example; Path=/; Secure; Max-Age=60",
+        "consent=; Domain=shop.example; Path=/; Secure; Max-Age=0",
+    ] {
+        shop.level_one_sets("https://www.shop.example/a", header)
+            .await;
+    }
+    let handed = shop.next_page().await.unwrap();
+    assert_eq!(handed.moved, 1);
+    assert_eq!(handed.rejected, ["consent (shop.example): expired"]);
+    let holds = pairs(&[("consent", "yes"), ("sid", "v2")]);
+    assert_eq!(shop.browser(), holds);
+    // The page after it is read as ever, and nothing is left to hand over.
+    shop.page_read().await.unwrap();
+    assert_eq!(shop.jar().await, holds);
+    assert_eq!(shop.next_page().await.unwrap().moved, 0);
+    assert_eq!(shop.imports().len(), 1);
+}
+
 #[tokio::test]
 async fn cookies_move_between_the_browser_and_the_http_jar_only_on_the_same_major() {
     // Chrome 149 has an emulation profile of its own major.
@@ -492,18 +1102,21 @@ async fn cookies_move_between_the_browser_and_the_http_jar_only_on_the_same_majo
     assert_eq!(client.persona(), Some(persona.id));
     assert_eq!(client.jar().len(), 2);
 
-    // Http to browser: what the http path holds for the origin goes into
+    // Http to browser: what the http path stored for the origin goes into
     // the context, and nothing of another site.
-    client.jar().import(stored_cookie("shop.example", "cart"));
-    client
-        .jar()
-        .import(stored_cookie("elsewhere.example", "other"));
+    let now = Utc::now();
+    for (from, header) in [
+        (origin, "cart=1; Domain=shop.example; Path=/; Secure"),
+        ("https://elsewhere.example", "other=1; Path=/; Secure"),
+    ] {
+        client.jar().store(&from.parse().unwrap(), header, now);
+    }
     let back = harness
         .manager
         .http_to_browser(&persona, context, origin)
         .await
         .unwrap();
-    assert_eq!(back.moved, 3);
+    assert_eq!(back.moved, 1);
     let imported = harness.chromium.with(|state| state.imported.clone());
     assert_eq!(imported.len(), 1);
     assert_eq!(imported[0]["origin"], json!(origin));
@@ -513,7 +1126,7 @@ async fn cookies_move_between_the_browser_and_the_http_jar_only_on_the_same_majo
         .iter()
         .map(|cookie| cookie["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, BTreeSet::from(["cart", "consent", "sid"]));
+    assert_eq!(names, BTreeSet::from(["cart"]));
     // An origin the jar has nothing for asks the sidecar nothing.
     let nothing = harness
         .manager
@@ -608,7 +1221,7 @@ async fn cookies_move_between_the_browser_and_the_http_jar_only_on_the_same_majo
     let (exports, imports) = harness
         .chromium
         .with(|state| (state.exported.len(), state.imported.len()));
-    assert_eq!((exports, imports), (1, 1));
+    assert_eq!((exports, imports), (2, 1));
 
     // A browser-only persona has no jar to hand anything to.
     let browser_only = harness
@@ -1603,7 +2216,7 @@ async fn the_copies_kept_before_an_upgrade_go_after_the_backup_window() {
 /// The sidecar's answer when its first load of the probe failed and the
 /// second arrived (contract 1.6.0, F95): the page is `ok` with two
 /// attempts, judged by what the second load showed.
-fn answer_after_a_second_load(passed: bool) -> serde_json::Value {
+fn answer_after_a_second_load(passed: bool) -> Value {
     let mut answer = selftest_answer(passed);
     answer["pages"] = json!([{
         "id": "probe",

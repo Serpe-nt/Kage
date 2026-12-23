@@ -176,6 +176,19 @@ version's date is the day, in UTC, its tag was made.
   for do not count. Beyond that `report` asks for no more, and the result's
   `robots` names the first address nobody asked about; `enforce` ends the
   request `robots_unavailable`, a job's page too, which does not wait.
+- **A Firefox persona's browser no longer gets old cookies back.** Before
+  every page at level 2 or 3 the persona's http jar was put into its
+  browser, though it only held a copy of the browser's own cookies: one the
+  site had renewed or deleted since came back as it had been, where nobody
+  had asked for level 1 too. The browser is now given only what a response
+  at level 1 stored, deleted or let expire, and only while it still holds
+  the cookie level 1 went on from; otherwise its own stands. An export
+  replaces what the jar holds for the origin. Migration 0024 adds the table
+  `http_cookie_changes`; jars written before it hand nothing over until
+  level 1 changes a cookie. A deletion reaches the browser as an imported
+  cookie that has expired (contract 1.11.0). A sidecar of 2.1.0 or older
+  refuses that one cookie and takes the others: upgrade the sidecars with
+  kage, as ever.
 - **A caller's `Authorization` is refused above level 0.** Level 1 took it
   and sent it to every site a redirect led to, though a caller's own
   credential is sent at level 0 only and never across origins (D50). It is

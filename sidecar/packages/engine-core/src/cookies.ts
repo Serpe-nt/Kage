@@ -85,10 +85,13 @@ export function cookiesForOrigin(cookies: readonly Cookie[], origin: string, now
   const { host, secure } = parseOrigin(origin);
   return cookies.filter(
     (cookie) =>
-      domainMatches(host, cookie) &&
-      (secure || !cookie.secure) &&
-      (cookie.expires_at === null || new Date(cookie.expires_at).getTime() > now.getTime()),
+      domainMatches(host, cookie) && (secure || !cookie.secure) && !isExpired(cookie, now),
   );
+}
+
+/** Whether a cookie's expiry is past: setting such a cookie deletes the browser's. */
+export function isExpired(cookie: Pick<Cookie, 'expires_at'>, now: Date): boolean {
+  return cookie.expires_at !== null && new Date(cookie.expires_at).getTime() <= now.getTime();
 }
 
 /**
@@ -99,15 +102,8 @@ export function cookiesForOrigin(cookies: readonly Cookie[], origin: string, now
  * the origin `https://shop.example.org`) belongs; one for a sibling or for
  * another site does not.
  */
-export function importRejection(cookie: Cookie, origin: string, now: Date): CookieRejection | null {
-  const { host } = parseOrigin(origin);
-  if (!domainMatches(host, cookie)) {
-    return 'foreign_domain';
-  }
-  if (cookie.expires_at !== null && new Date(cookie.expires_at).getTime() <= now.getTime()) {
-    return 'expired';
-  }
-  return null;
+export function importRejection(cookie: Cookie, origin: string): CookieRejection | null {
+  return domainMatches(parseOrigin(origin).host, cookie) ? null : 'foreign_domain';
 }
 
 /** A contract cookie in the form a browser's protocol takes. */

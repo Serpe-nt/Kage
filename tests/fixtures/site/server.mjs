@@ -461,6 +461,19 @@ const headerPairs = (req) => {
   return pairs;
 };
 
+/** What the answers to an open `/jar` page's questions set. */
+let jarNews = [];
+/** The `Set-Cookie` lines of `set=name:value[:max-age]` parameters; an age of 0 deletes. */
+const jarCookies = (url) =>
+  url.searchParams.getAll('set').map((entry) => {
+    const [name, value, age = '3600'] = entry.split(':');
+    return `${name}=${value}; Path=/; Max-Age=${age}; SameSite=Lax`;
+  });
+const JAR_PAGE = page(
+  'Jar',
+  `<h1>Jar</h1><script>setInterval(() => { fetch('/jar/poll').catch(() => {}); }, 400);</script>`,
+);
+
 const cookieOf = (req, name) =>
   (req.headers.cookie ?? '')
     .split(/;\s*/)
@@ -889,6 +902,9 @@ let was = ''; setInterval(() => { const now = document.visibilityState + String(
     html(res, PARTITION_SET_PAGE, { 'set-cookie': 'kage_partition=first-party; Path=/; Max-Age=3600' }),
   '/partition/top': (_req, res, url) => html(res, partitionTopPage(url.searchParams.get('frame') ?? '')),
   '/partition/frame': (_req, res) => html(res, PARTITION_FRAME_PAGE),
+  // The same frame, which also gets a cookie of its partition alone.
+  '/partition/cookie': (_req, res) =>
+    html(res, PARTITION_FRAME_PAGE, { 'set-cookie': 'framed=1; Path=/; Secure; HttpOnly; SameSite=None; Partitioned' }),
   '/popup.html': (_req, res) => html(res, POPUP_PAGE),
   '/opener/': (_req, res) => html(res, OPENER_PAGE),
   '/opener/new': (_req, res) => html(res, OPENER_NEW_PAGE),
@@ -904,6 +920,18 @@ let was = ''; setInterval(() => { const now = document.visibilityState + String(
       ],
     }),
   '/cookies': (req, res) => json(res, { cookie: req.headers.cookie ?? '' }),
+  // A page that sets the cookies its `set` parameters name and goes on
+  // asking the site for news as long as it is open: what the answers to
+  // that set, `/jar/news` says (cookies renewed in the background).
+  '/jar': (_req, res, url) => html(res, JAR_PAGE, { 'set-cookie': jarCookies(url), 'cache-control': 'no-store' }),
+  '/jar/poll': (_req, res) => {
+    res.writeHead(204, { 'set-cookie': jarNews, 'cache-control': 'no-store' });
+    res.end();
+  },
+  '/jar/news': (_req, res, url) => {
+    jarNews = jarCookies(url);
+    json(res, { news: jarNews });
+  },
   // No content (204) or reset content (205): the browser stays on the page
   // it showed (F116, crawl-02).
   // `delay` (ms, at most 3000) holds the answer back.

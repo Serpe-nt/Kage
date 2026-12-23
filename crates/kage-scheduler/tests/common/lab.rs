@@ -654,6 +654,23 @@ impl SidecarResponder {
     }
 }
 
+/// Puts imported cookies into a mock browser's: each replaces the same
+/// cookie, and one that expired deletes it.
+fn put_cookies(held: &mut Vec<Value>, cookies: Vec<Value>) {
+    let key = |cookie: &Value| {
+        ["domain", "host_only", "path", "name"].map(|field| cookie[field].to_string())
+    };
+    for cookie in cookies {
+        held.retain(|other| key(other) != key(&cookie));
+        let gone = cookie["expires_at"]
+            .as_str()
+            .is_some_and(|at| at.parse::<DateTime<Utc>>().unwrap() <= Utc::now());
+        if !gone {
+            held.push(cookie);
+        }
+    }
+}
+
 impl Respond for SidecarResponder {
     fn respond(&self, request: &Request) -> ResponseTemplate {
         let path = request.url.path().to_owned();
@@ -763,7 +780,7 @@ impl Respond for SidecarResponder {
                             .iter()
                             .map(|cookie| cookie["name"].as_str().unwrap_or_default().to_owned()),
                     );
-                state.cookies.entry(origin).or_default().extend(cookies);
+                put_cookies(state.cookies.entry(origin).or_default(), cookies);
                 state.imported.push(body);
                 ResponseTemplate::new(200).set_body_json(json!({
                     "imported": imported,

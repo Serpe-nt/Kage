@@ -929,7 +929,7 @@ with the document's codes:
 | `DELETE /v1/contexts/{id}` | Close and flush the profile. |
 | `POST /v1/contexts/{id}/navigate` | The page result of spec §10.2 with every capture, the `behavior` options and the entry strategies. |
 | `POST /v1/contexts/{id}/flow` | The v1 actions of spec §10.5 as NDJSON: one `step` line per finished step, then one `final` line. |
-| `POST /v1/contexts/{id}/state/export`, `…/import` | Cookies as rows of `http_cookies`, storage of the page's origin. |
+| `POST /v1/contexts/{id}/state/export`, `…/import` | Cookies as rows of `http_cookies`, storage of the page's origin. An imported cookie whose expiry is past deletes the browser's. |
 | `POST /v1/contexts/{id}/selftest` | The page kinds `probe`, `echo`, `sannysoft`, `creepjs`, `generic`, judged as engine-core judges them. |
 
 What a replacement must keep, because Kage relies on it and tests it:

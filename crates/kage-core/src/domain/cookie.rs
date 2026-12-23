@@ -5,7 +5,7 @@
 //! path exchanges the same fields with the sidecar when state moves between
 //! the two paths (milestone M6).
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::macros::string_enum;
@@ -69,13 +69,113 @@ impl HttpCookie {
     pub fn is_expired(&self, now: DateTime<Utc>) -> bool {
         self.expires_at.is_some_and(|expires| expires <= now)
     }
+
+    /// Whether the two are the same cookie: storing one replaces the other.
+    pub fn same_as(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.domain == other.domain
+            && self.host_only == other.host_only
+            && self.path == other.path
+    }
+}
+
+/// What a persona's browser held of a cookie.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldCookie {
+    /// The cookie's value.
+    pub value: String,
+    /// When it expires; `None` for a session cookie.
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+impl HeldCookie {
+    /// What a browser that holds `cookie` holds of it.
+    pub fn of(cookie: &HttpCookie) -> Self {
+        Self {
+            value: cookie.value.clone(),
+            expires_at: cookie.expires_at,
+        }
+    }
+}
+
+/// What was last sent to the browser of a change, with no answer read: it
+/// may have arrived.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OfferedCookie {
+    /// The cookie's deletion.
+    Deletion,
+    /// The cookie, as it was then.
+    Cookie {
+        /// What the browser holds of it if it arrived.
+        state: HeldCookie,
+        /// Whether it was `Secure`.
+        secure: bool,
+    },
+}
+
+/// A cookie the http path stored or deleted and the persona's browser has
+/// not been given yet (spec §6.4). The jar holds the cookie as it is now; a
+/// change whose cookie the jar no longer holds is a deletion.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CookieChange {
+    /// The cookie's domain, as [`HttpCookie::domain`].
+    pub domain: String,
+    /// As [`HttpCookie::host_only`].
+    pub host_only: bool,
+    /// The cookie's path.
+    pub path: String,
+    /// The cookie's name.
+    pub name: String,
+    /// Whether the cookie the browser held is `Secure`, or the changed one
+    /// where it held none.
+    pub secure: bool,
+    /// What the browser held when the http path first changed the cookie, or
+    /// when the change was last sent to it; `None` when it held none, as far
+    /// as Kage knew. The change is newer than the browser's cookie only while
+    /// the browser still holds this, or what it was `offered`.
+    pub held: Option<HeldCookie>,
+    /// What was sent to the browser with no answer read, if anything.
+    pub offered: Option<OfferedCookie>,
+}
+
+impl CookieChange {
+    /// Whether the change is one of `cookie`.
+    pub fn is_of(&self, cookie: &HttpCookie) -> bool {
+        self.name == cookie.name
+            && self.domain == cookie.domain
+            && self.host_only == cookie.host_only
+            && self.path == cookie.path
+    }
+
+    /// The cookie of a deletion: without a value, and expired a day before
+    /// `at`, so that a browser whose clock is behind takes it for one too.
+    /// It is `Secure` where the browser may hold one that is.
+    pub fn deletion(&self, at: DateTime<Utc>) -> HttpCookie {
+        HttpCookie {
+            domain: self.domain.clone(),
+            host_only: self.host_only,
+            path: self.path.clone(),
+            name: self.name.clone(),
+            value: String::new(),
+            secure: self.secure
+                || matches!(
+                    self.offered,
+                    Some(OfferedCookie::Cookie { secure: true, .. })
+                ),
+            http_only: false,
+            same_site: None,
+            expires_at: Some(at - Duration::days(1)),
+            created_at: at,
+            last_used_at: at,
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use chrono::{Duration, TimeZone, Utc};
 
-    use super::{CookieSameSite, HttpCookie};
+    use super::{CookieChange, CookieSameSite, HttpCookie};
 
     #[test]
     fn a_cookie_knows_whether_it_is_a_session_cookie_and_whether_it_expired() {
@@ -110,5 +210,21 @@ mod tests {
             CookieSameSite::None
         );
         assert_eq!(CookieSameSite::Strict.as_str(), "strict");
+
+        // A deletion is the same cookie, expired and without its value.
+        let change = CookieChange {
+            domain: "example.org".to_owned(),
+            host_only: true,
+            path: "/".to_owned(),
+            name: "sid".to_owned(),
+            secure: true,
+            held: None,
+            offered: None,
+        };
+        let deletion = change.deletion(now);
+        assert!(change.is_of(&cookie) && deletion.same_as(&cookie));
+        assert!(deletion.is_expired(now) && deletion.secure && deletion.value.is_empty());
+        cookie.path = "/other".to_owned();
+        assert!(!change.is_of(&cookie) && !deletion.same_as(&cookie));
     }
 }

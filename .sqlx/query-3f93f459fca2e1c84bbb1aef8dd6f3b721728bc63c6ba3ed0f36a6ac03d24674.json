@@ -1,0 +1,149 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT domain, host_only, path, name, secure, held_value, held_expires_at,\n                    offered, offered_value, offered_expires_at,\n                    offered_secure\n             FROM http_cookie_changes\n             WHERE proxy_id = $1 AND persona_id IS NOT DISTINCT FROM $2\n             ORDER BY domain, host_only, path, name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "domain",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "http_cookie_changes",
+            "name": "domain"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "host_only",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "http_cookie_changes",
+            "name": "host_only"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "http_cookie_changes",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "http_cookie_changes",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "secure",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "http_cookie_changes",
+            "name": "secure"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "held_value",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "http_cookie_changes",
+            "name": "held_value"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "held_expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "http_cookie_changes",
+            "name": "held_expires_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "offered",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "http_cookie_changes",
+            "name": "offered"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "offered_value",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "http_cookie_changes",
+            "name": "offered_value"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "offered_expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "http_cookie_changes",
+            "name": "offered_expires_at"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "offered_secure",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "http_cookie_changes",
+            "name": "offered_secure"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "3f93f459fca2e1c84bbb1aef8dd6f3b721728bc63c6ba3ed0f36a6ac03d24674"
+}

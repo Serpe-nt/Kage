@@ -21,7 +21,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub use access::{ApiKey, AuditActor, AuditEvent, AuditOutcome, KeyLimits, Scope};
 pub use bandwidth::{BandwidthUsage, IDLE_DOMAIN, hour_of};
-pub use cookie::{CookieSameSite, HttpCookie};
+pub use cookie::{CookieChange, CookieSameSite, HeldCookie, HttpCookie, OfferedCookie};
 pub use fetch::{
     Artifact, ArtifactEncoding, ArtifactKind, ArtifactRef, Attempt, BehaviorDone, ConsentDone,
     ConsoleEntry, ContentHash, Exit, FetchRecord, Header, InvalidContentHash, MAX_CONSOLE_ENTRIES,

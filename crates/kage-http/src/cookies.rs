@@ -20,6 +20,15 @@
 //!   additionally with a top-level navigation by a safe method; the order is
 //!   longest path first, then oldest first.
 //!
+//! # The browser's side
+//!
+//! The persona's browser has cookies of its own, and the jar knows them as
+//! they were when they were last read (spec §6.4). What a response of the
+//! http path stores or deletes after that is a [`CookieChange`]: the only
+//! thing the browser is ever given ([`CookieJar::unseen`]), and with it what
+//! the browser held before, so that a browser that moved on keeps its own.
+//! What the browser holds replaces the jar's ([`CookieJar::absorb`]).
+//!
 //! # Persistence
 //!
 //! A jar is loaded from and saved to a [`CookieBackend`], keyed by its
@@ -41,7 +50,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use http::{HeaderValue, Uri, Version};
-use kage_core::domain::{CookieSameSite, HttpCookie};
+use kage_core::domain::{CookieChange, CookieSameSite, HeldCookie, HttpCookie, OfferedCookie};
 use kage_core::ids::{PersonaId, ProxyId};
 use kage_store::{Store, StoreError};
 use url::Url;
@@ -109,8 +118,108 @@ struct Entry {
 #[derive(Default)]
 struct State {
     entries: Vec<Entry>,
+    /// What the http path changed and the browser has not been given.
+    changes: Vec<CookieChange>,
     next_sequence: u64,
     dirty: bool,
+}
+
+impl State {
+    fn position(&self, cookie: &HttpCookie) -> Option<usize> {
+        self.entries
+            .iter()
+            .position(|entry| entry.cookie.same_as(cookie))
+    }
+
+    /// Notes that a response is about to change `cookie`, with what the
+    /// browser held of it: what the jar holds, unless the http path changed
+    /// that already.
+    fn note_change(&mut self, cookie: &HttpCookie, now: DateTime<Utc>) {
+        if self.changes.iter().any(|change| change.is_of(cookie)) {
+            return;
+        }
+        let held = self
+            .position(cookie)
+            .map(|index| &self.entries[index].cookie)
+            .filter(|held| !held.is_expired(now));
+        let change = CookieChange {
+            domain: cookie.domain.clone(),
+            host_only: cookie.host_only,
+            path: cookie.path.clone(),
+            name: cookie.name.clone(),
+            secure: held.map_or(cookie.secure, |held| held.secure),
+            held: held.map(HeldCookie::of),
+            offered: None,
+        };
+        self.changes.push(change);
+        if self.changes.len() > MAX_COOKIES {
+            // The browser's own cookie stands.
+            self.changes.remove(0);
+        }
+    }
+
+    /// Drops the changes that came to nothing: cookies the browser never
+    /// held or was sent, and which are gone from the jar as well.
+    fn drop_moot_changes(&mut self, now: DateTime<Utc>) {
+        let entries = &self.entries;
+        self.changes.retain(|change| {
+            change.held.is_some()
+                || change.offered.is_some()
+                || entries
+                    .iter()
+                    .any(|entry| change.is_of(&entry.cookie) && !entry.cookie.is_expired(now))
+        });
+    }
+
+    /// Every unexpired cookie, oldest first.
+    fn live(&self, now: DateTime<Utc>) -> Vec<HttpCookie> {
+        let mut entries: Vec<&Entry> = self
+            .entries
+            .iter()
+            .filter(|entry| !entry.cookie.is_expired(now))
+            .collect();
+        entries.sort_by_key(|entry| (entry.cookie.created_at, entry.sequence));
+        entries.iter().map(|entry| entry.cookie.clone()).collect()
+    }
+
+    /// Notes what a response is about to do to `cookie`. A `Partitioned`
+    /// one is not to be handed over: a browser can only be given cookies
+    /// outside its partitions, where this one would stand beside its own.
+    fn note_response(&mut self, cookie: &HttpCookie, partitioned: bool, now: DateTime<Utc>) {
+        if partitioned {
+            self.forget_change(cookie);
+        } else {
+            self.note_change(cookie, now);
+        }
+    }
+
+    fn forget_change(&mut self, cookie: &HttpCookie) {
+        self.changes.retain(|change| !change.is_of(cookie));
+    }
+
+    /// Puts a cookie in as it is, in the place of the same cookie or at the
+    /// end.
+    fn put(&mut self, cookie: HttpCookie) {
+        if let Some(index) = self.position(&cookie) {
+            self.entries[index].cookie = cookie;
+        } else {
+            let sequence = self.next_sequence;
+            self.next_sequence += 1;
+            self.entries.push(Entry { cookie, sequence });
+        }
+    }
+}
+
+/// A cookie the browser has not been given, and what it held of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unseen {
+    /// The cookie as the http path left it; expired when it is gone.
+    pub cookie: HttpCookie,
+    /// What the browser held when the http path first changed the cookie;
+    /// `None` when it held none, as far as the jar knew.
+    pub held: Option<HeldCookie>,
+    /// What was sent to the browser with no answer read, if anything.
+    pub offered: Option<OfferedCookie>,
 }
 
 /// The cookies of one client.
@@ -140,6 +249,7 @@ struct ParsedSetCookie {
     secure: bool,
     http_only: bool,
     same_site: Option<CookieSameSite>,
+    partitioned: bool,
 }
 
 fn has_control(text: &str) -> bool {
@@ -174,6 +284,7 @@ fn parse_set_cookie(header: &str) -> Result<ParsedSetCookie, &'static str> {
         secure: false,
         http_only: false,
         same_site: None,
+        partitioned: false,
     };
     for attribute in parts {
         let (key, value) = match attribute.split_once('=') {
@@ -209,6 +320,7 @@ fn parse_set_cookie(header: &str) -> Result<ParsedSetCookie, &'static str> {
             }
             "secure" => parsed.secure = true,
             "httponly" => parsed.http_only = true,
+            "partitioned" => parsed.partitioned = true,
             "samesite" => {
                 parsed.same_site = match value.to_ascii_lowercase().as_str() {
                     "strict" => Some(CookieSameSite::Strict),
@@ -313,18 +425,19 @@ fn path_matches(request_path: &str, cookie_path: &str) -> bool {
                 || request_path.as_bytes().get(cookie_path.len()) == Some(&b'/')))
 }
 
-/// Whether two cookies are the same cookie: storing one replaces the other.
-fn same_cookie(left: &HttpCookie, right: &HttpCookie) -> bool {
-    left.name == right.name
-        && left.domain == right.domain
-        && left.host_only == right.host_only
-        && left.path == right.path
+/// A `Set-Cookie` header a response may send.
+struct Admitted {
+    cookie: HttpCookie,
+    /// Whether it came from an origin that may set a `Secure` cookie.
+    secure_origin: bool,
+    /// Whether it is for the partition of the site alone (`Partitioned`).
+    partitioned: bool,
 }
 
 /// Decides, from the header and the response's URL alone, whether a
 /// `Set-Cookie` header is acceptable, and what cookie it describes. The
 /// flag says whether the response came from a secure origin.
-fn admit(url: &Url, header: &str, now: DateTime<Utc>) -> Result<(HttpCookie, bool), &'static str> {
+fn admit(url: &Url, header: &str, now: DateTime<Utc>) -> Result<Admitted, &'static str> {
     let parsed = parse_set_cookie(header)?;
     let host = site::host_of(url).ok_or("the response has no host")?;
     if !matches!(url.scheme(), "http" | "https") {
@@ -380,8 +493,8 @@ fn admit(url: &Url, header: &str, now: DateTime<Utc>) -> Result<(HttpCookie, boo
         (None, Some(expires)) => Some(expires.min(limit)),
         (None, None) => None,
     };
-    Ok((
-        HttpCookie {
+    Ok(Admitted {
+        cookie: HttpCookie {
             domain,
             host_only,
             path,
@@ -395,7 +508,8 @@ fn admit(url: &Url, header: &str, now: DateTime<Utc>) -> Result<(HttpCookie, boo
             last_used_at: now,
         },
         secure_origin,
-    ))
+        partitioned: parsed.partitioned,
+    })
 }
 
 /// The site a cookie counts toward for the per-site limit.
@@ -411,9 +525,13 @@ impl CookieJar {
 
     /// A jar holding stored cookies. Expired cookies are left out, and so
     /// are session cookies when nothing in the jar was used for longer than
-    /// `session_idle`: the browser has been closed in between.
+    /// `session_idle`: the browser has been closed in between. A session
+    /// cookie that goes this way takes its change with it: nobody deleted
+    /// it. A cookie that expired does not: the browser is to lose what it
+    /// replaced.
     pub fn from_stored(
         cookies: Vec<HttpCookie>,
+        changes: Vec<CookieChange>,
         now: DateTime<Utc>,
         session_idle: std::time::Duration,
     ) -> Self {
@@ -421,9 +539,16 @@ impl CookieJar {
         let last_activity = cookies.iter().map(|cookie| cookie.last_used_at).max();
         let idle_limit = Duration::from_std(session_idle).unwrap_or(Duration::MAX);
         let session_over = last_activity.is_some_and(|last| now - last > idle_limit);
-        let mut state = State::default();
+        let mut state = State {
+            changes,
+            ..State::default()
+        };
         for cookie in cookies {
-            if cookie.is_expired(now) || (session_over && cookie.is_session()) {
+            if cookie.is_expired(now) {
+                continue;
+            }
+            if session_over && cookie.is_session() {
+                state.forget_change(&cookie);
                 continue;
             }
             state.entries.push(Entry {
@@ -434,6 +559,7 @@ impl CookieJar {
         }
         // What was dropped must also go from the store.
         state.dirty = state.entries.len() != loaded;
+        state.drop_moot_changes(now);
         Self {
             state: Mutex::new(state),
         }
@@ -446,7 +572,11 @@ impl CookieJar {
     /// Stores what one `Set-Cookie` header of a response from `url` asks
     /// for.
     pub fn store(&self, url: &Url, header: &str, now: DateTime<Utc>) -> SetCookieVerdict {
-        let (cookie, secure_origin) = match admit(url, header, now) {
+        let Admitted {
+            cookie,
+            secure_origin,
+            partitioned,
+        } = match admit(url, header, now) {
             Ok(admitted) => admitted,
             Err(reason) => return SetCookieVerdict::Rejected(reason),
         };
@@ -467,17 +597,18 @@ impl CookieJar {
             return SetCookieVerdict::Rejected("an insecure origin cannot replace a Secure cookie");
         }
 
-        let existing = state
-            .entries
-            .iter()
-            .position(|entry| same_cookie(&entry.cookie, &cookie));
+        let existing = state.position(&cookie);
         if expired {
             if let Some(index) = existing {
+                state.note_response(&cookie, partitioned, now);
                 state.entries.remove(index);
+                // One the browser never held is nothing to delete there.
+                state.drop_moot_changes(now);
                 state.dirty = true;
             }
             return SetCookieVerdict::Removed;
         }
+        state.note_response(&cookie, partitioned, now);
         if let Some(index) = existing {
             // A replaced cookie keeps its age, and so its place in the
             // order it is sent in.
@@ -570,40 +701,198 @@ impl CookieJar {
             .collect()
     }
 
-    /// Every unexpired cookie, oldest first: what is persisted.
+    /// Every unexpired cookie, oldest first.
     pub fn snapshot(&self, now: DateTime<Utc>) -> Vec<HttpCookie> {
-        let state = self.lock();
-        let mut cookies: Vec<(DateTime<Utc>, u64, HttpCookie)> = state
-            .entries
-            .iter()
-            .filter(|entry| !entry.cookie.is_expired(now))
-            .map(|entry| {
-                (
-                    entry.cookie.created_at,
-                    entry.sequence,
-                    entry.cookie.clone(),
-                )
-            })
-            .collect();
-        drop(state);
-        cookies.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
-        cookies.into_iter().map(|(_, _, cookie)| cookie).collect()
+        self.lock().live(now)
     }
 
-    /// Puts a cookie into the jar as it is, replacing the same cookie. For
-    /// state that arrives from the browser path (milestone M6).
+    /// What is persisted: the cookies and what the browser has not been
+    /// given, as they are at one moment.
+    pub fn stored(&self, now: DateTime<Utc>) -> StoredJar {
+        let state = self.lock();
+        StoredJar {
+            cookies: state.live(now),
+            changes: state.changes.clone(),
+        }
+    }
+
+    /// What the browser has not been given.
+    pub fn changes(&self) -> Vec<CookieChange> {
+        self.lock().changes.clone()
+    }
+
+    /// Puts a cookie of the browser's into the jar as it is, replacing the
+    /// same cookie.
     pub fn import(&self, cookie: HttpCookie) {
         let mut state = self.lock();
-        let existing = state
-            .entries
+        state.forget_change(&cookie);
+        state.put(cookie);
+        state.dirty = true;
+    }
+
+    /// What the http path stored or deleted and the browser has not been
+    /// given, of the cookies `covers` picks. A cookie that is gone from the
+    /// jar, deleted or expired, comes as one that expired by `now`. One the
+    /// response made `Secure`, or no longer, is picked only where `covers`
+    /// picks both: elsewhere the browser does not show what it holds.
+    pub fn unseen(&self, covers: impl Fn(&HttpCookie) -> bool, now: DateTime<Utc>) -> Vec<Unseen> {
+        let state = self.lock();
+        state
+            .changes
             .iter()
-            .position(|entry| same_cookie(&entry.cookie, &cookie));
-        if let Some(index) = existing {
-            state.entries[index].cookie = cookie;
-        } else {
-            let sequence = state.next_sequence;
-            state.next_sequence += 1;
-            state.entries.push(Entry { cookie, sequence });
+            .filter(|change| covers(&change.deletion(now)))
+            .map(|change| Unseen {
+                cookie: state
+                    .entries
+                    .iter()
+                    .find(|entry| change.is_of(&entry.cookie))
+                    .map_or_else(|| change.deletion(now), |entry| entry.cookie.clone()),
+                held: change.held.clone(),
+                offered: change.offered.clone(),
+            })
+            .filter(|unseen| {
+                let moot = unseen.held.is_none()
+                    && unseen.offered.is_none()
+                    && unseen.cookie.is_expired(now);
+                !moot && covers(&unseen.cookie)
+            })
+            .collect()
+    }
+
+    /// Replaces what the jar holds of the cookies `covers` picks with what
+    /// the browser `holds` of them: a cookie the browser no longer has goes,
+    /// and a change of the http path the browser was not given is over. Only
+    /// the cookies in `newer` stay as the http path left them. A cookie that
+    /// stays keeps its age, and so its place in the order it is sent in.
+    ///
+    /// A browser lists the cookies of its partitions (those a frame in
+    /// another site got) without saying so. One it lists twice has two
+    /// values, and nobody can say which is the site's own: the jar keeps the
+    /// one it has where it is one of them, and none otherwise.
+    pub fn absorb(
+        &self,
+        covers: impl Fn(&HttpCookie) -> bool,
+        holds: &[HttpCookie],
+        newer: &[HttpCookie],
+    ) {
+        let mut state = self.lock();
+        // Cookies of which `covers` picks some of what the browser held, what
+        // it was sent and what the response left, and not all of it
+        // (`Self::unseen`): not this read's.
+        let half: Vec<HttpCookie> = state
+            .changes
+            .iter()
+            .filter_map(|change| {
+                let ended = change.deletion(DateTime::UNIX_EPOCH);
+                let picks = |secure: bool| {
+                    covers(&HttpCookie {
+                        secure,
+                        ..ended.clone()
+                    })
+                };
+                let held = picks(change.secure);
+                let sent = match change.offered {
+                    Some(OfferedCookie::Cookie { secure, .. }) => picks(secure),
+                    Some(OfferedCookie::Deletion) | None => held,
+                };
+                let left = state
+                    .position(&ended)
+                    .map_or(held, |at| covers(&state.entries[at].cookie));
+                (held != sent || held != left).then_some(ended)
+            })
+            .collect();
+        let is_newer =
+            |cookie: &HttpCookie| newer.iter().chain(&half).any(|other| other.same_as(cookie));
+        let times = |cookie: &HttpCookie| holds.iter().filter(|held| held.same_as(cookie)).count();
+        let stays = |cookie: &HttpCookie| {
+            !covers(cookie)
+                || is_newer(cookie)
+                || match times(cookie) {
+                    0 => false,
+                    1 => true,
+                    _ => holds
+                        .iter()
+                        .any(|held| held.same_as(cookie) && held.value == cookie.value),
+                }
+        };
+        state.entries.retain(|entry| stays(&entry.cookie));
+        state.changes.retain(|change| {
+            let cookie = change.deletion(DateTime::UNIX_EPOCH);
+            !covers(&cookie) || is_newer(&cookie)
+        });
+        let once: Vec<HttpCookie> = holds
+            .iter()
+            .filter(|cookie| !is_newer(cookie) && times(cookie) == 1)
+            .cloned()
+            .collect();
+        for mut cookie in once {
+            state.forget_change(&cookie);
+            if let Some(index) = state.position(&cookie) {
+                cookie.created_at = state.entries[index].cookie.created_at;
+            }
+            state.put(cookie);
+        }
+        state.dirty = true;
+    }
+
+    /// Notes that the cookies in `newer` are about to be sent to the
+    /// browser, which `holds` these now: to be saved before they are.
+    pub fn offered(&self, newer: &[HttpCookie], holds: &[HttpCookie], now: DateTime<Utc>) {
+        let mut state = self.lock();
+        for change in &mut state.changes {
+            let Some(cookie) = newer.iter().find(|cookie| change.is_of(cookie)) else {
+                continue;
+            };
+            let held = holds.iter().find(|cookie| change.is_of(cookie));
+            change.secure = held.map_or(change.secure, |held| held.secure);
+            change.held = held.map(HeldCookie::of);
+            change.offered = Some(if cookie.is_expired(now) {
+                OfferedCookie::Deletion
+            } else {
+                OfferedCookie::Cookie {
+                    state: HeldCookie::of(cookie),
+                    secure: cookie.secure,
+                }
+            });
+        }
+        state.dirty = true;
+    }
+
+    /// Notes that the cookies in `newer` were certainly not sent after all.
+    pub fn not_sent(&self, newer: &[HttpCookie]) {
+        let mut state = self.lock();
+        for change in &mut state.changes {
+            if newer.iter().any(|cookie| change.is_of(cookie)) {
+                change.offered = None;
+            }
+        }
+        state.dirty = true;
+    }
+
+    /// Notes that the browser answered for the cookies in `given`, which it
+    /// now holds, or lost where they had expired by `now`; one it refused is
+    /// over too, its own stands. What the http path changed again in the
+    /// meantime stays to be handed over.
+    pub fn handed_over(&self, given: &[HttpCookie], now: DateTime<Utc>) {
+        let mut state = self.lock();
+        for cookie in given {
+            let gone = cookie.is_expired(now);
+            let unchanged = match state.position(cookie) {
+                Some(index) => {
+                    let current = &state.entries[index].cookie;
+                    current.value == cookie.value && current.expires_at == cookie.expires_at
+                }
+                None => gone,
+            };
+            if unchanged {
+                state.forget_change(cookie);
+            } else if let Some(change) =
+                state.changes.iter_mut().find(|change| change.is_of(cookie))
+            {
+                change.offered = None;
+                change.secure = cookie.secure;
+                change.held = (!gone).then(|| HeldCookie::of(cookie));
+            }
         }
         state.dirty = true;
     }
@@ -633,7 +922,11 @@ impl CookieJar {
 /// Drops expired cookies, then the least recently used ones of `site` and
 /// of the jar until both are within their limits.
 fn evict(state: &mut State, site: &str, now: DateTime<Utc>) {
+    let before = state.entries.len();
     state.entries.retain(|entry| !entry.cookie.is_expired(now));
+    if state.entries.len() != before {
+        state.drop_moot_changes(now);
+    }
     let oldest = |entries: &[Entry], only_site: Option<&str>| {
         entries
             .iter()
@@ -653,7 +946,9 @@ fn evict(state: &mut State, site: &str, now: DateTime<Utc>) {
     {
         match oldest(&state.entries, Some(site)) {
             Some(index) => {
-                state.entries.remove(index);
+                // Pushed out, not deleted: the browser keeps its own.
+                let pushed_out = state.entries.remove(index);
+                state.forget_change(&pushed_out.cookie);
             }
             None => break,
         }
@@ -661,7 +956,9 @@ fn evict(state: &mut State, site: &str, now: DateTime<Utc>) {
     while state.entries.len() > MAX_COOKIES {
         match oldest(&state.entries, None) {
             Some(index) => {
-                state.entries.remove(index);
+                // Pushed out, not deleted: the browser keeps its own.
+                let pushed_out = state.entries.remove(index);
+                state.forget_change(&pushed_out.cookie);
             }
             None => break,
         }
@@ -801,30 +1098,40 @@ impl JarOwner {
     }
 }
 
+/// A jar as it is kept: its cookies, oldest first, and what of them the
+/// browser has not been given.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StoredJar {
+    /// The cookies.
+    pub cookies: Vec<HttpCookie>,
+    /// What the http path changed since the browser's cookies were last
+    /// read.
+    pub changes: Vec<CookieChange>,
+}
+
 /// Where jars are kept between clients and across restarts.
 #[async_trait]
 pub trait CookieBackend: Send + Sync + fmt::Debug {
-    /// The stored cookies of `owner`.
+    /// The stored jar of `owner`.
     ///
     /// # Errors
     ///
     /// Fails when the jar must not or cannot be loaded.
-    async fn load(&self, owner: JarOwner) -> Result<Vec<HttpCookie>, CookieBackendError>;
+    async fn load(&self, owner: JarOwner) -> Result<StoredJar, CookieBackendError>;
 
-    /// Replaces the stored cookies of `owner`.
+    /// Replaces the stored jar of `owner`.
     ///
     /// # Errors
     ///
     /// Fails when the jar cannot be saved.
-    async fn save(&self, owner: JarOwner, cookies: &[HttpCookie])
-    -> Result<(), CookieBackendError>;
+    async fn save(&self, owner: JarOwner, jar: &StoredJar) -> Result<(), CookieBackendError>;
 }
 
 /// Jars kept in memory: for probes, tests and tools that must leave no
 /// trace.
 #[derive(Debug, Default)]
 pub struct MemoryCookies {
-    jars: Mutex<HashMap<JarOwner, Vec<HttpCookie>>>,
+    jars: Mutex<HashMap<JarOwner, StoredJar>>,
 }
 
 impl MemoryCookies {
@@ -836,7 +1143,7 @@ impl MemoryCookies {
 
 #[async_trait]
 impl CookieBackend for MemoryCookies {
-    async fn load(&self, owner: JarOwner) -> Result<Vec<HttpCookie>, CookieBackendError> {
+    async fn load(&self, owner: JarOwner) -> Result<StoredJar, CookieBackendError> {
         Ok(self
             .jars
             .lock()
@@ -846,20 +1153,16 @@ impl CookieBackend for MemoryCookies {
             .unwrap_or_default())
     }
 
-    async fn save(
-        &self,
-        owner: JarOwner,
-        cookies: &[HttpCookie],
-    ) -> Result<(), CookieBackendError> {
+    async fn save(&self, owner: JarOwner, jar: &StoredJar) -> Result<(), CookieBackendError> {
         self.jars
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(owner, cookies.to_vec());
+            .insert(owner, jar.clone());
         Ok(())
     }
 }
 
-/// Jars kept in Postgres, in `http_cookies`.
+/// Jars kept in Postgres, in `http_cookies` and `http_cookie_changes`.
 #[derive(Debug, Clone)]
 pub struct StoreCookies {
     store: Store,
@@ -896,27 +1199,24 @@ impl StoreCookies {
 
 #[async_trait]
 impl CookieBackend for StoreCookies {
-    async fn load(&self, owner: JarOwner) -> Result<Vec<HttpCookie>, CookieBackendError> {
+    async fn load(&self, owner: JarOwner) -> Result<StoredJar, CookieBackendError> {
         self.live(owner).await?;
-        Ok(self
-            .store
-            .http_cookies()
-            .list(owner.proxy, owner.persona)
-            .await?)
+        let jars = self.store.http_cookies();
+        // The changes first: a jar another process saves in between is then
+        // newer than they are, and what it no longer holds is gone indeed.
+        let changes = jars.changes(owner.proxy, owner.persona).await?;
+        let cookies = jars.list(owner.proxy, owner.persona).await?;
+        Ok(StoredJar { cookies, changes })
     }
 
-    async fn save(
-        &self,
-        owner: JarOwner,
-        cookies: &[HttpCookie],
-    ) -> Result<(), CookieBackendError> {
+    async fn save(&self, owner: JarOwner, jar: &StoredJar) -> Result<(), CookieBackendError> {
         // A proxy or a persona retired while a request was in flight keeps
         // nothing.
         self.live(owner).await?;
         Ok(self
             .store
             .http_cookies()
-            .replace(owner.proxy, owner.persona, cookies)
+            .replace_with_changes(owner.proxy, owner.persona, &jar.cookies, &jar.changes)
             .await?)
     }
 }
@@ -928,14 +1228,14 @@ mod tests {
 
     use chrono::{DateTime, Duration, TimeZone, Utc};
     use http::{HeaderValue, Uri, Version};
-    use kage_core::domain::{CookieSameSite, HttpCookie};
+    use kage_core::domain::{CookieSameSite, HeldCookie, HttpCookie, OfferedCookie};
     use kage_core::ids::{PersonaId, ProxyId};
     use url::Url;
     use wreq::cookie::{CookieStore, Cookies};
 
     use super::{
         CookieBackend, CookieContext, CookieJar, HopCookies, JarOwner, MAX_COOKIES_PER_SITE,
-        MemoryCookies, SetCookieVerdict, default_path, domain_matches, parse_http_date,
+        MemoryCookies, SetCookieVerdict, StoredJar, default_path, domain_matches, parse_http_date,
         parse_set_cookie, path_matches,
     };
 
@@ -1519,7 +1819,7 @@ mod tests {
         ];
 
         // Used two hours ago: the session goes on.
-        let jar = CookieJar::from_stored(cookies.clone(), now(), idle);
+        let jar = CookieJar::from_stored(cookies.clone(), Vec::new(), now(), idle);
         assert_eq!(
             names(&jar, "http://www.example.org/", CookieContext::DIRECT),
             ["session", "lasting"]
@@ -1529,7 +1829,7 @@ mod tests {
 
         // Nothing used for thirteen hours: the browser was closed.
         let later = now() + Duration::hours(11);
-        let jar = CookieJar::from_stored(cookies.clone(), later, idle);
+        let jar = CookieJar::from_stored(cookies.clone(), Vec::new(), later, idle);
         assert_eq!(
             jar.matching(
                 &url("http://www.example.org/"),
@@ -1549,13 +1849,14 @@ mod tests {
             Some(later + Duration::days(1)),
             later - Duration::hours(1),
         ));
-        let jar = CookieJar::from_stored(mixed, later, idle);
+        let jar = CookieJar::from_stored(mixed, Vec::new(), later, idle);
         assert_eq!(jar.len(), 3);
 
         // Nothing to drop: nothing to write.
-        let clean = CookieJar::from_stored(vec![cookie("a", None, recently)], now(), idle);
+        let clean =
+            CookieJar::from_stored(vec![cookie("a", None, recently)], Vec::new(), now(), idle);
         assert!(!clean.take_dirty());
-        assert!(CookieJar::from_stored(Vec::new(), now(), idle).is_empty());
+        assert!(CookieJar::from_stored(Vec::new(), Vec::new(), now(), idle).is_empty());
     }
 
     #[test]
@@ -1579,6 +1880,320 @@ mod tests {
         );
         jar.mark_dirty();
         assert!(jar.take_dirty());
+    }
+
+    /// The jar after the browser's cookies were read: `names`, for a day.
+    fn read_from_the_browser(names: &[&str]) -> CookieJar {
+        let jar = CookieJar::new();
+        let holds: Vec<HttpCookie> = names
+            .iter()
+            .map(|name| cookie(name, Some(now() + Duration::days(1)), now()))
+            .collect();
+        jar.absorb(|_| true, &holds, &[]);
+        assert_eq!(jar.changes(), []);
+        jar
+    }
+
+    fn unseen(jar: &CookieJar) -> Vec<(String, bool, Option<String>)> {
+        jar.unseen(|_| true, now())
+            .into_iter()
+            .map(|unseen| {
+                (
+                    unseen.cookie.name.clone(),
+                    unseen.cookie.is_expired(now()),
+                    unseen.held.map(|held| held.value),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn what_a_response_changes_is_kept_with_what_the_browser_held() {
+        let jar = read_from_the_browser(&["kept", "renewed", "deleted"]);
+        let site = url("https://www.example.org/");
+        for header in [
+            "renewed=2",
+            "renewed=3",
+            "deleted=; Max-Age=0",
+            "new=1",
+            "brief=1",
+            "brief=; Max-Age=0",
+            "unknown=; Max-Age=0",
+        ] {
+            jar.store(&site, header, now());
+        }
+        // The first value the browser held, whatever came after; nothing
+        // of a cookie it never held and is not to get.
+        assert_eq!(
+            unseen(&jar),
+            [
+                ("renewed".to_owned(), false, Some("1".to_owned())),
+                ("deleted".to_owned(), true, Some("1".to_owned())),
+                ("new".to_owned(), false, None),
+            ]
+        );
+        // Sending a cookie changes none.
+        let quiet = read_from_the_browser(&["kept"]);
+        quiet.matching(&site, CookieContext::DIRECT, now() + Duration::hours(1));
+        assert_eq!(quiet.changes(), []);
+
+        // A cookie deleted and set again is one change, and is sent last,
+        // as a new one is.
+        jar.store(&site, "deleted=back", now());
+        assert_eq!(
+            names(&jar, "https://www.example.org/", CookieContext::DIRECT),
+            ["kept", "renewed", "new", "deleted"]
+        );
+        assert_eq!(
+            unseen(&jar)[1],
+            ("deleted".to_owned(), false, Some("1".to_owned()))
+        );
+
+        // What was handed over is over, but for what changed meanwhile:
+        // that is held against what the browser was given.
+        let given: Vec<HttpCookie> = jar
+            .unseen(|_| true, now())
+            .into_iter()
+            .map(|unseen| unseen.cookie)
+            .collect();
+        jar.store(&site, "new=2", now());
+        jar.handed_over(&given, now());
+        assert_eq!(
+            unseen(&jar),
+            [("new".to_owned(), false, Some("1".to_owned()))]
+        );
+        // The same where a deletion was handed over and the cookie is back.
+        jar.store(&site, "new=; Max-Age=0", now());
+        let given = [jar.changes()[0].deletion(now())];
+        jar.store(&site, "new=3", now());
+        jar.handed_over(&given, now());
+        assert_eq!(unseen(&jar), [("new".to_owned(), false, None)]);
+
+        // Offered is kept with the change, and over with the answer.
+        let given = [jar.unseen(|_| true, now())[0].cookie.clone()];
+        jar.offered(&given, &[], now());
+        let offered = || jar.stored(now()).changes[0].offered.clone();
+        assert_eq!(
+            offered(),
+            Some(OfferedCookie::Cookie {
+                state: HeldCookie::of(&given[0]),
+                secure: given[0].secure,
+            })
+        );
+        jar.not_sent(&given);
+        assert_eq!(offered(), None);
+        jar.offered(&given, &[], now());
+        jar.handed_over(&given, now());
+        assert_eq!(jar.changes(), []);
+    }
+
+    /// An `http` page of the browser shows no `Secure` cookie: what the http
+    /// path did to one is neither compared nor given up there, whichever
+    /// side of the change was `Secure`.
+    #[test]
+    fn a_change_of_what_is_secure_waits_for_an_origin_that_shows_both() {
+        let site = url("https://www.example.org/");
+        let plain = |cookie: &HttpCookie| !cookie.secure;
+        for (held_secure, header) in [(true, "sid=2"), (false, "sid=2; Secure")] {
+            let held = HttpCookie {
+                secure: held_secure,
+                ..cookie("sid", None, now())
+            };
+            let jar = CookieJar::new();
+            jar.absorb(|_| true, std::slice::from_ref(&held), &[]);
+            jar.store(&site, header, now());
+            assert_eq!(jar.unseen(plain, now()), []);
+            // What the browser shows there: its cookie unless it is Secure.
+            let shown: Vec<HttpCookie> = (!held_secure).then(|| held.clone()).into_iter().collect();
+            jar.absorb(plain, &shown, &[]);
+            assert_eq!(
+                unseen(&jar),
+                [("sid".to_owned(), false, Some("1".to_owned()))],
+                "{header}"
+            );
+            assert_eq!(jar.snapshot(now())[0].value, "2");
+        }
+    }
+
+    /// Cookies that came and went at level 1 alone leave nothing behind, and
+    /// the changes have the jar's own limit.
+    #[test]
+    fn changes_do_not_pile_up() {
+        let site = url("https://www.example.org/");
+        let jar = CookieJar::new();
+        for index in 0..50 {
+            let at = now() + Duration::minutes(index);
+            jar.store(&site, &format!("state{index}=1; Max-Age=30"), at);
+        }
+        assert_eq!(jar.changes().len(), 1);
+        let later = now() + Duration::days(1);
+        assert_eq!(jar.unseen(|_| true, later), []);
+        let stored = jar.stored(now() + Duration::minutes(49));
+        assert_eq!((stored.cookies.len(), stored.changes.len()), (1, 1));
+        let idle = StdDuration::from_hours(12);
+        let read = CookieJar::from_stored(stored.cookies, stored.changes, later, idle);
+        assert_eq!(read.changes(), []);
+
+        let mut state = super::State::default();
+        for index in 0..=super::MAX_COOKIES {
+            state.note_change(&cookie(&format!("c{index}"), None, now()), now());
+        }
+        assert_eq!(state.changes.len(), super::MAX_COOKIES);
+        assert_eq!(state.changes[0].name, "c1");
+    }
+
+    /// A deletion is of one cookie: the same name for another path, or for
+    /// the domain in place of the host, is another cookie.
+    #[test]
+    fn a_deletion_takes_the_one_cookie_the_site_ended() {
+        let jar = CookieJar::new();
+        let own = cookie("sid", Some(now() + Duration::days(1)), now());
+        let deeper = HttpCookie {
+            path: "/account".to_owned(),
+            ..own.clone()
+        };
+        let wide = HttpCookie {
+            host_only: false,
+            ..own.clone()
+        };
+        jar.absorb(|_| true, &[own.clone(), deeper.clone(), wide.clone()], &[]);
+        let page = url("https://www.example.org/account/a");
+        jar.store(&page, "sid=; Path=/; Max-Age=0", now());
+        let given: Vec<HttpCookie> = jar
+            .unseen(|_| true, now())
+            .into_iter()
+            .map(|unseen| unseen.cookie)
+            .collect();
+        assert_eq!(given.len(), 1);
+        assert!(given[0].same_as(&own));
+        assert!(given[0].is_expired(now()));
+        assert_eq!(jar.len(), 2);
+
+        // Ended and set again by one response: it is there.
+        jar.store(&page, "sid=2; Path=/", now());
+        let again = jar.unseen(|_| true, now());
+        assert_eq!(again.len(), 1);
+        assert!(!again[0].cookie.is_expired(now()));
+        assert_eq!(again[0].cookie.value, "2");
+    }
+
+    /// A browser's driver writes outside the browser's partitions only, and
+    /// lists the cookies inside them unmarked.
+    #[test]
+    fn a_partitioned_cookie_is_the_jars_own_and_one_listed_twice_is_nobodys() {
+        let site = url("https://www.example.org/");
+        let jar = read_from_the_browser(&["chips", "ended", "mixed"]);
+        jar.store(&site, "chips=2; Secure; Partitioned", now());
+        jar.store(&site, "ended=; Max-Age=0; Secure; partitioned", now());
+        jar.store(&site, "fresh=1; Secure; Partitioned", now());
+        jar.store(&site, "mixed=2; Secure", now());
+        jar.store(&site, "mixed=3; Secure; Partitioned", now());
+        assert_eq!(unseen(&jar), []);
+        assert_eq!(
+            names(&jar, "https://www.example.org/", CookieContext::DIRECT),
+            ["chips", "mixed", "fresh"]
+        );
+
+        let held = |name: &str, value: &str| HttpCookie {
+            value: value.to_owned(),
+            ..cookie(name, None, now())
+        };
+        let jar = read_from_the_browser(&["known", "unknown"]);
+        jar.absorb(
+            |_| true,
+            &[
+                held("known", "frame"),
+                held("known", "1"),
+                held("unknown", "2"),
+                held("unknown", "frame"),
+                held("new", "a"),
+                held("new", "b"),
+            ],
+            &[],
+        );
+        assert_eq!(
+            jar.matching(&site, CookieContext::DIRECT, now()),
+            [("known".to_owned(), "1".to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_cookie_that_ran_out_is_a_deletion_and_one_that_was_dropped_is_none() {
+        let site = url("https://www.example.org/");
+        let idle = StdDuration::from_hours(12);
+        let jar = read_from_the_browser(&["short", "session"]);
+        jar.store(&site, "short=2; Max-Age=60", now());
+        jar.store(&site, "session=2", now());
+        let later = now() + Duration::hours(1);
+
+        // Read back within the session, the short one gone: a deletion.
+        let read = |at| CookieJar::from_stored(jar.snapshot(at), jar.changes(), at, idle);
+        let revived = read(later);
+        let gone: Vec<bool> = revived
+            .unseen(|_| true, later)
+            .iter()
+            .map(|unseen| unseen.cookie.is_expired(later))
+            .collect();
+        assert_eq!(gone, [true, false]);
+        // The session over: nobody deleted its cookie.
+        let next_day = read(now() + Duration::hours(20));
+        assert_eq!(
+            next_day
+                .changes()
+                .into_iter()
+                .map(|change| change.name)
+                .collect::<Vec<_>>(),
+            ["short"]
+        );
+
+        // One pushed out by the limit is nobody's deletion either.
+        let full = read_from_the_browser(&["first"]);
+        full.store(&site, "first=2", now() - Duration::hours(1));
+        for index in 0..MAX_COOKIES_PER_SITE {
+            full.store(&site, &format!("c{index}=1"), now());
+        }
+        assert_eq!(full.len(), MAX_COOKIES_PER_SITE);
+        assert_eq!(full.changes().len(), MAX_COOKIES_PER_SITE);
+        assert!(full.changes().iter().all(|change| change.name != "first"));
+    }
+
+    #[test]
+    fn the_browsers_cookies_replace_the_jars_and_keep_their_places() {
+        let jar = read_from_the_browser(&["a", "b", "c"]);
+        let site = url("https://www.example.org/");
+        let elsewhere = url("https://other.example.net/");
+        jar.store(&site, "b=http", now());
+        jar.store(&site, "c=http", now());
+        jar.store(&elsewhere, "other=1", now());
+        let newer: Vec<HttpCookie> = jar
+            .unseen(|cookie| cookie.name == "c", now())
+            .into_iter()
+            .map(|unseen| unseen.cookie)
+            .collect();
+
+        // The browser lost `a`, holds a `b` of its own and got a `d`; `c`
+        // is the http path's to give.
+        let mut holds: Vec<HttpCookie> = ["d", "c", "b"]
+            .iter()
+            .map(|name| cookie(name, None, now() + Duration::hours(1)))
+            .collect();
+        holds[2].value = "browser".to_owned();
+        assert!(jar.take_dirty());
+        jar.absorb(|cookie| cookie.domain == "www.example.org", &holds, &newer);
+        assert!(jar.take_dirty());
+
+        assert_eq!(
+            jar.matching(&site, CookieContext::DIRECT, now()),
+            [("b", "browser"), ("c", "http"), ("d", "1")]
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        );
+        assert_eq!(
+            unseen(&jar)
+                .into_iter()
+                .map(|(name, ..)| name)
+                .collect::<Vec<_>>(),
+            ["c", "other"]
+        );
     }
 
     #[test]
@@ -1671,28 +2286,20 @@ mod tests {
         let persona = JarOwner::persona(proxy, PersonaId::new());
         assert_eq!(persona.proxy, first.proxy);
         assert_ne!(persona, first);
-        backend
-            .save(persona, &[cookie("p", None, now())])
-            .await
-            .unwrap();
+        let jar = |names: &[&str]| StoredJar {
+            cookies: names.iter().map(|name| cookie(name, None, now())).collect(),
+            changes: Vec::new(),
+        };
+        backend.save(persona, &jar(&["p"])).await.unwrap();
 
-        assert_eq!(backend.load(first).await.unwrap(), []);
-        backend
-            .save(first, &[cookie("a", None, now())])
-            .await
-            .unwrap();
-        backend
-            .save(
-                second,
-                &[cookie("b", None, now()), cookie("c", None, now())],
-            )
-            .await
-            .unwrap();
+        assert_eq!(backend.load(first).await.unwrap(), StoredJar::default());
+        backend.save(first, &jar(&["a"])).await.unwrap();
+        backend.save(second, &jar(&["b", "c"])).await.unwrap();
 
-        assert_eq!(backend.load(first).await.unwrap().len(), 1);
-        assert_eq!(backend.load(second).await.unwrap().len(), 2);
-        backend.save(first, &[]).await.unwrap();
-        assert_eq!(backend.load(first).await.unwrap(), []);
-        assert_eq!(backend.load(persona).await.unwrap().len(), 1);
+        assert_eq!(backend.load(first).await.unwrap().cookies.len(), 1);
+        assert_eq!(backend.load(second).await.unwrap().cookies.len(), 2);
+        backend.save(first, &StoredJar::default()).await.unwrap();
+        assert_eq!(backend.load(first).await.unwrap(), StoredJar::default());
+        assert_eq!(backend.load(persona).await.unwrap().cookies.len(), 1);
     }
 }

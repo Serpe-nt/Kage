@@ -99,7 +99,12 @@ export type ExportStateResponse = z.infer<typeof ExportStateResponseSchema>;
 export const ImportStateRequestSchema = z
   .strictObject({
     origin: origin('The origin the cookies belong to. A cookie for another site is refused.'),
-    cookies: z.array(CookieSchema).max(3000).describe('The cookies to set.'),
+    cookies: z
+      .array(CookieSchema)
+      .max(3000)
+      .describe(
+        "The cookies to set. One whose expiry is in the past deletes the browser's, as a response that sets such a cookie does (since 1.11.0; refused as `expired` before).",
+      ),
   })
   .meta({ id: 'ImportStateRequest', description: 'Cookies to put into a context.' });
 export type ImportStateRequest = z.infer<typeof ImportStateRequestSchema>;
@@ -110,7 +115,7 @@ export const CookieRejectionSchema = z
   .meta({
     id: 'CookieRejection',
     description:
-      "Why a cookie was not imported. `foreign_domain`: it does not belong to the origin. `expired`: its expiry is in the past. `refused_by_browser`: the browser's own cookie rules refused it.",
+      "Why a cookie was not imported. `foreign_domain`: it does not belong to the origin. `expired`: its expiry is in the past, and the browser still holds the cookie it was to delete. `refused_by_browser`: the browser's own cookie rules refused it.",
   });
 export type CookieRejection = z.infer<typeof CookieRejectionSchema>;
 
@@ -127,7 +132,11 @@ export type RejectedCookie = z.infer<typeof RejectedCookieSchema>;
 /** Response of `POST /v1/contexts/{id}/state/import`. */
 export const ImportStateResponseSchema = z
   .strictObject({
-    imported: z.number().int().nonnegative().describe('Cookies now in the browser.'),
+    imported: z
+      .number()
+      .int()
+      .nonnegative()
+      .describe('Cookies now in the browser, and deleted ones that are no longer in it.'),
     rejected: z.array(RejectedCookieSchema).describe('Cookies that were refused, with the reason.'),
   })
   .meta({ id: 'ImportStateResponse', description: 'What an import did.' });
