@@ -724,7 +724,10 @@ export interface components {
              *     made again once it is), `redirect_scout` (a level-1 redirect to a
              *     site whose `robots.txt` scout the persona is, or that knows its
              *     address as a plain exit: not followed, and the attempt made again by
-             *     another persona), or
+             *     another persona), `cors_refused` (the site does not let the page's
+             *     script send its request, or follow its redirect, to another origin, or
+             *     a redirect leads a page on `https` to plain `http`: not tried again),
+             *     or
              *     `hop_exit_unavailable` (a level-0 redirect to another site whose
              *     own plain exit could not carry traffic: the hop was not asked for).
              */
@@ -1562,7 +1565,7 @@ export interface components {
          *     what a problem document carries as `code`.
          * @enum {string}
          */
-        ErrorCode: "missing_key" | "invalid_key" | "key_disabled" | "scope_missing" | "rate_limited" | "concurrency_limited" | "jobs_limited" | "sessions_limited" | "budget_exhausted" | "invalid_request" | "validation_failed" | "invalid_url" | "ssrf_denied" | "header_denied" | "header_invalid" | "header_not_placeable" | "level_required" | "level_below_policy" | "level_unavailable" | "level_include_conflict" | "level_kind_conflict" | "level_needs_http" | "session_needs_persona" | "request_kind_needs_referer" | "preflight_required" | "timeout_too_short" | "robots_enforced" | "robots_ignored" | "cache_ttl_too_long" | "invalid_pacing" | "invalid_session_id" | "session_not_found" | "session_persona_conflict" | "no_matching_persona" | "not_found" | "method_not_allowed" | "result_not_found" | "artifact_not_found" | "persona_not_found" | "proxy_not_found" | "key_not_found" | "job_not_found" | "idempotency_key_reused" | "webhook_origin_not_allowed" | "driver_input_denied" | "conflict" | "payload_too_large" | "uri_too_long" | "headers_too_large" | "unsupported_media_type" | "request_timeout" | "unavailable" | "internal";
+        ErrorCode: "missing_key" | "invalid_key" | "key_disabled" | "scope_missing" | "rate_limited" | "concurrency_limited" | "jobs_limited" | "sessions_limited" | "budget_exhausted" | "invalid_request" | "validation_failed" | "invalid_url" | "ssrf_denied" | "header_denied" | "header_invalid" | "header_not_placeable" | "level_required" | "level_below_policy" | "level_unavailable" | "level_include_conflict" | "level_kind_conflict" | "level_needs_http" | "session_needs_persona" | "request_kind_needs_referer" | "preflight_required" | "mixed_content" | "timeout_too_short" | "robots_enforced" | "robots_ignored" | "cache_ttl_too_long" | "invalid_pacing" | "invalid_session_id" | "session_not_found" | "session_persona_conflict" | "no_matching_persona" | "not_found" | "method_not_allowed" | "result_not_found" | "artifact_not_found" | "persona_not_found" | "proxy_not_found" | "key_not_found" | "job_not_found" | "idempotency_key_reused" | "webhook_origin_not_allowed" | "driver_input_denied" | "conflict" | "payload_too_large" | "uri_too_long" | "headers_too_large" | "unsupported_media_type" | "request_timeout" | "unavailable" | "internal";
         /**
          * @description Where a plain client's attempt (level 0) left from: never an address.
          * @enum {string}
@@ -1969,6 +1972,9 @@ export interface components {
              *     `robots.txt` scout the persona is, or that knows its address as a
              *     plain exit: the request was a `POST`, or no other persona could make
              *     it),
+             *     `cors_refused` (the site does not let the page's script send its
+             *     request, or follow its redirect, to another origin, or a redirect
+             *     leads a page on `https` to plain `http`),
              *     `timeout`, `interrupted`
              *     (the server stopped while the page was being read),
              *     `hop_exit_unavailable` (a level-0 redirect to another site whose own

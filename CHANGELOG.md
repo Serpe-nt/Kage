@@ -9,6 +9,15 @@ version's date is the day, in UTC, its tag was made.
 
 ### Added
 
+- **A page's script can ask another origin at level 1 (F32).** A `fetch` or
+  `xhr` that a browser would preflight is preceded by that preflight, as a
+  Firefox persona's browser sends it, and takes the headers a script may
+  set (`X-Requested-With`, `X-CSRF-Token`, a JSON `Content-Type`, a
+  `Range`), each where the browser puts it. A site that does not permit the
+  request ends it `provider_error` with the new reason `cors_refused`, not
+  tried again. `preflight_required` and `header_not_placeable` remain for
+  Chrome personas and for what no capture settles. A caller's
+  `Authorization` stays level 0's.
 - **A restart no longer empties the http path's asset cache (F26).** With
   `http.fetch_subresources` on, what a persona remembers of a site's
   stylesheets, scripts and icon (their validators and how long they stay
@@ -98,6 +107,12 @@ version's date is the day, in UTC, its tag was made.
   page (F307).** Since 2.2.0 a page whose origin is no seed's was asked for
   without them. Such a page no longer gets a `Referer` that the crawl's
   `defaults` name. A level-1 crawl is as it was.
+- **A script on an `https` page cannot ask plain `http` at level 1 (F32).**
+  Firefox sends no such `fetch` or `xhr` and upgrades none. The request is
+  refused with the new code `mixed_content`, whether or not it needs a
+  preflight: one that does was `preflight_required`, one that does not went
+  out. A redirect that leads there ends the fetch `provider_error`,
+  `cors_refused`. A navigation is still followed from `https` to `http`.
 - **Half a login in a declared list is refused in every form.** A user name
   with an empty password (`host:port:user:`, or `password: ""` in YAML) was
   taken, and the proxy then refused every request; it is an error at load
@@ -121,6 +136,13 @@ version's date is the day, in UTC, its tag was made.
   (F343).** After a change of `proxies.provider` the new provider was asked
   to replace addresses it does not have, and a replacement the former one
   was still working on held up every other for good.
+- **A script's request at level 1 is Firefox's in more points (F32).**
+  `Connection` on HTTP/1.1 and an XHR's `Referer` go where the browser
+  puts them; so do all headers after a redirect; a chain that left the
+  page's origin carries no cookies when it comes back; and a redirect that
+  does not let the page follow ends the fetch (`cors_refused`). A `GET`
+  keeps its `Content-Type` after a `303`. A request after a redirect of
+  its own origin no longer opens a second HTTP/1.1 connection now and then.
 - **The http path asks for a cached asset when Firefox would.** Captured
   from the pinned Camoufox: `immutable` no longer keeps an asset for a
   year whatever its `max-age`; without an expiry the limit is a week, not

@@ -592,7 +592,7 @@ fn continues_as_get(status: StatusCode, method: &Method) -> bool {
 }
 
 /// The headers of a response as received, in order.
-fn headers_of(response: &wreq::Response) -> Vec<Header> {
+pub(crate) fn headers_of(response: &wreq::Response) -> Vec<Header> {
     response
         .headers()
         .iter()

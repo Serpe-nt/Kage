@@ -1343,13 +1343,63 @@ one job's, begun once and ended once (QA round three's flows-03).
   give: Kage never invents the page. `Origin` goes out when the method is
   not GET or HEAD or the target is another origin, and is `null` after a
   redirect chain that crossed origins twice. Cookies go to the page's own
-  origin only (credentials `same-origin`, the default of `fetch()`).
-  A request a browser would preflight is refused: preflights are not
-  emulated. Of a caller's headers only those with a captured place are
-  taken (`Referer`, `Accept`, `Content-Type`): Chrome orders the headers
-  a script sets by a hash of their names, so no capture says where an
-  unknown one goes, and a wrong place is a tell. No subresources are
-  emulated after a script's request.
+  origin only (credentials `same-origin`, the default of `fetch()`); a
+  chain that left that origin carries none from there on, not even back
+  home, and its `Referer` then names no more than the origin.
+  No subresources are emulated after a script's request.
+- **The headers a script sets** go where the pinned Camoufox was captured
+  putting them (F32; `tests/fixtures/http-preflight/`, recorded by
+  `scripts/capture-browser-preflight.sh`): in the order they were given,
+  at a place that differs between a `fetch()`, an XHR and a request a
+  redirect caused, for `GET`, `HEAD` and `POST` alike. The browser's own
+  changes come with them:
+  `Accept-Encoding: identity` beside a `Range`; `Pragma` and
+  `Cache-Control: no-cache` beside a conditional header of a `fetch()`;
+  and an XHR's `Content-Type` that names another charset is rewritten to
+  UTF-8. A `POST` that a 301, 302 or 303 turns into a `GET` leaves the
+  headers of its body behind; any other request keeps what it had. The
+  capture has each header with a place of its own by itself for every
+  method, also after a 302, 303 and 307 within one origin, a part of them
+  after a 301, a 308 and to another origin, and some pairs; other
+  combinations go out by the same order. Refused is what the capture does not settle: `DNT`,
+  the `X-HTTP-Method` family, and an XHR's foreign charset beside another
+  parameter or without a body. An API request carries its headers as a map
+  without an order, so they go out sorted by name. Chrome orders the headers
+  a script sets by a hash of their names, and no capture says where an
+  unknown one goes: of Chrome only `Referer`, `Accept` and `Content-Type`
+  are taken.
+- **The preflight** (F32). Where Firefox asks another origin first, so does
+  the http path: an `OPTIONS` without cookies, on the connection the
+  request then uses, with the captured headers in their order. A browser
+  asks when a header is not on the Fetch standard's safelist or its value
+  is not; the methods Kage sends never need asking. The answer has to be a
+  2xx that names the page's origin or `*` and every such header or `*`;
+  otherwise the attempt ends `provider_error`, reason `cors_refused`, not
+  retried, and the request is not sent. The same ends a chain whose
+  redirect, from another origin, does not let the page's origin read it.
+  What the classifier sees in such an answer goes first: a rate limit, a
+  vendor's challenge or block in its headers and a server error are what
+  they would be on the request itself. A 403 that names no vendor is the
+  refusal: many servers answer so to an origin they do not serve.
+  Only the final answer is given to the caller whatever it permits. An
+  answer is remembered per page origin and address for its
+  `Access-Control-Max-Age` (5 seconds without one, a day at most), for 100
+  addresses, in memory and as long as the client lives, as Firefox does.
+  The one difference from the browser is D50's: a header that could be a
+  credential does not follow a redirect to another origin, and the
+  preflight there does not name it. A preflight is refused
+  (`preflight_required`) for Chrome, whose preflight was not captured. It
+  is no hop, and its time and connection count in the fetch's.
+- **Mixed content** (F32). A script on an `https` page gets nothing of
+  plain `http` in Firefox, with a preflight or without one, on its own
+  host or another, and nothing is upgraded: the request is refused before
+  anything is sent (`mixed_content`), and a redirect that leads there ends
+  the attempt `cors_refused` before the hop is asked for. A navigation is
+  not a script's request: its downgrade is followed (below).
+- **One connection.** A request that follows a preflight or a redirect of
+  its own origin waits for the HTTP/1.1 connection the one before it left,
+  up to a second or half of `http.connect_timeout`, instead of opening
+  another at once.
 - **Redirects** are followed by kage-http, at most `http.max_redirects`
   (default 10), every hop through the redirect chain of the SSRF guard
   (§19), which names the hop it refuses and records an `https` to `http`
@@ -4395,11 +4445,16 @@ guessed from the URL) says what kind of request the http path sends
 (§9). A `fetch` or `xhr` needs level 1 (`level_kind_conflict`)
 and a `Referer` header that names the page making it
 (`request_kind_needs_referer`); `Origin` and the `Sec-Fetch-*` headers are
-derived and cannot be set. Of a caller's headers a script's request takes
-`Referer`, `Accept` and `Content-Type`: another header has no captured
-place in one (`header_not_placeable`). A request a browser would preflight
-(cross-origin with a body type or header that is not simple) is
-`preflight_required` until preflights are emulated (with F30's milestone).
+derived and cannot be set. A Firefox persona sends what headers a script
+may set, and the preflight before a request that needs one (§9); a Chrome
+persona only `Referer`, `Accept` and `Content-Type`, and no preflight. The
+request goes to a persona of an engine that can send it. Where none it
+accepts can, or only one that has no level 1 here, it is
+`header_not_placeable` (a header without a captured place) or
+`preflight_required` (a preflight Kage cannot send as the browser does); of
+more than one engine, Firefox's reason is told. A page on `https` cannot ask
+plain `http` (`mixed_content`). A site that does not permit the request ends
+it `cors_refused`.
 
 `behavior` is what a request may change of what the persona does on a
 page, at level 3: `scroll_depth` from 0 (no scrolling) to 1, honoured as

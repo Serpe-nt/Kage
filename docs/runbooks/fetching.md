@@ -107,7 +107,9 @@ closed, an entry that found no link).
 
 An attempt can end with a reason too, when it was not the site that
 ended it: `proxy_failed`, `proxy_refused`, `forwarder_refused`,
-`too_many_redirects`, `redirect_denied`, `robots_unavailable` (an
+`too_many_redirects`, `cors_refused` (a `fetch` or `xhr` the site does not
+let its page send to another origin: not tried again), `redirect_denied`,
+`robots_unavailable` (an
 attempt of level 0 or 1 that stopped at a redirect until the other site's
 `robots.txt` is known), `redirect_scout` (an attempt of level 1 that
 stopped at a redirect to a site whose scout its persona is: another

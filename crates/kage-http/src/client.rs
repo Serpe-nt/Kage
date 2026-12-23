@@ -38,8 +38,10 @@ use crate::asset_cache::{AssetBackend, AssetCache, AssetOwner};
 use crate::cookies::{CookieBackend, CookieJar, JarOwner, MemoryCookies};
 use crate::error::HttpError;
 use crate::headers::{DEFAULT_LANGUAGES, Identity, IdentityOverride};
+use crate::preflight::PreflightCache;
 use crate::profile::ProfileChoice;
-use crate::timing::{ConnectTimingLayer, TimedSessionCache};
+use crate::reuse::connector_layers;
+use crate::timing::TimedSessionCache;
 
 /// What subresource emulation may fetch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -384,15 +386,16 @@ impl ClientFactory {
             os: spec.profile.os(),
         };
         let mut clients = self.clients.lock().await;
-        let (jar, assets) = match clients.get(&key) {
+        let (jar, assets, preflights) = match clients.get(&key) {
             Some(cached) if cached.spec == *spec && same_endpoint(&cached.endpoint, proxy) => {
                 return Ok(Arc::clone(&cached.client));
             }
             // Same persona, new address or login: the cookies stay, and so
-            // does the cache.
+            // do the caches.
             Some(cached) => (
                 Arc::clone(&cached.client.jar),
                 Arc::clone(&cached.client.assets),
+                Arc::clone(&cached.client.preflights),
             ),
             None => {
                 let stored = self.cookies.load(owner).await?;
@@ -410,11 +413,12 @@ impl ClientFactory {
                     }
                     _ => AssetCache::default(),
                 };
-                (jar, Arc::new(assets))
+                (jar, Arc::new(assets), Arc::default())
             }
         };
         let mut client = self.build(spec, proxy, jar, Some(Arc::clone(&self.cookies)))?;
         client.assets = assets;
+        client.preflights = preflights;
         client.asset_backend.clone_from(&self.assets);
         let client = Arc::new(client);
         clients.insert(
@@ -489,7 +493,7 @@ impl ClientFactory {
             .connect_timeout(self.settings.connect_timeout)
             .pool_idle_timeout(self.settings.idle_connection_timeout)
             .tls_session_cache(TimedSessionCache::default())
-            .connector_layer(ConnectTimingLayer);
+            .connector_layer(connector_layers(self.settings.connect_timeout));
         if let Some(store) = self.trust_store()? {
             builder = builder.tls_cert_store(store);
         }
@@ -508,6 +512,7 @@ impl ClientFactory {
             resolver: self.resolver.clone(),
             assets: Arc::new(AssetCache::default()),
             asset_backend: None,
+            preflights: Arc::default(),
         })
     }
 }
@@ -526,6 +531,7 @@ pub struct HttpClient {
     pub(crate) resolver: Option<Arc<dyn HopResolver>>,
     pub(crate) assets: Arc<AssetCache>,
     pub(crate) asset_backend: Option<Arc<dyn AssetBackend>>,
+    pub(crate) preflights: Arc<PreflightCache>,
 }
 
 impl fmt::Debug for HttpClient {

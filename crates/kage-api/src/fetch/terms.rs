@@ -167,7 +167,19 @@ pub(crate) fn settle(
         .unwrap_or_default();
     let policy = policies.domains.resolve(&host);
 
-    check_level(planned.level, &planned.engines, &policy, config, &host)?;
+    check_level(planned.level, &planned.engines, &policy, config, &host).map_err(|refused| {
+        // Where an engine that cannot send the request is the one the level
+        // can be had with, that is what is wrong with it.
+        match &planned.narrowed {
+            Some(narrowed)
+                if check_level(planned.level, &narrowed.accepted, &policy, config, &host)
+                    .is_ok() =>
+            {
+                narrowed.refusal.clone()
+            }
+            _ => refused,
+        }
+    })?;
     robots::mode(policy.robots, planned.order.robots).map_err(|wish| conflict(wish, &host))?;
 
     if let Some(options) = planned.order.extract.as_mut() {
@@ -343,6 +355,54 @@ domains:
             .order
             .cache
             .unwrap()
+    }
+
+    /// A script's request that Chrome's table takes and Firefox's does not,
+    /// where no Chrome has level 1: what keeps Firefox from sending it is
+    /// what is wrong, not the level.
+    #[test]
+    fn a_request_the_engine_with_level_one_cannot_send_is_told_why() {
+        let shipped = config(&[
+            ("KAGE__ENGINES__CHROMIUM__BROWSER_MAJOR", "155"),
+            ("KAGE__ENGINES__FIREFOX__BROWSER_MAJOR", "156"),
+        ]);
+        let at_one =
+            |body: Value| settled_in(body, ApiKeyId::new(), CacheUse::ReadAndFill, &shipped);
+        let odd = |more: Value| {
+            let mut body = json!({
+                "url": "https://quiet.example/a", "level": 1, "request_kind": "xhr",
+                "method": "POST", "body": "a",
+                "headers": {
+                    "Referer": "https://quiet.example/",
+                    "Content-Type": "text/plain; charset=iso-8859-1; a=b",
+                },
+            });
+            body.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            at_one(body).unwrap_err()
+        };
+        for more in [
+            json!({}),
+            json!({ "persona": { "engines": ["firefox", "chromium"] } }),
+        ] {
+            let refused = odd(more.clone());
+            assert_eq!(refused.code(), ErrorCode::HeaderNotPlaceable, "{more}");
+            assert_eq!(refused.problem().extensions["header"], "Content-Type");
+        }
+        // Nor does it help a caller that takes no Firefox.
+        for more in [
+            json!({ "persona": { "engines": ["chromium"] } }),
+            json!({ "url": "https://chromium.example/a",
+                    "headers": { "Referer": "https://chromium.example/",
+                                 "Content-Type": "text/plain; charset=iso-8859-1; a=b" } }),
+        ] {
+            assert_eq!(
+                odd(more.clone()).code(),
+                ErrorCode::LevelUnavailable,
+                "{more}"
+            );
+        }
     }
 
     #[test]

@@ -225,7 +225,10 @@ pub(crate) struct AttemptView {
     /// made again once it is), `redirect_scout` (a level-1 redirect to a
     /// site whose `robots.txt` scout the persona is, or that knows its
     /// address as a plain exit: not followed, and the attempt made again by
-    /// another persona), or
+    /// another persona), `cors_refused` (the site does not let the page's
+    /// script send its request, or follow its redirect, to another origin, or
+    /// a redirect leads a page on `https` to plain `http`: not tried again),
+    /// or
     /// `hop_exit_unavailable` (a level-0 redirect to another site whose
     /// own plain exit could not carry traffic: the hop was not asked for).
     pub(crate) reason: Option<String>,
@@ -582,6 +585,9 @@ pub(crate) struct FetchResult {
     /// `robots.txt` scout the persona is, or that knows its address as a
     /// plain exit: the request was a `POST`, or no other persona could make
     /// it),
+    /// `cors_refused` (the site does not let the page's script send its
+    /// request, or follow its redirect, to another origin, or a redirect
+    /// leads a page on `https` to plain `http`),
     /// `timeout`, `interrupted`
     /// (the server stopped while the page was being read),
     /// `hop_exit_unavailable` (a level-0 redirect to another site whose own

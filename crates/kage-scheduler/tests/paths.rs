@@ -245,6 +245,69 @@ async fn the_http_path_leaves_through_the_forwarder_and_the_personas_own_proxy()
     lab.shut_down().await;
 }
 
+/// F32: a script's request that a browser would preflight, through the
+/// scheduler. The site's answer to the preflight decides: permission lets the
+/// request go, a refusal ends the attempt for good with a reason, and a rate
+/// limit is one, as it would be on the request itself.
+#[tokio::test]
+async fn a_scripts_preflight_decides_what_becomes_of_its_attempt() {
+    let mut lab = Box::pin(Lab::start_with(1, 155, FAST, |config| {
+        config.personas.mix = vec![kage_core::persona::mix::MixEntry {
+            engine: kage_core::domain::Engine::Firefox,
+            os: kage_core::domain::ClaimedOs::Windows,
+            weight: 1,
+        }];
+    }))
+    .await;
+    let permitted = ResponseTemplate::new(204)
+        .insert_header("access-control-allow-origin", "http://www.kage.test")
+        .insert_header("access-control-allow-headers", "x-requested-with");
+    for (at, answer) in [
+        ("/open", permitted),
+        ("/closed", ResponseTemplate::new(403)),
+        ("/busy", ResponseTemplate::new(429)),
+    ] {
+        Mock::given(method("OPTIONS"))
+            .and(path(at))
+            .respond_with(answer)
+            .mount(&lab.site)
+            .await;
+        serve(&lab, at, ResponseTemplate::new(200).set_body_string("{}")).await;
+    }
+    let ask = |at: &str| FetchOrder {
+        kind: kage_http::RequestKind::Fetch,
+        headers: vec![
+            ("Referer".to_owned(), "http://www.kage.test/list".to_owned()),
+            ("X-Requested-With".to_owned(), "XMLHttpRequest".to_owned()),
+        ],
+        engines: vec![kage_core::domain::Engine::Firefox],
+        max_retries: Some(0),
+        ..http(at)
+    };
+    let methods = async |at: &str| {
+        let received = lab.received(at).await;
+        received
+            .iter()
+            .map(|request| request.method.to_string())
+            .collect::<Vec<_>>()
+    };
+
+    let open = lab.pipeline.fetch(ask("/open")).await.unwrap();
+    assert_eq!(open.outcome, Outcome::Ok, "{:?}", open.reason);
+    assert_eq!(methods("/open").await, ["OPTIONS", "GET"]);
+
+    let closed = lab.pipeline.fetch(ask("/closed")).await.unwrap();
+    assert_eq!(closed.outcome, Outcome::ProviderError);
+    assert_eq!(closed.reason.as_deref(), Some("cors_refused"));
+    assert_eq!(closed.attempts[0].status, Some(403));
+    assert_eq!(methods("/closed").await, ["OPTIONS"]);
+
+    let busy = lab.pipeline.fetch(ask("/busy")).await.unwrap();
+    assert_eq!(busy.outcome, Outcome::RateLimited, "{:?}", busy.reason);
+    assert_eq!(methods("/busy").await, ["OPTIONS"]);
+    lab.shut_down().await;
+}
+
 /// #76's review: what the http path earned goes into a browser whose
 /// context is busy with another operation once that operation is over;
 /// the cookies were left behind with a warning, and the page asked for

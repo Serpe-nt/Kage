@@ -25,7 +25,10 @@
 //!   HTTP/2 fingerprint and the header order of the requests it receives.
 //! - [`selftest`]: the fingerprint self-test (spec §7.4), which compares what
 //!   an echo saw with the values recorded per profile.
+//! - `reuse`: how a request stays on the connection the one before it left.
 //! - [`timing`]: how connection setup is split into tunnel and handshake.
+//! - `preflight`: what a browser asks another origin before it sends a
+//!   script's request there, and how long it remembers the answer.
 //! - [`plain`]: the plain client of level 0 (spec §25): wreq untouched, a
 //!   minimal header set of Kage's, no persona and no jar.
 //!
@@ -46,7 +49,9 @@ pub mod error;
 pub mod fetch;
 pub mod headers;
 pub mod plain;
+mod preflight;
 pub mod profile;
+mod reuse;
 pub mod selftest;
 pub mod site;
 pub mod subresources;
@@ -59,7 +64,7 @@ pub use client::{ClientFactory, ClientSpec, HopResolver, HttpClient, HttpSetting
 pub use cookies::{
     CookieBackend, CookieBackendError, CookieJar, JarOwner, MemoryCookies, StoreCookies, StoredJar,
 };
-pub use error::{HttpError, Stage};
+pub use error::{HttpError, Refusal, Stage};
 pub use fetch::{
     FetchSpec, Fetched, Guard, Hop, HopRules, TextCache, carried_across_origins,
     carried_across_origins_plain, check_target_addresses,

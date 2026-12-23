@@ -635,18 +635,23 @@ real work has open).
   not make shows in the page's own `performance` entries. Until then the
   way to such data is rendering the page that calls the API with
   `include: ["xhr"]`.
-- **F32 (with F30's milestone):** emulate the CORS preflight on the http
-  path, so that a script's request a browser would preflight
-  (`preflight_required` today) can be sent; and capture what real Chrome
-  and Camoufox send for a `fetch()` with headers a script sets
-  (`X-Requested-With`, an `Accept` of its own; `Authorization` is refused
-  above level 0, D50) to another
-  origin, so that more caller headers get a place in a script's request
-  (`header_not_placeable` today for everything but `Referer`, `Accept` and
-  `Content-Type`). Still open after [Serpe-nt/Kage#131](https://github.com/Serpe-nt/Kage/pull/131), which captures and
-  compares the typed navigation only: both parts are left as written, and
-  the `fetch()` capture is now of Camoufox 156 alone, since Chrome 155
-  has no http path yet.
+- **F32 (fixed for Firefox by the http-path lane; Chrome open, with F30's
+  milestone):** the http path sends the CORS preflight before a script's
+  request that needs one, honours and remembers its answer, and gives a
+  script's headers their place, all as the pinned Camoufox 156 was captured
+  doing (`tests/fixtures/http-preflight/`; `crates/kage-http/tests/
+  preflight.rs` compares every request the path can express). The capture
+  corrected what was sent before: the place of `Connection` and of an
+  XHR's `Referer`, the order after a redirect, the cookies of a chain that
+  came back home, and redirects without permission, which were followed.
+  A script on an `https` page gets nothing of plain `http`, preflight or
+  none, and a redirect there ends the chain (captured too).
+  `Authorization`, which this entry once named among the headers to place,
+  gets none: a caller's own credential is sent at level 0 only (D50); what
+  Firefox does with it is in the capture. Chrome's preflight and the place
+  of its scripts' headers are to be captured when Chrome has an http path
+  again; until then they are refused (`preflight_required`,
+  `header_not_placeable`).
 - **F33 (M9, with the retention work):** the admin purge endpoint spec §19
   names (delete a key's results and artifacts before their retention
   ends). M8 has retention only.

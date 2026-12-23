@@ -68,7 +68,7 @@ use url::Url;
 use crate::asset_cache::CacheDecision;
 use crate::client::HttpClient;
 use crate::fetch::{Fetched, Guard, Outgoing, check_target_addresses, read_body};
-use crate::headers::{CallerHeaders, FetchSite, RequestKind};
+use crate::headers::{CallerHeaders, FetchSite, RequestKind, Via};
 use crate::site;
 
 /// How much of a page is searched for assets.
@@ -438,6 +438,8 @@ impl AssetRun<'_> {
                 site,
                 referrer: Some(self.document),
                 opaque_origin: false,
+                via: Via::Asked,
+                follows: false,
                 credentials: true,
                 body: None,
                 caller: &caller,

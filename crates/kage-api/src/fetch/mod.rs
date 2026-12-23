@@ -68,8 +68,19 @@ pub(crate) fn conflict_of(
     {
         return Some("request.persona.countries");
     }
+    // Level 1 by a persona whose browser has no http profile.
+    let no_client = planned.order.level == Level::Emulated && http_spec(persona).is_err();
     if !planned.engines.is_empty() && !planned.engines.contains(&persona.engine) {
-        return Some("request.persona.engines");
+        // The caller may accept this engine, whose http client cannot send
+        // the request.
+        let accepts = planned.narrowed.as_ref().is_some_and(|narrowed| {
+            narrowed.accepted.is_empty() || narrowed.accepted.contains(&persona.engine)
+        });
+        return Some(if accepts {
+            "level"
+        } else {
+            "request.persona.engines"
+        });
     }
     if !policy.allows_engine(persona.engine) {
         return Some("policy.engines");
@@ -77,8 +88,7 @@ pub(crate) fn conflict_of(
     if !policy.allows_country(persona.country) {
         return Some("policy.countries");
     }
-    // Level 1 by a persona whose browser has no http profile.
-    if planned.order.level == Level::Emulated && http_spec(persona).is_err() {
+    if no_client {
         return Some("level");
     }
     None
@@ -663,6 +673,28 @@ human:
         for level in [2, 3] {
             let at = planned(json!({ "url": url, "level": level }));
             assert_eq!(conflict_of(&german, &at, &open), None, "{level}");
+        }
+        // One with an http client, which cannot send this request: the
+        // request names no engine, so none is what it fails. Where it does,
+        // that is.
+        let sends_less = persona(Engine::Chromium, 149);
+        let ajax = |engines: serde_json::Value| {
+            planned(json!({
+                "url": url, "level": 1, "request_kind": "fetch",
+                "headers": { "Referer": url, "X-Requested-With": "XMLHttpRequest" },
+                "persona": { "engines": engines },
+            }))
+        };
+        for (engines, told) in [
+            (json!([]), "level"),
+            (json!(["firefox", "chromium"]), "level"),
+            (json!(["firefox"]), "request.persona.engines"),
+        ] {
+            assert_eq!(
+                conflict_of(&sends_less, &ajax(engines.clone()), &open),
+                Some(told),
+                "{engines}"
+            );
         }
     }
 

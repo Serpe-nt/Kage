@@ -1,7 +1,9 @@
 //! Why a client could not be built or a fetch did not finish.
 
+use std::fmt;
 use std::time::Duration;
 
+use kage_core::domain::Header;
 use kage_core::ssrf::{RedirectDenied, SsrfDenial};
 
 use crate::cookies::CookieBackendError;
@@ -27,6 +29,30 @@ impl Stage {
             Self::WaitingForResponse => "waiting for the response",
             Self::ReadingBody => "reading the body",
         }
+    }
+}
+
+/// The answer that did not let a page's script go on: what a site's bot
+/// management may have written instead of the site.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Refusal {
+    /// The address that was asked.
+    pub url: url::Url,
+    /// The status of the answer.
+    pub status: u16,
+    /// Its headers, as received.
+    pub headers: Vec<Header>,
+}
+
+/// Without the address and the headers: a query and a `Set-Cookie` are not
+/// for a log.
+impl fmt::Debug for Refusal {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Refusal")
+            .field("status", &self.status)
+            .field("headers", &self.headers.len())
+            .finish_non_exhaustive()
     }
 }
 
@@ -96,16 +122,34 @@ pub enum HttpError {
     )]
     InitiatorRequired,
     /// A browser would ask the server first (a CORS preflight), and that
-    /// exchange is not emulated.
-    #[error(
-        "a browser would send a preflight before this cross-origin {method}: {reason}; \
-         preflights are not emulated"
-    )]
+    /// question cannot be asked as the browser asks it.
+    #[error("a browser would send a preflight before this cross-origin {method}: {reason}")]
     PreflightRequired {
-        /// What makes the request one a browser asks about.
+        /// Why the preflight cannot be sent.
         reason: &'static str,
         /// The method of the request.
         method: String,
+    },
+    /// A page on `https` would ask plain `http` for something (mixed
+    /// content), which a browser does not send.
+    #[error(
+        "a browser does not send this {method}: its page is on https and the target on plain http"
+    )]
+    MixedContent {
+        /// The method of the request.
+        method: String,
+    },
+    /// The site does not let the page's script send its request to another
+    /// origin or follow its redirect there, or the redirect leads from a page
+    /// on `https` to plain `http`: a browser goes no further.
+    #[error("a browser stops at {what} of a script's request (answered {}): {reason}", answer.status)]
+    CorsRefused {
+        /// What was refused: the preflight or a redirect.
+        what: &'static str,
+        /// What the answer lacks.
+        reason: &'static str,
+        /// The answer that did so.
+        answer: Box<Refusal>,
     },
     /// The attempt ran out of time.
     #[error("timed out after {after:?} while {}", stage.as_str())]
@@ -149,7 +193,7 @@ impl HttpError {
 
     /// Whether the request itself cannot be sent as asked, whoever sends
     /// it: a refused header, a method, a missing page behind a script's
-    /// request, a request a browser would preflight.
+    /// request, a preflight that cannot be sent, mixed content.
     pub const fn is_invalid_request(&self) -> bool {
         matches!(
             self,
@@ -160,6 +204,7 @@ impl HttpError {
                 | Self::Kind(_)
                 | Self::InitiatorRequired
                 | Self::PreflightRequired { .. }
+                | Self::MixedContent { .. }
         )
     }
 
