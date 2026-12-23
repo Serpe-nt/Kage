@@ -635,6 +635,7 @@ impl World {
             retry_pause: None,
             not_before: None,
             give_up_at: None,
+            wall_ends: None,
             gap_floor: None,
             plain: false,
             scout: false,

@@ -1078,8 +1078,18 @@ when work waits and fewer than `domain_concurrency` personas are visiting.
 A synchronous request goes past that only for a visitor's break: when
 every visitor that could take it is on a break that does not end within
 `scheduler.visitor_wait`. A visitor in its gap or on a page is waited
-for, however many synchronous requests wait for it (F106). Work that
-nobody could take because no persona that may take it is ready now (every
+for, however many synchronous requests wait for it (F106). A synchronous
+fetch is refused `no_persona` at once when every persona that may take it
+is kept from its sites, cooling or at its daily cap there, until after its
+own wall time ends (§8.4, F285): `retry_at` is the moment the first of them
+may read (in the morning, where the site's hours are enforced), and no
+page is asked of the site. Its `robots.txt` is not asked for either, except
+where the site had no scout yet and the persona chosen for it was the last
+that could read. One that is free before that, or that only its hours, its
+pace or a full site hold, is waited for, and so is one that is not ready
+and may be back in time: its proxy is known to be, or nobody knows. A fetch
+that has made an attempt waits for its retry; a job's page and a fetch
+carried on as a job wait. Work that nobody could take because no persona that may take it is ready now (every
 proxy in backoff or held by a suspected outage of the pool, §7.3, F169; a
 persona cooling or not warmed up) is refused
 `no_persona` with `retry_at`, and a job waits it out (F107): the moment the
@@ -1240,7 +1250,9 @@ margin of 30 s add up to, a bound of its own for every page. Before M10 the
 scrolling shared `timeout_ms`, and every page longer than that was left at
 the same instant: 56.0 s after it was asked for, six times of six, in both
 browsers. Sync `/v1/fetch` total wall time default 180 s, after which the
-request is carried on as a job and `202` returned with the job id: a batch
+request, unless it was refused before because nobody may read for it
+within that time (`no_persona`, §8.2, F285), is carried on as a job and
+`202` returned with the job id: a batch
 of one item under the request's own id (`origin: sync_overflow`), held by
 the server that accepted the fetch while it runs. From then on the fetch
 waits where a job waits (a paused site, a persona that sleeps, the

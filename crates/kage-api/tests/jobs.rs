@@ -3681,9 +3681,36 @@ async fn a_webhook_to_a_host_with_an_empty_label_is_refused_whatever_the_operato
     api.shut_down().await;
 }
 
+/// One persona cools on the site for an hour, and nobody knows when the
+/// other is ready again: a fetch waits for that one until its wall time ends
+/// and is carried on, where one that nobody could read for in time is
+/// refused at once (F285).
+async fn one_cools_and_one_may_be_back(api: &Api) {
+    let [cools, away] = api.lab.personas.as_slice() else {
+        panic!("two personas");
+    };
+    sqlx::query(
+        "INSERT INTO persona_domain_state (persona_id, domain, cooldown_until) \
+         VALUES ($1, $2, now() + interval '1 hour') \
+         ON CONFLICT (persona_id, domain) DO UPDATE SET cooldown_until = EXCLUDED.cooldown_until",
+    )
+    .bind(cools.id.as_uuid())
+    .bind(SITE)
+    .execute(api.lab.store().pool())
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE personas SET state = 'cooling', cooling_reason = 'selftest_failed' WHERE id = $1",
+    )
+    .bind(away.id.as_uuid())
+    .execute(api.lab.store().pool())
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 async fn a_carried_fetch_nobody_can_read_soon_says_paused_with_its_reason_and_moment() {
-    // F130 (sched-08): every persona cools on the site for an hour. A fetch
+    // F130 (sched-08): no persona reads the site for an hour. A fetch
     // of it outlasts the wall time and is carried on as a job; its job
     // used to read `running`, `paused: null`, for as long as it waited.
     let mut api = Api::start_with(2, 149, FAST, |config| {
@@ -3692,18 +3719,7 @@ async fn a_carried_fetch_nobody_can_read_soon_says_paused_with_its_reason_and_mo
     })
     .await;
     pages(&api, "/cool", page("Cool")).await;
-    for persona in &api.lab.personas {
-        sqlx::query(
-            "INSERT INTO persona_domain_state (persona_id, domain, cooldown_until) \
-             VALUES ($1, $2, now() + interval '1 hour') \
-             ON CONFLICT (persona_id, domain) DO UPDATE SET cooldown_until = EXCLUDED.cooldown_until",
-        )
-        .bind(persona.id.as_uuid())
-        .bind(SITE)
-        .execute(api.lab.store().pool())
-        .await
-        .unwrap();
-    }
+    one_cools_and_one_may_be_back(&api).await;
     let token = api.key(&[Scope::Fetch, Scope::Jobs]).await;
     let work = api.work();
     let reply = api
@@ -3921,20 +3937,9 @@ async fn a_key_may_have_so_many_fetches_carried_on_as_jobs_open() {
         }
         other => panic!("the cache was not filled: {other} {:?}", filled.json()),
     }
-    // Every persona cools on the site for an hour: a fetch of it is
+    // No persona reads the site for an hour: a fetch of it is
     // carried on at the wall time, and its job waits with its item queued.
-    for persona in &api.lab.personas {
-        sqlx::query(
-            "INSERT INTO persona_domain_state (persona_id, domain, cooldown_until) \
-             VALUES ($1, $2, now() + interval '1 hour') \
-             ON CONFLICT (persona_id, domain) DO UPDATE SET cooldown_until = EXCLUDED.cooldown_until",
-        )
-        .bind(persona.id.as_uuid())
-        .bind(SITE)
-        .execute(api.lab.store().pool())
-        .await
-        .unwrap();
-    }
+    one_cools_and_one_may_be_back(&api).await;
     let work = api.work();
     let fetch = |path: &str| json!({ "url": Api::url(path), "level": 1 });
 

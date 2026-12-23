@@ -81,7 +81,7 @@ use std::time::Duration as StdDuration;
 use chrono::{DateTime, Duration, Utc};
 
 use super::breaker::{Admission, BreakerRules};
-use super::day::{DayBook, DayRules};
+use super::day::{self, DayBook, DayRules};
 use super::politeness::{Courtesy, ServerErrorRules, ServerErrors};
 use super::queue::{Priority, Ticket, WorkQueue};
 use super::retry::retry_pause;
@@ -312,6 +312,13 @@ pub struct Work {
     pub not_before: Option<DateTime<Utc>>,
     /// Refuse instead of waiting past this moment.
     pub give_up_at: Option<DateTime<Utc>>,
+    /// When the caller of a synchronous fetch stops waiting for its page
+    /// (the end of its wall time). While every persona that may take the
+    /// work is kept from a site of it (it cools there, or has reached its
+    /// daily cap) until after this, the work is refused at once with the
+    /// moment the first of them may read (F285). Nothing else is refused
+    /// for it: not a night, a break, a gap or a full site.
+    pub wall_ends: Option<DateTime<Utc>>,
     /// The least time from the start of this page to the start of the
     /// persona's next one on the domain: the `Crawl-delay` of a site whose
     /// `robots.txt` is enforced. A gap the persona's pacing draws shorter
@@ -647,10 +654,10 @@ struct Possible<'a> {
     /// Whether its slot on the domain opens just now: a start now is timed
     /// by its own pacing.
     paced: bool,
-    /// Whether it is kept from the domain for now: it cools after a block,
-    /// or reached its daily cap. A job's visitor that is barred is no
-    /// longer one the job waits for.
-    barred: bool,
+    /// Until when it is kept from the domain, when it is for now: it cools
+    /// after a block, or reached its daily cap. A job's visitor that is
+    /// barred is no longer one the job waits for.
+    barred: Option<DateTime<Utc>>,
     /// While an attempt of it failed at its proxy a moment ago, when that
     /// suspicion ends: until then it is set aside for another persona that
     /// could start before (`set_suspects_aside`).
@@ -755,7 +762,7 @@ fn keep_off_blocked_subnets<'a>(
     };
     let other = possible.iter().any(|one| {
         !neighbour(one)
-            && !one.barred
+            && one.barred.is_none()
             && (one.at.is_some_and(|at| at <= now) || one.pausing || one.visiting)
     });
     if !other {
@@ -781,6 +788,27 @@ fn leg_facts<'f>(
                 .flatten()
         })
         .collect()
+}
+
+/// Whether a persona may take the work at all, ready now or not.
+fn fits(work: &Work, view: &PersonaView) -> bool {
+    work.pin.is_none_or(|pin| pin == view.id)
+        && !work.exclude.contains(&view.id)
+        && work.engines.contains(&view.engine)
+        && (work.render == Render::Browser || view.http)
+        && work.countries.as_ref().is_none_or(|countries| {
+            view.country
+                .is_some_and(|country| countries.contains(&country))
+        })
+}
+
+/// Whether the hour of a persona's day matters on a site of the work.
+fn hours_matter(work: &Work) -> bool {
+    work.active_hours != ActiveHoursMode::Ignore
+        || work
+            .legs
+            .iter()
+            .any(|leg| leg.active_hours != ActiveHoursMode::Ignore)
 }
 
 fn prune(times: &mut VecDeque<DateTime<Utc>>, now: DateTime<Utc>, window: Duration) {
@@ -874,21 +902,25 @@ impl Planner {
         let mut domains: Vec<String> = self
             .queue
             .iter()
-            .flat_map(|(_, queued)| {
-                let redirects = self
-                    .domains
-                    .get(&queued.work.domain)
-                    .map(|run| run.redirects.iter().map(|(site, _)| site.clone()))
-                    .into_iter()
-                    .flatten();
-                std::iter::once(queued.work.domain.clone())
-                    .chain(queued.work.legs.iter().map(|leg| leg.domain.clone()))
-                    .chain(redirects)
-            })
+            .flat_map(|(_, queued)| self.domains_of(&queued.work))
             .collect();
         domains.sort_unstable();
         domains.dedup();
         domains
+    }
+
+    /// [`Self::domains_waiting`] of one work, waiting or not.
+    pub fn domains_of(&self, work: &Work) -> Vec<String> {
+        let redirects = self
+            .domains
+            .get(&work.domain)
+            .into_iter()
+            .flat_map(|run| run.redirects.iter().map(|(site, _)| site));
+        std::iter::once(&work.domain)
+            .chain(work.legs.iter().map(|leg| &leg.domain))
+            .chain(redirects)
+            .cloned()
+            .collect()
     }
 
     /// How many attempts of a priority wait.
@@ -1005,22 +1037,11 @@ impl Planner {
         let mut claimed: HashSet<PersonaId> = HashSet::new();
         // Domains whose half-open breaker let its trial go in this pass.
         let mut trials: HashSet<String> = HashSet::new();
-        self.awake.clear();
-        let hours_matter = self.queue.iter().any(|(_, queued)| {
-            queued.work.active_hours != ActiveHoursMode::Ignore
-                || queued
-                    .work
-                    .legs
-                    .iter()
-                    .any(|leg| leg.active_hours != ActiveHoursMode::Ignore)
-        });
-        if hours_matter {
-            for view in self.personas.values() {
-                let awake = self.days.awake(&view.seed, now, &view.timezone);
-                let up = self.days.next_up(&view.seed, now, &view.timezone);
-                self.awake.insert(view.id, (awake, up));
-            }
-        }
+        let hours = self
+            .queue
+            .iter()
+            .any(|(_, queued)| hours_matter(&queued.work));
+        self.note_days(now, hours);
         self.note_redirect_cools(now, facts);
 
         for ticket in self.queue.tickets() {
@@ -1098,6 +1119,105 @@ impl Planner {
         decisions
     }
 
+    /// Whether each persona is awake, and when it is up next, where a site
+    /// looks at the hour.
+    fn note_days(&mut self, now: DateTime<Utc>, matter: bool) {
+        self.awake.clear();
+        if !matter {
+            return;
+        }
+        for view in self.personas.values() {
+            let awake = self.days.awake(&view.seed, now, &view.timezone);
+            let up = self.days.next_up(&view.seed, now, &view.timezone);
+            self.awake.insert(view.id, (awake, up));
+        }
+    }
+
+    /// What [`Self::plan`] would say of `work` for the end of its caller's
+    /// wait ([`Work::wall_ends`]) if it were queued now: the moment the
+    /// first persona may read, when each that may take it is kept from it
+    /// until after that end. For whoever has something to ask of the site
+    /// before the work is queued. `facts` are those of
+    /// [`Self::domains_of`]. `None` too where the work would be refused for
+    /// another reason: nothing may be fetched, or a site of it is paused.
+    pub fn out_past_wall(
+        &mut self,
+        now: DateTime<Utc>,
+        work: &Work,
+        facts: &HashMap<String, DomainFacts>,
+    ) -> Option<DateTime<Utc>> {
+        self.note_days(now, hours_matter(work));
+        self.note_redirect_cools(now, facts);
+        let known = facts.get(&work.domain)?;
+        let legs = leg_facts(work, facts, &HashSet::new())?;
+        let paused = |known: &DomainFacts, rules: &BreakerRules| {
+            let admission = known.breaker.as_ref().map(|it| it.admission(now, rules));
+            matches!(admission, Some(Admission::Paused { .. }))
+        };
+        let mut later = work.legs.iter().zip(&legs);
+        if self.stop.is_some()
+            || paused(known, &self.breaker_rules(work))
+            || later.any(|(leg, known)| paused(known, &self.leg_breaker_rules(leg)))
+        {
+            return None;
+        }
+        let queued = Queued {
+            work: work.clone(),
+            since: now,
+        };
+        self.barred_past_wall(now, &queued, (known, &legs))
+    }
+
+    /// The moment the first persona may take the work, when its caller
+    /// stops waiting before any of them is let back to its sites
+    /// ([`Work::wall_ends`]). `None` when one is before that, or is kept
+    /// from it by nothing but its pacing, its hours or what is in flight;
+    /// one that is not ready may be back at any time, unless it is known
+    /// when its proxy is. `None` too when nobody is ready (F107).
+    fn barred_past_wall(
+        &self,
+        now: DateTime<Utc>,
+        queued: &Queued,
+        (facts, legs): (&DomainFacts, &[&DomainFacts]),
+    ) -> Option<DateTime<Utc>> {
+        let work = &queued.work;
+        // Once it is over nobody waits: the fetch is about to be a job's.
+        let wall = work.wall_ends.filter(|wall| !work.plain && *wall > now)?;
+        let mut first = None;
+        for one in self.possible(now, queued, (facts, legs)) {
+            if one.barred? <= wall {
+                return None;
+            }
+            first = earlier(first, Some(self.reads_from(one.view, work, one.after)));
+        }
+        first?;
+        let away = self.personas.values().filter(|view| !view.ready);
+        for view in away.filter(|view| fits(work, view)) {
+            let barred = self.barred_until(now, view, work, (facts, legs));
+            let free = barred.max(view.ready_at)?;
+            if free <= wall {
+                return None;
+            }
+            first = earlier(first, Some(self.reads_from(view, work, free)));
+        }
+        first
+    }
+
+    /// When a persona that is let back to the work's sites at `free` reads
+    /// for a synchronous fetch: it is woken for one, except where the hour
+    /// is enforced.
+    fn reads_from(&self, view: &PersonaView, work: &Work, free: DateTime<Utc>) -> DateTime<Utc> {
+        let legs = work.legs.iter().map(|leg| leg.active_hours);
+        if legs
+            .chain([work.active_hours])
+            .any(|mode| mode == ActiveHoursMode::Enforce)
+        {
+            day::next_up(&view.seed, free, &view.timezone, self.days.rules())
+        } else {
+            free
+        }
+    }
+
     /// Decides one waiting request.
     #[allow(clippy::too_many_lines)] // One request against every rule, in order.
     fn look(
@@ -1151,6 +1271,10 @@ impl Planner {
                     return Looked::Refuse(Refusal::DomainPaused, until);
                 }
             }
+        }
+        // Its caller would wait in vain, whatever else holds the domain.
+        if let Some(first) = self.barred_past_wall(now, queued, (facts, legs)) {
+            return Looked::Refuse(Refusal::NoPersona, Some(first));
         }
         if let Some(at) = work.not_before.filter(|at| *at > now) {
             return Looked::Wait(Some(at));
@@ -1286,7 +1410,7 @@ impl Planner {
             Some(visitors) => {
                 let staying: Vec<Possible<'_>> = possible
                     .iter()
-                    .filter(|one| visitors.known.contains(&one.view.id) && !one.barred)
+                    .filter(|one| visitors.known.contains(&one.view.id) && one.barred.is_none())
                     .copied()
                     .collect();
                 let full = staying.len() >= usize::try_from(visitors.max.max(1)).unwrap_or(1);
@@ -1491,17 +1615,7 @@ impl Planner {
     fn ready_again(&self, work: &Work, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
         self.personas
             .values()
-            .filter(|view| {
-                !view.ready
-                    && work.pin.is_none_or(|pin| pin == view.id)
-                    && !work.exclude.contains(&view.id)
-                    && work.engines.contains(&view.engine)
-                    && (work.render == Render::Browser || view.http)
-                    && work.countries.as_ref().is_none_or(|countries| {
-                        view.country
-                            .is_some_and(|country| countries.contains(&country))
-                    })
-            })
+            .filter(|view| !view.ready && fits(work, view))
             .map(|view| {
                 view.ready_at
                     .filter(|at| *at > now)
@@ -1568,6 +1682,42 @@ impl Planner {
         }
     }
 
+    /// Until when a persona is kept from the work's sites, when it is: it
+    /// cools on one of them after a block, or has reached its daily cap
+    /// there.
+    fn barred_until(
+        &self,
+        now: DateTime<Utc>,
+        view: &PersonaView,
+        work: &Work,
+        (facts, legs): (&DomainFacts, &[&DomainFacts]),
+    ) -> Option<DateTime<Utc>> {
+        let own = (facts, &work.pacing);
+        let later = legs.iter().zip(&work.legs);
+        let sites = std::iter::once(own).chain(later.map(|(known, leg)| (*known, &leg.pacing)));
+        let mut barred = None;
+        for (known, pacing) in sites {
+            let Some(state) = known.states.get(&view.id) else {
+                continue;
+            };
+            barred = barred.max(state.cooldown_until.filter(|until| *until > now));
+            let today = place::local_day(now, &view.timezone);
+            if state.cap_reached(today, pacing.daily_cap_per_persona_per_domain) {
+                barred = barred.max(Some(place::next_local_midnight(now, &view.timezone)));
+            }
+        }
+        // A site a fetch of the domain was redirected to holds a persona
+        // that cools there, as a later site does (F219); not the site's
+        // scout, which asks for no page of it.
+        let cools = self.redirect_cools.get(&work.domain).into_iter().flatten();
+        for (persona, until) in cools {
+            if *persona == view.id && !work.scout {
+                barred = barred.max(Some(*until));
+            }
+        }
+        barred
+    }
+
     /// Every persona that could serve the work, and when. A persona that
     /// may not read one of the work's later sites now (it cools there, has
     /// reached its daily cap there, sleeps by that site's hours, or its gap
@@ -1582,68 +1732,13 @@ impl Planner {
         let work = &queued.work;
         let mut possible = Vec::new();
         for view in self.personas.values() {
-            if !view.ready
-                || work.pin.is_some_and(|pin| pin != view.id)
-                || work.exclude.contains(&view.id)
-                || !work.engines.contains(&view.engine)
-                || (work.render == Render::Http && !view.http)
-            {
+            if !view.ready || !fits(work, view) {
                 continue;
             }
-            if let Some(countries) = &work.countries
-                && !view
-                    .country
-                    .is_some_and(|country| countries.contains(&country))
-            {
-                continue;
-            }
-            let mut at = now;
-            let mut barred = false;
-            if let Some(state) = facts.states.get(&view.id) {
-                if let Some(until) = state.cooldown_until.filter(|until| *until > now) {
-                    at = at.max(until);
-                    barred = true;
-                }
-                let today = place::local_day(now, &view.timezone);
-                if state.cap_reached(today, work.pacing.daily_cap_per_persona_per_domain) {
-                    at = at.max(place::next_local_midnight(now, &view.timezone));
-                    barred = true;
-                }
-            }
-            // A site a fetch of the domain was redirected to holds a persona
-            // that cools there, as a later site does (F219); not the site's
-            // scout, which asks for no page of it.
-            for (_, until) in self
-                .redirect_cools
-                .get(&work.domain)
-                .into_iter()
-                .flatten()
-                .filter(|(persona, _)| *persona == view.id && !work.scout)
-            {
-                at = at.max(*until);
-                barred = true;
-            }
-            for (leg, known) in work.legs.iter().zip(legs) {
-                let Some(state) = known.states.get(&view.id) else {
-                    continue;
-                };
-                if let Some(until) = state.cooldown_until.filter(|until| *until > now) {
-                    at = at.max(until);
-                    barred = true;
-                }
-                let today = place::local_day(now, &view.timezone);
-                if state.cap_reached(today, leg.pacing.daily_cap_per_persona_per_domain) {
-                    at = at.max(place::next_local_midnight(now, &view.timezone));
-                    barred = true;
-                }
-            }
+            let barred = self.barred_until(now, view, work, (facts, legs));
+            let mut at = barred.unwrap_or(now);
             // Where the hour is not looked at, everyone counts as awake.
-            let hours_matter = work.active_hours != ActiveHoursMode::Ignore
-                || work
-                    .legs
-                    .iter()
-                    .any(|leg| leg.active_hours != ActiveHoursMode::Ignore);
-            let (awake, up) = if hours_matter {
+            let (awake, up) = if hours_matter(work) {
                 self.awake.get(&view.id).copied().unwrap_or((true, now))
             } else {
                 (true, now)
@@ -1714,7 +1809,7 @@ impl Planner {
                     .filter(|until| *until > now),
                 // Its own pause ends last: nothing else holds it longer.
                 pausing: !in_use
-                    && !barred
+                    && barred.is_none()
                     && pause_until.is_some_and(|until| until > now && until >= at),
             });
         }
