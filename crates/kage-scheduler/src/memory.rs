@@ -240,6 +240,15 @@ impl MemoryBackend {
     }
 }
 
+/// Whether `host`, as a request's domain is stored, belongs to `site`: an
+/// IPv6 address is stored in its brackets, and a site is named without them.
+fn is_of(host: &str, site: &str) -> bool {
+    host.trim_start_matches('[').trim_end_matches(']') == site
+        || host
+            .strip_suffix(site)
+            .is_some_and(|below| below.ends_with('.'))
+}
+
 #[async_trait]
 impl Backend for MemoryBackend {
     async fn personas(&self) -> Result<Vec<PersonaView>, SchedulerError> {
@@ -501,11 +510,10 @@ impl Backend for MemoryBackend {
         only: Option<ProxyId>,
     ) -> Result<Vec<ProxyId>, SchedulerError> {
         let state = self.state();
-        let below = format!(".{site}");
         let carried: Vec<ProxyId> = state
             .facts
             .iter()
-            .filter(|(domain, _)| domain.as_str() == site || domain.ends_with(&below))
+            .filter(|(domain, _)| is_of(domain, site))
             .flat_map(|(_, facts)| facts.states.values())
             .filter(|domain| domain.last_request_at.is_some())
             .filter_map(|domain| state.carried.get(&domain.persona_id).copied())
@@ -561,9 +569,8 @@ impl Backend for MemoryBackend {
         let mut state = self.state();
         if state.scouts.get(site) == Some(&persona) {
             state.scouts.remove(site);
-            let below = format!(".{site}");
             let read = state.facts.iter().any(|(domain, facts)| {
-                (domain == site || domain.ends_with(&below))
+                is_of(domain, site)
                     && facts
                         .states
                         .get(&persona)
@@ -581,11 +588,10 @@ impl Backend for MemoryBackend {
     ) -> Result<Vec<PersonaId>, SchedulerError> {
         let state = self.state();
         let scout = state.scouts.get(site);
-        let below = format!(".{site}");
         let mut readers: Vec<PersonaId> = state
             .facts
             .iter()
-            .filter(|(domain, _)| domain.as_str() == site || domain.ends_with(&below))
+            .filter(|(domain, _)| is_of(domain, site))
             .flat_map(|(_, facts)| facts.states.values())
             .filter(|domain| {
                 domain.last_request_at.is_some_and(|at| at > since)
@@ -603,15 +609,12 @@ impl Backend for MemoryBackend {
         site: &str,
         now: DateTime<Utc>,
     ) -> Result<Vec<HeldPersona>, SchedulerError> {
-        let below = format!(".{site}");
         let open: Vec<(ApiKeyId, PersonaId)> = self
             .state()
             .sessions
             .iter()
             .filter(|(_, host, _, ends)| {
-                (host.trim_start_matches('[').trim_end_matches(']') == site
-                    || host.ends_with(&below))
-                    && *ends > now
+                is_of(host, site) && *ends > now
             })
             .map(|(key, _, persona, _)| (*key, *persona))
             .collect();

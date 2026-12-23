@@ -159,7 +159,7 @@ impl SiteScoutRepo<'_> {
     /// The personas that have asked a host of a site for a page after
     /// `since` and are not its scout: its readers. A host belongs to
     /// a site when it is the site's registrable domain or ends in a dot and
-    /// it.
+    /// it; an IPv6 address is a host in its brackets and a site without.
     ///
     /// # Errors
     ///
@@ -172,7 +172,8 @@ impl SiteScoutRepo<'_> {
         let readers = sqlx::query_scalar!(
             "SELECT DISTINCT state.persona_id FROM persona_domain_state state
              WHERE state.last_request_at > $2
-               AND (state.domain = $1 OR right(state.domain, length($1) + 1) = '.' || $1)
+               AND (btrim(state.domain, '[]') = $1
+                    OR right(state.domain, length($1) + 1) = '.' || $1)
                AND NOT EXISTS (SELECT 1 FROM site_scouts scout
                                WHERE scout.site = $1 AND scout.persona_id = state.persona_id)
              ORDER BY state.persona_id",
@@ -372,7 +373,7 @@ impl SiteExitRepo<'_> {
                    SELECT FROM persona_domain_state state
                    WHERE state.persona_id = persona.id
                      AND state.last_request_at IS NOT NULL
-                     AND (state.domain = $1
+                     AND (btrim(state.domain, '[]') = $1
                           OR right(state.domain, length($1) + 1) = '.' || $1)
                    OFFSET 0
                )

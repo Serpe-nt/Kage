@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT state.persona_id FROM persona_domain_state state\n             WHERE state.last_request_at > $2\n               AND (btrim(state.domain, '[]') = $1\n                    OR right(state.domain, length($1) + 1) = '.' || $1)\n               AND NOT EXISTS (SELECT 1 FROM site_scouts scout\n                               WHERE scout.site = $1 AND scout.persona_id = state.persona_id)\n             ORDER BY state.persona_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "persona_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "persona_domain_state",
+            "name": "persona_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "14287a1ddeb79d84d5ef50504187eaa6841925537c45c81ddbf88e830fdb9899"
+}

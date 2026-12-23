@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT proxy.id FROM proxies proxy\n             JOIN proxies carried\n                 ON (proxy.provider = carried.provider\n                     AND proxy.provider_ref = carried.provider_ref)\n                 OR proxy.last_health ->> 'exit_ip' = carried.last_health ->> 'exit_ip'\n             JOIN personas persona ON persona.proxy_id = carried.id\n             WHERE proxy.country IS NULL AND proxy.state <> 'retired'\n               AND ($2::uuid IS NULL OR proxy.id = $2)\n               AND EXISTS (\n                   SELECT FROM persona_domain_state state\n                   WHERE state.persona_id = persona.id\n                     AND state.last_request_at IS NOT NULL\n                     AND (btrim(state.domain, '[]') = $1\n                          OR right(state.domain, length($1) + 1) = '.' || $1)\n                   OFFSET 0\n               )\n             ORDER BY proxy.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "proxies",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "01fe4f839fd3e9a62ceb823f01af8826d8ead930bc0063d9a5c07dda3542c4ac"
+}
