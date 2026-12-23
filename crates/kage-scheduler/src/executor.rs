@@ -2202,8 +2202,8 @@ impl PathExecutor {
             }
             tracing::warn!(
                 hop,
-                %url,
-                %reason,
+                origin = sent_origin(url.as_str()),
+                reason = reason.loggable(),
                 "a browser reached a name the SSRF guard refuses by its addresses"
             );
             return Some(DeniedHop {
@@ -2646,7 +2646,7 @@ impl PathExecutor {
             tracing::warn!(
                 context = %context,
                 hop = denied.hop,
-                reason = %denied.reason,
+                reason = denied.reason.loggable(),
                 "a flow visited what the SSRF guard refuses"
             );
             return Err(Box::new(denied_hop(denied, page, behavior)));
@@ -2806,7 +2806,7 @@ impl PathExecutor {
         if at_an_address && let Err(denied) = ssrf::check_unanswered(&page, self.security) {
             tracing::warn!(
                 context = %context,
-                reason = %denied.reason,
+                reason = denied.reason.loggable(),
                 "a page sent the tab to an address the SSRF guard refuses, which never answered"
             );
             lease.close().await;
@@ -2992,18 +2992,12 @@ impl AttemptExecutor for PathExecutor {
 /// error names no target the caller did not give.
 fn loggable(error: &HttpError) -> String {
     match error {
-        HttpError::RedirectDenied(denied) => {
-            // A location that does not parse is named in its reason whole.
-            let reason = match &denied.reason {
-                SsrfDenial::InvalidUrl(_) => "the location is not a valid URL".to_owned(),
-                other => other.to_string(),
-            };
-            format!(
-                "redirect hop {} to {} denied: {reason}",
-                denied.hop,
-                sent_origin(&denied.location),
-            )
-        }
+        HttpError::RedirectDenied(denied) => format!(
+            "redirect hop {} to {} denied: {}",
+            denied.hop,
+            sent_origin(&denied.location),
+            denied.reason.loggable(),
+        ),
         HttpError::TooManyRedirects { max, location } => format!(
             "more than {max} redirects; the last one pointed at {}",
             sent_origin(location)

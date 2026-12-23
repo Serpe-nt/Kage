@@ -271,6 +271,11 @@ version's date is the day, in UTC, its tag was made.
 - **A card is drawn that fits the processor of a new Firefox persona
   (F303).** The same seed may give a new persona another card than before,
   and everything else as before. Personas that exist stay as they are.
+- **Five log lines of the server name an address by its origin only
+  (F318).** They wrote it whole, with a path and query that may hold a
+  token: what the SSRF guard refuses of a browser's page, its redirects
+  and a flow's pages, and at `debug` a page of a crawl that `robots.txt`
+  disallows.
 
 ## [2.2.0] - 2026-12-23
 

@@ -40,9 +40,10 @@ A proxy is named by its id in a line at `info` and above, never by its
 host or port, and an alert's details in the log have its addresses
 replaced by `[redacted]` (F153): a log may be public (the nightly's is on
 GitHub) and the addresses are the operator's. The full details stay with
-the alert in the store (`health_events`) and are in the log at `debug`. At
-`debug`, a redirect target a site sent is named by its origin only, never
-its path or query (F144).
+the alert in the store (`health_events`) and are in the log at `debug`. The
+server's lines about a redirect's target, a hop the SSRF guard refuses and a
+page of a crawl that `robots.txt` disallows name its origin only, never its
+path or query, at every level (F144, F318).
 
 ## Traces
 
