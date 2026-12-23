@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="190" viewBox="0 0 960 190" role="img" aria-labelledby="title desc">
   <title id="title">Quick start in five steps</title>
-  <desc id="desc">Clone v2.1.0, write the secrets into deploy/.env, choose the egress (your own connection or a proxy pool), start the stack with docker compose, and wait until /readyz answers 200.</desc>
+  <desc id="desc">Clone v2.2.0, write the secrets into deploy/.env, choose the egress (your own connection or a proxy pool), start the stack with docker compose, and wait until /readyz answers 200.</desc>
   <!-- palette -->
   <style>
     .rail{fill:none;stroke:var(--line);stroke-width:2}
@@ -54,7 +54,7 @@
     <text class="label" x="864" y="130">Ready</text>
   </g>
   <g class="mono" text-anchor="middle">
-    <text class="sub" x="96" y="157">v2.1.0</text>
+    <text class="sub" x="96" y="157">v2.2.0</text>
     <text class="sub" x="288" y="157">deploy/.env</text>
     <text class="sub" x="480" y="157">direct or a pool</text>
     <text class="sub" x="672" y="157">docker compose</text>

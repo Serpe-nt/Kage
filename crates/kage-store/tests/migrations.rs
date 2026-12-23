@@ -17,7 +17,7 @@ use kage_store::{Store, StoreError};
 
 /// Every table spec §18 names. Milestone M6 added columns, no table; M7
 /// added `bandwidth_usage`, M9 the two tables of the webhook deliveries,
-/// M15 `site_exits`, the release after 2.1.0 `http_cookie_changes`.
+/// M15 `site_exits`, 2.2.0 `http_cookie_changes`.
 const SPEC_TABLES: [&str; 25] = [
     "api_keys",
     "artifacts",
