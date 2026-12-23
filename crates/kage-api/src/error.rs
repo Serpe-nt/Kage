@@ -120,9 +120,10 @@ error_codes! {
     /// The level is below the floor the site's policy sets (`min_level`);
     /// a request is never raised.
     LevelBelowPolicy => ("level_below_policy", UNPROCESSABLE_ENTITY, "The policy for the site asks for a higher level"),
-    /// No persona can be fetched at the level: level 1 while no configured
-    /// engine major has an http profile.
-    LevelUnavailable => ("level_unavailable", UNPROCESSABLE_ENTITY, "No persona of this installation can be fetched at this level"),
+    /// No persona the request and the site's policy allow can be fetched at
+    /// the level: level 1 while no configured engine major has an http
+    /// profile, or only engines without one may serve the request.
+    LevelUnavailable => ("level_unavailable", UNPROCESSABLE_ENTITY, "No persona this request may have can be fetched at this level"),
     /// `include` asks for something the level cannot give.
     LevelIncludeConflict => ("level_include_conflict", UNPROCESSABLE_ENTITY, "The level cannot produce what include asks for"),
     /// A `fetch()` or `XMLHttpRequest` was asked for at another level than 1.

@@ -1001,7 +1001,8 @@ export interface components {
              * @description An open session of this key: every item is fetched by the
              *     session's persona and by no other, with a fetch's rules (the
              *     `sessions` scope, `session_not_found`, `session_persona_conflict`).
-             *     The job counts as use of the session while it has items left.
+             *     The job counts as use of the session while it is worked; one that
+             *     is `paused` does not.
              */
             session_id?: string | null;
             /**
