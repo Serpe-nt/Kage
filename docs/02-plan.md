@@ -2925,9 +2925,10 @@ What the round's fixes, reviews and runs found:
 - **F297 (the owner's to decide):** the browsers' half of F90. A scout in a
   browser whose request for `robots.txt` is answered `304` with nothing
   kept does not ask a second time, since the site would see it.
-- **F305 (low, being looked at):** after a `304` to a request that asked for
-  no revalidation, Firefox's result reports the kept page, and the tab
-  shows none.
+- **F305 (closed on 2026-12-23, no fault):** a `304` to a request that asked
+  for no revalidation. Chrome breaks the load off and Firefox shows an empty
+  page; the caller gets `ok` with the site's `304` from both, as spec §10
+  says.
 
 The release review of the server (2026-12-22, `66c5aafe` against 2.1.0)
 and what came of it, all by [Serpe-nt/Kage#144](https://github.com/Serpe-nt/Kage/pull/144) where it says fixed:
@@ -3135,7 +3136,7 @@ every F number on 2026-12-21 corrected it:
 4. **Wave 2, in work since 2026-12-22, merged after 2.2.0:**
    - The http path: F26 (its cache is used now, and lost at a restart) and
      F32.
-   - What F277 and F278 leave open, F290, F292, F293 and F305.
+   - What F277 and F278 leave open, F290, F292 and F293.
    - Chromium downloads and results: F225, F260, F231, F266, and F285's
      `Tab` into the address bar.
    - The self-test and the generator: F23, F77 and F63.
