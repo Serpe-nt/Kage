@@ -33,7 +33,7 @@ use ego_tree::NodeId;
 
 use crate::dom::{
     Dropped, NodeRef, Step, as_element, as_text, chars_of, heading_level, is_block, leads_within,
-    names_of, naming, text_under, unseen, walk,
+    names_of, naming, text_under, unseen_in, walk,
 };
 
 /// A pass that finds fewer characters than this is made again with fewer
@@ -231,7 +231,8 @@ pub(crate) struct Content<'a> {
     /// The elements that hold it, in document order. Empty when the page
     /// has none.
     pub(crate) parts: Vec<NodeRef<'a>>,
-    /// What under them is no content, each with everything under it.
+    /// What under them is no content, each with everything under it: what a
+    /// reader never sees is a part of it.
     pub(crate) dropped: Dropped,
 }
 
@@ -383,7 +384,7 @@ fn is_marked_byline(element: &scraper::node::Element) -> bool {
 /// marked as one, and short. Readability takes the first such line out as
 /// the article's byline; here every one goes, because who wrote a page and
 /// when is its metadata, not its text.
-fn bylines(root: NodeRef<'_>) -> HashSet<NodeId> {
+fn bylines(root: NodeRef<'_>, unseen: &Dropped) -> HashSet<NodeId> {
     let mut found = HashSet::new();
     // The characters a reader sees in every open element.
     let mut open: Vec<usize> = vec![0];
@@ -400,7 +401,7 @@ fn bylines(root: NodeRef<'_>) -> HashSet<NodeId> {
                 return;
             };
             let chars = open.pop().unwrap_or(0);
-            if unseen(element) {
+            if unseen.contains(&node.id()) {
                 return;
             }
             if (1..MAX_BYLINE_CHARS).contains(&chars) && is_marked_byline(element) {
@@ -521,7 +522,7 @@ fn repeated<'a>(
 /// What is left out before anything is scored: what a reader never sees,
 /// what the markup says is furniture, a byline, and, under the rule for
 /// it, what has an unlikely name.
-fn strip(root: NodeRef<'_>, rules: Rules, bylines: &HashSet<NodeId>) -> Dropped {
+fn strip(root: NodeRef<'_>, rules: Rules, unseen: &Dropped, bylines: &HashSet<NodeId>) -> Dropped {
     let mut dropped = Dropped::new();
     // Depth under a dropped element; under a table; under code.
     let (mut under, mut in_table, mut in_code) = (0_usize, 0_usize, 0_usize);
@@ -544,7 +545,7 @@ fn strip(root: NodeRef<'_>, rules: Rules, bylines: &HashSet<NodeId>) -> Dropped 
                     && has_any(&names, &UNLIKELY)
                     && !has_any(&names, &MAYBE)
             };
-            if unseen(element)
+            if unseen.contains(&node.id())
                 || is_furniture(element)
                 || unlikely()
                 || bylines.contains(&node.id())
@@ -1300,8 +1301,13 @@ fn clean(
 }
 
 /// One pass under one set of rules.
-fn pass<'a>(root: NodeRef<'a>, rules: Rules, bylines: &HashSet<NodeId>) -> Content<'a> {
-    let mut dropped = strip(root, rules, bylines);
+fn pass<'a>(
+    root: NodeRef<'a>,
+    rules: Rules,
+    unseen: &Dropped,
+    bylines: &HashSet<NodeId>,
+) -> Content<'a> {
+    let mut dropped = strip(root, rules, unseen, bylines);
     let measures = measure(root, &dropped);
     let scores = score(root, &dropped, &measures, rules);
     let parts = choose(root, &dropped, &measures, scores);
@@ -1315,7 +1321,7 @@ fn pass<'a>(root: NodeRef<'a>, rules: Rules, bylines: &HashSet<NodeId>) -> Conte
 
 /// The first `<main>` under `root` that a reader sees: not hidden, and not
 /// in what the markup calls furniture.
-fn main_element(root: NodeRef<'_>) -> Option<NodeRef<'_>> {
+fn main_element<'a>(root: NodeRef<'a>, unseen: &Dropped) -> Option<NodeRef<'a>> {
     let mut found = None;
     // Depth under an element that is no place for the content.
     let mut under = 0_usize;
@@ -1324,7 +1330,7 @@ fn main_element(root: NodeRef<'_>) -> Option<NodeRef<'_>> {
             let Some(element) = as_element(node) else {
                 return;
             };
-            if under > 0 || unseen(element) || is_furniture(element) {
+            if under > 0 || unseen.contains(&node.id()) || is_furniture(element) {
                 under += 1;
             } else if found.is_none() && element.name() == "main" {
                 found = Some(node);
@@ -1342,7 +1348,7 @@ fn main_element(root: NodeRef<'_>) -> Option<NodeRef<'_>> {
 /// A `<main>` as the content, whatever it holds: without what the markup
 /// hides, the furniture in it and its bylines, and not cleaned, for a
 /// table or a list of links is what such a page is.
-fn whole<'a>(main: NodeRef<'a>, bylines: &HashSet<NodeId>) -> Content<'a> {
+fn whole<'a>(main: NodeRef<'a>, unseen: &Dropped, bylines: &HashSet<NodeId>) -> Content<'a> {
     let dropped = strip(
         main,
         Rules {
@@ -1350,6 +1356,7 @@ fn whole<'a>(main: NodeRef<'a>, bylines: &HashSet<NodeId>) -> Content<'a> {
             weigh_names: false,
             clean: false,
         },
+        unseen,
         bylines,
     );
     Content {
@@ -1377,7 +1384,8 @@ pub(crate) fn find(root: NodeRef<'_>) -> Content<'_> {
         (false, false, true),
         (false, false, false),
     ];
-    let bylines = bylines(root);
+    let unseen = unseen_in(root);
+    let bylines = bylines(root, &unseen);
     let mut best: Option<(usize, Content<'_>)> = None;
     for (strip_unlikely, weigh_names, clean) in attempts {
         let content = pass(
@@ -1387,6 +1395,7 @@ pub(crate) fn find(root: NodeRef<'_>) -> Content<'_> {
                 weigh_names,
                 clean,
             },
+            &unseen,
             &bylines,
         );
         let chars = content.chars();
@@ -1398,7 +1407,7 @@ pub(crate) fn find(root: NodeRef<'_>) -> Content<'_> {
         }
     }
     let (chars, found) = best.unwrap_or_default();
-    match main_element(root).map(|main| whole(main, &bylines)) {
+    match main_element(root, &unseen).map(|main| whole(main, &unseen, &bylines)) {
         Some(main) if main.chars() > chars => main,
         _ => found,
     }

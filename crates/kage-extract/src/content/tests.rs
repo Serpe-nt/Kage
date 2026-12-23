@@ -6,7 +6,7 @@ use super::{
     Rules, Shape, bylines, clean, commas_in, data_tables, find, has_hid, is_share, measure,
     name_weight, runs_of, strip,
 };
-use crate::dom::{Dropped, as_element, text_under};
+use crate::dom::{Dropped, as_element, text_under, unseen_in};
 
 const ALL: Rules = Rules {
     strip_unlikely: true,
@@ -159,7 +159,9 @@ fn elements_with_unlikely_names_are_left_out_unless_a_name_keeps_them() {
         r#"<body><table><tr><td class="comment">kept</td></tr></table><code><span class="comment">// kept</span></code>
         <a class="social">kept link</a><p class="comment">dropped</p></body>"#,
     );
-    let dropped = strip(html.tree.root(), ALL, &bylines(html.tree.root()));
+    let root = html.tree.root();
+    let unseen = unseen_in(root);
+    let dropped = strip(root, ALL, &unseen, &bylines(root, &unseen));
     assert_eq!(
         text_under(html.tree.root(), &dropped),
         "kept // kept kept link"
@@ -200,7 +202,7 @@ fn bylines_are_not_content() {
             .find(|node| as_element(*node).is_some_and(|element| element.name() == name))
             .unwrap();
         assert_eq!(
-            bylines(html.tree.root()).contains(&node.id()),
+            bylines(html.tree.root(), &Dropped::new()).contains(&node.id()),
             expected,
             "{markup}"
         );
@@ -544,7 +546,7 @@ fn a_byline_is_as_long_as_what_a_reader_sees_of_it() {
         r#"<body><div id="a" class="byline">By <b id="b" class="author">Ada</b> <i hidden>{PARAGRAPH}</i></div>
         <div id="c" class="author"><p>{PARAGRAPH}</p><p id="d" class="byline">By Ada</p></div></body>"#
     ));
-    let found = bylines(html.tree.root());
+    let found = bylines(html.tree.root(), &unseen_in(html.tree.root()));
     let mut named: Vec<&str> = found
         .iter()
         .filter_map(|id| html.tree.get(*id).and_then(as_element)?.attr("id"))

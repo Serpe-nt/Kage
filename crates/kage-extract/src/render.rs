@@ -29,7 +29,7 @@ use url::Url;
 
 use crate::content::{Content, data_tables};
 use crate::dom::{
-    Dropped, NodeRef, Step, as_element, as_text, heading_level, is_block, naming, unseen, walk,
+    Dropped, NodeRef, Step, as_element, as_text, heading_level, is_block, naming, walk,
 };
 
 /// How many quotes, lists, tables and terms in one another are written as
@@ -1200,27 +1200,17 @@ pub(crate) fn render_with(
     for part in &content.parts {
         let blocky = blocky(*part, &content.dropped);
         writer.data_tables = data_tables(*part, &content.dropped);
-        // Depth under an element a reader never sees.
-        let mut unseen_depth = 0_usize;
         walk(*part, &content.dropped, |step| match step {
             Step::Open(node) => {
                 if let Some(element) = as_element(node) {
-                    if unseen_depth > 0 || unseen(element) {
-                        unseen_depth += 1;
-                    } else {
-                        writer.open(node, element, blocky.contains(&node.id()));
-                    }
-                } else if let (Some(text), 0) = (as_text(node), unseen_depth) {
+                    writer.open(node, element, blocky.contains(&node.id()));
+                } else if let Some(text) = as_text(node) {
                     writer.text(text);
                 }
             }
             Step::Close(node) => {
                 if let Some(element) = as_element(node) {
-                    if unseen_depth > 0 {
-                        unseen_depth -= 1;
-                    } else {
-                        writer.close(element);
-                    }
+                    writer.close(element);
                 }
             }
         });
