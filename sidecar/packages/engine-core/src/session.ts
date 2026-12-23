@@ -27,6 +27,7 @@ import {
   type ImportStateRequest,
   type ImportStateResponse,
   type NavigateRequest,
+  type MissingPart,
   type NavigationError,
   type PageLink,
   type PageResult,
@@ -99,6 +100,8 @@ import {
   type BrowserCookie,
 } from './cookies.js';
 import type { ConsoleLog, LogSpan } from './console-log.js';
+import type { Downloads, FileRead } from './downloads.js';
+import { downloadId } from './driver-download.js';
 import { EngineError, PrintUnavailable, type EngineLog, type OperationEnv } from './engine.js';
 import {
   CAPTURE_RESERVE_MS,
@@ -414,6 +417,28 @@ export interface SessionDriver {
    * leaves it out.
    */
   keptBody?(response: DriverResponse, limit: number): Promise<Buffer | null>;
+  /**
+   * Whether the browser broke off the latest load of the tab's document.
+   * An engine that has {@link SessionDriver.unshownAnswer} has it: the head
+   * of a `304` is known before the page Chrome kept is shown for it.
+   */
+  brokeOff?(): boolean;
+  /**
+   * The files the browser saves (F225). An engine without it hands none
+   * over, and a result answered with a file does not name it.
+   */
+  readonly downloads?: Downloads;
+}
+
+/** The bytes of a saved file as a result has them, cut at `maxBody`; `null` where there are none. */
+function bodyOfFile(read: FileRead, maxBody: number): CapturedBody | null {
+  return read.data === null ? null : { ...captureBody(read.data, maxBody), bytes: read.bytes };
+}
+
+/** The file a request was answered with, as read from the browser's own download (F225). */
+interface SavedAnswer {
+  readonly address: string;
+  readonly read: FileRead;
 }
 
 /** The head of a response as the tab shows it (see {@link SessionDriver.shownHead}). */
@@ -595,6 +620,9 @@ const CLICK_NAVIGATION_MS = 15_000;
  * driver that reports the two the other way round.
  */
 const RESPONSE_GRACE_MS = 200;
+
+/** How long the driver may take to name a file it said the browser begins to save (F225). */
+const FILE_NAMED_MS = 2000;
 /** How long the driver's way back is given to show another page once the driver has answered. */
 const BACK_SETTLE_MS = 1000;
 /**
@@ -1091,6 +1119,8 @@ interface DocumentState {
   turn: number;
   /** The address of a file the browser saves that a load of this state was answered with: no page comes of it. */
   file: string | null;
+  /** The driver's id of that file; `null` until the driver reports it. */
+  fileId: string | null;
   /**
    * The page a plain navigation showed when the next answer came, with all
    * that was known of it: where that answer is a file, the tab still shows
@@ -1238,6 +1268,7 @@ const newDocument = (restored: string | null = null): DocumentState => ({
   shownBy: null,
   turn: 0,
   file: null,
+  fileId: null,
   before: null,
   savedAt: null,
   settled: null,
@@ -1772,6 +1803,12 @@ export class PageSession {
   private stayed: DocumentState | null = null;
   /** The address of a file the browser began to save before the driver named its answer. */
   private savedEarly: string | null = null;
+  /** The latest request for a document of the tab: its driver may name no answer to it (F260). */
+  private lastAsked: DriverRequest | null = null;
+  /** The driver's id of that file. */
+  private savedEarlyId: string | null = null;
+  /** The first file saved since the last click began (F225). */
+  private savedByClick: { readonly address: string; readonly id: string | null } | null = null;
   /** How many files the browser began to save in this tab. */
   private downloads = 0;
   /** What was asked since the open document's state took over, in order. */
@@ -2410,6 +2447,7 @@ export class PageSession {
               this.documentOf.set(asked, document);
             }
             this.document.sentTo = asked.url();
+            this.lastAsked = asked;
             const sending = this.sending;
             const carried = sending !== null && before !== null && before === sending.request;
             this.sending = carried
@@ -2498,7 +2536,17 @@ export class PageSession {
       heard((download: DriverDownload) => {
         if (live()) {
           this.downloads += 1;
-          this.saves(withoutFragment(download.url()));
+          const address = withoutFragment(download.url());
+          const id = downloadId(download);
+          this.savedByClick ??= { address, id };
+          this.saves(address);
+          // Which file answered is told by the driver's id: another may have
+          // been saved from the same address (F225).
+          if (this.document.file === address) {
+            this.document.fileId ??= id;
+          } else if (this.savedEarly === address) {
+            this.savedEarlyId ??= id;
+          }
           // The answer to the navigation is a file the browser saves: no
           // document comes (flow-01). Another download (a link's, a frame's)
           // says nothing of it (review of #112).
@@ -2642,6 +2690,9 @@ export class PageSession {
       // Its answer was not named, or is not yet: Chrome's debugger may tell
       // of the file first.
       if (state.held) {
+        if (this.savedEarly !== address) {
+          this.savedEarlyId = null;
+        }
         this.savedEarly = address;
       } else {
         state.file = address;
@@ -3507,6 +3558,7 @@ export class PageSession {
       if (this.savedEarly === withoutFragment(response.url())) {
         this.savedEarly = null;
         this.saves(withoutFragment(response.url()));
+        this.document.fileId ??= this.savedEarlyId;
       }
       this.document.ttfb ??= Date.now() - this.document.started;
       // A redirect sends the tab on, though no request may follow it: one
@@ -4620,6 +4672,8 @@ export class PageSession {
       return null;
     }
     this.savedEarly = null;
+    this.savedEarlyId = null;
+    this.savedByClick = null;
     this.stayed = null;
     const { downloads } = this;
     // What the click asks for is what the visit went through (F53).
@@ -4640,8 +4694,19 @@ export class PageSession {
       (this.document.response === previous &&
         (this.savedEarly !== null ||
           (this.downloads !== downloads && this.documentsAsked === asked)));
+    // Chrome breaks a click off at a `304` it kept no page for as it does a
+    // typed address, and its driver names no response (F260).
+    const unkept = (): boolean => {
+      const { response, sentTo } = this.document;
+      return (
+        this.documentsAsked !== asked &&
+        this.parts.driver.brokeOff?.() === true &&
+        this.unshownAnswer(response === previous ? null : response, sentTo ?? target) !== null
+      );
+    };
     const idle = () =>
       saving() ||
+      unkept() ||
       (Date.now() > clicked + SOFT_NAVIGATION_MS &&
         this.documentsAsked === asked &&
         this.page.url() !== before);
@@ -4662,8 +4727,10 @@ export class PageSession {
     if (!arrived) {
       if (saving()) {
         // The answer was a file: the page that was open stays.
-        this.document = newDocument();
-        throw new NoPage();
+        throw this.savedInstead(previous);
+      }
+      if (unkept()) {
+        throw this.notModified(previous);
       }
       if (this.documentsAsked !== asked) {
         throw this.notCome('the page the link leads to did not answer in time');
@@ -4681,7 +4748,32 @@ export class PageSession {
       throw new NoContent(empty, this.document.response?.request().headers()['referer'] ?? null);
     }
     const referer = this.document.response?.request().headers()['referer'] ?? null;
-    if (shown !== null && !(await this.replaced(shown.born))) {
+    let landed = shown === null || (await this.replaced(shown.born));
+    // In Firefox the `load` the page that stays open had ends the wait at a
+    // redirect: its target may not have answered yet, and is no file for that.
+    for (;;) {
+      const hop = this.document.response;
+      if (landed || shown === null || saving() || this.sending === null) {
+        break;
+      }
+      if (hop === null || !isFollowed(hop)) {
+        break;
+      }
+      const over = () => saving() || unkept() || this.sending === null;
+      if (!(await this.afterClick(hop, until, limit, over, saving))) {
+        if (saving() || unkept() || noContentStatus(this.document.response) !== null) {
+          break;
+        }
+        // Broken off: the browser's own page for that may stand there.
+        landed = await this.replaced(shown.born);
+        if (landed) {
+          break;
+        }
+        throw this.notCome('the page the link leads to did not answer in time');
+      }
+      landed = await this.replaced(shown.born);
+    }
+    if (!landed) {
       // An answer came and the page is the document it was: the browser
       // saves the answer as a file, or it held no document. Measured in
       // Chrome 155 and Camoufox 152: the driver reports the response of a
@@ -4694,10 +4786,50 @@ export class PageSession {
         // redirect, had no content: not a file (crawl-02).
         throw new NoContent(late, this.document.response?.request().headers()['referer'] ?? null);
       }
-      this.document = newDocument();
-      throw new NoPage();
+      if (unkept()) {
+        // A redirect to a `304` Chrome kept no page for (F260).
+        throw this.notModified(previous);
+      }
+      throw this.savedInstead(previous);
     }
     return { referer };
+  }
+
+  /**
+   * Ends a click the browser answered by saving a file: nothing of the page
+   * that stays open is the result, which has the file's address and, where
+   * the driver named it, the file's own answer (F225).
+   */
+  private savedInstead(previous: DriverResponse | null): NoPage {
+    const { response, file, fileId } = this.document;
+    const own = response !== previous && response !== null ? response : null;
+    const saved =
+      file !== null
+        ? { address: file, id: fileId }
+        : this.savedEarly !== null
+          ? { address: this.savedEarly, id: this.savedEarlyId }
+          : this.savedByClick;
+    const address = saved?.address ?? (own === null ? null : withoutFragment(own.url()));
+    this.document = newDocument();
+    this.document.file = address;
+    this.document.fileId = saved?.id ?? null;
+    if (own !== null && withoutFragment(own.url()) === address) {
+      this.document.response = own;
+    }
+    this.freshOnNavigation = 'never';
+    return new NoPage();
+  }
+
+  /** Ends a click Chrome broke off at a `304` it kept no page for: the site's answer, with no page (F260). */
+  private notModified(previous: DriverResponse | null): NoContent {
+    const { response, sentTo } = this.document;
+    this.document = newDocument();
+    this.document.sentTo = sentTo;
+    if (response !== previous) {
+      this.document.response = response;
+    }
+    this.freshOnNavigation = 'never';
+    return new NoContent(304, this.lastAsked?.headers()['referer'] ?? null);
   }
 
   /**
@@ -4906,6 +5038,8 @@ export class PageSession {
        * for, on Firefox as on Chrome: a flow's (F235).
        */
       readonly hold?: boolean;
+      /** The file the request was answered with, where it was (F225). */
+      readonly saved?: SavedAnswer | null;
     },
   ): Promise<PageResult> {
     // A capture of a request that is over reads nothing of the open tab (F252).
@@ -4986,7 +5120,10 @@ export class PageSession {
         : extra.error?.code === 'aborted'
           ? this.unshownAnswer(seenResponse, sentTo ?? url)
           : null;
-    const response = failedThere || unshown !== null ? null : seenResponse;
+    const saved = extra.saved ?? null;
+    // Of a file behind a redirect the driver may name the redirect only.
+    const hopToFile = saved !== null && seenResponse !== null && isFollowed(seenResponse);
+    const response = failedThere || unshown !== null || hopToFile ? null : seenResponse;
     const unshownAt = unshown === null ? null : withoutFragment(pageless?.at ?? sentTo ?? url);
     // Where the tab was sent after the document it shows and nothing came
     // back by now: a click to a later site that never answered is that
@@ -4998,7 +5135,8 @@ export class PageSession {
     const unansweredUrl =
       failedThere ||
       refusedTo !== null ||
-      (sentOn !== null && withoutFragment(sentOn) === unshownAt)
+      (sentOn !== null &&
+        (withoutFragment(sentOn) === unshownAt || withoutFragment(sentOn) === saved?.address))
         ? null
         : sentOn;
     // A step of the flow was reported as a timeout of an address, whose
@@ -5072,10 +5210,14 @@ export class PageSession {
     const listed = this.documentsSince.at(-1);
     let domHtml: string | null = null;
     let domTruncated = false;
+    let domRead = true;
     if (options.dom && loaded) {
       const reading = new AbortController();
       const cut = truncateText(
-        await this.answer(() => page.content(maxBody, reading.signal), 1, hold).catch(() => ''),
+        await this.answer(() => page.content(maxBody, reading.signal), 1, hold).catch(() => {
+          domRead = false;
+          return '';
+        }),
         maxBody,
       );
       reading.abort();
@@ -5098,8 +5240,11 @@ export class PageSession {
       return kept == null ? null : captureBody(kept, maxBody);
     };
     const until = this.wholeEnd(extra.deadline ?? this.waitEndsBy ?? Number.POSITIVE_INFINITY);
+    // A file's bytes are read from the browser's download, never asked of the
+    // driver: Firefox's holds the answer to such a question back until the
+    // file is there to its end (F225).
     const rawBody =
-      options.raw && response !== null
+      options.raw && response !== null && file === null
         ? await this.wholeBy(() => response.body(), until, hold).then(
             (body) => (body === null ? keptBody(response) : captureBody(body, maxBody)),
             () => keptBody(response),
@@ -5118,7 +5263,9 @@ export class PageSession {
             shownHead?.headers ??
               (await this.answer(() => response.headersArray(), 1, hold).catch(() => [])),
           );
-    const seen = await this.redirects(failedThere || unshown !== null ? seenResponse : response);
+    const seen = await this.redirects(
+      failedThere || unshown !== null || hopToFile ? seenResponse : response,
+    );
     const redirects = seen.length === 0 && unanswered.length > 0 ? unanswered : seen;
     const xhr = new XhrCollector(options.xhr);
     state.bytes = cutBodies(state.xhr, MAX_XHR_BODIES);
@@ -5157,12 +5304,14 @@ export class PageSession {
         );
       }
     }
+    let printRefused = false as boolean;
     const printing = options.pdf;
     if (loaded && this.unreadable(hold) === null && printing !== null) {
       this.mine();
       const printed = await this.answer(() => driver.pdf(printing), ARTIFACT_READS, hold).catch(
         (thrown: unknown) => {
           if (extra.spareThePdf === true && thrown instanceof PrintUnavailable) {
+            printRefused = true;
             this.parts.log.warn({ url, err: thrown }, 'a flow ends without the PDF it asked for');
             if (thrown.sent) {
               // Asked for all the same: the page may have seen the print.
@@ -5211,8 +5360,12 @@ export class PageSession {
     const finalUrl =
       failedThere || refusedTo !== null
         ? (sentTo ?? url)
-        : (unshownAt ??
-          (empty || unseen ? withoutFragment(response?.url() ?? url) : loaded ? shown : url));
+        : // A file is at its own address, whatever asked for it: Kage checks
+          // the address of every byte it returns.
+          saved !== null && /^https?:/i.test(saved.address)
+          ? saved.address
+          : (unshownAt ??
+            (empty || unseen ? withoutFragment(response?.url() ?? url) : loaded ? shown : url));
     // Answers only the browser's debugger heard, whose driver names no
     // response: a redirect, an error the browser replaced with its own page
     // (F204) and a `304` it kept no page for.
@@ -5221,6 +5374,65 @@ export class PageSession {
     }
     if (unshownAt !== null || replacedStatus !== null) {
       this.answeredDocument(unshownAt ?? withoutFragment(sentTo ?? url));
+    }
+    // An error answer the browser replaced with its own page failed
+    // there, however long the wait for it lasted: the timeout of a load
+    // that never fired is no answer of the site's (F189).
+    const failure: NavigationError | null =
+      (replacedStatus !== null &&
+      extra.error?.code !== 'navigation_failed' &&
+      extra.error?.code !== 'proxy_failed'
+        ? {
+            code: 'navigation_failed' as const,
+            message: `the browser could not load ${sentTo ?? url}: it answered with ${replacedStatus} and shows its own error page`,
+            net_error: null,
+          }
+        : null) ??
+      extra.error ??
+      // A flow `goto` the site answered with no page reads as the typed
+      // address so answered does (QA round four, b85-01).
+      pageless?.error ??
+      (unread === null ? null : { code: unread.code, message: unread.message, net_error: null }) ??
+      (failedThere
+        ? {
+            code: 'navigation_failed',
+            message: `the browser could not load ${sentTo ?? 'the page the tab was sent to'}: it shows its own error page`,
+            net_error: null,
+          }
+        : null);
+    const fileBody = saved === null ? null : bodyOfFile(saved.read, maxBody);
+    // What was asked for and is not there though the site answered (F266).
+    // A navigation that failed says why itself.
+    const withoutPage = saved !== null || empty || unshown !== null || pageless !== null;
+    const missing: MissingPart[] = [];
+    const lacks = (what: MissingPart['what'], there: boolean, reason: MissingPart['reason']) => {
+      if (!there) {
+        missing.push({ what, reason: withoutPage && what !== 'raw_body' ? 'no_document' : reason });
+      }
+    };
+    if (failure === null || (failure.code === 'aborted' && withoutPage)) {
+      if (options.dom) {
+        lacks('dom_html', domHtml !== null && domRead, 'unreadable');
+      }
+      if (options.raw || (options.dom && saved !== null && options.file !== false)) {
+        lacks(
+          'raw_body',
+          (saved === null ? rawBody : fileBody) !== null,
+          saved?.read.data === null && saved.read.why !== 'failed'
+            ? saved.read.why
+            : withoutPage
+              ? 'no_document'
+              : Date.now() >= until
+                ? 'timeout'
+                : 'not_kept',
+        );
+      }
+      if (options.screenshot !== null) {
+        lacks('screenshot', screenshot !== null, 'unreadable');
+      }
+      if (options.pdf !== null) {
+        lacks('pdf', pdf !== null, printRefused ? 'print_unavailable' : 'unreadable');
+      }
     }
     return {
       url,
@@ -5237,7 +5449,10 @@ export class PageSession {
       title: loaded && unread === null ? extra.observation.title : null,
       dom_html: unread === null ? domHtml : null,
       dom_truncated: unread === null && domTruncated,
-      raw_body: unread === null ? rawBody : null,
+      raw_body: saved !== null ? fileBody : unread === null ? rawBody : null,
+      download:
+        saved !== null && failure?.code === 'aborted' ? { file_name: saved.read.name } : null,
+      missing,
       xhr: xhr.responses(),
       xhr_dropped: xhr.dropped,
       console:
@@ -5257,33 +5472,7 @@ export class PageSession {
       screenshot,
       pdf,
       side_effects: sideEffects,
-      // An error answer the browser replaced with its own page failed
-      // there, however long the wait for it lasted: the timeout of a load
-      // that never fired is no answer of the site's (F189).
-      error:
-        (replacedStatus !== null &&
-        extra.error?.code !== 'navigation_failed' &&
-        extra.error?.code !== 'proxy_failed'
-          ? {
-              code: 'navigation_failed' as const,
-              message: `the browser could not load ${sentTo ?? url}: it answered with ${replacedStatus} and shows its own error page`,
-              net_error: null,
-            }
-          : null) ??
-        extra.error ??
-        // A flow `goto` the site answered with no page reads as the typed
-        // address so answered does (QA round four, b85-01).
-        pageless?.error ??
-        (unread === null
-          ? null
-          : { code: unread.code, message: unread.message, net_error: null }) ??
-        (failedThere
-          ? {
-              code: 'navigation_failed',
-              message: `the browser could not load ${sentTo ?? 'the page the tab was sent to'}: it shows its own error page`,
-              net_error: null,
-            }
-          : null),
+      error: failure,
       behavior: extra.behavior,
       links: unread === null ? (links?.links ?? null) : null,
       links_truncated: unread === null && (links?.truncated ?? false),
@@ -5314,8 +5503,13 @@ export class PageSession {
       // Its time bounds no read once it is over (F273): a read between
       // requests (a state export) waits as it did.
       this.waitEndsBy = null;
-      await grant.revoke();
-      await outsideRequest(() => this.leaveTab(request));
+      try {
+        await grant.revoke();
+        await outsideRequest(() => this.leaveTab(request));
+      } finally {
+        // No file outlasts the request that waited for it (F225).
+        await this.parts.driver.downloads?.end();
+      }
     }
   }
 
@@ -5476,6 +5670,7 @@ export class PageSession {
 
     let error: NavigationError | null = null;
     let entryReport: EntryReport | null = null;
+    let saved: SavedAnswer | null = null;
     let observation = emptyObservation;
     let wait = NO_WAIT;
     let dwelled = 0;
@@ -5524,6 +5719,7 @@ export class PageSession {
         : null;
     this.begin(filters);
     this.forgetDocuments();
+    driver.downloads?.begin(request.max_body_bytes ?? DEFAULT_MAX_BODY_BYTES);
     try {
       let typed = true;
       if (entry !== null) {
@@ -5567,6 +5763,11 @@ export class PageSession {
           waitUntil: WAIT_UNTIL[request.wait.until],
           timeout: remaining(),
         });
+        if (this.document.file !== null) {
+          // Firefox's load of an address it sends on to `https` itself ends
+          // well though a file answered there.
+          throw new NoPage();
+        }
         if (arrived === SHOWS_ERROR_PAGE) {
           error = {
             code: 'navigation_failed',
@@ -5624,6 +5825,41 @@ export class PageSession {
       // be answered there (the review of #119).
       pageless = error.code === 'aborted' && (!state.held || state.file !== null);
       await driver.settleAfterFailure(error);
+      const answered = this.document;
+      const starting = error.code === 'aborted' && /download is starting/i.test(error.message);
+      if (starting && answered.file === null && driver.downloads !== undefined) {
+        // The driver says so before it names the file.
+        const until = Math.min(deadline, Date.now() + FILE_NAMED_MS);
+        const unnamed = (): boolean => answered.file === null;
+        while (unnamed() && Date.now() < until && env.signal?.aborted !== true) {
+          await sleep(40);
+        }
+        // Never named: held back, which the result says.
+        answered.file ??= withoutFragment(answered.sentTo ?? request.url);
+      }
+      const { file } = answered;
+      if (error.code === 'aborted' && file !== null && driver.downloads !== undefined) {
+        const read = await driver.downloads.read(
+          { address: file, id: () => answered.fileId },
+          deadline,
+          env.signal,
+          request.capture.file ?? (request.capture.dom || request.capture.raw),
+        );
+        saved = { address: file, read };
+        // A file that did not come whole is no answer, as a body is none on
+        // the http path (F225).
+        if (read.data === null && (read.why === 'timeout' || read.why === 'failed')) {
+          const why =
+            read.why === 'timeout'
+              ? 'did not come whole within the time of the request'
+              : 'broke off before it was whole';
+          error = {
+            code: read.why === 'timeout' ? 'timeout' : 'navigation_failed',
+            message: `the file at ${file} ${why}`,
+            net_error: null,
+          };
+        }
+      }
     }
 
     if (!pageless && (error === null || this.document.response !== null)) {
@@ -5820,6 +6056,7 @@ export class PageSession {
                 : null,
           started,
           deadline: ownEnd,
+          saved,
         },
       ),
     );

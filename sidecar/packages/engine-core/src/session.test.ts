@@ -687,6 +687,17 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
             throw new Error(`Timeout ${String(options.timeout)}ms exceeded.`);
           });
         }
+        if (url.includes('upgraded-file')) {
+          // Firefox goes to `https` by itself (a `307` of its own), saves
+          // what answers there, and ends the load well.
+          const to = `${url}&https`;
+          const hop = answer(url, 307, to);
+          emit('request', hop.request());
+          emit('response', hop);
+          emit('request', answer(to, 200, undefined, hop.request()).request());
+          emit('download', { url: () => to });
+          return Promise.resolve(hop);
+        }
         if (url.includes('saves-file')) {
           // Chrome over plain http: the answer is a file it holds for the
           // person, the driver says a download began, and the load never
@@ -4184,12 +4195,57 @@ describe('a page that stops answering (F103)', () => {
       pdf: null,
       // The page may have seen the print all the same (the third review).
       side_effects: ['beforeprint', 'afterprint'],
+      // The result says what it lacks and why, not only the log (F266).
+      missing: [{ what: 'pdf', reason: 'print_unavailable' }],
     });
     expect(final?.result.dom_html).toContain('A page');
     // A navigation of its own is asked for again by its caller, whole.
     await expect(navigate(on, site('/b'), { capture: wanted })).rejects.toBeInstanceOf(
       PrintUnavailable,
     );
+  });
+
+  it('says that a file answered where Firefox went on to it by itself, and ends every request’s files (F225)', async () => {
+    const { driver } = scriptedDriver();
+    const calls: string[] = [];
+    Object.assign(driver, {
+      downloads: {
+        begin: (most: number) => calls.push(`begin ${most}`),
+        read: ({ address }: { address: string }) => {
+          calls.push(`read ${address}`);
+          return Promise.resolve({ data: Buffer.from('file'), bytes: 4, name: 'a.bin' });
+        },
+        end: () => {
+          calls.push('end');
+          return Promise.resolve();
+        },
+      },
+    });
+    const parts = { driver, personaSeed: PERSONA_SEED, selftestPages: [], log: silentLog };
+    const on = new PageSession(parts);
+    const at = site('/upgraded-file?x');
+    const result = await navigate(on, at, { max_body_bytes: 1000 });
+    expect(result).toMatchObject({
+      error: { code: 'aborted' },
+      final_url: `${at}&https`,
+      status: null,
+      dom_html: null,
+      raw_body: { data: 'file', truncated: false },
+      download: { file_name: 'a.bin' },
+      missing: [{ what: 'dom_html', reason: 'no_document' }],
+      unanswered_url: null,
+    });
+    expect(result.redirects.map((hop) => hop.status)).toEqual([307]);
+    expect(calls).toEqual(['begin 1000', `read ${at}&https`, 'end']);
+    // One that fails, and a flow, leave no file either.
+    calls.length = 0;
+    await navigate(on, site('/ffrefused'));
+    await on.flow(
+      { actions: [{ action: 'goto', url: site('/a') }], capture },
+      env,
+      () => undefined,
+    );
+    expect(calls.filter((call) => call === 'end')).toHaveLength(2);
   });
 
   it('asks the driver for no print of the tab the next request was given, for a capture its flow gave up on (F252)', async () => {
