@@ -10,6 +10,7 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { after, beforeEach, test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const runner = fileURLToPath(new URL('./field.mjs', import.meta.url));
@@ -75,10 +76,16 @@ const page = (seq, result = {}) => ({
 /**
  * Runs a command of the runner against an API that answers `answer(call, n)`
  * (`[status, body]`, or null for a connection cut) where it has one for the
- * n-th call of its kind, and as a healthy Kage does otherwise.
+ * n-th call of its kind, and as a healthy Kage does otherwise. The runner
+ * gets SIGTERM at its first `stopAt`, which is answered only once it said so:
+ * what it does then, it does as a runner that was told to stop. The persona
+ * has `cooledBefore`, and `cooldowns` once the crawl was asked for. `answered`
+ * is when each call was, in the order of `log`.
  */
-async function field(args, { items = [page(0)], cooldowns = [], states = ['running', 'succeeded'], answer = () => undefined, stopAt = null } = {}) {
+async function field(args, { items = [page(0)], cooldowns = [], cooledBefore = [], states = ['running', 'succeeded'], answer = () => undefined, stopAt = null } = {}) {
   const calls = [];
+  const log = [];
+  let told = false;
   let cancelled = false;
   let looks = 0;
   const healthy = (call) => {
@@ -86,7 +93,7 @@ async function field(args, { items = [page(0)], cooldowns = [], states = ['runni
     if (path === '/readyz') return [200, {}];
     if (path === '/v1/admin/pool') return [200, { proxies: { usable: 20 }, bandwidth: { share: 0 } }];
     if (path === `/v1/admin/personas/${PERSONA}`) {
-      return [200, { id: PERSONA, state: 'active', ready: true, engine: 'firefox', country: 'FR', claimed_os: 'windows', cooldowns }];
+      return [200, { id: PERSONA, state: 'active', ready: true, engine: 'firefox', country: 'FR', claimed_os: 'windows', cooldowns: calls.includes('POST /v1/jobs') ? cooldowns : cooledBefore }];
     }
     if (path.startsWith('/v1/policies/domains/')) return [200, { policy: { ...ENTRY, countries: ['FR'], engines: ['firefox'] } }];
     if (path === '/v1/sessions') return [201, { id: 'the-session', persona: { id: PERSONA, engine: 'firefox', country: 'FR' } }];
@@ -106,11 +113,19 @@ async function field(args, { items = [page(0)], cooldowns = [], states = ['runni
     return [404, { code: `no stand-in for ${method}` }];
   };
   const server = http.createServer((request, response) => {
-    request.resume().on('end', () => {
+    request.resume().on('end', async () => {
       const call = `${request.method} ${request.url.split('?')[0]}`;
       calls.push(call.replace(/^(DELETE .v1.sessions).*/, '$1/{id}'));
-      if (call === stopAt) child.kill('SIGTERM');
-      const given = answer(call, calls.filter((one) => one === calls.at(-1)).length);
+      const kind = calls.at(-1);
+      log.push(kind);
+      const n = calls.filter((one) => one === kind).length;
+      if (kind === stopAt && !told) {
+        told = true;
+        child.kill('SIGTERM');
+        while (!said.includes('stopped by') && child.exitCode === null && child.signalCode === null) await sleep(5);
+      }
+      const given = await answer(call, n, child);
+      log.push(`answered ${kind}`);
       if (given === null) return void request.socket.destroy();
       const [status, body] = given ?? healthy(call);
       response.writeHead(status, { 'content-type': typeof body === 'string' ? 'text/plain' : 'application/json' });
@@ -139,7 +154,7 @@ async function field(args, { items = [page(0)], cooldowns = [], states = ['runni
   const status = await new Promise((resolve) => child.on('close', resolve));
   await new Promise((resolve) => server.close(resolve));
   const at = join(dir, 'private', 'records', 'site-7-pass1.json');
-  return { status, said, calls, record: existsSync(at) ? JSON.parse(readFileSync(at, 'utf8')) : null };
+  return { status, said, calls, log, record: existsSync(at) ? JSON.parse(readFileSync(at, 'utf8')) : null };
 }
 
 const LOOK = `GET /v1/jobs/${JOB}`;
@@ -178,7 +193,81 @@ test('a runner that is told to stop ends its batch first', async () => {
     assert.ok(ran.calls.indexOf(CANCEL) > 0, ran.said);
     assert.ok(ran.calls.indexOf(CLOSE) > ran.calls.indexOf(CANCEL), ran.said);
     assert.match(ran.said, new RegExp(`no longer watched; its record: .record 7 --job ${JOB}`));
+    // Only the crawl that is on its way has no id to give yet.
+    assert.equal(/look for a crawl of the round among the running jobs/.test(ran.said), stopAt === 'POST /v1/jobs', ran.said);
   }
+});
+
+const count = (ran, call) => ran.calls.filter((one) => one === call).length;
+
+test('a stopped runner begins no crawl, and ends one it may have begun', async () => {
+  const refused = await field(['run', '7'], { stopAt: 'POST /v1/jobs', answer: (call) => (call === 'POST /v1/jobs' ? [503, {}] : undefined) });
+  assert.equal(refused.status, 1, refused.said);
+  assert.equal(count(refused, 'POST /v1/jobs'), 1, refused.said);
+  assert.ok(!refused.calls.includes(CANCEL));
+  assert.match(refused.said, /WARNING: no answer to the crawl request came: look for a crawl/);
+  // Its answer was lost: the same request again says which crawl it was.
+  const lost = await field(['run', '7'], { stopAt: 'POST /v1/jobs', states: ['running'], answer: (call, n) => (call === 'POST /v1/jobs' && n === 1 ? null : undefined) });
+  assert.equal(count(lost, 'POST /v1/jobs'), 2, lost.said);
+  assert.ok(lost.calls.indexOf(CANCEL) > 0, lost.said);
+  // Stopped before it: none is asked for.
+  const before = await field(['run', '7'], { stopAt: 'POST /v1/sessions' });
+  assert.ok(!before.calls.includes('POST /v1/jobs'), before.said);
+});
+
+test('a session on its way when the runner is stopped is closed after it opened, and no other is opened', async () => {
+  const other = { id: 'the-session', persona: { id: 'another', engine: 'firefox', country: 'FR' } };
+  const ran = await field(['run', '7'], { stopAt: 'POST /v1/sessions', answer: async (call) => {
+    if (call !== 'POST /v1/sessions') return undefined;
+    // Time for a close that does not wait for this answer.
+    await sleep(300);
+    return [201, other];
+  } });
+  assert.equal(ran.status, 1, ran.said);
+  assert.equal(count(ran, 'POST /v1/sessions'), 1, ran.said);
+  const opened = ran.log.indexOf('answered POST /v1/sessions');
+  assert.ok(opened > 0 && ran.log.indexOf(CLOSE) > opened, ran.log.join('\n'));
+});
+
+test('a runner stopped after its batch says how to make the record', async () => {
+  const ran = await field(['run', '7'], { stopAt: CLOSE });
+  assert.equal(ran.status, 1, ran.said);
+  assert.ok(!ran.calls.includes(CANCEL), ran.said);
+  assert.match(ran.said, /closing the session: done/);
+  assert.match(ran.said, new RegExp(`the batch ended and has no record \\(the runner was stopped by SIGTERM\\).*record 7 --job ${JOB}`));
+  assert.equal(ran.record, null);
+});
+
+test('another signal ends a stopped runner on the spot, one of the same moment does not', async () => {
+  // The cancel is never answered, so only the last signal can end it.
+  const ran = await field(['run', '7'], {
+    stopAt: LOOK,
+    states: ['running'],
+    answer: async (call, n, child) => {
+      if (call !== CANCEL || n > 1) return undefined;
+      const ended = new Promise((resolve) => child.on('exit', resolve));
+      await sleep(1100);
+      child.kill('SIGINT');
+      await ended;
+      return null;
+    },
+  });
+  assert.equal(ran.status, 1, ran.said);
+  assert.ok(!ran.calls.includes(CLOSE), ran.said);
+  const twice = await field(['run', '7'], { stopAt: LOOK, states: ['running'], answer: (call, n, child) => { if (call === LOOK && n === 1) child.kill('SIGHUP'); } });
+  assert.ok(twice.calls.includes(CANCEL) && twice.calls.includes(CLOSE), twice.said);
+});
+
+test('a persona a site refused is not sent there while it cools', async () => {
+  const cooled = (domain) => field(['run', '7'], { cooledBefore: [{ domain, cooling_until: hoursOn(5) }] });
+  const own = await cooled('help.shop.example');
+  assert.equal(own.status, 1, own.said);
+  assert.match(own.said, /refused: the site refused its persona, which cools until /);
+  assert.ok(!own.calls.includes('POST /v1/sessions') && !own.calls.includes('POST /v1/jobs'));
+  // A host that is none of the site's holds nothing, until a page was sent there.
+  assert.equal((await cooled('queue.vendor.test')).status, 0);
+  await field(['run', '7'], { items: [page(0, { final_url: 'https://queue.vendor.test/wall' })] });
+  assert.match((await cooled('queue.vendor.test')).said, /refused: the site refused its persona/);
 });
 
 test('a session is never left open without a word', async () => {

@@ -147,7 +147,8 @@ at any moment with a word.
   `retries: 2`, `breaker_threshold: 5`. Controls (sites with no defence)
   have `robots: report`.
 - **A batch** (`just field <index>`): the preflight (the stack ready, the
-  pool and the bandwidth under the stops, the site's persona ready, the
+  pool and the bandwidth under the stops, the site's persona ready and not
+  cooling for a host of the site or one its pages were sent to before, the
   policy in force as written, the breaker closed, the site's window, the
   budget: one batch a site a day), then one crawl from the site's start
   page (`max_pages` 10, `max_depth` 2, no sitemaps, a deny list that keeps
@@ -168,8 +169,13 @@ at any moment with a word.
   it says as a `WARNING`, with the call to make by hand: make it at once,
   the crawl goes on until then.
 - **When the runner is stopped** (Ctrl-C, a closed terminal, a time limit)
-  it says those calls at once, cancels the crawl and closes the session
-  itself, which takes a second or two; a second Ctrl-C ends it on the spot.
+  it says those calls at once, begins nothing more, cancels the crawl and
+  closes the session itself. That takes a second or two where Kage answers;
+  where it does not, the runner first waits for the call under way and then
+  tries for some minutes. Another Ctrl-C, a second or more after the first,
+  ends it on the spot. While the crawl is asked for it has no id yet: the
+  line then says to look for it among the running jobs. Stopped after the
+  batch's end, it says the `record` command.
   Killed outright (`kill -9`, a machine that goes down) it can do neither:
   the line of the accepted crawl has the two calls to make.
 - **The bytes of a batch** are the site's of its hours, less what the first
