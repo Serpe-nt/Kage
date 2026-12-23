@@ -74,8 +74,12 @@ cat >> "${policies}/domains.yaml" << 'EOF'
   # Only a person is shown this one (spec §25): the floor.
   lenient.kage.test:
     min_level: 3
-  # Two blocks pause the site.
+  # Two blocks pause the site. It is read under the shipped default
+  # profile, which the suite's defaults leave (policies.sh, F347): each
+  # `kage fetch` is a process with a scheduler of its own, so every page
+  # here is the first of its persona's pacing and waits for no gap or break.
   fixture.kage.test:
+    pacing: human
     breaker_threshold: 2
     breaker_pause: 30m
 EOF

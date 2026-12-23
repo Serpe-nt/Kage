@@ -63,8 +63,8 @@ export KAGE_PERSONAS_WARMUP=false
 # fixture site, through the persona's proxy.
 export KAGE_E2E_SELFTEST_PAGES='[{id="probe",kind="probe",url="http://fixture.kage.test:8088/probe/"}]'
 
-# The shipped policies, with no persona asleep (policies.sh); the test
-# changes them later, to reload them.
+# The shipped policies, with no persona asleep or on a break (policies.sh);
+# the test changes them later, to reload them.
 policies="$(mktemp -d)"
 export KAGE_E2E_POLICIES="${policies}"
 tests/e2e/policies.sh "${policies}"
@@ -442,11 +442,13 @@ news
 call DELETE /v1/sessions/jar-1 "${client}"
 expect 204 "the cookies' session is ended"
 
-echo "==> a request may shorten what the persona does on a page, and the answer says what applied"
-call POST /v1/fetch "${client}" '{"url":"http://lenient.kage.test:8088/landing","level":3,"include":["dom"],"behavior":{"scroll_depth":0,"dwell_ms":1000,"referer_strategy":"none"},"timeout_ms":30000}'
+echo "==> a request may shorten what the persona does on a page and name its pacing, and the answer says what applied"
+# The one page of this test under the shipped `human` profile (policies.sh,
+# F347): the first page of its host, so it waits for no gap or break.
+call POST /v1/fetch "${client}" '{"url":"http://lenient.kage.test:8088/landing","level":3,"include":["dom"],"pacing":{"profile":"human"},"behavior":{"scroll_depth":0,"dwell_ms":1000,"referer_strategy":"none"},"timeout_ms":30000}'
 expect 200 "a fetch with its own behaviour"
 check "the request's behaviour applied, no lower than the policy's floor" "${body}" \
-    "d.outcome === 'ok' && d.level === 3 && d.behavior.applied === 'request' && d.behavior.request_ignored === false && d.behavior.scroll_depth === 0 && d.behavior.notches === 0 && d.behavior.referer_strategy === 'none' && d.behavior.dwell_ms >= 1500 && d.pacing.applied === 'human'"
+    "d.outcome === 'ok' && d.level === 3 && d.behavior.applied === 'request' && d.behavior.request_ignored === false && d.behavior.scroll_depth === 0 && d.behavior.notches === 0 && d.behavior.referer_strategy === 'none' && d.behavior.dwell_ms >= 1500 && d.pacing.applied === 'human' && d.pacing.request_ignored === false"
 quick="$(value "${body}" "'dwelt ' + d.behavior.dwell_ms + ' ms, ' + d.timing.total_ms + ' ms in all'")"
 call POST /v1/fetch "${client}" '{"url":"http://lenient.kage.test:8088/landing","level":3,"timeout_ms":5000}'
 problem 422 timeout_too_short "a budget too short for a visit is refused, not clamped"
@@ -506,8 +508,8 @@ echo "    level_unavailable, level_one_engines [firefox]; nothing that was refus
 echo "==> level 1 is a Firefox persona's http client"
 call POST /v1/fetch "${client}" '{"url":"http://fixture.kage.test:8088/landing","level":1}'
 expect 200 "level 1"
-check "read over http by a Firefox persona, nothing rendered" "${body}" \
-    "d.outcome === 'ok' && d.status === 200 && d.level === 1 && d.persona.engine === 'firefox' && d.dom_html === null && d.attempts.length === 1 && d.attempts[0].render === 'http' && d.attempts[0].engine === 'firefox' && d.raw_body.includes('Landed')"
+check "read over http by a Firefox persona, nothing rendered, at the pace the suite's defaults give every world (F347)" "${body}" \
+    "d.pacing.applied === 'fast' && d.outcome === 'ok' && d.status === 200 && d.level === 1 && d.persona.engine === 'firefox' && d.dom_html === null && d.attempts.length === 1 && d.attempts[0].render === 'http' && d.attempts[0].engine === 'firefox' && d.raw_body.includes('Landed')"
 echo "    level 1: $(value "${body}" "'persona ' + d.persona.id + ', ' + d.timing.total_ms + ' ms'")"
 
 echo "==> the admin endpoints: personas, proxies, the pool, the policies"

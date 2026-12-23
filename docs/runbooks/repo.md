@@ -284,6 +284,39 @@ the Docker daemon keep the real clock (libfaketime cannot move a Go
 binary), so they hold nothing of a moved kage. Its world ignored the hour
 already, and it passed at 02:22 UTC on GitHub (run 41752925582).
 
+### No end-to-end step waits for a persona's break
+
+`tests/e2e/policies.sh` changes a second default: `pacing` is `fast`, not
+`human` (F347). Under `human` a persona breaks after 4 to 14 pages of one
+host. About one such break in ten is longer than the 180 s of a synchronous
+fetch, and so is nearly every break after a visit of two to five bursts. A
+step that only one persona may serve is then answered `202`. It ended
+`main`'s run 51305681194: the tenth page of `api.sh`'s one Firefox persona
+fell into a break of 643 s.
+
+Gaps and breaks are kept per persona and host, in the memory of the process. What
+each script asks of one persona on one host, at most, and what bounds the
+wait:
+
+| Script | Pages of one persona on one host | Bound | Under `human` |
+| --- | --- | --- | --- |
+| `api.sh` | 10 in Firefox and 2 in Chromium on `fixture.kage.test`, 1 on `lenient.kage.test` | 180 s, then `202` | failed by chance |
+| `observability.sh` | 4 on `fixture.kage.test` | 180 s per job | no break before a fifth page, which only a job of one visitor would have waited for |
+| `guard.sh` | 11 on `pub.kage-guard.test` | 180 s, then `202` | failed by chance until it named `fast` itself (2026-11-05); the default does it now |
+| `fetch.sh`, `direct.sh` | 1: every `kage fetch` is a process with a scheduler of its own | none of its own: `e2e_bound`, 20 min | never waits for one; `fetch.sh` still reads its site under `human` |
+| `jobs.sh`, `crawl.sh`, `extract.sh`, `pool.sh`, `field.sh` | dozens in the first two, about a dozen in `extract.sh`, a few in the others | 4 s (`jobs.sh`) or 180 s for a fetch, minutes for a job | name `fast`, or a profile made for the step, for each host they read |
+| `load.sh` | 200 between three | 240 s, and 720 s for `load` | pacing is what it tests: `fast`, and `load`, which has `human`'s shape and caps |
+| `smoke.sh`, `echo.sh`, `declared.sh` | none: self-tests and direct calls are not paced | | |
+
+A step that is about pacing names its profile. One that names `human` must
+ask for the first page of its host, which waits for nothing.
+`scripts/e2e-policies.test.mjs` fails when the suite's default could make a
+page wait longer than 5 s, when a world does not start from `policies.sh`,
+and when a script or API client that did not before names `human` or
+`patient` or makes a profile with breaks. The breaks, visits and caps of
+`human` are tested on the shipped file, under a clock of their own, in
+`kage-core`'s `schedule/planner/tests.rs`.
+
 Coverage gates:
 
 - Rust: `scripts/check-rust-coverage.mjs` reads the llvm-cov summary and
