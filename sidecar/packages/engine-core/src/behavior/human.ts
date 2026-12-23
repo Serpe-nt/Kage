@@ -5,7 +5,10 @@ import {
   type Box,
   type Clock,
   InputCovered,
+  type HeardKeys,
+  type Hearing,
   type InputDevice,
+  type KeyEar,
   type Lending,
   type PageSurface,
   type Point,
@@ -22,14 +25,31 @@ import {
   drawKeyRepeat,
   physicalKey,
   planTyping,
+  type KeyAction,
 } from './typing.js';
+
+/** The modifiers a plan holds as it comes to a place, in the order they went down. */
+function heldBefore(actions: readonly KeyAction[], place: number): string[] {
+  const held: string[] = [];
+  for (const { action, key } of actions.slice(0, place)) {
+    if (key !== 'Shift' && key !== 'AltGraph') {
+      continue;
+    }
+    if (action === 'down') {
+      held.push(key);
+    } else {
+      held.splice(held.indexOf(key), 1);
+    }
+  }
+  return held;
+}
 
 /** The behavior engine could not do what was asked of it on this page. */
 export class BehaviorError extends Error {
   override readonly name = 'BehaviorError';
 
   constructor(
-    readonly reason: 'element_not_found' | 'element_not_reachable' | 'stopped',
+    readonly reason: 'element_not_found' | 'element_not_reachable' | 'stopped' | 'unheard',
     message: string,
     /** What the hand saw when it gave up, for the log: numbers only, never the page's address. */
     readonly seen: readonly RevealStep[] = [],
@@ -78,6 +98,8 @@ export interface HumanParts {
   readonly random: SeededRandom;
   readonly clock?: Clock;
   readonly cover?: Cover;
+  /** Hears which keys the page was given, where the browser can say. */
+  readonly ear?: KeyEar;
 }
 
 /** What may be in front of the page: a tab the page opened (F280). Nothing the hand does reaches the page then. */
@@ -92,7 +114,58 @@ export interface Cover {
    * not.
    */
   random(): SeededRandom;
+  /** How many windows began to come in front so far, also those that are gone again. */
+  came?(): number;
+  /** When the one after the first `nth` began to, on the hand's clock: a key sent well before reached the page. */
+  cameAt?(nth: number): number | undefined;
+  /** Whether another window has the keys, also one that was there before and came to the front again. */
+  elsewhere?(): Promise<boolean>;
 }
+
+/** What came in front while keys went out. */
+interface Watched {
+  /** How many windows had come when the keys sent were last known to have arrived. */
+  seen: number;
+  /** Whether anything came since the first key: every key has to be heard then. */
+  behind: boolean;
+}
+
+/** A key that went out. */
+interface SentKey {
+  /** Its place in the plan. */
+  readonly place: number;
+  /** As the page hears of it; `null` for what a letter gives with a shortcut's modifiers. */
+  readonly key: string | null;
+  /** Whether an accent waits for its letter once the page was given this one. */
+  readonly waits: boolean;
+  readonly at: number;
+}
+
+const DEAD = 'Dead';
+
+/** A text that cannot go on. `why` names no letter: a text can be a secret. */
+function unheard(why: string): BehaviorError {
+  return new BehaviorError(
+    'unheard',
+    `something came in front of the page as the text was typed: ${why}`,
+  );
+}
+
+/**
+ * How long before a window began to come a key must have gone out to have
+ * surely reached the page. Of 211 keys sent before one, those lost went out
+ * 27 ms before it at most, on two processors that three browsers shared
+ * (measured, F282).
+ */
+const KEY_SAFE_MS = 250;
+
+/** How long the last keys of a text may take to be heard, and the rest between two looks. */
+const KEYS_HEARD_MS = 400;
+const KEYS_LOOK_MS = 25;
+
+/** How often in a row the page has to be without the focus for another window to have it, and the rest between. */
+const ELSEWHERE_LOOKS = 4;
+const ELSEWHERE_REST_MS = 150;
 
 /**
  * Why a scroll to a depth ended. `depth`: the depth was reached. `deadline`:
@@ -567,7 +640,12 @@ export class Human {
    * of the text then lands anywhere later (the next step, the next
    * request's tab).
    *
-   * @throws {BehaviorError} `stopped` when the signal stopped it before its last key.
+   * Where something came in front of the page meanwhile, the page is asked
+   * which keys it was given, and the text goes on from the first one it was
+   * not (F282).
+   *
+   * @throws {BehaviorError} `stopped` when the signal stopped it before its last key; `unheard`
+   *   when keys may have been lost and nobody can tell which, or the page would be left with a wrong text.
    */
   async type(
     text: string,
@@ -599,6 +677,7 @@ export class Human {
     // A dead key waits for its letter: a stop between the two would leave
     // the browser composing, so the letter still comes, on its own time.
     let composing = false;
+    let hearing: Hearing | undefined;
     try {
       // Keys the layout lacks are lent before the plan's clock starts, so
       // that the keyboard's change takes no time out of a hold or a gap
@@ -618,13 +697,45 @@ export class Human {
           break;
         }
       }
+      const { cover, ear } = this.parts;
+      const watched: Watched = { seen: this.came(), behind: false };
+      // Also where the page is back already, before the hand looked: keys may be lost all the same.
+      const interrupted = () => this.interrupted(watched);
+      hearing = await ear?.begin();
       const firstKey = firstKeys.at(-1);
       if (firstKey !== undefined) {
         await this.beforeKey(this.physicalOf(firstKey), firstKeys.slice(0, -1), signal);
       }
       this.lastInput = null;
+      let sent: SentKey[] = [];
+      // The modifiers the next key is typed with, which came up for a cover.
+      let lifted: string[] = [];
       let started = this.clock.now();
-      for (const action of plan.actions) {
+      /** The place of the first key the page was not given, for the plan to go on from. */
+      const again = (heard: number): number => {
+        const from = sent[heard]?.place ?? 0;
+        sent = sent.slice(0, heard);
+        composing = false;
+        lifted = heldBefore(plan.actions, from);
+        started = this.clock.now() - (plan.actions[from]?.t ?? 0);
+        return from;
+      };
+      for (let place = 0; ; place += 1) {
+        const action = plan.actions[place];
+        if (action === undefined) {
+          await device.flush();
+          const lost = await this.lostAtEnd(hearing, sent, watched, true);
+          if (lost === null) {
+            break;
+          }
+          this.away = null;
+          await this.pause(drawHandTravel(profile, cover?.random() ?? random), signal);
+          if (stopped()) {
+            throw new BehaviorError('stopped', 'typing was stopped before its last key');
+          }
+          place = again(lost) - 1;
+          continue;
+        }
         const wait = started + action.t - this.clock.now();
         if (wait > 0) {
           await this.pause(wait, composing ? undefined : signal);
@@ -640,17 +751,25 @@ export class Human {
             if (up !== undefined && this.clock.now() < up + REPRESS_MS[0]) {
               await this.clock.sleep(up + REPRESS_MS[0] - this.clock.now());
             }
-            // The letter of a dead key goes out whatever is in front.
-            await device.keyDown(key, composing ? undefined : this.covered);
+            // The letter of a dead key goes out whatever is in front, where
+            // nobody could tell afterwards that the page has the accent alone.
+            await device.keyDown(key, composing && ear === undefined ? undefined : interrupted);
             down.push(key);
             this.counts.keys += 1;
+            const modifier = key === 'Shift' || key === 'AltGraph';
+            const accent = key.startsWith('Dead:');
+            sent.push({
+              place,
+              // Firefox tells the page the letter alone after an accent, not the two as one.
+              key: accent ? DEAD : key,
+              waits: accent || (composing && modifier),
+              at: this.clock.now(),
+            });
           };
-          // The modifiers this key is typed with, which came up for a cover.
-          let lifted: string[] = [];
+          let lost: number | null = null;
           for (;;) {
-            const { cover } = this.parts;
             try {
-              if (cover !== undefined && !composing && this.covered()) {
+              if (cover !== undefined && (!composing || ear !== undefined) && interrupted()) {
                 throw new InputCovered('the page is behind another');
               }
               for (const modifier of [...lifted]) {
@@ -659,6 +778,9 @@ export class Human {
                 lifted = lifted.filter((key) => key !== modifier);
                 await this.pause(cover?.random().uniform(35, 95) ?? 0, signal);
                 started += this.clock.now() - from;
+              }
+              if (stopped() && !composing) {
+                throw new BehaviorError('stopped', 'typing was stopped before its last key');
               }
               await press(action.key);
               break;
@@ -669,6 +791,7 @@ export class Human {
               // A tab or a window is in front, or on its way there (F280, F282): no
               // key stays down meanwhile, where it would repeat or come up elsewhere.
               const came = this.clock.now();
+              const since = cover.cameAt?.(watched.seen);
               for (const key of [...down].reverse()) {
                 await device.keyUp(key);
                 down.splice(down.lastIndexOf(key), 1);
@@ -680,13 +803,34 @@ export class Human {
               // The page may be back already, while the keys went up: then
               // the cover's stream is the one to draw from all the same.
               const away = await this.uncoveredFor(cover);
+              watched.seen = this.came();
+              watched.behind ||= sent.length > 0;
               this.away = null;
               await this.pause(drawHandTravel(profile, away), signal);
               if (stopped()) {
                 throw new BehaviorError('stopped', 'typing was stopped before its last key');
               }
+              if (sent.length === 0 && hearing !== undefined) {
+                const said = await hearing.heard([]);
+                // Anew: it may have begun to hear with the focus elsewhere.
+                hearing.end();
+                hearing = await ear?.begin();
+                const moved = said.is === 'heard' && said.moved;
+                // Behind a dialog of the browser's own the page has no focus at all.
+                if (moved && (await hearing?.heard([]))?.is === 'heard') {
+                  throw unheard('the page put its focus elsewhere before the text was whole');
+                }
+              }
+              lost = await this.lostOf(hearing, sent, since, 'typing on');
+              if (lost !== null) {
+                break;
+              }
               started += this.clock.now() - came;
             }
+          }
+          if (lost !== null) {
+            place = again(lost) - 1;
+            continue;
           }
           if (action.key !== 'Shift' && action.key !== 'AltGraph') {
             composing = action.key.startsWith('Dead:');
@@ -709,7 +853,6 @@ export class Human {
           }
         }
       }
-      await device.flush();
       this.counts.typos += plan.typos;
       if (last !== null) {
         const key = this.physicalOf(last.key);
@@ -721,6 +864,7 @@ export class Human {
         };
       }
     } finally {
+      hearing?.end();
       // What is still down comes up, the last pressed first, while the
       // keys lent to it are still lent. Each release is tried: one the
       // display refuses does not keep the others down.
@@ -732,6 +876,155 @@ export class Human {
         await device.unprepare(lending);
       }
     }
+  }
+
+  /** How many windows began to come in front so far. */
+  private came(): number {
+    return this.parts.cover?.came?.() ?? 0;
+  }
+
+  /** Whether something is in front of the page, or was since, where a page can say what it was given. */
+  private interrupted(watched: Watched): boolean {
+    return this.covered() || (this.parts.ear !== undefined && this.came() !== watched.seen);
+  }
+
+  /**
+   * What the page heard of the keys sent, once it heard them all or had
+   * {@link KEYS_HEARD_MS} for it; `null` where nothing hears them.
+   *
+   * @param enough ends the wait early.
+   */
+  private async heardOf(
+    hearing: Hearing | undefined,
+    sent: readonly SentKey[],
+    enough: () => boolean = () => false,
+  ): Promise<HeardKeys | null> {
+    if (hearing === undefined) {
+      return null;
+    }
+    const until = this.clock.now() + KEYS_HEARD_MS;
+    for (;;) {
+      const heard = await hearing.heard(sent.map((key) => key.key));
+      const waits = heard.is === 'unknown' || (heard.is === 'heard' && heard.count < sent.length);
+      if (!waits || enough() || this.clock.now() >= until) {
+        return heard;
+      }
+      await this.clock.sleep(KEYS_LOOK_MS);
+    }
+  }
+
+  /**
+   * How many of the keys sent the page was given, once it is back from
+   * behind something; `null` where it was given all.
+   *
+   * @param since when what was in front began to come there; absent where nobody knows.
+   * @param then whether the hand types on after these keys, they end a text, or are no text.
+   * @throws {BehaviorError} `unheard` when nobody can tell, or typing on would make a wrong text.
+   */
+  private async lostOf(
+    hearing: Hearing | undefined,
+    sent: readonly SentKey[],
+    since: number | undefined,
+    then: 'typing on' | 'end of a text' | 'no text',
+  ): Promise<number | null> {
+    if (sent.length === 0) {
+      return null;
+    }
+    const heard = await this.heardOf(hearing, sent);
+    if (heard === null) {
+      return null;
+    }
+    const goesOn = then === 'typing on';
+    const entered = sent.at(-1)?.key === 'Enter';
+    if (heard.is === 'gone') {
+      if (goesOn || (then === 'end of a text' && !entered)) {
+        throw unheard('the page is another one now');
+      }
+      return null;
+    }
+    if (heard.is === 'list' && entered) {
+      // It closed the list, and what came may well be what the page made of the choice.
+      return null;
+    }
+    if (heard.is !== 'heard') {
+      throw unheard('nobody can tell which keys the page was given');
+    }
+    if (sent[heard.count - 1]?.waits === true) {
+      throw unheard('an accent reached the page without its letter');
+    }
+    const first = sent[heard.count];
+    if (first !== undefined && first.at < (since ?? Number.NEGATIVE_INFINITY) - KEY_SAFE_MS) {
+      throw unheard('the page did not hear keys that must have reached it');
+    }
+    if (heard.moved && (goesOn || first !== undefined)) {
+      throw unheard('the page put its focus elsewhere before the text was whole');
+    }
+    if (then !== 'no text' && heard.changed && heard.count > 0 && (goesOn || first !== undefined)) {
+      throw unheard('the page may have changed or selected what was typed');
+    }
+    // Firefox may hold it still, unheard, and join it to the next key (16 of 24, measured).
+    if (sent.slice(heard.count).some((key) => key.key === DEAD)) {
+      throw unheard('an accent was lost, and may still wait for its letter');
+    }
+    return first === undefined ? null : heard.count;
+  }
+
+  /**
+   * As {@link Human.lostOf}, once the last key came up: a window may have
+   * begun to come with that one. Where nothing came in front since the first
+   * key, a page that hears not all is taken as it is: it may hear none of its
+   * keys, or the browser took them. Where something did, it has to have
+   * heard them all.
+   */
+  private async lostAtEnd(
+    hearing: Hearing | undefined,
+    sent: readonly SentKey[],
+    watched: Watched,
+    text: boolean,
+  ): Promise<number | null> {
+    const { cover } = this.parts;
+    if (hearing === undefined || cover === undefined || sent.length === 0) {
+      return null;
+    }
+    const interrupted = () => this.interrupted(watched);
+    const whole = (said: HeardKeys | null) => said?.is === 'heard' && said.count === sent.length;
+    const heard = await this.heardOf(hearing, sent, interrupted);
+    if (whole(heard)) {
+      return null;
+    }
+    const then = text ? 'end of a text' : 'no text';
+    if (!interrupted() && watched.behind) {
+      // None of these keys went out near a window: one the page did not hear is not explained by it.
+      return this.lostOf(hearing, sent, Number.POSITIVE_INFINITY, then);
+    }
+    // A window that was there before may have come to the front again. A page that an `Enter` just
+    // led to may have no focus for a moment either, and the one before is gone then.
+    let said = heard;
+    for (let look = 1; !interrupted() && said?.is !== 'gone' && said?.is !== 'list'; look += 1) {
+      if (whole(said)) {
+        break;
+      }
+      if ((await cover.elsewhere?.()) !== true) {
+        // That window gave the focus back, and the same page still lacks the keys it took.
+        if (look > 1 && said?.is === 'heard' && !interrupted()) {
+          throw unheard('another window had the keys');
+        }
+        break;
+      }
+      if (look === ELSEWHERE_LOOKS && !interrupted()) {
+        throw unheard('another window has the keys');
+      }
+      await this.clock.sleep(ELSEWHERE_REST_MS);
+      said = await hearing.heard(sent.map((key) => key.key));
+    }
+    if (!interrupted()) {
+      return null;
+    }
+    const since = cover.cameAt?.(watched.seen);
+    await this.uncovered();
+    watched.seen = this.came();
+    watched.behind = true;
+    return this.lostOf(hearing, sent, since, then);
   }
 
   /** Waits, and stops waiting once `signal` is aborted. */
@@ -806,10 +1099,10 @@ export class Human {
     physical: string,
     modifiers: readonly string[],
     signal?: AbortSignal,
+    random: SeededRandom = this.stream,
   ): Promise<void> {
     const last = this.lastInput;
     const { profile } = this.parts;
-    const random = this.stream;
     let at = Number.NEGATIVE_INFINITY;
     if (last?.kind === 'pointer') {
       at = last.at + drawHandTravel(profile, random);
@@ -844,10 +1137,24 @@ export class Human {
   async chord(modifiers: readonly string[], key: string): Promise<void> {
     const { cover } = this.parts;
     let random = this.stream;
+    let lost = false;
     for (;;) {
+      let hearing: Hearing | undefined;
       try {
-        await this.pressChord(modifiers, key, random);
-        return;
+        const sent: SentKey[] = [];
+        const watched = await this.pressChord(modifiers, key, random, sent, async () => {
+          hearing = await this.parts.ear?.begin();
+        });
+        watched.behind = lost;
+        if ((await this.lostAtEnd(hearing, sent, watched, false)) === null) {
+          return;
+        }
+        if (lost) {
+          throw new BehaviorError('unheard', 'the page was not given the key, pressed twice');
+        }
+        // The page was not given it, or its modifiers alone: the whole of it again.
+        lost = true;
+        random = cover?.random() ?? random;
       } catch (thrown) {
         if (!(thrown instanceof InputCovered) || cover === undefined) {
           throw thrown;
@@ -855,6 +1162,8 @@ export class Human {
         // Something came in front before the key went out (F282): the whole
         // of it again, once the page is back.
         random = cover.random();
+      } finally {
+        hearing?.end();
       }
     }
   }
@@ -863,32 +1172,45 @@ export class Human {
     modifiers: readonly string[],
     key: string,
     random: SeededRandom,
-  ): Promise<void> {
+    sent: SentKey[],
+    listen: () => Promise<void>,
+  ): Promise<Watched> {
     const { device, profile } = this.parts;
     const physical = physicalKey(key, device.levelsOf(key));
     await this.uncovered();
-    await this.beforeKey(physical, modifiers);
+    await this.beforeKey(physical, modifiers, undefined, random);
+    // All of it is drawn now: a press that is broken off draws as many.
+    const rests = modifiers.map(() => random.uniform(35, 95));
+    const hold = Math.max(35, random.normal(profile.typing.hold, 14));
+    const lifts = modifiers.map(() => random.uniform(10, 60));
     this.lastInput = null;
     // When the key and each modifier came up (F270).
     const ups = new Map<string, number>();
     // Keys down, in the order they went down: a display that refuses a
     // key half way leaves none of the others down.
     const down: string[] = [];
+    const watched: Watched = { seen: this.came(), behind: false };
+    const interrupted = () => this.interrupted(watched);
+    await listen();
     try {
-      for (const modifier of modifiers) {
-        await device.keyDown(modifier, this.covered);
+      for (const [nth, modifier] of modifiers.entries()) {
+        await device.keyDown(modifier, interrupted);
         down.push(modifier);
-        await this.clock.sleep(random.uniform(35, 95));
+        sent.push({ place: 0, key: modifier, waits: false, at: this.clock.now() });
+        await this.clock.sleep(rests[nth] ?? 0);
       }
-      await device.keyDown(key, this.covered);
+      await device.keyDown(key, interrupted);
       down.push(key);
       const downAt = this.clock.now();
-      await this.clock.sleep(Math.max(35, random.normal(profile.typing.hold, 14)));
+      // What a letter gives with a modifier is the layout's: any one is taken for it.
+      const heard = key.length === 1 && modifiers.length > 0 ? null : key;
+      sent.push({ place: 0, key: heard, waits: false, at: downAt });
+      await this.clock.sleep(hold);
       await device.keyUp(key);
       down.pop();
       ups.set(physical, this.clock.now());
-      for (const modifier of [...modifiers].reverse()) {
-        await this.clock.sleep(random.uniform(10, 60));
+      for (const [nth, modifier] of [...modifiers].reverse().entries()) {
+        await this.clock.sleep(lifts[nth] ?? 0);
         await device.keyUp(modifier);
         down.pop();
         ups.set(modifier, this.clock.now());
@@ -896,6 +1218,7 @@ export class Human {
       await device.flush();
       this.counts.keys += 1 + modifiers.length;
       this.lastInput = { kind: 'key', key: physical, downAt, ups };
+      return watched;
     } finally {
       for (const held of down.reverse()) {
         await device.keyUp(held).catch(() => undefined);

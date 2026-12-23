@@ -745,6 +745,65 @@ for (const type of ['blur', 'focus']) addEventListener(type, (event) => navigato
       ),
     );
   },
+  // A page that is all one field, and opens a window on `to`, `after` milliseconds after the first
+  // key in it. It reports what is in the field at every input. `does` says what else it does as it
+  // is typed in: `swallows` every key on its window before any other listener of its own,
+  // `rewrites` itself with `document.open()` at the first letter and puts the field back, `leaves`
+  // for another field as the window opens, `selects` all as its field gets the focus, `anew` writes
+  // itself anew as it is loaded and swallows every key then, `returns` to that window at a `g`;
+  // `kind` is the field's type; `frame` has the page of that address in a frame instead.
+  '/fills': (_req, res, url) => {
+    const asked = (name, other) => url.searchParams.get(name) ?? other;
+    const does = asked('does', '');
+    const frame = asked('frame', '');
+    const size = 'style="position:fixed;inset:0;width:100%;height:100%;border:0;font-size:24px"';
+    html(
+      res,
+      page(
+        'Fills',
+        frame !== ''
+          ? `<iframe id="q" src="${attribute(frame)}" ${size}></iframe>`
+          : `${does === 'swallows' ? "<script>addEventListener('keydown', (event) => event.stopImmediatePropagation(), true);</script>" : ''}${asked('kind', '') === '' ? `<textarea id="q" ${size}></textarea>` : `<input id="q" type="${attribute(asked('kind', ''))}" ${size}>`}<input id="other"><script>
+const field = document.querySelector('#q');
+const other = document.querySelector('#other');
+let told = 0;
+const tell = () => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'fills', type: 'value', value: field.value, other: other.value, nth: ++told, at: performance.now() }));
+let popup = null;
+const opens = () => { popup = open(${JSON.stringify(asked('to', '/landing'))}, '_blank', 'width=500,height=400'); ${does === 'leaves' ? 'other.focus();' : ''} };
+let opened = false;
+// document.open() takes the listeners of the page's elements away too.
+const listen = () => {
+  other.addEventListener('input', tell);
+  field.addEventListener('beforeinput', () => { if (!opened) { opened = true; setTimeout(opens, ${Number(asked('after', '0'))}); } });
+  field.addEventListener('input', () => {
+    tell();
+    if (${String(does === 'returns')} && field.value.endsWith('g')) {
+      popup?.focus();
+    }
+    if (${String(does === 'rewrites')} && field.value.length === 1) {
+      document.open(); document.write('<body></body>'); document.close();
+      document.body.append(field); field.focus(); listen();
+    }
+  });
+};
+listen();
+for (const told of ['blur', 'focus']) {
+  addEventListener(told, () => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'fills', type: 'window', told })));
+}
+${does === 'selects' ? "field.addEventListener('focus', () => field.select());" : ''}
+${
+  does === 'anew'
+    ? `addEventListener('load', () => {
+  document.open(); document.write('<body></body>'); document.close();
+  document.body.append(field); listen();
+  addEventListener('keydown', (event) => event.stopImmediatePropagation(), true);
+});`
+    : ''
+}
+</script>`,
+      ),
+    );
+  },
   // A window whose field has its focus from the start: it reports the keys it is given.
   '/takes': (_req, res) => {
     html(

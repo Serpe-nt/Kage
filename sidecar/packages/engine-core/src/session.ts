@@ -61,6 +61,7 @@ import {
   type BehaviorCounts,
   type Box,
   type InputDevice,
+  type KeyEar,
   type MotorProfile,
   type PageSurface,
   type Point,
@@ -311,6 +312,12 @@ export interface SessionDriver {
    * reports a tab. An engine without it does not know.
    */
   comings?(): number;
+  /** When the window after the first `nth` of those began to come (`performance.now()`). */
+  cameAt?(nth: number): number | undefined;
+  /** Whether one of them is yet to be shown, or to be given the focus; for a bounded time where it never is. */
+  coming?(): boolean;
+  /** Hears which keys the open page was given (F282). An engine without it cannot say. */
+  readonly ear?: KeyEar;
   /**
    * Whether the display's keys go to the open tab's window, and to no
    * window that is on its way (F282). An engine without it does not know.
@@ -1996,7 +2003,14 @@ export class PageSession {
       return 0;
     }
     let waited = 0;
+    // For all of the windows that come together.
+    const until = Date.now() + FRONT_LIMIT_MS;
     for (let look = 0; look < COMINGS_LOOKS; look += 1) {
+      // Nothing puts the page in front of a window that is yet to be shown.
+      while (this.parts.driver.coming?.() === true && Date.now() < until) {
+        await sleep(FRONT_REST_MS);
+        this.ofFlow(tabs);
+      }
       const comings = this.parts.driver.comings?.() ?? 0;
       const others = this.parts.driver.otherTabs();
       if (!tabs.covered || others.some((tab) => !tabs.fronted.has(tab))) {
@@ -4190,6 +4204,7 @@ export class PageSession {
         profile: this.profile,
         tempo: this.tempo,
         random: new SeededRandom(this.parts.personaSeed, `behavior:${requestSeed}`),
+        ...(this.parts.driver.ear === undefined ? {} : { ear: this.parts.driver.ear }),
         cover: {
           on: () => {
             const tabs = this.flowTabs;
@@ -4199,6 +4214,10 @@ export class PageSession {
             );
           },
           lifted: () => this.keepFront(),
+          came: () => this.parts.driver.comings?.() ?? 0,
+          cameAt: (nth) => this.parts.driver.cameAt?.(nth),
+          // The browser may give the keys to a window the display knows nothing new of.
+          elsewhere: async () => !(await this.inFront()),
           random: () =>
             this.flowTabs?.random() ?? new SeededRandom(this.parts.personaSeed, EMPTY_TAB_LABEL),
         },

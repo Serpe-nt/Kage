@@ -2966,6 +2966,22 @@ describe('a tab a flow’s page opens (F184)', () => {
     expect([quiet, other.tabs.fronts]).toEqual([Array(7).fill(null), 0]);
   }, 20_000);
 
+  it('puts nothing in front of a window on its way that is never shown, and goes on after it (F282)', async () => {
+    const { session: on, tabs, driver } = session();
+    let came = 0;
+    let until = 0;
+    driver.comings = () => came;
+    driver.coming = () => Date.now() < until;
+    driver.keys = () => Promise.resolve(Date.now() >= until);
+    const errors = await waits(on, [], (nth) => {
+      if (nth === 1) {
+        came += 1;
+        until = Date.now() + 2000;
+      }
+    });
+    expect([errors, tabs.fronts]).toEqual([Array(7).fill(null), 0]);
+  }, 20_000);
+
   it('fails a step where windows begin to open each time the page is in front, and where the keys stay with one (F282)', async () => {
     for (const stays of [true, false]) {
       const { session: on, driver } = session();
