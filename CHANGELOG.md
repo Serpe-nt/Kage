@@ -143,6 +143,13 @@ version's date is the day, in UTC, its tag was made.
   `links` ends at 8,000,000 characters together, which `links_truncated`
   says. The self-test reads a table's first 32 cells of a row, 1000
   characters of each, and a report of up to a million characters.
+- **A page's captured responses are read as far as they are kept.** Once a
+  page has `max_responses` of them, the bodies of the later ones are not
+  read any more; they are counted in `xhr_dropped` as before. All bodies of
+  one page have at most 64,000,000 bytes together, and so have those of
+  all the pages a flow left, the latest first: what is over is cut and
+  says `truncated`. The addresses in `xhr` are named up to their first
+  8192 characters, and `script_hosts` those of a page's first 4000 scripts.
 - **Refusals made before the scheduler is asked are counted (F67).**
   `kage_scheduler_refusals_total` now has level 0's
   `plain_exit_unavailable`, an enforced `robots.txt` that cannot be had,

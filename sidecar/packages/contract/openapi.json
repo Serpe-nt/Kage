@@ -1440,7 +1440,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Hosts of every script the page requested, sorted."
+            "description": "Hosts of the first 4000 scripts the page requested, sorted."
           },
           "iframe_hosts": {
             "type": "array",
@@ -5894,7 +5894,7 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 50000000,
-            "description": "Largest body kept per response; a longer body is cut and flagged."
+            "description": "Largest body kept per response; a longer body is cut and flagged. The bodies of one page have at most 64,000,000 bytes together, and so have those of all the pages a flow left: the later ones of a page, and those of the pages left first, are cut to that and flagged too."
           },
           "max_responses": {
             "description": "Most responses kept per page; default 100. Later ones are dropped.",
@@ -5923,7 +5923,7 @@
         "properties": {
           "url": {
             "type": "string",
-            "description": "The request URL."
+            "description": "The request URL, up to its first 8192 characters."
           },
           "method": {
             "type": "string",

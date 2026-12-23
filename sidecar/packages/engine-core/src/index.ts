@@ -18,6 +18,7 @@ export * from './consent.js';
 export * from './cookies.js';
 export * from './cpus.js';
 export * from './display.js';
+export * from './driver-body.js';
 export * from './engine.js';
 export * from './fingerprint.js';
 export * from './identity.js';

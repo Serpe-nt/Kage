@@ -1,5 +1,8 @@
 import type { CapturedBody, Header, XhrCapture, XhrKind, XhrResponse } from '@kage/contract';
 
+/** Most bytes the captured bodies of one page have together; the later ones are cut. */
+export const MAX_XHR_BODIES = 64_000_000;
+
 /** Default of `XhrCapture.max_responses`. */
 export const DEFAULT_MAX_XHR_RESPONSES = 100;
 
@@ -56,23 +59,46 @@ function decodeUtf8(bytes: Uint8Array): string | null {
  *
  * A cut can fall inside a multi-byte character; up to three trailing bytes
  * are then dropped so that a text body stays text.
+ *
+ * @param size how many bytes the body had, where `body` is only its beginning.
  */
-export function captureBody(body: Uint8Array, maxBytes: number): CapturedBody {
-  const truncated = body.byteLength > maxBytes;
-  const kept = truncated ? body.subarray(0, maxBytes) : body;
+export function captureBody(
+  body: Uint8Array,
+  maxBytes: number,
+  size = body.byteLength,
+): CapturedBody {
+  const kept = body.subarray(0, maxBytes);
+  const truncated = size > kept.byteLength;
   const attempts = truncated ? 4 : 1;
   for (let trim = 0; trim < attempts && trim <= kept.byteLength; trim += 1) {
     const text = decodeUtf8(kept.subarray(0, kept.byteLength - trim));
     if (text !== null) {
-      return { bytes: body.byteLength, truncated, encoding: 'utf8', data: text };
+      return { bytes: size, truncated, encoding: 'utf8', data: text };
     }
   }
   return {
-    bytes: body.byteLength,
+    bytes: size,
     truncated,
     encoding: 'base64',
     data: Buffer.from(kept).toString('base64'),
   };
+}
+
+/** The first bytes of a body, as bytes of their own where the body is longer. */
+export function bodyStart(body: Uint8Array, bytes: number): Uint8Array {
+  return body.byteLength <= bytes ? body : Uint8Array.from(body.subarray(0, bytes));
+}
+
+/** Cuts bodies to `limit` bytes together, in their order: the first ones stay whole. Gives what they have then. */
+export function cutBodies(records: Iterable<{ body: Uint8Array | null }>, limit: number): number {
+  let left = limit;
+  for (const record of records) {
+    if (record.body !== null) {
+      record.body = bodyStart(record.body, left);
+      left -= record.body.byteLength;
+    }
+  }
+  return limit - left;
 }
 
 /** A text cut to at most `maxBytes` of UTF-8, never inside a character. */
@@ -127,8 +153,12 @@ export interface ObservedXhr {
   readonly kind: XhrKind;
   readonly status: number;
   readonly contentType: string | null;
-  /** The body; `null` when the browser no longer held it. */
+  /** The body or its beginning; `null` when the browser no longer held it. */
   readonly body: Uint8Array | null;
+  /** How many bytes the body had. */
+  readonly size: number;
+  /** Whether the page had more responses before it than any filter keeps: it is only counted. */
+  readonly beyond?: boolean;
 }
 
 /**
@@ -164,7 +194,7 @@ export class XhrCollector {
 
   /** Keeps a response that {@link wants} accepted. */
   add(observed: ObservedXhr): void {
-    if (this.filter === null || this.kept.length >= this.limit) {
+    if (this.filter === null || this.kept.length >= this.limit || observed.beyond === true) {
       this.droppedCount += 1;
       return;
     }
@@ -174,7 +204,10 @@ export class XhrCollector {
       kind: observed.kind,
       status: observed.status,
       content_type: mediaType(observed.contentType),
-      body: observed.body === null ? null : captureBody(observed.body, this.filter.max_bytes),
+      body:
+        observed.body === null
+          ? null
+          : captureBody(observed.body, this.filter.max_bytes, observed.size),
     });
   }
 

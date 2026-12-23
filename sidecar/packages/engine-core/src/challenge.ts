@@ -1,6 +1,6 @@
-import type { ChallengeSignals } from '@kage/contract';
+import { MAX_URL_LENGTH, type ChallengeSignals } from '@kage/contract';
 
-import { hostOf } from './capture.js';
+import { hostOf, httpOrigin } from './capture.js';
 
 /**
  * Bot-protection signals of a page (spec §10.2, §12).
@@ -84,6 +84,22 @@ function vendorOf(url: string): string | null {
   return (
     VENDOR_RULES.find((rule) => rule.urls.some((pattern) => pattern.test(url)))?.vendor ?? null
   );
+}
+
+/**
+ * What is kept of an address for the signals: the address, or for one
+ * longer than a result names a short one with the same host and vendor.
+ */
+export function signalAddress(url: string): string {
+  if (url.length <= MAX_URL_LENGTH) {
+    return url;
+  }
+  const origin = httpOrigin(url) ?? '';
+  const found = VENDOR_RULES.flatMap((rule) =>
+    rule.urls.map((pattern) => pattern.exec(url)?.[0]),
+  ).find((part) => part !== undefined && part.length <= MAX_URL_LENGTH);
+  // A rule names a path, or an address from its beginning.
+  return found?.startsWith('/') === false ? found : `${origin}${found ?? '/'}`;
 }
 
 /** What a page showed when it was looked at. */

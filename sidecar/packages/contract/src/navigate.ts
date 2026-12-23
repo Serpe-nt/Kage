@@ -132,7 +132,9 @@ export const XhrCaptureSchema = z
       .int()
       .min(1)
       .max(50_000_000)
-      .describe('Largest body kept per response; a longer body is cut and flagged.'),
+      .describe(
+        'Largest body kept per response; a longer body is cut and flagged. The bodies of one page have at most 64,000,000 bytes together, and so have those of all the pages a flow left: the later ones of a page, and those of the pages left first, are cut to that and flagged too.',
+      ),
     max_responses: z
       .number()
       .int()
@@ -429,7 +431,7 @@ export type XhrKind = z.infer<typeof XhrKindSchema>;
 /** One captured XHR or fetch() response. */
 export const XhrResponseSchema = z
   .strictObject({
-    url: z.string().describe('The request URL.'),
+    url: z.string().describe('The request URL, up to its first 8192 characters.'),
     method: z.string().describe('The request method.'),
     kind: XhrKindSchema.describe('How the page asked.'),
     status: z.number().int().describe('The response status.'),
@@ -497,7 +499,9 @@ export const ChallengeSignalsSchema = z
     vendors: z
       .array(z.string())
       .describe('Vendors whose scripts, frames or markers were seen, for example `cloudflare`.'),
-    script_hosts: z.array(z.string()).describe('Hosts of every script the page requested, sorted.'),
+    script_hosts: z
+      .array(z.string())
+      .describe('Hosts of the first 4000 scripts the page requested, sorted.'),
     iframe_hosts: z.array(z.string()).describe('Hosts of every frame the page embedded, sorted.'),
     interstitial: z
       .boolean()

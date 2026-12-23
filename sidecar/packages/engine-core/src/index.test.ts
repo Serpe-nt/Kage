@@ -2,6 +2,7 @@ import { mkdtemp, readFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { MAX_URL_LENGTH } from '@kage/contract';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -10,14 +11,19 @@ import {
   EngineError,
   SeededRandom,
   XhrCollector,
+  addressKey,
   artifactSegments,
   browserMajorOfUserAgent,
   captureBody,
+  challengeSignals,
   createStubEngine,
+  cutBodies,
   headerValue,
   hintPlatformOf,
   hostOf,
   httpOrigin,
+  isOverlong,
+  letGoOfBody,
   majorOfVersion,
   matchesContentType,
   mediaType,
@@ -26,6 +32,7 @@ import {
   osOfPlatform,
   osOfUserAgent,
   parseFingerprint,
+  signalAddress,
   silentLog,
   summarize,
   toHeaders,
@@ -261,6 +268,7 @@ describe('XhrCollector', () => {
     status: 200,
     contentType,
     body: body === null ? null : Buffer.from(body),
+    size: Buffer.byteLength(body ?? ''),
   });
 
   it('keeps nothing without a filter', () => {
@@ -311,6 +319,99 @@ describe('XhrCollector', () => {
     collector.add(observed('x'));
     expect(collector.responses()).toHaveLength(2);
     expect(collector.dropped).toBe(4);
+  });
+
+  it('says of a body of which only the beginning is kept how long it was', () => {
+    const collector = new XhrCollector({ content_types: ['*/*'], max_bytes: 10 });
+    collector.add({ ...observed('beginning'), size: 5000 });
+    collector.add({ ...observed(''), size: 7 });
+    collector.add({ ...observed('a\u00e4'), body: Buffer.from('a\u00e4').subarray(0, 2), size: 9 });
+    expect(collector.responses().map((response) => response.body)).toEqual([
+      { bytes: 5000, truncated: true, encoding: 'utf8', data: 'beginning' },
+      { bytes: 7, truncated: true, encoding: 'utf8', data: '' },
+      { bytes: 9, truncated: true, encoding: 'utf8', data: 'a' },
+    ]);
+  });
+
+  it('counts a response that came after more than any filter keeps, and never lists it', () => {
+    const collector = new XhrCollector({ content_types: ['*/*'], max_bytes: 10 });
+    collector.add({ ...observed(null), beyond: true });
+    expect(collector.responses()).toEqual([]);
+    expect(collector.dropped).toBe(1);
+  });
+});
+
+describe('cutBodies', () => {
+  it('leaves the first bodies whole and cuts the later ones, as bytes of their own', () => {
+    const whole = Buffer.from('0123456789');
+    const records = [
+      { body: Buffer.from('first') },
+      { body: null },
+      { body: whole },
+      { body: Buffer.from('last') },
+    ];
+    cutBodies(records, 15);
+    expect(records[2]?.body).toBe(whole);
+    expect(records.map(({ body }) => body?.byteLength ?? null)).toEqual([5, null, 10, 0]);
+    cutBodies(records, 8);
+    expect(records.map(({ body }) => body?.byteLength ?? null)).toEqual([5, null, 3, 0]);
+    expect(records[2]?.body?.buffer.byteLength).toBe(3);
+  });
+});
+
+describe('letGoOfBody', () => {
+  it('ends the driver’s own hold on a body, and says nothing where it has none', () => {
+    const side: { _contentPromise?: unknown } = { _contentPromise: Promise.resolve('body') };
+    const response = { _connection: { toImpl: (of: object) => (of === response ? side : {}) } };
+    letGoOfBody(response);
+    expect(side._contentPromise).toBeNull();
+    const other = {};
+    letGoOfBody({ _connection: { toImpl: () => other } });
+    expect(other).toEqual({});
+    letGoOfBody({});
+    letGoOfBody({
+      _connection: {
+        toImpl: () => {
+          throw new Error('disposed');
+        },
+      },
+    });
+  });
+});
+
+describe('signalAddress', () => {
+  it('keeps an address, and of a long one the host and the vendor', () => {
+    const query = '?' + 'q'.repeat(MAX_URL_LENGTH);
+    const plain = 'https://a.test/app.js?v=1';
+    expect(signalAddress(plain)).toBe(plain);
+    expect(signalAddress(`https://a.test/app.js${query}`)).toBe('https://a.test/');
+    // Wherever in the address it is said.
+    const late = `https://a.test/${'p'.repeat(MAX_URL_LENGTH)}/_Incapsula_Resource?x=1`;
+    const vendor = `https://js.datadome.co/tags.js${query}`;
+    const both = `https://www.google.com/recaptcha/api.js${query}`;
+    const signals = (urls: string[]) =>
+      challengeSignals(
+        { title: null, text: null, scriptUrls: urls, frameUrls: [] },
+        { marker: null, resolved: null, waitedMs: 0 },
+      );
+    const long = [late, vendor, both, `data:text/javascript,${query}`];
+    const short = long.map(signalAddress);
+    expect(Math.max(...short.map((url) => url.length))).toBeLessThan(100);
+    expect(signals(short)).toEqual(signals(long));
+    expect(signals(short).vendors).toEqual(['datadome', 'imperva', 'recaptcha']);
+  });
+});
+
+describe('addressKey', () => {
+  it('is the address, and for a long one a short word of its own', () => {
+    const long = 'https://a.test/'.padEnd(MAX_URL_LENGTH + 1, 'p');
+    expect(addressKey(long.slice(0, -1))).toBe(long.slice(0, -1));
+    const key = addressKey(long);
+    expect(key.length).toBeLessThan(100);
+    expect(isOverlong(key)).toBe(true);
+    expect(isOverlong(long)).toBe(false);
+    expect(addressKey(key)).toBe(key);
+    expect(addressKey(`${long}q`)).not.toBe(key);
   });
 });
 
