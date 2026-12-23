@@ -553,10 +553,10 @@ describe('a persona keeps its state and its values', () => {
         ],
       });
       expect(imported).toEqual({
-        imported: 2,
+        // `stale` with them: it expired, and the browser has none of it.
+        imported: 3,
         rejected: [
           { name: 'foreign', domain: 'example.org', reason: 'foreign_domain' },
-          { name: 'stale', domain: 'fixture.kage.test', reason: 'expired' },
           { name: '__Host-bad', domain: 'kage.test', reason: 'refused_by_browser' },
         ],
       });

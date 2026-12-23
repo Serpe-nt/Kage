@@ -204,6 +204,7 @@ pub fn example(schema: &str) -> Value {
 }
 
 /// What a mock sidecar was asked, and what it answers.
+#[allow(clippy::struct_excessive_bools)] // Independent failures to play.
 #[derive(Debug)]
 pub struct SidecarState {
     /// The browser major the engine bundles.
@@ -232,6 +233,15 @@ pub struct SidecarState {
     /// While set, a state export is answered only after two minutes: a
     /// sidecar whose event loop a busy browser starves.
     pub stalled: bool,
+    /// Whether an import fails, and nothing else does.
+    pub refuses_import: bool,
+    /// Whether an import is refused `context_busy`, though an export is not.
+    pub import_busy: bool,
+    /// Whether an import does its work and its answer is lost on the way.
+    pub loses_import_answer: bool,
+    /// Whether an import refuses each cookie that expired and takes the
+    /// others: a sidecar of before contract 1.11.0.
+    pub refuses_expired: bool,
     /// Requests, by operation, in order.
     pub generated: Vec<Value>,
     pub opened: Vec<Value>,
@@ -371,6 +381,26 @@ impl SidecarResponder {
     }
 }
 
+fn has_expired(cookie: &Value) -> bool {
+    cookie["expires_at"]
+        .as_str()
+        .is_some_and(|at| at.parse::<DateTime<Utc>>().unwrap() <= Utc::now())
+}
+
+/// Puts imported cookies into a mock browser's: each replaces the same
+/// cookie, and one that expired deletes it.
+fn put_cookies(held: &mut Vec<Value>, cookies: Vec<Value>) {
+    let key = |cookie: &Value| {
+        ["domain", "host_only", "path", "name"].map(|field| cookie[field].to_string())
+    };
+    for cookie in cookies {
+        held.retain(|other| key(other) != key(&cookie));
+        if !has_expired(&cookie) {
+            held.push(cookie);
+        }
+    }
+}
+
 impl Respond for SidecarResponder {
     fn respond(&self, request: &Request) -> ResponseTemplate {
         let path = request.url.path().to_owned();
@@ -430,7 +460,8 @@ impl Respond for SidecarResponder {
                 "message": "the sidecar failed",
             }));
         }
-        if method != "DELETE" && state.busy.contains(context) {
+        let import_busy = state.import_busy && operation == "state/import";
+        if import_busy || (method != "DELETE" && state.busy.contains(context)) {
             return ResponseTemplate::new(409).set_body_json(json!({
                 "code": "context_busy",
                 "message": "an operation runs on the context",
@@ -455,7 +486,11 @@ impl Respond for SidecarResponder {
             ("POST", "state/export") => {
                 let mut answer = example("ExportStateResponse");
                 answer["origin"] = body["origin"].clone();
-                answer["cookies"] = state.export_cookies.clone();
+                // As the sidecar: an http origin is told of no Secure cookie.
+                let https = body["origin"].as_str().unwrap().starts_with("https:");
+                let mut cookies = state.export_cookies.as_array().cloned().unwrap_or_default();
+                cookies.retain(|cookie| https || cookie["secure"] != true);
+                answer["cookies"] = Value::Array(cookies);
                 state.exported.push(body);
                 let answer = ResponseTemplate::new(200).set_body_json(answer);
                 if state.stalled {
@@ -463,12 +498,31 @@ impl Respond for SidecarResponder {
                 }
                 answer
             }
+            ("POST", "state/import") if state.refuses_import => ResponseTemplate::new(500),
             ("POST", "state/import") => {
-                let imported = body["cookies"].as_array().map_or(0, Vec::len);
+                let cookies = body["cookies"].as_array().cloned().unwrap_or_default();
+                let (refused, cookies): (Vec<Value>, Vec<Value>) = cookies
+                    .into_iter()
+                    .partition(|cookie| state.refuses_expired && has_expired(cookie));
+                let rejected: Vec<Value> = refused
+                    .iter()
+                    .map(|cookie| {
+                        json!({
+                            "name": cookie["name"],
+                            "domain": cookie["domain"],
+                            "reason": "expired",
+                        })
+                    })
+                    .collect();
+                let imported = cookies.len();
+                put_cookies(state.export_cookies.as_array_mut().unwrap(), cookies);
                 state.imported.push(body);
+                if state.loses_import_answer {
+                    return ResponseTemplate::new(500);
+                }
                 ResponseTemplate::new(200).set_body_json(json!({
                     "imported": imported,
-                    "rejected": [],
+                    "rejected": rejected,
                 }))
             }
             ("POST", "selftest") => {
@@ -499,6 +553,10 @@ impl MockSidecar {
             busy: BTreeSet::new(),
             failing: false,
             stalled: false,
+            refuses_import: false,
+            import_busy: false,
+            loses_import_answer: false,
+            refuses_expired: false,
             contexts: BTreeMap::new(),
             generated: Vec::new(),
             opened: Vec::new(),

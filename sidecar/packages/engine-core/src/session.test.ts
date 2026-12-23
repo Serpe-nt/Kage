@@ -8,6 +8,7 @@ import {
   MAX_PAGE_DOCUMENTS,
   MAX_URL_LENGTH,
   PageResultSchema,
+  type Cookie,
   type FlowEvent,
   type FlowRequest,
   type NavigateRequest,
@@ -1348,6 +1349,57 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
 
 /** A filter for the data the pages of these tests fetch. */
 const JSON_DATA = { content_types: ['application/json'], max_bytes: 10_000 };
+
+describe('the cookies a session is given (spec §6.4)', () => {
+  it('deletes what expired, and says of each whether the browser still holds it', async () => {
+    const { driver } = scriptedDriver();
+    const holds = [
+      { name: 'gone', domain: 'www.example.org' },
+      { name: 'stays', domain: 'www.example.org' },
+      // Not the host's own `other`, which is to go.
+      { name: 'other', domain: '.example.org' },
+    ].map((cookie) => ({ ...cookie, value: '1', path: '/', httpOnly: true, secure: true }));
+    const parts = {
+      driver: {
+        ...driver,
+        cookies: () => Promise.resolve(holds),
+        // A browser may say that it took a cookie set in the past, or fail.
+        setCookie: (cookie: Cookie) => {
+          if (cookie.name === 'stays') {
+            return Promise.resolve(true);
+          }
+          const at = holds.findIndex((held) => held.name === cookie.name && cookie.name === 'gone');
+          if (at >= 0) {
+            holds.splice(at, 1);
+          }
+          return Promise.reject(new Error('the cookie is expired'));
+        },
+      },
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: silentLog,
+    };
+    const expired = (name: string): Cookie => ({
+      name,
+      value: '',
+      domain: 'www.example.org',
+      host_only: true,
+      path: '/',
+      secure: true,
+      http_only: false,
+      same_site: null,
+      expires_at: '2020-01-01T00:00:00.000Z',
+    });
+    const answer = await new PageSession(parts).importState({
+      origin: 'https://www.example.org',
+      cookies: ['gone', 'stays', 'other'].map(expired),
+    });
+    expect(answer).toEqual({
+      imported: 2,
+      rejected: [{ name: 'stays', domain: 'www.example.org', reason: 'expired' }],
+    });
+  });
+});
 
 describe('the tab a request runs in (F96)', () => {
   const env: OperationEnv = {

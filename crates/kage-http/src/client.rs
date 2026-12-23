@@ -363,7 +363,8 @@ impl ClientFactory {
             None => {
                 let stored = self.cookies.load(owner).await?;
                 Arc::new(CookieJar::from_stored(
-                    stored,
+                    stored.cookies,
+                    stored.changes,
                     Utc::now(),
                     self.settings.session_cookie_idle,
                 ))
@@ -540,12 +541,12 @@ impl HttpClient {
         if !self.jar.take_dirty() {
             return;
         }
-        let cookies = self.jar.snapshot(Utc::now());
+        let jar = self.jar.stored(Utc::now());
         let owner = JarOwner {
             proxy: self.proxy,
             persona: self.persona,
         };
-        if let Err(error) = backend.save(owner, &cookies).await {
+        if let Err(error) = backend.save(owner, &jar).await {
             self.jar.mark_dirty();
             tracing::warn!(proxy = %self.proxy, %error, "the cookie jar could not be saved");
         }

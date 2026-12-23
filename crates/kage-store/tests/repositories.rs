@@ -10,13 +10,13 @@ use common::{TestDb, now};
 use kage_core::alert::{Alert, AlertKind, AlertSeverity};
 use kage_core::domain::{
     ArtifactKind, ArtifactRef, Attempt, AuditActor, AuditEvent, AuditOutcome, BehaviorDone,
-    BreakerState, ClaimedOs, ConsoleEntry, CookieSameSite, CoolingReason, DomainBreaker, Engine,
-    Exit, FetchRecord, FrontierEntry, FrontierSource, FrontierState, GeoRecord, Header,
-    HealthEvent, HealthFailure, HttpCookie, Job, JobItem, JobItemState, JobKind, JobOrigin,
-    JobState, Level, PacingApplied, Persona, PersonaDomainState, PersonaState, PersonaSummary,
-    ProxyHealth, ProxyProviderKind, ProxyReplacement, ProxyState, Render, ReplaceReason,
-    RequestRecord, RobotsVerdict, Scope, SelftestRun, Session, SessionId, SessionLimits,
-    SubjectKind, Timing, Visit,
+    BreakerState, ClaimedOs, ConsoleEntry, CookieChange, CookieSameSite, CoolingReason,
+    DomainBreaker, Engine, Exit, FetchRecord, FrontierEntry, FrontierSource, FrontierState,
+    GeoRecord, Header, HealthEvent, HealthFailure, HeldCookie, HttpCookie, Job, JobItem,
+    JobItemState, JobKind, JobOrigin, JobState, Level, OfferedCookie, PacingApplied, Persona,
+    PersonaDomainState, PersonaState, PersonaSummary, ProxyHealth, ProxyProviderKind,
+    ProxyReplacement, ProxyState, Render, ReplaceReason, RequestRecord, RobotsVerdict, Scope,
+    SelftestRun, Session, SessionId, SessionLimits, SubjectKind, Timing, Visit,
 };
 use kage_core::ids::{
     ApiKeyId, ArtifactId, AttemptId, AuditEventId, FrontierId, HealthEventId, JobId, JobItemId,
@@ -2954,6 +2954,99 @@ async fn the_operator_lists_and_clears_jars_by_proxy_and_domain() {
         1
     );
     assert_eq!(cookies.list_jars(None, None, false).await.unwrap(), []);
+}
+
+/// What a persona's browser has not been given of its jar (spec §6.4) is
+/// read back as it was written, goes with the jar it belongs to and with
+/// whatever deletes the jar's cookies.
+#[tokio::test]
+async fn the_changes_of_a_jar_live_and_die_with_its_cookies() {
+    let db = TestDb::migrated().await;
+    let cookies = db.store.http_cookies();
+    let proxy = common::proxy("ref-1");
+    db.store.proxies().insert(&proxy).await.unwrap();
+    let owner = common::persona(proxy.id);
+    db.store.personas().insert(&owner).await.unwrap();
+    let persona = Some(owner.id);
+    let change = |domain: &str, name: &str, held: Option<HeldCookie>| CookieChange {
+        domain: domain.to_owned(),
+        host_only: true,
+        path: "/".to_owned(),
+        name: name.to_owned(),
+        secure: true,
+        offered: match name {
+            "other" => None,
+            "gone" => Some(OfferedCookie::Deletion),
+            _ => Some(OfferedCookie::Cookie {
+                state: HeldCookie {
+                    value: String::new(),
+                    expires_at: Some(now()),
+                },
+                secure: true,
+            }),
+        },
+        held,
+    };
+    let jar = [http_cookie("www.example.org", "sid")];
+    let changes = [
+        change("example.net", "other", None),
+        change(
+            "www.example.org",
+            "gone",
+            Some(HeldCookie {
+                value: "v1".to_owned(),
+                expires_at: Some(now() + Duration::days(1)),
+            }),
+        ),
+        change(
+            "www.example.org",
+            "sid",
+            Some(HeldCookie {
+                value: String::new(),
+                expires_at: None,
+            }),
+        ),
+    ];
+    let write = || cookies.replace_with_changes(proxy.id, persona, &jar, &changes);
+
+    write().await.unwrap();
+    assert_eq!(cookies.changes(proxy.id, persona).await.unwrap(), changes);
+    // Another owner's jar has none of them, and none is a cookie.
+    assert_eq!(cookies.changes(proxy.id, None).await.unwrap(), []);
+    assert_eq!(cookies.count(proxy.id).await.unwrap(), 1);
+    assert_eq!(cookies.list_jars(None, None, true).await.unwrap().len(), 1);
+
+    // Written anew without them; deleted with their domain, by either road,
+    // with the persona's jar and with the proxy's.
+    cookies.replace(proxy.id, persona, &jar).await.unwrap();
+    assert_eq!(cookies.changes(proxy.id, persona).await.unwrap(), []);
+    write().await.unwrap();
+    assert_eq!(
+        cookies
+            .delete_for_domain(proxy.id, "example.org")
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        cookies.changes(proxy.id, persona).await.unwrap(),
+        changes[..1]
+    );
+    write().await.unwrap();
+    cookies
+        .delete_matching(None, Some("example.org"))
+        .await
+        .unwrap();
+    assert_eq!(
+        cookies.changes(proxy.id, persona).await.unwrap(),
+        changes[..1]
+    );
+    write().await.unwrap();
+    assert_eq!(cookies.delete_for_persona(owner.id).await.unwrap(), 1);
+    assert_eq!(cookies.changes(proxy.id, persona).await.unwrap(), []);
+    write().await.unwrap();
+    assert_eq!(cookies.delete_for_proxy(proxy.id).await.unwrap(), 1);
+    assert_eq!(cookies.changes(proxy.id, persona).await.unwrap(), []);
 }
 
 // One jar followed through its whole life: each step needs the one before.

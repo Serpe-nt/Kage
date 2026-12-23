@@ -48,7 +48,7 @@ pub mod timing;
 
 pub use client::{ClientFactory, ClientSpec, HopResolver, HttpClient, HttpSettings};
 pub use cookies::{
-    CookieBackend, CookieBackendError, CookieJar, JarOwner, MemoryCookies, StoreCookies,
+    CookieBackend, CookieBackendError, CookieJar, JarOwner, MemoryCookies, StoreCookies, StoredJar,
 };
 pub use error::{HttpError, Stage};
 pub use fetch::{FetchSpec, Fetched, Guard, Hop, HopRules, TextCache, check_target_addresses};

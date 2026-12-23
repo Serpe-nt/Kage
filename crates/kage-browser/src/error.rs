@@ -125,6 +125,16 @@ impl BrowserError {
         matches!(self.code(), Some(ErrorCode::ContextConflict))
     }
 
+    /// Whether the operation certainly did nothing: the request was never
+    /// sent, or refused before anything began.
+    pub const fn was_not_done(&self) -> bool {
+        matches!(self, Self::Setup(_) | Self::Connect { .. })
+            || matches!(
+                self.code(),
+                Some(ErrorCode::ContextBusy | ErrorCode::ContextNotFound)
+            )
+    }
+
     /// Whether another operation runs on the context: someone else is
     /// using it.
     pub const fn is_context_busy(&self) -> bool {

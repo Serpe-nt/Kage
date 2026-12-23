@@ -6,6 +6,7 @@ import {
   cookiesForOrigin,
   findInterstitial,
   importRejection,
+  isExpired,
   toBrowserCookieParam,
   toContractCookie,
   waitForChallenge,
@@ -330,24 +331,24 @@ describe('cookies', () => {
   });
 
   it('says why a cookie may not be imported for an origin', () => {
-    expect(importRejection(row, 'https://shop.example.org', now)).toBeNull();
-    expect(importRejection({ ...row, domain: 'example.com' }, 'https://example.org', now)).toBe(
+    expect(importRejection(row, 'https://shop.example.org')).toBeNull();
+    expect(importRejection({ ...row, domain: 'example.com' }, 'https://example.org')).toBe(
       'foreign_domain',
     );
     expect(
       importRejection(
         { ...row, domain: 'a.example.org', host_only: true },
         'https://b.example.org',
-        now,
       ),
     ).toBe('foreign_domain');
-    expect(
-      importRejection({ ...row, domain: 'shop.example.org' }, 'https://example.org', now),
-    ).toBe('foreign_domain');
-    expect(
-      importRejection({ ...row, expires_at: '2020-01-01T00:00:00Z' }, 'https://example.org', now),
-    ).toBe('expired');
-    expect(importRejection({ ...row, expires_at: null }, 'https://example.org', now)).toBeNull();
+    expect(importRejection({ ...row, domain: 'shop.example.org' }, 'https://example.org')).toBe(
+      'foreign_domain',
+    );
+    // One that expired deletes the browser's.
+    const old = { ...row, expires_at: '2020-01-01T00:00:00Z' };
+    expect(importRejection(old, 'https://example.org')).toBeNull();
+    expect(isExpired(old, now)).toBe(true);
+    expect(isExpired({ expires_at: null }, now)).toBe(false);
   });
 
   it('gives two cookies one key exactly when they are the same cookie', () => {

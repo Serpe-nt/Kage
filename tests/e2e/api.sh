@@ -384,6 +384,64 @@ call POST /v1/fetch "${client}" '{"url":"http://fixture.kage.test:8088/landing",
 problem 404 session_not_found "a session that ended is not reopened by a fetch"
 echo "    two pages by ${pinned}; a chromium constraint is a 409; ended; 404 afterwards"
 
+echo "==> a browser is given only what level 1 changed, and never an old cookie back (spec §6.4)"
+# One Firefox persona, whose browser stays open on its page between two
+# requests: the page goes on asking the site for news, and the answers
+# renew and delete cookies after Kage read them.
+call POST /v1/sessions "${client}" '{"id":"jar-1","persona":{"engines":["firefox"]},"domain":"fixture.kage.test"}'
+expect 201 "a session for the cookies"
+# news [<name:value:max-age> ...]: what the open page's questions are
+# answered with from now on, and the time to ask one.
+news() {
+    local query='' entry
+    for entry in "$@"; do query="${query}&set=${entry}"; done
+    "${compose[@]}" exec -T world node -e "fetch('http://fixture:8088/jar/news?${query}').then((r) => r.text())" > /dev/null
+    sleep 2
+}
+# jar <level> <what> [<name:value:max-age> ...]: a page of the session at
+# that level, which sets the cookies named. The cookies its document was
+# asked for with are left in ${sent}, as an object.
+jar() {
+    local level="$1" what="$2" query='' entry
+    shift 2
+    for entry in "$@"; do query="${query}&set=${entry}"; done
+    "${compose[@]}" exec -T world node -e "fetch('http://fixture:8088/__kage/reset').then((r) => r.text())" > /dev/null
+    call POST /v1/fetch "${client}" "{\"url\":\"http://fixture.kage.test:8088/jar?at=${level}${query}\",\"level\":${level},\"session_id\":\"jar-1\",\"timeout_ms\":30000}"
+    expect 200 "${what}"
+    check "${what}" "${body}" "d.outcome === 'ok' && d.level === ${level} && d.persona.engine === 'firefox'"
+    seen="$("${compose[@]}" exec -T world node -e "fetch('http://fixture:8088/__kage/requests').then((r) => r.text()).then((t) => console.log(t))")"
+    sent="$(value "${seen}" "Object.fromEntries((d.find((r) => r.path.startsWith('/jar?at=')).headers.find(([n]) => n.toLowerCase() === 'cookie') || [, ''])[1].split('; ').filter((c) => c !== '' && !c.startsWith('visits=')).map((c) => c.split('=')).sort())")"
+    echo "    ${what}: sent ${sent}"
+}
+sends() {
+    [ "${sent}" = "$1" ] || fail "$2: sent ${sent}, expected $1"
+}
+news
+jar 3 "the first page" kept:v1 renewed:v1 deleted:v1 short:v1 behind:v1 gone:v1
+sends '{}' "the first page"
+# Behind Kage's back, and nobody asked for level 1.
+news behind:v2 gone:x:0
+jar 3 "the second page in the browser"
+sends '{"behind":"v2","deleted":"v1","kept":"v1","renewed":"v1","short":"v1"}' "the browser's own cookies, none of the jar's old copies"
+# Level 1 between two pages in the browser: it goes on from the browser's
+# cookies, and what the site changes there is what the browser is given.
+jar 1 "level 1 between two pages in the browser" renewed:v2 deleted:x:0 short:v2:3 new:v1
+sends '{"behind":"v2","deleted":"v1","kept":"v1","renewed":"v1","short":"v1"}' "level 1 after a page in the browser"
+news behind:v3
+sleep 2
+jar 3 "the browser after level 1"
+sends '{"behind":"v3","kept":"v1","new":"v1","renewed":"v2"}' "one renewed, one deleted, one expired and one new at level 1, one renewed in the background"
+# Both sides changed one cookie: the browser's stands.
+jar 1 "level 1 renews what the open page renews too" behind:old
+sends '{"behind":"v3","kept":"v1","new":"v1","renewed":"v2"}' "level 1 again"
+news behind:v4
+jar 3 "the browser after both renewed one"
+sends '{"behind":"v4","kept":"v1","new":"v1","renewed":"v2"}' "the browser's own of two that changed"
+[ "$(psql "SELECT count(*) FROM http_cookie_changes")" = 0 ] || fail "changes are left that the browser was given or that are over"
+news
+call DELETE /v1/sessions/jar-1 "${client}"
+expect 204 "the cookies' session is ended"
+
 echo "==> a request may shorten what the persona does on a page, and the answer says what applied"
 call POST /v1/fetch "${client}" '{"url":"http://lenient.kage.test:8088/landing","level":3,"include":["dom"],"behavior":{"scroll_depth":0,"dwell_ms":1000,"referer_strategy":"none"},"timeout_ms":30000}'
 expect 200 "a fetch with its own behaviour"

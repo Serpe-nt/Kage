@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH changes AS (DELETE FROM http_cookie_changes WHERE persona_id = $1)\n             DELETE FROM http_cookies WHERE persona_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7505c9f5233d366910185942465cfe133766fc7f792a7758eb163e929d85fb23"
+}

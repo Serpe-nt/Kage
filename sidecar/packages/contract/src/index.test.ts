@@ -73,7 +73,8 @@ describe('contract basics', () => {
     // answered (`unanswered_url` of a page result, flows-04). 1.10.0 adds the answer to a
     // consent dialog (`behavior.consent` of a navigation and of its report, F89, ADR 0018).
     // 1.11.0 adds the documents a page's tab asked for (`documents` of a page result,
-    // F53). All of it is optional in a request and additional in an answer.
+    // F53) and lets an imported cookie whose expiry is past delete the browser's, which
+    // was refused before (spec §6.4). All of it is optional in a request and additional in an answer.
     expect(CONTRACT_SEMVER).toBe('1.11.0');
     expect(HEALTH_PATH).toBe('/v1/health');
     expect(METRICS_PATH).toBe('/v1/metrics');

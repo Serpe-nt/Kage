@@ -84,8 +84,10 @@ import {
   type PageObservation,
 } from './challenge.js';
 import {
+  cookieKey,
   cookiesForOrigin,
   importRejection,
+  isExpired,
   toContractCookie,
   type BrowserCookie,
 } from './cookies.js';
@@ -5609,19 +5611,37 @@ export class PageSession {
   async importState(request: ImportStateRequest): Promise<ImportStateResponse> {
     const now = new Date();
     const rejected: RejectedCookie[] = [];
+    const deleted: Cookie[] = [];
     let imported = 0;
     for (const cookie of request.cookies) {
-      const reason = importRejection(cookie, request.origin, now);
+      const reason = importRejection(cookie, request.origin);
       if (reason !== null) {
         rejected.push({ name: cookie.name, domain: cookie.domain, reason });
         continue;
       }
       // The browser applies its own cookie rules (prefixes, SameSite=None
       // needs Secure, size limits) and says whether it took the cookie.
-      if (await this.parts.driver.setCookie(cookie).catch(() => false)) {
+      const took = await this.parts.driver.setCookie(cookie).catch(() => false);
+      if (isExpired(cookie, now)) {
+        // What it says of a cookie set in the past tells nothing: whether
+        // its own is gone is read back.
+        deleted.push(cookie);
+      } else if (took) {
         imported += 1;
       } else {
         rejected.push({ name: cookie.name, domain: cookie.domain, reason: 'refused_by_browser' });
+      }
+    }
+    if (deleted.length > 0) {
+      const left = new Set(
+        (await this.parts.driver.cookies()).map(toContractCookie).map(cookieKey),
+      );
+      for (const cookie of deleted) {
+        if (left.has(cookieKey(cookie))) {
+          rejected.push({ name: cookie.name, domain: cookie.domain, reason: 'expired' });
+        } else {
+          imported += 1;
+        }
       }
     }
     return { imported, rejected };

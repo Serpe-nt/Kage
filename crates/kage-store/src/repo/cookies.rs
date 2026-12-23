@@ -1,8 +1,10 @@
 //! The `http_cookies` table: the cookie jar of the http path, one jar per
-//! proxy, owned by the persona that lives behind it.
+//! proxy, owned by the persona that lives behind it; and
+//! `http_cookie_changes`, what of a jar the persona's browser has not been
+//! given yet. The changes go wherever their cookies go.
 
 use chrono::{DateTime, Utc};
-use kage_core::domain::{CookieSameSite, HttpCookie};
+use kage_core::domain::{CookieChange, CookieSameSite, HeldCookie, HttpCookie, OfferedCookie};
 use kage_core::ids::{PersonaId, ProxyId};
 use uuid::Uuid;
 
@@ -156,10 +158,75 @@ impl HttpCookieRepo<'_> {
         .collect()
     }
 
+    /// What the http path changed of the jar behind a proxy and `persona`'s
+    /// browser has not been given yet; the persona as in [`Self::list`].
+    ///
+    /// # Errors
+    ///
+    /// Fails when the query fails.
+    pub async fn changes(
+        &self,
+        proxy: ProxyId,
+        persona: Option<PersonaId>,
+    ) -> Result<Vec<CookieChange>, StoreError> {
+        Ok(sqlx::query!(
+            "SELECT domain, host_only, path, name, secure, held_value, held_expires_at,
+                    offered, offered_value, offered_expires_at,
+                    offered_secure
+             FROM http_cookie_changes
+             WHERE proxy_id = $1 AND persona_id IS NOT DISTINCT FROM $2
+             ORDER BY domain, host_only, path, name",
+            proxy.as_uuid(),
+            persona.map(|persona| persona.as_uuid()),
+        )
+        .fetch_all(self.pool)
+        .await?
+        .into_iter()
+        .map(|row| CookieChange {
+            domain: row.domain,
+            host_only: row.host_only,
+            path: row.path,
+            name: row.name,
+            secure: row.secure,
+            held: row.held_value.map(|value| HeldCookie {
+                value,
+                expires_at: row.held_expires_at,
+            }),
+            offered: row.offered.then(|| match row.offered_value {
+                Some(value) => OfferedCookie::Cookie {
+                    state: HeldCookie {
+                        value,
+                        expires_at: row.offered_expires_at,
+                    },
+                    secure: row.offered_secure.unwrap_or_default(),
+                },
+                None => OfferedCookie::Deletion,
+            }),
+        })
+        .collect())
+    }
+
+    /// [`Self::replace_with_changes`] with a jar of which the browser lacks
+    /// nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::replace_with_changes`].
+    pub async fn replace(
+        &self,
+        proxy: ProxyId,
+        persona: Option<PersonaId>,
+        cookies: &[HttpCookie],
+    ) -> Result<(), StoreError> {
+        self.replace_with_changes(proxy, persona, cookies, &[])
+            .await
+    }
+
     /// Replaces the jar behind a proxy with `cookies`, owned by `persona`
-    /// and stored in the order given. Whatever was behind the proxy before,
-    /// of whichever persona, is gone. One transaction: a reader sees the
-    /// old jar or the new one, never half of each.
+    /// and stored in the order given, and with the `changes` its browser has
+    /// not been given yet. Whatever was behind the proxy before, of
+    /// whichever persona, is gone. One transaction: a reader sees the old
+    /// jar or the new one, never half of each.
     ///
     /// # Errors
     ///
@@ -167,19 +234,77 @@ impl HttpCookieRepo<'_> {
     /// (equal domain, host-only flag, path and name); a database error when
     /// the proxy or the persona does not exist. Nothing is written in
     /// either case.
-    pub async fn replace(
+    pub async fn replace_with_changes(
         &self,
         proxy: ProxyId,
         persona: Option<PersonaId>,
         cookies: &[HttpCookie],
+        changes: &[CookieChange],
     ) -> Result<(), StoreError> {
         let mut transaction = self.pool.begin().await?;
         sqlx::query!(
-            "DELETE FROM http_cookies WHERE proxy_id = $1",
+            "WITH changes AS (DELETE FROM http_cookie_changes WHERE proxy_id = $1)
+             DELETE FROM http_cookies WHERE proxy_id = $1",
             proxy.as_uuid()
         )
         .execute(&mut *transaction)
         .await?;
+        if !changes.is_empty() {
+            let texts = |of: fn(&CookieChange) -> &str| -> Vec<String> {
+                changes.iter().map(|change| of(change).to_owned()).collect()
+            };
+            let flags =
+                |of: fn(&CookieChange) -> bool| -> Vec<bool> { changes.iter().map(of).collect() };
+            let states = |of: fn(&CookieChange) -> Option<&HeldCookie>| -> (Vec<_>, Vec<_>) {
+                changes
+                    .iter()
+                    .map(|change| {
+                        let state = of(change);
+                        (
+                            state.map(|state| state.value.as_str()),
+                            state.and_then(|state| state.expires_at),
+                        )
+                    })
+                    .unzip()
+            };
+            let (held_values, held_expiries) = states(|change| change.held.as_ref());
+            let (offered_values, offered_expiries) = states(|change| match &change.offered {
+                Some(OfferedCookie::Cookie { state, .. }) => Some(state),
+                Some(OfferedCookie::Deletion) | None => None,
+            });
+            let offered_secure: Vec<Option<bool>> = changes
+                .iter()
+                .map(|change| match change.offered {
+                    Some(OfferedCookie::Cookie { secure, .. }) => Some(secure),
+                    Some(OfferedCookie::Deletion) | None => None,
+                })
+                .collect();
+            sqlx::query!(
+                "INSERT INTO http_cookie_changes (proxy_id, persona_id, domain, host_only, path,
+                                                  name, secure, held_value, held_expires_at,
+                                                  offered, offered_value,
+                                                  offered_expires_at, offered_secure)
+                 SELECT $1::uuid, $2::uuid, *
+                 FROM UNNEST($3::text[], $4::boolean[], $5::text[], $6::text[], $7::boolean[],
+                             $8::text[], $9::timestamptz[], $10::boolean[],
+                             $11::text[], $12::timestamptz[], $13::boolean[])",
+                proxy.as_uuid(),
+                persona.map(|persona| persona.as_uuid()),
+                &texts(|change| &change.domain),
+                &flags(|change| change.host_only),
+                &texts(|change| &change.path),
+                &texts(|change| &change.name),
+                &flags(|change| change.secure),
+                &held_values as _,
+                &held_expiries as _,
+                &flags(|change| change.offered.is_some()),
+                &offered_values as _,
+                &offered_expiries as _,
+                &offered_secure as _,
+            )
+            .execute(&mut *transaction)
+            .await?;
+        }
         for (ordinal, cookie) in cookies.iter().enumerate() {
             sqlx::query!(
                 "INSERT INTO http_cookies (proxy_id, persona_id, domain, host_only, path, name,
@@ -221,7 +346,8 @@ impl HttpCookieRepo<'_> {
     /// Fails when the query fails.
     pub async fn delete_for_proxy(&self, proxy: ProxyId) -> Result<u64, StoreError> {
         let done = sqlx::query!(
-            "DELETE FROM http_cookies WHERE proxy_id = $1",
+            "WITH changes AS (DELETE FROM http_cookie_changes WHERE proxy_id = $1)
+             DELETE FROM http_cookies WHERE proxy_id = $1",
             proxy.as_uuid()
         )
         .execute(self.pool)
@@ -237,7 +363,8 @@ impl HttpCookieRepo<'_> {
     /// Fails when the query fails.
     pub async fn delete_for_persona(&self, persona: PersonaId) -> Result<u64, StoreError> {
         let done = sqlx::query!(
-            "DELETE FROM http_cookies WHERE persona_id = $1",
+            "WITH changes AS (DELETE FROM http_cookie_changes WHERE persona_id = $1)
+             DELETE FROM http_cookies WHERE persona_id = $1",
             persona.as_uuid()
         )
         .execute(self.pool)
@@ -254,7 +381,11 @@ impl HttpCookieRepo<'_> {
     pub async fn delete_for_domain(&self, proxy: ProxyId, domain: &str) -> Result<u64, StoreError> {
         let domain = domain_key(domain);
         let done = sqlx::query!(
-            "DELETE FROM http_cookies
+            "WITH changes AS (
+                 DELETE FROM http_cookie_changes
+                 WHERE proxy_id = $1
+                   AND (domain = $2 OR right(domain, length($2) + 1) = '.' || $2))
+             DELETE FROM http_cookies
              WHERE proxy_id = $1 AND (domain = $2 OR right(domain, length($2) + 1) = '.' || $2)",
             proxy.as_uuid(),
             domain,
@@ -329,7 +460,12 @@ impl HttpCookieRepo<'_> {
         domain: Option<&str>,
     ) -> Result<u64, StoreError> {
         let done = sqlx::query!(
-            "DELETE FROM http_cookies
+            "WITH changes AS (
+                 DELETE FROM http_cookie_changes
+                 WHERE ($1::uuid IS NULL OR proxy_id = $1)
+                   AND ($2::text IS NULL OR domain = $2
+                        OR right(domain, length($2) + 1) = '.' || $2))
+             DELETE FROM http_cookies
              WHERE ($1::uuid IS NULL OR proxy_id = $1)
                AND ($2::text IS NULL OR domain = $2
                     OR right(domain, length($2) + 1) = '.' || $2)",

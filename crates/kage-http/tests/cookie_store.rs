@@ -21,7 +21,7 @@ use kage_core::duration::HumanDuration;
 use kage_core::ids::{PersonaId, ProxyId};
 use kage_core::secret::{SealedSecret, Secret};
 use kage_core::ssrf::SsrfPolicy;
-use kage_http::cookies::{CookieBackend, CookieBackendError, JarOwner};
+use kage_http::cookies::{CookieBackend, CookieBackendError, JarOwner, StoredJar};
 use kage_http::{ClientFactory, FetchSpec, HttpError, HttpSettings, StoreCookies};
 use kage_store::Store;
 use testcontainers::runners::AsyncRunner;
@@ -352,7 +352,7 @@ async fn a_personas_jar_is_its_own_and_is_never_inherited() {
         Err(CookieBackendError::PersonaGone(id)) if id == first
     ));
     assert!(matches!(
-        backend.save(owner, &[]).await,
+        backend.save(owner, &StoredJar::default()).await,
         Err(CookieBackendError::PersonaGone(_))
     ));
     factory.forget_persona(first).await;
@@ -437,7 +437,9 @@ async fn the_jar_of_a_retired_or_unknown_proxy_is_never_loaded_or_saved() {
     );
     assert!(error.to_string().contains("retired"));
     assert!(matches!(
-        backend.save(JarOwner::proxy(retired.id), &[]).await,
+        backend
+            .save(JarOwner::proxy(retired.id), &StoredJar::default())
+            .await,
         Err(CookieBackendError::ProxyRetired(_))
     ));
     assert_eq!(db.store.http_cookies().count(retired.id).await.unwrap(), 1);

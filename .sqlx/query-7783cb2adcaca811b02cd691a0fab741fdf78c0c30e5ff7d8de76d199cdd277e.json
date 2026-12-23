@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH changes AS (\n                 DELETE FROM http_cookie_changes\n                 WHERE proxy_id = $1\n                   AND (domain = $2 OR right(domain, length($2) + 1) = '.' || $2))\n             DELETE FROM http_cookies\n             WHERE proxy_id = $1 AND (domain = $2 OR right(domain, length($2) + 1) = '.' || $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7783cb2adcaca811b02cd691a0fab741fdf78c0c30e5ff7d8de76d199cdd277e"
+}
