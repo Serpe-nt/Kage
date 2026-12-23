@@ -1143,7 +1143,9 @@ impl JobRepo<'_> {
     /// One key's open crawls, in the session `session` only when it is
     /// named: the seeds each was asked with, and how many pages it may still
     /// ask for beyond its items: its `max_pages` (`most_pages` when it has
-    /// none stored) less its items.
+    /// none stored) less its items, as the job counts them: every item is
+    /// added in the statement that counts it, so the items are not read
+    /// (F363).
     ///
     /// # Errors
     ///
@@ -1158,8 +1160,7 @@ impl JobRepo<'_> {
             r#"SELECT coalesce(j.spec -> 'seeds', '[]'::jsonb) AS "seeds!",
                       greatest(coalesce((j.crawl #>> '{progress,max_pages}')::bigint,
                                         (j.spec ->> 'max_pages')::bigint, $3)
-                               - (SELECT count(*) FROM job_items i WHERE i.job_id = j.id),
-                               0)::bigint AS "left!"
+                               - j.items_total, 0)::bigint AS "left!"
                FROM jobs j
                WHERE j.api_key_id = $1 AND j.kind = 'crawl'
                  AND j.state IN ('queued', 'running', 'paused')

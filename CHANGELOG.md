@@ -247,6 +247,9 @@ version's date is the day, in UTC, its tag was made.
   reads those of its own site from an index: 0.3 ms and 4 ms. Migration
   0029 builds an index on `job_items`, beside the server's writes: 0.1 s
   for 300 000 items.
+- **A fetch no longer counts the items of its key's open crawls (F363).**
+  For its advisory a fetch above level 0 counted them all: 6 ms with
+  100 000 of them. It takes the number from the crawl's own count: 0.2 ms.
 - **A job that is late or cancelled is not tried again without a pause after
   a failure inside Kage (F362).** With a free place, such a job was taken up
   again at once each time, and logged an error each time. It now waits its

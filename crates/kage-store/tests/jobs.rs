@@ -2268,6 +2268,69 @@ async fn what_waits_on_a_site_is_counted_without_the_items_of_others() {
     }
 }
 
+/// F363: how many pages an open crawl may still ask for is told from the
+/// job's own count of its items: the items, up to a hundred thousand, are not
+/// read. The count is the items' at every moment, also while pages are added.
+#[tokio::test]
+async fn what_an_open_crawl_has_left_is_told_without_its_items() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let start = now();
+    let crawl = Job {
+        kind: JobKind::Crawl,
+        spec: serde_json::json!({ "seeds": ["https://a.example/"], "max_pages": 500 }),
+        ..job(key.id, start, 0)
+    };
+    let jobs = db.store.jobs();
+    jobs.create(&crawl, &[], start).await.unwrap();
+    let worker = Uuid::now_v7();
+    let until = start + Duration::minutes(1);
+    assert_eq!(jobs.claim(worker, start, until, 1).await.unwrap().len(), 1);
+    let left = async || {
+        let open = jobs.open_crawls_of_key(key.id, None, 1000).await.unwrap();
+        open.iter().map(|crawl| crawl.left).collect::<Vec<_>>()
+    };
+    assert_eq!(left().await, [500]);
+
+    let adding = async {
+        for item in items(&crawl, &["a.example"; 200]) {
+            let lease = Lease::new(crawl.id, worker);
+            db.store.job_items().append(lease, &item).await.unwrap();
+        }
+    };
+    let watching = async {
+        loop {
+            let (total, there): (i64, i64) = sqlx::query_as(
+                "SELECT items_total::bigint, \
+                        (SELECT count(*) FROM job_items WHERE job_id = jobs.id) \
+                 FROM jobs WHERE id = $1",
+            )
+            .bind(crawl.id.as_uuid())
+            .fetch_one(db.store.pool())
+            .await
+            .unwrap();
+            assert_eq!(total, there);
+            if there == 200 {
+                break;
+            }
+        }
+    };
+    tokio::join!(adding, watching);
+    assert_eq!(left().await, [300]);
+
+    let plan: serde_json::Value = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "EXPLAIN (FORMAT JSON) {}",
+        committed_query(r#"AS "left!""#)
+    )))
+    .bind(key.id.as_uuid())
+    .bind(None::<&str>)
+    .bind(1000_i64)
+    .fetch_one(db.store.pool())
+    .await
+    .unwrap();
+    assert!(!plan.to_string().contains("job_items"), "{plan}");
+}
+
 /// F40: the one query for a page of items reads of each what the queries
 /// for its request read one by one, every column of them.
 #[tokio::test]
