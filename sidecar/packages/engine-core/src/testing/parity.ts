@@ -8630,6 +8630,31 @@ export function defineParitySuite(subject: ParitySubject): void {
         });
       });
 
+      it('presses a refusal of one word only where the dialog says what it refuses (F332)', async () => {
+        await site.reset();
+        await withContext('consent-named', async (context) => {
+          const left = { ...notSeen('reject'), outcome: 'no_control', platform: 'text', layer: 1 };
+          for (const [box, report, clicks] of [
+            ['club', left, []],
+            ['terms', left, []],
+            ['word', answered('text', 'reject'), ['word Decline']],
+            ['both', answered('text', 'reject'), ['all Reject all']],
+          ] as const) {
+            const visit = await go(
+              context,
+              named(`/consent/named?box=${box}&run=named-${box}`),
+              reading('reject'),
+            );
+            expect(visit.behavior?.consent, box).toEqual(report);
+            const seen = await consentReports(`named-${box}`);
+            expect(
+              seen.flatMap((each) => ('clicked' in each ? [each['clicked']] : [])),
+              box,
+            ).toEqual(clicks);
+          }
+        });
+      });
+
       it('leaves a page with no dialog as it was: the same hand, and a report that saw none', async () => {
         await site.reset();
         const visit = (answer: ConsentOptions['answer'] | null, run: string) =>

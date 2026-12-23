@@ -55,6 +55,12 @@
 //                            alone, and in the page, in a box of its own
 //                            with a cookie's name, an "Einstellungen" that
 //                            is not the dialog's
+//   /consent/named           boxes that a class name alone marks. `?box=club`: an
+//                            invitation with "Decline" and "Join"; `terms`: new
+//                            terms with "Decline", "Accept" and "Settings";
+//                            `word`: a cookie dialog with "Decline" and
+//                            "Accept"; `both`: the invitation, and a cookie
+//                            dialog with "Reject all" and "Accept all"
 //   /consent/none            the same page with no dialog at all
 //
 // `?late=<ms>` shows the dialog that long after `load`; `?run=<name>` tells
@@ -397,6 +403,28 @@ const ACCEPT_ONLY = `({ own, clicked, report }) => {
   box.querySelector('button').addEventListener('click', (event) => { clicked('accept', event); own(() => box.remove()); });
 }`;
 
+const NAMED = `({ own, clicked, report }) => {
+  const asked = new URLSearchParams(location.search).get('box');
+  const boxes = {
+    club: ['cookie-club-invite', 'top: 0; bottom: auto', 'Welcome to the Cookie Club', ['Decline', 'Join']],
+    terms: ['privacy-box', '', 'Our terms changed.', ['Decline', 'Accept', 'Settings']],
+    word: ['cookie-bar', '', 'This site uses cookies.', ['Decline', 'Accept']],
+    all: ['cookie-bar', '', 'This site uses cookies.', ['Reject all', 'Accept all']],
+  };
+  report({ shown: true });
+  for (const name of asked === 'both' ? ['club', 'all'] : [asked]) {
+    const [marks, style, says, buttons] = boxes[name];
+    const box = document.createElement('div');
+    box.className = marks + ' bar';
+    box.style.cssText = style;
+    box.innerHTML = '<p>' + says + '</p>' + buttons.map((label) => '<button type="button">' + label + '</button>').join('');
+    document.body.appendChild(box);
+    for (const button of box.querySelectorAll('button')) {
+      button.addEventListener('click', (event) => { clicked(name + ' ' + button.textContent, event); own(() => box.remove()); });
+    }
+  }
+}`;
+
 const NONE = `({ report }) => { report({ shown: false }); }`;
 
 /** The loader a site that uses OneTrust names in its head. */
@@ -430,6 +458,7 @@ const PAGES = {
     TEXT_SETTINGS,
   ],
   "/consent/accept-only": ["Reading room (accept only)", "text", ACCEPT_ONLY],
+  "/consent/named": ["Reading room (named)", "text", NAMED],
   "/consent/none": ["Reading room", "none", NONE],
 };
 
