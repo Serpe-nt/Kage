@@ -234,6 +234,9 @@ describe('text and header helpers', () => {
     expect(truncateText('aä€', 2)).toEqual({ text: 'a', truncated: true });
     expect(truncateText('aä€', 3)).toEqual({ text: 'aä', truncated: true });
     expect(truncateText('€', 0)).toEqual({ text: '', truncated: true });
+    // Half a pair is one character of three bytes, cut or not.
+    expect(truncateText('a\ud83dz', 5)).toEqual({ text: 'a\ufffdz', truncated: false });
+    expect(truncateText('a\ud83dz', 4)).toEqual({ text: 'a\ufffd', truncated: true });
   });
 
   it('lower-cases header names, keeps order and repeats, and finds a value', () => {

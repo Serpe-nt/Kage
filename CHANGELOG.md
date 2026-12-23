@@ -336,6 +336,10 @@ version's date is the day, in UTC, its tag was made.
   signature file's `settings.max_body_bytes` (16 MiB as shipped) bounds
   only what the patterns scan; the counts are of the whole body. A page
   that was neither cut nor longer than that is judged as before.
+- **A page whose document holds half a character pair is read at levels 2
+  and 3.** A script can write one, and Kage could not read the sidecar's
+  answer that held it unless the document was cut. It is U+FFFD now, as it
+  was in a document that was cut.
 - **A turn that was not used is given back whole (F283).** A caller that
   went away just as its fetch got its persona, and a persona that became the
   site's scout while the fetch waited, left things counted for a page nobody
