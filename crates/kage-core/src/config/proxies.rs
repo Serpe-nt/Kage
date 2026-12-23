@@ -845,7 +845,10 @@ fn parse_url(text: &str) -> Result<(String, u16, Option<Login>), &'static str> {
         .trim_start_matches('[')
         .trim_end_matches(']')
         .to_owned();
-    let port = url.port().ok_or("the url names no port")?;
+    let port = url
+        .port()
+        .or_else(|| names_port_80(text).then_some(80))
+        .ok_or("the url names no port")?;
     if url.username().is_empty() && url.password().is_none() {
         return Ok((host, port, None));
     }
@@ -856,6 +859,16 @@ fn parse_url(text: &str) -> Result<(String, u16, Option<Login>), &'static str> {
         return Err(HALF_A_LOGIN);
     }
     Ok((host, port, Some((username, password))))
+}
+
+/// Whether an `http` URL says `:80`. A parsed one does not tell: 80 is the
+/// scheme's own port, which the parser drops (F341).
+fn names_port_80(text: &str) -> bool {
+    text.split_once("://")
+        .and_then(|(_, rest)| rest.split(['/', '\\', '?', '#']).next())
+        .map(|authority| authority.rsplit_once('@').map_or(authority, |(_, at)| at))
+        .and_then(|host_and_port| host_and_port.rsplit_once(':'))
+        .is_some_and(|(_, port)| port.trim_end().parse() == Ok(80_u16))
 }
 
 /// `%XX` sequences of a URL's user name or password as the bytes they
@@ -1396,6 +1409,11 @@ mod tests {
                 "entry 1: the url names no port",
             ),
             (
+                // The password is no port, whatever it looks like.
+                "proxies:\n  - url: http://u:80@a.example\n",
+                "entry 1: the url names no port",
+            ),
+            (
                 "proxies:\n  - url: http://u:hunter2@a.example:1/path\n",
                 "entry 1: the url has a path",
             ),
@@ -1550,6 +1568,30 @@ mod tests {
 
     /// F73: a proxy that knows the host by its address takes no login, in
     /// every form of the list.
+    #[test]
+    fn a_url_may_name_port_80() {
+        let proxies = StaticProxy::parse_list(
+            "proxies:\n  - url: http://user:pass@a.example:80\n  - url: http://b.example:80/\n  \
+             - url: http://user:pass@[2001:db8::80]:80\n",
+        )
+        .unwrap();
+        let named: Vec<(&str, u16)> = proxies
+            .iter()
+            .map(|proxy| (proxy.host.as_str(), proxy.port))
+            .collect();
+        assert_eq!(
+            named,
+            [("a.example", 80), ("b.example", 80), ("2001:db8::80", 80)]
+        );
+        // An address that ends in 80 names no port.
+        let error =
+            StaticProxy::parse_list("proxies:\n  - url: http://[2001:db8::80]\n").unwrap_err();
+        assert!(
+            error.to_string().contains("the url names no port"),
+            "{error}"
+        );
+    }
+
     #[test]
     fn an_entry_without_a_login_is_a_proxy_that_takes_none() {
         let lines = StaticProxy::parse_list(
