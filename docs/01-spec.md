@@ -3302,7 +3302,10 @@ the elements it meets, so its time grows with the square of the nesting
 the parser is fed the page in slices of 4 KiB with the clock read between
 two: a parse that has taken ten seconds stops there, and the document is
 what was parsed until then, which `extract.truncated: "parse_time"` says
-(F147; a page nested fifty thousand deep is parsed in a few seconds). The
+(F147; a page nested fifty thousand deep is parsed in a few seconds). A
+parse stops as well, and says the same, once its tree holds more nodes, or
+more attributes, than the page has bytes (a hundred thousand in a shorter
+page). The
 markdown grows with the page as well: quotes, lists, tables and definition
 terms nested past sixteen are written as the blocks they hold, in the
 sixteenth, and inline marks past sixteen as their text, so that no line
@@ -3320,7 +3323,7 @@ its members, at most 64; `jsonld_skipped` counts the rest), `links`
 most 5000, with `links_truncated`), `headings` (`level`, `text`, `id`),
 `text` and `markdown` (the main content), `word_count`, `thin_content`,
 `truncated` (null for a whole document; `max_body_bytes` when the body
-was cut at the limit, §9, `parse_time` when the parse stopped at its time:
+was cut at the limit, §9, `parse_time` when the parse stopped before its end:
 what is said of the page is said of its first part, F122; `extract_size`
 when what is extracted reached the most an extraction holds). The request's
 `extract: { markdown, links }`, both true unless said, leaves either out.
@@ -3721,7 +3724,7 @@ minute like any call.
   and a `2xx` status whose extraction, when there was one, is not thin.
   Never a block, a failure, a refused redirect or an error status, and
   never half a page: a body cut at `max_body_bytes` (`truncated`, §9) or
-  a document whose parse stopped at its time (§14) is not kept (F122).
+  a document whose parse stopped before its end (§14) is not kept (F122).
 - **Who reads and who fills.** A fetch and an item of a batch read and
   fill. A page of a crawl fills and never reads: a page that is not
   visited is not open in the tab, and what it links to cannot be clicked

@@ -267,9 +267,10 @@ leaves either out.
   a browser's page and a flow's included) is said: `truncated: true` on the result and its
   attempt, and `extract.truncated: "max_body_bytes"`; what `extract` says
   is said of the first part. `extract.truncated: "parse_time"` says the
-  parse of the page stopped at its ten seconds (a page nested hundreds of
-  thousands of elements deep). Neither is kept in the cache. Ask again
-  with a higher `max_body_bytes` when the end of the page matters.
+  parse of the page stopped before its end: at its ten seconds (a page
+  nested hundreds of thousands of elements deep), or once its tree held
+  more nodes or attributes than the page has bytes (a hundred thousand in
+  a shorter page). Neither is kept in the cache. Ask again with a higher `max_body_bytes` when the end of the page matters.
   `extract.truncated: "extract_size"` says what is extracted reached the
   most an extraction holds.
 - The markdown says what the page says: marks in the text are escaped, so

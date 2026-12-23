@@ -34,7 +34,13 @@
 //! thread for minutes. The parser is fed the page in slices, and a parse
 //! that has taken [`PARSE_BUDGET`] stops there: the document is what was
 //! parsed until then, and says so ([`Document::cut`]).
+//!
+//! The tree is bounded by the page as well: a parse stops once its tree
+//! holds more nodes, or more attributes, than the page has bytes
+//! ([`MIN_TREE`] in a short page), and is told of as one that has had its
+//! time.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::time::{Duration, Instant};
@@ -42,8 +48,11 @@ use std::time::{Duration, Instant};
 use ego_tree::NodeId;
 use ego_tree::iter::Edge;
 use encoding_rs::Encoding;
-use html5ever::driver::{self, ParseOpts};
-use html5ever::tendril::{StrTendril, TendrilSink};
+use html5ever::TokenizerResult;
+use html5ever::buffer_queue::BufferQueue;
+use html5ever::tendril::StrTendril;
+use html5ever::tokenizer::{Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts};
+use html5ever::tree_builder::{TreeBuilder, TreeBuilderOpts, TreeSink};
 use kage_core::urlnorm::join_in;
 use scraper::node::{Element, Node};
 use scraper::{ElementRef, Html, HtmlTreeSink};
@@ -59,6 +68,14 @@ pub const PARSE_BUDGET: Duration = Duration::from_secs(10);
 /// between two slices. Small enough that a slice of a page nested two
 /// hundred thousand deep takes a fraction of a second.
 const PARSE_SLICE: usize = 4096;
+
+/// How many nodes, and how many attributes, the tree of any page may hold,
+/// however short the page. The parser adds elements of its own: `html`,
+/// `head` and `body` around a line of text, and an element that was left
+/// open again in every block after it, which a list written with one tag
+/// for the other has on each of its lines. Such a page is read whole, and a
+/// tree of this size is some twenty megabytes.
+const MIN_TREE: usize = 100_000;
 
 /// The most links read from one page; a page with more is cut there.
 pub const MAX_LINKS: usize = 5000;
@@ -410,14 +427,80 @@ fn base_of(document: &Html, loaded_from: &Url, encoding: &'static Encoding) -> U
         .unwrap_or_else(|| loaded_from.clone())
 }
 
+/// The parser's tree builder, up to the most its tree may hold. What the
+/// tokenizer reads after that is left out.
+struct Bounded {
+    builder: TreeBuilder<NodeId, HtmlTreeSink>,
+    /// The most nodes, and the most attributes.
+    most: usize,
+    /// How many of each there are.
+    nodes: Cell<usize>,
+    attributes: Cell<usize>,
+}
+
+impl Bounded {
+    fn new(most: usize) -> Self {
+        let sink = HtmlTreeSink::new(Html::new_document());
+        Self {
+            builder: TreeBuilder::new(sink, TreeBuilderOpts::default()),
+            most,
+            nodes: Cell::new(0),
+            attributes: Cell::new(0),
+        }
+    }
+
+    /// Whether the tree holds more than it may.
+    fn is_over(&self) -> bool {
+        self.nodes.get().max(self.attributes.get()) > self.most
+    }
+
+    /// Counts what the last token added to the tree.
+    fn count(&self) {
+        let html = self.builder.sink.0.borrow();
+        let values = html.tree.values();
+        let nodes = values.len();
+        let added = nodes - self.nodes.replace(nodes);
+        let attributes: usize = values
+            .rev()
+            .take(added)
+            .filter_map(Node::as_element)
+            .map(|element| element.attrs.len())
+            .sum();
+        self.attributes.set(self.attributes.get() + attributes);
+    }
+}
+
+impl TokenSink for Bounded {
+    type Handle = NodeId;
+
+    fn process_token(&self, token: Token, line: u64) -> TokenSinkResult<NodeId> {
+        // The end of the page closes what is open.
+        if self.is_over() && !matches!(token, Token::EOFToken) {
+            return TokenSinkResult::Continue;
+        }
+        let result = self.builder.process_token(token, line);
+        self.count();
+        result
+    }
+
+    fn end(&self) {
+        self.builder.end();
+    }
+
+    fn adjusted_current_node_present_but_not_in_html_namespace(&self) -> bool {
+        self.builder
+            .adjusted_current_node_present_but_not_in_html_namespace()
+    }
+}
+
 /// Parses a page within a time: the tree, and whether the parse stopped
-/// at `budget` before the end of the page.
+/// before the end of the page, at `budget` or because the tree held more
+/// than the page has bytes.
 fn parse_within(html: &str, budget: Duration) -> (Html, bool) {
     let started = Instant::now();
-    let mut parser = driver::parse_document(
-        HtmlTreeSink::new(Html::new_document()),
-        ParseOpts::default(),
-    );
+    let sink = Bounded::new(html.len().max(MIN_TREE));
+    let tokenizer = Tokenizer::new(sink, TokenizerOpts::default());
+    let input = BufferQueue::default();
     let mut rest = html;
     let mut cut = false;
     while !rest.is_empty() {
@@ -430,10 +513,19 @@ fn parse_within(html: &str, budget: Duration) -> (Html, bool) {
             end += 1;
         }
         let (slice, after) = rest.split_at(end);
-        parser.process(StrTendril::from_slice(slice));
+        input.push_back(StrTendril::from_slice(slice));
+        // The tokenizer comes back at every `</script>` and at a `<meta>`
+        // that names an encoding: nothing here runs the one, and the text
+        // is decoded already.
+        while !matches!(tokenizer.feed(&input), TokenizerResult::Done) {}
+        if tokenizer.sink.is_over() {
+            break;
+        }
         rest = after;
     }
-    (parser.finish(), cut)
+    tokenizer.end();
+    let cut = cut || tokenizer.sink.is_over();
+    (tokenizer.sink.builder.sink.finish(), cut)
 }
 
 /// A page parsed once: the tree a crawl reads its links and its text from,
@@ -487,8 +579,9 @@ impl Document {
         }
     }
 
-    /// Whether the parse stopped at its time before the end of the page
-    /// (F147): the tree holds what came before.
+    /// Whether the parse stopped before the end of the page, at its time
+    /// (F147) or because the tree held more than the page has bytes: the
+    /// tree holds what came before.
     pub const fn cut(&self) -> bool {
         self.cut
     }
@@ -563,6 +656,7 @@ pub fn read(html: &str, loaded_from: &Url) -> Page {
 
 #[cfg(test)]
 mod tests {
+    use scraper::node::Node;
     use url::Url;
 
     use std::time::{Duration, Instant};
@@ -570,8 +664,8 @@ mod tests {
     use scraper::Html;
 
     use super::{
-        Document, MAX_ADDRESS, MAX_LINK_TEXT, MAX_LINKS, PARSE_BUDGET, Page, cut_to, names_no_page,
-        read,
+        Document, MAX_ADDRESS, MAX_LINK_TEXT, MAX_LINKS, MIN_TREE, PARSE_BUDGET, Page, cut_to,
+        names_no_page, read,
     };
 
     fn page(html: &str) -> Page {
@@ -1015,6 +1109,67 @@ mod tests {
         assert_eq!(page.title, "Deep");
         assert_eq!(hrefs(&page), ["https://shop.example/first"]);
         assert!(!page.text.contains("last"));
+    }
+
+    #[test]
+    fn a_parse_stops_once_its_tree_holds_more_than_its_page() {
+        let loaded_from = Url::parse("https://shop.example/").unwrap();
+        let parse = |html: &str| Document::parse(html, &loaded_from);
+        let tags = |attributes: &str| {
+            let each: Vec<String> = (0..100).map(|n| format!("<b a{n}{attributes}>")).collect();
+            format!("<p>{}", each.concat())
+        };
+        let before = "<title>Marks</title><a href=\"/first\">first</a>";
+        let nodes = |document: &Document| document.tree().tree.values().len();
+        let attributes = |document: &Document| -> usize {
+            let elements = document.tree().tree.values().filter_map(Node::as_element);
+            elements.map(|element| element.attrs.len()).sum()
+        };
+
+        // Elements left open are opened again in the next paragraph. A long
+        // page has room for as many as it has bytes, any other for so many.
+        let long = format!("<!--{}-->", " ".repeat(MIN_TREE));
+        for start in ["", &long] {
+            let marked = format!("{before}{start}{}{}", tags(""), "<p>x".repeat(5000));
+            let page = format!("{marked}<p>last");
+            let cut = parse(&page);
+            let most = page.len().max(MIN_TREE);
+            assert!(cut.cut());
+            // It is over with one token, and nothing comes after that.
+            let nodes = nodes(&cut);
+            assert!(nodes > most && nodes <= most + 200, "{nodes} of {most}");
+            assert_eq!(cut.page().title, "Marks");
+            assert_eq!(hrefs(&cut.page()), ["https://shop.example/first"]);
+            assert!(!cut.page().text.contains("last"));
+        }
+
+        // With many attributes on each it is those that are too many.
+        let page = format!(
+            "{before}{}{}",
+            tags(" b c d e f g h i"),
+            "<p>x".repeat(5000)
+        );
+        let cut = parse(&page);
+        assert!(cut.cut());
+        assert!(nodes(&cut) < MIN_TREE);
+        let attributes = attributes(&cut);
+        assert!(attributes > MIN_TREE && attributes <= MIN_TREE + 1000);
+
+        let closed = "</b>".repeat(100);
+        let list: Vec<String> = (0..300)
+            .map(|n| format!("<li><b id=\"p{n}\" class=\"name\">Title<b> {n}</li>"))
+            .collect();
+        for whole in [
+            format!("{before}{}{closed}{}<p>last", tags(""), "<p>x".repeat(5000)),
+            format!("<ul>{}</ul>last", list.concat()),
+            "<p>".repeat(5000),
+            "<table><td>last".to_owned(),
+            "x".to_owned(),
+        ] {
+            let document = parse(&whole);
+            assert!(!document.cut(), "{} nodes", nodes(&document));
+            assert_eq!(document.tree().html(), Html::parse_document(&whole).html());
+        }
     }
 
     /// F147's bound as shipped: `Document::parse` stops the parse of a page

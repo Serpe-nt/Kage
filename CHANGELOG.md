@@ -122,6 +122,10 @@ version's date is the day, in UTC, its tag was made.
   extracted reached the most an extraction holds.
   **Going back to an earlier release:** it does not know the value and
   answers `extract: null` for a stored result that has it.
+- **A parse stops once its tree outgrows the page**: when it holds more
+  nodes, or more attributes, than the page has bytes (a hundred thousand in
+  a shorter page). `extract.truncated: "parse_time"` says so, as for a
+  parse that has had its time.
 - **A table's short rows stay short in markdown.** The header is as wide as
   the widest row, as before; a shorter row is no longer filled up with empty
   cells, which GFM allows and every reader of it shows the same.

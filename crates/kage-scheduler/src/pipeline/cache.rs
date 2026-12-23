@@ -50,7 +50,7 @@ fn young_enough(cached_at: DateTime<Utc>, ttl: Duration, now: DateTime<Utc>) -> 
 /// whole (never a block, a failure, a refused redirect, an error status or
 /// a body cut at `max_body_bytes`, F122) and whose reading, when there was
 /// one, found more than next to nothing of a whole document (`partial`: it
-/// was thin, or its parse stopped at its time, F147).
+/// was thin, or its parse stopped before its end, F147).
 fn worth_keeping(record: &FetchRecord, partial: bool) -> bool {
     record.outcome.is_success()
         && record
