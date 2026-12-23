@@ -2172,7 +2172,16 @@ of a stream and keep the profile and its id (the review of #115 did, with
   buttons (a button counts only if it submits no form and leads nowhere;
   a `dialog` element counts as a container only where its text says
   "cookie"; words that two buttons of one dialog say are neither's; a
-  settings button alone is no dialog). A dialog and its controls are
+  settings button alone is no dialog). A refusal of the fallback that is
+  one word ("Decline") does not say what it refuses: it is pressed only
+  where the text of its dialog says "cookie" and something in the dialog
+  accepts, in the words of the file; else the dialog is left (`no_control`,
+  `layer` 1) and its settings stay closed (F332).
+  The persona may go on to another dialog in view: it presses a refusal
+  there, or opens the settings there unless the first dialog with an
+  acceptance in view, or the first with a settings button beside one, has
+  a refusal.
+  A dialog and its controls are
   clicked only in the viewport, where the hand reaches them without a
   scroll: a notice further down the page is answered once the persona has
   scrolled to it, one that shows before its controls is looked at again
