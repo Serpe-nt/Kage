@@ -16,8 +16,8 @@
 //! connector layer picks it up when wreq asks it to connect, and keeps it
 //! in a second task-local around the connection attempt, where the session
 //! cache finds it. The session cache is wreq's own LRU cache behind the
-//! wrapper, so session resumption behaves exactly as it does without the
-//! hook.
+//! wrapper, which hands wreq only sessions that the handshake will offer
+//! ([`TimedSessionCache`]).
 //!
 //! What the phases mean on this path:
 //!
@@ -36,10 +36,11 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::time::Instant;
 use tower::{Layer, Service};
+use wreq::tls::TlsVersion;
 use wreq::tls::session::{Key, LruTlsSessionCache, TlsSession, TlsSessionCache};
 
 /// Sessions kept per host, the default of wreq's own cache.
@@ -192,7 +193,13 @@ where
 }
 
 /// wreq's own session cache, with a mark set whenever a handshake is about
-/// to start.
+/// to start, holding only sessions that the handshake will offer.
+///
+/// For a Firefox profile wreq leaves `session_ticket` out of the
+/// `ClientHello` whenever this cache returns a session, because
+/// `pre_shared_key` takes its place. BoringSSL then offers neither for a
+/// TLS 1.2 ticket or an expired session, and no Firefox sends such a hello
+/// (ADR 0017). Without a session the hello is that of a first visit.
 pub struct TimedSessionCache {
     inner: LruTlsSessionCache,
 }
@@ -213,15 +220,37 @@ impl Default for TimedSessionCache {
 
 impl TlsSessionCache for TimedSessionCache {
     fn put(&self, key: Key, session: TlsSession) {
-        self.inner.put(key, session);
+        if session.protocol_version() == TlsVersion::TLS_1_3 {
+            self.inner.put(key, session);
+        }
     }
 
     fn pop(&self, key: &Key) -> Option<TlsSession> {
         // wreq looks for a session to resume right before it starts the
         // handshake, inside the connection attempt.
         let _ = CONNECTING.try_with(|phases| phases.tls_started());
-        self.inner.pop(key)
+        // Each `pop` takes a session out, so this passes over the expired
+        // ones; the bound is for a server that gives two hosts one ticket,
+        // which wreq's cache then keeps for one of them.
+        (0..SESSIONS_PER_HOST)
+            .map_while(|_| self.inner.pop(key))
+            .find(|session| is_current(session.time(), session.timeout(), unix_now()))
     }
+}
+
+/// Seconds since the Unix epoch, as BoringSSL counts a session's age.
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+/// Whether BoringSSL will offer a session of `time` that lasts `timeout`
+/// seconds: neither expired nor from the future
+/// (`ssl_session_is_time_valid`).
+fn is_current(time: u64, timeout: u32, now: u64) -> bool {
+    now.checked_sub(time)
+        .is_some_and(|age| age < u64::from(timeout))
 }
 
 #[cfg(test)]
@@ -232,7 +261,16 @@ mod tests {
 
     use tower::{Layer, Service, service_fn};
 
-    use super::{CONNECTING, ConnectTimingLayer, ConnectionSetup, Phases, observe};
+    use super::{CONNECTING, ConnectTimingLayer, ConnectionSetup, Phases, is_current, observe};
+
+    #[test]
+    fn a_session_is_current_until_its_timeout_and_never_from_the_future() {
+        assert!(is_current(100, 60, 100));
+        assert!(is_current(100, 60, 159));
+        assert!(!is_current(100, 60, 160));
+        assert!(!is_current(100, 60, 99));
+        assert!(!is_current(100, 0, 100));
+    }
 
     /// A connector that takes `tunnel` to connect and, when `tls` is given,
     /// marks the handshake start the way the session cache does and then

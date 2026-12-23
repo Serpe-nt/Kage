@@ -115,6 +115,17 @@ impl EchoTls {
             http1_only: acceptor(&[b"http/1.1"], key)?,
         })
     }
+
+    /// The TLS side with a configuration of the caller's own, whatever the
+    /// host name: another TLS version or other session tickets than
+    /// [`EchoTls::from_pem`] sets.
+    pub fn from_config(config: ServerConfig) -> Self {
+        let acceptor = TlsAcceptor::from(Arc::new(config));
+        Self {
+            both: acceptor.clone(),
+            http1_only: acceptor,
+        }
+    }
 }
 
 /// A stream that first gives back bytes that were already read from it.
