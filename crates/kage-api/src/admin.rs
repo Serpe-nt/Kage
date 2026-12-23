@@ -268,9 +268,9 @@ pub(crate) struct PersonaAdminView {
     pub(crate) retired_at: Option<DateTime<Utc>>,
     /// Why it was retired.
     pub(crate) retire_reason: Option<String>,
-    /// The sites it stays away from now, by domain, each until its own
-    /// moment: what a site's refusal cost it. Only where one persona is
-    /// asked for by its id. A site it may go to is not listed, and neither
+    /// The hosts it stays away from now, by name, each until its own
+    /// moment: what a refusal there cost it. Only where one persona is
+    /// asked for by its id. A host it may go to is not listed, and neither
     /// this nor a cooldown's end changes `state`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) cooldowns: Option<Vec<PersonaCooldownView>>,
@@ -280,7 +280,7 @@ pub(crate) struct PersonaAdminView {
     pub(crate) fingerprint: Option<Value>,
 }
 
-/// A site a persona stays away from after a refusal.
+/// A host a persona stays away from after a refusal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub(crate) struct PersonaCooldownView {
     /// The host whose page refused the persona, in lower case: one of the
