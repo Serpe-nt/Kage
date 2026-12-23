@@ -4993,11 +4993,11 @@
         "type": "object",
         "properties": {
           "format": {
-            "description": "Paper size; default `a4`. Firefox ignores it, and `capture_notes` says so where it was `letter` (F340).",
+            "description": "Paper size; default `a4`. Firefox ignores it, and `capture_notes` always says so (F340).",
             "$ref": "#/components/schemas/PaperFormat"
           },
           "landscape": {
-            "description": "Landscape orientation; default false. Firefox ignores it, and `capture_notes` says so where it was true (F340).",
+            "description": "Landscape orientation; default false. Firefox ignores it, and `capture_notes` always says so (F340).",
             "type": "boolean"
           },
           "print_background": {

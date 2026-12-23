@@ -107,13 +107,13 @@ export type PaperFormat = z.infer<typeof PaperFormatSchema>;
 export const PdfOptionsSchema = z
   .strictObject({
     format: PaperFormatSchema.optional().describe(
-      'Paper size; default `a4`. Firefox ignores it, and `capture_notes` says so where it was `letter` (F340).',
+      'Paper size; default `a4`. Firefox ignores it, and `capture_notes` always says so (F340).',
     ),
     landscape: z
       .boolean()
       .optional()
       .describe(
-        'Landscape orientation; default false. Firefox ignores it, and `capture_notes` says so where it was true (F340).',
+        'Landscape orientation; default false. Firefox ignores it, and `capture_notes` always says so (F340).',
       ),
     print_background: z
       .boolean()

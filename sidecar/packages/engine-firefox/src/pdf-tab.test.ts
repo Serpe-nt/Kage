@@ -205,7 +205,7 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
   };
   const printed = async () => {
     // Outside of any request: a tab that may print says so first.
-    const why = await context.pdf().then(
+    const why = await context.pdf({}).then(
       () => '',
       (error: unknown) => (error as Error).message,
     );
@@ -565,7 +565,7 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
       const tabs = context as unknown as { goneTabsPrintNoMore(): Promise<boolean> };
       expect(await tabs.goneTabsPrintNoMore()).toBe(true);
       browser.opens();
-      await expect(context.pdf()).rejects.toThrow('is gone, and its page may still print');
+      await expect(context.pdf({})).rejects.toThrow('is gone, and its page may still print');
       expect(context.worn).toContain('is gone, and its page may still print');
     },
   );
@@ -620,12 +620,12 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
     await run(false, true);
     const raised = vi.fn(() => Promise.resolve());
     Object.assign(context.page, { bringToFront: raised });
-    await context.pdf().catch(() => undefined);
+    await context.pdf({}).catch(() => undefined);
     expect(raised).not.toHaveBeenCalled();
     // A dialog of the browser's may have the keyboard: the window has it back.
     expect(windows.times).toBe(1);
     browser.unreported = [{}];
-    await context.pdf().catch(() => undefined);
+    await context.pdf({}).catch(() => undefined);
     expect(raised).toHaveBeenCalledOnce();
     expect(windows.times).toBe(2);
   });
@@ -863,7 +863,7 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
     await run(false, false, 'job');
     await run(false, true, 'job');
     expect(context.worn).toBeNull();
-    await expect(context.pdf()).rejects.toMatchObject({ name: 'EngineError', sent: false });
+    await expect(context.pdf({})).rejects.toMatchObject({ name: 'EngineError', sent: false });
     expect(context.worn).toContain('a tab kept from before');
   });
 

@@ -383,7 +383,7 @@ probe's check").
 - `pageshow.persisted` is never true after back and forward: the driver
   turns the back-forward cache off (upstream's own list of what remains
   visible, row 106), and `camoufox.cfg` does too.
-- A printed PDF is always A4, portrait, with backgrounds (below).
+- A printed PDF has pages of the persona's screen, not of A4 (F340, below).
 - Every PNG a canvas exports carries a 16-byte `deBG` chunk that differs
   per browser session. A stock Firefox 152 writes it too: it is Firefox's
   own, not a mark of this build.
@@ -610,11 +610,21 @@ ends with the page before, or the blank tab, as its final page, and stops
 the load with its own end. A page whose whole body came is left alone,
 though the driver reports it as shown only 7 to 61 ms later (2026-12-20).
 
-Paper size and orientation of a PDF are the profile's (A4, portrait,
-backgrounds on): Firefox takes them from preferences, not per print, so
-the request's `format` and `landscape` are not honored on this engine.
-So is the file it prints into (`print_to_filename`, read when the browser
-starts): every print of a browser ends in the same file, a page's own
+A PDF's page is the persona's screen (F340): 1440 by 810 points for a
+screen of 1920 by 1080, whatever the paper preferences say. Camoufox gives
+the printing device the size of `screen.width` and `screen.height`, too. Of
+a page's own `@page` size a silent print takes the orientation alone, as
+Firefox's own code does. Backgrounds are always printed. So the request's
+`format`, `landscape` and `print_background: false` are not honored on this
+engine, and `capture_notes` of the result says so with every PDF
+(`options_ignored`). The PDF carries what Firefox prints on
+every page by default: the title and the address at the top, the page
+number and the date at the bottom (`print.print_header*` and
+`print.print_footer*`, which Kage leaves alone).
+
+The profile also names the file it prints into (`print_to_filename`, read
+when the browser starts): every print of a browser ends in the same file,
+a page's own
 `window.print()` too, which the profile prints silently, and it may land
 long after its page went. So the engine tells a print by two other things
 (F262). Firefox writes a print into a temporary file (`[0-9A-Z]{6}.tmp` in

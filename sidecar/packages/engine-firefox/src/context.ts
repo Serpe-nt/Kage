@@ -13,6 +13,7 @@ import type {
   NavigateRequest,
   NavigationError,
   PageResult,
+  PdfOptions,
   ScreenshotOptions,
   SelftestPage,
   SelftestRequest,
@@ -53,7 +54,7 @@ import { PageKeyEar } from './key-ear.js';
 import { keptTab, type OtherTab } from './other-tabs.js';
 import type { PageProcesses } from './page-processes.js';
 import { letGoOfError, letGoOfMessage, readInPage } from './page-reads.js';
-import { PdfPrinter, pressPrint } from './pdf-printer.js';
+import { PdfPrinter, ignoredPdfOptions, pressPrint } from './pdf-printer.js';
 import { READ_DOCUMENT_SIZE, isTooLarge, pictureOf, type PictureSize } from './picture-size.js';
 import { PRINT_DIR_LIMIT_BYTES, dropPrintDir, printDirBytes } from './print-dir.js';
 import { PrintWatch, endsWithin } from './print-watch.js';
@@ -910,10 +911,13 @@ export class FirefoxContext implements EngineContext, SessionDriver {
    * prints were not listened to from its first page on prints nothing
    * (F262), and the browser is replaced for the next request.
    *
-   * Paper size and orientation are the profile's (A4, portrait, with
-   * backgrounds): Firefox takes them from preferences, not per print.
+   * No option is followed: a page is as large as the persona's screen,
+   * with backgrounds, whatever is asked (F340). What was asked for and
+   * ignored is said.
    */
-  async pdf(): Promise<{ data: Buffer; sideEffects: SideEffect[] }> {
+  async pdf(
+    options: PdfOptions,
+  ): Promise<{ data: Buffer; sideEffects: SideEffect[]; ignored?: string }> {
     if (this.printer === null || this.spent !== null) {
       // A tab that did not close, for one, may print (F280).
       this.spent ??=
@@ -935,7 +939,11 @@ export class FirefoxContext implements EngineContext, SessionDriver {
       throw this.mayStillPrint();
     }
     const data = await this.printer.print();
-    return { data, sideEffects: ['beforeprint', 'afterprint'] };
+    return {
+      data,
+      sideEffects: ['beforeprint', 'afterprint'],
+      ignored: ignoredPdfOptions(options),
+    };
   }
 
   /**
