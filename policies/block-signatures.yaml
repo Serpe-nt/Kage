@@ -23,7 +23,8 @@
 # `max_body_bytes`), a rule that needs a count the missing part could change
 # abstains (F88): "almost no text" is known of a whole page only. A pattern
 # that would match only in the missing part is not found, and `not` of it
-# holds.
+# holds. A browser's page is judged before it is cut to the request's limit
+# (spec §12 names the exceptions).
 #
 # What a match means for the scheduler is part of the rule. Each of these
 # defaults to what the outcome implies (spec §6.3, §8.1, §8.3) and can be

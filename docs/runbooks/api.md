@@ -271,10 +271,16 @@ leaves either out.
   nested hundreds of thousands of elements deep), or once its tree held
   more nodes or attributes than the page has bytes (a hundred thousand in
   a shorter page). Neither is kept in the cache. Ask again with a higher
-  `max_body_bytes` when the end of the page matters. Kage may not recognise
-  a block page that the limit cuts: a wall that only its little text gives
-  away is then judged by its status alone, and is `ok` with a status 200
-  (F88).
+  `max_body_bytes` when the end of the page matters. At levels 2 and 3 a
+  page is judged before it is cut to your limit, so a small one hides no
+  block page. A small one saves no memory there either: Kage reads the
+  document up to the operator's limit, as it does without a limit of
+  yours, and lets go of the rest once it is judged. The counts in
+  `block.evidence` are of what was judged. Three requests are judged by
+  the first part only: one at level 0 or 1, one with `raw` in `include`,
+  and a flow with a step that captures a page. There Kage may not recognise a block page that the
+  limit cuts: a wall that only its little text gives away is judged by its
+  status alone, and is `ok` with a status 200 (F88).
   `extract.truncated: "extract_size"` says what is extracted reached the
   most an extraction holds.
 - The markdown says what the page says: marks in the text are escaped, so

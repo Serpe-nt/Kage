@@ -1451,8 +1451,9 @@ one job's, begun once and ended once (QA round three's flows-03).
 - **Capture.** Status, final URL, HTTP version, response headers, the
   decoded body up to `http.max_body_bytes` (default 10 MB; a request may
   ask for less, never for more, and the limit is the same at every level:
-  a browser's navigation and flow are sent it, at most the sidecar
-  contract's 100 MB, QA round three extract-07; a flag says when it was
+  a browser's document is judged by what the operator's limit lets in, at
+  most the sidecar contract's 100 MB, and cut to the request's after the
+  verdict, F88, §12, QA round three extract-07; a flag says when it was
   cut: `truncated` of the result and of its attempt, at every level,
   where a browser's document cut at the limit counts as its body, F122;
   a cut that falls inside a character ends the text at the last whole
@@ -1861,8 +1862,9 @@ the answer, refused on a still visit; `behavior.consent` of the page's
 report, what was seen and answered, absent when nothing was asked and
 from an older sidecar, §10.4). The request schemas are strict: a
 sidecar of before 1.9.0 answers `400` to a flow, since Kage always names
-`max_body_bytes` (the job's, else the operator's), so sidecars and Kage
-are upgraded together. F53 added the documents a page's tab asked for
+`max_body_bytes` (the operator's, or the job's where a step captures a
+page or the body is kept as it was sent, §12), so sidecars and Kage are
+upgraded together. F53 added the documents a page's tab asked for
 (1.11.0: `documents`, `documents_truncated` and `documents_unanswered`,
 the places of those no answer came for, of a page result, §14; and `backs`
 of an entry whose page held no such link says how far it had gone back,
@@ -3351,9 +3353,18 @@ tells then. With a 403 or 429 it is a `generic` block with the short
 cooldown, no longer the vendor's; with a 5xx it is the `generic` server
 error, without one; with any other status it is `ok` with `truncated:
 true`. A rule that a blocking status, a header or an interstitial bounds
-judges a cut body as it judges a whole one. The text a browser itself
-measures of the whole page, whatever is returned of it, is to take the
-place of the count on markup where there is one; no sidecar reports it yet.
+judges a cut body as it judges a whole one.
+
+At levels 2 and 3 a request's own `max_body_bytes` takes no part in the
+verdict: the sidecar is asked for the document up to the operator's
+`http.max_body_bytes`, the matchers judge that, and only then is it cut to
+the request's limit, byte for byte where the sidecar would have cut it.
+What is extracted, stored, cached and returned is that cut, and
+`truncated` speaks of the request's limit. The sidecar is still asked for
+no more than the request's limit, and the first part is judged, where the
+request captures the body as it was sent (`raw`) and where a step of a
+flow captures a page. Levels 0 and 1 judge what they download, which the
+request's limit bounds.
 
 On the browser path, a detected interstitial is given up to
 `browser.challenge_wait_ms` (default 15 s) to self-resolve with behavior

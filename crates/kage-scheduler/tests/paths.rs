@@ -1456,6 +1456,75 @@ async fn a_page_cut_in_its_head_is_not_judged_blank() {
     lab.shut_down().await;
 }
 
+/// F88, second step: a browser's document is judged by all of it the
+/// operator lets in, whatever the caller keeps, and the caller has their
+/// own cut of it. A captcha wall cut before its widget, or behind it, is the
+/// wall; a page with little text at its start and much of it later is a
+/// page. Where the body as it was sent is captured too, the sidecar cuts as
+/// the caller asks, and the verdict is the first part's.
+#[tokio::test]
+async fn a_callers_small_limit_does_not_hide_a_wall_from_the_verdict() {
+    let mut lab = Lab::start(3, 163, FAST).await;
+    let wall = "<html><head><title>Are you a robot?</title></head><body>\
+        <h1>Please confirm you are not a robot</h1><div class=\"g-recaptcha\" data-sitekey=\"k\">\
+        </div><p>We have noticed unusual activity from your network.</p></body></html>";
+    let html = json!([{ "name": "content-type", "value": "text/html; charset=utf-8" }]);
+    let served = |document: &str| json!({ "headers": html, "dom_html": document });
+    let small = |path: &str, bytes: u64| FetchOrder {
+        max_body_bytes: Some(bytes),
+        max_retries: Some(0),
+        ..get(path)
+    };
+    let good = article("The shop").replacen(
+        "<body>",
+        "<body><div class=\"g-recaptcha\" data-size=\"invisible\"></div>",
+        1,
+    );
+    let to = good.find("invisible").unwrap() + 12;
+    lab.chromium.with(|sidecar| {
+        for document in [&good, wall, wall] {
+            sidecar.next_pages.push_back(served(document));
+        }
+    });
+
+    let page = lab
+        .pipeline
+        .fetch(small("/shop", u64::try_from(to).unwrap()))
+        .await
+        .unwrap();
+    assert_eq!(page.outcome, Outcome::Ok, "{:?}", page.reason);
+    let last = page.last.as_ref().unwrap();
+    assert!(last.body_cut());
+    assert_eq!(
+        last.page.as_ref().unwrap().dom_html.as_deref(),
+        Some(&good[..to])
+    );
+    for bytes in [60, 180] {
+        let report = lab.pipeline.fetch(small("/wall", bytes)).await.unwrap();
+        assert_eq!(report.outcome, Outcome::Captcha, "{bytes}: {report:?}");
+        let page = report.last.as_ref().unwrap().page.as_ref().unwrap();
+        let kept = usize::try_from(bytes).unwrap();
+        assert_eq!(page.dom_html.as_deref(), Some(&wall[..kept]));
+        assert!(page.dom_truncated);
+    }
+
+    lab.chromium.with(|sidecar| {
+        let mut cut = served(&wall[..60]);
+        cut["dom_truncated"] = json!(true);
+        sidecar.next_pages.push_back(cut);
+    });
+    let mut raw = small("/raw", 60);
+    raw.capture.raw = true;
+    let report = lab.pipeline.fetch(raw).await.unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    let asked = lab.chromium.with(|sidecar| {
+        let asked = |page: &serde_json::Value| page["max_body_bytes"].clone();
+        sidecar.navigated.iter().map(asked).collect::<Vec<_>>()
+    });
+    assert_eq!(asked, [10_000_000, 10_000_000, 10_000_000, 60]);
+    lab.shut_down().await;
+}
+
 /// F166 (QA round two, http-02): a site's level 0 traffic leaves through
 /// that site's one plain exit. A plain client's redirect to another site is
 /// asked for from the other site's own exit (its scout's proxy here), never

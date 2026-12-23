@@ -239,6 +239,26 @@ describe('text and header helpers', () => {
     expect(truncateText('a\ud83dz', 4)).toEqual({ text: 'a\ufffd', truncated: true });
   });
 
+  it('cuts a document where Kage cuts one it judged whole', async () => {
+    // Kage's own cut (`keep_only` of kage-scheduler) is held to the same table.
+    const table = new URL('../../../../tests/fixtures/document-cuts.json', import.meta.url);
+    const rows = JSON.parse(await readFile(table, 'utf8')) as {
+      what: string;
+      html: string;
+      kept_bytes: number[];
+    }[];
+    expect(rows.length).toBeGreaterThan(5);
+    for (const { what, html, kept_bytes } of rows) {
+      const bytes = Buffer.from(html, 'utf8');
+      for (const [most, kept] of kept_bytes.entries()) {
+        expect(truncateText(html, most), `${what} at ${String(most)}`).toEqual({
+          text: bytes.subarray(0, kept).toString('utf8'),
+          truncated: kept < bytes.byteLength,
+        });
+      }
+    }
+  });
+
   it('lower-cases header names, keeps order and repeats, and finds a value', () => {
     const headers = toHeaders([
       { name: 'Content-Type', value: 'text/html' },

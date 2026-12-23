@@ -19,7 +19,7 @@ use kage_core::outcome::Outcome;
 use kage_core::schedule::breaker::BreakerRules;
 use kage_core::schedule::queue::Priority;
 use kage_scheduler::pipeline::attempt_seed;
-use kage_scheduler::{Backend, Capture, FetchOrder, FlowPlan, JobFetch, Keep};
+use kage_scheduler::{Backend, Capture, FetchOrder, FetchReport, FlowPlan, JobFetch, Keep};
 use serde_json::{Value, json};
 
 /// Every request goes to the browser.
@@ -304,19 +304,21 @@ async fn a_request_may_slow_a_flow_down_but_never_below_the_policys_dwell() {
     lab.shut_down().await;
 }
 
-/// QA round three's extract-04 and extract-07: a flow's pages are kept up
-/// to a bound the sidecar is asked for with the flow, the job's when it
-/// names one, else the operator's `http.max_body_bytes`: `flow_for` never
-/// sends none.
+/// QA round three's extract-04 and extract-07, and F88: a flow's pages are
+/// kept up to the job's bound when it names one, else the operator's
+/// `http.max_body_bytes`. The sidecar is never sent none: the operator's
+/// where only the last page is captured, which is judged by it and then cut
+/// to the job's, and the job's where a step or the body as it was sent is.
 #[tokio::test]
-async fn a_flow_asks_the_sidecar_to_keep_its_pages_up_to_the_jobs_bound() {
+async fn a_flows_pages_are_kept_up_to_the_jobs_bound() {
     let mut lab = Lab::start(1, 149, BROWSER_FAST).await;
-    let bounded = FetchOrder {
-        max_body_bytes: Some(1_000),
-        ..flow(&json!([{ "action": "goto", "url": site("/start") }]))
+    let bounded = |steps: &Value| FetchOrder {
+        max_body_bytes: Some(100),
+        ..flow(steps)
     };
+    let goto = json!({ "action": "goto", "url": site("/start") });
 
-    let report = lab.pipeline.fetch(bounded).await.unwrap();
+    let report = lab.pipeline.fetch(bounded(&json!([goto]))).await.unwrap();
     let unbounded = lab
         .pipeline
         .fetch(flow(&json!([{ "action": "goto", "url": site("/start") }])))
@@ -325,9 +327,41 @@ async fn a_flow_asks_the_sidecar_to_keep_its_pages_up_to_the_jobs_bound() {
 
     assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
     assert_eq!(unbounded.outcome, Outcome::Ok, "{:?}", unbounded.reason);
+    let kept = |report: &FetchReport| {
+        let last = report.last.as_ref().unwrap();
+        let page = last.page.as_ref().unwrap();
+        (page.dom_html.clone().unwrap(), last.body_cut())
+    };
+    let (whole, cut) = kept(&unbounded);
+    assert!(whole.len() > 100 && !cut);
+    assert_eq!(kept(&report), (whole[..100].to_owned(), true));
+
+    let captures = bounded(&json!([goto, { "action": "extract", "capture": document() }]));
+    lab.pipeline.fetch(captures).await.unwrap();
+    let mut raw = bounded(&json!([goto]));
+    raw.capture.raw = true;
+    lab.pipeline.fetch(raw).await.unwrap();
     let flows = lab.chromium.with(|sidecar| sidecar.flows.clone());
     let asked: Vec<&Value> = flows.iter().map(|asked| &asked["max_body_bytes"]).collect();
-    assert_eq!(asked, [&json!(1_000), &json!(10_000_000)]);
+    assert_eq!(asked, [10_000_000, 10_000_000, 100, 100]);
+
+    // A last page that is a wall is one, though the job keeps less of it
+    // than says so.
+    let wall = format!(
+        "<html><head><title>Are you a robot?</title></head><body>{}\
+         <div class=\"g-recaptcha\" data-sitekey=\"k\"></div></body></html>",
+        "<p></p>".repeat(20)
+    );
+    lab.chromium.with(|sidecar| {
+        sidecar
+            .next_flows
+            .push_back(json!({ "final": { "dom_html": wall } }));
+    });
+    let mut walled = bounded(&json!([goto]));
+    walled.max_retries = Some(0);
+    let walled = lab.pipeline.fetch(walled).await.unwrap();
+    assert_eq!(walled.outcome, Outcome::Captcha, "{:?}", walled.reason);
+    assert_eq!(kept(&walled), (wall[..100].to_owned(), true));
     lab.shut_down().await;
 }
 

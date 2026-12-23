@@ -663,6 +663,10 @@ pub struct AttemptJob {
     pub wait: Wait,
     /// The largest body kept.
     pub max_body_bytes: Option<u64>,
+    /// How much of a document a browser hands over to be judged, where that
+    /// is more than is kept: it is cut to `max_body_bytes` after the
+    /// verdict ([`handed_over`], F88).
+    pub judged_bytes: Option<u64>,
     /// Who says whether a redirect's target may be asked for (http path,
     /// F53); `None` for the SSRF guard alone. A browser follows by itself:
     /// where it was led is judged after the fact.
@@ -1445,7 +1449,7 @@ pub fn navigation_for(
         },
         challenge_wait_ms: Some(browser.challenge_wait_ms),
         dwell_ms: u64::try_from(stays.as_millis()).ok(),
-        max_body_bytes: job.max_body_bytes,
+        max_body_bytes: handed_over(job),
         tab: job.tab.clone(),
         timeout_ms: u64::try_from(job.timeout.as_millis()).ok(),
         url: job.url.to_string(),
@@ -1494,7 +1498,7 @@ pub fn flow_for(
             ..job.capture.clone()
         },
         timeout_ms: Some(millis(job.timeout)),
-        max_body_bytes: job.max_body_bytes,
+        max_body_bytes: handed_over(job),
     };
     // A flow scrolls where its steps say; the entry is a typed navigation.
     let _ = browser;
@@ -1508,6 +1512,44 @@ pub fn flow_for(
         seed: job.seed,
     };
     (request, applied)
+}
+
+/// How much of its bodies a browser attempt asks the sidecar for: what is
+/// to be judged of the document, which [`keep_only`] cuts to what is kept.
+///
+/// It is what is kept, and the verdict that of the first part, where the
+/// attempt captures the body as the site sent it (the sidecar's own cut of
+/// one cannot be made again here: it is written without its byte order
+/// mark), and where a step of a flow captures a page (the pages of a flow
+/// come in one answer of bounded size, and a step's is judged later).
+pub fn handed_over(job: &AttemptJob) -> Option<u64> {
+    let captures = |action: &FlowAction| matches!(action, FlowAction::Extract { .. });
+    let as_kept = job.capture.raw
+        || job
+            .flow
+            .as_ref()
+            .is_some_and(|flow| flow.actions.iter().any(captures));
+    job.judged_bytes
+        .filter(|_| !as_kept)
+        .max(job.max_body_bytes)
+}
+
+/// Cuts the document of a page to at most `most` bytes, never inside a
+/// character: what the sidecar gives when it is asked for no more (its
+/// `truncateText`). Lets go of the rest.
+fn keep_only(page: &mut PageResult, most: Option<u64>) {
+    let most = most.map_or(usize::MAX, |most| {
+        usize::try_from(most).unwrap_or(usize::MAX)
+    });
+    if let Some(document) = page
+        .dom_html
+        .as_mut()
+        .filter(|document| document.len() > most)
+    {
+        document.truncate(document.floor_char_boundary(most));
+        document.shrink_to_fit();
+        page.dom_truncated = true;
+    }
 }
 
 /// What a navigation waits for when the request does not say: the load
@@ -2836,6 +2878,8 @@ impl PathExecutor {
         }
         let failure = page_failure(&page);
         let mut classification = self.verdicts.judge_page(&page);
+        // Judged by all that came; everything after this has what is kept.
+        keep_only(&mut page, job.max_body_bytes);
         let mut reason = failure
             .as_ref()
             .filter(|_| !classification.outcome.is_block())
@@ -3136,8 +3180,8 @@ mod tests {
     use super::{
         AttemptOutput, BehaviorWish, NAMES_AT_ONCE, NAMES_WITHIN, PathExecutor, Reached,
         behavior_for, blame_the_proxy, denied_by_forwarder, draw_dwell, entry_from, hosts_of,
-        judge_fetched, judged_names, observed_refusal, origin_of, reached_of, refused_script,
-        step_failure, unanswered, whose_failure,
+        judge_fetched, judged_names, keep_only, observed_refusal, origin_of, reached_of,
+        refused_script, step_failure, unanswered, whose_failure,
     };
     use crate::forwarder::{Caller, Denials, PlainRoute};
 
@@ -4939,6 +4983,66 @@ mod tests {
             "{:?}",
             output.classification.evidence
         );
+    }
+
+    /// F88: the document kept after the verdict is the one the sidecar gives
+    /// when it is asked for no more, wherever the cut falls. The sidecar's
+    /// own cut is held to the same table by its tests.
+    #[test]
+    fn a_document_is_cut_as_the_sidecar_cuts_it() {
+        #[derive(serde::Deserialize)]
+        struct Row {
+            what: String,
+            html: String,
+            kept_bytes: Vec<usize>,
+        }
+        let table = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/document-cuts.json"
+        );
+        let rows: Vec<Row> =
+            serde_json::from_str(&std::fs::read_to_string(table).unwrap()).unwrap();
+        assert!(rows.len() > 5);
+        let examples: serde_json::Value = serde_json::from_str(EXAMPLES_JSON).unwrap();
+        let page = |document: &str, truncated: bool| {
+            let mut page: PageResult =
+                serde_json::from_value(examples["PageResult"][0].clone()).unwrap();
+            page.dom_html = Some(document.to_owned());
+            page.dom_truncated = truncated;
+            page
+        };
+        for Row {
+            what,
+            html,
+            kept_bytes,
+        } in rows
+        {
+            for (most, kept) in kept_bytes.iter().enumerate() {
+                let expected = page(&html[..*kept], *kept < html.len());
+                let limit = Some(u64::try_from(most).unwrap());
+                let mut whole = page(&html, false);
+                keep_only(&mut whole, limit);
+                assert_eq!(whole, expected, "{what} at {most}");
+                // One the sidecar had cut further on already.
+                for further in &kept_bytes[most..] {
+                    let mut cut = page(&html[..*further], *further < html.len());
+                    keep_only(&mut cut, limit);
+                    assert_eq!(cut, expected, "{what} at {most}, after {further}");
+                }
+            }
+            let mut unbounded = page(&html, false);
+            keep_only(&mut unbounded, None);
+            assert_eq!(unbounded, page(&html, false), "{what}");
+        }
+        // The rest is let go of, not only hidden.
+        let mut long = page(&"a".repeat(1_000_000), false);
+        keep_only(&mut long, Some(10));
+        assert!(long.dom_html.unwrap().capacity() < 1_000);
+        // A page of which no document came has none to cut.
+        let mut bare = page("", false);
+        bare.dom_html = None;
+        keep_only(&mut bare, Some(0));
+        assert_eq!((bare.dom_html, bare.dom_truncated), (None, false));
     }
 
     /// F181 (QA round two's ssrf-07): a browser's chain one redirect longer

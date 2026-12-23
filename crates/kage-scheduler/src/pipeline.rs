@@ -2820,6 +2820,7 @@ impl Pipeline {
             capture: course.order.capture.clone(),
             wait: course.order.wait.clone(),
             max_body_bytes: Some(self.body_limit(course.order.max_body_bytes)),
+            judged_bytes: Some(self.body_limit(None)),
             hop_rules: self.hop_rules(course, Some(persona.id)),
             flow: course.order.flow.clone(),
             arrival: arrival_of(course, dispatch.render),

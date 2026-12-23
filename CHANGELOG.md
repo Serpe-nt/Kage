@@ -329,13 +329,22 @@ version's date is the day, in UTC, its tag was made.
   text was judged a blank page, a captcha wall or a consent wall, which
   cooled its persona. The rules that count (visible text, body bytes,
   shown frames) now abstain on a cut body where the missing part could
-  change their answer. A wall with a status 200 that only its little text
+  change their answer. Where the cut part is what is judged (the next
+  entry says where), a wall with a status 200 that only its little text
   gives away is therefore `ok` with `truncated: true` when a caller asks
   for fewer bytes than the wall has, and one with a 403 or 429 is a
   `generic` block with the short cooldown instead of the vendor's. The
   signature file's `settings.max_body_bytes` (16 MiB as shipped) bounds
   only what the patterns scan; the counts are of the whole body. A page
   that was neither cut nor longer than that is judged as before.
+- **A caller's small `max_body_bytes` hides no block page at levels 2 and 3
+  (F88).** The browser's document is judged by what the operator's
+  `http.max_body_bytes` lets in, and cut to the request's limit after the
+  verdict. The answer, its extraction and what is stored are the same cut
+  as before, and `truncated` still speaks of the request's limit. While
+  such a page is read, Kage holds as much of it as for a request without a
+  limit. As before, a request with `raw`, a flow with a step that captures
+  a page, and levels 0 and 1 are judged by the part that was asked for.
 - **A page whose document holds half a character pair is read at levels 2
   and 3.** A script can write one, and Kage could not read the sidecar's
   answer that held it unless the document was cut. It is U+FFFD now, as it

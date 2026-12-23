@@ -3404,15 +3404,17 @@ every F number on 2026-12-21 corrected it:
      to the robots.txt scout is asked once more, past the caches on the way
      (`Cache-Control: no-cache`, `Pragma: no-cache`). Only that failing is
      unreachable. In the scout's browser the first `304` still is (F297).
-   - **F88 (first step done):**
+   - **F88 (done):**
      - Rules that count visible text, body bytes or shown frames abstain on
        a body that was cut, where the missing part could change the count.
      - `max_body_bytes` bounds the regex scan only.
-     - Accepted: a wall that only its little text gives away, cut by a
-       caller's own small cap, is `ok` at status 200 and a `generic` block
-       at 403 or 429 (spec §12).
-     - Still to come: the text the sidecar measures of the whole page,
-       preferred over the count on markup where there is one.
+     - At levels 2 and 3 a page is judged by what the operator's limit lets
+       in, and cut to the caller's `max_body_bytes` after the verdict. This
+       took the place of a text count by the sidecar.
+     - Accepted: at levels 0 and 1, with `raw`, and in a flow with a step
+       that captures a page, a wall that only its little text gives away,
+       cut by a caller's own small cap, is `ok` at status 200 and a
+       `generic` block at 403 or 429 (spec §12).
 4. **Wave 2, in work since 2026-12-22, merged after 2.2.0:**
    - The http path: F26 (its cache is used now, and lost at a restart) and
      F32.
