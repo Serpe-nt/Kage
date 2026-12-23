@@ -1077,6 +1077,14 @@ impl Pipeline {
         let known = if let Some(known) = known {
             known
         } else {
+            // Its caller would wait in vain for whoever reads the page: no
+            // scout asks for the file first (F285).
+            if let Some(first) = self.scheduler.out_past_wall(&self.work(course)).await? {
+                return Ok(Gate::Refused(Refused {
+                    reason: Refusal::NoPersona,
+                    retry_at: Some(first),
+                }));
+            }
             call.give_up_at = course.give_up_at;
             call.job = course.job;
             call.overflowed.clone_from(&course.overflowed);

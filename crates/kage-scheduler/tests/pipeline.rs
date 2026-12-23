@@ -18,16 +18,17 @@ use common::{
 };
 use kage_core::alert::AlertKind;
 use kage_core::domain::{BreakerState, Exit, Level, Render, RenderMode};
-use kage_core::ids::ProxyId;
+use kage_core::ids::{ProxyId, RequestId};
 use kage_core::outcome::Outcome;
 use kage_core::pacing::{Distribution, PacingProfile, Uniform};
+use kage_core::persona::place;
 use kage_core::policy::PacingRequest;
 use kage_core::schedule::politeness::Courtesy;
 use kage_core::schedule::queue::Priority;
 use kage_core::schedule::selection::Network;
 use kage_scheduler::pipeline::attempt_seed;
 use kage_scheduler::{
-    AttemptOutput, FetchOrder, JobFetch, PlainRoute, SchedulerError, Synchronous,
+    AttemptOutput, Backend as _, FetchOrder, JobFetch, PlainRoute, SchedulerError, Synchronous,
 };
 use url::Url;
 
@@ -926,6 +927,159 @@ async fn a_synchronous_fetch_that_outlasts_its_wall_time_runs_on() {
             .iter()
             .any(|record| record.request_id == request)
     );
+    world.shut_down().await;
+}
+
+/// F285: a synchronous fetch that no persona may read for before its wall
+/// time ends is refused at once, with the moment the first of them may:
+/// nothing is asked of the site, not even the file it is to keep to.
+#[tokio::test(start_paused = true)]
+async fn a_synchronous_fetch_nobody_may_read_for_in_time_is_refused_at_once() {
+    let rules = "defaults: { pacing: fast, active_hours: ignore }\n\
+                 domains:\n  shop.example: { robots: enforce }\n";
+    let page = || at(Level::Human, "https://shop.example/a");
+    let cooling = |world: &World, first: Span| {
+        let back = world.now() + first;
+        for number in 0..3 {
+            world
+                .backend
+                .with_domain_state(id(number), "shop.example", |state| {
+                    state.cooldown_until = Some(back + Span::hours(i64::from(number)));
+                });
+        }
+        back
+    };
+    let refused = async |world: &World| {
+        let asked = world.now();
+        let answer = world.pipeline.fetch_sync(page()).await.unwrap();
+        let Synchronous::Finished(report) = answer else {
+            panic!("it waits: {answer:?}");
+        };
+        assert_eq!(world.now(), asked);
+        assert_eq!(report.outcome, Outcome::ProviderError);
+        assert_eq!(report.reason.as_deref(), Some("no_persona"));
+        assert_eq!(report.attempts, []);
+        assert_eq!(world.script.urls(), Vec::<String>::new());
+        report.retry_at
+    };
+
+    // Everyone cools until just after the wall time.
+    let mut world = World::new(3, rules);
+    let back = cooling(&world, Span::seconds(181));
+    assert_eq!(refused(&world).await, Some(back));
+    world.shut_down().await;
+
+    // Nor does the site's scout, which is free, ask for the file
+    // afterwards, where it is only reported.
+    let mut world = World::new(
+        4,
+        "defaults: { pacing: fast, active_hours: ignore }\n\
+         domains:\n  shop.example: { robots: report }\n",
+    );
+    let chosen = world.now();
+    let scout = world.backend.set_scout("shop.example", id(3), chosen).await;
+    scout.unwrap();
+    let back = cooling(&world, Span::seconds(181));
+    assert_eq!(refused(&world).await, Some(back));
+    tokio::time::sleep(Duration::from_mins(20)).await;
+    assert_eq!(world.script.urls(), Vec::<String>::new());
+    world.shut_down().await;
+
+    // Everyone has read their day.
+    let mut world = World::new(3, rules);
+    let now = world.now();
+    let today = place::local_day(now, "Europe/Berlin");
+    for number in 0..3 {
+        world
+            .backend
+            .with_domain_state(id(number), "shop.example", |state| {
+                state.requests_today = u32::MAX;
+                state.counter_day = Some(today);
+            });
+    }
+    let midnight = place::next_local_midnight(now, "Europe/Berlin");
+    assert_eq!(refused(&world).await, Some(midnight));
+    world.shut_down().await;
+
+    // The first of them is back just before it ends: the fetch waits.
+    let mut world = World::new(
+        3,
+        "defaults: { pacing: fast, active_hours: ignore }\ndomains: {}\n",
+    );
+    let back = cooling(&world, Span::seconds(178));
+    let answer = world.pipeline.fetch_sync(page()).await.unwrap();
+    let Synchronous::Finished(report) = answer else {
+        panic!("it is read within the wall time: {answer:?}");
+    };
+    assert_eq!(report.outcome, Outcome::Ok);
+    assert_eq!(report.attempts[0].persona_id, Some(id(0)));
+    assert!(report.attempts[0].started_at >= back);
+    world.shut_down().await;
+}
+
+/// F285: a fetch that was blocked once waits for its retry as before, and
+/// is carried on as a job when nobody may make it in time.
+#[tokio::test(start_paused = true)]
+async fn a_retry_nobody_may_make_in_time_is_not_refused_at_once() {
+    let mut world = World::new(
+        2,
+        "defaults: { pacing: fast, active_hours: ignore }\ndomains: {}\n",
+    );
+    let back = world.now() + Span::minutes(5);
+    world
+        .backend
+        .with_domain_state(id(1), "shop.example", |state| {
+            state.cooldown_until = Some(back);
+        });
+    world.script.then(blocked(Outcome::Forbidden, 1.0));
+    let answer = world
+        .pipeline
+        .fetch_sync(at(Level::Human, "https://shop.example/a"))
+        .await
+        .unwrap();
+    let Synchronous::Overflowed(running) = answer else {
+        panic!("it is carried on: {answer:?}");
+    };
+    let JobFetch::Finished(report) = running.wait().await.unwrap() else {
+        panic!("it is read when the second persona is back");
+    };
+    assert_eq!(report.outcome, Outcome::Ok);
+    assert_eq!(report.attempts.len(), 2);
+    assert!(report.attempts[1].started_at >= back);
+    world.shut_down().await;
+}
+
+/// F285: nobody waits for a job's page: it is not refused, and waits as
+/// before.
+#[tokio::test(start_paused = true)]
+async fn a_jobs_page_nobody_may_read_yet_waits_as_before() {
+    let mut world = World::new(
+        2,
+        "defaults: { pacing: fast, active_hours: ignore }\ndomains: {}\n",
+    );
+    let back = world.now() + Span::minutes(30);
+    for number in 0..2 {
+        world
+            .backend
+            .with_domain_state(id(number), "shop.example", |state| {
+                state.cooldown_until = Some(back);
+            });
+    }
+    let (_keep, stop) = tokio::sync::watch::channel(false);
+    let order = FetchOrder {
+        priority: Priority::Job,
+        ..browser("https://shop.example/a")
+    };
+    let answer = world
+        .pipeline
+        .fetch_for_job(RequestId::new(), order, None, stop)
+        .await
+        .unwrap();
+    let JobFetch::Finished(report) = answer else {
+        panic!("it waits for them: {answer:?}");
+    };
+    assert_eq!(report.outcome, Outcome::Ok);
+    assert!(report.attempts[0].started_at >= back);
     world.shut_down().await;
 }
 

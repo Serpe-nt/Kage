@@ -170,6 +170,7 @@ fn work(domain: &str) -> Work {
         retry_pause: None,
         not_before: None,
         give_up_at: None,
+        wall_ends: None,
         gap_floor: None,
         plain: false,
         scout: false,
@@ -2429,6 +2430,224 @@ fn work_that_would_rather_be_refused_is_told_when_to_come_back() {
         }]
     );
     assert_eq!(planner.depth(Priority::Sync), 3);
+}
+
+/// F285: what a synchronous fetch is told while its two personas are kept
+/// from the site as `keep` says. The plan and the look before it agree.
+fn told(
+    views: Vec<PersonaView>,
+    now: DateTime<Utc>,
+    work: Work,
+    mut keep: impl FnMut(&mut PersonaDomainState),
+) -> Option<DateTime<Utc>> {
+    let mut sim = Sim::new(views);
+    sim.now = now;
+    for number in 0..2 {
+        keep(sim.state(id(number), "shop.test"));
+    }
+    let peeked = sim.planner.out_past_wall(now, &work, &sim.facts);
+    sim.submit(work);
+    let told = match sim.planner.plan(now, &sim.facts).as_slice() {
+        [] => None,
+        [
+            Decision::Refuse {
+                reason: Refusal::NoPersona,
+                retry_at,
+                ..
+            },
+        ] => Some(retry_at.unwrap()),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(peeked, told);
+    told
+}
+
+#[test]
+fn a_caller_is_told_at_once_when_nobody_may_read_before_its_wait_ends() {
+    let now = noon();
+    let wall = now + secs(180);
+    let waits = || Work {
+        wall_ends: Some(wall),
+        ..sync("shop.test")
+    };
+    // Both cool: the first of them decides, to the moment.
+    let cooling = |first: DateTime<Utc>, work: Work| {
+        told(personas(2), now, work, |state| {
+            let later = Duration::hours(if state.persona_id == id(0) { 0 } else { 5 });
+            state.cooldown_until = Some(first + later);
+        })
+    };
+    let after = wall + millis(1);
+    assert_eq!(cooling(after, waits()), Some(after));
+    assert_eq!(cooling(wall, waits()), None);
+    assert_eq!(cooling(wall - millis(1), waits()), None);
+    // Nobody waits for a job's page, and a scout's request is no caller's.
+    assert_eq!(cooling(after, sync("shop.test")), None);
+    assert_eq!(cooling(after, work("shop.test")), None);
+
+    // Both have read their day: the first of them reads after midnight.
+    let capped = |state: &mut PersonaDomainState| {
+        state.requests_today = brisk().daily_cap_per_persona_per_domain;
+        state.counter_day = Some(place::local_day(now, "Europe/Berlin"));
+    };
+    let midnight = place::next_local_midnight(now, "Europe/Berlin");
+    assert_eq!(told(personas(2), now, waits(), capped), Some(midnight));
+    // Just before midnight it waits.
+    let late = midnight - secs(60);
+    let until = Work {
+        wall_ends: Some(late + secs(180)),
+        ..sync("shop.test")
+    };
+    assert_eq!(told(personas(2), late, until, capped), None);
+
+    // One that may read keeps the fetch waiting, though it cannot now: here
+    // for the domain's one place.
+    let one_free = |state: &mut PersonaDomainState| {
+        if state.persona_id == id(0) {
+            state.cooldown_until = Some(after);
+        }
+    };
+    let mut busy = Sim::new(personas(2));
+    busy.takes = Box::new(|_| Duration::minutes(10));
+    busy.submit(Work {
+        pin: Some(id(1)),
+        ..sync("shop.test")
+    });
+    busy.settle();
+    one_free(busy.state(id(0), "shop.test"));
+    busy.submit(waits());
+    busy.settle();
+    assert_eq!(busy.refused, []);
+
+    // A session has its one persona.
+    let pinned = |persona| Work {
+        pin: Some(id(persona)),
+        ..waits()
+    };
+    let mut sim = Sim::new(personas(2));
+    one_free(sim.state(id(0), "shop.test"));
+    let ticket = sim.submit(pinned(0));
+    sim.settle();
+    assert_eq!(
+        sim.refused,
+        [(now, ticket, Refusal::NoPersona, Some(after))]
+    );
+}
+
+#[test]
+fn a_caller_waits_out_everything_but_a_cooling_and_the_daily_cap() {
+    // 03:00 in Berlin, where the personas sleep until the morning.
+    let night = Utc.with_ymd_and_hms(2026, 7, 14, 1, 0, 0).unwrap();
+    let wall = night + secs(180);
+    let waits = Work {
+        wall_ends: Some(wall),
+        active_hours: ActiveHoursMode::Enforce,
+        ..sync("shop.test")
+    };
+    assert_eq!(told(personas(2), night, waits.clone(), |_| ()), None);
+    // A cooling that ends within the wait, and then the night.
+    let short = |state: &mut PersonaDomainState| {
+        state.cooldown_until = Some(night + secs(10));
+    };
+    assert_eq!(told(personas(2), night, waits.clone(), short), None);
+    // One that outlasts it: the moment is that of the morning after it.
+    let long = |state: &mut PersonaDomainState| {
+        state.cooldown_until = Some(wall + secs(1));
+    };
+    let morning = personas(2)
+        .iter()
+        .map(|view| day::next_up(&view.seed, night, &view.timezone, &day_rules()))
+        .min();
+    assert_eq!(told(personas(2), night, waits.clone(), long), morning);
+
+    // The day they have read ends in the night: they read in the morning.
+    let day = noon();
+    let waits = Work {
+        wall_ends: Some(day + secs(180)),
+        ..waits
+    };
+    let capped = |state: &mut PersonaDomainState| {
+        state.requests_today = brisk().daily_cap_per_persona_per_domain;
+        state.counter_day = Some(place::local_day(day, "Europe/Berlin"));
+    };
+    let midnight = place::next_local_midnight(day, "Europe/Berlin");
+    let morning = personas(2)
+        .iter()
+        .map(|view| day::next_up(&view.seed, midnight, &view.timezone, &day_rules()))
+        .min();
+    assert!(morning > Some(midnight));
+    assert_eq!(told(personas(2), day, waits, capped), morning);
+}
+
+#[test]
+fn a_persona_whose_proxy_is_known_to_come_back_is_waited_for() {
+    let now = noon();
+    let wall = now + secs(180);
+    let back = |ready_at, own: Option<DateTime<Utc>>| {
+        let mut views = personas(2);
+        views[1].ready = false;
+        views[1].ready_at = ready_at;
+        let work = Work {
+            wall_ends: Some(wall),
+            ..sync("shop.test")
+        };
+        told(views, now, work, |state| {
+            state.cooldown_until = if state.persona_id == id(0) {
+                Some(now + Duration::hours(5))
+            } else {
+                own
+            };
+        })
+    };
+    let hours = |count| Some(now + Duration::hours(count));
+    // Within the wait, unless it cools as well.
+    assert_eq!(back(Some(now + secs(60)), None), None);
+    assert_eq!(back(Some(now + secs(60)), hours(2)), hours(2));
+    // After it: the first of the two is told.
+    assert_eq!(back(hours(3), None), hours(3));
+    assert_eq!(back(hours(6), None), hours(5));
+    // Nobody knows when: it may be back in time, unless it cools as well.
+    assert_eq!(back(None, None), None);
+    assert_eq!(back(None, hours(2)), hours(2));
+}
+
+#[test]
+fn what_else_refuses_a_caller_goes_before_the_end_of_its_wait() {
+    let now = noon();
+    let waits = Work {
+        wall_ends: Some(now + secs(180)),
+        ..sync("shop.test")
+    };
+    let mut sim = Sim::new(personas(1));
+    sim.state(id(0), "shop.test").cooldown_until = Some(now + Duration::hours(2));
+    let out = |sim: &mut Sim| sim.planner.out_past_wall(now, &waits, &sim.facts);
+    assert!(out(&mut sim).is_some());
+    sim.planner.set_stop(Some(Refusal::EgressUnsafe));
+    assert_eq!(out(&mut sim), None);
+    sim.planner.set_stop(None);
+    let mut breaker = DomainBreaker::closed("shop.test", now);
+    for _ in 0..sim.breaker.threshold {
+        breaker.record_block(now, &sim.breaker);
+    }
+    let paused_until = breaker.paused_until;
+    sim.facts.get_mut("shop.test").unwrap().breaker = Some(breaker);
+    assert_eq!(out(&mut sim), None);
+    let ticket = sim.submit(waits.clone());
+    sim.settle();
+    assert_eq!(
+        sim.refused,
+        [(now, ticket, Refusal::DomainPaused, paused_until)]
+    );
+    // Its pause is over, and its one trial is on its way.
+    let over = paused_until.unwrap() + secs(1);
+    let breaker = sim.facts.get_mut("shop.test").unwrap().breaker.as_mut();
+    breaker.unwrap().begin_trial(over);
+    let waits = Work {
+        wall_ends: Some(over + secs(180)),
+        ..sync("shop.test")
+    };
+    sim.state(id(0), "shop.test").cooldown_until = Some(over + Duration::hours(2));
+    assert_eq!(sim.planner.out_past_wall(over, &waits, &sim.facts), None);
 }
 
 // --- A job's visitors (spec §16.6, milestone M9) -------------------------

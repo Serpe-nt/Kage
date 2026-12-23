@@ -75,6 +75,16 @@ version's date is the day, in UTC, its tag was made.
   now. A login whose password really is empty can no longer be listed. A
   host with an `@` in it is refused as well: what stands before it is a
   credential, and hosts are shown and logged.
+- **A synchronous fetch that nobody may read for in time is refused at once
+  (F285).** When every persona that may take a `POST /v1/fetch` cools on the
+  site or has reached its daily cap there until after
+  `scheduler.sync_wall_time` (180 s), the answer is `provider_error`,
+  `no_persona`, with `retry_at`, the moment the first of them may read
+  again. No page is asked of the site, and the fetch counts as a page of
+  the key's day as before. One that was blocked once still waits for its
+  retry. Until now it waited the whole 180 s and was then
+  carried on as a job (`202`). **Send work that may wait that long as a
+  job:** the pages of a job, a batch or a crawl wait as they did.
 
 ### Fixed
 

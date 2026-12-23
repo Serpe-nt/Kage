@@ -969,6 +969,8 @@ struct Course {
     /// Says once a synchronous fetch outlasted its wall time: it is carried
     /// on as a job and waits where a job waits.
     overflowed: Option<Overflow>,
+    /// When a synchronous fetch outlasts its wall time.
+    wall_ends: Option<DateTime<Utc>>,
     /// The site the page belongs to: its registrable domain.
     site: String,
     /// The site's scout, which reads none of its pages.
@@ -1214,6 +1216,7 @@ impl Pipeline {
         order: FetchOrder,
     ) -> Result<Synchronous, SchedulerError> {
         let wall = self.settings.sync_wall_time;
+        let wall_ends = self.later_by(wall);
         let pipeline = self.clone();
         let (overflow, overflowed) = tokio::sync::watch::channel(false);
         // Said once the fetch is carried on as a job and the job is
@@ -1230,6 +1233,7 @@ impl Pipeline {
             async move {
                 let mut course = pipeline.begin(request, order, None, None).await?;
                 course.overflowed = Some(overflowed);
+                course.wall_ends = wall_ends;
                 let ran = Box::pin(pipeline.run(course, Some(stopping))).await;
                 note_ending(&ran);
                 ran
@@ -1312,6 +1316,7 @@ impl Pipeline {
 
     /// Resolves what a request is under the policies in force, and stores
     /// it.
+    #[allow(clippy::too_many_lines)] // One request, every field of its course.
     async fn begin(
         &self,
         id: RequestId,
@@ -1417,6 +1422,7 @@ impl Pipeline {
             give_up_at,
             job: false,
             overflowed: None,
+            wall_ends: None,
             site,
             site_scout,
             robots_due: Vec::new(),
@@ -1765,7 +1771,7 @@ impl Pipeline {
     /// the reason.
     async fn refused(
         &self,
-        course: Course,
+        mut course: Course,
         refused: &crate::scheduler::Refused,
     ) -> Result<Ran, SchedulerError> {
         course.count_refusal(refused.reason.as_str());
@@ -1780,6 +1786,16 @@ impl Pipeline {
             }));
         }
         let (outcome, reason) = if course.attempts.is_empty() {
+            // Nobody may read there for a while: nothing is asked of the
+            // site, and its robots.txt can wait for a fetch that is made
+            // (F285).
+            if refused.reason == Refusal::NoPersona
+                && course
+                    .wall_ends
+                    .is_some_and(|wall| refused.retry_at > Some(wall))
+            {
+                course.robots_due.clear();
+            }
             (
                 Outcome::ProviderError,
                 Some(refused.reason.as_str().to_owned()),
@@ -2411,6 +2427,9 @@ impl Pipeline {
                 let patience = chrono::Duration::from_std(patience).ok()?;
                 self.now().checked_add_signed(patience)
             }),
+            // Refused at once is a fetch that asked nothing of the site; one
+            // that tried waits for its retry as it did.
+            wall_ends: course.wall_ends.filter(|_| course.attempts.is_empty()),
             plain: order.level == Level::Plain,
             scout: order.scout,
             legs,

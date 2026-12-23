@@ -844,20 +844,17 @@ async fn a_synchronous_fetch_whose_caller_hangs_up_leaves_the_queue() {
 
 #[tokio::test(start_paused = true)]
 async fn a_carried_fetch_nobody_can_serve_within_a_jobs_patience_is_told_when() {
-    // F130 (sched-08): every persona cools on the site for two hours. A
-    // synchronous fetch waits its wall time and is carried on as a job;
-    // as a job's page it is told when somebody can read it, so that its
-    // job says `paused` with the reason and the moment, instead of
-    // `running` for as long as it waits.
-    let mut world = World::with(2, false, DEFAULT_DOMAINS, &[]);
-    let back = world.now() + Span::hours(2);
-    for number in 0..2 {
-        world
-            .backend
-            .with_domain_state(common::id(number), "cool.example", |state| {
-                state.cooldown_until = Some(back);
-            });
-    }
+    // F130 (sched-08): every persona sleeps for hours yet, on a site that
+    // is read by day only. A synchronous fetch waits its wall time and is
+    // carried on as a job; as a job's page it is told when somebody can
+    // read it, so that its job says `paused` with the reason and the
+    // moment, instead of `running` for as long as it waits. (Personas that
+    // cool, or have read their day, are told of at once: F285.)
+    let rules = "defaults: { active_hours: enforce }\ndomains: {}\n";
+    let mut world = World::with(2, false, rules, &[]);
+    // From noon in Berlin to three in the night.
+    tokio::time::sleep(Duration::from_hours(15)).await;
+    let asked = world.now();
     let Synchronous::Overflowed(running) = world
         .pipeline
         .fetch_sync(sync_page("https://cool.example/a"))
@@ -873,10 +870,44 @@ async fn a_carried_fetch_nobody_can_serve_within_a_jobs_patience_is_told_when() 
     let waiting = deferred(waiting);
     assert_eq!(waiting.reason, Refusal::NoPersona);
     assert!(!waiting.alone);
-    assert_eq!(waiting.retry_at, Some(back));
+    let up = waiting.retry_at.unwrap() - asked;
+    assert!(up > Span::hours(1) && up < Span::hours(12), "{up}");
     assert_eq!(world.scheduler.depth(Priority::Sync), 0);
     assert_eq!(world.scheduler.depth(Priority::Job), 0);
     assert_eq!(world.script.urls(), Vec::<String>::new());
+    world.shut_down().await;
+}
+
+/// F285: the end of its caller's wait is nothing to a fetch that is carried
+/// on as a job: it waits for a persona that comes to cool only then.
+#[tokio::test(start_paused = true)]
+async fn a_carried_fetch_waits_out_a_short_cooling_like_a_jobs_page() {
+    let mut world = World::with(1, false, DEFAULT_DOMAINS, &[]);
+    let asked = world.now();
+    world.script.takes(Duration::from_secs(200));
+    let busy = {
+        let pipeline = world.pipeline.clone();
+        let order = sync_page("https://slow.example/a");
+        tokio::spawn(async move { pipeline.fetch(order).await })
+    };
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let answer = world
+        .pipeline
+        .fetch_sync(sync_page("https://cool.example/a"));
+    let Synchronous::Overflowed(running) = answer.await.unwrap() else {
+        panic!("its persona is busy past the wall time");
+    };
+    let back = asked + Span::minutes(5);
+    world
+        .backend
+        .with_domain_state(common::id(0), "cool.example", |state| {
+            state.cooldown_until = Some(back);
+        });
+    world.script.takes(Duration::from_secs(1));
+    let report = finished(running.wait().await.unwrap());
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    assert!(report.attempts[0].started_at >= back);
+    busy.await.unwrap().unwrap();
     world.shut_down().await;
 }
 
