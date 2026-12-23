@@ -6,6 +6,7 @@
 use chrono::{DateTime, Utc};
 use kage_core::domain::{CookieChange, CookieSameSite, HeldCookie, HttpCookie, OfferedCookie};
 use kage_core::ids::{PersonaId, ProxyId};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::repository;
@@ -16,6 +17,82 @@ repository!(
     /// Cookie jars of the http path.
     HttpCookieRepo
 );
+
+/// The longest domain, path and name together, in bytes, that both tables
+/// take: they are in the primary key, and Postgres refuses an index entry of
+/// more than 2704 bytes, of which the rest of the key needs some.
+const MAX_KEY_BYTES: usize = 2600;
+
+/// Whether the tables take a cookie or a change of these. A name alone may
+/// have 4096 bytes and a path 1024 (RFC 6265bis).
+const fn fits(domain: &str, path: &str, name: &str) -> bool {
+    domain.len() + path.len() + name.len() <= MAX_KEY_BYTES
+}
+
+/// Stores the changes of a jar, all in one statement.
+async fn insert_changes(
+    transaction: &mut PgConnection,
+    proxy: ProxyId,
+    persona: Option<PersonaId>,
+    changes: &[&CookieChange],
+) -> Result<(), StoreError> {
+    let texts = |of: fn(&CookieChange) -> &str| -> Vec<String> {
+        changes.iter().map(|change| of(change).to_owned()).collect()
+    };
+    let flags = |of: fn(&CookieChange) -> bool| -> Vec<bool> {
+        changes.iter().map(|change| of(change)).collect()
+    };
+    let states = |of: fn(&CookieChange) -> Option<&HeldCookie>| -> (Vec<_>, Vec<_>) {
+        changes
+            .iter()
+            .map(|change| {
+                let state = of(change);
+                (
+                    state.map(|state| state.value.as_str()),
+                    state.and_then(|state| state.expires_at),
+                )
+            })
+            .unzip()
+    };
+    let (held_values, held_expiries) = states(|change| change.held.as_ref());
+    let (offered_values, offered_expiries) = states(|change| match &change.offered {
+        Some(OfferedCookie::Cookie { state, .. }) => Some(state),
+        Some(OfferedCookie::Deletion) | None => None,
+    });
+    let offered_secure: Vec<Option<bool>> = changes
+        .iter()
+        .map(|change| match change.offered {
+            Some(OfferedCookie::Cookie { secure, .. }) => Some(secure),
+            Some(OfferedCookie::Deletion) | None => None,
+        })
+        .collect();
+    sqlx::query!(
+        "INSERT INTO http_cookie_changes (proxy_id, persona_id, domain, host_only, path,
+                                          name, secure, held_value, held_expires_at,
+                                          offered, offered_value,
+                                          offered_expires_at, offered_secure)
+         SELECT $1::uuid, $2::uuid, *
+         FROM UNNEST($3::text[], $4::boolean[], $5::text[], $6::text[], $7::boolean[],
+                     $8::text[], $9::timestamptz[], $10::boolean[],
+                     $11::text[], $12::timestamptz[], $13::boolean[])",
+        proxy.as_uuid(),
+        persona.map(|persona| persona.as_uuid()),
+        &texts(|change| &change.domain),
+        &flags(|change| change.host_only),
+        &texts(|change| &change.path),
+        &texts(|change| &change.name),
+        &flags(|change| change.secure),
+        &held_values as _,
+        &held_expiries as _,
+        &flags(|change| change.offered.is_some()),
+        &offered_values as _,
+        &offered_expiries as _,
+        &offered_secure as _,
+    )
+    .execute(&mut *transaction)
+    .await?;
+    Ok(())
+}
 
 struct CookieRow {
     domain: String,
@@ -228,6 +305,10 @@ impl HttpCookieRepo<'_> {
     /// whichever persona, is gone. One transaction: a reader sees the old
     /// jar or the new one, never half of each.
     ///
+    /// A cookie whose domain, path and name have more than 2600 bytes
+    /// together is left out, and so is its change: no index entry holds
+    /// them, and the others are to be stored all the same.
+    ///
     /// # Errors
     ///
     /// [`StoreError::Conflict`] when two of the cookies are the same cookie
@@ -241,6 +322,15 @@ impl HttpCookieRepo<'_> {
         cookies: &[HttpCookie],
         changes: &[CookieChange],
     ) -> Result<(), StoreError> {
+        let changes: Vec<&CookieChange> = changes
+            .iter()
+            .filter(|change| fits(&change.domain, &change.path, &change.name))
+            .collect();
+        let kept = |cookie: &&HttpCookie| fits(&cookie.domain, &cookie.path, &cookie.name);
+        let left_out = cookies.iter().filter(|cookie| !kept(cookie)).count();
+        if left_out > 0 {
+            tracing::debug!(%proxy, left_out, "cookies with too long a key are not stored");
+        }
         let mut transaction = self.pool.begin().await?;
         sqlx::query!(
             "WITH changes AS (DELETE FROM http_cookie_changes WHERE proxy_id = $1)
@@ -250,62 +340,9 @@ impl HttpCookieRepo<'_> {
         .execute(&mut *transaction)
         .await?;
         if !changes.is_empty() {
-            let texts = |of: fn(&CookieChange) -> &str| -> Vec<String> {
-                changes.iter().map(|change| of(change).to_owned()).collect()
-            };
-            let flags =
-                |of: fn(&CookieChange) -> bool| -> Vec<bool> { changes.iter().map(of).collect() };
-            let states = |of: fn(&CookieChange) -> Option<&HeldCookie>| -> (Vec<_>, Vec<_>) {
-                changes
-                    .iter()
-                    .map(|change| {
-                        let state = of(change);
-                        (
-                            state.map(|state| state.value.as_str()),
-                            state.and_then(|state| state.expires_at),
-                        )
-                    })
-                    .unzip()
-            };
-            let (held_values, held_expiries) = states(|change| change.held.as_ref());
-            let (offered_values, offered_expiries) = states(|change| match &change.offered {
-                Some(OfferedCookie::Cookie { state, .. }) => Some(state),
-                Some(OfferedCookie::Deletion) | None => None,
-            });
-            let offered_secure: Vec<Option<bool>> = changes
-                .iter()
-                .map(|change| match change.offered {
-                    Some(OfferedCookie::Cookie { secure, .. }) => Some(secure),
-                    Some(OfferedCookie::Deletion) | None => None,
-                })
-                .collect();
-            sqlx::query!(
-                "INSERT INTO http_cookie_changes (proxy_id, persona_id, domain, host_only, path,
-                                                  name, secure, held_value, held_expires_at,
-                                                  offered, offered_value,
-                                                  offered_expires_at, offered_secure)
-                 SELECT $1::uuid, $2::uuid, *
-                 FROM UNNEST($3::text[], $4::boolean[], $5::text[], $6::text[], $7::boolean[],
-                             $8::text[], $9::timestamptz[], $10::boolean[],
-                             $11::text[], $12::timestamptz[], $13::boolean[])",
-                proxy.as_uuid(),
-                persona.map(|persona| persona.as_uuid()),
-                &texts(|change| &change.domain),
-                &flags(|change| change.host_only),
-                &texts(|change| &change.path),
-                &texts(|change| &change.name),
-                &flags(|change| change.secure),
-                &held_values as _,
-                &held_expiries as _,
-                &flags(|change| change.offered.is_some()),
-                &offered_values as _,
-                &offered_expiries as _,
-                &offered_secure as _,
-            )
-            .execute(&mut *transaction)
-            .await?;
+            insert_changes(&mut transaction, proxy, persona, &changes).await?;
         }
-        for (ordinal, cookie) in cookies.iter().enumerate() {
+        for (ordinal, cookie) in cookies.iter().filter(kept).enumerate() {
             sqlx::query!(
                 "INSERT INTO http_cookies (proxy_id, persona_id, domain, host_only, path, name,
                                            value, secure, http_only, same_site, expires_at,

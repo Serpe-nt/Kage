@@ -2956,6 +2956,53 @@ async fn the_operator_lists_and_clears_jars_by_proxy_and_domain() {
     assert_eq!(cookies.list_jars(None, None, false).await.unwrap(), []);
 }
 
+/// `bytes` letters and digits that Postgres cannot compress to fewer than an
+/// index entry holds (xorshift, always the same).
+fn incompressible(bytes: usize) -> String {
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    (0..bytes)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            char::from(alphabet[usize::try_from(state >> 58).unwrap()])
+        })
+        .collect()
+}
+
+/// F319: one cookie no index entry holds must not cost the jar the others.
+#[tokio::test]
+async fn a_cookie_with_too_long_a_key_is_left_out_and_the_others_are_stored() {
+    let db = TestDb::migrated().await;
+    let cookies = db.store.http_cookies();
+    let proxy = common::proxy("ref-1");
+    db.store.proxies().insert(&proxy).await.unwrap();
+    let named = |bytes: usize| http_cookie("www.example.org", &incompressible(bytes));
+    // `www.example.org` and `/` are 16 bytes of the 2600.
+    let (longest, too_long, far_too_long) = (named(2584), named(2585), named(4095));
+    let change = |cookie: &HttpCookie| CookieChange {
+        domain: cookie.domain.clone(),
+        host_only: cookie.host_only,
+        path: cookie.path.clone(),
+        name: cookie.name.clone(),
+        secure: cookie.secure,
+        held: None,
+        offered: None,
+    };
+    let sid = http_cookie("www.example.org", "sid");
+    let jar = [far_too_long, longest.clone(), too_long, sid.clone()];
+    cookies
+        .replace_with_changes(proxy.id, None, &jar, &jar.each_ref().map(change))
+        .await
+        .unwrap();
+    let kept = [longest, sid];
+    assert_eq!(cookies.list(proxy.id, None).await.unwrap(), kept);
+    let mut changes = cookies.changes(proxy.id, None).await.unwrap();
+    changes.sort_by_key(|change| std::cmp::Reverse(change.name.len()));
+    assert_eq!(changes, kept.each_ref().map(change));
+}
+
 /// What a persona's browser has not been given of its jar (spec §6.4) is
 /// read back as it was written, goes with the jar it belongs to and with
 /// whatever deletes the jar's cookies.

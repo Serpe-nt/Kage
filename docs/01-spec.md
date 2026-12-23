@@ -1281,7 +1281,10 @@ one job's, begun once and ended once (QA round three's flows-03).
   days at most, 180 cookies per site and 3000 in all. The jar is stored in
   Postgres (`http_cookies`, one row per cookie), loaded when the proxy's
   first client is built and saved after every fetch that changed it. A
-  retired or unknown proxy has no jar. Session cookies are stored too and
+  retired or unknown proxy has no jar. A cookie whose domain, path and
+  name have more than 2600 bytes together is kept in memory only: no index
+  entry holds them, so a restart forgets it and what level 1 changed of it
+  (F319). Session cookies are stored too and
   dropped when the jar was idle for `http.session_cookie_idle` (default
   12 h).
 - **Capture.** Status, final URL, HTTP version, response headers, the
