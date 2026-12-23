@@ -608,9 +608,7 @@ restart, and a `kage proxy` command, raise a still-standing alert once more.
 | `provider_sync_failed` | warning | The provider's list could not be read. The pool keeps what it has |
 | `static_list_invalid` | warning | The declared list's file changed and does not parse; the last good list stays in force. The alert names the entry and the rule |
 | `host_ip_unknown` | warning | The host's own address could not be read, so the leak check cannot run |
-| host address echo | `proxies.health.host_ip_url` | Webshare: `https://ipv4.webshare.io/`; a declared list, and always under `direct`: `https://api.ipify.org/` | the host, directly | start, then hourly; under `egress.mode: direct` start, then once per `geo_interval` |
-| geo lookup of the host | `proxies.health.geo_url` | `https://ipinfo.io/json` | the host, directly, only under `egress.mode: direct` | start, then once per `geo_interval`: the place of the host's personas |
-| reputation | `reputation.base_url` | `https://api.abuseipdb.com/` | the host, directly | once a day per proxy, only with a key |
+
 Events that are no alert: `replacement_unsupported` (info: a proxy
 qualifies for a replacement its provider does not offer),
 `proxy_declaration_changed` (info: a host row took another declared
@@ -672,17 +670,51 @@ characters. `just setup` generates one; `openssl rand -hex 32` does too.
 | confirmation echo | `proxies.health.confirm_url` | `https://checkip.amazonaws.com/` | a proxy whose first echo failed | once before a failure counts |
 | geo lookup | `proxies.health.geo_url` | `https://ipinfo.io/json` | each proxy | first check, exit address change, once a day |
 
-
 Webshare's echo belongs to the provider, who sees every connection anyway,
 so its probes add no observer. A declared list's probes show every proxy
 address to the public echo's operator (above, "The echo, and who sees the
 pool"). Probes present the TLS, HTTP/2 and header fingerprint of the
 persona behind the proxy, or of `proxies.health.profile` (the newest
-Chrome profile of the pinned wreq-util) while it has none. Under
-`egress.mode: proxies` the requests marked "the host, directly" are the
-only ones Kage makes without a proxy, besides webhooks, and none goes to a
-target. Under `direct` the pool is not probed at all, and every request
-leaves from the host. No health traffic ever goes to a target site.
+Chrome profile of the pinned wreq-util) while it has none. Under `direct`
+the pool is not probed at all, and every request leaves from the host. No
+health traffic ever goes to a target site.
+
+## What leaves from the host's own address
+
+Under `egress.mode: proxies` (the default) no request to a site does: no
+page, asset, `robots.txt`, sitemap or redirect, at any level. These are the
+only requests to **outside services** that do, and the list is closed: it
+grows only by the owner's word ([ADR 0023](../adr/0023-what-leaves-from-the-hosts-own-address.md)).
+
+| Request | Setting | Goes to | When |
+|---|---|---|---|
+| webhook | `webhooks.allowed_origins` | the receivers you list there; none by default | an event of a job that names a receiver ([api.md](api.md#webhooks)) |
+| lookup of the host's address | `proxies.health.host_ip_url` | Webshare: `https://ipv4.webshare.io/`; a list, and always under `direct`: `https://api.ipify.org/` | start, then hourly; under `direct` start, then once per `geo_interval` |
+| the proxy provider's API | `webshare.base_url` | `https://proxy.webshare.io/api/`, only with a key | every `proxies.sync_interval`, for the account and the traffic counts, and for a replacement |
+| the proxy provider's list | `list_url.sources` | the https URLs you wrote there | every `proxies.sync_interval` and `kage proxy list --sync` |
+| reputation | `reputation.base_url` | `https://api.abuseipdb.com/` | once a day per proxy, only with a key |
+
+Each of them learns your server's address; besides your own webhook
+receivers, none learns which sites Kage reads.
+
+The other requests that leave from it go to **services of your own**, at the
+addresses you configure:
+
+| Service | Setting | What it gets |
+|---|---|---|
+| the sidecars | `sidecar.chromium_url`, `sidecar.firefox_url` | the pages to load |
+| the database | `database.url` | everything Kage stores |
+| the trace collector, off unless you name one | `telemetry.otlp_endpoint`, and `SIDECAR_OTLP_ENDPOINT` for a sidecar's own spans | the times and outcomes of every request, with the host names of the sites; no path, header, credential or proxy ([observability.md](observability.md)) |
+
+The collector's address may lie outside your network: then its operator
+learns which sites you read and when. Keep it on your own, as the shipped
+`observability` profile does. With `security.resolve_on_host` on, the server
+also looks up the names of the sites at its DNS resolver; it asks the sites
+themselves nothing.
+
+Under `egress.mode: direct` everything leaves from the host, the lookup of
+its place too (`proxies.health.geo_url`, `https://ipinfo.io/json`; start,
+then once per `geo_interval`: the place of the host's personas).
 
 ## The live check
 
@@ -692,5 +724,6 @@ KAGE_LIVE=1 KAGE__WEBSHARE__API_KEY=... KAGE__SECRETS__MASTER_KEY=... just test-
 
 starts a throwaway Postgres, syncs the real proxy list and probes every
 proxy once. It passes when every proxy answers with a latency and a country.
-It contacts only the endpoints in the table above. Set
+It contacts only the endpoints of "What the health checks contact", the
+lookup of the host's address and the provider's API. Set
 `KAGE_LIVE_EXPECT_PROXIES` when the plan does not have 20 proxies.

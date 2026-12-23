@@ -4,9 +4,9 @@
 //! It is read with one direct request, without a proxy, at start and then
 //! hourly. The default endpoint is the proxy provider's own echo: the
 //! provider sees the host's address on every API call and every proxy
-//! connection anyway, so the lookup tells nobody anything new. This is the
-//! only request besides the provider API that leaves the host directly, and
-//! it goes to a configured echo, never to a target.
+//! connection anyway, so the lookup tells nobody anything new. It is one of
+//! the few requests that leave the host directly (D60), and it goes to a
+//! configured echo, never to a target.
 
 use std::net::IpAddr;
 use std::sync::{PoisonError, RwLock};

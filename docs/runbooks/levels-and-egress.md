@@ -140,7 +140,7 @@ that is not pretending to be one. Raise a site's floor:
 |---|---|---|
 | Personas | one per proxy of the pool, as in 1.x | 1 to 4 host personas (`egress.direct.personas`) |
 | Level 0 (`egress.plain`) | `pool`: through the site's scout's proxy | `host`: the host's own connection |
-| Leaves from the host's own address | nothing but the webhooks and the host's own lookups ([proxies.md](proxies.md#what-the-health-checks-contact)) | everything |
+| Leaves from the host's own address | no request to a site; only requests to the outside services of a closed list, and to your own services ([proxies.md](proxies.md#what-leaves-from-the-hosts-own-address)) | everything |
 | Leaves through the pool | everything | nothing: the pool is idle |
 | Leak check, provider budget | yes | no |
 

@@ -58,7 +58,7 @@ Every request is one trace:
 | `job.item` | Kage | a job's page: a trace of its own, with the job's id |
 | `webhook.deliver` | Kage | one delivery attempt: the delivery, its job, its event, the status, the result |
 
-No span holds a URL's path or query, an address, a seed, a token, a
+No span holds a URL's path or query, a proxy's address, a seed, a token, a
 fingerprint or a body. That includes the span events: a log line written
 inside a span leaves with the trace as an event of it, so the attempt's
 line carries no seed (F182; the seed is `attempts.seed` in the store).

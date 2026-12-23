@@ -25,6 +25,13 @@ version's date is the day, in UTC, its tag was made.
   `list_url`, which `auto` picks last. The URL is a secret and is never
   shown; no redirect is followed; a source that fails changes nothing.
   The list is fetched from the server's own address. Migration 0027.
+- **What leaves from your server's own address is one list (D60, ADR
+  0023).** The documents said "nothing but webhooks" in one place and named
+  more in another. Under the pool no request to a site ever does; what else
+  does (webhooks, the lookup of the server's address, the proxy provider's
+  API or list, reputation lookups) is in `docs/runbooks/proxies.md`, and a
+  test finds a client that somebody adds beside them. Nothing else about
+  egress changed.
 - **Proxies that allow the host by its address (F73).** An entry of a
   declared list may leave the login out: `host:port`, `host:port:::DE`
   with a country, or a YAML entry without `username` and `password`. Kage
