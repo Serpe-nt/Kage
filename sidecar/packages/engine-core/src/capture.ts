@@ -101,11 +101,15 @@ export function cutBodies(records: Iterable<{ body: Uint8Array | null }>, limit:
   return limit - left;
 }
 
-/** A text cut to at most `maxBytes` of UTF-8, never inside a character. */
+/**
+ * A text cut to at most `maxBytes` of UTF-8, never inside a character. Half
+ * a character pair is U+FFFD, as UTF-8 writes it, whether the text is cut or
+ * not: Kage reads no JSON that holds one.
+ */
 export function truncateText(text: string, maxBytes: number): { text: string; truncated: boolean } {
   const bytes = Buffer.from(text, 'utf8');
   if (bytes.byteLength <= maxBytes) {
-    return { text, truncated: false };
+    return { text: text.toWellFormed(), truncated: false };
   }
   let end = maxBytes;
   // Step back over continuation bytes (10xxxxxx) to a character boundary.
