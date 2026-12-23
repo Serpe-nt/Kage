@@ -3131,15 +3131,10 @@ and what came of it, all by [Serpe-nt/Kage#144](https://github.com/Serpe-nt/Kage
 - **F320 (low, fixed after 2.2.0):** a batch or a crawl could notice its
   `deadline` up to five minutes late. The deadline is one of the moments a
   job is woken at, a waiting flow's too.
-- **F321 (low, by reading):** a job past its deadline that nobody works
-  (queued behind `jobs.max_running`, or paused) ends only when a running
-  job leaves its place, since only the claim for a free place looks at
-  the deadline. Spec §16.6 says so. To see it: `jobs.max_running: 1`, a
-  crawl that runs, a batch queued behind it, and the batch's `deadline`
-  set to a past time in the database; the batch stays `queued` until the
-  crawl ends or waits. Smallest fix: the claim of cancelled jobs,
-  which no limit holds back (F109), takes those past their deadline too;
-  a runner looks at the deadline before it fetches anything.
+- **F321 (low, fixed after 2.2.0):** a job past its deadline that nobody
+  works (queued behind `jobs.max_running`, or paused) ended only when a
+  running job left its place. The claim of cancelled jobs, which no limit
+  holds back (F109), takes those past their deadline too (spec §16.6).
 - **F322 (low, by reading):** a single fetch carried on as a job does not
   watch the job's deadline, and can wait up to five minutes past it for
   its persona. It shows only with a `jobs.max_age` of a few minutes. To

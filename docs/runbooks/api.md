@@ -819,7 +819,9 @@ in the same way. A page is counted against the key's daily budget once,
 when it is first sent: its retry goes on while the budget is spent. A job waits at most
 `jobs.max_age` (7 days) from its acceptance (`deadline`); past it the
 items left fail with `expired: <reason>`, each with what it waited for
-itself, and the job ends `partial`.
+itself, and the job ends `partial`, or `failed` when no item succeeded. A
+job that is queued behind `jobs.max_running` or paused at its deadline ends
+then too, whatever the running jobs do.
 `POST /v1/jobs/{id}/cancel` ends it earlier: what waits is cancelled at
 once, the page that is being fetched is finished, and nothing more is
 begun. That holds for a job that is queued behind `jobs.max_running` or
