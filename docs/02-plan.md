@@ -3097,16 +3097,17 @@ and what came of it, all by [Serpe-nt/Kage#144](https://github.com/Serpe-nt/Kage
   jar's copy of its own cookies before every page. It is given only what
   level 1 changed, where it still holds what level 1 went on from
   (migration 0024).
-- **F309, F310 and F312 (medium, the documents fixed):** the way to 2.2 and
-  back. **Left of F310:** a sidecar of an older contract is named nowhere,
-  and a warm-up visit it refuses counts as made.
+- **F309, F310 and F312 (medium, fixed; the documents in 2.2.0, the rest of
+  F310 after it):** the way to 2.2 and back. A sidecar of an older contract
+  is named in the log and by `/readyz` (`outdated_sidecars`), and a warm-up
+  visit it refuses counts for nothing.
 - **F311 (medium, fixed):** an emptied `consent-dialogs.yaml` turned every
   answer off on a reload.
 - **F313 (low, the owner's to decide):** after a redirect to another host
   the consent answer of the host that was asked applies, not the one the
   other site's policy names.
-- **F314 (low):** the start log and the reload's answer do not say how many
-  consent platforms are known.
+- **F314 (low, fixed after 2.2.0):** the start log and the reload's answer
+  did not say how many consent platforms are known.
 - **F315 (low):** a Firefox persona stored on an older major ends level 1
   as `level_unavailable`, though it gains level 1 once its browser opens.
 - **F316 (low):** the advisory reads all waiting items of a key at every
@@ -3115,8 +3116,8 @@ and what came of it, all by [Serpe-nt/Kage#144](https://github.com/Serpe-nt/Kage
   page of the site could stay its scout after a crash, and in a flow. It
   gives the role up in both cases; of a flow a crash cut off only the way
   of the page it ended on is known (spec §14).
-- **F318 (low):** four log lines write a whole address where the origin is
-  promised.
+- **F318 (low, fixed after 2.2.0):** five log lines of the server wrote a
+  whole address where the origin is promised.
 - **F320 (low, fixed after 2.2.0):** a batch or a crawl could notice its
   `deadline` up to five minutes late. The deadline is one of the moments a
   job is woken at, a waiting flow's too.
@@ -3163,9 +3164,10 @@ The release review of the browser side (2026-12-22, the same commits):
   timeout. Firefox goes on with its page.
 - **F336 (low, as in 2.1.0):** a flow's step that a closed tab cut short
   counts as the script's failure and is not tried again.
-- **F337 (low):** the documents behind the code that the report lists, the
-  sidecar's idle time in the runbooks and `deploy/.env.example`, and
-  ADR 0016's count of the driver's wrapped methods.
+- **F337 (low, fixed after 2.2.0):** the documents behind the code that the
+  report lists, the sidecar's idle time in the runbooks and
+  `deploy/.env.example`, and ADR 0016's count of the driver's wrapped
+  methods.
 - **F338 (low, fixed):** a tab the answer to a consent dialog opens is
   looked at as in a flow (F280), and closed as the persona is back at its
   page.
@@ -3365,7 +3367,10 @@ every F number on 2026-12-21 corrected it:
      it wait: where a page opens a window that closes as it loads, the page
      heard nothing of it once in about 45 openings, which a stock Firefox
      never showed ("Close the gap first"). What it leaves is F295.
-   - In flight: F283 and the rest of F285; F338, F339 and F346.
+   - [Serpe-nt/Kage#151](https://github.com/Serpe-nt/Kage/pull/151) (merged): F283 and the rest of F285; F338, F339 and
+     F346.
+   - In flight: F13, F84 and F94; F298, a part of F302, and F303;
+     F314, F318, F337 and the rest of F310.
 3. **What the field campaign found:**
    - **F89 (done):** the behaviour engine answers a consent dialog by hand
      before its first scroll:
@@ -3401,10 +3406,8 @@ every F number on 2026-12-21 corrected it:
    - The self-test and the generator: F23, F77 and F63.
    - Jobs and the scheduler: F283, F285's parts in Rust, and F88's second
      step.
-   - What the release review leaves: F310's rest, F314, F315, F316, F318,
-     F332 to F337, F340, F351 to F353, and F356.
-   - CI, the harness and the documents: F84, F94, and F13's end-to-end
-     run of the compose `echo` profile.
+   - What the release review leaves: F315, F316, F332 to F336, F340, F351 to
+     F353, and F356.
    - F14's milestone and its ADR.
    - F64, now that consent is in.
    - F285's Chrome that dies about 190 ms after it started.
