@@ -27,8 +27,8 @@ a date is agreed.
 
 | Version | Security fixes |
 |---|---|
-| 2.1.x (the latest release line) | yes |
-| 2.0.x and older | no |
+| 2.2.x (the latest release line) | yes |
+| 2.1.x and older | no |
 
 Only the latest release line gets fixes. 2.0.0 breaks every 1.x request on
 purpose; the upgrade is in

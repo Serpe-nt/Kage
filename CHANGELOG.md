@@ -7,6 +7,17 @@ version's date is the day, in UTC, its tag was made.
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-23
+
+2.2.0 adds level 1 for Firefox personas, a persona's answer to a site's
+consent dialog (a refusal by default), a notice when a site is asked for
+more than a day's reading, `kage cookies` and a retention for the audit
+trail, and has the fixes since 2.1.0. The store gains migrations 0023 and
+0024. Three things to know before an upgrade: a caller's `Authorization`
+is refused above level 0; the first start deletes audit events older than
+`server.audit_retention_days` (400 days); and the sidecars, the Firefox
+image among them, are built or pulled again together with `kage`.
+
 ### Added
 
 - **The API says when you ask a site for more than a day's reading (F87).**
@@ -4286,7 +4297,8 @@ M12 that made it, newest first within each kind of change.
   secret is missing. `deploy/.env` gained `KAGE_SIDECAR_TOKEN` and
   `KAGE_MASTER_KEY`; `just setup` adds them to an existing file.
 
-[Unreleased]: https://github.com/Serpe-nt/Kage/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/Serpe-nt/Kage/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/Serpe-nt/Kage/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/Serpe-nt/Kage/compare/v2.0.4...v2.1.0
 [2.0.4]: https://github.com/Serpe-nt/Kage/compare/v2.0.3...v2.0.4
 [2.0.3]: https://github.com/Serpe-nt/Kage/compare/v2.0.2...v2.0.3
