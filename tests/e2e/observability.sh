@@ -45,7 +45,7 @@ export KAGE_GRAFANA_PORT="${KAGE_E2E_GRAFANA_PORT:-13086}"
 export KAGE_WEBSHARE_API_KEY=
 export KAGE_ABUSEIPDB_KEY=
 export KAGE_PERSONAS_WARMUP=false
-# The shipped policies, with no persona asleep (policies.sh).
+# The shipped policies, with no persona asleep or on a break (policies.sh).
 policies="$(mktemp -d)"
 export KAGE_E2E_POLICIES="${policies}"
 tests/e2e/policies.sh "${policies}"
