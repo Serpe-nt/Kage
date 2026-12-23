@@ -107,6 +107,12 @@ export class ChromiumEngine implements Engine {
 
   generatePersona(request: GeneratePersonaRequest): Promise<GeneratePersonaResponse> {
     try {
+      if (request.generator !== undefined) {
+        throw new EngineError(
+          'invalid_request',
+          'the chromium engine has one generator: `generator` is for firefox',
+        );
+      }
       const document = generateFingerprint(request, {
         browserVersion: this.host.chromeVersion,
         allowCrossOsClaims: this.options.allowCrossOsClaims,

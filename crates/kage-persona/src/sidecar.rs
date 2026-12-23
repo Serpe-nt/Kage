@@ -7,6 +7,7 @@ use kage_browser::contract::{
 use kage_browser::{BrowserError, SidecarClient, SidecarSettings};
 use kage_core::config::Config;
 use kage_core::domain::{ClaimedOs, Engine, Geolocation, Persona, ProxyEndpoint, Screen};
+use kage_core::persona::FirefoxGenerator;
 use kage_core::persona::screen::ScreenClass;
 
 use crate::PersonaError;
@@ -46,6 +47,17 @@ pub(crate) const fn contract_os(os: ClaimedOs) -> contract::ClaimedOs {
         ClaimedOs::Windows => contract::ClaimedOs::Windows,
         ClaimedOs::Macos => contract::ClaimedOs::Macos,
         ClaimedOs::Linux => contract::ClaimedOs::Linux,
+    }
+}
+
+/// A generator as the contract writes it: named only when it is not the one
+/// a sidecar takes by itself.
+pub(crate) const fn contract_generator(
+    generator: FirefoxGenerator,
+) -> Option<contract::PersonaGenerator> {
+    match generator {
+        FirefoxGenerator::CamoufoxJs => None,
+        FirefoxGenerator::Camoufox => Some(contract::PersonaGenerator::Camoufox),
     }
 }
 

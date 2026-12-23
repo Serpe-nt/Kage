@@ -24,7 +24,9 @@ use std::time::Duration;
 use figment::Figment;
 use serde::{Deserialize, Serialize};
 
+use crate::domain::Engine;
 use crate::duration::HumanDuration;
+use crate::persona::{FirefoxGenerator, screen};
 use crate::secret::Secret;
 use crate::urlnorm::NormalizeOptions;
 
@@ -57,7 +59,7 @@ pub use extract::{
     RobotsConfig,
 };
 pub use http::{
-    BrowserSelftestConfig, ChromiumEngineConfig, EngineConfig, EnginesConfig, HttpConfig,
+    BrowserSelftestConfig, ChromiumEngineConfig, EnginesConfig, FirefoxEngineConfig, HttpConfig,
     HttpSelftestConfig, LikeHeadlessWarnConfig, MAX_REDIRECTS_LIMIT, MAX_SELFTEST_PAGES,
     MAX_SUBRESOURCE_CONCURRENCY, SelftestConfig, SelftestPageConfig, SelftestPageKind,
     SubresourceScope, SubresourcesConfig,
@@ -699,6 +701,7 @@ impl Config {
         telemetry::validate(&self.telemetry).map_err(ConfigError::Invalid)?;
         egress::validate(&self.egress).map_err(ConfigError::Invalid)?;
         self.host_engines()?;
+        self.firefox_generator()?;
         extract::validate(
             self.extract,
             &self.robots,
@@ -726,6 +729,26 @@ impl Config {
             _ => {}
         }
         Ok(())
+    }
+
+    /// The second Firefox generator makes no Linux persona (ADR 0019): a
+    /// mix that asks for one could never be served. macOS is: the first
+    /// generator makes those whatever is set.
+    fn firefox_generator(&self) -> Result<(), ConfigError> {
+        let generator = self.engines.firefox.generator;
+        let lacking = self.personas.mix.iter().find(|entry| {
+            generator == FirefoxGenerator::Camoufox
+                && entry.engine == Engine::Firefox
+                && screen::classes(entry.engine, entry.os, generator.for_os(entry.os)).is_empty()
+        });
+        match lacking {
+            Some(entry) => Err(ConfigError::Invalid(format!(
+                "engines.firefox.generator is camoufox, which makes no {} persona, and \
+                 personas.mix asks for one",
+                entry.os.as_str()
+            ))),
+            None => Ok(()),
+        }
     }
 
     /// The engines of the host personas are among the mix's: they are drawn

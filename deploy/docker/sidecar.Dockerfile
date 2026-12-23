@@ -23,6 +23,7 @@ RUN corepack enable pnpm && pnpm --version
 FROM base AS build
 ARG ENGINE
 COPY sidecar/pnpm-lock.yaml sidecar/pnpm-workspace.yaml sidecar/tsconfig.base.json sidecar/tsconfig.json ./
+COPY sidecar/patches ./patches
 COPY sidecar/packages ./packages
 RUN --mount=type=cache,id=kage-pnpm-store,target=/pnpm/store \
     pnpm install --frozen-lockfile --store-dir /pnpm/store
@@ -39,6 +40,7 @@ RUN mkdir -p /stage/bin \
 FROM base AS deps
 ARG ENGINE
 COPY sidecar/pnpm-lock.yaml sidecar/pnpm-workspace.yaml ./
+COPY sidecar/patches ./patches
 COPY sidecar/packages/contract/package.json packages/contract/
 COPY sidecar/packages/engine-core/package.json packages/engine-core/
 COPY sidecar/packages/engine-chromium/package.json packages/engine-chromium/
@@ -98,6 +100,16 @@ ARG CAMOUFOX_SHA256=a139582b00393525671528108bdb809ff434d2a9a3ec5becf8aae812b70c
 # `scripts/setup-camoufox.sh` reads both as well.
 ARG CAMOUFOX_OMNI_SHA256=85848ad445652be44f7b11186b14b7d52c381c269419738c0a2ec2dcff7675bc
 ARG CAMOUFOX_OMNI_PATCHED_SHA256=6d572c8182c693f2f8e454c34c76e2fb941674c9afbd87b71522cdda796b5d64
+
+# The model of the Firefox engine's second generator (ADR 0019): recorded
+# devices, from a release of scrapfly/fingerprint-generator, pinned by its
+# address and checksum (docs/versions.md, fingerprint-critical). The engine
+# checks every file of it again before it draws from it
+# (packages/engine-firefox/src/fpgen-model.ts). It is fetched here and by
+# `scripts/setup-camoufox.sh`, which reads these two lines, and nowhere
+# else: Kage never downloads it while it runs, and never passes it on.
+ARG FPGEN_MODEL_TAG=model-2/2026
+ARG FPGEN_MODEL_SHA256=6530b8322cdaa4ec042921c8d9a0369a0e6e0269ba636c01a7203e4a2f109936
 
 LABEL org.opencontainers.image.title="kage-browser-${ENGINE}" \
       org.opencontainers.image.description="Kage browser sidecar, ${ENGINE} engine" \
@@ -197,6 +209,16 @@ RUN --mount=type=cache,id=kage-camoufox,target=/var/cache/kage,sharing=locked \
         # any other (packages/engine-firefox/src/host.ts).
         && printf '{"version":"%s","release":"%s"}\n' "${CAMOUFOX_VERSION}" "${CAMOUFOX_RELEASE}" \
             > /opt/camoufox/version.json \
+        # The model, with the one file the generator reads unpacked: the
+        # image is read-only when it runs.
+        && curl --fail --silent --show-error --location --retry 3 --output /tmp/fpgen-model.zip \
+            "https://github.com/scrapfly/fingerprint-generator/releases/download/${FPGEN_MODEL_TAG}/model-release.zip" \
+        && echo "${FPGEN_MODEL_SHA256}  /tmp/fpgen-model.zip" | sha256sum --check --strict \
+        && unzip -q /tmp/fpgen-model.zip -d /opt/fpgen-model \
+        && node -e 'const fs = require("node:fs"); fs.writeFileSync("/opt/fpgen-model/values.dat", require("node:zlib").zstdDecompressSync(fs.readFileSync("/opt/fpgen-model/values.dat.zst")))' \
+        && printf '%s\n' "${FPGEN_MODEL_SHA256}" > /opt/fpgen-model/.pinned-model \
+        && chmod -R a+rX,go-w /opt/fpgen-model \
+        && rm /tmp/fpgen-model.zip \
         && apt-get install --yes --no-install-recommends ${common} ${libraries} \
         && apt-get purge --yes curl unzip \
         && apt-get autoremove --yes \

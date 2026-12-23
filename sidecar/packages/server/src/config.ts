@@ -3,8 +3,10 @@ import { readFileSync } from 'node:fs';
 import {
   EngineNameSchema,
   GlModeSchema,
+  PersonaGeneratorSchema,
   type EngineName,
   type GlMode,
+  type PersonaGenerator,
   type SelftestPage,
 } from '@kage/contract';
 import { z } from 'zod';
@@ -54,6 +56,7 @@ const EnvironmentSchema = z.object({
   SIDECAR_PERSONAS_DIR: z.string().min(1).default('/var/lib/kage/personas'),
   SIDECAR_ARTIFACTS_DIR: z.string().min(1).default('/var/lib/kage/artifacts'),
   SIDECAR_ALLOW_CROSS_OS_CLAIMS: flag,
+  SIDECAR_FIREFOX_GENERATOR: PersonaGeneratorSchema.default('camoufox-js'),
   SIDECAR_GL: GlModeSchema.default('llvmpipe'),
   SIDECAR_AUDIO: z.enum(['none', 'pulse']).default('none'),
   SIDECAR_SELFTEST_PROBE_URL: url,
@@ -112,6 +115,12 @@ export interface ServerConfig {
    * browser's own workers (ADR 0009).
    */
   readonly allowCrossOsClaims: boolean;
+  /**
+   * The generator the operator set for new Firefox personas
+   * (`engines.firefox.generator` on Kage's side, ADR 0019): the Firefox
+   * engine does not start when that one cannot run.
+   */
+  readonly personaGenerator: PersonaGenerator;
   /** Where WebGL comes from. */
   readonly gl: GlMode;
   /**
@@ -205,6 +214,7 @@ export function loadConfig(
     personasDir: data.SIDECAR_PERSONAS_DIR,
     artifactsDir: data.SIDECAR_ARTIFACTS_DIR,
     allowCrossOsClaims: data.SIDECAR_ALLOW_CROSS_OS_CLAIMS,
+    personaGenerator: data.SIDECAR_FIREFOX_GENERATOR,
     gl: data.SIDECAR_GL,
     audio: data.SIDECAR_AUDIO,
     selftestPages,

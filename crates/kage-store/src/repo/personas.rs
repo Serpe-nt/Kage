@@ -191,6 +191,32 @@ impl PersonaRepo<'_> {
         .transpose()
     }
 
+    /// The persona of this proxy that was retired last, if it had one.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the query fails or the row does not parse.
+    pub async fn last_retired_by_proxy(
+        &self,
+        proxy_id: ProxyId,
+    ) -> Result<Option<Persona>, StoreError> {
+        sqlx::query_as!(
+            PersonaRow,
+            "SELECT id, proxy_id, engine, claimed_os, browser_major, seed, fingerprint,
+                    user_agent, hardware_concurrency, wreq_profile, country, locale, languages,
+                    timezone, geolocation, screen, tables_version, profile_dir, state,
+                    cooling_reason, warmup_visits, warmed_at, created_at, retired_at,
+                    retire_reason, profile_archived_at, profile_archive, profile_deleted_at
+             FROM personas WHERE proxy_id = $1 AND state = 'retired'
+             ORDER BY retired_at DESC, id DESC LIMIT 1",
+            proxy_id.as_uuid(),
+        )
+        .fetch_optional(self.pool)
+        .await?
+        .map(Persona::try_from)
+        .transpose()
+    }
+
     /// Every persona, or only those in `state`, oldest first.
     ///
     /// # Errors

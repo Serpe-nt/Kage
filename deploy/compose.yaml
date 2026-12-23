@@ -115,6 +115,10 @@ services:
       # The same for the Firefox that the browser-firefox image bundles: the
       # major of its Camoufox build (CAMOUFOX_VERSION in the same file).
       KAGE__ENGINES__FIREFOX__BROWSER_MAJOR: ${KAGE_FIREFOX_BROWSER_MAJOR:-156}
+      # What draws the devices of new Firefox personas: camoufox-js or
+      # camoufox for the Windows ones (docs/adr/0019). browser-firefox gets
+      # the same value.
+      KAGE__ENGINES__FIREFOX__GENERATOR: ${KAGE_FIREFOX_GENERATOR:-camoufox-js}
       # Whether a new persona visits a few popular neutral sites in its
       # first hours (personas.warmup). On in production; the smoke test
       # and every other test setup switch it off.
@@ -252,6 +256,9 @@ services:
       # variables. There is no cross-OS switch and no GL mode here: Camoufox
       # sets the claimed system inside the browser, and the WebGL names a
       # page reads come from the persona's fingerprint.
+      # With `camoufox` the sidecar does not start without that generator's
+      # model, which the image holds.
+      SIDECAR_FIREFOX_GENERATOR: ${KAGE_FIREFOX_GENERATOR:-camoufox-js}
       SIDECAR_MAX_CONTEXTS: ${KAGE_SIDECAR_MAX_CONTEXTS:-3}
       SIDECAR_CONTEXT_IDLE_MS: ${KAGE_SIDECAR_CONTEXT_IDLE_MS:-360000}
       SIDECAR_MAX_PAGES_PER_BROWSER: ${KAGE_SIDECAR_MAX_PAGES_PER_BROWSER:-500}

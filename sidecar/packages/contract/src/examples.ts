@@ -272,6 +272,13 @@ export const EXAMPLES: Readonly<Record<string, readonly unknown[]>> = {
       browser_major: 155,
       screen: { min_width: 1366, max_width: 2560 },
     },
+    {
+      seed: SEED,
+      claimed_os: 'windows',
+      languages: ['de-DE', 'de', 'en-US', 'en'],
+      screen: { min_width: 1920, max_width: 1920, min_height: 1080, max_height: 1080 },
+      generator: 'camoufox',
+    },
   ],
   GeneratePersonaResponse: [{ fingerprint, summary }],
   UpgradePersonaRequest: [{ fingerprint }],

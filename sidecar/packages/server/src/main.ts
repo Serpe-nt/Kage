@@ -5,7 +5,7 @@
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { startAudioServer } from '@kage/engine-core';
+import { type AudioServer, startAudioServer } from '@kage/engine-core';
 
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
@@ -14,6 +14,7 @@ import { line } from './log.js';
 import { createTracer } from './tracing.js';
 import { startWatchdog } from './watchdog.js';
 
+let audio: AudioServer | null = null;
 try {
   const config = loadConfig(process.env);
   // A main thread that stops answering ends the process, so that the
@@ -34,7 +35,7 @@ try {
   const log = { info: early('info'), warn: early('warn'), error: early('error') };
   // A container has no sound card: the browsers get a server with one
   // output and one input, so that a page finds devices as on a desktop.
-  const audio =
+  audio =
     config.audio === 'pulse'
       ? await startAudioServer(path.join(tmpdir(), `kage-audio-${process.pid}`), log)
       : null;
@@ -42,6 +43,7 @@ try {
     ...(audio === null ? {} : { audioServer: audio.address }),
     personasDir: config.personasDir,
     allowCrossOsClaims: config.allowCrossOsClaims,
+    personaGenerator: config.personaGenerator,
     gl: config.gl,
     selftestPages: config.selftestPages,
     log,
@@ -98,4 +100,7 @@ try {
   process.stderr.write(`sidecar failed to start: ${reason}
 `);
   process.exitCode = 1;
+  // Left running, the sound server would keep this process alive without a
+  // server in it, and no restart policy would ever see it end.
+  await audio?.stop();
 }

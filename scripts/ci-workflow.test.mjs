@@ -5,6 +5,7 @@
 // rule is a function that names what breaks it, and is itself tried on a
 // workflow that does (F284).
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import { parseYaml } from './yaml.mjs';
@@ -202,6 +203,34 @@ test('no image leaves its job but those a release publishes (ADR 0008)', () => {
     const input = { id: 'input', uses: 'someone/retry@v1', with: { command: run } };
     assert.deepEqual(handedOn({ jobs: { scan: { steps: [input] } } }), ['input']);
   }
+});
+
+test("the second generator's model stays in the build that fetched it (ADR 0019)", () => {
+  // It is fetched into the Firefox image, which no release publishes and no
+  // job saves (above), and into the machine a developer or a CI job sets up.
+  const dockerfile = read('deploy/docker/sidecar.Dockerfile');
+  const fetched = dockerfile.indexOf('fingerprint-generator/releases');
+  const firefox = dockerfile.indexOf('\n    else \\\n');
+  assert.ok(firefox > 0 && fetched > firefox, 'only the Firefox branch fetches it');
+  assert.equal(dockerfile.match(/fingerprint-generator\/releases/g).length, 1);
+  assert.doesNotMatch(dockerfile, /^COPY .*fpgen/m);
+  const images = /^published_images := "(.*)"$/m.exec(read('justfile'))[1];
+  assert.doesNotMatch(images, /firefox/);
+  // No workflow names it: neither an artifact nor a cache may hold it.
+  const workflows = readdirSync(new URL('../.github/workflows/', import.meta.url));
+  const actions = readdirSync(new URL('../.github/actions/', import.meta.url));
+  for (const file of [
+    ...workflows.map((name) => `.github/workflows/${name}`),
+    ...actions.map((name) => `.github/actions/${name}/action.yml`),
+  ]) {
+    assert.doesNotMatch(read(file), /fpgen|model-release|\/opt\b/i, file);
+  }
+  assert.doesNotMatch(read('justfile'), /fpgen|model-release/i);
+  const tracked = execFileSync('git', ['ls-files'], {
+    cwd: new URL('..', import.meta.url),
+    encoding: 'utf8',
+  });
+  assert.doesNotMatch(tracked, /fingerprint-network|values\.(dat|json)|model-release/);
 });
 
 test('every part of the parity suites has a job', () => {

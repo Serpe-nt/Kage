@@ -24,7 +24,9 @@
     "@kage/contract": "workspace:*",
     "@kage/engine-core": "workspace:*",
     "better-sqlite3": "13.0.3",
+    "camoufox": "0.5.9-beta.4",
     "camoufox-js": "0.12.1",
+    "fpgen-js": "1.3.0",
     "playwright-core": "1.62.1"
   }
 }

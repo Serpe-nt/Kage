@@ -703,6 +703,18 @@ async fn personas_round_trip_and_follow_their_lifecycle() {
         personas.get_by_proxy(proxy.id).await.unwrap(),
         Some(successor.clone())
     );
+    // Its history is its own: another proxy has none.
+    assert_eq!(
+        personas.last_retired_by_proxy(proxy.id).await.unwrap(),
+        Some(retired.clone())
+    );
+    assert_eq!(
+        personas
+            .last_retired_by_proxy(other_proxy.id)
+            .await
+            .unwrap(),
+        None
+    );
     assert_eq!(
         personas.list(Some(PersonaState::Retired)).await.unwrap(),
         std::slice::from_ref(&retired)

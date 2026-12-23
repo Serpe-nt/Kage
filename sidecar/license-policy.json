@@ -17,7 +17,14 @@
     "BlueOak-1.0.0": "Permissive. glob, minimatch, lru-cache and friends, reached from camoufox-js.",
     "CC0-1.0": "Public-domain dedication. language-subtag-registry (data), reached from camoufox-js.",
     "CC-BY-4.0": "Attribution license on data only. caniuse-lite, reached from fingerprint-generator.",
-    "exceptions": "None. ua-parser-js 2.x (AGPL-3.0-or-later, asked for by camoufox-js) is replaced by the MIT 1.0.x line through a pnpm override; see ADR 0008."
+    "PSF-2.0": "Python's own license, permissive. python-random (a port of CPython's random module, whose files carry both licenses), reached from camoufox; allowed for that package only, ADR 0019.",
+    "exceptions": "python-random only. ua-parser-js 2.x (AGPL-3.0-or-later, asked for by camoufox-js) is replaced by the MIT 1.0.x line through a pnpm override; see ADR 0008."
   },
-  "exceptions": []
+  "exceptions": [
+    {
+      "package": "python-random",
+      "license": "PSF-2.0 AND BSD-3-Clause",
+      "adr": "0019"
+    }
+  ]
 }

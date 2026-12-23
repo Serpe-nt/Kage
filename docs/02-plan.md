@@ -1184,8 +1184,12 @@ merged branches on GitHub.
   for 13 % of Windows devices, WebGPU's null adapter; **F63 (a milestone
   of its own if wanted)** the official `camoufox` launcher as a second
   generator (fpgen, per-identity fonts, voices, media labels; brings
-  ua-parser-js 2.x and python-random, ADR 0008 again). Firefox is at
-  158; a Camoufox build for it is a routine fingerprint-critical pull
+  ua-parser-js 2.x and python-random, ADR 0008 again): built 2026-12-22 as
+  the owner decided, off by default, without `ua-parser-js` and without the
+  media labels, which no page can read (ADR 0019, D57,
+  `engines.firefox.generator`, contract 1.14.0), for Windows personas
+  only since 2026-12-23: macOS ones stay with the default generator.
+  Firefox is at 158; a Camoufox build for it is a routine fingerprint-critical pull
   request when upstream publishes one.
 - **The Chrome launch-switch audit (F60). Done, 2026-10-19:** merged
   as [Serpe-nt/Kage#8](https://github.com/Serpe-nt/Kage/pull/8), five

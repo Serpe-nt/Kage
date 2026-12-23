@@ -367,6 +367,15 @@ engines:
     # older major moves to
     # this one at its next open (docs/runbooks/upgrading-an-engine.md).
     browser_major: null
+    # What draws the devices of new Firefox personas: camoufox-js, the
+    # generator all of them had, or camoufox, that of Camoufox's own
+    # launcher (docs/adr/0019): a font list and speech voices per persona,
+    # three screens, Windows only: macOS personas stay with camoufox-js.
+    # Best left off until the image has a Firefox 159 build. It changes no
+    # persona that exists. The sidecar has the same switch
+    # (SIDECAR_FIREFOX_GENERATOR) and checks the generator's model when it
+    # starts; docs/runbooks/engine-firefox.md, "The second generator".
+    generator: camoufox-js
 
 # Personas (spec §6): one synthetic household per proxy, generated when the
 # proxy first passes its health check.

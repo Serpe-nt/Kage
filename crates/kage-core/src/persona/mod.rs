@@ -29,7 +29,9 @@ pub mod warmup;
 
 use std::time::Duration;
 
-use crate::domain::Engine;
+use serde::{Deserialize, Serialize};
+
+use crate::domain::{ClaimedOs, Engine};
 use crate::ids::PersonaId;
 use crate::seed::Seed;
 
@@ -38,6 +40,66 @@ use crate::seed::Seed;
 /// version, and a persona is never drawn again: what it was given at
 /// generation it keeps for life (spec §6.2).
 pub const TABLES_VERSION: &str = "v1";
+
+/// [`TABLES_VERSION`] with the screens of the second Firefox generator
+/// ([`FirefoxGenerator::Camoufox`], ADR 0019).
+pub const OFFICIAL_TABLES_VERSION: &str = "camoufox-v1";
+
+/// What draws the device of a new Firefox persona (ADR 0019, D57). The
+/// tables a persona was drawn from say which one made it
+/// ([`Self::of_tables`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FirefoxGenerator {
+    /// npm `camoufox-js`, which every persona came from before there was a
+    /// choice.
+    #[default]
+    CamoufoxJs,
+    /// npm `camoufox`, Camoufox's own launcher: more devices for fewer
+    /// screens, and a font list and speech voices per persona. Windows only
+    /// ([`Self::for_os`]).
+    Camoufox,
+}
+
+impl FirefoxGenerator {
+    /// The name the configuration and the sidecar contract use.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::CamoufoxJs => "camoufox-js",
+            Self::Camoufox => "camoufox",
+        }
+    }
+
+    /// What draws the personas that claim `os` when this generator is set.
+    /// macOS stays with the first, which is the one tested today: the owner's
+    /// decision (2026-12-23, ADR 0019). Linux stays with the one that is set,
+    /// and the configuration refuses it where that one makes none.
+    #[must_use]
+    pub const fn for_os(self, os: ClaimedOs) -> Self {
+        match os {
+            ClaimedOs::Macos => Self::CamoufoxJs,
+            ClaimedOs::Windows | ClaimedOs::Linux => self,
+        }
+    }
+
+    /// The version of the tables this generator's personas are drawn from.
+    pub const fn tables_version(self) -> &'static str {
+        match self {
+            Self::CamoufoxJs => TABLES_VERSION,
+            Self::Camoufox => OFFICIAL_TABLES_VERSION,
+        }
+    }
+
+    /// The generator of a Firefox persona, by the version of the tables it
+    /// was drawn from.
+    pub fn of_tables(version: &str) -> Self {
+        if version == OFFICIAL_TABLES_VERSION {
+            Self::Camoufox
+        } else {
+            Self::CamoufoxJs
+        }
+    }
+}
 
 /// Slowest and fastest a persona paces itself against its profile.
 const PACING_FACTOR_RANGE: (f64, f64) = (0.8, 1.25);
@@ -87,7 +149,10 @@ pub fn jittered(interval: Duration, seed: &Seed, label: &str, run: u64) -> Durat
 mod tests {
     use std::time::Duration;
 
-    use super::{archive_dir, jittered, pacing_factor, profile_dir, seed_for};
+    use super::{
+        FirefoxGenerator, TABLES_VERSION, archive_dir, jittered, pacing_factor, profile_dir,
+        seed_for,
+    };
     use crate::domain::Engine;
     use crate::ids::PersonaId;
     use crate::seed::Seed;
@@ -100,6 +165,18 @@ mod tests {
         assert_eq!(seed_for(first), seed_for(first));
         assert_ne!(seed_for(first), seed_for(second));
         assert_eq!(seed_for(first).to_string().len(), 64);
+    }
+
+    #[test]
+    fn the_tables_of_a_persona_say_which_generator_made_it() {
+        for generator in [FirefoxGenerator::CamoufoxJs, FirefoxGenerator::Camoufox] {
+            assert_eq!(
+                FirefoxGenerator::of_tables(generator.tables_version()),
+                generator
+            );
+            assert_eq!(serde_json::to_value(generator).unwrap(), generator.as_str());
+        }
+        assert_eq!(FirefoxGenerator::default().tables_version(), TABLES_VERSION);
     }
 
     #[test]

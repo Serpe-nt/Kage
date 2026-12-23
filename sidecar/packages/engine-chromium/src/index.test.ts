@@ -1137,6 +1137,15 @@ describe('the driver’s promise (F280)', () => {
       launch.mockRestore();
     }
     expect(given).toBe(1);
+    // The choice of a generator is the Firefox engine's: it is refused, not ignored.
+    await expect(
+      engine.generatePersona({
+        seed: SEED,
+        claimed_os: 'linux',
+        languages,
+        generator: 'camoufox-js',
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_request' });
   });
 
   it('is refused before the first tab where the driver’s page asks no such question', () => {

@@ -8,9 +8,11 @@
 # from deploy/docker/sidecar.Dockerfile, so tests and image run the same
 # build. The archive is fetched by its exact address, never through the
 # launcher's own download (`camoufox-js fetch`), which installs another
-# build. A machine that already has the pinned build is left alone; another
-# build in the same place is replaced, so that a machine that ran the
-# earlier pin moves to this one.
+# build. The model of the engine's second generator (ADR 0019) is installed
+# the same way, from the same Dockerfile's pins; it needs node. A machine
+# that already has the pinned build is left alone; another build in the same
+# place is replaced, so that a machine that ran the earlier pin moves to this
+# one.
 #
 # The build then gets the driver's focus change (ADR 0021,
 # scripts/patch-camoufox-juggler.mjs): the same bytes the image runs. A
@@ -20,6 +22,8 @@
 #   KAGE_CAMOUFOX_DIR   where the build is unpacked, /opt/camoufox when not
 #                       set. The engine looks there too; tell it about
 #                       another place with SIDECAR_CAMOUFOX_DIR.
+#   KAGE_FPGEN_MODEL_DIR  where the model is unpacked, /opt/fpgen-model when
+#                       not set; the engine's is SIDECAR_FPGEN_MODEL_DIR.
 #
 # No sound server is installed: the tests run without one
 # (SIDECAR_AUDIO=none). Install `pulseaudio` to try SIDECAR_AUDIO=pulse.
@@ -27,12 +31,19 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/apt.sh
 
+# What a run that fails half way must not leave behind.
+leftovers=()
+trap 'rm -rf "${leftovers[@]}"' EXIT
+
 dockerfile="deploy/docker/sidecar.Dockerfile"
 version="$(sed -n 's/^ARG CAMOUFOX_VERSION=//p' "${dockerfile}")"
 release="$(sed -n 's/^ARG CAMOUFOX_RELEASE=//p' "${dockerfile}")"
 checksum="$(sed -n 's/^ARG CAMOUFOX_SHA256=//p' "${dockerfile}")"
-if [ -z "${version}" ] || [ -z "${release}" ] || [ -z "${checksum}" ]; then
-    echo "error: ${dockerfile} does not name CAMOUFOX_VERSION, CAMOUFOX_RELEASE and CAMOUFOX_SHA256" >&2
+model_tag="$(sed -n 's/^ARG FPGEN_MODEL_TAG=//p' "${dockerfile}")"
+model_checksum="$(sed -n 's/^ARG FPGEN_MODEL_SHA256=//p' "${dockerfile}")"
+if [ -z "${version}" ] || [ -z "${release}" ] || [ -z "${checksum}" ] \
+    || [ -z "${model_tag}" ] || [ -z "${model_checksum}" ]; then
+    echo "error: ${dockerfile} does not name CAMOUFOX_VERSION, CAMOUFOX_RELEASE, CAMOUFOX_SHA256, FPGEN_MODEL_TAG and FPGEN_MODEL_SHA256" >&2
     exit 1
 fi
 omni="$(sed -n 's/^ARG CAMOUFOX_OMNI_SHA256=//p' "${dockerfile}")"
@@ -83,6 +94,43 @@ if ! command -v node > /dev/null; then
     exit 1
 fi
 
+# The model of the second generator. `values.dat` is what the generator
+# reads, unpacked from the archive's `values.dat.zst`; the engine checks
+# every file before it uses one, by the checksums that are read here from
+# its source.
+model_files() {
+    tr '\n' ' ' < sidecar/packages/engine-firefox/src/fpgen-model.ts \
+        | grep --only-matching --extended-regexp "'[a-z.-]+': +'[0-9a-f]{64}'" \
+        | sed --regexp-extended "s|'([a-z.-]+)': +'([0-9a-f]{64})'|\2  $1/\1|"
+}
+
+install_model() {
+    local dir="${KAGE_FPGEN_MODEL_DIR:-/opt/fpgen-model}" work
+    if [ -r "${dir}/.pinned-model" ] \
+        && [ "$(cat "${dir}/.pinned-model")" = "${model_checksum}" ] \
+        && model_files "${dir}" | sha256sum --check --strict --status 2> /dev/null; then
+        echo "The model ${model_tag} is already installed"
+        return
+    fi
+    echo "==> downloading the model ${model_tag}"
+    work="$(mktemp --directory)"
+    leftovers+=("${work}")
+    curl --fail --silent --show-error --location --retry 3 --output "${work}/model.zip" \
+        "https://github.com/scrapfly/fingerprint-generator/releases/download/${model_tag}/model-release.zip"
+    echo "${model_checksum}  ${work}/model.zip" | sha256sum --check --strict
+    unzip -q "${work}/model.zip" -d "${work}/model"
+    node -e 'const fs = require("node:fs"); const dir = process.argv[1];
+        fs.writeFileSync(dir + "/values.dat", require("node:zlib").zstdDecompressSync(fs.readFileSync(dir + "/values.dat.zst")))' \
+        "${work}/model"
+    ${sudo} install --directory --mode 0755 "${dir}"
+    printf '%s\n' "${model_checksum}" > "${work}/stamp"
+    # The stamp goes first and comes last: a directory with one is whole.
+    ${sudo} rm -f "${dir}/.pinned-model"
+    ${sudo} install --mode 0644 "${work}/model/"* "${dir}/"
+    ${sudo} install --mode 0644 "${work}/stamp" "${dir}/.pinned-model"
+    rm -rf "${work}"
+}
+
 unpacked=""
 if [ -x "${camoufox}" ] && [ -r "${dir}/version.json" ] \
     && [ "$(tr -d '[:space:]' < "${dir}/version.json")" = "${stamp}" ]; then
@@ -96,6 +144,7 @@ if [ -n "${unpacked}" ] && [ "$(reported)" = "${build}" ] \
         # Everything is there but the change: a build unpacked before it existed.
         change
     fi
+    install_model
     exit 0
 fi
 
@@ -134,7 +183,7 @@ if [ -z "${unpacked}" ]; then
     archive="${KAGE_CAMOUFOX_ARCHIVE:-}"
     if [ -z "${archive}" ]; then
         archive="$(mktemp --suffix=.zip)"
-        trap 'rm -f "${archive}"' EXIT
+        leftovers+=("${archive}")
     fi
     if echo "${checksum}  ${archive}" | sha256sum --check --strict --status 2> /dev/null; then
         echo "==> Camoufox ${build} from ${archive}"
@@ -169,3 +218,4 @@ if [ "$(reported)" != "${build}" ]; then
     exit 1
 fi
 "${camoufox}" --version
+install_model
