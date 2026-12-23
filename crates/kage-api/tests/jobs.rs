@@ -3089,6 +3089,7 @@ async fn a_job_nobody_works_ends_at_its_deadline_behind_the_limit() {
         let done = api.job_until(&token, job, ended).await;
         assert_eq!(done["items"]["pending"], 0, "{done}");
         assert_eq!(done["items"]["succeeded"], 0, "{done}");
+        assert_eq!(done["state"], "failed", "{done}");
         for item in api.job_items(&token, job).await {
             assert_eq!(item["error"], "expired: waiting", "{done} {item}");
         }

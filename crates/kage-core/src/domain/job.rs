@@ -95,7 +95,8 @@ pub struct Job {
     pub items_cancelled: u32,
     /// Whether a cooperative cancel was requested.
     pub cancel_requested: bool,
-    /// Why the job failed as a whole, if it did.
+    /// Why the job as a whole ended before it was through, if it did for a
+    /// reason of its own: such a job may have pages that succeeded.
     pub error: Option<String>,
     /// When the job stops waiting: the items left then fail with what they
     /// were waiting for.

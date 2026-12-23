@@ -4676,7 +4676,11 @@ enforced file cannot be had pauses the job with the reason
 Job states: `queued`, `running`, `paused`, `succeeded`, `partial`,
 `failed`, `cancelled`. A job ends `succeeded` when every item succeeded,
 `failed` when none did, `partial` otherwise, and `cancelled` when a cancel
-ended it before every item ran.
+ended it before every item ran. A crawl has no item for a page it never
+asked for. When its deadline came with pages left to read, it ends `failed`
+when no page succeeded, else `partial`, with the `error`
+`expired: waiting`; when it ends for another reason of its own
+(`key_disabled`), the same with that reason (F360).
 
 **Acceptance.** `POST /v1/jobs` takes `{ "type": "batch", ... }`,
 `{ "type": "flow", ... }` or `{ "type": "crawl", ... }` (§13; every seed

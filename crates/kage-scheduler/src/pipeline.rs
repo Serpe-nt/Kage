@@ -352,7 +352,7 @@ pub struct Running {
 }
 
 /// Stops a fetch that is carried on as a job from waiting any longer (its
-/// job was cancelled): what waits for a persona is taken out of the
+/// job was cancelled, or its deadline came): what waits for a persona is taken out of the
 /// scheduler's queue, and an attempt that is under way is finished.
 #[derive(Debug, Clone)]
 pub struct Canceller(Arc<tokio::sync::watch::Sender<bool>>);

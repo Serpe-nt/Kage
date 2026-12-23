@@ -1198,6 +1198,130 @@ async fn a_crawl_waits_out_what_holds_its_site_and_ends_at_its_deadline() {
     api.shut_down().await;
 }
 
+/// F360: a crawl whose deadline came before it was through did not succeed,
+/// also when no item of it failed. One whose only page was being read then
+/// has that page and is `partial`; one that read nothing has no items and is
+/// `failed`, for its webhook too. Both say why.
+#[tokio::test]
+async fn a_crawl_that_expires_with_pages_left_does_not_succeed() {
+    let mut api = Api::start_with(1, 149, FAST, |config| {
+        quick(config);
+        // Less than a configuration may say: the test does not wait a minute.
+        config.jobs.max_age = HumanDuration::new(Duration::from_secs(6));
+        config.jobs.max_running = 1;
+        config.webhooks.allowed_origins = vec!["https://hooks.example".to_owned()];
+    })
+    .await;
+    serve(&api, &small_site(), Duration::from_secs(14)).await;
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let crawl = async || -> String {
+        let crawl = json!({
+            "type": "crawl", "seeds": [Api::url("/")],
+            "defaults": { "level": 1, "pacing": crawl_one_seat() },
+            "webhook": { "url": "https://hooks.example/kage", "secret": "s".repeat(32) },
+        });
+        let created = api.post(&token, "/v1/jobs", &crawl).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+        created.json()["id"].as_str().unwrap().to_owned()
+    };
+    // Its first page takes 14 seconds, and its deadline comes after six.
+    // The other waits for its place meanwhile. No webhook is sent: what
+    // would be is looked at in the store.
+    let work = common::Background::worker_only(&api.state);
+    let reading = crawl().await;
+    api.job_until(&token, &reading, |job| job["crawl"]["fetching"] == 1)
+        .await;
+    let waiting = crawl().await;
+    for (id, state, succeeded, event) in [
+        (&waiting, "failed", 0, "job.failed"),
+        (&reading, "partial", 1, "job.completed"),
+    ] {
+        let done = api.job_until(&token, id, ended).await;
+        assert_eq!(done["state"], state, "{done}");
+        assert_eq!(done["error"], "expired: waiting", "{done}");
+        assert_eq!(done["crawl"]["ended"], "expired", "{done}");
+        assert_eq!(done["items"]["succeeded"], succeeded, "{done}");
+        assert_eq!(done["items"]["failed"], 0, "{done}");
+        let mut told: Vec<(String, String)> = Vec::new();
+        for _ in 0..200 {
+            told = sqlx::query_as(
+                "SELECT event, body::jsonb #>> '{job,state}' FROM webhook_deliveries
+                 WHERE job_id = $1::uuid",
+            )
+            .bind(id)
+            .fetch_all(api.lab.store().pool())
+            .await
+            .unwrap();
+            if !told.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(told, [(event.to_owned(), state.to_owned())]);
+    }
+    assert_eq!(asked(&api).await, ["/"]);
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F360: a crawl whose key was disabled may have had more to read, so that it
+/// is `partial` when all it read succeeded. A batch has an item for each of
+/// its pages: when they all succeeded, so did it, whatever its key.
+#[tokio::test]
+async fn a_disabled_key_leaves_a_crawl_partial_and_a_batch_that_was_read_whole() {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let mut jobs = Vec::new();
+    for (job, state) in [
+        (
+            json!({ "type": "crawl", "seeds": [Api::url("/")], "defaults": { "level": 1 } }),
+            "partial",
+        ),
+        (
+            json!({ "type": "batch", "urls": [Api::url("/")], "defaults": { "level": 1 } }),
+            "succeeded",
+        ),
+    ] {
+        let created = api.post(&token, "/v1/jobs", &job).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+        jobs.push((created.json()["id"].as_str().unwrap().to_owned(), state));
+    }
+    // One page of each is read and written down, and nothing is open.
+    let pool = api.lab.store().pool();
+    for change in [
+        "INSERT INTO job_items (id, job_id, seq, state, input, created_at)
+         SELECT gen_random_uuid(), id, 0, 'queued', '{}', now() FROM jobs WHERE kind = 'crawl'",
+        "UPDATE job_items SET state = 'succeeded', finished_at = now()",
+        "UPDATE jobs SET items_total = 1, items_succeeded = 1",
+        "UPDATE api_keys SET disabled_at = now()",
+    ] {
+        sqlx::query(change).execute(pool).await.unwrap();
+    }
+    let work = api.work();
+    for (id, state) in jobs {
+        let mut end: Option<(String, Option<String>)> = None;
+        for _ in 0..200 {
+            end = sqlx::query_as(
+                "SELECT state, error FROM jobs WHERE id = $1::uuid AND finished_at IS NOT NULL",
+            )
+            .bind(&id)
+            .fetch_optional(pool)
+            .await
+            .unwrap();
+            if end.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(
+            end,
+            Some((state.to_owned(), Some("key_disabled".to_owned())))
+        );
+    }
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// QA round four's sched-03 for a crawl (F240): under `domain_concurrency:
 /// 1` a page whose retry may not have the site's one visitor (it failed on
 /// it) waits for that visit to end, ten minutes after its last page. The

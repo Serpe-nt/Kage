@@ -2323,7 +2323,12 @@ export interface components {
              *     fail with what they were waiting for.
              */
             deadline: string | null;
-            /** @description Why the job failed as a whole, when it did. */
+            /**
+             * @description Why the job as a whole ended before it was through, when it did for a
+             *     reason that is not an item's: for example `key_disabled`, or
+             *     `expired: waiting` for a crawl whose deadline came with pages left to
+             *     read.
+             */
             error: string | null;
             /**
              * Format: date-time
