@@ -80,7 +80,7 @@ use kage_core::seed::Seed;
 use kage_core::ssrf::{SsrfDenial, SsrfPolicy, check_url};
 use kage_http::{
     CookieBackendError, FetchSpec, Fetched, Guard, HopExits, HopResolver, HopRules, HttpError,
-    PlainClient, PlainSpec, RequestKind, aside,
+    PlainClient, PlainSpec, Refusal, RequestKind, aside,
 };
 use kage_persona::identity::http_spec;
 use kage_persona::{ContextRuns, PersonaError, PersonaManager, Via, probe_context};
@@ -90,7 +90,7 @@ use url::Url;
 
 use crate::forwarder::{Caller, Denial, Denials, ForwarderEgress, Meter, PlainRoute};
 use crate::verdicts::{
-    NoDocument, Verdicts, courtesy_of, no_document, observe_fetched, page_failure,
+    NoDocument, Verdicts, cookies_set, courtesy_of, no_document, observe_fetched, page_failure,
     site_error_answer, unanswered,
 };
 
@@ -1642,6 +1642,58 @@ fn hop_refused(reason: &str) -> AttemptOutput {
     output
 }
 
+/// What the classifier sees of the answer that did not let a page's script
+/// go on: no document, since the browser reads none of it.
+fn observed_refusal(answer: &Refusal) -> Observation {
+    Observation {
+        render: Render::Http,
+        status: answer.status,
+        url: answer.url.to_string(),
+        headers: answer.headers.clone(),
+        cookies: cookies_set(&answer.headers),
+        body: String::new(),
+        document: false,
+        truncated: false,
+        browser: None,
+    }
+}
+
+/// What an attempt comes to whose script the site did not let go on
+/// (F32). A rate limit, a challenge or a server that is failing is what it
+/// would be as the answer to the request itself, so that the persona and the
+/// site are treated the same. A bare 403 is how many servers say that they do
+/// not take requests from the page's origin: with nothing that names a
+/// vendor it is the refusal, as every other answer is.
+fn refused_script(output: AttemptOutput, answer: Refusal, judged: Classification) -> AttemptOutput {
+    let bare = judged.block.as_ref().is_none_or(|block| {
+        judged.outcome == Outcome::Forbidden && block.vendor.as_str() == "generic"
+    });
+    let output = AttemptOutput {
+        status: Some(answer.status),
+        final_url: Some(answer.url.to_string()),
+        headers: answer.headers,
+        // The last address asked for is the one that refused.
+        redirects: output
+            .asked
+            .iter()
+            .rev()
+            .skip(1)
+            .rev()
+            .map(Url::to_string)
+            .collect(),
+        ..output
+    };
+    if bare {
+        return output;
+    }
+    AttemptOutput {
+        courtesy: courtesy_of(judged.outcome, output.status),
+        classification: judged,
+        reason: None,
+        ..output
+    }
+}
+
 /// What an attempt comes to whose chain was longer than
 /// `http.max_redirects`: the site answered with nothing that can be used,
 /// `provider_error`, `too_many_redirects`, not retried. One outcome at
@@ -2063,6 +2115,12 @@ pub const CONTEXT_CONFLICT: &str = "context_conflict";
 /// nothing, as it counts [`CONTEXT_BUSY`] (review of #98).
 pub const STORE_UNAVAILABLE: &str = "store_unavailable";
 
+/// The reason of a script's request (level 1) that its site did not let go
+/// to another origin, by the answer to the preflight or by a redirect
+/// without permission: a browser goes no further, and the page's script gets
+/// an error (F32).
+pub const CORS_REFUSED: &str = "cors_refused";
+
 /// How a failure of the persona's own plumbing is named.
 fn plumbing(error: &PersonaError) -> (&'static str, bool) {
     match error {
@@ -2436,7 +2494,16 @@ impl PathExecutor {
             Err(error) => {
                 return self
                     .refused_hop(Caller::Persona(persona.id), mark, &asked)
-                    .unwrap_or_else(|| Self::failed_asking(&error, asked, Vec::new()));
+                    .unwrap_or_else(|| {
+                        let output = Self::failed_asking(&error, asked, Vec::new());
+                        match error {
+                            HttpError::CorsRefused { answer, .. } => {
+                                let judged = self.verdicts.classify(&observed_refusal(&answer));
+                                refused_script(output, *answer, judged)
+                            }
+                            _ => output,
+                        }
+                    });
             }
         };
 
@@ -2506,6 +2573,13 @@ impl PathExecutor {
                     Courtesy::ServerError,
                 )
             }
+            // The site does not take the page's request, or sent it where no
+            // browser goes. A script gets no answer then, and another persona
+            // would be told the same.
+            HttpError::CorsRefused { .. } => {
+                AttemptOutput::failed(Outcome::ProviderError, CORS_REFUSED, Courtesy::Answered)
+                    .finally()
+            }
             // The request itself cannot be sent: no persona changes that.
             HttpError::Header(_)
             | HttpError::InvalidUrl(_)
@@ -2513,7 +2587,8 @@ impl PathExecutor {
             | HttpError::Method(_)
             | HttpError::Kind(_)
             | HttpError::InitiatorRequired
-            | HttpError::PreflightRequired { .. } => AttemptOutput::failed(
+            | HttpError::PreflightRequired { .. }
+            | HttpError::MixedContent { .. } => AttemptOutput::failed(
                 Outcome::ProviderError,
                 "invalid_request",
                 Courtesy::NotTheSite,
@@ -3048,21 +3123,22 @@ mod tests {
     use kage_browser::contract::{
         DwellMode, EXAMPLES_JSON, EntryFallback, EntryStrategy, PageResult,
     };
+    use kage_core::classifier::SignatureSet;
     use kage_core::config::BrowserConfig;
-    use kage_core::domain::Timing;
+    use kage_core::domain::{Header, Timing};
     use kage_core::outcome::Outcome;
     use kage_core::policy::{DomainPolicies, EffectivePolicy, RefererStrategy};
     use kage_core::schedule::politeness::Courtesy;
     use kage_core::seed::Seed;
     use kage_core::ssrf::{SsrfDenial, SsrfPolicy};
-    use kage_http::{Fetched, HopResolver, HttpError, Stage};
+    use kage_http::{Fetched, HopResolver, HttpError, Refusal, Stage};
     use url::Url;
 
     use super::{
         AttemptOutput, BehaviorWish, NAMES_AT_ONCE, NAMES_WITHIN, PathExecutor, Reached,
         behavior_for, blame_the_proxy, denied_by_forwarder, draw_dwell, entry_from, hosts_of,
-        judge_fetched, judged_names, origin_of, reached_of, step_failure, unanswered,
-        whose_failure,
+        judge_fetched, judged_names, observed_refusal, origin_of, reached_of, refused_script,
+        step_failure, unanswered, whose_failure,
     };
     use crate::forwarder::{Caller, Denials, PlainRoute};
 
@@ -4600,6 +4676,92 @@ mod tests {
                 (Outcome::RobotsDenied, Some(reason.to_owned()))
             );
         }
+    }
+
+    fn refusal(status: u16, headers: &[(&str, &str)]) -> Refusal {
+        Refusal {
+            url: Url::parse("https://api.example.org/items").unwrap(),
+            status,
+            headers: headers
+                .iter()
+                .map(|(name, value)| Header {
+                    name: (*name).to_owned(),
+                    value: (*value).to_owned(),
+                })
+                .collect(),
+        }
+    }
+
+    /// A site's bot management answers a preflight as it answers a page, and
+    /// a site under load does: what the persona and the site are due then
+    /// does not hang on which of the two requests was refused.
+    #[test]
+    fn a_block_on_the_preflight_is_judged_as_one_on_the_page() {
+        let signatures = SignatureSet::from_yaml(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../policies/block-signatures.yaml"
+        )))
+        .unwrap();
+        let told = |status: u16, headers: &[(&str, &str)]| {
+            let error = HttpError::CorsRefused {
+                what: "the preflight",
+                reason: "its status is not a success",
+                answer: Box::new(refusal(status, headers)),
+            };
+            let answer = refusal(status, headers);
+            let judged = signatures.classify(&observed_refusal(&answer));
+            let page = Url::parse("https://www.example.org/moved").unwrap();
+            let asked = vec![page.clone(), answer.url.clone()];
+            let failed = PathExecutor::failed_asking(&error, asked, Vec::new());
+            let output = refused_script(failed, answer, judged);
+            assert_eq!(output.redirects, [page.to_string()]);
+            assert_eq!(
+                output.final_url.as_deref(),
+                Some("https://api.example.org/items")
+            );
+            assert_eq!(output.status, Some(status));
+            assert_eq!(output.headers.len(), headers.len());
+            (
+                output.outcome(),
+                output.reason.clone(),
+                output.courtesy,
+                output.classification.retryable,
+            )
+        };
+        let refused = (
+            Outcome::ProviderError,
+            Some("cors_refused".to_owned()),
+            Courtesy::Answered,
+            false,
+        );
+        for status in [200, 204, 302, 401, 403, 404, 405] {
+            assert_eq!(told(status, &[]), refused, "{status}");
+        }
+        assert_eq!(told(429, &[]).0, Outcome::RateLimited);
+        assert_eq!(
+            told(503, &[]),
+            (Outcome::ProviderError, None, Courtesy::ServerError, true)
+        );
+        for status in [200, 403] {
+            assert_eq!(
+                told(status, &[("cf-mitigated", "challenge")]).0,
+                Outcome::ChallengeFailed
+            );
+        }
+    }
+
+    /// The site answered, and no other persona would be told otherwise.
+    #[test]
+    fn what_a_site_lets_no_script_do_is_not_tried_again() {
+        let output = PathExecutor::http_failure(&HttpError::CorsRefused {
+            what: "the preflight",
+            reason: "its status is not a success",
+            answer: Box::new(refusal(403, &[])),
+        });
+        assert_eq!(output.outcome(), Outcome::ProviderError);
+        assert_eq!(output.reason.as_deref(), Some("cors_refused"));
+        assert_eq!(output.courtesy, Courtesy::Answered);
+        assert!(!output.classification.retryable);
     }
 
     #[test]

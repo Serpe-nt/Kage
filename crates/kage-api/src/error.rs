@@ -112,7 +112,8 @@ error_codes! {
     HeaderDenied => ("header_denied", UNPROCESSABLE_ENTITY, "A header cannot be set by a caller"),
     /// A header's name or value cannot be sent, or it is given twice.
     HeaderInvalid => ("header_invalid", UNPROCESSABLE_ENTITY, "A header cannot be sent as written"),
-    /// A header has no known place in a `fetch()` or `XMLHttpRequest`.
+    /// A header has no known place in a `fetch()` or `XMLHttpRequest`, or a
+    /// script cannot always set it.
     HeaderNotPlaceable => ("header_not_placeable", UNPROCESSABLE_ENTITY, "No capture of a real browser says where this header goes in such a request"),
     /// The request names no `level` (spec §25): nothing is decided for
     /// the caller.
@@ -134,8 +135,12 @@ error_codes! {
     SessionNeedsPersona => ("session_needs_persona", UNPROCESSABLE_ENTITY, "A session is a persona's, and level 0 has none"),
     /// A `fetch()` or `XMLHttpRequest` was asked for without its page.
     RequestKindNeedsReferer => ("request_kind_needs_referer", UNPROCESSABLE_ENTITY, "A fetch() or XMLHttpRequest needs the page that makes it as its Referer"),
-    /// A browser would preflight the request, and preflights are not emulated.
+    /// A browser would preflight the request, and Kage cannot send that
+    /// preflight as the browser does.
     PreflightRequired => ("preflight_required", UNPROCESSABLE_ENTITY, "A browser would send a preflight before this request"),
+    /// A script of a page on `https` would ask plain `http`, which no browser
+    /// sends.
+    MixedContent => ("mixed_content", UNPROCESSABLE_ENTITY, "A browser's page on https does not ask plain http"),
     /// `timeout_ms` leaves a browser no time to behave like a person.
     TimeoutTooShort => ("timeout_too_short", UNPROCESSABLE_ENTITY, "The timeout is shorter than an attempt needs"),
     /// The request asks for less care about `robots.txt` than the site's

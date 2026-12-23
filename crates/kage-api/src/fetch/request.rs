@@ -40,10 +40,8 @@ use kage_core::policy::{MAX_RETRIES, PacingRequest, RefererStrategy};
 use kage_core::schedule::queue::Priority;
 use kage_core::ssrf::SsrfDenial;
 use kage_core::urlnorm::normal_url;
-use kage_http::headers::{
-    CallerHeaders, HeaderError, denied_reason, placed_in_scripted, plain_denied_reason,
-};
-use kage_http::{HttpError, RequestKind};
+use kage_http::headers::{CallerHeaders, HeaderError, denied_reason, plain_denied_reason};
+use kage_http::{Family, HttpError, RequestKind};
 use kage_scheduler::{BehaviorWish, FetchOrder, Keep, RobotsWish};
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -747,10 +745,22 @@ pub(crate) struct Planned {
     pub(crate) session: Option<SessionId>,
     /// The countries the request would rather be fetched from.
     pub(crate) countries: Vec<CountryCode>,
-    /// The engines the request accepts.
+    /// The engines that may serve the request: those it accepts, and of
+    /// these, for a script's request, those that can send it.
     pub(crate) engines: Vec<Engine>,
+    /// Why `engines` are fewer than the request accepts.
+    pub(crate) narrowed: Option<Narrowed>,
     /// The level.
     pub(crate) level: Level,
+}
+
+/// Engines a request accepts that cannot send it.
+#[derive(Debug, Clone)]
+pub(crate) struct Narrowed {
+    /// The engines the request accepts; empty for any.
+    pub(crate) accepted: Vec<Engine>,
+    /// What the request would be told if they were all it had.
+    pub(crate) refusal: ApiError,
 }
 
 /// What the guard's refusal of a URL is answered with.
@@ -816,14 +826,68 @@ fn parse_method(text: &str) -> ApiResult<http::Method> {
     }
 }
 
+/// Which of the engines a request accepts (empty: any) have an http client
+/// that can send it as a script's request of `page`: the browsers differ in
+/// which headers have a known place, and in whether their preflight is known.
+///
+/// # Errors
+///
+/// Why none can, as the first of them says it.
+fn able_to_send(
+    accepted: Vec<Engine>,
+    kind: RequestKind,
+    page: &Url,
+    sent: (&Url, &http::Method, bool),
+    caller: &CallerHeaders,
+) -> ApiResult<(Vec<Engine>, Option<Narrowed>)> {
+    // Firefox first, whatever the order the request names them in: it is the
+    // one that can send the most, and what it is refused for is told.
+    let asked: Vec<Engine> = [Engine::Firefox, Engine::Chromium]
+        .into_iter()
+        .filter(|engine| accepted.is_empty() || accepted.contains(engine))
+        .collect();
+    let mut able = Vec::with_capacity(asked.len());
+    let mut refusal = None;
+    for engine in &asked {
+        let family = Family::of_engine(*engine);
+        match kage_http::fetch::check_script(family, kind, page, sent, caller) {
+            Ok(()) => able.push(*engine),
+            Err(error) => {
+                refusal.get_or_insert(error);
+            }
+        }
+    }
+    let Some(refusal) = refusal else {
+        return Ok((accepted, None));
+    };
+    let code = match &refusal {
+        HttpError::PreflightRequired { .. } => ErrorCode::PreflightRequired,
+        HttpError::MixedContent { .. } => ErrorCode::MixedContent,
+        _ => ErrorCode::ValidationFailed,
+    };
+    let refusal = match &refusal {
+        HttpError::Header(error) => header_refused(error),
+        error => ApiError::new(code, error.to_string()),
+    };
+    if able.is_empty() {
+        return Err(refusal);
+    }
+    Ok((able, Some(Narrowed { accepted, refusal })))
+}
+
+/// The caller's headers, each with its value.
+type CallerPairs = Vec<(String, String)>;
+
 /// The headers of a request, checked against the denylist of its level
-/// and, for a script's request, against what has a place in one.
+/// and, for a script's request, against what has a place in one, with the
+/// engines of `accepted` that can send them.
 fn check_headers(
     request: &FetchRequest,
     level: Level,
     kind: RequestKind,
     (target, method): (&Url, &http::Method),
-) -> ApiResult<Vec<(String, String)>> {
+    accepted: Vec<Engine>,
+) -> ApiResult<(CallerPairs, Vec<Engine>, Option<Narrowed>)> {
     if request.headers.len() > MAX_HEADERS {
         return Err(ApiError::new(
             ErrorCode::HeaderInvalid,
@@ -856,7 +920,7 @@ fn check_headers(
         // The caller's request as given: its own Referer is a header like
         // any other.
         CallerHeaders::parse_plain(&pairs).map_err(|error| header_refused(&error))?;
-        return Ok(pairs);
+        return Ok((pairs, accepted, None));
     }
     let caller = CallerHeaders::parse(&pairs).map_err(|error| header_refused(&error))?;
     let referer = match caller.referer() {
@@ -883,29 +947,11 @@ fn check_headers(
             )
             .with("field", "headers"));
         };
-        for (name, _) in &pairs {
-            if !placed_in_scripted(name) {
-                return Err(header_refused(&HeaderError::Unplaced {
-                    name: name.clone(),
-                    kind: if kind == RequestKind::Xhr {
-                        "XMLHttpRequest"
-                    } else {
-                        "fetch()"
-                    },
-                }));
-            }
-        }
-        if let Err(error) = kage_http::fetch::check_preflight(page, target, method, &caller) {
-            let detail = error.to_string();
-            return Err(match error {
-                HttpError::PreflightRequired { .. } => {
-                    ApiError::new(ErrorCode::PreflightRequired, detail)
-                }
-                _ => ApiError::new(ErrorCode::ValidationFailed, detail),
-            });
-        }
+        let sent = (target, method, request.body.is_some());
+        let (able, narrowed) = able_to_send(accepted, kind, page, sent, &caller)?;
+        return Ok((pairs, able, narrowed));
     }
-    Ok(pairs)
+    Ok((pairs, accepted, None))
 }
 
 /// The parts a request asks for: what it lists, else the default of its
@@ -1286,7 +1332,10 @@ pub(crate) fn plan(request: &FetchRequest, profiles: &PacingProfiles) -> ApiResu
     let kind = RequestKind::from(request.request_kind);
     check_level(request, level, kind, &method)?;
 
-    let headers = check_headers(request, level, kind, (&url, &method))?;
+    let hints = request.persona.clone().unwrap_or_default();
+    let accepted: Vec<Engine> = hints.engines.iter().copied().map(Engine::from).collect();
+    let (headers, engines, narrowed) =
+        check_headers(request, level, kind, (&url, &method), accepted)?;
     let body = match &request.body {
         None => None,
         Some(_) if method != http::Method::POST => {
@@ -1332,7 +1381,6 @@ pub(crate) fn plan(request: &FetchRequest, profiles: &PacingProfiles) -> ApiResu
         ));
     }
 
-    let hints = request.persona.clone().unwrap_or_default();
     let mut countries = Vec::with_capacity(hints.countries.len());
     for country in &hints.countries {
         countries.push(country.parse::<CountryCode>().map_err(|_| {
@@ -1342,7 +1390,6 @@ pub(crate) fn plan(request: &FetchRequest, profiles: &PacingProfiles) -> ApiResu
             )
         })?);
     }
-    let engines: Vec<Engine> = hints.engines.iter().copied().map(Engine::from).collect();
     let session = request
         .session_id
         .as_deref()
@@ -1395,6 +1442,7 @@ pub(crate) fn plan(request: &FetchRequest, profiles: &PacingProfiles) -> ApiResu
         session,
         countries,
         engines,
+        narrowed,
         level,
     })
 }
@@ -1829,14 +1877,24 @@ fast:
         }));
         assert_eq!(xhr.order.kind, RequestKind::Xhr);
 
-        // No capture says where Chrome puts this one in a fetch().
-        let unplaced = fetch(
-            json!({ "Referer": "https://example.org/list", "X-Requested-With": "XMLHttpRequest" }),
+        // The capture of Firefox says where this one goes in a fetch(), no
+        // capture of Chrome does: a Firefox persona sends it.
+        let ajax =
+            json!({ "Referer": "https://example.org/list", "X-Requested-With": "XMLHttpRequest" });
+        let narrowed = fetch(ajax.clone(), json!({})).unwrap();
+        assert_eq!(narrowed.engines, [Engine::Firefox]);
+        assert_eq!(narrowed.order.engines, [Engine::Firefox]);
+        let chrome = json!({ "persona": { "engines": ["chromium"] } });
+        let unplaced = fetch(ajax, chrome.clone()).unwrap_err();
+        assert_eq!(unplaced.code(), ErrorCode::HeaderNotPlaceable);
+        assert_eq!(unplaced.problem().extensions["header"], "X-Requested-With");
+        // What a page's script cannot always set has a place in neither.
+        let unknown = fetch(
+            json!({ "Referer": "https://example.org/list", "DNT": "1" }),
             json!({}),
         )
         .unwrap_err();
-        assert_eq!(unplaced.code(), ErrorCode::HeaderNotPlaceable);
-        assert_eq!(unplaced.problem().extensions["header"], "X-Requested-With");
+        assert_eq!(unknown.code(), ErrorCode::HeaderNotPlaceable);
 
         // A same-origin JSON POST is what a page's script sends every day.
         fetch(
@@ -1844,19 +1902,47 @@ fast:
             json!({ "method": "POST", "body": "{\"a\":1}" }),
         )
         .unwrap();
-        // The same from another origin is preflighted by a browser.
-        let preflighted = fetch(
-            json!({ "Referer": "https://www.example.org/list", "Content-Type": "application/json" }),
-            json!({ "method": "POST", "body": "{\"a\":1}" }),
-        )
-        .unwrap_err();
-        assert_eq!(preflighted.code(), ErrorCode::PreflightRequired);
-        // A simple request across origins is not.
-        fetch(
+        // The same from another origin is preflighted by a browser: a
+        // Firefox persona does, a Chrome one cannot yet.
+        let across = json!({ "Referer": "https://www.example.org/list", "Content-Type": "application/json" });
+        let posted = json!({ "method": "POST", "body": "{\"a\":1}" });
+        let preflighted = fetch(across.clone(), posted.clone()).unwrap();
+        assert_eq!(preflighted.engines, [Engine::Firefox]);
+        let mut chromes = posted.clone();
+        chromes["persona"] = chrome["persona"].clone();
+        let refused = fetch(across, chromes).unwrap_err();
+        assert_eq!(refused.code(), ErrorCode::PreflightRequired);
+        // A page on https may not ask plain http, preflight or none.
+        let mut mixed = posted;
+        mixed["url"] = json!("http://example.org/api/items");
+        for kind in ["application/json", "text/plain"] {
+            let refused = fetch(
+                json!({ "Referer": "https://www.example.org/list", "Content-Type": kind }),
+                mixed.clone(),
+            )
+            .unwrap_err();
+            assert_eq!(refused.code(), ErrorCode::MixedContent, "{kind}");
+        }
+        // Which is what is told where Chrome would stop at something else
+        // before, in whatever order the engines are named.
+        for engines in [["chromium", "firefox"], ["firefox", "chromium"]] {
+            let refused = fetch(
+                json!({
+                    "Referer": "https://www.example.org/list",
+                    "X-Requested-With": "XMLHttpRequest",
+                }),
+                json!({ "url": "http://example.org/api/items", "persona": { "engines": engines } }),
+            )
+            .unwrap_err();
+            assert_eq!(refused.code(), ErrorCode::MixedContent, "{engines:?}");
+        }
+        // A simple request across origins is not, and any engine sends it.
+        let simple = fetch(
             json!({ "Referer": "https://www.example.org/list" }),
             json!({}),
         )
         .unwrap();
+        assert_eq!(simple.engines, []);
         fetch(
             json!({ "Referer": "https://www.example.org/list", "Content-Type": "text/plain" }),
             json!({ "method": "POST", "body": "a=1" }),

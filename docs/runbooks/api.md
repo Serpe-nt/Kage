@@ -531,8 +531,16 @@ as a script's, without a browser: with the header order, `Sec-Fetch-*`,
 page that makes it as its `Referer`, which the request must name. Any
 other level refuses it (`level_kind_conflict`). It needs a persona with an
 http path (in this release a Firefox persona; one that only Chrome
-personas may serve is `level_unavailable`), takes no other caller header than `Referer`,
-`Accept` and `Content-Type`, and refuses what a browser would preflight.
+personas may serve is `level_unavailable`). It takes the headers a page's
+script could set (`X-Requested-With`, `X-CSRF-Token`, a `Range`), not a
+credential of your own (`Authorization`, `Cookie`), and sends them sorted
+by name. A request to another origin than its page's is preceded by the
+preflight a browser sends; a site that does not permit it ends the fetch
+`provider_error`, `cors_refused`, before the request itself goes out (a
+rate limit, a challenge or a server error in its answer is reported as on
+any page). A page on `https` cannot ask plain `http` that way
+(`mixed_content`); a redirect that leads there ends the fetch
+`cors_refused`.
 Without `request_kind` a request is a navigation, whatever its URL looks
 like: Kage never guesses. A JSON endpoint that anybody may read can be
 asked for at level 0, as a plain client.
@@ -1434,7 +1442,7 @@ behind a residential provider.
 | `level_unavailable` | Level 1 where no persona the request and the site's policy allow can have it: no browser major of the installation has a verified http profile, or only engines without one may serve the request (in this release Chrome 155; `level_one_engines` names those that have one). |
 | `level_needs_http`, `level_kind_conflict`, `level_include_conflict` | What was asked does not fit the level: a method, a body or headers at level 2 or 3; a `fetch` or `xhr` at another level than 1; an `include` part that needs a browser at level 0 or 1. They were `render_needs_http`, `render_kind_conflict` and `render_include_conflict` in 1.x. |
 | `session_needs_persona` | A session named at level 0, which has no persona. |
-| `request_kind_needs_referer`, `preflight_required` | A script's request without its page, or one a browser would preflight. |
+| `request_kind_needs_referer`, `preflight_required`, `mixed_content` | A script's request without its page, one whose preflight Kage cannot send as the browser does (a Chrome persona), or one of a page on `https` for plain `http`, which no browser sends. |
 | `timeout_too_short`, `invalid_pacing` | `minimum_ms` says the least; a pacing profile that does not exist or leaves D9's bounds. |
 | `robots_enforced`, `robots_ignored` | The request asks for less care about `robots.txt` than the site's policy enforces, or to have a file enforced that the policy never asks for. |
 | `cache_ttl_too_long` | `cache_ttl_s` is more than the site's results may be served for; `maximum_s` says the most. |

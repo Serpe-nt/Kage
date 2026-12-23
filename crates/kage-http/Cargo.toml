@@ -65,6 +65,8 @@ sha2 = { workspace = true }
 
 [dev-dependencies]
 flate2 = { workspace = true }
+# The HTTP/2 side of the site a captured browser's requests are replayed on.
+h2 = { workspace = true }
 rcgen = { workspace = true }
 # The store-backed cookie jar is tested against a real Postgres.
 testcontainers = { workspace = true }

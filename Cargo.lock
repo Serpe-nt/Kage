@@ -2500,6 +2500,7 @@ dependencies = [
  "encoding_rs",
  "flate2",
  "futures-util",
+ "h2",
  "hmac",
  "http",
  "http-body-util",

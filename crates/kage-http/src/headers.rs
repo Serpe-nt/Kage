@@ -36,7 +36,10 @@
 //! header that is part of the persona's identity or of the transport (spec
 //! §9 and what a browser itself forbids a page to set). A header the family
 //! has a place for goes to that place; any other name goes directly before
-//! `Cookie`.
+//! `Cookie`. In a script's request of Firefox they go where the capture of
+//! Camoufox shows them (`tests/fixtures/http-preflight/`): in the order they
+//! were given, at a place that differs between a `fetch()`, an
+//! `XMLHttpRequest` and a request a redirect caused.
 //!
 //! # Plain `http://` origins
 //!
@@ -44,12 +47,14 @@
 //! trustworthy origin, and offers `br` and `zstd` only there. The same holds
 //! here ([`crate::site::is_trustworthy`]).
 
+use std::borrow::Cow;
 use std::fmt::{self, Write as _};
 
 use http::Method;
 use http::header::{
-    ACCEPT, ACCEPT_ENCODING, ACCEPT_LANGUAGE, CACHE_CONTROL, HeaderMap, HeaderName, HeaderValue,
-    ORIGIN, REFERER, USER_AGENT,
+    ACCEPT, ACCEPT_ENCODING, ACCEPT_LANGUAGE, ACCESS_CONTROL_REQUEST_HEADERS,
+    ACCESS_CONTROL_REQUEST_METHOD, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap,
+    HeaderName, HeaderValue, ORIGIN, PRAGMA, RANGE, REFERER, USER_AGENT,
 };
 use kage_core::domain::ClaimedOs;
 use url::Url;
@@ -109,6 +114,14 @@ impl RequestKind {
 
     const fn is_document(self) -> bool {
         matches!(self, Self::Document)
+    }
+
+    /// What a script calls to make the request.
+    const fn api(self) -> &'static str {
+        match self {
+            Self::Xhr => "XMLHttpRequest",
+            _ => "fetch()",
+        }
     }
 
     /// Whether the request is made by a page's script: a `fetch()` or an
@@ -200,15 +213,14 @@ pub enum HeaderError {
     #[error("the header {0:?} is given more than once")]
     Duplicate(String),
     /// A caller's header has no known place in this kind of request.
-    #[error(
-        "the header {name:?} cannot be sent with a {kind} request: no capture of a real browser \
-         says where it goes"
-    )]
+    #[error("the header {name:?} cannot be sent with a {kind} request: {reason}")]
     Unplaced {
         /// The header, as the caller wrote it.
         name: String,
         /// The kind of request: `fetch()` or `XMLHttpRequest`.
         kind: &'static str,
+        /// Why there is no place for it.
+        reason: &'static str,
     },
     /// More headers than one request may carry.
     #[error("{count} headers given, at most {max} are allowed")]
@@ -774,46 +786,251 @@ const CHROME_FETCH: &[Slot] = &[
     H("priority", "Priority"),
 ];
 
-/// Firefox, a `fetch()` or an `XMLHttpRequest` of a page's script, as
-/// Firefox 152 and 156 were captured sending them. The same rule as for Chrome: a
-/// header the table does not name is refused.
-const FIREFOX_FETCH: &[Slot] = &[
+/// What a script's request of Firefox begins with.
+const FIREFOX_SCRIPT_HEAD: [Slot; 5] = [
     H("host", "Host"),
     H("user-agent", "User-Agent"),
     H("accept", "Accept"),
     H("accept-language", "Accept-Language"),
     H("accept-encoding", "Accept-Encoding"),
-    Connection,
-    H("proxy-authorization", "Proxy-Authorization"),
-    H("referer", "Referer"),
-    H("content-type", "Content-Type"),
-    H("content-length", "Content-Length"),
-    H("origin", "Origin"),
-    H("cookie", "Cookie"),
+];
+
+/// Where a connection's own headers go in a script's request of Firefox.
+const FIREFOX_SCRIPT_CONNECTION: [Slot; 2] =
+    [Connection, H("proxy-authorization", "Proxy-Authorization")];
+
+/// How a request of a page's script came about, which moves its headers in
+/// Firefox: a redirected request is built anew from the one before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Via {
+    /// The page's script asked for this address.
+    #[default]
+    Asked,
+    /// A redirect led here, and the chain never left the page's origin.
+    Redirect,
+    /// A redirect led here, and the chain is or was at another origin than
+    /// the page's.
+    RedirectAcross,
+}
+
+/// The order of a script's request of Firefox, as Camoufox 156 was captured
+/// sending it (`tests/fixtures/http-preflight/`). `length` says what its
+/// body is, `by_browser` which of `Pragma` and `Cache-Control` the browser
+/// adds itself.
+fn firefox_script(kind: RequestKind, via: Via, length: Length, by_browser: &[Slot]) -> Vec<Slot> {
+    let mut slots = FIREFOX_SCRIPT_HEAD.to_vec();
+    let body = [H("content-length", "Content-Length")];
+    let referer = [H("referer", "Referer")];
+    let origin = [H("origin", "Origin")];
+    if via == Via::Asked {
+        if kind == RequestKind::Fetch {
+            slots.extend(referer);
+        }
+        slots.push(Custom);
+        slots.extend(body.iter().filter(|_| length == Length::Body));
+        slots.extend(origin);
+        slots.extend(FIREFOX_SCRIPT_CONNECTION);
+        if kind != RequestKind::Fetch {
+            slots.extend(referer);
+        }
+    } else {
+        // The body's own headers are set first, then the rest.
+        if length == Length::Body {
+            slots.push(H("content-type", "Content-Type"));
+            slots.extend(body);
+        }
+        if via == Via::RedirectAcross {
+            slots.extend(origin);
+        }
+        slots.push(Custom);
+        slots.extend(referer);
+        if via == Via::Redirect {
+            slots.extend(origin);
+        }
+        slots.extend(FIREFOX_SCRIPT_CONNECTION);
+    }
+    slots.push(H("cookie", "Cookie"));
+    slots.extend(FIREFOX_SCRIPT_END);
+    slots.extend(by_browser);
+    slots.extend(body.iter().filter(|_| length == Length::Zero));
+    slots.push(H("te", "TE"));
+    slots
+}
+
+/// What a script's request of Firefox ends with, but for what
+/// [`firefox_script`] adds.
+const FIREFOX_SCRIPT_END: [Slot; 4] = [
     H("sec-fetch-dest", "Sec-Fetch-Dest"),
     H("sec-fetch-mode", "Sec-Fetch-Mode"),
     H("sec-fetch-site", "Sec-Fetch-Site"),
     H("priority", "Priority"),
-    H("te", "TE"),
 ];
 
+/// What the length of a script's request says, and where.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Length {
+    /// Nothing: the request has no body and needs none.
+    None,
+    /// A `POST` without a body says 0, near its end.
+    Zero,
+    /// The length of the body, beside its type.
+    Body,
+}
+
+/// Firefox, the preflight of a script's request, whichever of the two APIs
+/// made it.
+fn firefox_preflight(by_browser: &[Slot]) -> Vec<Slot> {
+    let mut slots = FIREFOX_SCRIPT_HEAD.to_vec();
+    slots.extend([
+        H(
+            "access-control-request-method",
+            "Access-Control-Request-Method",
+        ),
+        H(
+            "access-control-request-headers",
+            "Access-Control-Request-Headers",
+        ),
+        H("referer", "Referer"),
+        H("origin", "Origin"),
+    ]);
+    slots.extend(FIREFOX_SCRIPT_CONNECTION);
+    slots.extend(FIREFOX_SCRIPT_END);
+    slots.extend(by_browser);
+    slots.push(H("te", "TE"));
+    slots
+}
+
+/// Where Firefox puts the two headers that keep a cache out of a request.
+const NOT_FROM_CACHE: [Slot; 2] = [H("pragma", "Pragma"), H("cache-control", "Cache-Control")];
+
+/// The headers with which a script takes the cache into its own hands: a
+/// `fetch()` of Firefox that sets one goes past the browser's cache and says
+/// so.
+const CONDITIONAL: [&str; 5] = [
+    "if-modified-since",
+    "if-none-match",
+    "if-unmodified-since",
+    "if-match",
+    "if-range",
+];
+
+/// Whether Firefox adds `Pragma` and `Cache-Control` to a script's request
+/// and to its preflight.
+pub(crate) fn goes_past_the_cache(kind: RequestKind, caller: &CallerHeaders) -> bool {
+    kind == RequestKind::Fetch
+        && caller
+            .names()
+            .any(|name| CONDITIONAL.contains(&name.as_str()))
+}
+
+/// The fixed order of a request. A script's request of Firefox has none of
+/// its own here ([`firefox_script`]).
 const fn table(family: Family, kind: RequestKind) -> &'static [Slot] {
     match (family, kind) {
         (Family::Chrome, RequestKind::Document) => CHROME_DOCUMENT,
         (Family::Chrome, RequestKind::Fetch | RequestKind::Xhr) => CHROME_FETCH,
         (Family::Chrome, _) => CHROME_SUBRESOURCE,
         (Family::Firefox, RequestKind::Document) => FIREFOX_DOCUMENT,
-        (Family::Firefox, RequestKind::Fetch | RequestKind::Xhr) => FIREFOX_FETCH,
         (Family::Firefox, _) => FIREFOX_SUBRESOURCE,
     }
 }
 
-/// Whether a caller's header has a place in a `fetch()` or an
-/// `XMLHttpRequest` of both browser families. `Referer` names the page
-/// behind the request; the others are sent at the place a capture showed.
-pub fn placed_in_scripted(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    is_slotted(CHROME_FETCH, &name) && is_slotted(FIREFOX_FETCH, &name)
+/// Checks that every header of a caller has a place in a `fetch()` or an
+/// `XMLHttpRequest` of a browser family. `Referer` names the page behind the
+/// request.
+///
+/// # Errors
+///
+/// [`HeaderError::Unplaced`], naming the first that has none: for Chrome
+/// everything its captures do not name, for Firefox what a script cannot
+/// set and what the capture does not settle. `Authorization` never gets
+/// here: it is on the denylist (D50).
+pub(crate) fn check_scripted(
+    family: Family,
+    kind: RequestKind,
+    has_body: bool,
+    caller: &CallerHeaders,
+) -> Result<(), HeaderError> {
+    for (name, spelled, value) in caller.entries() {
+        let reason = match (family, name.as_str()) {
+            (Family::Chrome, name) if !is_slotted(CHROME_FETCH, name) => {
+                "no capture of a real browser says where it goes"
+            }
+            (
+                Family::Firefox,
+                "dnt" | "x-http-method" | "x-http-method-override" | "x-method-override",
+            ) => "a page's script cannot always set it",
+            (Family::Firefox, "content-type")
+                if kind == RequestKind::Xhr
+                    && match sent_type(value) {
+                        None => true,
+                        // Captured with a body only.
+                        Some(sent) => !has_body && sent != *value,
+                    } =>
+            {
+                "the browser may write its charset anew, and no capture says how"
+            }
+            _ => continue,
+        };
+        return Err(HeaderError::Unplaced {
+            name: spelled.to_owned(),
+            kind: kind.api(),
+            reason,
+        });
+    }
+    Ok(())
+}
+
+/// The `Content-Type` an `XMLHttpRequest` of Firefox sends for the one its
+/// script set: the text of the body goes out as UTF-8, so a type that names
+/// another charset is written anew. `None` where that is not known: only a
+/// type whose one parameter is its charset was captured.
+fn sent_type(value: &HeaderValue) -> Option<HeaderValue> {
+    let text = value.to_str().ok()?;
+    let mut parts = text.split(';');
+    let essence = parts.next().unwrap_or_default().trim();
+    let parameters: Vec<&str> = parts.collect();
+    let charset_of = |parameter: &str| {
+        let (name, value) = parameter.split_once('=')?;
+        name.trim()
+            .eq_ignore_ascii_case("charset")
+            .then(|| value.trim().trim_matches('"').to_owned())
+    };
+    let Some(charset) = parameters.iter().find_map(|one| charset_of(one)) else {
+        return Some(value.clone());
+    };
+    if charset.eq_ignore_ascii_case("utf-8") {
+        return Some(value.clone());
+    }
+    let token = |text: &str| !text.is_empty() && text.bytes().all(is_token_byte);
+    let (kind, subtype) = essence.split_once('/')?;
+    if parameters.len() != 1 || !token(kind) || !token(subtype) || !token(&charset) {
+        return None;
+    }
+    HeaderValue::from_str(&format!("{};charset=UTF-8", essence.to_ascii_lowercase())).ok()
+}
+
+/// Whether a byte may stand in a token (RFC 9110 §5.6.2): a header's name or
+/// a method.
+pub(crate) const fn is_token_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric()
+        || matches!(
+            byte,
+            b'!' | b'#'
+                | b'$'
+                | b'%'
+                | b'&'
+                | b'\''
+                | b'*'
+                | b'+'
+                | b'-'
+                | b'.'
+                | b'^'
+                | b'_'
+                | b'`'
+                | b'|'
+                | b'~'
+        )
 }
 
 /// The headers a family sends on HTTP/2 only.
@@ -879,6 +1096,9 @@ pub struct HeaderPlan<'a> {
     /// navigation that carries a body, and with a scripted request that
     /// is not a same-origin `GET` or `HEAD`.
     pub origin: Option<&'a str>,
+    /// How a script's request came to this target; a navigation's place for
+    /// a header does not depend on it.
+    pub via: Via,
     /// Whether the request carries a body.
     pub has_body: bool,
     /// The caller's headers.
@@ -897,7 +1117,9 @@ pub fn build(plan: &HeaderPlan<'_>) -> Result<(HeaderMap, HeaderOrder), HeaderEr
     let identity = plan.identity;
     let family = identity.family;
     let trustworthy = site::is_trustworthy(plan.url);
-    let slots = table(family, plan.kind);
+    if plan.kind.is_scripted() {
+        check_scripted(family, plan.kind, plan.has_body, plan.caller)?;
+    }
     let mut headers = HeaderMap::with_capacity(24);
 
     headers.insert(USER_AGENT, identity.user_agent.clone());
@@ -979,7 +1201,11 @@ pub fn build(plan: &HeaderPlan<'_>) -> Result<(HeaderMap, HeaderOrder), HeaderEr
         headers.insert(name.clone(), value.clone());
     }
 
-    let has_custom_slot = slots.iter().any(|slot| matches!(slot, Custom));
+    let slots = if family == Family::Firefox && plan.kind.is_scripted() {
+        Cow::Owned(firefox_scripted(plan, &mut headers))
+    } else {
+        Cow::Borrowed(table(family, plan.kind))
+    };
     let mut custom = Vec::new();
     for entry in &plan.caller.entries {
         // The Referer is the page the request comes from; `plan.referer`
@@ -987,40 +1213,142 @@ pub fn build(plan: &HeaderPlan<'_>) -> Result<(HeaderMap, HeaderOrder), HeaderEr
         if entry.name == REFERER {
             continue;
         }
-        if !is_slotted(slots, entry.name.as_str()) {
-            if !has_custom_slot {
-                return Err(HeaderError::Unplaced {
-                    name: entry.spelled.clone(),
-                    kind: match plan.kind {
-                        RequestKind::Xhr => "XMLHttpRequest",
-                        _ => "fetch()",
-                    },
-                });
-            }
+        if !is_slotted(&slots, entry.name.as_str()) {
             custom.push((entry.name.clone(), entry.spelled.clone()));
         }
-        headers.insert(entry.name.clone(), entry.value.clone());
+        let value = if plan.kind == RequestKind::Xhr
+            && family == Family::Firefox
+            && entry.name == CONTENT_TYPE
+        {
+            sent_type(&entry.value)
+        } else {
+            None
+        };
+        headers.insert(
+            entry.name.clone(),
+            value.unwrap_or_else(|| entry.value.clone()),
+        );
     }
 
-    let connection = if plan.url.scheme() == "http" {
-        // A plain request is sent to the proxy in absolute form. Chrome
-        // then names the connection header after the proxy.
-        match family {
-            Family::Chrome => "Proxy-Connection",
-            Family::Firefox => "Connection",
-        }
-    } else {
-        "Connection"
-    };
     Ok((
         headers,
         HeaderOrder {
             family,
             slots,
             custom,
-            connection,
+            connection: connection_name(family, plan.url),
         },
     ))
+}
+
+const fn length_of(plan: &HeaderPlan<'_>) -> Length {
+    if plan.has_body {
+        Length::Body
+    } else if matches!(*plan.method, Method::POST) {
+        Length::Zero
+    } else {
+        Length::None
+    }
+}
+
+/// The order of a script's request of Firefox, and what the browser adds to
+/// it because of what the script set.
+fn firefox_scripted(plan: &HeaderPlan<'_>, headers: &mut HeaderMap) -> Vec<Slot> {
+    let caller = plan.caller;
+    let length = length_of(plan);
+    if length == Length::Zero {
+        headers.insert(CONTENT_LENGTH, HeaderValue::from_static("0"));
+    }
+    if caller.get(&RANGE).is_some() {
+        // A part of a coded body is of no use.
+        headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
+    }
+    let mut by_browser = Vec::new();
+    if goes_past_the_cache(plan.kind, caller) {
+        // One the script set itself stays the script's.
+        for (name, slot) in [PRAGMA, CACHE_CONTROL].into_iter().zip(NOT_FROM_CACHE) {
+            if caller.get(&name).is_none() {
+                headers.insert(name, HeaderValue::from_static("no-cache"));
+                by_browser.push(slot);
+            }
+        }
+    }
+    firefox_script(plan.kind, plan.via, length, &by_browser)
+}
+
+/// What decides the headers of a preflight.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PreflightPlan<'a> {
+    pub identity: &'a Identity,
+    pub url: &'a Url,
+    /// How the target relates to the page, whatever redirects led to it.
+    pub site: FetchSite,
+    pub referer: Option<&'a str>,
+    pub origin: &'a str,
+    /// The method of the request that is asked for.
+    pub method: &'a Method,
+    /// The names of its headers beyond the safelist, as they are sent.
+    pub names: &'a str,
+    /// Whether that request goes past the browser's cache.
+    pub past_the_cache: bool,
+}
+
+/// The headers of the preflight Firefox sends and their order.
+pub(crate) fn build_preflight(
+    plan: &PreflightPlan<'_>,
+) -> Result<(HeaderMap, HeaderOrder), HeaderError> {
+    let value = |name: &str, text: &str| {
+        HeaderValue::from_str(text).map_err(|_| HeaderError::InvalidValue {
+            name: name.to_owned(),
+        })
+    };
+    let nothing = CallerHeaders::none();
+    let (mut headers, _) = build(&HeaderPlan {
+        identity: plan.identity,
+        kind: RequestKind::Fetch,
+        method: &Method::OPTIONS,
+        url: plan.url,
+        site: plan.site,
+        referer: plan.referer,
+        origin: Some(plan.origin),
+        via: Via::Asked,
+        has_body: false,
+        caller: &nothing,
+        conditional: &[],
+    })?;
+    headers.insert(
+        ACCESS_CONTROL_REQUEST_METHOD,
+        value("Access-Control-Request-Method", plan.method.as_str())?,
+    );
+    headers.insert(
+        ACCESS_CONTROL_REQUEST_HEADERS,
+        value("Access-Control-Request-Headers", plan.names)?,
+    );
+    let mut by_browser: &[Slot] = &[];
+    if plan.past_the_cache {
+        headers.insert(PRAGMA, HeaderValue::from_static("no-cache"));
+        headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+        by_browser = &NOT_FROM_CACHE;
+    }
+    let family = plan.identity.family;
+    Ok((
+        headers,
+        HeaderOrder {
+            family,
+            slots: Cow::Owned(firefox_preflight(by_browser)),
+            custom: Vec::new(),
+            connection: connection_name(family, plan.url),
+        },
+    ))
+}
+
+/// The name of the HTTP/1.1 connection header. A plain request is sent to
+/// the proxy in absolute form; Chrome then names the header after the proxy.
+fn connection_name(family: Family, url: &Url) -> &'static str {
+    match family {
+        Family::Chrome if url.scheme() == "http" => "Proxy-Connection",
+        _ => "Connection",
+    }
 }
 
 fn is_slotted(slots: &[Slot], name: &str) -> bool {
@@ -1049,7 +1377,7 @@ fn title_case(name: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeaderOrder {
     family: Family,
-    slots: &'static [Slot],
+    slots: Cow<'static, [Slot]>,
     /// The caller's headers without a place in the table, in the caller's
     /// order, each with the caller's spelling.
     custom: Vec<(HeaderName, String)>,
@@ -1065,7 +1393,7 @@ impl HeaderOrder {
         headers
             .keys()
             .filter(|name| {
-                !is_slotted(self.slots, name.as_str())
+                !is_slotted(&self.slots, name.as_str())
                     && !self.custom.iter().any(|(custom, _)| custom == *name)
             })
             .cloned()
@@ -1110,7 +1438,7 @@ impl OnPreserveHeaderCallback for HeaderOrder {
             }
             headers.remove(name);
         };
-        for slot in self.slots {
+        for slot in self.slots.iter() {
             match slot {
                 H(lower, _) => {
                     // `host` is never a field on HTTP/2; the authority is a
@@ -1143,7 +1471,7 @@ impl OnPreserveHeaderCallback for HeaderOrder {
     ) {
         let strays = self.strays(headers);
         let keep_alive = HeaderValue::from_static("keep-alive");
-        for slot in self.slots {
+        for slot in self.slots.iter() {
             match slot {
                 H(lower, spelled) => {
                     if !http2_only(self.family).contains(lower) {
@@ -1184,7 +1512,8 @@ mod tests {
     use super::{
         CallerHeaders, DEFAULT_LANGUAGES, FIREFOX_CHROME_LIKE_LANGUAGES_SINCE, FORWARDING_HEADERS,
         FetchSite, HeaderError, HeaderPlan, Identity, IdentityOverride, MAX_CALLER_HEADERS,
-        RequestKind, accept_language, build, denied_reason, title_case,
+        RequestKind, Via, accept_language, build, check_scripted, denied_reason, sent_type,
+        title_case,
     };
     use crate::profile::{Family, ProfileChoice};
 
@@ -1249,6 +1578,7 @@ mod tests {
                 site: self.site,
                 referer: self.referer,
                 origin: self.origin,
+                via: Via::Asked,
                 has_body: self.has_body,
                 caller: &self.caller,
                 conditional: &[],
@@ -2331,38 +2661,71 @@ mod tests {
         assert_eq!(origin_of(&opaque).as_deref(), Some("null"));
     }
 
+    /// Whether a script's request of the family may carry one header.
+    fn placed(family: Family, kind: RequestKind, name: &str, value: &str) -> bool {
+        let caller = CallerHeaders::parse(&[(name, value)]).unwrap();
+        match check_scripted(family, kind, true, &caller) {
+            Ok(()) => true,
+            Err(HeaderError::Unplaced { name: refused, .. }) => {
+                assert_eq!(refused, name);
+                false
+            }
+            Err(other) => panic!("{other}"),
+        }
+    }
+
     #[test]
     fn a_header_without_a_captured_place_is_refused_in_a_scripts_request() {
         let chrome = chrome();
-        let firefox = firefox();
-        for identity in [&chrome, &firefox] {
-            let mut case = scripted(identity, RequestKind::Fetch, false);
-            case.caller = CallerHeaders::parse(&[("X-Requested-With", "XMLHttpRequest")]).unwrap();
-            let target = url(case.url);
-            let refused = build(&HeaderPlan {
-                identity: case.identity,
-                kind: case.kind,
-                method: &case.method,
-                url: &target,
-                site: case.site,
-                referer: case.referer,
-                origin: case.origin,
-                has_body: false,
-                caller: &case.caller,
-                conditional: &[],
-            })
-            .unwrap_err();
-            assert_eq!(
-                refused,
-                HeaderError::Unplaced {
-                    name: "X-Requested-With".to_owned(),
-                    kind: "fetch()",
-                }
-            );
-            assert!(refused.to_string().contains("no capture"), "{refused}");
+        let mut case = scripted(&chrome, RequestKind::Fetch, false);
+        case.caller = CallerHeaders::parse(&[("X-Requested-With", "XMLHttpRequest")]).unwrap();
+        let target = url(case.url);
+        let refused = build(&HeaderPlan {
+            identity: case.identity,
+            kind: case.kind,
+            method: &case.method,
+            url: &target,
+            site: case.site,
+            referer: case.referer,
+            origin: case.origin,
+            via: Via::Asked,
+            has_body: false,
+            caller: &case.caller,
+            conditional: &[],
+        })
+        .unwrap_err();
+        assert!(
+            matches!(&refused, HeaderError::Unplaced { name, kind: "fetch()", .. }
+                if name == "X-Requested-With"),
+            "{refused:?}"
+        );
+        assert!(refused.to_string().contains("no capture"), "{refused}");
 
-            // An `Accept` of the script's own takes the browser's place
-            // for it.
+        // Chrome has places for what its captures name, Firefox for all a
+        // script can set.
+        for (name, value, chrome, firefox) in [
+            ("Referer", "https://example.org/", true, true),
+            ("accept", "application/json", true, true),
+            ("Content-Type", "application/json", true, true),
+            ("X-Requested-With", "XMLHttpRequest", false, true),
+            ("X-CSRF-Token", "abc", false, true),
+            ("Range", "bytes=0-1", false, true),
+            ("DNT", "1", false, false),
+            ("X-HTTP-Method-Override", "PUT", false, false),
+        ] {
+            for kind in [RequestKind::Fetch, RequestKind::Xhr] {
+                assert_eq!(placed(Family::Chrome, kind, name, value), chrome, "{name}");
+                assert_eq!(
+                    placed(Family::Firefox, kind, name, value),
+                    firefox,
+                    "{name}"
+                );
+            }
+        }
+
+        // An `Accept` of the script's own takes the browser's place for it.
+        for identity in [&chrome, &firefox()] {
+            let mut case = scripted(identity, RequestKind::Fetch, false);
             case.caller = CallerHeaders::parse(&[("Accept", "application/json")]).unwrap();
             let plain = scripted(identity, RequestKind::Fetch, false);
             assert_eq!(case.http2(false), plain.http2(false));
@@ -2377,20 +2740,68 @@ mod tests {
                 .http2(true)
                 .contains(&"x-requested-with".to_owned())
         );
-
-        // What the API checks before a persona is known.
-        for (name, placed) in [
-            ("Referer", true),
-            ("accept", true),
-            ("Content-Type", true),
-            ("X-Requested-With", false),
-            ("Authorization", false),
-            ("X-CSRF-Token", false),
-        ] {
-            assert_eq!(super::placed_in_scripted(name), placed, "{name}");
-        }
         assert_eq!(RequestKind::Fetch.dest(), "empty");
         assert_eq!(RequestKind::Xhr.mode(), "cors");
         assert!(RequestKind::Xhr.is_scripted() && !RequestKind::Document.is_scripted());
+    }
+
+    /// Every captured XHR whose charset was written anew had a body.
+    #[test]
+    fn a_foreign_charset_of_an_xhr_without_a_body_is_refused() {
+        let allowed = |kind: RequestKind, has_body: bool, value: &str| {
+            let caller = CallerHeaders::parse(&[("Content-Type", value)]).unwrap();
+            check_scripted(Family::Firefox, kind, has_body, &caller).is_ok()
+        };
+        let foreign = "application/json; charset=iso-8859-1";
+        assert!(allowed(RequestKind::Xhr, true, foreign));
+        assert!(!allowed(RequestKind::Xhr, false, foreign));
+        assert!(allowed(
+            RequestKind::Xhr,
+            false,
+            "text/plain; charset=utf-8"
+        ));
+        assert!(allowed(RequestKind::Fetch, false, foreign));
+    }
+
+    #[test]
+    fn an_xhr_names_utf_8_for_the_text_it_sends_and_a_fetch_leaves_the_type_alone() {
+        let sent = |value: &str| {
+            sent_type(&HeaderValue::from_str(value).unwrap())
+                .map(|value| value.to_str().unwrap().to_owned())
+        };
+        // As captured.
+        assert_eq!(
+            sent("application/json; charset=iso-8859-1").as_deref(),
+            Some("application/json;charset=UTF-8")
+        );
+        for kept in [
+            "application/json",
+            "text/plain;charset=utf-8",
+            "text/plain; charset=UTF-8",
+            "text/plain; charset=\"utf-8\"",
+            "multipart/form-data; boundary=x",
+        ] {
+            assert_eq!(sent(kept).as_deref(), Some(kept));
+        }
+        // Not captured, so refused for an XMLHttpRequest and no other.
+        for unknown in [
+            "text/plain; charset=latin1; format=flowed",
+            "text/plain; format=flowed; charset=latin1",
+            "nonsense; charset=latin1",
+        ] {
+            assert_eq!(sent(unknown), None, "{unknown}");
+            assert!(!placed(
+                Family::Firefox,
+                RequestKind::Xhr,
+                "Content-Type",
+                unknown
+            ));
+            assert!(placed(
+                Family::Firefox,
+                RequestKind::Fetch,
+                "Content-Type",
+                unknown
+            ));
+        }
     }
 }

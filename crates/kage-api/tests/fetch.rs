@@ -882,14 +882,14 @@ async fn a_request_that_cannot_be_made_as_asked_is_refused_and_nothing_is_fetche
             "request_kind_needs_referer",
         ),
         (
-            json!({ "url": page, "level": 1, "request_kind": "fetch", "headers": { "Referer": listing, "X-Requested-With": "XMLHttpRequest" } }),
+            json!({ "url": page, "level": 1, "request_kind": "fetch", "headers": { "Referer": listing, "DNT": "1" } }),
             StatusCode::UNPROCESSABLE_ENTITY,
             "header_not_placeable",
         ),
         (
-            json!({ "url": "https://api.example.org/items", "level": 1, "request_kind": "fetch", "method": "POST", "body": "{}", "headers": { "Referer": "https://www.example.org/", "Content-Type": "application/json" } }),
+            json!({ "url": "http://api.example.org/items", "level": 1, "request_kind": "fetch", "method": "POST", "body": "{}", "headers": { "Referer": "https://www.example.org/", "Content-Type": "application/json" } }),
             StatusCode::UNPROCESSABLE_ENTITY,
-            "preflight_required",
+            "mixed_content",
         ),
         // What only a browser produces, asked of the http path.
         (

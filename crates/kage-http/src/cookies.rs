@@ -1011,6 +1011,7 @@ impl CookieStore for HopCookies {
     }
 
     fn cookies(&self, _uri: &Uri, version: Version) -> Cookies {
+        crate::reuse::connection_taken();
         if !self.credentials {
             return Cookies::Empty;
         }

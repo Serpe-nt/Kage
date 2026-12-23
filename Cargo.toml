@@ -200,6 +200,9 @@ tempfile = { version = "=3.27.0" }
 # Makes a throwaway certificate authority and server certificate for the
 # tests that run the fingerprint echo.
 rcgen = { version = "=0.14.10" }
+# The HTTP/2 server of a test site that shows the order of the fields it was
+# sent, at the version hyper locks.
+h2 = { version = "=0.4.20", default-features = false }
 
 [workspace.lints.rust]
 # CLAUDE.md: no unsafe anywhere in the workspace.

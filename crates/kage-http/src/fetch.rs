@@ -32,11 +32,20 @@
 //!   redirect that left an origin other than the page's for yet another
 //!   one, `null`, as the Fetch standard says;
 //! - cookies only to the page's own origin, and none are stored from
-//!   another: the default of both APIs (`credentials: same-origin`);
-//! - never where a browser would ask first. A cross-origin request that is
-//!   not "simple" is preceded by a preflight in a browser; the preflight
-//!   is not emulated, so such a request is refused
-//!   ([`HttpError::PreflightRequired`]).
+//!   another: the default of both APIs (`credentials: same-origin`). A
+//!   redirect chain that left the page's origin carries none from there on,
+//!   not even when it comes back;
+//! - after the preflight a browser would send ([`crate::preflight`]), on
+//!   the same connection, unless an earlier answer still permits the
+//!   request. An answer that does not permit it, and a redirect from
+//!   another origin that does not let the page follow, end the request
+//!   ([`HttpError::CorsRefused`]);
+//! - never from a page on `https` to plain `http`: such a request is
+//!   refused ([`HttpError::MixedContent`]), and a redirect there is where
+//!   the chain ends.
+//!
+//! That is Firefox. Chrome's preflight was not captured yet, so a request
+//! it would ask about is refused ([`HttpError::PreflightRequired`]).
 
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -44,8 +53,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use bytes::{Bytes, BytesMut};
 use http::header::{
-    ACCEPT, ACCEPT_LANGUAGE, CONTENT_TYPE, COOKIE, HeaderMap, HeaderName, HeaderValue, LOCATION,
-    REFERER, USER_AGENT,
+    ACCEPT_LANGUAGE, CONNECTION, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LENGTH,
+    CONTENT_LOCATION, CONTENT_TYPE, COOKIE, HeaderMap, HeaderName, HeaderValue, LOCATION, REFERER,
+    USER_AGENT,
 };
 use http::{Method, StatusCode, Uri, Version};
 use http_body_util::BodyExt;
@@ -57,8 +67,13 @@ use url::Url;
 
 use crate::client::{HopResolver, HttpClient};
 use crate::cookies::{CookieContext, HopCookies};
-use crate::error::{HttpError, Stage, from_wreq};
-use crate::headers::{self, CallerHeaders, FetchSite, HeaderOrder, HeaderPlan, RequestKind};
+use crate::error::{HttpError, Refusal, Stage, from_wreq};
+use crate::headers::{
+    self, CallerHeaders, FetchSite, HeaderOrder, HeaderPlan, PreflightPlan, RequestKind, Via,
+};
+use crate::preflight;
+use crate::profile::Family;
+use crate::reuse;
 use crate::site;
 use crate::subresources::SubresourceReport;
 use crate::timing::{self, ConnectionSetup, Phases};
@@ -462,6 +477,11 @@ pub(crate) struct Outgoing<'a> {
     /// The request names no origin but `null`: a scripted request whose
     /// redirect chain crossed origins twice.
     pub opaque_origin: bool,
+    /// How a script's request came to this address.
+    pub via: Via,
+    /// Whether the request before it just left an HTTP/1.1 connection to
+    /// this origin open, which this one goes out on.
+    pub follows: bool,
     /// Whether cookies are sent with the request and stored from its
     /// response. A script's request to another origin carries none.
     pub credentials: bool,
@@ -474,6 +494,27 @@ pub(crate) struct Outgoing<'a> {
 }
 
 impl Outgoing<'_> {
+    /// The origin the request says it comes from.
+    fn origin(&self) -> Option<String> {
+        if self.opaque_origin {
+            Some("null".to_owned())
+        } else {
+            self.referrer.map(site::serialize_origin)
+        }
+    }
+
+    /// The `Referer` the request carries. Once a script's request left its
+    /// page's origin it names no more than that origin, also back home.
+    fn referer(&self) -> Option<String> {
+        let page = self.referrer?;
+        let referer = site::referer_for(page, self.url)?;
+        Some(if self.via == Via::RedirectAcross {
+            format!("{}/", site::serialize_origin(page))
+        } else {
+            referer
+        })
+    }
+
     /// Which cookies the request is given. A cookie counts as sent to its own
     /// site unless a page of another site caused this request; a redirect
     /// chain does not change that.
@@ -493,6 +534,36 @@ pub(crate) struct Incoming {
     pub response: wreq::Response,
     pub setup: ConnectionSetup,
     pub waited: Duration,
+}
+
+/// What becomes of a script's request on its way through redirects.
+#[derive(Debug, Clone, Copy, Default)]
+struct Chain {
+    /// The request left its page's origin, here or on an earlier hop:
+    /// from there on it is a request across origins, wherever it goes.
+    crossed: bool,
+    /// It left an origin that was not its page's for yet another one.
+    opaque: bool,
+    via: Via,
+}
+
+impl Chain {
+    fn start(page: Option<&Url>, target: &Url) -> Self {
+        Self {
+            crossed: page.is_some_and(|page| !site::same_origin(page, target)),
+            ..Self::default()
+        }
+    }
+
+    fn follow(&mut self, page: &Url, from: &Url, to: &Url) {
+        self.opaque |= !site::same_origin(from, to) && !site::same_origin(page, from);
+        self.crossed |= !site::same_origin(page, to);
+        self.via = if self.crossed {
+            Via::RedirectAcross
+        } else {
+            Via::Redirect
+        };
+    }
 }
 
 /// The response a fetch ended on, and what the hops to it added up to.
@@ -567,58 +638,61 @@ fn across_origins(caller: CallerHeaders) -> CallerHeaders {
         .fold(caller, |caller, name| caller.without(name))
 }
 
-/// The content types a script may send to another origin without the
-/// browser asking first (the Fetch standard's CORS-safelisted values).
-const SIMPLE_CONTENT_TYPES: [&str; 3] = [
-    "application/x-www-form-urlencoded",
-    "multipart/form-data",
-    "text/plain",
-];
+/// Whether a page's script may not ask for `target` at all: one on `https`
+/// is kept from plain `http`, preflight or none, as captured. A page on
+/// plain `http` is not, on this machine either.
+fn is_mixed(page: &Url, target: &Url) -> bool {
+    page.scheme() == "https" && !site::is_trustworthy(target)
+}
 
-/// Refuses a script's request that a browser would preflight: one to
-/// another origin than its page's that sets a header beyond the safelist
-/// or a content type outside it. The methods the http path sends (`GET`,
-/// `HEAD`, `POST`) are all safelisted.
+/// Whether a browser family's http client can send a script's request: every
+/// header has its place, and a preflight, if there is to be one, can be sent.
+/// The client checks the same before it sends anything.
 ///
 /// # Errors
 ///
-/// [`HttpError::PreflightRequired`], saying what makes the request one a
-/// browser asks about.
-pub fn check_preflight(
+/// [`HttpError::Header`] for a header without a place,
+/// [`HttpError::MixedContent`] and [`HttpError::PreflightRequired`].
+pub fn check_script(
+    family: Family,
+    kind: RequestKind,
+    page: &Url,
+    (target, method, has_body): (&Url, &Method, bool),
+    caller: &CallerHeaders,
+) -> Result<(), HttpError> {
+    headers::check_scripted(family, kind, has_body, caller)?;
+    if is_mixed(page, target) {
+        return Err(HttpError::MixedContent {
+            method: method.to_string(),
+        });
+    }
+    check_preflight(family, page, target, method, caller)
+}
+
+/// Refuses a script's request that needs a preflight the http path cannot
+/// send as the browser does: every one of Chrome, whose preflight was not
+/// captured.
+///
+/// # Errors
+///
+/// [`HttpError::PreflightRequired`], saying why it cannot be sent.
+fn check_preflight(
+    family: Family,
     page: &Url,
     target: &Url,
     method: &Method,
     caller: &CallerHeaders,
 ) -> Result<(), HttpError> {
-    if site::same_origin(page, target) {
+    if family != Family::Chrome
+        || site::same_origin(page, target)
+        || preflight::names_to_ask_about(caller).is_empty()
+    {
         return Ok(());
     }
-    let refused = |reason: &'static str| {
-        Err(HttpError::PreflightRequired {
-            reason,
-            method: method.to_string(),
-        })
-    };
-    if let Some(content_type) = caller.get(&CONTENT_TYPE) {
-        let essence = content_type
-            .to_str()
-            .unwrap_or_default()
-            .split(';')
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_lowercase();
-        if !SIMPLE_CONTENT_TYPES.contains(&essence.as_str()) {
-            return refused("its Content-Type is not one a form could send");
-        }
-    }
-    if caller
-        .names()
-        .any(|name| !(name == CONTENT_TYPE || name == ACCEPT || name == REFERER))
-    {
-        return refused("it sets a header a page may not send across origins unasked");
-    }
-    Ok(())
+    Err(HttpError::PreflightRequired {
+        reason: "no capture says how this browser sends it",
+        method: method.to_string(),
+    })
 }
 
 /// The address check of the SSRF guard (spec §19) for the hop a trail
@@ -765,6 +839,60 @@ pub(crate) async fn read_body(
     }
 }
 
+/// What a refusal's answer was.
+fn refusal(url: &Url, response: &wreq::Response) -> Refusal {
+    Refusal {
+        url: url.clone(),
+        status: response.status().as_u16(),
+        headers: crate::plain::headers_of(response),
+    }
+}
+
+/// Reads what is left of a short response nobody wants. Whether that leaves
+/// an HTTP/1.1 connection for the next request to the same origin; one of
+/// HTTP/2 is shared and needs no waiting for.
+async fn drained(response: wreq::Response, started: Instant, deadline: Instant) -> bool {
+    let closes = response.headers().get_all(CONNECTION).iter().any(|value| {
+        value
+            .as_bytes()
+            .split(|byte| *byte == b',')
+            .any(|option| option.trim_ascii().eq_ignore_ascii_case(b"close"))
+    });
+    let keeps = response.version() == Version::HTTP_11 && !closes;
+    let read = read_body(response, REDIRECT_BODY_BYTES, started, deadline).await;
+    keeps && matches!(read, Ok((_, false)))
+}
+
+/// Whether a redirect of this status makes a `GET` without a body of the
+/// request: 301, 302 and 303 of a `POST`. A `GET` and a `HEAD` go on with
+/// the headers they had, and 307 and 308 repeat any request as it was.
+fn continues_as_get(status: StatusCode, method: &Method) -> bool {
+    *method == Method::POST
+        && matches!(
+            status,
+            StatusCode::MOVED_PERMANENTLY | StatusCode::FOUND | StatusCode::SEE_OTHER
+        )
+}
+
+/// A caller's headers once a redirect turned its `POST` into a `GET`: what
+/// described the body goes with it.
+fn without_body_headers(caller: CallerHeaders) -> CallerHeaders {
+    [
+        CONTENT_TYPE,
+        CONTENT_ENCODING,
+        CONTENT_LANGUAGE,
+        CONTENT_LOCATION,
+    ]
+    .iter()
+    .fold(caller, |caller, name| caller.without(name))
+}
+
+fn uri_of(url: &Url) -> Result<Uri, HttpError> {
+    url.as_str()
+        .parse()
+        .map_err(|_| HttpError::InvalidUrl(url.to_string()))
+}
+
 impl HttpClient {
     /// Fetches a URL as the client's browser would navigate to it.
     ///
@@ -836,7 +964,9 @@ impl HttpClient {
             let Some(page) = &referrer else {
                 return Err(HttpError::InitiatorRequired);
             };
-            check_preflight(page, &spec.url, &spec.method, &caller)?;
+            let family = self.identity.family();
+            let sent = (&spec.url, &spec.method, spec.body.is_some());
+            check_script(family, spec.kind, page, sent, &caller)?;
         }
         let max_redirects = spec.max_redirects.unwrap_or(self.settings.max_redirects);
         let cap = spec
@@ -862,14 +992,7 @@ impl HttpClient {
         let response = arrived.response;
         let status = response.status();
         let http_version = version_name(response.version());
-        let headers: Vec<Header> = response
-            .headers()
-            .iter()
-            .map(|(name, value)| Header {
-                name: name.as_str().to_owned(),
-                value: String::from_utf8_lossy(value.as_bytes()).into_owned(),
-            })
-            .collect();
+        let headers = crate::plain::headers_of(&response);
         let (body, truncated) = if arrived.method == Method::HEAD {
             (Bytes::new(), false)
         } else {
@@ -935,38 +1058,56 @@ impl HttpClient {
         });
         let mut hops = Vec::new();
         let (mut connect, mut tls) = (None, None);
-        // Whether the chain of a script's request left an origin that was
-        // not its page's for yet another one.
-        let mut opaque_origin = false;
+        // Only a script's request has a chain in this sense; it always has
+        // a page.
+        let page = referrer.filter(|_| spec.kind.is_scripted());
+        let mut chain = Chain::start(page, trail.current());
+        let mut follows = false;
         loop {
             check_addresses(self.resolver.as_deref(), trail).await?;
             let url = trail.current().clone();
             check_hop(spec.hop_rules.as_deref(), &url, trail.redirects()).await?;
             asked.push(url.clone());
-            let incoming = self
-                .send(Outgoing {
-                    kind: spec.kind,
-                    method: &method,
-                    url: &url,
-                    site,
-                    referrer,
-                    opaque_origin,
-                    // A script's request carries cookies to its page's
-                    // own origin only.
-                    credentials: !spec.kind.is_scripted()
-                        || referrer.is_some_and(|page| site::same_origin(page, &url)),
-                    body: body.clone(),
-                    caller: &caller,
-                    conditional: &[],
-                    started,
-                    deadline,
-                })
-                .await?;
+            let mut outgoing = Outgoing {
+                kind: spec.kind,
+                method: &method,
+                url: &url,
+                site,
+                referrer,
+                opaque_origin: chain.opaque,
+                via: chain.via,
+                follows,
+                // A script's request carries cookies to its page's own
+                // origin only, and none once it left it.
+                credentials: !chain.crossed,
+                body: body.clone(),
+                caller: &caller,
+                conditional: &[],
+                started,
+                deadline,
+            };
+            // The page whose origin the answers have to permit.
+            let across = page.filter(|_| chain.crossed);
+            if let Some(page) = across
+                && let Some(setup) = self.ask_first(page, &mut outgoing).await?
+            {
+                connect = add(connect, setup.connect);
+                tls = add(tls, setup.tls);
+            }
+            let origin = outgoing.origin();
+            let incoming = self.send(outgoing).await?;
             let first_byte = started.elapsed();
             connect = add(connect, incoming.setup.connect);
             tls = add(tls, incoming.setup.tls);
             let status = incoming.response.status();
             let location = redirect_location(&incoming.response);
+            if let Some((page, origin)) = across.zip(origin) {
+                self.check_answer(page, &url, &origin, &incoming.response)?;
+            }
+            // What a script's chain that may go no further ends with.
+            let answer = page
+                .filter(|_| location.is_some())
+                .map(|_| refusal(&url, &incoming.response));
             hops.push(Hop {
                 url,
                 status: status.as_u16(),
@@ -987,38 +1128,125 @@ impl HttpClient {
             };
             // A browser does not read the body of a redirect. A short one
             // is read so that the connection is free for the next hop.
-            let _ = read_body(incoming.response, REDIRECT_BODY_BYTES, started, deadline).await;
+            let freed = drained(incoming.response, started, deadline).await;
             let previous = trail.current().clone();
             let next = trail.follow(&location)?;
-            site = site.after_redirect(referrer, &next);
-            if spec.kind.is_scripted()
-                && let Some(page) = referrer
+            if let Some((page, answer)) = page.zip(answer)
+                && is_mixed(page, &next)
             {
-                if !site::same_origin(&previous, &next) && !site::same_origin(page, &previous) {
-                    opaque_origin = true;
-                }
-                // A redirect that takes the request to another origin makes
-                // it one a browser would have asked about first.
-                check_preflight(page, &next, &method, &caller)?;
+                return Err(HttpError::CorsRefused {
+                    what: "a redirect",
+                    reason: "it leads from a page on https to plain http",
+                    answer: Box::new(answer),
+                });
             }
-            // Nor does anything that could be a caller's credential go on
-            // to another origin, or come back from there (D50).
+            follows = freed && site::same_origin(&previous, &next);
+            site = site.after_redirect(referrer, &next);
+            // Nothing that could be a caller's credential goes on to another
+            // origin, or comes back from there (D50).
             if !site::same_origin(&previous, &next) {
                 caller = across_origins(caller);
             }
-            // 303 always, and 301 and 302 for a POST, continue as a GET
-            // without the body; 307 and 308 repeat the request as it was.
-            let to_get = match status {
-                StatusCode::SEE_OTHER => method != Method::HEAD,
-                StatusCode::MOVED_PERMANENTLY | StatusCode::FOUND => method == Method::POST,
-                _ => false,
-            };
-            if to_get {
+            if continues_as_get(status, &method) {
                 method = Method::GET;
                 body = None;
-                caller = caller.without(&CONTENT_TYPE);
+                caller = without_body_headers(caller);
+            }
+            if let Some(page) = page {
+                chain.follow(page, &previous, &next);
+                if chain.crossed {
+                    check_preflight(self.identity.family(), page, &next, &method, &caller)?;
+                }
             }
         }
+    }
+
+    /// Checks that the answer to a script's request across origins lets the
+    /// origin the request named read it. The page's script would not see one
+    /// that does not; Kage's caller does, so only a redirect is an error:
+    /// the browser never asks where it leads.
+    fn check_answer(
+        &self,
+        page: &Url,
+        url: &Url,
+        origin: &str,
+        response: &wreq::Response,
+    ) -> Result<(), HttpError> {
+        let Err(reason) = preflight::permits_origin(origin, response.headers()) else {
+            return Ok(());
+        };
+        self.preflights.forget(page, url);
+        if redirect_location(response).is_none() {
+            return Ok(());
+        }
+        Err(HttpError::CorsRefused {
+            what: "a redirect",
+            reason,
+            answer: Box::new(refusal(url, response)),
+        })
+    }
+
+    /// Asks the target of a script's request across origins whether it may
+    /// be sent, where the browser would, and waits for the answer. What
+    /// opening the connection cost, when the question was asked.
+    async fn ask_first(
+        &self,
+        page: &Url,
+        outgoing: &mut Outgoing<'_>,
+    ) -> Result<Option<ConnectionSetup>, HttpError> {
+        let Outgoing {
+            kind,
+            method,
+            url,
+            caller,
+            started,
+            deadline,
+            follows,
+            ..
+        } = *outgoing;
+        let names = preflight::names_to_ask_about(caller);
+        if names.is_empty()
+            || self
+                .preflights
+                .permits(page, url, method, &names, Instant::now())
+        {
+            return Ok(None);
+        }
+        let origin = site::serialize_origin(page);
+        let (headers, order) = headers::build_preflight(&PreflightPlan {
+            identity: &self.identity,
+            url,
+            // The preflight is the page's own: no redirect led to it.
+            site: FetchSite::between(page, url),
+            referer: outgoing.referer().as_deref(),
+            origin: &origin,
+            method,
+            names: &names.join(","),
+            past_the_cache: headers::goes_past_the_cache(kind, caller),
+        })?;
+        let cookies = HopCookies::new(Arc::clone(&self.jar), url.clone(), outgoing.cookies())
+            .with_credentials(false);
+        let mut request = wreq::Request::new(Method::OPTIONS, uri_of(url)?);
+        *request.headers_mut() = headers;
+        let incoming = self
+            .transmit(url, request, order, (cookies, follows), (started, deadline))
+            .await?;
+        let status = incoming.response.status();
+        // Its headers say it all: nothing more of a refusal is waited for.
+        let permission =
+            preflight::permission(&origin, &names, status, incoming.response.headers()).map_err(
+                |reason| HttpError::CorsRefused {
+                    what: "the preflight",
+                    reason,
+                    answer: Box::new(refusal(url, &incoming.response)),
+                },
+            )?;
+        self.preflights
+            .remember(page, url, permission, Instant::now());
+        // Read to its end, so that the request goes out on the same
+        // connection, as the browser's does.
+        outgoing.follows = drained(incoming.response, started, deadline).await;
+        Ok(Some(incoming.setup))
     }
 
     /// The headers of a request and their order, all but its cookies.
@@ -1028,20 +1256,15 @@ impl HttpClient {
             method,
             url,
             site,
-            referrer,
-            opaque_origin,
+            via,
             ref body,
             caller,
             conditional,
             ..
         } = *outgoing;
-        let referer = referrer.and_then(|page| site::referer_for(page, url));
-        let origin = if opaque_origin {
-            Some("null".to_owned())
-        } else {
-            referrer.map(site::serialize_origin)
-        };
-        Ok(headers::build(&HeaderPlan {
+        let referer = outgoing.referer();
+        let origin = outgoing.origin();
+        let (mut headers, order) = headers::build(&HeaderPlan {
             identity: &self.identity,
             kind,
             method,
@@ -1049,10 +1272,16 @@ impl HttpClient {
             site,
             referer: referer.as_deref(),
             origin: origin.as_deref(),
+            via,
             has_body: body.is_some(),
             caller,
             conditional,
-        })?)
+        })?;
+        // wreq says nothing of an empty body on HTTP/1.1; a browser does.
+        if kind.is_scripted() && body.as_ref().is_some_and(Bytes::is_empty) {
+            headers.insert(CONTENT_LENGTH, HeaderValue::from_static("0"));
+        }
+        Ok((headers, order))
     }
 
     /// The headers a request carries to its target, cookies included, in no
@@ -1074,7 +1303,6 @@ impl HttpClient {
 
     /// Sends one request with the headers and cookies the client's browser
     /// would give it, and waits for the response headers.
-    #[allow(clippy::too_many_lines)] // One request, from its plan to its response's head.
     pub(crate) async fn send(&self, outgoing: Outgoing<'_>) -> Result<Incoming, HttpError> {
         let (headers, order) = self.headers_of(&outgoing)?;
         let cookies = outgoing.cookies();
@@ -1085,18 +1313,31 @@ impl HttpClient {
             body,
             started,
             deadline,
+            follows,
             ..
         } = outgoing;
-        let uri: Uri = url
-            .as_str()
-            .parse()
-            .map_err(|_| HttpError::InvalidUrl(url.to_string()))?;
-
-        let mut request = wreq::Request::new(method.clone(), uri);
+        let mut request = wreq::Request::new(method.clone(), uri_of(url)?);
         *request.headers_mut() = headers;
         if let Some(body) = body {
             *request.body_mut() = Some(wreq::Body::from(body));
         }
+        let cookies = HopCookies::new(Arc::clone(&self.jar), url.clone(), cookies)
+            .with_credentials(credentials);
+        self.transmit(url, request, order, (cookies, follows), (started, deadline))
+            .await
+    }
+
+    /// Sends a request whose headers are complete but for its cookies, in
+    /// their order, and waits for the response headers. `follows`: on the
+    /// connection the request before it left ([`Outgoing::follows`]).
+    async fn transmit(
+        &self,
+        url: &Url,
+        mut request: wreq::Request,
+        order: HeaderOrder,
+        (cookies, follows): (HopCookies, bool),
+        (started, deadline): (Instant, Instant),
+    ) -> Result<Incoming, HttpError> {
         // The hook that orders the headers travels in the request's
         // extensions. wreq-proto installs it on an `http::Request`.
         let mut carrier = http::Request::new(());
@@ -1114,12 +1355,16 @@ impl HttpClient {
         }
         let sending = wreq::RequestBuilder::from_parts(self.wreq.clone(), request)
             .default_headers(false)
-            .cookie_provider(Arc::new(
-                HopCookies::new(Arc::clone(&self.jar), url.clone(), cookies)
-                    .with_credentials(credentials),
-            ))
+            .cookie_provider(Arc::new(cookies))
             .timeout(remaining)
             .send();
+        let sending = async {
+            if follows {
+                reuse::on_freed_connection(sending).await
+            } else {
+                sending.await
+            }
+        };
 
         let phases = Phases::new();
         let sent = Instant::now();
@@ -1170,7 +1415,25 @@ mod tests {
     use kage_core::domain::{Header, Timing};
     use url::Url;
 
-    use super::{CallerHeaders, Fetched, TextCache, across_origins};
+    use super::{CallerHeaders, Fetched, TextCache, across_origins, is_mixed};
+
+    /// The rule is about pages on `https`, as captured; one on this
+    /// machine's plain `http` is none, however far a browser trusts it.
+    #[test]
+    fn only_a_page_on_https_is_kept_from_plain_http() {
+        let mixed = |page: &str, target: &str| {
+            is_mixed(&Url::parse(page).unwrap(), &Url::parse(target).unwrap())
+        };
+        assert!(mixed("https://www.kage.test/", "http://api.kage.test/"));
+        assert!(!mixed("https://www.kage.test/", "https://api.kage.test/"));
+        for page in [
+            "http://localhost:3000/",
+            "http://127.0.0.1/",
+            "http://www.kage.test/",
+        ] {
+            assert!(!mixed(page, "http://api.kage.test/"), "{page}");
+        }
+    }
 
     /// D50, the second line behind the denylist: even headers no persona's
     /// request can be given stop at another origin, and so does every name
