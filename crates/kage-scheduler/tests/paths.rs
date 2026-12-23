@@ -359,6 +359,44 @@ async fn the_http_paths_cookies_wait_for_a_busy_context() {
     lab.shut_down().await;
 }
 
+/// F359: a persona's jar the database could not give is an attempt never
+/// made (spec §10.1), through the path every level 1 attempt takes: the site
+/// is not asked, and the attempt comes again. It ended `http_client`, which
+/// is a failure and costs a retry.
+#[tokio::test]
+async fn an_attempt_whose_jar_the_database_cannot_give_is_never_made() {
+    let mut lab = Lab::start(1, 149, FAST).await;
+    serve(&lab, "/start", page("The shop")).await;
+    // The database refuses the jar once, as one that is starting does.
+    sqlx::raw_sql(
+        "CREATE SEQUENCE asked;
+         ALTER TABLE http_cookies RENAME TO http_cookies_kept;
+         CREATE FUNCTION jars() RETURNS SETOF http_cookies_kept LANGUAGE plpgsql AS $$
+         BEGIN
+             IF nextval('asked') = 1 THEN
+                 RAISE EXCEPTION 'the database system is starting up' USING ERRCODE = '57P03';
+             END IF;
+             RETURN QUERY SELECT * FROM http_cookies_kept;
+         END $$;
+         CREATE VIEW http_cookies AS SELECT * FROM jars();",
+    )
+    .execute(lab.db.store.pool())
+    .await
+    .unwrap();
+
+    let report = lab.pipeline.fetch(http("/start")).await.unwrap();
+
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    let reasons: Vec<_> = report
+        .attempts
+        .iter()
+        .map(|attempt| attempt.reason.as_deref())
+        .collect();
+    assert_eq!(reasons, [Some("store_unavailable"), None]);
+    assert_eq!(lab.site.received_requests().await.unwrap().len(), 1);
+    lab.shut_down().await;
+}
+
 /// The fourth review of #116: a sidecar replaces a worn browser as its
 /// context is opened, under the same id and answered as not reused, or,
 /// where it ran an operation then, once that ended. Either way the cookies

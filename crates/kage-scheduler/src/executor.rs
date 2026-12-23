@@ -2134,6 +2134,12 @@ fn plumbing(error: &PersonaError) -> (&'static str, bool) {
         PersonaError::Browser(browser) if browser.is_at_capacity() => ("context_limit", true),
         PersonaError::Browser(browser) if browser.is_unreachable() => ("sidecar_unreachable", true),
         PersonaError::Browser(_) => ("sidecar_error", true),
+        // The persona's jar, which its client is not made without.
+        PersonaError::Http(HttpError::Cookies(CookieBackendError::Store(store)))
+            if store.is_connection() =>
+        {
+            (STORE_UNAVAILABLE, true)
+        }
         PersonaError::Http(_) => ("http_client", true),
         _ => ("persona_error", true),
     }
@@ -2602,13 +2608,6 @@ impl PathExecutor {
                 "hop_exit_unavailable",
                 Courtesy::NotTheSite,
             ),
-            HttpError::Cookies(CookieBackendError::Store(store)) if store.is_connection() => {
-                AttemptOutput::failed(
-                    Outcome::ProviderError,
-                    STORE_UNAVAILABLE,
-                    Courtesy::NotTheSite,
-                )
-            }
             HttpError::Profile(_) | HttpError::Build(_) | HttpError::Cookies(_) => {
                 AttemptOutput::failed(Outcome::ProviderError, "http_client", Courtesy::NotTheSite)
             }
@@ -4868,8 +4867,8 @@ mod tests {
     #[test]
     fn a_cookie_jar_the_database_could_not_give_is_an_attempt_never_made() {
         let jar = |error: kage_store::StoreError| {
-            PathExecutor::http_failure(&HttpError::Cookies(kage_http::CookieBackendError::Store(
-                error,
+            PathExecutor::unavailable(&super::PersonaError::Http(HttpError::Cookies(
+                kage_http::CookieBackendError::Store(error),
             )))
         };
         let cut = jar(kage_store::StoreError::Unreachable(Duration::from_secs(3)));
