@@ -394,7 +394,10 @@ persona has it ask for a site's files itself (it is its own scout).
    log-normal gaps (median 25 min), only between 07:00 and 23:30 of its
    own time zone, one visit of the manager's per engine at a time. A
    visit counts toward the persona's state on that site; a blocked one is
-   recorded, cools that site for that persona and is never repeated. The
+   recorded, cools that site for that persona and is never repeated. One
+   the sidecar refused as an invalid request was never made: it counts for
+   nothing, the site's daily count included, and is tried again after
+   `personas.warmup.gap.median` (F310). The
    persona is ready for real work (`warmed_at`) after
    `personas.warmup.min_visits` (3) visits or `personas.warmup.max_wait`
    (12 h), whichever is first; with warm-up off, at once. The shipped list
@@ -1545,6 +1548,14 @@ OpenAPI is emitted from zod schemas in `sidecar/packages/contract` and
 checked into `sidecar/packages/contract/openapi.json`; `kage-browser`
 generates Rust types from it at build time and a contract test fails if the
 file and the Rust types drift.
+
+Kage and its sidecars are upgraded together. The server asks each sidecar
+at its start and then once per `personas.sweep_interval` which contract it
+speaks (`contract_version` of `/v1/health`), and warns in the log when that
+is older than its own: at the first answer, and again when a sidecar comes
+back with another one. `/readyz` names such an engine in
+`outdated_sidecars`. Nothing is refused for it: an operator may be in the
+middle of the upgrade (F310).
 
 | Method and path | Purpose |
 |---|---|
@@ -4080,7 +4091,9 @@ minute like any call.
   of a request is optional unless the request is refused without it.
 - Liveness `/healthz` (no dependency), readiness `/readyz` (the database
   answers, at least one persona is ready behind a usable proxy, at least
-  one sidecar answers; `503` with the three checks otherwise, and from the
+  one sidecar answers; `outdated_sidecars` names the engines whose sidecar
+  has an older contract than Kage, which changes nothing else (§10.2);
+  `503` with the three checks otherwise, and from the
   moment the server is told to stop: the listener stays open and answers,
   `status: "stopping"`, while the pages that are being read are waited
   for (`jobs.wind_down`) and the requests in flight end (at most

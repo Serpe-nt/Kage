@@ -15,12 +15,14 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::http::header::{CONTENT_TYPE, HeaderValue};
 use axum::response::{IntoResponse, Response};
+use kage_browser::is_older_contract;
 use kage_core::domain::{Engine, PersonaState, Render, Scope};
 use serde::Serialize;
 use utoipa::ToSchema;
 
 use crate::auth::Caller;
 use crate::error::{ApiError, ApiResult, Problem};
+use crate::fetch::request::EngineField;
 use crate::metrics::{PROMETHEUS_TEXT, gauge_family, merge};
 use crate::state::ApiState;
 
@@ -91,28 +93,38 @@ pub(crate) enum ReadyStatus {
 }
 
 /// Body of a readiness response.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub(crate) struct ReadyReport {
     /// Whether Kage can fetch.
     pub(crate) status: ReadyStatus,
     /// What was checked.
     pub(crate) checks: Checks,
+    /// The engines whose sidecar answers with an older contract than this
+    /// Kage was built against: a container left behind at an upgrade, which
+    /// refuses requests that use what it does not know. Empty when there is
+    /// none. It does not change `status`.
+    pub(crate) outdated_sidecars: Vec<EngineField>,
 }
 
 /// An answer about readiness and when it was found.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct Readiness {
     checks: Checks,
+    outdated_sidecars: Vec<EngineField>,
     at: Instant,
 }
 
-async fn check(state: &ApiState) -> Checks {
+async fn check(state: &ApiState) -> Readiness {
     let database = sqlx_ping(state).await;
     let Some(engine) = state.engine() else {
-        return Checks {
-            database,
-            persona: false,
-            sidecar: false,
+        return Readiness {
+            checks: Checks {
+                database,
+                persona: false,
+                sidecar: false,
+            },
+            outdated_sidecars: Vec::new(),
+            at: Instant::now(),
         };
     };
     let persona = match (
@@ -132,11 +144,25 @@ async fn check(state: &ApiState) -> Checks {
         tokio::time::timeout(SIDECAR_PATIENCE, sidecars.of(Engine::Chromium).health()),
         tokio::time::timeout(SIDECAR_PATIENCE, sidecars.of(Engine::Firefox).health()),
     );
-    let sidecar = matches!(chromium, Ok(Ok(_))) || matches!(firefox, Ok(Ok(_)));
-    Checks {
-        database,
-        persona,
-        sidecar,
+    let answers: Vec<_> = [
+        (EngineField::Chromium, chromium),
+        (EngineField::Firefox, firefox),
+    ]
+    .into_iter()
+    .filter_map(|(engine, answer)| Some((engine, answer.ok()?.ok()?)))
+    .collect();
+    Readiness {
+        checks: Checks {
+            database,
+            persona,
+            sidecar: !answers.is_empty(),
+        },
+        outdated_sidecars: answers
+            .iter()
+            .filter(|(_, health)| is_older_contract(&health.contract_version))
+            .map(|(engine, _)| *engine)
+            .collect(),
+        at: Instant::now(),
     }
 }
 
@@ -147,7 +173,9 @@ async fn sqlx_ping(state: &ApiState) -> bool {
 
 /// Readiness probe: the database answers, at least one persona is ready
 /// behind a usable proxy, and at least one sidecar answers (spec §16.1).
-/// `503` otherwise, and from the moment the server is told to stop.
+/// `503` otherwise, and from the moment the server is told to stop. A
+/// sidecar with an older contract than Kage's is named in
+/// `outdated_sidecars`, and Kage is ready all the same.
 #[utoipa::path(
     get,
     path = "/readyz",
@@ -161,18 +189,18 @@ async fn sqlx_ping(state: &ApiState) -> bool {
 pub(crate) async fn readyz(State(state): State<ApiState>) -> Response {
     let known = {
         let cached = state.0.readiness.lock().await;
-        cached.filter(|readiness| readiness.at.elapsed() < READINESS_TTL)
+        cached
+            .clone()
+            .filter(|readiness| readiness.at.elapsed() < READINESS_TTL)
     };
-    let checks = if let Some(readiness) = known {
-        readiness.checks
+    let readiness = if let Some(readiness) = known {
+        readiness
     } else {
-        let checks = check(&state).await;
-        *state.0.readiness.lock().await = Some(Readiness {
-            checks,
-            at: Instant::now(),
-        });
-        checks
+        let found = check(&state).await;
+        *state.0.readiness.lock().await = Some(found.clone());
+        found
     };
+    let checks = readiness.checks;
     let ready = checks.database && checks.persona && checks.sidecar;
     let (code, status) = if state.is_stopping() {
         (StatusCode::SERVICE_UNAVAILABLE, ReadyStatus::Stopping)
@@ -181,7 +209,12 @@ pub(crate) async fn readyz(State(state): State<ApiState>) -> Response {
     } else {
         (StatusCode::SERVICE_UNAVAILABLE, ReadyStatus::NotReady)
     };
-    (code, Json(ReadyReport { status, checks })).into_response()
+    let report = ReadyReport {
+        status,
+        checks,
+        outdated_sidecars: readiness.outdated_sidecars,
+    };
+    (code, Json(report)).into_response()
 }
 
 /// The gauges that are read from the store when a scrape arrives.
@@ -404,6 +437,7 @@ mod tests {
 
     use super::{Checks, ReadyReport, ReadyStatus, healthz, method_not_allowed, not_found};
     use crate::error::ErrorCode;
+    use crate::fetch::request::EngineField;
 
     #[tokio::test]
     async fn liveness_says_ok_and_nothing_else() {
@@ -425,6 +459,7 @@ mod tests {
                 persona: false,
                 sidecar: true,
             },
+            outdated_sidecars: vec![EngineField::Firefox],
         };
 
         assert_eq!(
@@ -432,6 +467,7 @@ mod tests {
             serde_json::json!({
                 "status": "not_ready",
                 "checks": { "database": true, "persona": false, "sidecar": true },
+                "outdated_sidecars": ["firefox"],
             })
         );
     }

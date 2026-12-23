@@ -318,10 +318,17 @@ level 3 page and warm-up visit for which Kage may answer a consent
 dialog, which is all of them unless the site's policy says `consent: leave` or the policy
 directory has no recognisers. Each such attempt ends `provider_error`
 with `sidecar_error`, and so does the page, unless a persona of the other
-engine, whose sidecar is new, takes a retry. The visits count as made, so
-a new persona is `ready` without having visited anything. `/readyz` stays
-`ready` all the while: it asks whether a sidecar is up, not which contract
-it has.
+engine, whose sidecar is new, takes a retry. A refused warm-up visit does
+not count: the persona tries it again after
+`personas.warmup.gap.median` (25 minutes), and is `ready` after
+`personas.warmup.max_wait` (12 hours) without having visited anything. The
+log warns `the sidecar is older than Kage` with the engine and both
+contracts, and `/readyz` names the engine in `outdated_sidecars`; it says
+`ready` all the same, so that an upgrade under way is not stopped:
+
+```bash
+curl -s http://127.0.0.1:8080/readyz   # "outdated_sidecars": [] after a complete upgrade
+```
 
 **Before the first start of 2.2** (step 3):
 

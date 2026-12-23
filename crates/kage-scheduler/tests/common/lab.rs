@@ -266,6 +266,8 @@ pub struct SidecarState {
     pub selftest: Option<Value>,
     /// Whether the container answers its health question.
     pub healthy: bool,
+    /// The contract version it says it speaks.
+    pub contract: String,
     /// Until when a context runs the operation it was last asked for,
     /// whether its caller waited or hung up: a flow is busy for its
     /// `flow_delay`. Meanwhile every operation on it is refused
@@ -686,6 +688,7 @@ impl Respond for SidecarResponder {
             }
             let mut health = example("HealthResponse");
             health["engine"] = json!(self.engine.as_str());
+            health["contract_version"] = json!(state.contract);
             return ResponseTemplate::new(200).set_body_json(health);
         }
         if method == "GET" && path == "/v1/metrics" {
@@ -833,6 +836,7 @@ impl MockSidecar {
             selftested: Vec::new(),
             selftest: None,
             healthy: true,
+            contract: kage_browser::contract::CONTRACT_VERSION.to_owned(),
         }));
         let server = MockServer::start().await;
         Mock::given(any())

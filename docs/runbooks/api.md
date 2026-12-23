@@ -1296,6 +1296,11 @@ or a watch is told `503`, never a reset connection; then it closes, and
 what is still open gets `server.shutdown_grace` once more. The compose
 file's `stop_grace_period` (200 s) covers both.
 
+`outdated_sidecars` names each engine whose sidecar answers with an older
+contract than Kage's, a container left behind at an upgrade
+(`docs/runbooks/fetching.md`, "Upgrading Kage"). `/readyz` stays `200` for
+it: watch the member, not the status.
+
 `/metrics` on the API needs a key with the `admin` scope. For a Prometheus
 on the compose network set `server.metrics_bind` (for example
 `0.0.0.0:9464`): a second listener that serves `/metrics` and `/healthz`

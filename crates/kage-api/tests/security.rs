@@ -407,6 +407,7 @@ async fn readiness_says_what_is_missing_and_a_stop_lets_requests_in_flight_finis
         json!({
             "status": "ready",
             "checks": { "database": true, "persona": true, "sidecar": true },
+            "outdated_sidecars": [],
         })
     );
     // Liveness asks nothing.
@@ -427,6 +428,17 @@ async fn readiness_says_what_is_missing_and_a_stop_lets_requests_in_flight_finis
         json!({ "database": true, "persona": true, "sidecar": false })
     );
     api.lab.chromium.with(|sidecar| sidecar.healthy = true);
+    // A sidecar left behind at an upgrade is named, and refuses nothing of
+    // Kage's: it is ready all the same (F310).
+    api.lab
+        .chromium
+        .with(|sidecar| "1.9.0".clone_into(&mut sidecar.contract));
+    let fresh = api.restarted();
+    let sent = request(Method::GET, "/readyz", None, None);
+    let behind = common::ask(&fresh, sent).await;
+    assert_eq!(behind.status, StatusCode::OK);
+    assert_eq!(behind.json()["status"], "ready");
+    assert_eq!(behind.json()["outdated_sidecars"], json!(["chromium"]));
     // Without a pool there is no persona to be ready.
     let bare = api.with_parts(|parts| parts.engine = None);
     let sent = request(Method::GET, "/readyz", None, None);

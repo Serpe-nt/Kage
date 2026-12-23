@@ -21,13 +21,19 @@
 //!   other request. A blocked one is recorded and cools that site for
 //!   that persona only; it is never repeated and never escalated, and a
 //!   later visit to the same site is skipped.
-//! - A visit that was made or skipped is done, whatever it found. Only a
-//!   sidecar that could not be reached leaves a visit to be tried again.
+//! - A visit that was made or skipped is done, whatever it found. One that
+//!   was never made is tried again: at the next sweep when the sidecar's
+//!   browser did not open or was gone before the visit began, and after
+//!   the wait between two visits
+//!   (`personas.warmup.gap.median`) when the sidecar refused it as an
+//!   invalid request, as one with an older contract than Kage's does
+//!   (F310). Such a visit counts for nothing, the daily count included.
 //!
 //! A persona is ready for real work (`warmed_at`) after
 //! `personas.warmup.min_visits` visits or `personas.warmup.max_wait`,
 //! whichever is first, and makes the rest of its plan afterwards.
 
+use chrono::Duration;
 use kage_browser::Navigation;
 use kage_browser::contract::{
     BehaviorMode, BehaviorOptions, CaptureOptions, ConsentOptions, DwellMode, Entry, EntryStrategy,
@@ -158,6 +164,8 @@ impl PersonaManager {
         let config = &self.config.personas.warmup;
         let hours = config.active_hours.hours();
         let mut handled = 0;
+        let now = self.now();
+        self.memory().warmup_waits.retain(|_, until| *until > now);
         for mut persona in self.store.personas().list_live().await? {
             let plan = self.warmup_plan(&persona);
             let now = self.now();
@@ -181,6 +189,7 @@ impl PersonaManager {
             if persona.state != PersonaState::Active
                 || visit.due_at > now
                 || !hours.contains(now, &persona.timezone)
+                || self.memory().warmup_waits.contains_key(&persona.id)
             {
                 continue;
             }
@@ -204,6 +213,15 @@ impl PersonaManager {
                 Ok(false) => {}
                 Err(error) => {
                     tracing::warn!(persona = %persona.id, %error, "a warm-up visit could not be made");
+                    if matches!(&error, PersonaError::Browser(error) if error.is_invalid_request())
+                        && let Ok(gap) = Duration::from_std(config.gap.median.get())
+                    {
+                        // The next try is refused as well until someone
+                        // upgrades the sidecar: not one a sweep.
+                        self.memory()
+                            .warmup_waits
+                            .insert(persona.id, self.now() + gap);
+                    }
                 }
             }
         }
@@ -243,8 +261,11 @@ impl PersonaManager {
 
     /// Makes one warm-up visit. `Ok(true)` when the visit is done (made,
     /// or skipped because the site cools for this persona or knows its
-    /// address as a plain exit), `Ok(false)`
-    /// when it has to wait.
+    /// address as a plain exit), `Ok(false)` when it has to wait. An error
+    /// leaves the visit to be tried again: the sidecar's browser did not
+    /// open, the navigation was refused as an invalid request or never
+    /// began, or the store failed.
+    #[allow(clippy::too_many_lines)] // One visit, from its route to what it counts for.
     async fn warmup_visit(
         &self,
         persona: &Persona,
@@ -304,7 +325,7 @@ impl PersonaManager {
         // moved and stored.
         let persona = moved.as_ref().unwrap_or(persona);
         let context = lease.context();
-        domains.record_request(persona, &domain).await?;
+        let (counted, last_before) = domains.count_request(persona, &domain).await?;
         let timeout_ms =
             u64::try_from(self.config.selftest.browser.page_timeout.get().as_millis()).ok();
         let consent = self.gate().and_then(|gate| gate.consent(&domain));
@@ -329,6 +350,16 @@ impl PersonaManager {
         } else {
             lease.close().await;
         }
+        let navigation = match navigation {
+            // Refused before anything left: no visit, and nothing to judge.
+            Err(error) if error.is_invalid_request() || error.was_not_done() => {
+                domains
+                    .take_back_request(persona, &domain, &counted, last_before)
+                    .await?;
+                return Err(error.into());
+            }
+            navigation => navigation,
+        };
         if let Err(error) = &navigation {
             tracing::warn!(persona = %persona.id, %error, "a warm-up navigation failed");
         }

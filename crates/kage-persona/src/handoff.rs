@@ -26,6 +26,8 @@
 //! ([`crate::identity::http_spec`]). A persona whose browser is another
 //! major than its profile keeps its cookies in the browser.
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, Duration, Utc};
 use kage_browser::contract::{ExportStateRequest, ImportStateRequest};
 use kage_browser::cookies::{from_row, to_row};
@@ -287,21 +289,32 @@ impl PersonaManager {
         // One the browser refused is over as well: its own stands.
         client.jar().handed_over(&newer, now);
         client.persist().await;
+        let mut refused: BTreeMap<&str, usize> = BTreeMap::new();
+        for cookie in &imported.rejected {
+            *refused.entry(cookie.reason.as_str()).or_default() += 1;
+        }
+        for (reason, cookies) in refused {
+            // Never which: a cookie's name is the site's, its value a secret.
+            tracing::warn!(
+                persona = %persona.id,
+                engine = persona.engine.as_str(),
+                cookies,
+                reason,
+                "the sidecar refused cookies of the http path; the browser keeps its own"
+            );
+        }
         Ok(Handoff {
             origin: origin.to_owned(),
             moved: usize::try_from(imported.imported).unwrap_or(usize::MAX),
             rejected: imported
                 .rejected
-                .into_iter()
+                .iter()
                 .map(|cookie| {
                     format!(
                         "{} ({}): {}",
                         cookie.name,
                         cookie.domain,
-                        serde_json::to_value(cookie.reason)
-                            .ok()
-                            .and_then(|reason| reason.as_str().map(str::to_owned))
-                            .unwrap_or_default()
+                        cookie.reason.as_str()
                     )
                 })
                 .collect(),

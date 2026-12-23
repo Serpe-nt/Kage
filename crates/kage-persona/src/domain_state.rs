@@ -126,13 +126,50 @@ impl DomainStates {
         persona: &Persona,
         domain: &str,
     ) -> Result<PersonaDomainState, StoreError> {
+        Ok(self.count_request(persona, domain).await?.0)
+    }
+
+    /// As [`Self::record_request`], and answers when the persona had asked
+    /// the domain before it, for [`Self::take_back_request`].
+    pub(crate) async fn count_request(
+        &self,
+        persona: &Persona,
+        domain: &str,
+    ) -> Result<(PersonaDomainState, Option<DateTime<Utc>>), StoreError> {
         let now = self.clock.now();
         let today = place::local_day(now, &persona.timezone);
         self.store
             .persona_domain_state()
             .modify(persona.id, domain, |state| {
+                let before = state.last_request_at;
                 state.record_request(now, today);
-                state.clone()
+                (state.clone(), before)
+            })
+            .await
+    }
+
+    /// Takes back a request that was never made: `counted` and
+    /// `last_before` are what [`Self::count_request`] answered for it, the
+    /// latter when the persona had last asked before. It is restored too,
+    /// or the persona would pass for a reader of the site: it could not be
+    /// its scout for `robots.scout_quarantine`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store fails.
+    pub(crate) async fn take_back_request(
+        &self,
+        persona: &Persona,
+        domain: &str,
+        counted: &PersonaDomainState,
+        last_before: Option<DateTime<Utc>>,
+    ) -> Result<(), StoreError> {
+        self.store
+            .persona_domain_state()
+            .modify(persona.id, domain, |state| {
+                if let (Some(at), Some(day)) = (counted.last_request_at, counted.counter_day) {
+                    state.take_back_request(at, day, last_before);
+                }
             })
             .await
     }

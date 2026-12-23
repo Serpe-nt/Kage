@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use chrono::{Duration as Span, Utc};
-use common::{Harness, selftest_answer};
+use common::{Harness, Log, selftest_answer};
 use kage_core::alert::AlertKind;
 use kage_core::config::{
     DelayRange, GapConfig, SelftestPageConfig, SelftestPageKind, VisitRange, WarmupSite,
@@ -1071,9 +1071,24 @@ async fn an_older_sidecar_that_deletes_nothing_still_takes_the_rest() {
         shop.level_one_sets("https://www.shop.example/a", header)
             .await;
     }
+    let (log, _logging) = Log::start();
     let handed = shop.next_page().await.unwrap();
     assert_eq!(handed.moved, 1);
     assert_eq!(handed.rejected, ["consent (shop.example): expired"]);
+    // The log says how many and why, never which (F310).
+    let said = log.take("");
+    let refused: Vec<_> = said
+        .iter()
+        .filter(|line| line.contains("refused cookies"))
+        .collect();
+    assert_eq!(refused.len(), 1, "{said:?}");
+    assert!(
+        refused[0].contains("cookies=1 reason=\"expired\""),
+        "{said:?}"
+    );
+    for secret in ["consent", "yes", "shop.example"] {
+        assert!(said.iter().all(|line| !line.contains(secret)), "{said:?}");
+    }
     let holds = pairs(&[("consent", "yes"), ("sid", "v2")]);
     assert_eq!(shop.browser(), holds);
     // The page after it is read as ever, and nothing is left to hand over.

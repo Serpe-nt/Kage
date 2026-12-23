@@ -289,6 +289,15 @@ impl SidecarClient {
         self
     }
 
+    /// The same client, trying a connection that cannot be made `retries`
+    /// more times instead of as often as its settings say: none for a
+    /// question that is asked again later anyway.
+    #[must_use]
+    pub const fn with_connect_retries(mut self, retries: u32) -> Self {
+        self.connect_retries = retries;
+        self
+    }
+
     /// Reads an answer up to the client's limit.
     async fn read_answer(
         &self,

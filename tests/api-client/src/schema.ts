@@ -54,7 +54,9 @@ export interface paths {
         /**
          * Readiness probe: the database answers, at least one persona is ready
          *     behind a usable proxy, and at least one sidecar answers (spec §16.1).
-         *     `503` otherwise, and from the moment the server is told to stop.
+         *     `503` otherwise, and from the moment the server is told to stop. A
+         *     sidecar with an older contract than Kage's is named in
+         *     `outdated_sidecars`, and Kage is ready all the same.
          */
         get: operations["readyz"];
         put?: never;
@@ -2953,6 +2955,13 @@ export interface components {
         ReadyReport: {
             /** @description What was checked. */
             checks: components["schemas"]["Checks"];
+            /**
+             * @description The engines whose sidecar answers with an older contract than this
+             *     Kage was built against: a container left behind at an upgrade, which
+             *     refuses requests that use what it does not know. Empty when there is
+             *     none. It does not change `status`.
+             */
+            outdated_sidecars: components["schemas"]["EngineField"][];
             /** @description Whether Kage can fetch. */
             status: components["schemas"]["ReadyStatus"];
         };
