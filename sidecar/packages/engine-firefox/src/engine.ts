@@ -1,4 +1,5 @@
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -15,9 +16,11 @@ import {
   EngineError,
   KeptHeads,
   boundMessages,
+  checkBodies,
   majorOfVersion,
   parseFingerprint,
   summarize,
+  type DriverResponses,
   type Engine,
   type EngineContext,
   type EngineOptions,
@@ -41,6 +44,14 @@ import { keepBeforeUpgrade } from './upgrade.js';
 export const CAMOUFOX_WRAPPER = fileURLToPath(
   new URL('../bin/camoufox-affinity.sh', import.meta.url),
 );
+
+/** The class of the driver's own side of its responses, as far as its bundle has it. */
+export function driverResponses(): DriverResponses | undefined {
+  const bundle = createRequire(import.meta.url)('playwright-core/lib/coreBundle') as {
+    server?: { Response?: DriverResponses };
+  };
+  return bundle.server?.Response;
+}
 
 /** How long the browser may take to open its first tab, as for every later one. */
 const OPEN_LIMIT_MS = 20_000;
@@ -252,6 +263,7 @@ export class FirefoxEngine implements Engine {
       ({ number: displayNumber, display } = await this.displays.start(plan.display, {
         layout: plan.layout,
       }));
+      checkBodies(driverResponses());
       browser = await firefox.launchPersistentContext(paths.userData, {
         executablePath: CAMOUFOX_WRAPPER,
         headless: false,

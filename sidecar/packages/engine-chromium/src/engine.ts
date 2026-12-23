@@ -12,6 +12,7 @@ import type {
 import {
   EngineError,
   boundMessages,
+  checkBodies,
   majorOfVersion,
   moveToVersion,
   DisplayPool,
@@ -27,7 +28,7 @@ import { chromium, type BrowserContext, type Page } from 'patchright';
 
 import { ChromiumContext, type ChromiumTab } from './context.js';
 import { endCrashedFrames, endWithBrowser, endWithCrash, orBrowserEnd } from './driver-crash.js';
-import { handleDriverPromise, handleDriverPromiseEarly } from './driver-promise.js';
+import { driverClasses, handleDriverPromise, handleDriverPromiseEarly } from './driver-promise.js';
 import {
   buildInjection,
   chromeUserAgentOf,
@@ -178,6 +179,7 @@ export class ChromiumEngine implements Engine {
       }));
       // Before the browser's first tab, which the driver prepares as it opens (F280).
       handleDriverPromiseEarly();
+      checkBodies(driverClasses().Response);
       browser = await chromium.launchPersistentContext(paths.userData, {
         // The real Chrome of the image (the driver's `chrome` channel),
         // started through a wrapper that only sets the CPU affinity mask.

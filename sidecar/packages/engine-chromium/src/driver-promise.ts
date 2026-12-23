@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 
+import type { DriverResponses } from '@kage/engine-core';
 import type { Page } from 'patchright';
 
 /** The driver's own side of a page, as far as it is read here. */
@@ -55,7 +56,12 @@ export function handleDriverPromise(page: Page): void {
  *   patchright-core that `patchright` loads.
  * @throws where the driver has no such class or method.
  */
-export function handleDriverPromiseEarly(pages: DriverPages = driverPages()): void {
+export function handleDriverPromiseEarly(
+  pages: DriverPages | undefined = driverClasses().Page,
+): void {
+  if (pages === undefined) {
+    throw new Error("the browser driver's bundle has no server.Page");
+  }
   const kept = pages.prototype as Record<string, unknown>;
   if (seen.has(kept)) {
     return;
@@ -76,17 +82,17 @@ export function handleDriverPromiseEarly(pages: DriverPages = driverPages()): vo
   seen.add(kept);
 }
 
-/** The `Page` class of the driver's bundle that `patchright` runs. */
-function driverPages(): DriverPages {
+/** The classes of the driver's own side that are read here, as far as its bundle has them. */
+export interface DriverClasses {
+  readonly Page?: DriverPages;
+  readonly Response?: DriverResponses;
+}
+
+/** The classes of the driver's bundle that `patchright` runs. */
+export function driverClasses(): DriverClasses {
   const fromPatchright = createRequire(createRequire(import.meta.url).resolve('patchright'));
-  const bundle = fromPatchright('patchright-core/lib/coreBundle') as {
-    server?: { Page?: DriverPages };
-  };
-  const pages = bundle.server?.Page;
-  if (pages === undefined) {
-    throw new Error("the browser driver's bundle has no server.Page");
-  }
-  return pages;
+  const bundle = fromPatchright('patchright-core/lib/coreBundle') as { server?: DriverClasses };
+  return bundle.server ?? {};
 }
 
 /**

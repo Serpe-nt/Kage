@@ -546,7 +546,9 @@ of the driver's methods while it runs (`engine-chromium/src/driver-crash.ts`,
 ADR 0016); the package is unchanged. The wraps read private parts of the driver,
 and where one is missing no context opens: `browser_launch_failed`, "the
 driver is not the one Kage knows". `crash.integration.test.ts` covers the
-rest of a bump of the driver.
+rest of a bump of the driver. With either engine, the same is checked before
+every launch of what lets the driver forget a response's body once it was
+read (`engine-core/src/driver-body.ts`).
 
 One message from a browser to the sidecar has a limit, with either engine
 (`engine-core/src/driver-pipe.ts`): 64 MiB for an event, 192 MiB for the
