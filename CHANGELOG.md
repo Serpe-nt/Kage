@@ -239,6 +239,11 @@ version's date is the day, in UTC, its tag was made.
   limit; there is no new key. Clients of level 1 that waited for their turn
   behind slow answers no longer fail when the database then refuses another
   one at once.
+- **A database that is away costs no retry before the site is asked
+  (F366).** When it could not say which proxy a persona has, the attempt
+  ended `persona_error`, a failure of the request. It is now
+  `store_unavailable` at every level that has a persona, as it is for the
+  persona's cookies: not made, and tried again up to three times.
 - **A level-0 request keeps its `Content-Type` over a `303` (F358).** Only a
   `POST` that a redirect turns into a `GET` leaves the headers of its body
   behind, as at level 1, and then all four: `Content-Encoding`,

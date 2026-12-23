@@ -84,6 +84,7 @@ use kage_http::{
 };
 use kage_persona::identity::http_spec;
 use kage_persona::{ContextRuns, PersonaError, PersonaManager, Via, probe_context};
+use kage_proxy::PoolError;
 use tokio::task::JoinSet;
 use tracing::Instrument as _;
 use url::Url;
@@ -2187,8 +2188,8 @@ where
 /// nothing (QA round three, lock-01).
 pub const CONTEXT_CONFLICT: &str = "context_conflict";
 
-/// The reason of an attempt whose persona's cookie jar could not be read
-/// because the database could not be reached (a cut, a fenced store):
+/// The reason of an attempt whose persona's proxy or cookie jar could not be
+/// read because the database could not be reached (a cut, a fenced store):
 /// nothing was asked of the site, and the pipeline counts it against
 /// nothing, as it counts [`CONTEXT_BUSY`] (review of #98).
 pub const STORE_UNAVAILABLE: &str = "store_unavailable";
@@ -2212,8 +2213,11 @@ fn plumbing(error: &PersonaError) -> (&'static str, bool) {
         PersonaError::Browser(browser) if browser.is_at_capacity() => ("context_limit", true),
         PersonaError::Browser(browser) if browser.is_unreachable() => ("sidecar_unreachable", true),
         PersonaError::Browser(_) => ("sidecar_error", true),
-        // The persona's jar, which its client is not made without.
-        PersonaError::Http(HttpError::Cookies(CookieBackendError::Store(store)))
+        // The persona's proxy, which both paths read first (F366), or its
+        // jar, which its client is not made without.
+        PersonaError::Store(store)
+        | PersonaError::Pool(PoolError::Store(store))
+        | PersonaError::Http(HttpError::Cookies(CookieBackendError::Store(store)))
             if store.is_connection() =>
         {
             (STORE_UNAVAILABLE, true)
@@ -4956,6 +4960,25 @@ mod tests {
         assert_eq!(cut.courtesy, Courtesy::NotTheSite);
         let refused = jar(kage_store::StoreError::Unnamed);
         assert_eq!(refused.reason.as_deref(), Some("http_client"));
+    }
+
+    /// F366: so is one whose persona's own rows could not be read or
+    /// written, wherever the manager met the database.
+    #[test]
+    fn a_persona_the_database_could_not_give_is_an_attempt_never_made() {
+        use kage_store::StoreError;
+        let of: [fn(StoreError) -> super::PersonaError; 2] =
+            [super::PersonaError::Store, |error| {
+                super::PersonaError::Pool(super::PoolError::Store(error))
+            }];
+        for of in of {
+            let cut =
+                PathExecutor::unavailable(&of(StoreError::Unreachable(Duration::from_secs(3))));
+            assert_eq!(cut.reason.as_deref(), Some(super::STORE_UNAVAILABLE));
+            assert_eq!(cut.courtesy, Courtesy::NotTheSite);
+            let refused = PathExecutor::unavailable(&of(StoreError::Unnamed));
+            assert_eq!(refused.reason.as_deref(), Some("persona_error"));
+        }
     }
 
     #[test]

@@ -1660,9 +1660,9 @@ that still ends refused
 either way asked the site nothing, spends no retry, is no page of the persona's day on the
 site and gives a breaker's trial back, up to three such attempts per
 request, after which they count as failures. So does an attempt whose
-persona's cookie jar could not be read because the database could not
-be reached (`store_unavailable`, an attempt of the http path that asked
-the site nothing; review of #98). After `context_busy` and
+persona's proxy (either path, F366) or cookie jar (the http path) could
+not be read because the database could not be reached
+(`store_unavailable`, which asked the site nothing; review of #98). After `context_busy` and
 `store_unavailable` the persona takes the next attempt, which waits
 again; after `context_conflict`, which a second open answers the same at
 once, the next attempt goes to another persona. A context still busy at the third

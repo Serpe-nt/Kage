@@ -397,6 +397,62 @@ async fn an_attempt_whose_jar_the_database_cannot_give_is_never_made() {
     lab.shut_down().await;
 }
 
+/// F366: the same when the database cannot say which proxy a persona has,
+/// which each path asks before anything else. The attempt ended
+/// `persona_error`, a failure. The reason is the same for a statement that
+/// Postgres ended at the store's limit (F365).
+#[tokio::test]
+async fn an_attempt_whose_route_the_database_cannot_give_is_never_made() {
+    let mut lab = Lab::start(1, 149, FAST).await;
+    serve(&lab, "/start", page("The shop")).await;
+    // Reads of one proxy are counted, and refused while `refused` says so.
+    sqlx::raw_sql(
+        "CREATE SEQUENCE asked;
+         CREATE TABLE refused (at bigint, code text);
+         ALTER TABLE proxies RENAME TO proxies_kept;
+         CREATE FUNCTION proxies_read() RETURNS SETOF proxies_kept LANGUAGE plpgsql AS $$
+         DECLARE why text; turn bigint;
+         BEGIN
+             IF current_query() LIKE '%FROM proxies WHERE id = $1' THEN
+                 turn := nextval('asked');
+                 SELECT code INTO why FROM refused WHERE at = turn;
+                 IF why IS NOT NULL THEN
+                     RAISE EXCEPTION 'not now' USING ERRCODE = why;
+                 END IF;
+             END IF;
+             RETURN QUERY SELECT * FROM proxies_kept;
+         END $$;
+         CREATE VIEW proxies AS SELECT * FROM proxies_read();",
+    )
+    .execute(lab.db.store.pool())
+    .await
+    .unwrap();
+
+    for (order, code) in [(http("/start"), "57P03"), (get("/start"), "57014")] {
+        let asked: i64 = sqlx::query_scalar("SELECT nextval('asked')")
+            .fetch_one(lab.db.store.pool())
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO refused VALUES ($1, $2)")
+            .bind(asked + 1)
+            .bind(code)
+            .execute(lab.db.store.pool())
+            .await
+            .unwrap();
+
+        let report = lab.pipeline.fetch(order).await.unwrap();
+
+        assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+        let reasons: Vec<_> = report
+            .attempts
+            .iter()
+            .map(|attempt| attempt.reason.as_deref())
+            .collect();
+        assert_eq!(reasons, [Some("store_unavailable"), None], "{code}");
+    }
+    lab.shut_down().await;
+}
+
 /// The fourth review of #116: a sidecar replaces a worn browser as its
 /// context is opened, under the same id and answered as not reused, or,
 /// where it ran an operation then, once that ended. Either way the cookies
