@@ -18,6 +18,10 @@ version's date is the day, in UTC, its tag was made.
   `scripts/boringssl-source.sh`, as every `just` recipe does. The
   fingerprint echo reports the length of an offered session as
   `tls.pre_shared_key_len`.
+- **The observability profile starts on a busy machine.** Grafana's first
+  start makes its database in some 700 steps, which took 71 s on a machine
+  with a loaded disk, and its health check gave up after 80 s. It now has
+  three minutes; on a quiet machine nothing takes longer than before.
 - **The issue form for a proxy provider is valid (F78).** One of its answers
   was an unquoted `No`, which GitHub reads as a boolean and refuses. A test
   now holds every issue form to GitHub's rules.
