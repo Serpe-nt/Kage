@@ -347,8 +347,9 @@ curl -s http://127.0.0.1:8080/readyz   # "outdated_sidecars": [] after a complet
 
 - **A policy directory of your own** needs a copy of
   `policies/consent-dialogs.yaml`. Without the file no consent dialog is
-  answered, and nothing at the start says so; `kage config check` shows
-  `consent_platforms: 0`. The images carry the shipped directory.
+  answered: `kage config check`, the line `policies loaded` in the log of
+  the start and the answer of `POST /v1/admin/policies/reload` say
+  `consent_platforms` 0. The images carry the shipped directory.
 - **A caller's `Authorization` header goes at level 0 only.** Level 1,
   where an installation had it, took the header; it now refuses it
   (`422 header_denied`). Send such a request at level 0.

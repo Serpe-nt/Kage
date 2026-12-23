@@ -1103,6 +1103,10 @@ pub(crate) struct PoliciesView {
     pub(crate) pacing_profiles: usize,
     /// Block signature rules.
     pub(crate) signature_rules: usize,
+    /// Consent platforms whose dialogs are recognised by their own markup
+    /// (`consent-dialogs.yaml`); without the file 0, and no dialog is
+    /// answered.
+    pub(crate) consent_platforms: usize,
 }
 
 /// Read the policy files again, now. An invalid file changes nothing: the
@@ -1127,11 +1131,13 @@ pub(crate) async fn reload_policies(State(state): State<ApiState>) -> ApiResult<
         domains: policies.domains.domains().len(),
         pacing_profiles: policies.pacing.as_map().len(),
         signature_rules: policies.signatures.rules().len(),
+        consent_platforms: policies.consent.platforms.len(),
     };
     let note = AuditNote::default().with(json!({
         "domains": view.domains,
         "pacing_profiles": view.pacing_profiles,
         "signature_rules": view.signature_rules,
+        "consent_platforms": view.consent_platforms,
     }));
     Ok(noted(Json(view), note))
 }

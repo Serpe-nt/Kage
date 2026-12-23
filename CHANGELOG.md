@@ -57,6 +57,11 @@ version's date is the day, in UTC, its tag was made.
   site's daily count, and is tried again after a visit's wait, not at every
   sweep. Cookies a sidecar refuses when level 1 hands them over are in the
   log with their number and the reason, never a name or a value.
+- **The start and a policy reload say how many consent platforms are
+  recognised (F314).** `consent_platforms` is in the log line `policies
+  loaded` and in the answer of `POST /v1/admin/policies/reload`, as
+  `kage config check` has it. Without `consent-dialogs.yaml` it is 0, and
+  no consent dialog is answered.
 
 ### Changed
 

@@ -542,7 +542,7 @@ add_domains << 'EOF'
 EOF
 call POST /v1/admin/policies/reload "${admin}"
 expect 200 "POST /v1/admin/policies/reload"
-check "the policies were read again" "${body}" "d.domains >= 1 && d.pacing_profiles >= 2 && d.signature_rules > 0"
+check "the policies were read again" "${body}" "d.domains >= 1 && d.pacing_profiles >= 2 && d.signature_rules > 0 && Number.isInteger(d.consent_platforms)"
 call GET /v1/policies/domains/www.reloaded.kage.test "${client}"
 expect 200 "GET /v1/policies/domains/{domain}"
 check "the new rule is in force" "${body}" "d.min_level === 2 && d.policy.min_level === 2 && d.policy.min_dwell === '3s'"
