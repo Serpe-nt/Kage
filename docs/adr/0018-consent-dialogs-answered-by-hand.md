@@ -53,7 +53,13 @@ essential unless the site's policy says to accept.
    answer draws nothing from the request's own stream: the next draw of
    the visit is the one it would have been without a dialog. What follows
    starts from where the click left the pointer, so its paths and flicks
-   are drawn from there.
+   are drawn from there. A tab the click opens is looked at for a moment,
+   and the persona goes back to its page, as in a flow (F280, F338): the
+   same code, the same time, drawn from the stream of such looks. The tab
+   is closed then. A page that goes on to another document on the answer is
+   waited for, and the hand comes to it as to any page: the mouse moves
+   over it before the wheel turns (F339), drawn from the request's stream,
+   as on any page.
 3. **When.** After the page loaded and any challenge was waited out, and
    before the first scroll. A dialog the platform's marker announces but
    that is not shown yet is looked for every 200 ms for at most `look`
@@ -151,9 +157,9 @@ essential unless the site's policy says to accept.
   would be clicked; the default refuses, and an accepting site is the
   operator's choice.
 - Not covered: dialogs inside frames (the TCF frames of some platforms),
-  dialogs in closed shadow roots, a dialog that reloads the page on the
-  answer (the behavior then ends as for any page that moves), level 2's
-  crawl clicks and flows. Each is a follow-up, not a silent gap: the
+  dialogs in closed shadow roots, level 2's crawl clicks and flows. A page
+  that goes on to another document under a look of the reading, some time
+  after the answer, ends the behavior as any page that moves does (F192). Each is a follow-up, not a silent gap: the
   report says `not_seen` or `no_control`.
 - The recognisers age as platforms change their markup. They are data:
   an operator fixes a selector in the file and the next page uses it.

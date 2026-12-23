@@ -2032,7 +2032,16 @@ of a stream and keep the profile and its id (the review of #115 did, with
   `behavior.consent` says the outcome (`not_seen`, `answered` and those
   three), the platform (`text` for the fallback), the answer asked and
   pressed (a save with every choice off is `reject`) and the `layer` it
-  ended on (1, 2, null when nothing showed). The site keeps the answer in the persona's profile, so the
+  ended on (1, 2, null when nothing showed). Where the click opens a tab,
+  the persona looks at it and goes back to its page as in a flow (§10.5,
+  F338): the same time, from the same stream of the request's seed. The
+  tab is closed as the persona is back, and before the page is captured at
+  the latest; where the page does not come back it is closed as well, and
+  the visit goes on. Where the page goes on to another document on the
+  answer, or while the persona reads on after it, that document is waited
+  for (3 s at most, as `wait` says), and the hand comes to it as to any
+  page: it draws, and the mouse moves over it before the wheel turns
+  (F339). The look and the wait are part of the answer's 30 s. The site keeps the answer in the persona's profile, so the
   next visit sees no dialog. Not seen: dialogs in frames and in closed
   shadow roots.
 - Dwell: `behavior.dwell_ms` drawn from a log-normal (median 6 s, cap 45 s)
@@ -2563,7 +2572,8 @@ public job item's `step`); nothing of the tab is captured, its requests are
 no part of the flow's capture, and the page the flow ended on is the
 flow's own. Every such tab is closed when the flow ends, before the flow is
 reported done, whether it succeeded or not. A tab a page opens while no
-flow runs belongs to no request and is closed at once, and every request
+flow runs belongs to no request and is closed at once, but for one that
+opens once a visit's persona saw a consent dialog (§10.4), and every request
 closes any tab of another before it begins: nothing a page opened outlives
 the request it opened in or reaches another request, another key's least
 of all (§16.5).
@@ -2573,7 +2583,7 @@ reports a tab only with its first document, which a site may hold back for
 as long as it likes, while the browser process tells of it as it opens
 (Chrome; in Firefox the browser tells the driver, which lists the tab before
 it reports it). One that opens while no flow runs is closed at once, during
-a request or after it. A flow keeps it as its own, reports it once its site
+a request or after it, with the same exception. A flow keeps it as its own, reports it once its site
 answers, and closes it as it ends. Nothing is attached to a page for this,
 and a site sees a tab close, as when a person closes it. Where such a tab
 does not close, or the engine cannot tell the browser's tabs, the browser is

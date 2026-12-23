@@ -594,9 +594,13 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     }
   }
 
-  /** The context's tabs besides the open one: tabs a page opened (F184). */
+  /**
+   * The context's tabs besides the open one: tabs a page opened (F184). One
+   * the driver reports only as it closes is none any more, though the driver
+   * still lists it then: the persona goes back from nothing (F338).
+   */
   otherTabs(): readonly DriverTab[] {
-    return this.parts.context.pages().filter((page) => page !== this.current);
+    return this.parts.context.pages().filter((page) => page !== this.current && !page.isClosed());
   }
 
   /**

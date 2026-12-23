@@ -211,7 +211,7 @@ export class Human {
     wanders: 0,
   };
   private pointer: Point | null = null;
-  /** Whether this persona has moved the mouse yet. */
+  /** Whether this persona has moved the mouse yet, on the document that is open. */
   private touched = false;
   private notchPx = ASSUMED_NOTCH_PX;
   /** Whether the wheel turned since the page was last seen at rest. */
@@ -307,6 +307,16 @@ export class Human {
    */
   backOnPage(random: SeededRandom): void {
     this.away = { at: this.clock.now(), random };
+  }
+
+  /**
+   * Notes that the page went on to another document: the hand comes to that
+   * one as to any page, and moves the mouse over it before the wheel turns
+   * ({@link Human.overPage}).
+   */
+  onNewPage(): void {
+    this.touched = false;
+    this.mayGlide = false;
   }
 
   /** Notes that the hand is on the mouse now. */
@@ -515,6 +525,8 @@ export class Human {
 
   /** Moves the pointer onto an element and rests there as a person does before acting. */
   async hover(selector: string): Promise<void> {
+    // Nobody points at a page a tab is in front of (F280).
+    await this.uncovered();
     const { box, metrics } = await this.reveal(selector);
     const point = planClickPoint(box, this.stream);
     await this.moveToScreen(
@@ -562,9 +574,10 @@ export class Human {
    * @param deadline a time of the clock after which no further flick starts
    *   and no rest goes on: the scrolling ends at most one flick after it.
    * @param between asked before every turn of the wheel; true when it did
-   *   something on the page (answered a consent dialog, F89), after which
-   *   the page is looked at again before the next turn. It draws nothing
-   *   from the request's stream when it does nothing.
+   *   something on the page (answered a consent dialog, F89), or came to
+   *   another document ({@link Human.onNewPage}), after which the page is
+   *   looked at again before the next turn. It draws nothing from the
+   *   request's stream when it does nothing.
    * @returns why the scrolling ended. A depth that was reached with the
    *   last flick before the deadline counts as reached.
    */
@@ -591,8 +604,17 @@ export class Human {
       }
       if (between !== undefined && (await between())) {
         // Something was done on the page between two turns of the wheel:
-        // it is looked at again before the next.
+        // it is looked at again before the next. Another document is come
+        // to as the first one was, above.
+        const another = !this.touched;
+        if (another) {
+          stuck = false;
+          await this.seeing();
+        }
         metrics = await surface.metrics();
+        if (another) {
+          await this.overPage(metrics);
+        }
         continue;
       }
       const before = metrics.scrollY;

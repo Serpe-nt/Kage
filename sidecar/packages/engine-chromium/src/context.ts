@@ -344,12 +344,14 @@ export class ChromiumContext implements EngineContext, SessionDriver {
 
   /**
    * The context's tabs besides the open one: tabs a page opened (F184). One
-   * that was given up is of no request any more.
+   * that was given up is of no request any more, and one the driver reports
+   * only as it closes is none, though the driver still lists it then: the
+   * persona goes back from nothing (F338).
    */
   otherTabs(): readonly Page[] {
     return this.parts.context
       .pages()
-      .filter((page) => page !== this.tab.page && !this.givenUp.has(page));
+      .filter((page) => page !== this.tab.page && !this.givenUp.has(page) && !page.isClosed());
   }
 
   /** Closes them, and those the driver has not reported (F280): all the browser has besides the open one. */

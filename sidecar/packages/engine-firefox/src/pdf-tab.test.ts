@@ -518,6 +518,14 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
     expect(context.worn).toBeNull();
   });
 
+  it('are none of the page’s any more where the driver reports one as it closes (F338)', () => {
+    expect(context.otherTabs()).toEqual([]);
+    const other = browser.tab();
+    expect(context.otherTabs()).toEqual([other]);
+    browser.tabs.push(closedPage({}));
+    expect(context.otherTabs()).toEqual([other]);
+  });
+
   it('are told of as Firefox opens them, before their site answered, but not the tab the context opens itself', async () => {
     const said: boolean[] = [];
     context.onOpenedTab((pending) => said.push(pending));

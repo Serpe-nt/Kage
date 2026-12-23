@@ -238,6 +238,13 @@ version's date is the day, in UTC, its tag was made.
   of its own to finish, the PDF is refused and the browser is replaced for
   the next request. In 2.2.0 and earlier such a print could be taken for the
   page's own.
+- **After its answer to a consent dialog a persona goes on as anywhere else
+  (F338, F339).** Where the click opens a tab, the persona looks at the tab
+  as in a flow and goes back to its page; the tab is closed then. Where the
+  page loads again, or leads to another one, the persona waits for it and
+  rests on the new document before the first turn of the wheel, as on every
+  page. Both are part of the 30 s a visit has for an answer: no time limit
+  changes.
 
 ## [2.2.0] - 2026-12-23
 
