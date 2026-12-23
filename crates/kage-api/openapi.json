@@ -116,7 +116,7 @@
         "tags": [
           "ops"
         ],
-        "summary": "Readiness probe: the database answers, at least one persona is ready\nbehind a usable proxy, and at least one sidecar answers (spec §16.1).\n`503` otherwise, and from the moment the server is told to stop.",
+        "summary": "Readiness probe: the database answers, at least one persona is ready\nbehind a usable proxy, and at least one sidecar answers (spec §16.1).\n`503` otherwise, and from the moment the server is told to stop. A\nsidecar with an older contract than Kage's is named in\n`outdated_sidecars`, and Kage is ready all the same.",
         "operationId": "readyz",
         "responses": {
           "200": {
@@ -7336,12 +7336,20 @@
         "description": "Body of a readiness response.",
         "required": [
           "status",
-          "checks"
+          "checks",
+          "outdated_sidecars"
         ],
         "properties": {
           "checks": {
             "$ref": "#/components/schemas/Checks",
             "description": "What was checked."
+          },
+          "outdated_sidecars": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EngineField"
+            },
+            "description": "The engines whose sidecar answers with an older contract than this\nKage was built against: a container left behind at an upgrade, which\nrefuses requests that use what it does not know. Empty when there is\nnone. It does not change `status`."
           },
           "status": {
             "$ref": "#/components/schemas/ReadyStatus",

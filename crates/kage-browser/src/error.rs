@@ -141,6 +141,15 @@ impl BrowserError {
         matches!(self.code(), Some(ErrorCode::ContextBusy))
     }
 
+    /// Whether the sidecar would not take the request itself: it is not one
+    /// of the contract it speaks, or asks for what its engine cannot do. It
+    /// refuses before it does anything, so no site saw a visit. A sidecar
+    /// with an older contract than Kage's refuses what it does not know
+    /// this way ([`crate::is_older_contract`]).
+    pub const fn is_invalid_request(&self) -> bool {
+        matches!(self.code(), Some(ErrorCode::InvalidRequest))
+    }
+
     /// Whether the engine bundles another browser major than the request
     /// names: a persona of an older major is moved with
     /// [`crate::SidecarClient::upgrade_persona`] before its context opens.

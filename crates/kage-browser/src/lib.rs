@@ -42,6 +42,7 @@ mod client;
 pub mod cookies;
 mod error;
 pub mod ssrf;
+mod version;
 
 /// The types of the sidecar contract, generated from its OpenAPI document.
 #[allow(
@@ -60,6 +61,7 @@ pub use client::{
     navigation_bound, selftest_bound, trace_context_from,
 };
 pub use error::BrowserError;
+pub use version::is_older_contract;
 
 /// Name of this crate as recorded in its manifest.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");

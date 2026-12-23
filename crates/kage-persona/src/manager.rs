@@ -27,9 +27,11 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use kage_browser::contract::{GeneratePersonaRequest, PersonaSummary};
+use kage_browser::contract::{CONTRACT_VERSION, GeneratePersonaRequest, PersonaSummary};
+use kage_browser::is_older_contract;
 use kage_core::alert::{Alert, AlertKind, AlertSeverity, AlertSink};
 use kage_core::config::{Config, EgressMode};
 use kage_core::domain::{
@@ -137,14 +139,22 @@ pub struct SweepReport {
     pub selftests: u32,
 }
 
+/// How long a sweep waits for a sidecar to say which contract it speaks.
+const CONTRACT_PATIENCE: Duration = Duration::from_secs(3);
+
 #[derive(Debug, Default)]
-struct Memory {
+pub(crate) struct Memory {
     /// Alerts that were raised and whose cause still stands.
     standing: HashSet<String>,
     /// Failed generations in a row, per proxy.
     failures: HashMap<ProxyId, u32>,
     /// Whether the missing personas volume was already reported.
     volume_reported: bool,
+    /// The contract version each engine's sidecar last reported.
+    contracts: HashMap<Engine, String>,
+    /// Until when a persona's warm-up waits because its sidecar refused the
+    /// visit as an invalid request (F310).
+    pub(crate) warmup_waits: HashMap<PersonaId, DateTime<Utc>>,
 }
 
 /// The persona manager. See the module documentation.
@@ -306,7 +316,7 @@ impl PersonaManager {
         self.clock.now()
     }
 
-    fn memory(&self) -> MutexGuard<'_, Memory> {
+    pub(crate) fn memory(&self) -> MutexGuard<'_, Memory> {
         self.memory.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -1170,12 +1180,49 @@ impl PersonaManager {
         Ok(report)
     }
 
-    /// One pass over everything no event announces: the reconciliation
-    /// with the pool, ended sessions, profiles to archive and delete,
-    /// warm-up visits and self-tests that are due. A part that fails is
-    /// logged and the others still run.
+    /// Asks an engine's sidecar which contract it speaks, and says in the
+    /// log when that is older than Kage's own: the first time it answers,
+    /// and again when it comes back with another version (F310). It is not
+    /// refused: Kage and its sidecars are upgraded together (spec §10.2),
+    /// and an operator may be in the middle of it.
+    async fn note_contract(&self, engine: Engine) {
+        // Asked again at the next sweep: one that is not there is no news.
+        let sidecar = self.sidecars.of(engine).clone().with_connect_retries(0);
+        let Ok(Ok(health)) = tokio::time::timeout(CONTRACT_PATIENCE, sidecar.health()).await else {
+            return;
+        };
+        let speaks = health.contract_version;
+        let before = self.memory().contracts.insert(engine, speaks.clone());
+        if before.as_ref() == Some(&speaks) {
+            return;
+        }
+        if is_older_contract(&speaks) {
+            tracing::warn!(
+                engine = engine.as_str(),
+                sidecar_contract = speaks,
+                kage_contract = CONTRACT_VERSION,
+                "the sidecar is older than Kage: it refuses requests that use what its contract \
+                 does not know; build and start the sidecar of this release"
+            );
+        } else if before.is_some_and(|before| is_older_contract(&before)) {
+            tracing::info!(
+                engine = engine.as_str(),
+                sidecar_contract = speaks,
+                "the sidecar is no longer older than Kage"
+            );
+        }
+    }
+
+    /// One pass over everything no event announces: the contracts the
+    /// sidecars speak, the reconciliation with the pool, ended sessions,
+    /// profiles to archive and delete, warm-up visits and self-tests that
+    /// are due. A part that fails is logged and the others still run.
     pub async fn sweep(&self) -> SweepReport {
         let mut report = SweepReport::default();
+        tokio::join!(
+            self.note_contract(Engine::Chromium),
+            self.note_contract(Engine::Firefox)
+        );
         match self.reconcile().await {
             Ok(reconcile) => report.reconcile = reconcile,
             Err(error) => tracing::warn!(%error, "cannot reconcile the personas with the pool"),

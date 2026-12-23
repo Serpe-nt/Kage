@@ -91,6 +91,53 @@ impl TestDb {
     }
 }
 
+// --- Log ---------------------------------------------------------------------
+
+/// What this test's thread logs while the guard of [`Log::start`] lives.
+#[derive(Clone, Default)]
+pub struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl Log {
+    pub fn start() -> (Self, tracing::subscriber::DefaultGuard) {
+        let log = Self::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(log.clone())
+            .with_ansi(false)
+            .finish();
+        (log, tracing::subscriber::set_default(subscriber))
+    }
+
+    /// The lines that hold `text`, and forgets every line.
+    pub fn take(&self, text: &str) -> Vec<String> {
+        let bytes = std::mem::take(&mut *self.0.lock().unwrap());
+        String::from_utf8(bytes)
+            .unwrap()
+            .lines()
+            .filter(|line| line.contains(text))
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+impl std::io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Log {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self {
+        self.clone()
+    }
+}
+
 // --- Provider ----------------------------------------------------------------
 
 /// A provider whose list a test edits. By default it stands for a
@@ -215,6 +262,12 @@ pub struct SidecarState {
     pub wrong_seed: bool,
     /// The status of the page a navigation loads.
     pub page_status: i64,
+    /// The contract version the sidecar reports; one that is empty answers
+    /// no health question.
+    pub contract: String,
+    /// Refuse every navigation with this status and code, before anything
+    /// is asked of the site.
+    pub refuses_navigation: Option<(u16, &'static str)>,
     /// The cookies an export answers with.
     pub export_cookies: Value,
     /// The answer of a self-test.
@@ -413,6 +466,15 @@ impl Respond for SidecarResponder {
             return self.upgrade(&body);
         }
         let mut state = self.state.lock().unwrap();
+        if method == "GET" && path == "/v1/health" {
+            if state.contract.is_empty() {
+                return ResponseTemplate::new(500);
+            }
+            let mut health = example("HealthResponse");
+            health["engine"] = json!(self.engine.as_str());
+            health["contract_version"] = json!(state.contract);
+            return ResponseTemplate::new(200).set_body_json(health);
+        }
         if method == "POST" && path == "/v1/contexts" {
             let persona = body["persona_id"].as_str().unwrap_or_default().to_owned();
             let mut answer = example("OpenContextResponse");
@@ -472,6 +534,11 @@ impl Respond for SidecarResponder {
                 state.contexts.retain(|_, (open, _)| open != context);
                 state.closed.push(context.to_owned());
                 ResponseTemplate::new(204)
+            }
+            ("POST", "navigate") if let Some((status, code)) = state.refuses_navigation => {
+                state.navigated.push(body);
+                ResponseTemplate::new(status)
+                    .set_body_json(json!({ "code": code, "message": "refused" }))
             }
             ("POST", "navigate") => {
                 let mut page = example("PageResult");
@@ -547,6 +614,8 @@ impl MockSidecar {
             refuse_generate: None,
             wrong_seed: false,
             page_status: 200,
+            contract: kage_browser::contract::CONTRACT_VERSION.to_owned(),
+            refuses_navigation: None,
             export_cookies: json!([]),
             selftest: selftest_answer(true),
             capacity: 64,

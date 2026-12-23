@@ -42,4 +42,5 @@ tempfile = { workspace = true }
 testcontainers = { workspace = true }
 testcontainers-modules = { workspace = true, features = ["postgres"] }
 tokio = { workspace = true, features = ["io-util", "net", "rt-multi-thread", "test-util"] }
+tracing-subscriber = { workspace = true, features = ["fmt"] }
 wiremock = { workspace = true }

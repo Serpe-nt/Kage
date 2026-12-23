@@ -49,6 +49,14 @@ version's date is the day, in UTC, its tag was made.
   `GET /v1/admin/personas/{id}` has `cooldowns`: every host that refused the
   persona and to which it is not sent yet, each with its `cooling_until`.
   The list of personas is as it was.
+- **Kage says when a sidecar is older than itself (F310).** It reads the
+  contract each sidecar reports, at the start and once a minute, and warns
+  in the log when that is older than its own; `/readyz` names the engine in
+  the new member `outdated_sidecars`. Nothing is refused for it. A warm-up
+  visit such a sidecar refuses no longer counts as made, nor toward the
+  site's daily count, and is tried again after a visit's wait, not at every
+  sweep. Cookies a sidecar refuses when level 1 hands them over are in the
+  log with their number and the reason, never a name or a value.
 
 ### Changed
 

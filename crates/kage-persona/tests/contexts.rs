@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::Duration as Span;
-use common::Harness;
+use common::{Harness, Log};
 use kage_browser::contract::{ConsentAnswer, ConsentOptions};
 use kage_browser::{BrowserError, Navigation};
 use kage_core::config::{
@@ -433,6 +433,144 @@ impl FakeGate {
     fn asked(&self) -> Vec<String> {
         std::mem::take(&mut self.asked.lock().unwrap())
     }
+}
+
+/// F310: what a sidecar speaks is read at every sweep and said when it is
+/// news.
+#[tokio::test]
+async fn a_sidecar_older_than_kage_is_said_once_and_again_when_it_changes() {
+    const OLDER: &str = "the sidecar is older than Kage";
+    let harness = Harness::start_with(chromium_only).await;
+    let speaks = |contract: &str| {
+        harness
+            .chromium
+            .with(|sidecar| contract.clone_into(&mut sidecar.contract));
+    };
+    let (log, _logging) = Log::start();
+
+    // Of the same release: nothing to say.
+    harness.manager.sweep().await;
+    assert_eq!(log.take("the sidecar is"), Vec::<String>::new());
+
+    speaks("1.9.0");
+    harness.manager.sweep().await;
+    let said = log.take(OLDER);
+    assert_eq!(said.len(), 1, "{said:?}");
+    for part in ["WARN", "engine=\"chromium\"", "sidecar_contract=\"1.9.0\""] {
+        assert!(said[0].contains(part), "{part}: {said:?}");
+    }
+    // Nothing new: the same version, a sidecar that is away, and the same
+    // version after that.
+    for contract in ["1.9.0", "", "1.9.0"] {
+        speaks(contract);
+        harness.manager.sweep().await;
+        assert_eq!(log.take("the sidecar is"), Vec::<String>::new());
+    }
+    // Another one that is older still.
+    speaks("1.10.0");
+    harness.manager.sweep().await;
+    assert_eq!(log.take(OLDER).len(), 1);
+    speaks(kage_browser::contract::CONTRACT_VERSION);
+    harness.manager.sweep().await;
+    let said = log.take("the sidecar is");
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("no longer older"), "{said:?}");
+}
+
+/// A sidecar with an older contract refuses the visit before anything
+/// leaves (F310): nothing was visited, so nothing counts, and the next try
+/// comes a visit's wait later, not at every sweep.
+#[tokio::test]
+async fn a_warm_up_visit_the_sidecar_refuses_counts_for_nothing() {
+    let harness = Harness::start_with(|config| {
+        chromium_only(config);
+        let warmup = &mut config.personas.warmup;
+        warmup.enabled = true;
+        warmup.min_visits = 1;
+        warmup.max_wait = HumanDuration::from_hours(100);
+        warmup.visits = VisitRange { min: 1, max: 1 };
+        warmup.gap = GapConfig {
+            median: HumanDuration::from_mins(10),
+            p95: HumanDuration::from_mins(20),
+        };
+        warmup.sites = vec![WarmupSite {
+            url: "https://news.example/".to_owned(),
+            countries: Vec::new(),
+        }];
+    })
+    .await;
+    let gate = Arc::new(FakeGate::default());
+    let as_gate: Arc<dyn BrowserGate> = gate.clone();
+    assert!(harness.manager.set_gate(as_gate));
+    let (proxy, persona) = harness.persona("DE").await;
+    let traffic = harness.pool.last_traffic(proxy.id);
+    let refuse = |refuses| {
+        harness
+            .chromium
+            .with(|sidecar| sidecar.refuses_navigation = refuses);
+    };
+    let tries = || harness.chromium.with(|sidecar| sidecar.navigated.len());
+    let due = harness.manager.warmup_plan(&persona)[0].due_at;
+    // Noon of a later day in Germany: the active hours have not begun or
+    // ended anywhere near the tries below.
+    let due = (due + Span::days(1))
+        .date_naive()
+        .and_hms_opt(11, 0, 0)
+        .unwrap()
+        .and_utc();
+
+    // The sidecar was replaced once the browser was open: the visit never
+    // began, and the next sweep tries again.
+    refuse(Some((404, "context_not_found")));
+    harness.clock.set(due - Span::minutes(1));
+    assert_eq!(harness.manager.warm_up_due().await.unwrap(), 0);
+    assert_eq!(tries(), 1);
+    assert_eq!(harness.reload(&persona).await.warmup_visits, 0);
+
+    refuse(Some((400, "invalid_request")));
+    harness.clock.set(due);
+    assert_eq!(harness.manager.warm_up_due().await.unwrap(), 0);
+    assert_eq!(tries(), 2);
+    let after = harness.reload(&persona).await;
+    assert_eq!((after.warmup_visits, after.warmed_at), (0, None));
+    assert_eq!(gate.live.load(Ordering::SeqCst), 0);
+    assert_eq!(*gate.judged.lock().unwrap(), []);
+    assert!(
+        harness
+            .events_of(&persona)
+            .await
+            .iter()
+            .all(|event| event.kind != "persona_warmup_visit")
+    );
+    let state = harness
+        .store()
+        .persona_domain_state()
+        .get(persona.id, "news.example")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((state.requests_today, state.last_outcome), (0, None));
+    // Nor is it a reader of the site: it may still be its scout.
+    assert_eq!(state.last_request_at, None);
+    assert_eq!(harness.pool.last_traffic(proxy.id), traffic);
+    // The browser opened for each is closed again.
+    assert_eq!(harness.chromium.with(|sidecar| sidecar.closed.len()), 2);
+
+    // The sweeps of the wait leave it alone; the one after it tries again.
+    harness.clock.set(due + Span::minutes(9));
+    assert_eq!(harness.manager.warm_up_due().await.unwrap(), 0);
+    assert_eq!(tries(), 2);
+    harness.clock.set(due + Span::minutes(10));
+    assert_eq!(harness.manager.warm_up_due().await.unwrap(), 0);
+    assert_eq!(tries(), 3);
+
+    // The sidecar was upgraded: the same visit is made and counts.
+    refuse(None);
+    harness.clock.set(due + Span::minutes(20));
+    assert_eq!(harness.manager.warm_up_due().await.unwrap(), 1);
+    let warmed = harness.reload(&persona).await;
+    assert_eq!(warmed.warmup_visits, 1);
+    assert!(warmed.warmed_at.is_some());
 }
 
 #[tokio::test]
