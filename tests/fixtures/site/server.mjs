@@ -80,10 +80,14 @@ const APP_JS = `(() => {
 })();`;
 
 // A page that tells the server everything a script can notice about what is
-// done to it from outside: events and DOM changes.
+// done to it from outside: events and DOM changes, those of its fields in a
+// shadow root and in a frame, too (F354). `?cut` is taller than any picture
+// Firefox draws.
 const EVENTS_PAGE = page(
   'Events',
-  `<h1>Events</h1><p style="height:2600px">tall</p>
+  `<h1>Events</h1><input style="color:green"><textarea></textarea><div contenteditable>text</div>
+<div id="shadow"></div><iframe srcdoc="<!doctype html><title>frame</title><input>"></iframe>
+<p id="tall" style="height:2600px">tall</p>
 <script>
 (() => {
   // The query string tells one load of this page from the next.
@@ -91,11 +95,19 @@ const EVENTS_PAGE = page(
   const send = (what) => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'events', run, what }));
   for (const type of ['resize', 'scroll', 'beforeprint', 'afterprint', 'visibilitychange', 'blur', 'focus', 'pagehide'])
     addEventListener(type, () => send(type));
-  document.body.setAttribute('data-ready', '1');
-  new MutationObserver((records) => {
-    for (const record of records) send('mutation:' + record.target.nodeName);
-  }).observe(document.documentElement, { childList: true, subtree: true, attributes: true });
-  send('ready');
+  if (run === 'cut') document.getElementById('tall').style.height = '40000px';
+  const shadow = document.getElementById('shadow').attachShadow({ mode: 'open' });
+  shadow.innerHTML = '<input>';
+  // The frame is there once the page has loaded.
+  addEventListener('load', () => {
+    document.body.setAttribute('data-ready', '1');
+    const observer = new MutationObserver((records) => {
+      for (const record of records) send('mutation:' + record.target.nodeName);
+    });
+    for (const root of [document, shadow, document.querySelector('iframe').contentDocument])
+      observer.observe(root, { childList: true, subtree: true, attributes: true, characterData: true });
+    send('ready');
+  });
 })();
 </script>`,
 );

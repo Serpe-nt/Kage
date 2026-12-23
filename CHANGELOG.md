@@ -234,6 +234,9 @@ version's date is the day, in UTC, its tag was made.
   with a picture of its first part, and the result's new `capture_notes`
   says so, for a flow's steps too. It also says why the last page of a
   flow has no PDF. The sidecar contract is 1.15.0 (an addition).
+- **A screenshot of Firefox shows the page as it is, a blinking text cursor
+  included (F354).** Kage changes nothing in the page for a picture, its
+  fields included, for the viewport, a full page and a flow alike.
 - **A PDF from Firefox says what it did not follow (F340).** Its pages have
   the size of the persona's screen, not A4 as the runbook said, and
   `pdf.format`, `pdf.landscape` and `pdf.print_background: false` have no

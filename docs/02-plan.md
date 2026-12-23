@@ -3275,6 +3275,9 @@ After 2.2.0:
   redirect was told while the tab went back in 6 of 210 measured runs of the
   old code; the wrong page was seen only in the scripted tests. Fixed with
   F351.
+- **F354 (after 2.2.0):** a screenshot of Firefox is drawn from the page as
+  it is and changes nothing in it, a blinking text cursor included. The
+  parity suite watches a page with fields through every kind of picture.
 - **F356 (low, by arithmetic):** a navigation's PDF is not bounded by its
   caller's time, as a flow's is: after a slow screenshot, a print that waits
   could pass the server's 25 s of slack. Looked at with F345's wait.

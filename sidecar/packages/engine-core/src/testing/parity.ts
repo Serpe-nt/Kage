@@ -593,6 +593,17 @@ export function defineParitySuite(subject: ParitySubject): void {
           new Set(subject.fullPageSideEffects),
         );
 
+        // One larger than Firefox draws, which is asked for twice there (F333).
+        const cut = await go(context, named('/events.html?cut'), {
+          wait,
+          capture: { ...NO_CAPTURE, screenshot: { full_page: true, format: 'png' } },
+        });
+        expect(cut.screenshot).not.toBeNull();
+        await sleep(300);
+        expect(new Set((await events('cut')).slice(1))).toEqual(
+          new Set(subject.fullPageSideEffects),
+        );
+
         const printed = await go(context, named('/events.html?printed'), {
           wait,
           capture: { ...NO_CAPTURE, pdf: {} },
@@ -601,6 +612,21 @@ export function defineParitySuite(subject: ParitySubject): void {
         await sleep(300);
         expect(await events('printed')).toEqual(['ready', 'beforeprint', 'afterprint']);
         expect(await events('plain')).toEqual(['ready']);
+
+        // A flow's pictures: a step's, and its last page's (F354).
+        const viewport = { full_page: false, format: 'png' } as const;
+        const run = await flow(context, {
+          actions: [
+            { action: 'goto', url: named('/events.html?flow') },
+            { action: 'wait_for', selector: 'body[data-ready]' },
+            { action: 'screenshot', options: viewport },
+          ],
+          capture: { ...NO_CAPTURE, screenshot: viewport },
+        });
+        expect(run.steps.map((step) => step.ok)).toEqual([true, true, true]);
+        expect(run.final.result.screenshot).not.toBeNull();
+        await sleep(300);
+        expect(await events('flow')).toEqual(['ready']);
       });
     });
 

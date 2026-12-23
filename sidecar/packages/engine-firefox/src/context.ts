@@ -848,6 +848,8 @@ export class FirefoxContext implements EngineContext, SessionDriver {
         type: format,
         fullPage: options.full_page,
         ...(format === 'jpeg' ? { quality: options.quality ?? 80 } : {}),
+        // The page is drawn as it is, a blinking text cursor included (F354).
+        caret: 'initial',
         ...(clip === undefined ? {} : { clip: { x: 0, y: 0, ...clip } }),
       });
     try {
