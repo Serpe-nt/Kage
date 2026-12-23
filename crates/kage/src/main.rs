@@ -962,7 +962,9 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 .await
                 .context("the fingerprint echo failed")
         }
-        Command::Selftest { command } => audited(selftest(command, config_file.as_deref()).await),
+        Command::Selftest { command } => {
+            audited(Box::pin(selftest(command, config_file.as_deref())).await)
+        }
         Command::Fetch(args) => {
             let config = config_cmd::load(config_file.as_deref(), process_env())?;
             let options = fetch_cmd::FetchOptions::from(args);
