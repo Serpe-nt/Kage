@@ -35,7 +35,7 @@ use kage_api::serve::ServeSettings;
 use kage_api::{ApiParts, ApiState, DirectTransport, EngineParts};
 use kage_core::alert::AlertSink;
 use kage_core::config::{Config, DirectEgressConfig, EgressMode};
-use kage_core::domain::Declaration;
+use kage_core::domain::{ClaimedOs, Declaration};
 use kage_core::policy::PolicyStore;
 use kage_persona::PersonaProbeClients;
 use kage_proxy::health::{Endpoints, HostIp};
@@ -271,6 +271,7 @@ pub(crate) async fn run(config: Config, bind: Option<SocketAddr>) -> anyhow::Res
         config.artifacts.sweep_interval.get(),
     ));
 
+    say_who_draws_macos(&config);
     let started = match start_proxy_pool(&config, &store, alerts, Arc::clone(&policies)).await {
         Ok(started) => started,
         Err(error) => {
@@ -1256,6 +1257,24 @@ fn warn_of_plain_exits(config: &Config) {
     }
 }
 
+/// Says once, at start, that the second Firefox generator does not draw the
+/// macOS personas the mix asks for (ADR 0019).
+fn say_who_draws_macos(config: &Config) {
+    let set = config.engines.firefox.generator;
+    let other = set.for_os(ClaimedOs::Macos);
+    let asked = config.personas.mix.iter().any(|entry| {
+        entry.engine == kage_core::domain::Engine::Firefox && entry.os == ClaimedOs::Macos
+    });
+    if asked && other != set {
+        tracing::info!(
+            generator = set.as_str(),
+            macos_generator = other.as_str(),
+            "engines.firefox.generator makes no macOS personas: new ones are drawn by the \
+             default generator"
+        );
+    }
+}
+
 /// Starts what a host that leaves from its own connection runs
 /// (`egress.mode: direct`, spec §25, ADR 0012): its rows
 /// (`egress.direct.personas`), their place from the host's own geo lookup
@@ -1547,12 +1566,71 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+    use std::sync::{Arc, Mutex};
+
     use kage_api::serve::ServeSettings;
-    use kage_core::config::ServerConfig;
+    use kage_core::config::{Config, ServerConfig};
     use tokio::net::TcpListener;
 
     use super::test_support::{RunningServer, liveness_only};
-    use super::{listen, serve};
+    use super::{listen, say_who_draws_macos, serve};
+
+    /// Log lines written to memory.
+    #[derive(Clone, Default)]
+    struct Lines(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Lines {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// ADR 0019: macOS personas stay with the default generator, and the
+    /// start says so where the mix has any.
+    #[test]
+    fn the_start_says_when_the_generator_set_makes_no_macos_personas() {
+        let said = |extra: &[(&str, &str)]| {
+            let config = Config::load(
+                None,
+                [
+                    ("KAGE__DATABASE__URL", "postgres://kage@localhost/kage"),
+                    ("KAGE__SIDECAR__TOKEN", "token"),
+                    (
+                        "KAGE__SECRETS__MASTER_KEY",
+                        "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+                    ),
+                ]
+                .iter()
+                .chain(extra)
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned())),
+            )
+            .unwrap();
+            let lines = Lines::default();
+            let writer = lines.clone();
+            let subscriber = tracing_subscriber::fmt()
+                .with_writer(move || writer.clone())
+                .with_max_level(tracing::Level::INFO)
+                .finish();
+            tracing::subscriber::with_default(subscriber, || say_who_draws_macos(&config));
+            let bytes = lines.0.lock().unwrap().clone();
+            String::from_utf8(bytes).unwrap()
+        };
+        let second = ("KAGE__ENGINES__FIREFOX__GENERATOR", "camoufox");
+        let text = said(&[second]);
+        assert_eq!(text.lines().count(), 1, "{text}");
+        assert!(text.contains("makes no macOS personas"), "{text}");
+        assert!(text.contains("camoufox-js"), "{text}");
+
+        assert_eq!(said(&[]), "");
+        let windows = "[{engine=\"firefox\",os=\"windows\",weight=1}]";
+        assert_eq!(said(&[second, ("KAGE__PERSONAS__MIX", windows)]), "");
+    }
 
     #[tokio::test]
     async fn bind_failure_names_the_address() {

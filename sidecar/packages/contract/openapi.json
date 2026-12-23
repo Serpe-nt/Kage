@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Kage browser sidecar",
-    "version": "1.13.0",
+    "version": "1.14.0",
     "description": "Internal contract between Kage and its browser sidecars (spec §10.2). Generated from the zod schemas in sidecar/packages/contract; do not edit by hand. Regenerate with `just openapi`.",
     "license": {
       "name": "MIT OR Apache-2.0",
@@ -3257,6 +3257,10 @@
           "screen": {
             "description": "Bounds for the generated screen.",
             "$ref": "#/components/schemas/ScreenConstraints"
+          },
+          "generator": {
+            "description": "What draws the device (1.14.0). Firefox only: another engine answers `invalid_request`. When absent, `camoufox-js`. `camoufox` has devices for Windows claims and a few screens only and refuses the others, and a request whose every draw fails its checks, with `invalid_request`; without its model it answers `browser_launch_failed`.",
+            "$ref": "#/components/schemas/PersonaGenerator"
           }
         },
         "required": [
@@ -3290,6 +3294,23 @@
               "min_width": 1366,
               "max_width": 2560
             }
+          },
+          {
+            "seed": "5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac",
+            "claimed_os": "windows",
+            "languages": [
+              "de-DE",
+              "de",
+              "en-US",
+              "en"
+            ],
+            "screen": {
+              "min_width": 1920,
+              "max_width": 1920,
+              "min_height": 1080,
+              "max_height": 1080
+            },
+            "generator": "camoufox"
           }
         ]
       },
@@ -4936,6 +4957,14 @@
         },
         "additionalProperties": false,
         "description": "How a PDF is printed. Printing fires `beforeprint` and `afterprint` in the page, as printing by hand does; the result names both."
+      },
+      "PersonaGenerator": {
+        "type": "string",
+        "enum": [
+          "camoufox-js",
+          "camoufox"
+        ],
+        "description": "What draws the device of a Firefox persona. `camoufox-js`: the generator personas have always had. `camoufox`: the one of Camoufox's own launcher, with a font list and speech voices per persona."
       },
       "PersonaSummary": {
         "type": "object",

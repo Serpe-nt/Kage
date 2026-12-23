@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::domain::Engine;
 use crate::duration::HumanDuration;
 use crate::macros::string_enum;
+use crate::persona::FirefoxGenerator;
 
 /// Most redirect hops that can be configured. Browsers stop at 20.
 pub const MAX_REDIRECTS_LIMIT: u32 = 20;
@@ -464,26 +465,12 @@ fn validate_browser_selftest(browser: &BrowserSelftestConfig) -> Result<(), Stri
     Ok(())
 }
 
-/// One browser engine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct EngineConfig {
-    /// The major version of the browser the engine image bundles. Set by
-    /// the milestone that pins the browser (M4 for Chrome, M5 for Camoufox)
-    /// and moved with every engine upgrade. A set major must resolve to an
-    /// emulation profile, or be one a browser capture proved to be
-    /// browser-only, or `kage config check` fails: an engine upgrade must
-    /// not switch the http path off unnoticed.
-    #[serde(default)]
-    pub browser_major: Option<u32>,
-}
-
 /// The Chromium engine: patchright with real Chrome.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChromiumEngineConfig {
     /// The major version of the Chrome the engine image bundles; see
-    /// [`EngineConfig::browser_major`]. M4 pinned Chrome 155.
+    /// [`FirefoxEngineConfig::browser_major`]. M4 pinned Chrome 155.
     #[serde(default)]
     pub browser_major: Option<u32>,
     /// Whether a chromium persona may claim another operating system
@@ -499,6 +486,30 @@ pub struct ChromiumEngineConfig {
     pub allow_cross_os_claims: bool,
 }
 
+/// The Firefox engine: Camoufox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FirefoxEngineConfig {
+    /// The major version of the Firefox the engine image bundles. Moved
+    /// with every engine upgrade. A set major must resolve to an emulation
+    /// profile, or be one a browser capture proved to be browser-only, or
+    /// `kage config check` fails: an engine upgrade must not switch the
+    /// http path off unnoticed.
+    #[serde(default)]
+    pub browser_major: Option<u32>,
+    /// What draws the devices of new personas (ADR 0019). `camoufox` needs
+    /// its model in the firefox sidecar, which the image has, and makes
+    /// Windows personas only: macOS ones stay with `camoufox-js`. It
+    /// changes new personas only: one that exists keeps what it has, and
+    /// one made again because its declared country or locale was corrected
+    /// keeps its own generator, unless it claims macOS from then on.
+    /// The sidecar's switch of the same meaning
+    /// (`SIDECAR_FIREFOX_GENERATOR`) makes it check the model when it
+    /// starts.
+    #[serde(default)]
+    pub generator: FirefoxGenerator,
+}
+
 /// The browser engines (spec §6.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -510,7 +521,7 @@ pub struct EnginesConfig {
     /// 156.0.1-beta.39, which is built from Firefox 156.0.1 (M5 pinned
     /// 152.0.4).
     #[serde(default)]
-    pub firefox: EngineConfig,
+    pub firefox: FirefoxEngineConfig,
 }
 
 fn https_url(key: &str, value: &str) -> Result<(), String> {
@@ -598,7 +609,7 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        BrowserSelftestConfig, EngineConfig, EnginesConfig, HttpConfig, HttpSelftestConfig,
+        BrowserSelftestConfig, EnginesConfig, FirefoxEngineConfig, HttpConfig, HttpSelftestConfig,
         LikeHeadlessWarnConfig, SelftestConfig, SelftestPageConfig, SelftestPageKind,
         SubresourceScope, validate,
     };
@@ -830,8 +841,9 @@ mod tests {
             (
                 "engines.firefox.browser_major",
                 Box::new(|_, _, engines| {
-                    engines.firefox = EngineConfig {
+                    engines.firefox = FirefoxEngineConfig {
                         browser_major: Some(0),
+                        ..FirefoxEngineConfig::default()
                     };
                 }),
             ),

@@ -354,8 +354,15 @@ persona has it ask for a site's files itself (it is its own scout).
    screen data is narrow, and twenty personas must not share one screen.
    The sidecar generates it from constraints (engine, OS,
    locale, screen class, browser major equal to the engine's bundled browser)
-   using fingerprint-generator (chromium) or Camoufox's generator (firefox),
-   returns the full fingerprint JSON, and Kage persists it. The same JSON is
+   using fingerprint-generator (chromium) or, for firefox, the generator
+   `engines.firefox.generator` names (§10.3, ADR 0019), returns the full
+   fingerprint JSON, and Kage persists it. That generator is `camoufox-js`
+   unless set; `camoufox` makes Windows personas only, from a screen table of
+   its own of three classes, and they say `camoufox-v1` in `tables_version`;
+   macOS ones stay with `camoufox-js`, which the start log says once. The
+   setting is read for new personas only, and one made again because its
+   declared country or locale was corrected keeps its own generator unless
+   that one does not make the system it claims now. The same JSON is
    sent back on every session open. The sidecar MUST apply it
    deterministically, and applies it as far as the engine's browser reads
    it: on firefox the keys the pinned build declares `removed` and the two
@@ -1862,7 +1869,7 @@ with NDJSON: one `step` line per finished step as it finishes, then one
 before its first step is an ordinary error answer; a flow that breaks
 after lines were sent ends without its final line.
 
-The contract is at 1.13.0: everything M5 added (1.1.0) is optional in
+The contract is at 1.14.0: everything M5 added (1.1.0) is optional in
 requests and additional in responses, and so is what M9 added (1.2.0: a
 flow's `behavior.pace` and the `paced_ms` of a step, §10.5) and what M10
 added: `behavior.patience_ms` and what the scrolling came to
@@ -1922,7 +1929,10 @@ F225 and F266 added the file a browser saved and what a result lacks
 (1.13.0: `download` and `missing` of a page result; `capture.file` of a
 navigation, whether a file is waited for, and its `max_file_bytes`, the most
 taken of one), and `context_busy` as an answer
-to an open.
+to an open. F63 added what draws the device of a Firefox persona (1.14.0:
+`generator` of a generate request, §10.3). Kage names it only when it is not
+`camoufox-js`, so a sidecar of before serves the default and answers `400`
+to the other.
 
 A breaking change of the contract needs a new major of the contract
 version; `just contract-check` compares the committed document with the
@@ -2025,6 +2035,22 @@ The same captures as chromium, with three differences that the contract
 names or the runbook explains: the console holds the page's own calls, a
 full-page screenshot has no side effect, and a PDF is printed with the
 keyboard shortcut into a file, always A4 portrait.
+
+**A second generator (F63, ADR 0019).** A generate request may name
+`generator: camoufox` (contract 1.14.0; Firefox claiming Windows only). The
+device is then drawn from the model of Camoufox's own launcher (npm
+`camoufox`, three of its modules, never its entry point), with a font list and
+speech voices of the persona's own. Up to twenty devices are drawn from the
+persona's seed; the first that passes every check is taken as it was recorded,
+and the document says which draw it was. Written new are only the values ADR
+0019 lists, which Firefox 156 answers otherwise than the recorded Firefox; no
+other value is repaired. When all are refused, or for a screen the generator
+has no devices for, the answer is `invalid_request` with the checks and how
+often each refused, and never a device of the other generator. The model is in
+the image, checked file by file against its pinned checksums when it is
+loaded: at start with `SIDECAR_FIREFOX_GENERATOR=camoufox`, which the engine
+does not survive without it, else at the first request that names the
+generator. Nothing is downloaded while the sidecar runs.
 
 **Fallback (risk R1).** If camoufox-js proves unstable, `engine-firefox` is
 replaced by a Python package implementing the same contract with the
@@ -5362,7 +5388,11 @@ the `interval` of its scheduled run), `personas` (`dir`, `mix`,
 M4, 156 for the firefox image since the Camoufox 156 milestone (152 in
 M5); a set major must be served by a profile,
 verified or recorded as browser-only, or `kage config check` fails;
-`engines.chromium.allow_cross_os_claims`, default false), `scheduler`
+`engines.chromium.allow_cross_os_claims`, default false;
+`engines.firefox.generator`, `camoufox-js` or `camoufox`, default
+`camoufox-js`; `camoufox` draws the Windows personas only, macOS ones stay
+with the default, and it is refused with a mix that asks for firefox on
+linux, ADR 0019), `scheduler`
 (the caps `max_browser_sessions` 6, `max_http_inflight` 20 and
 `max_contexts_per_engine` 3, which is `SIDECAR_MAX_CONTEXTS`;
 `context_idle`, `sync_wall_time`, `visitor_wait`, `visit_idle`,

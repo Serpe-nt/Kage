@@ -31,14 +31,14 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use kage_browser::contract::{
     ClaimedOs, EchoExpectation, ExpectedIdentity, FindingStatus, GeneratePersonaRequest,
-    OpenContextRequest, PersonaSummary, Proxy as ContextProxy, SelftestPage, SelftestPageKind,
-    SelftestPageReport, SelftestPageStatus, SelftestRequest, SelftestResponse,
+    OpenContextRequest, PersonaGenerator, PersonaSummary, Proxy as ContextProxy, SelftestPage,
+    SelftestPageKind, SelftestPageReport, SelftestPageStatus, SelftestRequest, SelftestResponse,
 };
 use kage_browser::{BrowserError, SidecarClient, SidecarSettings};
 use kage_core::config::{Config, SelftestPageConfig};
 use kage_core::domain::{AuditOutcome, ClaimedOs as DomainOs, Engine, Proxy, ProxyEndpoint};
 use kage_core::ids::{PersonaId, ProxyId};
-use kage_core::persona::locale;
+use kage_core::persona::{FirefoxGenerator, locale, screen};
 use kage_core::seed::Seed;
 use kage_persona::Via;
 use kage_scheduler::forwarder::RouteRefusal;
@@ -234,17 +234,42 @@ const fn claim_of(options: &BrowserSelftestOptions) -> ClaimedOs {
     }
 }
 
+/// What draws the stand-in's device: what the operator set for new Firefox
+/// personas, so that the self-test looks at one of those. A claim the second
+/// generator has no devices for (macOS, Linux) is left to the first.
+fn generator_of(config: &Config, options: &BrowserSelftestOptions) -> Option<PersonaGenerator> {
+    let generator = config.engines.firefox.generator;
+    let os = match claim_of(options) {
+        ClaimedOs::Windows => DomainOs::Windows,
+        ClaimedOs::Macos => DomainOs::Macos,
+        ClaimedOs::Linux => DomainOs::Linux,
+    };
+    (generator == FirefoxGenerator::Camoufox
+        && options.engine == Engine::Firefox
+        && !screen::classes(options.engine, os, generator).is_empty())
+    .then_some(PersonaGenerator::Camoufox)
+}
+
 /// The profile directory of the stand-in persona of a proxy on an engine,
 /// below the personas volume. The two sidecars share that volume and one
 /// browser cannot open the other's profile, so each engine has its own;
 /// a stand-in that claims another system than its engine's own has one of
-/// its own as well, since a profile belongs to one device.
-fn profile_dir_of(engine: Engine, claim: ClaimedOs, proxy: ProxyId) -> String {
-    if claim == stand_in_os(engine) {
-        format!("selftest/{}/{proxy}", engine.as_str())
-    } else {
-        format!("selftest/{}-{}/{proxy}", engine.as_str(), claim.as_str())
+/// its own as well, since a profile belongs to one device; so has one drawn
+/// by the second generator.
+fn profile_dir_of(
+    engine: Engine,
+    claim: ClaimedOs,
+    generator: Option<PersonaGenerator>,
+    proxy: ProxyId,
+) -> String {
+    let mut device = engine.as_str().to_owned();
+    if claim != stand_in_os(engine) {
+        device = format!("{device}-{}", claim.as_str());
     }
+    if generator == Some(PersonaGenerator::Camoufox) {
+        device.push_str("-second");
+    }
+    format!("selftest/{device}/{proxy}")
 }
 
 /// What an echo page must report: the capture recorded for this browser.
@@ -309,11 +334,13 @@ async fn converse(
     seed: &str,
     pages: Vec<SelftestPage>,
 ) -> anyhow::Result<(PersonaSummary, Result<SelftestResponse, BrowserError>)> {
+    let generator = generator_of(config, options);
     let claimed_os = claim_of(options);
     let persona = client
         .generate_persona(&GeneratePersonaRequest {
             browser_major: None,
             claimed_os,
+            generator,
             languages: identity.languages.clone(),
             screen: None,
             seed: seed.to_owned(),
@@ -328,7 +355,7 @@ async fn converse(
             languages: identity.languages.clone(),
             locale: identity.locale.clone(),
             persona_id: endpoint.id.as_uuid(),
-            profile_dir: profile_dir_of(options.engine, claimed_os, endpoint.id),
+            profile_dir: profile_dir_of(options.engine, claimed_os, generator, endpoint.id),
             proxy: ContextProxy {
                 password: endpoint.password.expose().to_owned(),
                 server: endpoint.url(),
@@ -589,15 +616,16 @@ mod tests {
     use kage_core::ids::ProxyId;
     use kage_core::secret::SealedSecret;
 
-    use kage_browser::contract::{FindingStatus, SelftestPageStatus};
+    use kage_browser::contract::{FindingStatus, PersonaGenerator, SelftestPageStatus};
     use kage_core::domain::ProxyEndpoint;
     use kage_core::ids::PersonaId;
+    use kage_core::persona::FirefoxGenerator;
     use kage_scheduler::forwarder::RouteRefusal;
     use kage_scheduler::{Routes, Upstream};
 
     use super::{
-        BrowserSelftestOptions, RunVerdict, StandInRoute, claim_of, echo_expectation, page_notes,
-        pages_of, profile_dir_of, seed_of, stand_in_os, verdict_of, write_report,
+        BrowserSelftestOptions, RunVerdict, StandInRoute, claim_of, echo_expectation, generator_of,
+        page_notes, pages_of, profile_dir_of, seed_of, stand_in_os, verdict_of, write_report,
     };
 
     fn config() -> Config {
@@ -854,17 +882,26 @@ mod tests {
         // share the personas volume.
         let proxy = options(false).proxy;
         assert_eq!(
-            profile_dir_of(Engine::Chromium, ClaimedOs::Linux, proxy),
+            profile_dir_of(Engine::Chromium, ClaimedOs::Linux, None, proxy),
             "selftest/chromium/0199c1f2-6b7a-7c3e-9d41-2f8a5b6c7d8e"
         );
         assert_eq!(
-            profile_dir_of(Engine::Firefox, ClaimedOs::Windows, proxy),
+            profile_dir_of(Engine::Firefox, ClaimedOs::Windows, None, proxy),
             "selftest/firefox/0199c1f2-6b7a-7c3e-9d41-2f8a5b6c7d8e"
         );
         // Another claim is another device, with a profile of its own.
         assert_eq!(
-            profile_dir_of(Engine::Firefox, ClaimedOs::Macos, proxy),
+            profile_dir_of(Engine::Firefox, ClaimedOs::Macos, None, proxy),
             "selftest/firefox-macos/0199c1f2-6b7a-7c3e-9d41-2f8a5b6c7d8e"
+        );
+        let second = Some(PersonaGenerator::Camoufox);
+        assert_eq!(
+            profile_dir_of(Engine::Firefox, ClaimedOs::Windows, second, proxy),
+            "selftest/firefox-second/0199c1f2-6b7a-7c3e-9d41-2f8a5b6c7d8e"
+        );
+        assert_eq!(
+            profile_dir_of(Engine::Firefox, ClaimedOs::Macos, second, proxy),
+            "selftest/firefox-macos-second/0199c1f2-6b7a-7c3e-9d41-2f8a5b6c7d8e"
         );
         let claimed = |engine, claimed_os| {
             claim_of(&BrowserSelftestOptions {
@@ -910,6 +947,29 @@ mod tests {
         // the other.
         assert!(echo_expectation(Engine::Firefox, 155).is_none());
         assert!(echo_expectation(Engine::Chromium, 156).is_none());
+    }
+
+    #[test]
+    fn the_stand_in_is_drawn_by_the_generator_that_is_set() {
+        let mut config = config();
+        let asked = |config: &Config, engine, claimed_os| {
+            generator_of(
+                config,
+                &BrowserSelftestOptions {
+                    engine,
+                    claimed_os,
+                    ..options(false)
+                },
+            )
+        };
+        assert_eq!(asked(&config, Engine::Firefox, None), None);
+        config.engines.firefox.generator = FirefoxGenerator::Camoufox;
+        let second = Some(PersonaGenerator::Camoufox);
+        assert_eq!(asked(&config, Engine::Firefox, None), second);
+        // It makes no macOS or Linux device, and none for the other engine.
+        assert_eq!(asked(&config, Engine::Firefox, Some(DomainOs::Macos)), None);
+        assert_eq!(asked(&config, Engine::Firefox, Some(DomainOs::Linux)), None);
+        assert_eq!(asked(&config, Engine::Chromium, None), None);
     }
 
     #[test]

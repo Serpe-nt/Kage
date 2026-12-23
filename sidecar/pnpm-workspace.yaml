@@ -42,7 +42,23 @@ strictPeerDependencies: true
 # asks for cross-spawn ^7.0.6 and typescript-estree for semver ^7.x: ranges
 # that admit the fixed versions without requiring them, so the overrides
 # are what keep the lockfile on them. Both are dev tooling only.
+#
+# camoufox is the official launcher, of which the Firefox engine loads three
+# modules (ADR 0019). What its other modules need is left out of the install:
+# an HTTP client with a native part (impit), the installer's archive reader
+# and progress bar, the location database's reader, the command line and the
+# AGPL ua-parser-js. With them gone its installer and its launchOptions
+# cannot load at all. The two imports that tied them to the three modules are
+# taken out by the patch below; another version of the package fails the
+# install until the patch is made again (docs/versions.md).
 overrides:
+  camoufox>impit: '-'
+  camoufox>adm-zip: '-'
+  camoufox>cli-progress: '-'
+  camoufox>commander: '-'
+  camoufox>maxmind: '-'
+  camoufox>pretty-bytes: '-'
+  camoufox>ua-parser-js: '-'
   ua-parser-js: 1.0.41
   fast-uri@3: 3.1.9
   fast-uri@4: 4.2.3
@@ -50,6 +66,10 @@ overrides:
   glob: 14.0.9
   cross-spawn: 7.1.2
   semver: 7.8.6
+
+# See the overrides of camoufox above.
+patchedDependencies:
+  camoufox@0.5.9-beta.4: patches/camoufox@0.5.9-beta.4.patch
 
 # Refuse to resolve a version published less than a day ago.
 minimumReleaseAge: 1440

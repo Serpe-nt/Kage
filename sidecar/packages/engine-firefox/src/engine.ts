@@ -33,9 +33,11 @@ import { firefox, type BrowserContext } from 'playwright-core';
 
 import { FirefoxContext } from './context.js';
 import { generateFingerprint, knowsProcessors, upgradeFingerprint } from './fingerprint.js';
+import { DEFAULT_FPGEN_MODEL_DIR } from './fpgen-model.js';
 import type { HostFacts } from './host.js';
 import { EAR_SCRIPT } from './key-ear.js';
 import { cpuListOf, launchPlan } from './launch-plan.js';
+import { OfficialGenerator } from './official-generator.js';
 import { onTabOpened, otherTabs } from './other-tabs.js';
 import { PageProcesses } from './page-processes.js';
 import { PRINTED_FILE, dropPrintDir, makePrintDir, printDirName } from './print-dir.js';
@@ -155,30 +157,50 @@ export class FirefoxEngine implements Engine {
   readonly name = 'firefox' as const;
   private readonly displays = new DisplayPool();
   private readonly open = new Set<EngineContext>();
+  private official: Promise<OfficialGenerator> | null = null;
 
+  /**
+   * @param modelDir where the second generator's model is unpacked.
+   */
   constructor(
     private readonly options: EngineOptions,
     private readonly host: HostFacts,
+    private readonly modelDir: string = DEFAULT_FPGEN_MODEL_DIR,
   ) {}
+
+  /**
+   * The second generator, loaded once: when the engine starts if the
+   * operator set it, else with the first request that asks for it (a
+   * persona it made is replaced by one it makes, whatever the setting says).
+   *
+   * @throws {EngineError} `browser_launch_failed` without its pinned model;
+   *   the next call looks again.
+   */
+  officialGenerator(): Promise<OfficialGenerator> {
+    this.official ??= OfficialGenerator.load(this.modelDir).catch((error: unknown) => {
+      this.official = null;
+      throw error;
+    });
+    return this.official;
+  }
 
   status(): EngineStatus {
     return { browserVersion: this.host.version };
   }
 
-  generatePersona(request: GeneratePersonaRequest): Promise<GeneratePersonaResponse> {
-    try {
-      const document = generateFingerprint(request, this.host);
-      const { claimed_os, native } = document;
-      if (!knowsProcessors(claimed_os, native.hardware_concurrency)) {
-        this.options.log.warn(
-          { claimed_os, hardware_concurrency: native.hardware_concurrency },
-          'no computer Kage knows has this many processors: the graphics card was drawn without looking at them',
-        );
-      }
-      return Promise.resolve({ fingerprint: document, summary: summarize(document) });
-    } catch (error) {
-      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+  async generatePersona(request: GeneratePersonaRequest): Promise<GeneratePersonaResponse> {
+    const document =
+      request.generator === 'camoufox'
+        ? (await this.officialGenerator()).generate(request, this.host)
+        : generateFingerprint(request, this.host);
+    const { claimed_os, native } = document;
+    if (!knowsProcessors(claimed_os, native.hardware_concurrency)) {
+      this.options.log.warn(
+        { claimed_os, hardware_concurrency: native.hardware_concurrency },
+        'no computer Kage knows has this many processors: the graphics card was drawn without looking at them',
+      );
     }
+    return { fingerprint: document, summary: summarize(document) };
   }
 
   upgradePersona(request: UpgradePersonaRequest): Promise<UpgradePersonaResponse> {

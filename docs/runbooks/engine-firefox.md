@@ -137,6 +137,64 @@ a system of that country reports the regional tag (`de-DE`, `fr-FR`,
 `Intl`'s language against `navigator.language`'s
 (`coherence.intl_language`, hard).
 
+### The second generator (F63, ADR 0019)
+
+**Best left off until the Camoufox pin moves to a Firefox 159 build.** The
+pinned build cannot show every window as it was recorded ("The window's
+place" above). This generator refuses devices with another one, which leaves
+it fewer to choose from, and it makes no macOS persona (the owner,
+2026-12-23).
+
+`engines.firefox.generator: camoufox` makes **new** Firefox personas that
+claim Windows with the generator of Camoufox's own launcher instead of
+`camoufox-js`. In compose, `KAGE_FIREFOX_GENERATOR=camoufox` in `deploy/.env`
+sets it for kage and for the sidecar, then:
+
+```sh
+docker compose -f deploy/compose.yaml up --detach kage browser-firefox
+```
+
+`kage config check` says which one is set (`firefox_generator`), and
+`kage persona show` which one made a persona: its `tables` are `camoufox-v1`
+instead of `v1`.
+
+- **No persona that exists changes**, in either direction, and none is
+  replaced. One that is made again because its declared country or locale was
+  corrected keeps the generator it had, unless it claims macOS from then on.
+  `kage persona regenerate` makes a new persona, so it follows the setting, and that persona starts from nothing:
+  do not replace a pool to get there.
+- **What differs on a page:** a list of fonts per persona instead of one per
+  system, speech voices where there were none, and windows that differ between
+  two personas with one screen.
+- **macOS personas are not covered.** They go on being made by `camoufox-js`,
+  whatever is set: `kage persona show` says `v1` for them, and kage logs once
+  when it starts "engines.firefox.generator makes no macOS personas", if the
+  mix asks for any.
+- **What it cannot make either:** Linux personas (kage refuses to start with a
+  mix that asks for firefox on linux) and the screens 1600x900 and 3840x1080.
+  The shares of the others grow: 70 % of the Windows personas have 1920x1080
+  then, instead of 60 %.
+- **A refused seed.** The generator takes a recorded device as it is or
+  refuses it. After twenty refused devices the answer is `invalid_request`
+  with the checks and their counts, and kage asks again with a new seed at the
+  next sweep, never the other generator. It is rare: one
+  `persona_generation_failed` alert with that message that the next sweep
+  clears is such a seed. When it stays or comes back, the model or the package
+  changed.
+- **Voices** are of the persona's first language, or the English ones where
+  the launcher has none of it, and stay as they were made (ADR 0019).
+- **The model has to be there to build.** The Firefox image and
+  `just setup-camoufox` fetch it whatever is set. When its release is gone,
+  the pinned archive has to be found again (by its checksum,
+  `docs/versions.md`) before either can be built from nothing.
+- **"the generator `camoufox` has no usable model at …"** at the sidecar's
+  start (the message names the file): the image was built without the model,
+  or another one is mounted at `/opt/fpgen-model`. The sidecar ends, and its
+  restart policy tries again. Rebuild the image
+  (`just build-images browser-firefox`), or run `just setup-camoufox` on a
+  machine without containers. With the default setting nothing looks for it.
+- **Do not publish the image or the model** (ADR 0008, ADR 0019).
+
 ### What was measured (M5, 2026-10-09, on the 152 build)
 
 Camoufox v152.0.4-beta.30 on Linux, claiming Windows and claiming macOS,
@@ -299,7 +357,7 @@ probe's check").
 
 ### Known tells (not solved here)
 
-- No speech synthesis voices (`speechSynthesis.getVoices()` is empty); a
+- With `camoufox-js`, no speech synthesis voices (`speechSynthesis.getVoices()` is empty); a
   Windows or macOS Firefox has the system's. The 156 build reads a
   `voices` key; it needs voice data per system (a follow-up).
 - **The canvas is the host's.** Pixels come from Mesa and glyph shapes from
@@ -884,6 +942,8 @@ bgcalls-02).
 | `KAGE_SIDECAR_STALL_MS` | `SIDECAR_STALL_MS` | 30000 | How long the sidecar may stop answering before it ends itself, so that compose starts it again (F103; `engine-chromium.md`, "A page that stops the engine"). 0 never. |
 | `KAGE_SIDECAR_AUDIO` | `SIDECAR_AUDIO` | `pulse` in the images, `none` elsewhere | The sidecar runs a PulseAudio with one output and one input that go nowhere, so that browsers find devices. Both engines. |
 | | `SIDECAR_CAMOUFOX_DIR` | `/opt/camoufox` | Where the pinned build is unpacked. |
+| `KAGE_FIREFOX_GENERATOR` | `SIDECAR_FIREFOX_GENERATOR` | `camoufox-js` | The generator of new personas, or `camoufox` for the Windows ones; the sidecar then checks that one's model before it is ready ("The second generator"). kage's `engines.firefox.generator` is set from the same variable. |
+| | `SIDECAR_FPGEN_MODEL_DIR` | `/opt/fpgen-model` | Where that generator's model is unpacked. |
 | `KAGE_SIDECAR_SELFTEST_PROBE_URL`, `…_ECHO_URL` | the same with `SIDECAR_` | unset | The self-test's own pages. |
 
 On the kage side: `sidecar.firefox_url`, `engines.firefox.browser_major:
@@ -1014,7 +1074,12 @@ need one to.
    against the previous major's baseline and records the new one
    (`tests/fixtures/selftest/firefox-<major>-live.json`), which replaces
    the old.
-7. Update `docs/versions.md` and the changelog.
+7. **Move the second generator with it** (ADR 0019): npm `camoufox` at the
+   version whose `browser-pin.json` names the new build (a test fails until it
+   does), its patch and overrides, `fpgen-js` and the model it names. List again
+   what differs between the records' Firefox and the new one, and read
+   `official-generator.integration.test.ts` for the screens the new model gives.
+8. Update `docs/versions.md` and the changelog.
 
 **The personas move by themselves.** A persona's document names the
 build's version; at its first open under a newer major the sidecar moves

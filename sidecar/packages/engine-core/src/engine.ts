@@ -15,6 +15,7 @@ import type {
   NavigateRequest,
   OpenContextRequest,
   PageResult,
+  PersonaGenerator,
   SelftestPage,
   SelftestRequest,
   SelftestResponse,
@@ -140,6 +141,12 @@ export interface EngineOptions {
   readonly audioServer?: string;
   /** How many bytes one message of a browser has at most; `MESSAGE_LIMITS` where absent. */
   readonly messageLimits?: MessageLimits;
+  /**
+   * The generator the operator set for new Firefox personas. The engine
+   * makes sure it can run before it reports ready; a request names the one
+   * it wants (`generator`) whatever this says. Absent: `camoufox-js`.
+   */
+  readonly personaGenerator?: PersonaGenerator;
   /** Receives log lines; the server passes its pino logger. */
   readonly log: EngineLog;
 }

@@ -17,14 +17,14 @@ use std::time::Duration;
 use chrono::Duration as Span;
 use common::{Harness, capital, geo, tally};
 use kage_core::alert::AlertKind;
-use kage_core::config::{EgressMode, WarmupSite};
+use kage_core::config::{Config, EgressMode, WarmupSite};
 use kage_core::domain::{
     ClaimedOs, CoolingReason, Declaration, Engine, Persona, PersonaState, ProxyProviderKind,
     ProxyState, SessionId,
 };
 use kage_core::ids::PersonaId;
 use kage_core::persona::mix::MixEntry;
-use kage_core::persona::{self, place, screen};
+use kage_core::persona::{self, FirefoxGenerator, place, screen};
 use kage_persona::lifecycle::GeoChange;
 use kage_persona::manager::{REASON_OPERATOR, REASON_PROXY_RETIRED, REASON_REGENERATED};
 use kage_persona::{PersonaError, PersonaEvent, PersonaManager, PersonaParts, Sidecars};
@@ -269,7 +269,13 @@ async fn a_usable_proxy_gets_a_persona_derived_from_its_observed_geo() {
     // The sidecar was asked for exactly this persona: its seed, its
     // system, its languages, the engine's major, and one screen class of
     // the tables by exact bounds.
-    let class = screen::draw(persona.engine, persona.claimed_os, &persona.seed).unwrap();
+    let class = screen::draw(
+        persona.engine,
+        persona.claimed_os,
+        FirefoxGenerator::CamoufoxJs,
+        &persona.seed,
+    )
+    .unwrap();
     assert_eq!(
         (persona.screen.width, persona.screen.height),
         (class.width, class.height)
@@ -465,10 +471,14 @@ async fn twenty_proxies_get_twenty_personas_in_the_configured_mix_with_varied_ha
         // processors are the generator's own.
         for persona in &personas {
             assert!(
-                screen::classes(persona.engine, persona.claimed_os)
-                    .iter()
-                    .any(|class| (class.width, class.height)
-                        == (persona.screen.width, persona.screen.height)),
+                screen::classes(
+                    persona.engine,
+                    persona.claimed_os,
+                    FirefoxGenerator::CamoufoxJs
+                )
+                .iter()
+                .any(|class| (class.width, class.height)
+                    == (persona.screen.width, persona.screen.height)),
                 "{:?}",
                 persona.screen
             );
@@ -1275,6 +1285,208 @@ async fn the_manager_follows_the_pool_until_it_is_told_to_stop() {
         .await
         .expect("the manager stops when told to")
         .unwrap();
+}
+
+/// A manager on a harness's store, pool and sidecars, as the server has one
+/// after a restart with another configuration.
+fn restarted(harness: &Harness, change: impl FnOnce(&mut Config)) -> PersonaManager {
+    let mut config = harness.config.clone();
+    change(&mut config);
+    PersonaManager::new(PersonaParts {
+        store: harness.store().clone(),
+        pool: harness.pool.clone(),
+        sidecars: Sidecars::from_config(&config).unwrap(),
+        http: harness.http.clone(),
+        alerts: harness.alerts.clone(),
+        config,
+        echo_trust_anchor: None,
+    })
+    .unwrap()
+}
+
+/// A configuration whose personas are all Firefox on Windows, by `generator`.
+fn firefox_by(generator: FirefoxGenerator) -> impl Fn(&mut Config) {
+    move |config| {
+        config.engines.firefox.generator = generator;
+        config.personas.mix = vec![MixEntry {
+            engine: Engine::Firefox,
+            os: ClaimedOs::Windows,
+            weight: 100,
+        }];
+    }
+}
+
+/// ADR 0019: the setting is asked for new personas only. The sidecar is told
+/// of the second generator and never of the first, the screen comes from
+/// that generator's own table, and the tables' version says who drew it.
+#[tokio::test]
+async fn the_generator_that_is_set_draws_new_personas_and_changes_no_other() {
+    let harness = Harness::start_with(firefox_by(FirefoxGenerator::CamoufoxJs)).await;
+    let (_, old) = harness.persona("AT").await;
+    assert_eq!(old.tables_version, "v1");
+
+    let switched = restarted(&harness, firefox_by(FirefoxGenerator::Camoufox));
+    let kept = switched.ensure(old.proxy_id).await.unwrap().unwrap();
+    assert_eq!((kept.id, &kept.fingerprint), (old.id, &old.fingerprint));
+
+    for _ in 0..6 {
+        let proxy = harness.healthy_proxy("DE").await;
+        let new = switched.ensure(proxy.id).await.unwrap().unwrap();
+        assert_eq!(new.tables_version, "camoufox-v1");
+        let class = screen::draw(
+            new.engine,
+            new.claimed_os,
+            FirefoxGenerator::Camoufox,
+            &new.seed,
+        )
+        .unwrap();
+        assert_eq!(
+            (new.screen.width, new.screen.height),
+            (class.width, class.height)
+        );
+    }
+    let asked = harness.firefox.with(|state| state.generated.clone());
+    assert_eq!(asked.len(), 7);
+    assert_eq!(asked[0].get("generator"), None);
+    assert!(
+        asked[1..]
+            .iter()
+            .all(|request| request["generator"] == json!("camoufox"))
+    );
+
+    // Replaced because the operator asked for another one, it is a new
+    // persona like any: the setting decides.
+    switched.regenerate(old.id).await.unwrap();
+    let replaced = harness
+        .store()
+        .personas()
+        .get_by_proxy(old.proxy_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(replaced.id, old.id);
+    assert_eq!(replaced.tables_version, "camoufox-v1");
+}
+
+/// ADR 0019: the second generator makes no macOS persona. One that is asked
+/// for while it is set is the first generator's, and its record says so.
+#[tokio::test]
+async fn a_macos_persona_is_the_first_generators_whatever_is_set() {
+    let harness = Harness::start_with(|config| {
+        firefox_by(FirefoxGenerator::Camoufox)(config);
+        config.personas.mix[0].os = ClaimedOs::Macos;
+    })
+    .await;
+    let (_, persona) = harness.persona("DE").await;
+    assert_eq!(persona.claimed_os, ClaimedOs::Macos);
+    assert_eq!(persona.tables_version, "v1");
+    let class = screen::draw(
+        persona.engine,
+        persona.claimed_os,
+        FirefoxGenerator::CamoufoxJs,
+        &persona.seed,
+    )
+    .unwrap();
+    assert_eq!(
+        (persona.screen.width, persona.screen.height),
+        (class.width, class.height)
+    );
+    let asked = harness.firefox.with(|state| state.generated.clone());
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].get("generator"), None);
+}
+
+/// The planning rule of F63: a persona made again because its declared
+/// country or locale was corrected keeps its own generator, in both
+/// directions, and again when it is corrected again.
+#[tokio::test]
+async fn a_corrected_persona_keeps_its_generator_whatever_is_set() {
+    for (own, set) in [
+        (FirefoxGenerator::CamoufoxJs, FirefoxGenerator::Camoufox),
+        (FirefoxGenerator::Camoufox, FirefoxGenerator::CamoufoxJs),
+    ] {
+        let harness = Harness::declared(firefox_by(own)).await;
+        let vienna = harness
+            .provider
+            .add_declared(Some("AT"), Some("de-AT"), None);
+        harness.pool.reconcile().await.unwrap();
+        let proxy = entry(&harness, &vienna).await;
+        harness.probe_ok(proxy.id, None).await;
+        let mut before = harness.manager.ensure(proxy.id).await.unwrap().unwrap();
+        assert_eq!(before.tables_version, own.tables_version());
+
+        let switched = restarted(&harness, firefox_by(set));
+        // Another proxy's persona, made by the generator that is set and
+        // retired later than this one's, says nothing about this one.
+        let elsewhere = harness.provider.add_declared(Some("DE"), None, None);
+        harness.pool.reconcile().await.unwrap();
+        let other = entry(&harness, &elsewhere).await;
+        harness.probe_ok(other.id, None).await;
+        let stranger = switched.ensure(other.id).await.unwrap().unwrap();
+        assert_eq!(stranger.tables_version, set.tables_version());
+        harness
+            .store()
+            .personas()
+            .modify(stranger.id, |stored| {
+                stored.state = PersonaState::Retired;
+                stored.retired_at = Some(chrono::Utc::now() + chrono::Duration::days(1));
+                stored.retire_reason = Some("declaration_changed".to_owned());
+            })
+            .await
+            .unwrap();
+        for (country, locale) in [("FR", "fr-FR"), ("IT", "it-IT")] {
+            harness.provider.change(&vienna, |entry| {
+                entry.country = country.parse().ok();
+                entry.locale = None;
+            });
+            harness.pool.reconcile().await.unwrap();
+            let after = switched.ensure(proxy.id).await.unwrap().unwrap();
+            assert_ne!(after.id, before.id);
+            assert_eq!(after.locale, locale);
+            assert_eq!(after.tables_version, own.tables_version(), "{country}");
+            before = after;
+        }
+        let last = harness
+            .firefox
+            .with(|state| state.generated.last().cloned())
+            .unwrap();
+        assert_eq!(
+            last.get("generator"),
+            (own == FirefoxGenerator::Camoufox)
+                .then(|| json!("camoufox"))
+                .as_ref()
+        );
+    }
+}
+
+/// The one exception (ADR 0019): made again as a macOS persona, which the
+/// second generator does not make, it is the first one's.
+#[tokio::test]
+async fn a_corrected_persona_that_claims_macos_now_is_the_first_generators() {
+    let second = firefox_by(FirefoxGenerator::Camoufox);
+    let harness = Harness::declared(&second).await;
+    let vienna = harness
+        .provider
+        .add_declared(Some("AT"), Some("de-AT"), None);
+    harness.pool.reconcile().await.unwrap();
+    let proxy = entry(&harness, &vienna).await;
+    harness.probe_ok(proxy.id, None).await;
+    let before = harness.manager.ensure(proxy.id).await.unwrap().unwrap();
+    assert_eq!(before.tables_version, "camoufox-v1");
+
+    let switched = restarted(&harness, |config| {
+        second(config);
+        config.personas.mix[0].os = ClaimedOs::Macos;
+    });
+    harness.provider.change(&vienna, |entry| {
+        entry.country = "FR".parse().ok();
+        entry.locale = None;
+    });
+    harness.pool.reconcile().await.unwrap();
+    let after = switched.ensure(proxy.id).await.unwrap().unwrap();
+    assert_ne!(after.id, before.id);
+    assert_eq!(after.claimed_os, ClaimedOs::Macos);
+    assert_eq!(after.tables_version, "v1");
 }
 
 /// The stored proxy of the declared list's entry `provider_ref`.

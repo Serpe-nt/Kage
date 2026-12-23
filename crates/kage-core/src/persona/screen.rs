@@ -21,10 +21,18 @@
 //! never 1280x720, the default of headless tools. For macOS that leaves a
 //! Mac with an external display, the only kind of Mac a ratio of 1 fits.
 //!
+//! The second Firefox generator (ADR 0019) has more devices per size, with
+//! windows of their own, but for fewer sizes, and for Windows only. Its table
+//! holds every class of the Windows table whose devices have at least three
+//! different windows that pass its checks, with the shares these classes have
+//! there; a test of the sidecar counts the windows in the installed model and
+//! compares the lists.
+//!
 //! Draws are independent per persona: a real sample of households clusters
 //! on 1920x1080 too. The tables are [`super::TABLES_VERSION`]; a persona
 //! keeps the screen it was generated with.
 
+use super::FirefoxGenerator;
 use crate::domain::{ClaimedOs, Engine};
 use crate::seed::Seed;
 
@@ -67,6 +75,15 @@ const FIREFOX_MACOS: &[ScreenClass] = &[
     class(1680, 1050, 8),
 ];
 
+/// The second Firefox generator claiming Windows (ADR 0019). Left out:
+/// 1600x900, whose recorded devices all have one and the same window, and
+/// 3840x1080, which none has.
+const OFFICIAL_WINDOWS: &[ScreenClass] = &[
+    class(1920, 1080, 60),
+    class(2560, 1440, 18),
+    class(3440, 1440, 8),
+];
+
 /// Chrome on Linux. No 4K: software WebGL is slow at that size and
 /// screenshots are large.
 const CHROMIUM_LINUX: &[ScreenClass] = &[
@@ -81,23 +98,36 @@ const CHROMIUM_LINUX: &[ScreenClass] = &[
     class(1280, 800, 2),
 ];
 
-/// The screen classes of an engine and claimed system. Empty for a
+/// The screen classes of an engine and claimed system; `generator` matters
+/// for Firefox only. Empty for a
 /// combination that is not in the default mix and was not measured
 /// (firefox on Linux, chromium claiming another system): its personas take
-/// what the generator draws inside its default bounds.
-pub const fn classes(engine: Engine, os: ClaimedOs) -> &'static [ScreenClass] {
-    match (engine, os) {
-        (Engine::Firefox, ClaimedOs::Windows) => FIREFOX_WINDOWS,
-        (Engine::Firefox, ClaimedOs::Macos) => FIREFOX_MACOS,
-        (Engine::Chromium, ClaimedOs::Linux) => CHROMIUM_LINUX,
+/// what the generator draws inside its default bounds. Empty too for macOS
+/// with the second generator, which makes none: see
+/// [`FirefoxGenerator::for_os`].
+pub const fn classes(
+    engine: Engine,
+    os: ClaimedOs,
+    generator: FirefoxGenerator,
+) -> &'static [ScreenClass] {
+    match (engine, os, generator) {
+        (Engine::Firefox, ClaimedOs::Windows, FirefoxGenerator::CamoufoxJs) => FIREFOX_WINDOWS,
+        (Engine::Firefox, ClaimedOs::Macos, FirefoxGenerator::CamoufoxJs) => FIREFOX_MACOS,
+        (Engine::Firefox, ClaimedOs::Windows, FirefoxGenerator::Camoufox) => OFFICIAL_WINDOWS,
+        (Engine::Chromium, ClaimedOs::Linux, _) => CHROMIUM_LINUX,
         _ => &[],
     }
 }
 
 /// Draws the screen class of a persona from its seed, by weight. `None`
 /// when the engine and system have no table.
-pub fn draw(engine: Engine, os: ClaimedOs, seed: &Seed) -> Option<ScreenClass> {
-    let table = classes(engine, os);
+pub fn draw(
+    engine: Engine,
+    os: ClaimedOs,
+    generator: FirefoxGenerator,
+    seed: &Seed,
+) -> Option<ScreenClass> {
+    let table = classes(engine, os, generator);
     let total: u64 = table.iter().map(|class| u64::from(class.weight)).sum();
     if total == 0 {
         return None;
@@ -119,12 +149,14 @@ mod tests {
 
     use super::{ScreenClass, classes, draw};
     use crate::domain::{ClaimedOs, Engine};
+    use crate::persona::FirefoxGenerator::{self, Camoufox, CamoufoxJs};
     use crate::seed::Seed;
 
-    const TABLES: [(Engine, ClaimedOs); 3] = [
-        (Engine::Firefox, ClaimedOs::Windows),
-        (Engine::Firefox, ClaimedOs::Macos),
-        (Engine::Chromium, ClaimedOs::Linux),
+    const TABLES: [(Engine, ClaimedOs, FirefoxGenerator); 4] = [
+        (Engine::Firefox, ClaimedOs::Windows, CamoufoxJs),
+        (Engine::Firefox, ClaimedOs::Macos, CamoufoxJs),
+        (Engine::Firefox, ClaimedOs::Windows, Camoufox),
+        (Engine::Chromium, ClaimedOs::Linux, CamoufoxJs),
     ];
 
     /// Sizes that are a larger panel scaled down, or a notebook's own panel
@@ -147,7 +179,7 @@ mod tests {
     #[test]
     fn the_tables_are_the_ones_that_were_agreed() {
         let sizes = |engine, os| -> Vec<(u32, u32, u32)> {
-            classes(engine, os)
+            classes(engine, os, CamoufoxJs)
                 .iter()
                 .map(|class| (class.width, class.height, class.weight))
                 .collect()
@@ -173,13 +205,12 @@ mod tests {
             ]
         );
         assert_eq!(sizes(Engine::Chromium, ClaimedOs::Linux).len(), 9);
-        for (engine, os) in TABLES {
-            let table = classes(engine, os);
-            assert_eq!(
-                table.iter().map(|class| class.weight).sum::<u32>(),
-                100,
-                "{engine} {os}"
-            );
+        for (engine, os, generator) in TABLES {
+            let table = classes(engine, os, generator);
+            let total: u32 = table.iter().map(|class| class.weight).sum();
+            if generator == CamoufoxJs {
+                assert_eq!(total, 100, "{engine} {os}");
+            }
             for class in table {
                 assert!(
                     !NEVER.contains(&(class.width, class.height)),
@@ -205,19 +236,47 @@ mod tests {
         );
     }
 
+    /// The second generator's classes are among the first's, with the same
+    /// weights, so that their shares keep their proportion (ADR 0019).
+    #[test]
+    fn the_second_generators_table_is_a_part_of_the_firsts() {
+        let first = classes(Engine::Firefox, ClaimedOs::Windows, CamoufoxJs);
+        let second = classes(Engine::Firefox, ClaimedOs::Windows, Camoufox);
+        assert_eq!(second.len(), 3);
+        assert!(second.iter().all(|class| first.contains(class)));
+        assert_eq!(second.iter().map(|class| class.weight).sum::<u32>(), 86);
+    }
+
+    /// What draws a system's personas has a table for it; Linux has none
+    /// with the second generator, and the configuration refuses it.
+    #[test]
+    fn macos_stays_with_the_first_generator_whatever_is_set() {
+        for set in [CamoufoxJs, Camoufox] {
+            assert_eq!(set.for_os(ClaimedOs::Macos), CamoufoxJs);
+            assert_eq!(set.for_os(ClaimedOs::Windows), set);
+            assert_eq!(set.for_os(ClaimedOs::Linux), set);
+            for os in [ClaimedOs::Windows, ClaimedOs::Macos] {
+                assert_ne!(classes(Engine::Firefox, os, set.for_os(os)), []);
+            }
+        }
+        assert_eq!(classes(Engine::Firefox, ClaimedOs::Macos, Camoufox), []);
+        assert_eq!(classes(Engine::Firefox, ClaimedOs::Linux, Camoufox), []);
+    }
+
     #[test]
     fn draws_follow_the_weights() {
-        for (engine, os) in TABLES {
-            let table = classes(engine, os);
+        for (engine, os, generator) in TABLES {
+            let table = classes(engine, os, generator);
+            let total: u32 = table.iter().map(|class| class.weight).sum();
             let mut drawn: BTreeMap<(u32, u32), u32> = BTreeMap::new();
             let runs = 20_000_u32;
             for index in 0..runs {
-                let class = draw(engine, os, &Seed::from_u64(u64::from(index))).unwrap();
+                let class = draw(engine, os, generator, &Seed::from_u64(u64::from(index))).unwrap();
                 *drawn.entry((class.width, class.height)).or_default() += 1;
             }
             for class in table {
                 let share = f64::from(drawn[&(class.width, class.height)]) / f64::from(runs);
-                let expected = f64::from(class.weight) / 100.0;
+                let expected = f64::from(class.weight) / f64::from(total);
                 assert!(
                     (share - expected).abs() < 0.015,
                     "{engine} {os} {}x{}: {share:.3} instead of {expected}",
@@ -244,12 +303,12 @@ mod tests {
     /// processor half is the generator's and is tested in the sidecar.
     #[test]
     fn twenty_seeds_of_one_kind_have_at_least_three_screens_and_none_dominates() {
-        for (engine, os) in TABLES {
+        for (engine, os, generator) in TABLES.into_iter().filter(|table| table.2 == CamoufoxJs) {
             let screens: Vec<ScreenClass> = (0..20_u64)
-                .map(|persona| draw(engine, os, &Seed::from_u64(persona)).unwrap())
+                .map(|persona| draw(engine, os, generator, &Seed::from_u64(persona)).unwrap())
                 .collect();
             for class in &screens {
-                assert!(classes(engine, os).contains(class));
+                assert!(classes(engine, os, generator).contains(class));
             }
             let (distinct, most) = variety(&screens);
             assert!(distinct >= 3, "{engine} {os}: only {distinct} screens");
@@ -263,7 +322,7 @@ mod tests {
     /// of twenty share it in about one pool in twenty.
     #[test]
     fn nearly_every_pool_of_twenty_has_that_variety() {
-        for (engine, os) in TABLES {
+        for (engine, os, generator) in TABLES {
             let pools = 2_000_u32;
             let mut three_or_more = 0_u32;
             let mut none_dominates = 0_u32;
@@ -272,7 +331,7 @@ mod tests {
                     .map(|persona| {
                         let seed =
                             Seed::derive("pool", &[&pool.to_le_bytes(), &persona.to_le_bytes()]);
-                        draw(engine, os, &seed).unwrap()
+                        draw(engine, os, generator, &seed).unwrap()
                     })
                     .collect();
                 let (distinct, most) = variety(&screens);
@@ -280,13 +339,19 @@ mod tests {
                 none_dominates += u32::from(most <= 15);
             }
             let share = |count: u32| f64::from(count) / f64::from(pools);
+            // The second generator has three screens and no more,
+            // so its pools are less varied. ADR 0019 says so and why.
+            let (varied, even) = match generator {
+                CamoufoxJs => (0.98, 0.92),
+                Camoufox => (0.80, 0.70),
+            };
             assert!(
-                share(three_or_more) >= 0.98,
+                share(three_or_more) >= varied,
                 "{engine} {os}: three screens or more in {:.3} of the pools",
                 share(three_or_more)
             );
             assert!(
-                share(none_dominates) >= 0.92,
+                share(none_dominates) >= even,
                 "{engine} {os}: no dominating screen in {:.3} of the pools",
                 share(none_dominates)
             );
@@ -297,16 +362,18 @@ mod tests {
     fn one_persona_has_one_screen_and_unmeasured_kinds_have_no_table() {
         let seed = Seed::from_u64(42);
         assert_eq!(
-            draw(Engine::Firefox, ClaimedOs::Windows, &seed),
-            draw(Engine::Firefox, ClaimedOs::Windows, &seed)
+            draw(Engine::Firefox, ClaimedOs::Windows, CamoufoxJs, &seed),
+            draw(Engine::Firefox, ClaimedOs::Windows, CamoufoxJs, &seed)
         );
         for (engine, os) in [
             (Engine::Firefox, ClaimedOs::Linux),
             (Engine::Chromium, ClaimedOs::Windows),
             (Engine::Chromium, ClaimedOs::Macos),
         ] {
-            assert_eq!(classes(engine, os), []);
-            assert_eq!(draw(engine, os, &seed), None);
+            for generator in [CamoufoxJs, Camoufox] {
+                assert_eq!(classes(engine, os, generator), []);
+                assert_eq!(draw(engine, os, generator, &seed), None);
+            }
         }
     }
 }

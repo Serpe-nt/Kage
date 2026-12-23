@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use super::{Config, ConfigError, MAX_DATABASE_CONNECTIONS, defaults};
 use crate::domain::Engine;
+use crate::persona::FirefoxGenerator;
 
 const DB_URL: &str = "postgres://kage:db-pass-4f9a@db.internal:5432/kage";
 const TOKEN: &str = "sidecar-token-77c1";
@@ -324,6 +325,33 @@ fn the_host_personas_engines_are_the_mixs() {
     let mut inside = direct.to_vec();
     inside.push(("KAGE__EGRESS__DIRECT__ENGINES", "[\"firefox\"]"));
     assert!(Config::load(None, with(&inside)).is_ok());
+}
+
+#[test]
+fn the_firefox_generator_is_the_one_there_was_unless_another_is_named() {
+    // ADR 0019.
+    let shipped = Config::load(None, with(&[])).unwrap();
+    assert_eq!(
+        shipped.engines.firefox.generator,
+        FirefoxGenerator::CamoufoxJs
+    );
+    let named = |name: &'static str| [("KAGE__ENGINES__FIREFOX__GENERATOR", name)];
+    let second = Config::load(None, with(&named("camoufox"))).unwrap();
+    assert_eq!(second.engines.firefox.generator, FirefoxGenerator::Camoufox);
+    assert!(Config::load(None, with(&named("fpgen"))).is_err());
+
+    // It makes no Linux persona: a mix with one is refused, not served by
+    // the other generator.
+    let mix = (
+        "KAGE__PERSONAS__MIX",
+        "[{engine=\"firefox\",os=\"linux\",weight=1}]",
+    );
+    assert!(Config::load(None, with(&[mix])).is_ok());
+    let message = refused(Config::load(None, with(&[mix, named("camoufox")[0]])));
+    assert!(
+        message.starts_with("engines.firefox.generator is camoufox, which makes no linux"),
+        "{message}"
+    );
 }
 
 #[test]

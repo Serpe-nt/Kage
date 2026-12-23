@@ -71,6 +71,14 @@ export const ScreenConstraintsSchema = z
   });
 export type ScreenConstraints = z.infer<typeof ScreenConstraintsSchema>;
 
+/** What draws the device of a Firefox persona (1.14.0, ADR 0019). */
+export const PersonaGeneratorSchema = z.enum(['camoufox-js', 'camoufox']).meta({
+  id: 'PersonaGenerator',
+  description:
+    "What draws the device of a Firefox persona. `camoufox-js`: the generator personas have always had. `camoufox`: the one of Camoufox's own launcher, with a font list and speech voices per persona.",
+});
+export type PersonaGenerator = z.infer<typeof PersonaGeneratorSchema>;
+
 /** Body of `POST /v1/personas/generate`. */
 export const GeneratePersonaRequestSchema = z
   .strictObject({
@@ -94,6 +102,9 @@ export const GeneratePersonaRequestSchema = z
         "The browser major Kage expects the engine to bundle. When given and different from the installed browser's, the answer is `browser_major_mismatch`.",
       ),
     screen: ScreenConstraintsSchema.optional().describe('Bounds for the generated screen.'),
+    generator: PersonaGeneratorSchema.optional().describe(
+      'What draws the device (1.14.0). Firefox only: another engine answers `invalid_request`. When absent, `camoufox-js`. `camoufox` has devices for Windows claims and a few screens only and refuses the others, and a request whose every draw fails its checks, with `invalid_request`; without its model it answers `browser_launch_failed`.',
+    ),
   })
   .meta({
     id: 'GeneratePersonaRequest',

@@ -431,7 +431,7 @@ describe('findBreakingChanges', () => {
     delete schemas['PageLink'];
     delete schemas['ScrollEnd'];
     before.info['version'] = '1.2.0';
-    expect(now.info['version']).toBe('1.13.0');
+    expect(now.info['version']).toBe('1.14.0');
     const current = now.components['schemas'] as Record<string, JsonObject>;
     // Asked for with optional fields only, so that a caller of 1.2.0 is still served.
     for (const [name, fields] of [
@@ -716,6 +716,24 @@ describe('findBreakingChanges', () => {
     ).toEqual([
       'POST /v1/contexts/{id}/selftest request.pages[].like_headless_warn: is no longer accepted',
     ]);
+  });
+
+  it('takes the generator of a persona (1.14.0) as an addition', () => {
+    const now = buildOpenApiDocument();
+    // The document as it was before: one generator, and nothing to choose.
+    const before = structuredClone(now);
+    const schemas = before.components['schemas'] as Record<string, JsonObject>;
+    Reflect.deleteProperty(properties(schemas['GeneratePersonaRequest']), 'generator');
+    delete schemas['PersonaGenerator'];
+    before.info['version'] = '1.13.0';
+    const current = now.components['schemas'] as Record<string, JsonObject>;
+    // Optional, so that a Kage of before gets the generator it had.
+    expect(named(current, 'GeneratePersonaRequest')['required'] ?? []).not.toContain('generator');
+    expect(named(current, 'PersonaGenerator')['enum']).toEqual(['camoufox-js', 'camoufox']);
+    expect(checkBreaking(before, now)).toEqual({ changes: [], majorBumped: false, ok: true });
+    expect(
+      findBreakingChanges(now, before).map((change) => `${change.where}: ${change.what}`),
+    ).toEqual(['POST /v1/personas/generate request.generator: is no longer accepted']);
   });
 
   it('compares a schema used twice only once per direction', () => {

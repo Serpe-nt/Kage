@@ -43,7 +43,7 @@ use kage_core::persona::mix::{self, MixCounts, MixEntry};
 use kage_core::persona::place::ZoneSource;
 use kage_core::persona::screen::{self, ScreenClass};
 use kage_core::persona::warmup::{self, PlannedVisit, WarmupSubject};
-use kage_core::persona::{self};
+use kage_core::persona::{self, FirefoxGenerator};
 use kage_core::seed::Seed;
 use kage_http::{ClientFactory, HttpSettings};
 use kage_proxy::{Clock, Pool, PoolEvent};
@@ -57,7 +57,8 @@ use crate::identity::{Directory, profile_for};
 use crate::lifecycle::{self, GeoChange, Place, Transition};
 use crate::sessions::Sessions;
 use crate::sidecar::{
-    Sidecars, contract_os, domain_engine, domain_os, domain_screen, exact_bounds,
+    Sidecars, contract_generator, contract_os, domain_engine, domain_os, domain_screen,
+    exact_bounds,
 };
 use crate::{PersonaError, PersonaEvent};
 
@@ -747,6 +748,41 @@ impl PersonaManager {
         Ok(persona)
     }
 
+    /// What draws the device of the persona a proxy is about to get (ADR
+    /// 0019): what the operator set, as far as it makes the system
+    /// ([`FirefoxGenerator::for_os`]), but for a persona that is made again
+    /// because its declared country or locale was corrected. That one is
+    /// the same household to the operator and keeps its own generator,
+    /// whatever the setting says by now.
+    async fn generator_for(
+        &self,
+        proxy: &Proxy,
+        engine: Engine,
+        os: ClaimedOs,
+    ) -> Result<FirefoxGenerator, PersonaError> {
+        if engine != Engine::Firefox {
+            return Ok(FirefoxGenerator::default());
+        }
+        let retired = self
+            .store
+            .personas()
+            .last_retired_by_proxy(proxy.id)
+            .await?;
+        let own = retired
+            .filter(|persona| {
+                persona.engine == Engine::Firefox
+                    && persona.retire_reason.as_deref() == Some(REASON_DECLARATION_CHANGED)
+            })
+            .map(|persona| FirefoxGenerator::of_tables(&persona.tables_version))
+            // It is drawn from the mix again, so it may claim a system now
+            // that its generator does not make.
+            .filter(|own| {
+                *own == FirefoxGenerator::CamoufoxJs
+                    || !screen::classes(engine, os, *own).is_empty()
+            });
+        Ok(own.unwrap_or(self.config.engines.firefox.generator.for_os(os)))
+    }
+
     /// Draws a new persona for a proxy and has its fingerprint generated.
     /// Nothing is stored.
     async fn draft(&self, proxy: &Proxy) -> Result<(Persona, Place, String), PersonaError> {
@@ -796,7 +832,8 @@ impl PersonaManager {
         }
 
         let place = Self::place_for(proxy, engine, &seed);
-        let class = screen::draw(engine, os, &seed);
+        let generator = self.generator_for(proxy, engine, os).await?;
+        let class = screen::draw(engine, os, generator, &seed);
         let configured_major = match engine {
             Engine::Chromium => self.config.engines.chromium.browser_major,
             Engine::Firefox => self.config.engines.firefox.browser_major,
@@ -804,6 +841,7 @@ impl PersonaManager {
         let request = GeneratePersonaRequest {
             browser_major: configured_major.map(u64::from),
             claimed_os: contract_os(os),
+            generator: contract_generator(generator),
             languages: place.locale.languages.clone(),
             screen: class.map(exact_bounds),
             seed: seed.to_string(),
@@ -830,7 +868,7 @@ impl PersonaManager {
             timezone: place.timezone.clone(),
             geolocation: place.geolocation,
             screen,
-            tables_version: persona::TABLES_VERSION.to_owned(),
+            tables_version: generator.tables_version().to_owned(),
             profile_dir: persona::profile_dir(engine, id),
             state: PersonaState::Active,
             cooling_reason: None,
@@ -1401,6 +1439,7 @@ mod tests {
         GeneratePersonaRequest {
             browser_major: Some(152),
             claimed_os: contract::ClaimedOs::Windows,
+            generator: None,
             languages: vec!["de".to_owned(), "en-US".to_owned(), "en".to_owned()],
             screen: Some(exact_bounds(CLASS)),
             seed: "ab".repeat(32),

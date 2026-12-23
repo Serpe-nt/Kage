@@ -83,6 +83,7 @@ pub fn describe(config: &kage_core::config::Config) -> serde_json::Value {
     serde_json::json!({
         "mix": mix,
         "tables_version": kage_core::persona::TABLES_VERSION,
+        "firefox_generator": config.engines.firefox.generator.as_str(),
         "countries_with_a_locale": kage_core::persona::locale::known_countries(),
         "warmup": {
             "enabled": personas.warmup.enabled,
@@ -143,6 +144,7 @@ mod tests {
             ]
         );
         assert_eq!(shipped["tables_version"], "v1");
+        assert_eq!(shipped["firefox_generator"], "camoufox-js");
         assert_eq!(shipped["warmup"]["enabled"], true);
         assert!(shipped["warmup"]["sites"].as_u64().unwrap() > 0);
         assert_eq!(shipped["profile_retention_days"], 7);

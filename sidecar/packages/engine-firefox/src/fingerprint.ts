@@ -42,7 +42,7 @@ const WEBGL_TABLE = path.join(
 );
 
 /** How the launcher's data names the three systems. */
-const SHORT: Readonly<Record<ClaimedOs, 'win' | 'mac' | 'lin'>> = {
+export const SHORT: Readonly<Record<ClaimedOs, 'win' | 'mac' | 'lin'>> = {
   windows: 'win',
   macos: 'mac',
   linux: 'lin',
@@ -89,6 +89,11 @@ export interface GeneratedFirefox {
   readonly config: CamoufoxConfig;
   /** Whether the drawn graphics card supports WebGL 2. */
   readonly webgl2: boolean;
+  /**
+   * Which draw of the seed this is, counted from 0. Only the second
+   * generator writes it: the draws before were refused (ADR 0019).
+   */
+  readonly draw?: number;
 }
 
 /** What generation needs to know about the engine it runs in. */
@@ -332,6 +337,28 @@ export function generatorId(facts: GenerationFacts): string {
   return `camoufox-js@${launcherVersion()}+camoufox-${facts.version}-${facts.release}`;
 }
 
+/**
+ * The major of the installed browser, which a persona is generated for.
+ *
+ * @throws {EngineError} `browser_major_mismatch` when the request expects another.
+ */
+export function installedMajor(
+  request: GeneratePersonaRequest,
+  facts: Pick<GenerationFacts, 'version'>,
+): number {
+  const major = majorOfVersion(facts.version);
+  if (major === null) {
+    throw new EngineError('internal', `the installed browser has no version: ${facts.version}`);
+  }
+  if (request.browser_major !== undefined && request.browser_major !== major) {
+    throw new EngineError(
+      'browser_major_mismatch',
+      `the engine bundles Firefox ${major}, the request expects ${request.browser_major}`,
+    );
+  }
+  return major;
+}
+
 /** `navigator.oscpu` of a stock Firefox on each system a persona may claim. */
 export const OSCPU: Record<ClaimedOs, string> = {
   windows: 'Windows NT 10.0; Win64; x64',
@@ -358,16 +385,7 @@ export function generateFingerprint(
   request: GeneratePersonaRequest,
   facts: GenerationFacts,
 ): FingerprintDocument {
-  const major = majorOfVersion(facts.version);
-  if (major === null) {
-    throw new EngineError('internal', `the installed browser has no version: ${facts.version}`);
-  }
-  if (request.browser_major !== undefined && request.browser_major !== major) {
-    throw new EngineError(
-      'browser_major_mismatch',
-      `the engine bundles Firefox ${major}, the request expects ${request.browser_major}`,
-    );
-  }
+  const major = installedMajor(request, facts);
   const bounds = {
     min_width: request.screen?.min_width ?? DEFAULT_SCREEN_BOUNDS.min_width,
     max_width: request.screen?.max_width ?? DEFAULT_SCREEN_BOUNDS.max_width,
@@ -414,14 +432,7 @@ export function generateFingerprint(
     config['navigator.oscpu'] = OSCPU[request.claimed_os];
   }
 
-  const number = (key: string, fallback: number) => {
-    const value = config[key];
-    return typeof value === 'number' ? value : fallback;
-  };
-  const processors = Math.max(
-    1,
-    Math.min(256, Math.trunc(number('navigator.hardwareConcurrency', 4))),
-  );
+  const processors = processorsOf(config);
   const random = new SeededRandom(request.seed, 'camoufox-config');
   const webgl = drawWebgl(request.claimed_os, processors, random);
   const seed = () => random.integer(1, 4_294_967_295);
@@ -447,6 +458,38 @@ export function generateFingerprint(
     'AudioContext:sampleRate': random.chance(0.8) ? 48_000 : 44_100,
     'AudioContext:maxChannelCount': 2,
   } satisfies CamoufoxConfig);
+  return documentOf(request, facts, {
+    generator: generatorId(facts),
+    generated: { fingerprint, config, webgl2: webgl.webgl2 },
+    smallest: { width: bounds.min_width, height: bounds.min_height },
+  });
+}
+
+/** The processors a configuration gives a persona, within what the contract takes. */
+function processorsOf(config: CamoufoxConfig): number {
+  const value = config['navigator.hardwareConcurrency'];
+  return Math.max(1, Math.min(256, Math.trunc(typeof value === 'number' ? value : 4)));
+}
+
+/**
+ * The document of a generated fingerprint, whichever generator drew it:
+ * nothing after generation can tell them apart but by the name recorded.
+ *
+ * @param made.smallest the screen a configuration without one is given.
+ * @throws {EngineError} `internal` when the build does not know a key of
+ *   the configuration, or the configuration has no `User-Agent` or platform.
+ */
+export function documentOf(
+  request: GeneratePersonaRequest,
+  facts: GenerationFacts,
+  made: {
+    readonly generator: string;
+    readonly generated: GeneratedFirefox;
+    readonly smallest: { readonly width: number; readonly height: number };
+  },
+): FingerprintDocument {
+  const { generated, smallest } = made;
+  const { config } = generated;
   validateConfig(config, facts.properties);
 
   const text = (key: string) => {
@@ -456,11 +499,14 @@ export function generateFingerprint(
     }
     return value;
   };
-  const generated: GeneratedFirefox = { fingerprint, config, webgl2: webgl.webgl2 };
+  const number = (key: string, fallback: number) => {
+    const value = config[key];
+    return typeof value === 'number' ? value : fallback;
+  };
   return {
     schema: FINGERPRINT_SCHEMA,
     engine: 'firefox',
-    generator: generatorId(facts),
+    generator: made.generator,
     seed: request.seed,
     claimed_os: request.claimed_os,
     browser_version: facts.version,
@@ -469,13 +515,13 @@ export function generateFingerprint(
     languages: [...request.languages],
     native: {
       screen: {
-        width: number('screen.width', bounds.min_width),
-        height: number('screen.height', bounds.min_height),
+        width: number('screen.width', smallest.width),
+        height: number('screen.height', smallest.height),
         // The build advises against any other ratio than one.
         dpr: 1,
         color_depth: Math.max(24, Math.min(32, number('screen.colorDepth', 24))),
       },
-      hardware_concurrency: processors,
+      hardware_concurrency: processorsOf(config),
     },
     host_bound: [...HOST_BOUND],
     inject: 'none',

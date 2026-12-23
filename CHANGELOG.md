@@ -113,6 +113,22 @@ version's date is the day, in UTC, its tag was made.
   is `{ "what": "pdf", "reason": "print_unavailable" }`, where only the
   sidecar's log said so. Such a result is not kept in the cache, unless
   there is no document to take the part from (`no_document`).
+- **A second generator for Firefox personas, off by default (F63).**
+  `engines.firefox.generator: camoufox` (`KAGE_FIREFOX_GENERATOR` in
+  compose, for kage and its sidecar) draws new Firefox personas from the
+  model of Camoufox's own launcher: more recorded devices per screen, and a
+  font list and speech voices per persona. It makes Windows personas on
+  three screens; macOS ones stay with the default generator, and the start
+  log says so. It is best left off until the Camoufox pin moves to a Firefox
+  159 build: the build of today cannot show every window as it was
+  recorded, and devices with another one are refused. No persona that exists
+  changes, and one made again because its declared country or locale was
+  corrected keeps its own generator. A device that fails a check is refused,
+  never repaired. The model is fetched by checksum when the Firefox image is
+  built, or by `just setup-camoufox`; nothing is downloaded while Kage runs.
+  The Firefox image grows by 211 MB. The sidecar contract is 1.14.0 (an addition)
+  ([ADR 0019](docs/adr/0019-the-official-launcher-as-a-second-generator.md),
+  D57).
 
 ### Changed
 
@@ -483,6 +499,9 @@ version's date is the day, in UTC, its tag was made.
   address as `unanswered_url`, or the page the flow had left. A redirect of
   that load the browser tells of only as it goes back, or after, is not
   taken for the page that came back either (F351, F353).
+- **A sidecar whose browser engine does not start ends its process.** The
+  sound server it had started kept the process alive without a server in it,
+  so no restart policy started it again.
 
 ## [2.2.0] - 2026-12-23
 

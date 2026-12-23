@@ -1,0 +1,40 @@
+diff --git a/dist/ip.js b/dist/ip.js
+index d24fde7..6837b33 100644
+--- a/dist/ip.js
++++ b/dist/ip.js
+@@ -3,7 +3,6 @@
+  *
+  * TypeScript twin of python/src/camoufox/ip.py.
+  */
+-import { Impit } from "impit";
+ import { InvalidIP, InvalidProxy } from "./exceptions.js";
+ // biome-ignore lint/complexity/noStaticOnlyClass: these are the Python Proxy dataclass's methods; the data itself is ProxyConfig
+ export class ProxyHelper {
+diff --git a/dist/warnings.js b/dist/warnings.js
+index b416aa4..cf497e9 100644
+--- a/dist/warnings.js
++++ b/dist/warnings.js
+@@ -15,7 +15,6 @@ import * as os from "node:os";
+ import { LIBRARY_VERSION } from "./__version__.js";
+ import { CamoufoxNotInstalled } from "./exceptions.js";
+ import { loadDataFile } from "./paths.js";
+-import { installedVerStr } from "./pkgman.js";
+ let warningsData;
+ /** warnings.yml, loaded once. */
+ export function loadWarnings() {
+@@ -72,14 +71,7 @@ export class LeakWarning extends Error {
+     }
+ }
+ function browserVersion() {
+-    try {
+-        return installedVerStr();
+-    }
+-    catch (error) {
+-        if (error instanceof CamoufoxNotInstalled)
+-            return "not installed";
+-        throw error;
+-    }
++    return "not asked";
+ }
+ /**
+  * Emitted when part of an identity could not be drawn and a substitute was used.
