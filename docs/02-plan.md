@@ -1584,10 +1584,21 @@ before the tag.
   the API client (four advisories, moderate and low, below the `pnpm
   audit` gate; 2.0.0 and 2.0.1 ship with them, their changelogs do not
   name them).
-- **F84:** the load test measures from the grant time (or the gate's own
-  clock), not from a start recorded after a database read, with its
-  tolerance argued against the measurement's noise; the site-side count
-  (21 to 23 arrivals in a busiest minute) is its other question.
+- **F84 (fixed by the field and load lane):** the load test measures from
+  the grant time (or the gate's own clock), not from a start recorded after
+  a database read, with its tolerance argued against the measurement's
+  noise; the site-side count (21 to 23 arrivals in a busiest minute) is its
+  other question. The scheduler says each grant at `debug`, and
+  `tests/load/starts.mjs` measures by it, with no tolerance. Design B on
+  2026-12-23 (6 CPUs of a machine of 32 with three other builds on it,
+  load 8 to 12; 200 pages in 574 s): 21 grants in a row took 60.003 s or
+  more; by `started_at` 21 took 59.949 s, because it is written 4 to
+  264 ms after the grant. The site: up to 22 arrivals in a minute, 21 in a
+  row within 58.8 s. They come 40 ms to 2.7 s after their grants (median
+  0.2 s), so a minute at the site can hold the last starts of the minute
+  before: the cap is kept, and it is a cap on starts. To count at the
+  moment the request leaves is F56, a change of what a site sees and the
+  owner's to decide.
 - **F86 (fixed by [Serpe-nt/Kage#72](https://github.com/Serpe-nt/Kage/pull/72)):** `observe_page` reads an absent body as empty, so a page
   captured without a document is judged on nothing (how F85 hid); a page
   with neither `dom_html` nor `raw_body` should say so, not look blank.

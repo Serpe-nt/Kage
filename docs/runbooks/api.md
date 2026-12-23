@@ -658,8 +658,14 @@ Whatever the pace, `domain_rpm` caps the pages begun on a site within a
 minute as Kage begins them. The site may see a request or two more inside
 a sliding minute: between the start and the request a persona types the
 address and loads the page, in a time of its own. The load test measured
-it at the cap of 20 a minute: 21 starts in a row never within 60 s at
-Kage, within 57.3 s at the site.
+it at the cap of 20 a minute (`just test-load`, 200 pages, 2026-12-23): at
+Kage never more than 20 starts within 60 s, and 21 in a row took 60.0 s or
+more; at the site up to 22 arrivals within 60 s, and 21 in a row took
+58.8 s or more. A page arrived 0.2 s after its start in the median and
+2.7 s after it at most. That was in a container of 6 CPUs on a machine of
+32 that built other things at the same time; a slower machine spreads the
+arrivals more, and an earlier run saw 21 within 57.3 s. A site that must
+not see more than 20 needs a profile with a lower `domain_rpm`.
 
 `visitors` is the way to trade stealth for time: up to the
 `domain_concurrency` of the pacing in force for the site (3 under
