@@ -295,7 +295,8 @@ export class WindowFocus {
    * yet, each with when it is waited for no more (`performance.now()`).
    */
   private readonly coming = new Map<number, number>();
-  private came = 0;
+  /** When each window was made since the watch began (`performance.now()`). */
+  private readonly came: number[] = [];
   private watching: X11Connection | null = null;
   /** Whether the focus a window left is being given to the open tab's. */
   private restoring = false;
@@ -385,11 +386,16 @@ export class WindowFocus {
    * go out until {@link WindowFocus.keys} says that they are the page's again (F282).
    */
   get comings(): number {
-    return this.came;
+    return this.came.length;
+  }
+
+  /** When the window after the first `nth` of {@link WindowFocus.comings} was made. */
+  cameAt(nth: number): number | undefined {
+    return this.came[nth];
   }
 
   /** Whether a window that was made is yet to be shown, or to be given the focus. */
-  private get awaited(): boolean {
+  get awaited(): boolean {
     const now = performance.now();
     return [...this.coming.values()].some((until) => now < until);
   }
@@ -456,7 +462,7 @@ export class WindowFocus {
     try {
       if (change.kind === 'created') {
         if (!change.overrideRedirect) {
-          this.came += 1;
+          this.came.push(performance.now());
           this.coming.set(change.window, performance.now() + COMING_MS);
         }
         return;
@@ -467,7 +473,7 @@ export class WindowFocus {
         }
         if ((this.coming.get(change.window) ?? 0) <= performance.now()) {
           // Made before the watch began, or longer ago than a window is waited for.
-          this.came += 1;
+          this.came.push(performance.now());
           this.coming.set(change.window, performance.now() + COMING_MS);
         }
         const { focused, dialog, blocks } = await wantsOf(connection, change.window, atoms);

@@ -37,6 +37,8 @@ class FakeWindows {
   alone = false;
   withheld = () => Promise.resolve(this.alone);
   comings = 0;
+  cameAt = () => undefined;
+  awaited = false;
   keys = () => Promise.resolve(true);
   ended = 0;
   end = () => {

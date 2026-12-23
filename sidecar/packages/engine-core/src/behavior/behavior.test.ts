@@ -6,7 +6,9 @@ import {
   InputCovered,
   type Box,
   type Clock,
+  type HeardKeys,
   type InputDevice,
+  type KeyEar,
   type KeyLevels,
   type PageSurface,
   type Point,
@@ -989,6 +991,8 @@ function rig(
     hand?: string;
     /** What is in front of the page (F280). */
     cover?: Cover;
+    /** What hears the page's keys (F282). */
+    ear?: KeyEar;
   } = {},
 ) {
   const log: string[] = [];
@@ -1114,6 +1118,7 @@ function rig(
     random: stream('behavior:rig'),
     clock,
     ...(options.cover === undefined ? {} : { cover: options.cover }),
+    ...(options.ear === undefined ? {} : { ear: options.ear }),
   });
   return {
     human,
@@ -1132,7 +1137,7 @@ describe('a hand whose page a tab covers (F280)', () => {
   /** A page that is covered once `covers` says so, until the wait for it is over. */
   const covering = () => {
     const state = { on: false, lifted: 0, log: [] as string[] };
-    const cover: Cover = {
+    const cover: { -readonly [name in keyof Cover]: Cover[name] } = {
       on: () => state.on,
       lifted: () => {
         state.on = false;
@@ -1386,6 +1391,348 @@ describe('a hand whose page a tab covers (F280)', () => {
         expect(keyAt - back).toBeGreaterThanOrEqual(HUMAN_BOUNDS.handTravelMs[0] - 1);
       }
     }
+  });
+});
+
+describe('a page that is not given every key (F282)', () => {
+  /** The US keyboard, with a dead key for `é` and AltGr for `€`. */
+  const layout = (key: string): KeyLevels =>
+    key === 'é' || key === 'É'
+      ? {
+          ...usLayout('e'),
+          keycode: null,
+          compose: { dead: 'Dead:acute', base: key === 'é' ? 'e' : 'E' },
+        }
+      : key.startsWith('Dead:')
+        ? { ...usLayout("'"), keycode: 48 }
+        : key === '€'
+          ? { ...usLayout('5'), altGr: true, shift: false }
+          : usLayout(key);
+
+  /**
+   * A page in front of which a window comes as its `loses[0]`th key goes out:
+   * that key and the others named reach nobody. The hand is told of the
+   * window as the `tells`th goes out, the last of them unless said. With
+   * `gone` the page is back before the hand looks.
+   */
+  const losing = (
+    loses: readonly number[],
+    said: (heard: HeardKeys) => HeardKeys = (heard) => heard,
+    since: (at: number) => number | undefined = (at) => at,
+    tells = loses.at(-1),
+    gone = false,
+  ) => {
+    const heard: string[] = [];
+    const state = { on: false, came: 0, lifted: 0, begun: 0, ended: 0 };
+    let count = 0;
+    let cameAt = 0;
+    const token = (key: string) => (key.startsWith('Dead:') ? 'Dead' : key);
+    const cover: Cover = {
+      on: () => state.on,
+      lifted: () => {
+        state.on = false;
+        state.lifted += 1;
+        return Promise.resolve();
+      },
+      random: () => stream('empty-tab:rig'),
+      came: () => state.came,
+      cameAt: (nth) => (nth < state.came ? since(cameAt) : undefined),
+    };
+    const ear: KeyEar = {
+      begin: () => {
+        heard.length = 0;
+        state.begun += 1;
+        return Promise.resolve({
+          heard: (keys) =>
+            Promise.resolve(
+              said(
+                heard.length <= keys.length &&
+                  heard.every((key, nth) => keys[nth] === null || keys[nth] === key)
+                  ? { is: 'heard', count: heard.length, moved: false, changed: false }
+                  : { is: 'unknown' },
+              ),
+            ),
+          end: () => {
+            state.ended += 1;
+          },
+        });
+      },
+    };
+    const all: string[] = [];
+    const rigged = rig({
+      cover,
+      ear,
+      layout,
+      onKey: (key) => {
+        count += 1;
+        if (cameAt === 0 && (count === loses[0] || count === tells)) {
+          cameAt = rigged.elapsed() + 1000;
+        }
+        if (count === tells) {
+          state.came += 1;
+          state.on = !gone;
+        }
+        if (loses.includes(count)) {
+          return;
+        }
+        const told = token(key);
+        heard.push(told);
+        all.push(told);
+      },
+    });
+    /** What the page's field has: the letters, an accent and its letter as one. */
+    const field = () => {
+      let text = '';
+      let accent = false;
+      for (const key of all) {
+        if (key === 'Shift' || key === 'AltGraph') continue;
+        if (key !== 'Dead') {
+          text += key === 'Enter' ? '\n' : !accent ? key : key === 'e' ? 'é' : 'É';
+        }
+        accent = key === 'Dead';
+      }
+      return text;
+    };
+    return {
+      ...rigged,
+      state,
+      field,
+      cover,
+    };
+  };
+  const text = 'Hello HELLO5€,\né okay É o';
+  /** The keys of {@link text}, and whether an accent waits for its letter after each. */
+  const keysOf = async () => {
+    const { human, log } = rig({ layout });
+    await human.type(text, { typos: false });
+    const keys = log.filter((line) => line.startsWith('key ')).map((line) => line.slice(4));
+    const dead = (key: string | undefined) => key?.startsWith('Dead:') === true;
+    return {
+      keys,
+      dead,
+      waits: (nth: number) => dead(keys[nth]) || (keys[nth] === 'Shift' && dead(keys[nth - 1])),
+    };
+  };
+
+  it('types on from the first key it was not given, whichever that is', async () => {
+    const { keys, dead, waits } = await keysOf();
+    expect(keys).toContain('AltGraph');
+    let split = 0;
+    for (const lost of [1, 2, 3]) {
+      for (let nth = 1; nth + lost - 1 <= keys.length; nth += 1) {
+        const loses = Array.from({ length: lost }, (_unused, index) => nth + index);
+        const { human, field, state, log: sent } = losing(loses);
+        const typed = human.type(text, { typos: false });
+        if (waits(nth - 2) || keys.slice(nth - 1, nth + lost - 1).some(dead)) {
+          // The page has the accent without its letter, or the browser may hold it still.
+          split += 1;
+          await expect(typed).rejects.toMatchObject({ reason: 'unheard' });
+          continue;
+        }
+        await typed;
+        expect([nth, lost, field()]).toEqual([nth, lost, text]);
+        expect([state.lifted, state.ended]).toEqual([1, 1]);
+        const down = new Set<string>();
+        for (const line of sent) {
+          const [what, key = ''] = line.split(' ');
+          if (what === 'key') down.add(key);
+          if (what === 'keyup') down.delete(key);
+        }
+        expect([...down]).toEqual([]);
+      }
+    }
+    // `é` is two keys, `É` three.
+    expect(split).toBe(2 + 3 + (3 + 4) + (4 + 5));
+  });
+
+  it('types on where the page is back before the hand looked, and where nothing was lost', async () => {
+    const { keys, waits, dead } = await keysOf();
+    for (let nth = 1; nth <= keys.length; nth += 1) {
+      const back = losing([nth], undefined, undefined, undefined, true);
+      const typed = back.human.type(text, { typos: false });
+      if (waits(nth - 2) || dead(keys[nth - 1])) {
+        await expect(typed).rejects.toMatchObject({ reason: 'unheard' });
+      } else {
+        await typed;
+        expect([nth, back.field(), back.state.lifted]).toEqual([nth, text, 0]);
+      }
+      const { human, field } = losing([], undefined, undefined, nth);
+      const all = human.type(text, { typos: false });
+      if (waits(nth - 1)) {
+        // The accent waited behind the window.
+        await expect(all).rejects.toMatchObject({ reason: 'unheard' });
+      } else {
+        await all;
+        expect([nth, field()]).toEqual([nth, text]);
+      }
+    }
+  });
+
+  it('fails, and says no letter of the text, where nobody can tell or a wrong text would come of it', async () => {
+    const secret = 'zqxjkv';
+    for (const [loses, said, since, why] of [
+      [[2], undefined, undefined, 'nobody can tell'],
+      [[3, 4], (): HeardKeys => ({ is: 'unknown' }), undefined, 'nobody can tell'],
+      [
+        [3, 4],
+        (heard: HeardKeys): HeardKeys => (heard.is === 'heard' ? { ...heard, moved: true } : heard),
+        undefined,
+        'focus elsewhere',
+      ],
+      // Sent long before the window began to come.
+      [[3, 4], undefined, (at: number) => at + 2000, 'must have reached it'],
+      // Nothing is missing, and the next letter would go wrong.
+      [
+        [],
+        (heard: HeardKeys): HeardKeys => (heard.is === 'heard' ? { ...heard, moved: true } : heard),
+        undefined,
+        'focus elsewhere',
+      ],
+      [
+        [],
+        (heard: HeardKeys): HeardKeys =>
+          heard.is === 'heard' ? { ...heard, changed: true } : heard,
+        undefined,
+        'changed or selected what was typed',
+      ],
+      [[], (): HeardKeys => ({ is: 'gone' }), undefined, 'another one now'],
+      [[], (): HeardKeys => ({ is: 'list' }), undefined, 'nobody can tell'],
+      // The page went as the last one went out, and took it for no Enter's doing.
+      [[5, 6], (): HeardKeys => ({ is: 'gone' }), undefined, 'another one now'],
+      // The last one, long after a window that took none.
+      [[6], undefined, undefined, 'must have reached it'],
+    ] as const) {
+      // One in the middle: the window is told of only with the next key.
+      const tells = loses.length < 2 ? 3 : undefined;
+      const { human, log } = losing(loses, said, since, tells);
+      const failed = await human.type(secret, { typos: false }).then(
+        () => null,
+        (thrown: unknown) => thrown as BehaviorError,
+      );
+      expect(failed?.reason).toBe('unheard');
+      expect(failed?.message).toContain(why);
+      expect(failed?.message).not.toMatch(/[zqxjkv]{2}|['"]/);
+      expect(log.filter((line) => line.startsWith('key ')).length).toBeLessThanOrEqual(6);
+    }
+  });
+
+  it('ends as it did where the page was given all, an Enter ended its document, or nothing came in front', async () => {
+    const word = 'hello there';
+    const run = async (
+      loses: readonly number[],
+      said?: (heard: HeardKeys) => HeardKeys,
+      typed = word,
+    ) => {
+      const { human, log } = losing(loses, said);
+      await human.type(typed, { typos: false });
+      return log.filter((line) => line.startsWith('key ')).length;
+    };
+    expect(await run([])).toBe(word.length);
+    expect(await run([], () => ({ is: 'gone' }))).toBe(word.length);
+    expect(await run([6], () => ({ is: 'gone' }), 'hello\n')).toBe(6);
+    // A page that hears nothing of its keys, with no window.
+    expect(await run([], () => ({ is: 'unknown' }))).toBe(word.length);
+    expect(await run([], () => ({ is: 'heard', count: 0, moved: false, changed: false }))).toBe(
+      word.length,
+    );
+  });
+
+  it('fails where another window that was there has the keys, and begins to hear anew with a text not begun', async () => {
+    const nothing = (): HeardKeys => ({ is: 'heard', count: 0, moved: false, changed: false });
+    for (const elsewhere of [true, false]) {
+      const { human, cover } = losing([], nothing);
+      cover.elsewhere = () => Promise.resolve(elsewhere);
+      const typed = human.type('hello', { typos: false });
+      await (elsewhere
+        ? expect(typed).rejects.toMatchObject({ reason: 'unheard' })
+        : expect(typed).resolves.toBeUndefined());
+    }
+    // A page that an Enter led to has no focus for a moment, or the one before is gone by then.
+    for (const [away, last] of [
+      [2, 'unknown'],
+      [99, 'gone'],
+    ] as const) {
+      let asked = 0;
+      const { human, cover } = losing([], () => ({ is: asked > 1 ? last : 'unknown' }));
+      cover.elsewhere = () => Promise.resolve((asked += 1) <= away);
+      await human.type('hello\n', { typos: false });
+      expect(asked).toBe(2 + (last === 'gone' ? 0 : 1));
+    }
+    // The window took keys and gave the focus back while it was looked for.
+    let looks = 0;
+    const back = losing([], nothing);
+    back.cover.elsewhere = () => Promise.resolve((looks += 1) < 3);
+    await expect(back.human.type('hello', { typos: false })).rejects.toMatchObject({
+      reason: 'unheard',
+    });
+    // A window before the first key: the page put its focus elsewhere, or has none behind a dialog.
+    for (const [answers, fails] of [
+      [['heard', 'heard'], true],
+      [['heard', 'unknown'], false],
+      [['unknown', 'heard'], false],
+    ] as const) {
+      let asked = 0;
+      const { human, state, log } = losing([], (heard) => {
+        const is = answers[asked];
+        asked += 1;
+        return is === undefined
+          ? heard
+          : is === 'heard'
+            ? { is, count: 0, moved: asked === 1, changed: false }
+            : { is };
+      });
+      state.on = true;
+      const typed = human.type('hello', { typos: false });
+      await (fails
+        ? expect(typed).rejects.toMatchObject({ reason: 'unheard' })
+        : expect(typed).resolves.toBeUndefined());
+      expect(log.filter((line) => line.startsWith('key '))).toHaveLength(fails ? 0 : 5);
+      expect([state.begun, state.ended]).toEqual([2, 2]);
+    }
+  });
+
+  it('asks for the letter after an accent, and for no other key in its place', async () => {
+    const asked: (string | null)[][] = [];
+    const ear: KeyEar = {
+      begin: () =>
+        Promise.resolve({
+          heard: (keys) => {
+            asked.push([...keys]);
+            return Promise.resolve({
+              is: 'heard',
+              count: keys.length,
+              moved: false,
+              changed: false,
+            });
+          },
+          end: () => undefined,
+        }),
+    };
+    await rig({ ear, layout, cover: losing([]).cover }).human.type('éÉ', { typos: false });
+    expect(asked.at(-1)).toEqual(['Dead', 'e', 'Dead', 'Shift', 'E']);
+  });
+
+  it('presses a lone key and a shortcut again as a whole where the page was not given the key', async () => {
+    for (const [modifiers, loses] of [
+      [[], [1]],
+      [['Shift'], [2]],
+      [['Shift'], [1, 2]],
+    ] as const) {
+      const { human, field, state, log } = losing(loses);
+      await human.chord(modifiers, 'Enter');
+      expect([field(), state.lifted]).toEqual(['\n', 1]);
+      expect(log.filter((line) => line === 'key Enter')).toHaveLength(2);
+    }
+    const { human, field, state } = losing([]);
+    await human.press('Enter');
+    expect([field(), state.ended]).toEqual(['\n', 1]);
+    // Not a third time, and an arrow in an open list that no page hears of is not taken for given.
+    await expect(
+      losing([1, 2], undefined, undefined, 1).human.press('Enter'),
+    ).rejects.toMatchObject({ reason: 'unheard' });
+    const list = () => losing([1], () => ({ is: 'list' }));
+    await expect(list().human.press('ArrowDown')).rejects.toMatchObject({ reason: 'unheard' });
+    await list().human.press('Enter');
   });
 });
 

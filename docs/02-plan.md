@@ -3001,11 +3001,21 @@ What the round's fixes, reviews and runs found:
 - **F294 (low):** the tests `cli.rs` and `key_cli.rs` give `kage serve` a
   port that was free a moment before, and do not say so when it is taken
   meanwhile. `proxy_cli.rs` does since [Serpe-nt/Kage#142](https://github.com/Serpe-nt/Kage/pull/142).
-- **F295 (low, by reading):** two limits of F282's fix on Firefox
-  ([Serpe-nt/Kage#139](https://github.com/Serpe-nt/Kage/pull/139)'s reviews). A window a page opens in the very moment a PDF is
-  printed can cost the PDF: none comes, never a wrong one. And a window
-  that takes the focus in the middle of a `type` step gets the rest of its
-  text until the step ends, which still says `ok`; it was so before.
+- **F295 (low):** what F282's fix leaves on Firefox ([Serpe-nt/Kage#139](https://github.com/Serpe-nt/Kage/pull/139)'s
+  reviews). A window a page opens in the very moment a PDF is printed can
+  cost the PDF: none comes, never a wrong one (by reading). A text goes on
+  after a window from the first key the page was not given, or its step
+  fails (ADR 0021): before, 98 of the 113 keys sent while Firefox built a
+  window were lost, and 7 of the 35 sent in the 30 ms before that, with the
+  step `ok`. Three things stay. A letter that Firefox gave to the new
+  window's own field cannot be taken back: it stands there, and the page has
+  it too. The step fails where nobody can tell: an accent among the lost
+  keys, an address's or a number's field, a field its page changes or
+  selects as it loses the focus or has it again, one that hands the focus on
+  as a code's boxes do, a page that wrote itself anew. And three losses are
+  not noticed: an `Enter` in the open list of a `select`, a focus that moves
+  within a closed shadow root, and letters that a window open since an
+  earlier step took, where the page has the focus again as the text ends.
 - **F296 (low, fixed by [Serpe-nt/Kage#143](https://github.com/Serpe-nt/Kage/pull/143)):** a persona's first virtual display was
   given 10 seconds, which a machine that reads its libraries for the first
   time can need; one more is started now, on another number.

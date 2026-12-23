@@ -649,7 +649,9 @@ override-redirect ones), and the open tab's window where one goes and
 no window has the focus. The same connection hears of a window as the
 display makes it: the hand types and clicks no more until the page has the
 keys again, since Firefox gives a key to a window it is still building
-(98 of 113 were lost, F282). After a warning `the windows of the display could
+(98 of 113 were lost, F282). A step that fails with `something came in
+front of the page as the text was typed` lost keys that could not be typed
+again safely; the message says why, and never a letter. After a warning `the windows of the display could
 not be watched`, or `… are watched no more`, a window which closes as it
 loads may leave the page that opened it without a `blur`, and one that
 had the focus as the watch ended leaves none with it until the flow's

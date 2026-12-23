@@ -33,6 +33,7 @@ import type {
 import { afterAll, beforeAll, describe, expect, it as everyIt, vi } from 'vitest';
 
 import { ArtifactWriter } from '../artifacts.js';
+import type { KeyEar } from '../behavior/device.js';
 import { HUMAN_BOUNDS, motorProfile, type MotorProfile } from '../behavior/profile.js';
 import { REPRESS_MS } from '../behavior/typing.js';
 import { truncateText } from '../capture.js';
@@ -5987,6 +5988,75 @@ export function defineParitySuite(subject: ParitySubject): void {
     );
 
     it.runIf(subject.name === 'firefox')(
+      'goes on typing, each letter once, after a window that is made and never shown (F282)',
+      async () => {
+        await withContext('never-shown', async (context) => {
+          await site.reset();
+          const text = 'Hello THERE you';
+          const events: FlowEvent[] = [];
+          const { parts, page } = context as unknown as {
+            parts: { display: string };
+            page: { evaluate(script: string): Promise<unknown> };
+          };
+          const other = await X11Connection.connect(parts.display);
+          try {
+            const typing = context.flow(
+              {
+                capture: NO_CAPTURE,
+                timeout_ms: 60_000,
+                behavior: { seed: SEEDS.first },
+                actions: [
+                  { action: 'goto', url: named('/fills?after=600000') },
+                  { action: 'type', selector: '#q', text },
+                ],
+              },
+              env,
+              (event) => events.push(event),
+            );
+            const told = async () =>
+              (await site.reports()).filter((report) => report['type'] === 'value').sort(asTold);
+            await vi.waitFor(
+              async () => {
+                expect((await told()).length).toBeGreaterThanOrEqual(3);
+              },
+              { timeout: 30_000, interval: 20 },
+            );
+            const focus = async () =>
+              (await site.reports())
+                .filter((report) => report['type'] === 'window')
+                .map((report) => report['told']);
+            const before = await focus();
+            const body = Buffer.alloc(28);
+            body.writeUInt32LE(other.newResourceId(), 0);
+            body.writeUInt32LE(other.setup.root, 4);
+            body.writeUInt16LE(200, 12);
+            body.writeUInt16LE(100, 14);
+            // Class InputOutput (1). It is never mapped.
+            body.writeUInt16LE(1, 18);
+            other.send(OPCODE.createWindow, 0, body);
+            await typing;
+            const step = events.filter((event) => event.type === 'step').at(-1);
+            const field = await page.evaluate("document.querySelector('#q').value");
+            // The page was in front all along, and is told of nothing.
+            expect(await focus()).toEqual(before);
+            await vi.waitFor(async () => {
+              expect((await told()).at(-1)?.['value']).toBe(text);
+            }, 3000);
+            const at = (await told()).map((report) => Number(report['at']));
+            const pause = Math.max(...at.slice(1).map((time, nth) => time - (at[nth] ?? time)));
+            measured('a window made and never shown', { error: step?.error, field, pause });
+            expect([step?.error, field]).toEqual([null, text]);
+            // One pause of the 2 s such a window is waited for, and the way back.
+            expect(pause).toBeGreaterThan(1500);
+            expect(pause).toBeLessThan(5000);
+          } finally {
+            other.close();
+          }
+        });
+      },
+    );
+
+    it.runIf(subject.name === 'firefox')(
       'goes back to the page from a dialog of the browser’s own, which had the focus (F282)',
       async () => {
         // A stock Firefox 156 under a window manager gives a dialog the
@@ -6270,14 +6340,26 @@ export function defineParitySuite(subject: ParitySubject): void {
             { action: 'goto', url: page },
             { action: 'type', selector: '#q', text: 'hello there' },
           ]);
-          const keys = (await site.reports())
-            .filter((report) => report['type'] === 'keydown')
-            .sort(asTold);
-          expect([how, to, keys.map((report) => report['key']).join('')]).toEqual([
-            how,
-            to,
-            'hello there',
-          ]);
+          const typed = async () =>
+            (await site.reports())
+              .filter((report) => report['type'] === 'keydown')
+              .sort(asTold)
+              .map((report) => report['key'])
+              .join('');
+          // The last reports may still be on their way as the flow ends.
+          await vi
+            .waitFor(async () => {
+              expect(await typed()).toHaveLength('hello there'.length);
+            }, 3000)
+            .catch(() => undefined);
+          const { page: shown } = context as unknown as {
+            page: { evaluate(script: string): Promise<unknown> };
+          };
+          const field = await shown.evaluate("document.querySelector('#q').value");
+          expect([how, to, await typed()]).toEqual([how, to, 'hello there']);
+          // Chrome itself takes the letter of a key whose own `keydown` opens a window.
+          const whole = subject.name === 'firefox' || how === 'noopener';
+          expect([how, to, field]).toEqual([how, to, whole ? 'hello there' : expect.any(String)]);
         });
       }
     });
@@ -6286,8 +6368,9 @@ export function defineParitySuite(subject: ParitySubject): void {
       'types no key into a window its driver tells of late (F282)',
       async () => {
         // The display gives a window that opens the keys at once; the driver tells of it only
-        // when it can, on a slow machine long after. Opened at the text's first key, by a hand
-        // as quick as any persona's.
+        // when it can, on a slow machine long after. Opened at the text's first key, or by the
+        // page's clock in the middle of the text, by a hand as quick as any persona's: a key the
+        // browser had not read yet as it began to build the window is typed again.
         const got: unknown[] = [];
         const wanted: unknown[] = [];
         for (const [to, after, text] of [
@@ -6295,6 +6378,9 @@ export function defineParitySuite(subject: ParitySubject): void {
           ['/takes', 0, 'hello there'],
           ['/landing', 0, 'HELLO there'],
           ['/closes?ms=0', 0, 'hello there'],
+          ['/takes', 250, 'Hello THERE you'],
+          ['/takes', 300, 'hello there you'],
+          ['/closes?ms=0', 250, 'hello there you'],
         ] as const) {
           await withContext(`late-${String(after)}`, async (context) => {
             await site.reset();
@@ -6357,6 +6443,200 @@ export function defineParitySuite(subject: ParitySubject): void {
           });
         }
         expect(got).toEqual(wanted);
+      },
+    );
+
+    it.runIf(subject.name === 'firefox')(
+      'types a text whole, or fails, where a window takes keys of it (F282)',
+      async () => {
+        // Its accents last: one lost to the window would fail the step, and rightly.
+        const secret = 'Zebra 5€ ZEBRA ok öäé';
+        /** How often keys were typed again in the texts that are whole. */
+        let again = 0;
+        const at = (query: string, after = 250) => named(`/fills?after=${String(after)}&${query}`);
+        for (const [what, url, ends, text = secret, late = 200] of [
+          // Every key the hand still sends within 200 ms of the window's making is lost or not.
+          ['plain', at(''), 'whole'],
+          ['a window that closes', at(`to=${encodeURIComponent('/closes?ms=0')}`), 'whole'],
+          ['a page that swallows keys', at('does=swallows'), 'whole'],
+          ['a frame', named(`/fills?frame=${encodeURIComponent(at(''))}`), 'whole'],
+          [
+            'a frame of another site',
+            named(`/fills?frame=${encodeURIComponent(secure('/fills?after=250'))}`),
+            'whole',
+          ],
+          ['a page that writes itself anew', at('does=rewrites'), 'fails'],
+          ['a page that goes to another field', at('does=leaves'), 'fails'],
+          // Firefox may hold an accent the page did not hear of, and join it to the next key. Now
+          // and then the window takes none of them: the text is whole then.
+          ['an accent', at('', 0), 'either', 'aéééééé', 600],
+          ['an accented capital', at('', 0), 'either', 'aÉÉÉÉÉÉ', 600],
+          // A window has the focus and gives it back: `focus` is told, and the page selects all.
+          ['a page that selects all at a focus', at('does=selects'), 'either'],
+          // The field of an address does not say what is selected in it.
+          [
+            'an address’s field that selects all at a focus',
+            at('does=selects&kind=email'),
+            'either',
+            'zebra.one@site.test',
+          ],
+          // It hears nothing here, and the page was given every key.
+          ['a page written anew that swallows keys', at('does=anew'), 'fails'],
+        ] as const) {
+          // Told so late, a key can be lost and the next one given: nobody can tell then, and the
+          // step fails, rightly. A text that can be whole is typed once more, twice at most.
+          let left = ends === 'whole' ? 3 : 1;
+          const onceMore = (error: unknown) => {
+            left = left > 1 && String(error).includes('nobody can tell') ? left - 1 : 0;
+            return left > 0;
+          };
+          const once = async (context: EngineContext) => {
+            await site.reset();
+            // The engine hears of a window later than it is made, as on a machine that is
+            // busy: the keys sent until then are lost.
+            const { windows } = (
+              context as unknown as {
+                parts: { windows: { comings: number; cameAt(nth: number): number | undefined } };
+              }
+            ).parts;
+            const cameAt = windows.cameAt.bind(windows);
+            Object.defineProperty(windows, 'comings', {
+              configurable: true,
+              get: () => {
+                let nth = 0;
+                while ((cameAt(nth) ?? Number.POSITIVE_INFINITY) < performance.now() - late) {
+                  nth += 1;
+                }
+                return nth;
+              },
+            });
+            // What the page said last each time it was asked for more keys.
+            const said: { sent: number; heard: number }[] = [];
+            const { ear } = context as unknown as { ear: KeyEar };
+            const begin = ear.begin.bind(ear);
+            ear.begin = async () => {
+              const hearing = await begin();
+              return {
+                ...hearing,
+                heard: async (keys) => {
+                  const heard = await hearing.heard(keys);
+                  if (said.at(-1)?.sent === keys.length) {
+                    said.pop();
+                  }
+                  const count = heard.is === 'heard' ? heard.count : keys.length;
+                  said.push({ sent: keys.length, heard: count });
+                  return heard;
+                },
+              };
+            };
+            const events: FlowEvent[] = [];
+            await context.flow(
+              {
+                capture: NO_CAPTURE,
+                timeout_ms: 60_000,
+                behavior: { seed: SEEDS.first },
+                actions: [
+                  { action: 'goto', url },
+                  { action: 'type', selector: '#q', text },
+                ],
+              },
+              env,
+              (event) => events.push(event),
+            );
+            await nap(500);
+            const step = events.filter((event) => event.type === 'step').at(-1);
+            const values = (await site.reports())
+              .filter((report) => report['type'] === 'value')
+              .sort(asTold);
+            const { value, other } = values.at(-1) ?? {};
+            measured('a text typed as a window took keys of it', {
+              what,
+              value,
+              error: step?.error,
+            });
+            expect((await asked('/landing')) + (await asked('/closes'))).toBeGreaterThanOrEqual(1);
+            // Letters of the text in their order, none twice, some lost with their accents or
+            // without; and none in another field.
+            const bare = (typed: string) => typed.normalize('NFD').replace(/[\u0300-\u036f´]/g, '');
+            let more = Array.from(bare(String(value)));
+            for (const letter of bare(text)) {
+              more = more.slice(more[0] === letter ? 1 : 0);
+            }
+            expect([value, more, other]).toEqual([value, [], '']);
+            if (onceMore(step?.error)) {
+              // A letter in the middle is missing. A key that gives none can be the lost one from
+              // the first `€` on, which the field does not show.
+              expect(text.slice(0, 6).startsWith(String(value)), String(value)).toBe(false);
+              return;
+            }
+            if (ends === 'whole' || (ends === 'either' && step?.error === null)) {
+              expect([what, step?.error, value]).toEqual([what, null, text]);
+              again += said.filter(({ sent, heard }) => heard < sent).length;
+            } else {
+              expect([what, step?.error]).toEqual([
+                what,
+                expect.stringContaining('something came in front of the page'),
+              ]);
+              expect(step?.error).not.toMatch(/Zebra|ZEBRA|öäé/);
+              // Nothing of it is left for the next request's text.
+              await context.flow(
+                {
+                  capture: NO_CAPTURE,
+                  timeout_ms: 60_000,
+                  behavior: { seed: SEEDS.first },
+                  actions: [
+                    { action: 'goto', url: named('/fills?after=600000') },
+                    { action: 'type', selector: '#q', text: 'end' },
+                  ],
+                },
+                env,
+                () => undefined,
+              );
+              await vi.waitFor(async () => {
+                const last = (await site.reports())
+                  .filter((report) => report['type'] === 'value')
+                  .at(-1);
+                expect(last?.['value']).toBe('end');
+              }, 3000);
+            }
+          };
+          while (left > 0) {
+            await withContext('takes-keys', once);
+          }
+        }
+        expect(again).toBeGreaterThan(0);
+      },
+    );
+
+    it.runIf(subject.name === 'firefox')(
+      'fails a text whose rest went to a window that was open before it (F282)',
+      async () => {
+        await withContext('window-again', async (context) => {
+          await site.reset();
+          const events: FlowEvent[] = [];
+          await context.flow(
+            {
+              capture: NO_CAPTURE,
+              timeout_ms: 60_000,
+              behavior: { seed: SEEDS.first },
+              actions: [
+                { action: 'goto', url: named('/fills?does=returns&after=0') },
+                { action: 'type', selector: '#q', text: 'ab' },
+                rest(1500),
+                { action: 'type', selector: '#q', text: 'cdefghijkl' },
+              ],
+            },
+            env,
+            (event) => events.push(event),
+          );
+          const errors = events.flatMap((event) => (event.type === 'step' ? [event.error] : []));
+          expect(errors).toEqual([
+            null,
+            null,
+            null,
+            expect.stringContaining('another window has the keys'),
+          ]);
+        });
       },
     );
 

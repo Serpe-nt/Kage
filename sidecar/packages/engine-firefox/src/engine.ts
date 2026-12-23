@@ -30,6 +30,7 @@ import { firefox, type BrowserContext } from 'playwright-core';
 import { FirefoxContext } from './context.js';
 import { generateFingerprint, upgradeFingerprint } from './fingerprint.js';
 import type { HostFacts } from './host.js';
+import { EAR_SCRIPT } from './key-ear.js';
 import { cpuListOf, launchPlan } from './launch-plan.js';
 import { onTabOpened, otherTabs } from './other-tabs.js';
 import { PageProcesses } from './page-processes.js';
@@ -288,6 +289,8 @@ export class FirefoxEngine implements Engine {
       // before any site is asked for (F282).
       const launched = browser.pages();
       const first = async (opened: BrowserContext) => {
+        // Before any page of a site's: it hears which keys a page is given (F282).
+        await opened.addInitScript(EAR_SCRIPT);
         const tab = await opened.newPage();
         for (const blank of launched) {
           await blank.close();

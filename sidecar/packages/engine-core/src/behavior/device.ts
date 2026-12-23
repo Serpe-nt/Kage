@@ -108,6 +108,46 @@ export interface InputDevice {
   close(): Promise<void>;
 }
 
+/**
+ * What came of the keys a page was to hear. `heard`: exactly the first
+ * `count` of them, each at its place; `moved` says whether the element they
+ * went to has the focus no more, or had not at one of them, `changed` whether
+ * what is in it, or selected in it, is another than as the page lost the
+ * focus, or may be: the next letter would go wrong. `gone`: their document is
+ * there no more.
+ * `list`: they went to a `select`, whose open list takes keys no page hears
+ * of. `unknown`: nobody can tell, or others came between.
+ */
+export type HeardKeys =
+  | {
+      readonly is: 'heard';
+      readonly count: number;
+      readonly moved: boolean;
+      readonly changed: boolean;
+    }
+  | { readonly is: 'gone' | 'list' | 'unknown' };
+
+/**
+ * Hears which keys the open page was given (F282): a browser that builds a
+ * window gives a key it had not read yet to that one, or to none. Never
+ * fails, and never says which keys it heard: a text can be a secret.
+ */
+export interface KeyEar {
+  /** Hears the keys from now on, for the element that has the focus, and those of no typing before. */
+  begin(): Promise<Hearing>;
+}
+
+/** The keys of one typing, as {@link KeyEar} hears them. */
+export interface Hearing {
+  /**
+   * @param keys all that were sent since, in order, as `KeyboardEvent.key` has them (the letter
+   *   after an accent is the letter alone); `null` for any that gives a character.
+   */
+  heard(keys: readonly (string | null)[]): Promise<HeardKeys>;
+  /** Hears no more, and forgets what it heard. Waits for nothing. */
+  end(): void;
+}
+
 /** Where the page is and how far it is scrolled. */
 export interface SurfaceMetrics {
   /** The top left corner of the viewport on the screen. */

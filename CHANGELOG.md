@@ -146,6 +146,12 @@ version's date is the day, in UTC, its tag was made.
   and rebuild the Firefox image:** the engine refuses the released archive
   and answers `browser_launch_failed`. The script changes an installed
   build in place and downloads nothing again.
+- **A window that opens in the middle of a typed text no longer takes
+  letters of it unnoticed in Firefox (F282).** Kage presses no key from
+  when the window is made until the page has the keys again, and types on
+  from the first key the page was not given. Where nobody can tell which
+  that is, or an accent was lost, the step fails with `something came in
+  front of the page as the text was typed`; it said `ok` before.
 
 ## [2.2.0] - 2026-12-23
 

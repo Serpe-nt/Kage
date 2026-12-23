@@ -45,6 +45,7 @@ import {
 import type { BrowserContext, Page, Response } from 'playwright-core';
 
 import { keptBody as readKeptBody } from './cache-entry.js';
+import { PageKeyEar } from './key-ear.js';
 import { keptTab, type OtherTab } from './other-tabs.js';
 import type { PageProcesses } from './page-processes.js';
 import { letGoOfError, letGoOfMessage, readInPage } from './page-reads.js';
@@ -196,7 +197,16 @@ export interface FirefoxContextParts {
   /** The window of the open tab, which the context raises and gives the keyboard focus (F271, F281). */
   readonly windows: Pick<
     WindowFocus,
-    'shown' | 'adopt' | 'activate' | 'beside' | 'withheld' | 'comings' | 'keys' | 'end'
+    | 'shown'
+    | 'adopt'
+    | 'activate'
+    | 'beside'
+    | 'withheld'
+    | 'comings'
+    | 'cameAt'
+    | 'awaited'
+    | 'keys'
+    | 'end'
   >;
   readonly selftestPages: readonly SelftestPage[];
   readonly log: EngineLog;
@@ -216,6 +226,11 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   readonly browserVersion: string;
   readonly applied: AppliedIdentity;
   readonly console = new ConsoleLog();
+  /** Hears which keys the open page was given (F282): {@link EAR_SCRIPT} is in each document. */
+  readonly ear = new PageKeyEar(() => {
+    const own = this.current.mainFrame();
+    return [own, ...this.current.frames().filter((frame) => frame !== own)];
+  });
   private readonly pageSession: PageSession;
   /** The open tab; replaced by {@link FirefoxContext.freshPage}. */
   private current: Page;
@@ -572,6 +587,14 @@ export class FirefoxContext implements EngineContext, SessionDriver {
 
   comings(): number {
     return this.parts.windows.comings;
+  }
+
+  cameAt(nth: number): number | undefined {
+    return this.parts.windows.cameAt(nth);
+  }
+
+  coming(): boolean {
+    return this.parts.windows.awaited;
   }
 
   keys(): Promise<boolean> {
