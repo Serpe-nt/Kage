@@ -130,9 +130,9 @@ pub(crate) struct CrawlJob {
     /// `Referer`; a caller's `Cookie` and `Authorization` are not taken in
     /// a job, which would have to keep them. Its `headers` go to the origins
     /// of the seeds; a page of another origin (`http` and `https`, a host and
-    /// its `www.`, and two ports are others) gets only those known to carry
-    /// no credential (`Accept`, `Content-Type`, `X-Requested-With` and the
-    /// like): name the address a seed redirects to.
+    /// its `www.`, and two ports are others) gets only those a redirect to
+    /// another origin takes along at the crawl's level (see `headers` of a
+    /// fetch): name the address a seed redirects to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<FreeForm>)]
     pub(crate) defaults: Option<Map<String, Value>>,
@@ -196,8 +196,8 @@ const fn field_of(error: &ScopeError) -> &'static str {
 /// Leaves in a page's request only the headers that may go to its address.
 /// The headers of a crawl's defaults are given for the origins of its seeds;
 /// a page of any other origin, which a link or a sitemap named and not the
-/// caller, gets only those known to carry no credential, as a redirect to
-/// another origin does at level 1 (F306).
+/// caller, gets only those a redirect to another origin takes along at the
+/// crawl's level (F306, F307).
 pub(crate) fn keep_headers_home(request: &mut Map<String, Value>, url: &Url, seeds: &[Url]) {
     if seeds
         .iter()
@@ -205,8 +205,15 @@ pub(crate) fn keep_headers_home(request: &mut Map<String, Value>, url: &Url, see
     {
         return;
     }
+    let plain =
+        request.get("level").and_then(Value::as_u64) == Some(u64::from(Level::Plain.number()));
+    let carried = if plain {
+        kage_http::carried_across_origins_plain
+    } else {
+        kage_http::carried_across_origins
+    };
     if let Some(Value::Object(headers)) = request.get_mut("headers") {
-        headers.retain(|name, _| kage_http::carried_across_origins(name));
+        headers.retain(|name, _| carried(name));
     }
 }
 
@@ -935,6 +942,7 @@ mod tests {
             "headers": {
                 "X-Api-Key": "k", "User-Agent": "mine", "x-unknown": "u",
                 "Accept": "text/html", "X-REQUESTED-WITH": "me", "cache-control": "no-cache",
+                "accept-language": "de", "Referer": "https://example.org/list?q=1",
             },
         });
         let defaults = defaults.as_object().unwrap();
@@ -954,10 +962,26 @@ mod tests {
             let expected = if home {
                 defaults["headers"].clone()
             } else {
-                json!({ "Accept": "text/html", "X-REQUESTED-WITH": "me", "cache-control": "no-cache" })
+                json!({
+                    "User-Agent": "mine", "accept-language": "de",
+                    "Accept": "text/html", "X-REQUESTED-WITH": "me", "cache-control": "no-cache",
+                })
             };
             assert_eq!(request["headers"], expected, "{page}");
         }
+        // At level 1 the `Referer` goes on, and level 1 cuts it down.
+        let headers = json!({ "X-Api-Key": "k", "Accept": "*/*", "Referer": "https://a.example/" });
+        let defaults = json!({ "level": 1, "headers": headers });
+        let request = page_request(
+            defaults.as_object(),
+            &url("https://www.example.org/a"),
+            &seeds,
+            None,
+        );
+        assert_eq!(
+            request["headers"],
+            json!({ "Accept": "*/*", "Referer": "https://a.example/" })
+        );
         // Defaults without headers get none.
         let request = page_request(None, &url("http://other.example/"), &seeds, None);
         assert_eq!(request, json!({ "url": "http://other.example/" }));

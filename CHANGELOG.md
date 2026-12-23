@@ -53,6 +53,22 @@ version's date is the day, in UTC, its tag was made.
   and user name) came into the pool a second time and carried nothing. Its
   row now goes over to the new provider. A pool that has it twice from
   before stays so until you retire one of them.
+- **A level-0 redirect to another origin leaves most of a caller's headers
+  behind (F307).** It took along every header but `Cookie` and
+  `Authorization`, an `X-Api-Key` included. It now takes ten: `Accept`,
+  `Accept-Language`, `Cache-Control`, `Content-Language`, `Content-Type`,
+  `DNT`, `Pragma`, `Range`, `User-Agent` and `X-Requested-With`. Every other
+  one stays behind, a `Referer` too, as at level 1 (which still takes the
+  `Referer`, shortened). **What a caller may have to change:** `http` and
+  `https` of one host, a host and its `www.`, and two ports are different
+  origins, so a request that reaches its page over such a redirect arrives
+  there without its key: ask for the final address, which the result names
+  in `final_url`. A redirect back to the origin asked first has the headers
+  again.
+- **A level-0 crawl takes your `User-Agent` and `Accept-Language` to every
+  page (F307).** Since 2.2.0 a page whose origin is no seed's was asked for
+  without them. Such a page no longer gets a `Referer` that the crawl's
+  `defaults` name. A level-1 crawl is as it was.
 - **Half a login in a declared list is refused in every form.** A user name
   with an empty password (`host:port:user:`, or `password: ""` in YAML) was
   taken, and the proxy then refused every request; it is an error at load

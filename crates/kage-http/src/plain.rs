@@ -14,14 +14,16 @@
 //!
 //! There is no persona and no cookie jar. A cookie a hop of the redirect
 //! chain sets is sent on the chain's later hops by the jar's rules, in
-//! memory for that one request; nothing is kept. The caller's own `Cookie`
-//! and `Authorization` go to the origin of the request only and never on a
-//! hop to another origin. Redirects are followed one hop at a time through
-//! the SSRF guard's chain, as on the persona's http path, and when the
-//! factory was given a resolver (`security.resolve_on_host`) every hop's
-//! name is resolved on the host and a hop into a denied range is refused
-//! before it is asked for, as on that path (F98: the plain client once
-//! skipped that check).
+//! memory for that one request; nothing is kept. The caller's headers go to
+//! the origin of the request, and a hop to another origin has only those
+//! [`crate::carried_across_origins_plain`] names (F307): the caller's
+//! `User-Agent` and `Accept-Language` and what is known to carry no
+//! credential, neither `Cookie` nor `Authorization`. Redirects are followed
+//! one hop at a time through the SSRF guard's chain, as on the persona's
+//! http path, and when the factory was given a resolver
+//! (`security.resolve_on_host`) every hop's name is resolved on the host and
+//! a hop into a denied range is refused before it is asked for, as on that
+//! path (F98: the plain client once skipped that check).
 //!
 //! Like every client of this crate it leaves through a proxy: the
 //! forwarder, under a credential that names no persona, which connects to
@@ -37,8 +39,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use chrono::Utc;
 use http::header::{
-    ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_TYPE, COOKIE, HeaderMap, HeaderName,
-    HeaderValue, USER_AGENT,
+    ACCEPT, ACCEPT_ENCODING, CONTENT_TYPE, COOKIE, HeaderMap, HeaderName, HeaderValue, USER_AGENT,
 };
 use http::{Method, StatusCode, Uri};
 use kage_core::domain::{Header, ProxyEndpoint, Timing};
@@ -51,8 +52,8 @@ use crate::client::{ClientFactory, HopResolver, HttpSettings};
 use crate::cookies::{CookieContext, CookieJar};
 use crate::error::{HttpError, Stage, from_wreq};
 use crate::fetch::{
-    Fetched, Guard, Hop, HopRules, REDIRECT_BODY_BYTES, Trail, add, check_addresses, check_hop,
-    millis, read_body, redirect_location, version_name,
+    Fetched, Guard, Hop, HopRules, REDIRECT_BODY_BYTES, Trail, add, carried_across_origins_plain,
+    check_addresses, check_hop, millis, read_body, redirect_location, version_name,
 };
 use crate::headers::CallerHeaders;
 use crate::site;
@@ -468,8 +469,9 @@ impl PlainClient {
         })
     }
 
-    /// Sends one hop: Kage's minimal headers and the caller's, the caller's
-    /// credentials only to the origin of the request.
+    /// Sends one hop: Kage's minimal headers and the caller's, to another
+    /// origin than the request's only those of the caller's that
+    /// [`carried_across_origins_plain`] names.
     #[allow(clippy::too_many_arguments)] // One hop and the chain it belongs to.
     async fn send(
         &self,
@@ -493,8 +495,9 @@ impl PlainClient {
         );
         let mut callers_cookie = false;
         for (name, spelled, value) in caller.entries() {
-            // A caller's credentials never cross to another origin.
-            if !home && (*name == COOKIE || *name == AUTHORIZATION) {
+            // Nothing that could be a caller's credential goes to another
+            // origin. A hop back at the request's own has them all again.
+            if !home && !carried_across_origins_plain(name.as_str()) {
                 continue;
             }
             callers_cookie |= *name == COOKIE;

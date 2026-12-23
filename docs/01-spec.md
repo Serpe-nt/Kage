@@ -1302,7 +1302,7 @@ one job's, begun once and ended once (QA round three's flows-03).
   `Cache-Control`, `Content-Language`, `Content-Type`, `DNT`, `Pragma`,
   `Range`, `X-Requested-With`; the `Referer` by its own policy); every
   other name could be one and is dropped for the rest of the chain, also
-  where it leads back.
+  where it leads back. Level 0 has a rule of its own (§16.4).
 - **Fetch metadata.** A typed navigation sends `Dest: document`, `Mode:
   navigate`, `Site: none`, `User: ?1`. A request with a `Referer` sends
   `Site: same-origin`, `same-site` or `cross-site`, schemeful and decided by
@@ -3214,7 +3214,9 @@ fetch's; at level 0 every page is typed, its links are read from the
 markup, `visitors` is refused, and robots.txt and sitemaps are asked for
 by the plain client from the site's plain exit; `headers` go to the
 origins of the seeds, and a page of any other origin gets only those that
-cross origins on a level-1 redirect, §9, F306),
+cross origins on a redirect. A crawl follows the rule of its own level: the
+ten names of §16.4, without `Referer`, at level 0, and the nine of §9, with
+it, at level 1; F306, F307),
 `visitors`, `session_id`, `webhook`. It needs the `crawl` scope besides
 `jobs`. (`personas` of the first draft is `visitors`: a count, as in a
 batch. No request names a persona.)
@@ -4247,11 +4249,21 @@ session's persona fails. A request that still names `render` is refused as
 an unknown field. At level 0 the headers are the caller's request as
 given, `User-Agent` (`kage/<version>` unless named), `Cookie` and
 `Authorization` included; only the transport's, `Proxy-*`, the
-forwarding family and `Accept-Encoding` are refused. A caller's `Cookie`
-and `Authorization` go to the request's origin only, never across a
-redirect to another, are never logged, and the stored request keeps
-their names with `[redacted]` values; a job, which keeps its items until
-they run, refuses them (`header_denied`).
+forwarding family and `Accept-Encoding` are refused. The caller's headers
+go to the request's origin. A redirect to another origin (another scheme,
+host or port) takes along these ten (F307): `Accept`, `Accept-Language`,
+`Cache-Control`, `Content-Language`, `Content-Type`, `DNT`, `Pragma`,
+`Range`, `User-Agent` and `X-Requested-With`. Every other one stays behind:
+`Cookie`, `Authorization`, `X-Api-Key`, a `Referer`, any name Kage does not
+know. A request that named no `User-Agent` has Kage's own on every hop.
+Level 1 differs in three things (§9): `User-Agent` and `Accept-Language`
+are the persona's there and never a caller's; the `Referer` goes on, cut
+down as a browser does it, where level 0 would send it whole; and what was
+dropped stays dropped, where at level 0 a hop back at the request's origin
+has all of the caller's headers again. A caller's `Cookie` and
+`Authorization` are never logged, and the stored request keeps their names
+with `[redacted]` values; a job, which keeps its items until they run,
+refuses them (`header_denied`).
 
 At level 1 a `Referer`, caller headers, a method other than `GET`, a body
 or a `request_kind` other than `navigation` are sent as a persona's
@@ -5355,7 +5367,9 @@ are gzip-compressed on disk.
   guard-allowed site it names. Kage holds no credential for any site and
   never logs in: the value is sent to the request's origin only, never
   across a redirect to another, never logged, and the stored request
-  keeps `[redacted]`; a job refuses one. A plain client says it is Kage
+  keeps `[redacted]`; a job refuses one. Any other header that could be a
+  credential (`X-Api-Key`, a name Kage does not know) stays with the
+  request's origin too (F307). A plain client says it is Kage
   (`kage/<version>`), so the address that sends it is one that must never
   read the same site as a person: under the pool it is the site's scout's
   (§25), under `direct` the operator guards it with `min_level`.

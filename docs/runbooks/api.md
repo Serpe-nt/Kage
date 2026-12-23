@@ -545,9 +545,22 @@ At level 0 there is no persona to protect: the headers are the caller's
 request as given, `User-Agent`, `Cookie` and `Authorization` included.
 Only the transport's own, `Proxy-*`, the forwarding family
 (`X-Forwarded-*`, `Forwarded`, `X-Real-IP`, …) and `Accept-Encoding` are
-refused. A caller's `Cookie` and `Authorization` go to the request's
-origin only, never across a redirect to another, are never logged, and
-the stored request keeps `[redacted]` in their place; a job refuses them
+refused. When a redirect leads to another origin, ten of them go on
+(F307): `Accept`, `Accept-Language`, `Cache-Control`, `Content-Language`,
+`Content-Type`, `DNT`, `Pragma`, `Range`, `User-Agent` and
+`X-Requested-With`. Everything else stays behind: `Cookie`,
+`Authorization`, `X-Api-Key`, a `Referer`, any name Kage does not know.
+(Level 1 sends its persona's own `User-Agent` and `Accept-Language`, and
+takes your `Referer` along, shortened as a browser does.) Without a
+`User-Agent` of yours every address sees Kage's (`kage/<version>`, or the
+operator's `egress.plain_user_agent`). **Ask for the final address**:
+where `http://example.org/` leads to `https://www.example.org/`, name the
+latter, or the page is asked for without your key. The result's `final_url`
+names it. A redirect back to the origin you asked has all of your headers
+again.
+
+A caller's `Cookie` and `Authorization` are never logged, and the stored
+request keeps `[redacted]` in their place; a job refuses them
 (`header_denied`). See
 [levels-and-egress.md](levels-and-egress.md#a-callers-cookie-and-authorization-at-level-0).
 
@@ -911,20 +924,22 @@ reader does.
 
 **The headers of `defaults` go to the origins of the seeds.** At level 0
 and 1 a page of any other origin that a link or a sitemap names is asked
-for with only the headers known to carry no credential (`Accept`,
-`Cache-Control`, `Content-Language`, `Content-Type`, `DNT`, `Pragma`,
-`Range`, `Referer`, `X-Requested-With`). Every other name stays behind:
-`X-Api-Key`, and at level 0 a `User-Agent` or an `Accept-Language` of your
-own too (F306). `http` and `https` of one host, a host and its `www.`, and
-two ports are different origins. Name the final address as the seed: where
+for with only the headers a redirect to another origin takes along. A crawl
+follows the rule of its own level, ten names without `Referer` at level 0
+and nine with it at level 1 (F306, F307): `Accept`, `Cache-Control`,
+`Content-Language`, `Content-Type`, `DNT`, `Pragma`, `Range` and
+`X-Requested-With`; at level 0 also `User-Agent` and `Accept-Language`, at
+level 1 also the `Referer`. Every other name stays behind, `X-Api-Key`
+among them. `http` and `https` of one host, a host and its `www.`, and two
+ports are different origins. Name the final address as the seed: where
 `http://example.org/` leads to `https://www.example.org/`, the pages linked
 from there are of another origin than the seed. Where several origins may
-have the headers, name a seed on each. A redirect follows the rule of its
-level: at level 1 only the headers above go on to another origin, at level 0
-all but `Cookie` and `Authorization` do. What a crawl asks for by itself, a
-`robots.txt` or a sitemap, has none of the headers. A batch is different:
-you name each of its addresses, and each item has `defaults.headers` unless
-it has `headers` of its own, which take their place whole.
+have the headers, name a seed on each. A redirect to another origin takes
+along only the headers above too, even where it leads to another seed's
+origin. What a crawl asks for by itself, a `robots.txt` or a sitemap, has
+none of the headers. A batch is different: you name each of its addresses,
+and each item has `defaults.headers` unless it has `headers` of its own,
+which take their place whole.
 
 **What a job shows.** A crawl has no items when it is accepted; one is
 added for every page it asks for, in that order, so `items.total` grows
