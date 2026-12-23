@@ -2346,11 +2346,11 @@ another request is left in that browser that could print:
   tabs are looked at again. No page opens one unless it was clicked, and
   every tab a page opened is closed as its request ends, one that has not
   answered yet too (F280; a crawl's next page finds none). So any other tab
-  refuses the PDF of a navigation that clicks nothing. In a flow,
-  and where a visit clicks its way in, a tab the open one led to is the
-  request's own, as the browser itself says who opened it; one nobody is
-  named for refuses the PDF. That is a window of its own opened with
-  `noopener` and a size, which costs a flow its PDF.
+  refuses the PDF of a navigation that clicks nothing. In a flow, and
+  where a visit clicks its way in or may answer a consent dialog, a tab the
+  open one led to is the request's own, as the browser itself says who
+  opened it; one nobody is named for refuses the PDF. That is a window of
+  its own opened with `noopener` and a size, which costs a flow its PDF.
 
 Where none of three fresh tabs gets that far (each step has 1 s), where the
 driver cannot name the browser's tabs, or where the browser does not take

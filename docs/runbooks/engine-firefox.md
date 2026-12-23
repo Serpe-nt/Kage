@@ -535,7 +535,7 @@ What a PDF goes through:
 | with it | the browser takes the script that listens within 5 s | no PDF: "the browser did not take the listener", with the reason |
 | before each further page of a crawl | every tab answers within 1 s | no PDF: "a page before this one, or a frame in a process of its own, may have printed unheard" |
 | before the keys | every print told of has its file, within the print's 18 s | no PDF: "a print of a page before this one has not come to its file", and after 2 s "a page printed itself and nobody heard it" where a file is there that no document told of |
-| right before the `p`, and as its file is judged | no tab is there, or was, that may be another request's: any at all where nothing was clicked, in a flow or a visit that clicks its way in one its own tab did not lead to | no PDF: "a tab nobody asked for was there, and may have printed" |
+| right before the `p`, and as its file is judged | no tab is there, or was, that may be another request's: any at all where nothing is clicked, in a flow or a visit that clicks its way in or may answer a consent dialog one its own tab did not lead to | no PDF: "a tab nobody asked for was there, and may have printed" |
 | after the `p` | one print in all tabs and frames, the open page's, and one file | no PDF: "after the keys 2 prints began, ..." |
 | when Firefox is done | the file is whole (`%%EOF`) | no PDF: "Firefox gave the print up" |
 
