@@ -1690,7 +1690,10 @@ file (no link at its last step, no pipe, device or directory), at most
 a warning in the log and no artifact. A sidecar that was taken over
 cannot make Kage read a file of its own host into a result, since it does
 not know the content of Kage's environment or secrets (security review
-S1). A navigation that fails is a page result too, with a typed `error`
+S1). Half a character pair, which a script can write into any text of a
+page, is U+FFFD in what the sidecar answers of it: Kage reads no JSON that
+holds one (F370). Only the answer about an origin's state (its cookies) is
+left as it is. A navigation that fails is a page result too, with a typed `error`
 (`timeout`, `navigation_failed`, `proxy_failed`, `aborted`) and whatever
 was captured of its own page until then: where none came (an answer with
 no page, a file, none in time, or too little of one for the browser to

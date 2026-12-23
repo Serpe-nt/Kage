@@ -474,6 +474,52 @@ async fn a_line_that_is_no_flow_event_is_an_error_and_never_skipped() {
     }
 }
 
+/// F370: a script can write half a character pair, and JSON spells one in
+/// a way no Rust string can hold: one line of a page's console made the
+/// whole answer unreadable. The sidecar writes U+FFFD in its place; its own
+/// tests hold what it writes to the same table.
+#[tokio::test]
+async fn every_text_the_sidecar_writes_is_read() {
+    #[derive(serde::Deserialize)]
+    struct Row {
+        what: String,
+        json: String,
+        written: String,
+        readable: bool,
+    }
+    let table = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/answer-texts.json"
+    );
+    let rows: Vec<Row> = serde_json::from_str(&std::fs::read_to_string(table).unwrap()).unwrap();
+    assert!(rows.len() > 10);
+    // The example's page with one line in its console, as the sidecar sends it.
+    let mut page = example_json("PageResult", 0);
+    page["console"] =
+        json!([{ "level": "info", "source": "console-api", "text": "THE TEXT", "url": null }]);
+    let answer = |text: &str| page.to_string().replace("\"THE TEXT\"", text);
+    let request = example::<NavigateRequest>("NavigateRequest", 0);
+    let read = async |body: String| {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path(format!("/v1/contexts/{CONTEXT}/navigate")))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(body, "application/json"))
+            .mount(&server)
+            .await;
+        client(&server).navigate(context(), &request).await
+    };
+
+    for row in rows {
+        let page = read(answer(&row.written)).await.unwrap();
+        let text: String = serde_json::from_str(&row.written).unwrap();
+        assert_eq!(page.console[0].text, text, "{}", row.what);
+        // What JSON makes of the text by itself: why the sidecar must not
+        // send it as it is.
+        let bare = read(answer(&row.json)).await;
+        assert_eq!(bare.is_ok(), row.readable, "{}: {bare:?}", row.what);
+    }
+}
+
 #[tokio::test]
 async fn a_refusal_carries_the_contracts_code_and_status() {
     let server = MockServer::start().await;
