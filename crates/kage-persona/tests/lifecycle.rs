@@ -1358,6 +1358,213 @@ async fn a_declared_list_makes_personas_of_what_it_declares() {
     assert!(entry(&harness, &geneva).await.is_plain_exit());
 }
 
+/// F343: the proxy of a former provider that the list now names too keeps
+/// its persona. Where the operator declares another place for it, it is a
+/// corrected declaration like any other: a new persona. And one that is
+/// retired by the operator takes its persona with it.
+#[tokio::test]
+async fn a_persona_outlives_a_change_of_provider_where_the_proxy_does() {
+    let harness = Harness::declared(|_| {}).await;
+    let provider = &harness.provider;
+    let mut had = Vec::new();
+    for _ in 0..3 {
+        let provider_ref = provider.add_declared(Some("AT"), Some("de-AT"), None);
+        harness.pool.reconcile().await.unwrap();
+        let proxy = entry(&harness, &provider_ref).await;
+        harness.probe_ok(proxy.id, None).await;
+        let persona = harness.manager.ensure(proxy.id).await.unwrap().unwrap();
+        had.push((provider_ref, proxy.id, persona));
+    }
+    // They came from a list at a URL, under ids of its own.
+    for (number, (_, proxy, _)) in had.iter().enumerate() {
+        harness
+            .store()
+            .proxies()
+            .modify(*proxy, |stored| {
+                stored.provider = ProxyProviderKind::ListUrl;
+                stored.provider_ref = format!("served-{number}");
+            })
+            .await
+            .unwrap();
+    }
+    provider.change(&had[1].0, |entry| {
+        entry.country = "FR".parse().ok();
+        entry.locale = None;
+    });
+    provider.remove(&had[2].0);
+
+    let synced = harness.pool.reconcile().await.unwrap();
+    harness.manager.reconcile().await.unwrap();
+
+    assert!(synced.added.is_empty(), "{synced:?}");
+    assert_eq!(synced.updated, [had[0].1, had[1].1]);
+    let kept = harness.manager.ensure(had[0].1).await.unwrap().unwrap();
+    assert_eq!(kept.id, had[0].2.id);
+    assert_eq!(kept.state, PersonaState::Active);
+    let corrected = harness.reload(&had[1].2).await;
+    assert_eq!(
+        corrected.retire_reason.as_deref(),
+        Some("declaration_changed")
+    );
+    let former = harness.pool.unlisted().await.unwrap().former;
+    assert_eq!(former.len(), 1);
+    assert_eq!(former[0].id, had[2].1);
+    let unnamed = harness.reload(&had[2].2).await;
+    assert_eq!(unnamed.state, PersonaState::Active);
+
+    harness.pool.retire_unlisted(&former).await.unwrap();
+    harness.manager.reconcile().await.unwrap();
+
+    let ended = harness.reload(&had[2].2).await;
+    assert_eq!(ended.state, PersonaState::Retired);
+    assert_eq!(ended.retire_reason.as_deref(), Some(REASON_PROXY_RETIRED));
+}
+
+/// F343: from Webshare to a declared list with the same proxies. The personas
+/// were made from what the lookup saw, and the list's word is a declaration
+/// from now on; one that says the same country ends nobody.
+#[tokio::test]
+async fn a_persona_made_from_the_lookup_outlives_the_move_to_a_declared_list() {
+    let harness = Harness::declared(|_| {}).await;
+    let at = harness.clock.now();
+    let seen = [
+        ("AT", capital("AT", at)),
+        (
+            "US",
+            geo("US", "Chicago", "America/Chicago", "41.8500,-87.6500", at),
+        ),
+    ];
+    let listed = seen
+        .each_ref()
+        .map(|(country, _)| harness.provider.add_declared(Some(country), None, None));
+    harness.pool.reconcile().await.unwrap();
+    let mut had = Vec::new();
+    for ((country, place), provider_ref) in seen.into_iter().zip(&listed) {
+        let proxy = entry(&harness, provider_ref).await;
+        let webshares = |stored: &mut kage_core::domain::Proxy| {
+            stored.provider = ProxyProviderKind::Webshare;
+            stored.provider_ref = format!("d-{country}");
+        };
+        let proxies = harness.store().proxies();
+        proxies.modify(proxy.id, webshares).await.unwrap();
+        harness.probe_ok(proxy.id, Some(place)).await;
+        let persona = harness.manager.ensure(proxy.id).await.unwrap().unwrap();
+        had.push((country, proxy, persona));
+    }
+
+    let synced = harness.pool.reconcile().await.unwrap();
+    harness.manager.reconcile().await.unwrap();
+
+    assert_eq!(synced.updated.len(), 2, "{synced:?}");
+    for (country, proxy, persona) in &had {
+        let kept = harness.manager.ensure(proxy.id).await.unwrap().unwrap();
+        assert_eq!(kept.id, persona.id, "{country}");
+        assert_eq!(kept.state, PersonaState::Active, "{country}");
+        assert_eq!(
+            (&kept.locale, &kept.timezone),
+            (&persona.locale, &persona.timezone),
+            "{country}"
+        );
+    }
+}
+
+/// F74 across a change of provider: a persona that keeps its proxy is still
+/// kept from the sites that know the entry as a plain exit, whether its own
+/// row was the exit or one the entry had before; and a plain exit that is
+/// kept is still not the exit of a site that met the entry as a person.
+/// Every row here leaves by an address of its own, so only the entry tells.
+#[tokio::test]
+async fn what_the_sites_know_of_a_proxy_outlives_the_change_of_provider() {
+    let harness = Harness::declared(|_| {}).await;
+    let (provider, store) = (&harness.provider, harness.store());
+    let exits = store.site_exits();
+    // An exit that is given a country; one whose entry comes back with one;
+    // and a persona's proxy whose entry comes back without.
+    let own = provider.add_declared(None, None, None);
+    let again = provider.add_declared(None, None, None);
+    let reader = provider.add_declared(Some("AT"), None, None);
+    harness.pool.reconcile().await.unwrap();
+    for provider_ref in [&own, &again, &reader] {
+        harness
+            .probe_ok(entry(&harness, provider_ref).await.id, None)
+            .await;
+    }
+    for (site, provider_ref) in [("own.example", &own), ("again.example", &again)] {
+        let exit = entry(&harness, provider_ref).await;
+        exits.set(site, exit.id, harness.clock.now()).await.unwrap();
+    }
+    let read = entry(&harness, &reader).await;
+    let persona = harness.manager.ensure(read.id).await.unwrap().unwrap();
+    sqlx::query(
+        "INSERT INTO persona_domain_state (persona_id, domain, last_request_at)
+         VALUES ($1, 'read.example', now())",
+    )
+    .bind(persona.id.as_uuid())
+    .execute(store.pool())
+    .await
+    .unwrap();
+    let declare = |provider_ref: &str, country: Option<&str>| {
+        provider.change(provider_ref, |entry| {
+            entry.country = country.map(|country| country.parse().unwrap());
+        });
+    };
+    declare(&own, Some("AT"));
+    declare(&again, Some("AT"));
+    declare(&reader, None);
+    // Retired and adopted anew, as one that was off the list for a while.
+    for provider_ref in [&again, &reader] {
+        let row = entry(&harness, provider_ref).await;
+        harness.pool.retire_unlisted(&[row]).await.unwrap();
+    }
+    harness.pool.reconcile().await.unwrap();
+    harness.manager.reconcile().await.unwrap();
+    let mut personas = Vec::new();
+    for provider_ref in [&own, &again] {
+        let proxy = harness
+            .probe_ok(entry(&harness, provider_ref).await.id, None)
+            .await;
+        personas.push(harness.manager.ensure(proxy.id).await.unwrap().unwrap());
+    }
+    let plain = entry(&harness, &reader).await;
+    harness.probe_ok(plain.id, None).await;
+    let holds = async |when: &str| {
+        let sites = ["own.example".to_owned(), "again.example".to_owned()];
+        assert_eq!(
+            exits.former(&sites).await.unwrap(),
+            [
+                ("again.example".to_owned(), personas[1].id),
+                ("own.example".to_owned(), personas[0].id)
+            ],
+            "{when}"
+        );
+        for (persona, site) in personas.iter().zip(sites) {
+            assert!(
+                exits.was_exit_of(persona.id, &site).await.unwrap(),
+                "{when}"
+            );
+            let kept = exits.kept_from(Some(persona.proxy_id), 9).await.unwrap();
+            assert_eq!(kept[0].sites, [site], "{when}");
+        }
+        assert_eq!(
+            exits.read_by_persona("read.example", None).await.unwrap(),
+            [plain.id],
+            "{when}"
+        );
+    };
+    holds("before").await;
+    // All of it, the rows of before included, came from a list at a URL.
+    sqlx::query("UPDATE proxies SET provider = 'list_url', provider_ref = 'at-' || provider_ref")
+        .execute(store.pool())
+        .await
+        .unwrap();
+    holds("with the former provider").await;
+
+    let synced = harness.pool.reconcile().await.unwrap();
+
+    assert_eq!(synced.updated.len(), 3, "{synced:?}");
+    holds("with the new provider").await;
+}
+
 /// F74: a plain exit whose entry is given a country carries a persona, and
 /// the sites it served at level 0 choose another exit. The persona warms up
 /// on none of them: the site would see one address first as a program and

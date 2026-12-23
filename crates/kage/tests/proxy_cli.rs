@@ -747,3 +747,193 @@ async fn a_shorter_declared_list_says_what_went() {
     );
     assert!(!said.contains("hunter2"), "{said}");
 }
+
+/// F343, F344: `kage proxy retire` shows what no list in force names and
+/// changes nothing until it is told how many; it refuses what a list names,
+/// and is careful with a list that is empty or cannot be read.
+// One pool followed through every state of its list.
+#[allow(clippy::too_many_lines)]
+#[tokio::test(flavor = "multi_thread")]
+async fn proxies_no_list_names_are_retired_on_the_operators_word_only() {
+    let db = TestDb::migrated().await;
+    let mock = MockWebshare::start().await;
+    mock.with(|state| {
+        state.add_proxies(5, "DE");
+    });
+    let mut declared = base_env(&db);
+    declared.push((
+        "KAGE__PROXIES__STATIC_LIST".to_owned(),
+        "192.0.2.10:8080:u:hunter2:AT\n192.0.2.11:8080:u:hunter2:AT\n".to_owned(),
+    ));
+    json(&declared, &["proxy", "list", "--sync"]).await;
+    let mut env = base_env(&db);
+    env.extend([
+        (
+            "KAGE__WEBSHARE__API_KEY".to_owned(),
+            WEBSHARE_TOKEN.to_owned(),
+        ),
+        ("KAGE__WEBSHARE__BASE_URL".to_owned(), mock.base_url()),
+        ("KAGE__WEBSHARE__MAX_RETRIES".to_owned(), "0".to_owned()),
+    ]);
+    let table = ok(&env, &["proxy", "list", "--sync"]).await;
+    assert!(
+        table.contains("2 of a provider that is no longer configured"),
+        "{table}"
+    );
+    let live = async || -> i64 { count(&db, "proxies", "state <> 'retired'").await };
+    let refused = async |arguments: &[&str], why: &str| {
+        let output = run(&env, arguments).await;
+        let said = text(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{said}");
+        assert!(said.contains(why), "{said}");
+    };
+
+    // Shown, and nothing changed.
+    let shown = json(&env, &["proxy", "retire"]).await;
+    assert_eq!(shown["provider"], "webshare");
+    assert_eq!(shown["retired"], Value::Null);
+    let former = shown["proxies"].as_array().unwrap();
+    assert_eq!(former.len(), 2);
+    assert_eq!(former[0]["why"], "former_provider");
+    assert_eq!(former[0]["provider"], "static");
+    let table = ok(&env, &["proxy", "retire"]).await;
+    assert!(
+        table.contains("2 proxies and 0 personas would end, for good; nothing was changed"),
+        "{table}"
+    );
+    assert!(table.contains("kage proxy retire --confirm 2"), "{table}");
+    assert!(!table.contains("hunter2"), "{table}");
+    refused(
+        &["proxy", "retire", "--confirm", "3"],
+        "2 proxies would be retired, not 3",
+    )
+    .await;
+    assert_eq!(live().await, 7);
+
+    // A proxy the list names stays, and so does one nobody knows.
+    let listed: String =
+        sqlx::query_scalar("SELECT id::text FROM proxies WHERE provider = 'webshare' LIMIT 1")
+            .fetch_one(db.store.pool())
+            .await
+            .unwrap();
+    refused(
+        &["proxy", "retire", &listed, "--confirm", "1"],
+        "the list names",
+    )
+    .await;
+    let nobody = "0199c2f0-0000-7000-8000-000000000001";
+    refused(&["proxy", "retire", nobody], "there is no proxy").await;
+
+    // One of them by its id, and it is gone for good.
+    let first = former[0]["id"].as_str().unwrap();
+    let table = ok(&env, &["proxy", "retire", first]).await;
+    let command = format!("kage proxy retire {first} --confirm 1");
+    assert!(table.contains(&command), "{table}");
+    let gone = json(&env, &["proxy", "retire", first, "--confirm", "1"]).await;
+    assert_eq!(gone["retired"], serde_json::json!([first]));
+    refused(&["proxy", "retire", first], "is retired already").await;
+    assert_eq!(live().await, 6);
+
+    // A list that is empty looks like a mistake: its proxies are only
+    // retired by name. One that cannot be read says nothing about them.
+    let saved = mock.with(|state| std::mem::take(&mut state.proxies));
+    let shown = json(&env, &["proxy", "retire"]).await;
+    assert_eq!(shown["proxies"], serde_json::json!([]));
+    let left_out = shown["left_out"].as_str().unwrap();
+    assert!(left_out.contains("left out: 6 proxies"), "{left_out}");
+    let named = json(&env, &["proxy", "retire", &listed]).await;
+    assert_eq!(named["proxies"][0]["why"], "not_listed");
+    let boom = serde_json::json!({ "detail": "boom" });
+    mock.inject(None, "/api/v2/proxy/list/", 500, boom, 2);
+    let shown = json(&env, &["proxy", "retire"]).await;
+    assert_eq!(shown["proxies"], serde_json::json!([]));
+    assert!(
+        shown["left_out"]
+            .as_str()
+            .unwrap()
+            .contains("cannot be read"),
+        "{shown}"
+    );
+    refused(&["proxy", "retire", &listed], "cannot be read").await;
+
+    // Cut from five to one: no sync believes it, the operator does.
+    mock.with(|state| state.proxies = saved[..1].to_vec());
+    let table = ok(&env, &["proxy", "list", "--sync"]).await;
+    assert!(
+        table.contains("`kage proxy retire` shows what it no longer names"),
+        "{table}"
+    );
+    let table = ok(&env, &["proxy", "retire", "--confirm", "5"]).await;
+    assert!(table.contains("5 proxies retired"), "{table}");
+    let synced = json(&env, &["proxy", "list", "--sync"]).await;
+    assert_eq!(synced["sync"]["suspect"], false);
+    assert_eq!(synced["summary"]["former_provider"], 0);
+    assert_eq!(live().await, 1);
+    let table = ok(&env, &["proxy", "retire"]).await;
+    assert!(table.contains("nothing to retire"), "{table}");
+    let audited = "action = 'proxy.retire' AND actor = 'cli' AND outcome = 'success'";
+    assert_eq!(count(&db, "audit_events", audited).await, 2);
+
+    // Without a provider every proxy is a former one's; the host's own row
+    // is nobody's to retire.
+    let none = base_env(&db);
+    let shown = json(&none, &["proxy", "retire"]).await;
+    assert_eq!(shown["provider"], Value::Null);
+    assert_eq!(shown["proxies"].as_array().unwrap().len(), 1);
+    sqlx::query("UPDATE proxies SET provider = 'host' WHERE state <> 'retired'")
+        .execute(db.store.pool())
+        .await
+        .unwrap();
+    let host = shown["proxies"][0]["id"].as_str().unwrap();
+    let shown = json(&none, &["proxy", "retire"]).await;
+    assert_eq!(shown["proxies"], serde_json::json!([]));
+    refused(&["proxy", "retire", host], "the host's own row").await;
+}
+
+/// F343: a former provider's proxy whose address the list names too, and
+/// which no sync carries over (here a plain exit that would become a
+/// persona's), is left out until it is named by its id.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_former_proxy_that_the_list_names_too_is_retired_by_its_id_only() {
+    let db = TestDb::migrated().await;
+    let mock = MockWebshare::start().await;
+    let line = mock.with(|state| {
+        state.add_proxies(1, "DE");
+        let proxy = &state.proxies[0];
+        format!(
+            "{}:{}:{}:{}\n",
+            proxy.ip, proxy.port, proxy.username, proxy.password
+        )
+    });
+    let mut declared = base_env(&db);
+    declared.push(("KAGE__PROXIES__STATIC_LIST".to_owned(), line));
+    json(&declared, &["proxy", "list", "--sync"]).await;
+    let mut env = base_env(&db);
+    env.extend([
+        (
+            "KAGE__WEBSHARE__API_KEY".to_owned(),
+            WEBSHARE_TOKEN.to_owned(),
+        ),
+        ("KAGE__WEBSHARE__BASE_URL".to_owned(), mock.base_url()),
+    ]);
+    json(&env, &["proxy", "list", "--sync"]).await;
+    let former: String =
+        sqlx::query_scalar("SELECT id::text FROM proxies WHERE provider = 'static'")
+            .fetch_one(db.store.pool())
+            .await
+            .unwrap();
+
+    let shown = json(&env, &["proxy", "retire"]).await;
+    assert_eq!(shown["proxies"], serde_json::json!([]));
+    let left_out = shown["left_out"].as_str().unwrap();
+    assert!(
+        left_out.contains("1 proxy of a former provider whose address the list names too"),
+        "{left_out}"
+    );
+    let named = json(&env, &["proxy", "retire", &former]).await;
+    assert_eq!(named["proxies"][0]["why"], "former_provider_and_listed");
+    assert_eq!(named["left_out"], Value::Null);
+    let gone = json(&env, &["proxy", "retire", &former, "--confirm", "1"]).await;
+    assert_eq!(gone["retired"], serde_json::json!([former]));
+    assert_eq!(count(&db, "proxies", "state <> 'retired'").await, 1);
+}

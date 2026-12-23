@@ -32,6 +32,14 @@ version's date is the day, in UTC, its tag was made.
   API or list, reputation lookups) is in `docs/runbooks/proxies.md`, and a
   test finds a client that somebody adds beside them. Nothing else about
   egress changed.
+- **`kage proxy retire` (F343, F344).** It shows the live proxies that no
+  list in force names, with the personas that would end: those of a provider
+  that is no longer configured, and those the provider's list lost. Nothing
+  changes until you repeat it with `--confirm` and the number it showed. A
+  list cut by more than half, which no sync believes, could not be brought
+  into force before. `kage proxy list`, the log at start and
+  `former_provider` in `GET /v1/admin/proxies` say how many proxies of a
+  former provider there are.
 - **Proxies that allow the host by its address (F73).** An entry of a
   declared list may leave the login out: `host:port`, `host:port:::DE`
   with a country, or a YAML entry without `username` and `password`. Kage
@@ -40,6 +48,11 @@ version's date is the day, in UTC, its tag was made.
 
 ### Changed
 
+- **A proxy that both the old and the new provider name keeps its persona
+  (F343).** After a change of `proxies.provider` the same proxy (host, port
+  and user name) came into the pool a second time and carried nothing. Its
+  row now goes over to the new provider. A pool that has it twice from
+  before stays so until you retire one of them.
 - **Half a login in a declared list is refused in every form.** A user name
   with an empty password (`host:port:user:`, or `password: ""` in YAML) was
   taken, and the proxy then refused every request; it is an error at load
@@ -49,6 +62,10 @@ version's date is the day, in UTC, its tag was made.
 
 ### Fixed
 
+- **A former provider's proxy is no longer the new provider's business
+  (F343).** After a change of `proxies.provider` the new provider was asked
+  to replace addresses it does not have, and a replacement the former one
+  was still working on held up every other for good.
 - **Level 1's GREASE `encrypted_client_hello` is as long as Firefox's on
   every connection (F299).** Kage's patch to BoringSSL wrote 240 bytes
   always. Firefox computes the length: it sends more when it resumes a

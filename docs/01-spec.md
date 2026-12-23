@@ -679,6 +679,19 @@ provider `kage serve` still starts, warns, and keeps health-checking stored
 proxies (a leak must not go unseen because a key went missing) but never
 syncs or replaces.
 
+A changed provider (F343): the former one's live proxies stay in use and
+nothing syncs, replaces or retires them by itself; a replacement it was
+asked for is given up once another provider is configured. A proxy the new
+list names at the same host and port with the same login goes over to the
+new provider with its row, and so with its persona (event
+`proxy_provider_changed`), and what the list says of it is taken over like
+any listed proxy's. The entry's retired rows go along, so that what a site
+knows of its address stays known (§25, F74). A password that alone differs is no other proxy where
+only one row and one entry have that user name there; a gateway may tell its
+exits apart by it. Nothing goes over where a plain exit would become a
+persona's proxy or the reverse, where two rows would fit, or where the new
+provider has a row of its own for the proxy already.
+
 ### 7.2 Webshare specifics
 
 Verified against <https://apidocs.webshare.io> on 2026-10-08 (M2). The API
@@ -827,6 +840,16 @@ file: however short it got, it is believed (F72), and only an empty one is
 not. One that cannot be read or parsed fails the sync (§7.1). A sync that
 misses entries logs how many are gone and how many it retired, and says so
 in its result (`kage proxy list --sync`).
+
+By the operator's word (F343, F344): `kage proxy retire` shows the live
+proxies that no list in force names, those of a former provider and those
+the configured one's list does not hold, with the persona that would end and
+the number of sites whose plain exit each is, and changes nothing.
+`--confirm <n>` retires them, and is refused when they are not `n`; ids
+narrow it. While the configured provider's list cannot be read nothing can be
+retired. Left out unless named by id: everything when the list is empty, and
+a former provider's proxy whose address the list names too. A listed proxy
+and a host row are refused. Each run that retires is an audit event (`proxy.retire`).
 
 ### 7.4 Health checks
 

@@ -1172,7 +1172,8 @@ async fn start_proxy_pool(
         tracing::warn!(
             stored,
             "no proxy provider is configured: the stored proxies are still health-checked, but \
-             the pool is not synced with a provider and nothing is replaced"
+             the pool is not synced with a provider and nothing is replaced; `kage proxy retire` \
+             shows them and retires them"
         );
     }
     if pool

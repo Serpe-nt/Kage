@@ -69,8 +69,10 @@ use crate::provider::{
 };
 
 mod host;
+mod unlisted;
 
 pub use self::host::{HOST_ADDRESS, host_ref};
+pub use self::unlisted::{ListRead, Unlisted};
 
 /// A replacement whose request left no trace at the provider is given up
 /// after this long, and its place in the budget freed.
@@ -232,6 +234,9 @@ pub struct PoolSummary {
     pub by_state: BTreeMap<ProxyState, usize>,
     /// Proxies that belong to the pool (every state but `retired`).
     pub live: usize,
+    /// Those of them whose provider is no longer the configured one: they
+    /// stay in use and nothing syncs them (F343).
+    pub former_provider: usize,
     /// Proxies a request may use (`healthy` or `degraded`).
     pub usable: usize,
     /// Whether a leak is on record; see the module documentation.
@@ -584,6 +589,10 @@ impl Pool {
         let (window, kind) = self.budget_window(now);
         Ok(PoolSummary {
             live: proxies.iter().filter(|proxy| proxy.state.is_live()).count(),
+            former_provider: proxies
+                .iter()
+                .filter(|proxy| proxy.state.is_live() && self.is_former(proxy))
+                .count(),
             usable: proxies
                 .iter()
                 .filter(|proxy| proxy.state.is_usable())
@@ -1204,6 +1213,8 @@ impl Pool {
     /// from `missing_syncs` lists in a row; and never on the word of a list
     /// that is empty, or shorter than half the pool unless it is the
     /// operator's own ([`ProxyProvider::list_is_the_operators_own`], F72).
+    /// A listed address a former provider's proxy already has is that proxy:
+    /// its row goes over to this provider, with its persona (F343).
     ///
     /// Without a provider this does nothing.
     ///
@@ -1245,6 +1256,9 @@ impl Pool {
             }
         };
         let now = self.clock.now();
+        self.end_former_replacements(&self.former().await?, now)
+            .await?;
+        let former = self.former().await?;
         let live = self.store.proxies().list_live(Some(kind)).await?;
         let mut report = ReconcileReport {
             listed: listed.len(),
@@ -1252,12 +1266,21 @@ impl Pool {
         };
 
         for item in &listed {
-            match live
+            let known = live
                 .iter()
-                .find(|proxy| proxy.provider_ref == item.provider_ref)
-            {
+                .find(|proxy| proxy.provider_ref == item.provider_ref);
+            if let Some(carried) = self.to_carry_over(&former, &live, &listed, item) {
+                if let Some(known) = known {
+                    // The provider gave the id to this address.
+                    self.retire(known, now, "address_changed", &mut report)
+                        .await?;
+                }
+                self.carry_over(carried, kind, item, &mut report).await?;
+                continue;
+            }
+            match known {
                 Some(known) if known.host == item.host && known.port == item.port => {
-                    if self.take_over(known, item).await? {
+                    if self.take_over(known, kind, item).await? {
                         report.updated.push(known.id);
                     }
                 }
@@ -1294,7 +1317,8 @@ impl Pool {
                     "the declared proxy list is empty; nothing was retired on its word"
                 } else {
                     "the provider's proxy list is empty or shorter than half the pool; nothing \
-                     was retired on its word"
+                     was retired on its word (`kage proxy retire` shows what it no longer names, \
+                     and retires it where the list is right)"
                 },
                 json!({ "listed": listed.len(), "known": live.len() }),
             ));
@@ -1455,9 +1479,17 @@ impl Pool {
         Ok(())
     }
 
-    /// Takes over credentials and location the provider changed. Returns
-    /// whether anything changed.
-    async fn take_over(&self, known: &Proxy, item: &ProviderProxy) -> Result<bool, PoolError> {
+    /// Takes over credentials and location the provider changed, and the
+    /// row itself where it is a former provider's (F343): in one step, since
+    /// a row that is the new provider's with the old one's country would
+    /// cost its persona. Returns whether anything changed.
+    async fn take_over(
+        &self,
+        known: &Proxy,
+        kind: ProxyProviderKind,
+        item: &ProviderProxy,
+    ) -> Result<bool, PoolError> {
+        let moves = known.provider != kind;
         let mut changed = Vec::new();
         // Credentials that no longer open (the master key was replaced) are
         // sealed again like changed ones.
@@ -1479,11 +1511,13 @@ impl Pool {
             changed.push("timezone");
         }
         // What a declaring provider says of a proxy is its persona's
-        // identity (ADR 0013); Webshare's country is a fallback only.
-        let declaration_changed = known.provider.declares_identity()
-            && changed
-                .iter()
-                .any(|field| matches!(*field, "country" | "locale" | "timezone"));
+        // identity (ADR 0013); Webshare's country is a fallback only, and
+        // what was one is a declaration once the row moves.
+        let declaration_changed = kind.declares_identity()
+            && (!known.provider.declares_identity()
+                || changed
+                    .iter()
+                    .any(|field| matches!(*field, "country" | "locale" | "timezone")));
         if known.city != item.city {
             changed.push("city");
         }
@@ -1492,7 +1526,7 @@ impl Pool {
         if fill_asn {
             changed.push("asn");
         }
-        if changed.is_empty() {
+        if changed.is_empty() && !moves {
             return Ok(false);
         }
 
@@ -1502,9 +1536,26 @@ impl Pool {
         let password =
             self.cipher
                 .seal(known.id, CredentialField::Password, item.password.expose())?;
-        self.store
+        let noted = moves.then(|| {
+            self.health_event(
+                Some(known.id),
+                "proxy_provider_changed",
+                AlertSeverity::Info,
+                json!({
+                    "from": { "provider": known.provider, "provider_ref": known.provider_ref },
+                    "to": { "provider": kind, "provider_ref": item.provider_ref },
+                }),
+            )
+        });
+        let written = self
+            .store
             .proxies()
-            .modify(known.id, |proxy| {
+            .modify_noting(known.id, |proxy| {
+                if moves && (!proxy.state.is_live() || proxy.provider != known.provider) {
+                    return (false, Vec::new());
+                }
+                proxy.provider = kind;
+                proxy.provider_ref.clone_from(&item.provider_ref);
                 if !same_login {
                     proxy.username = username;
                     proxy.password = password;
@@ -1516,15 +1567,26 @@ impl Pool {
                 if proxy.asn.is_none() {
                     proxy.asn.clone_from(&item.asn);
                 }
+                (true, noted.into_iter().collect())
             })
-            .await?;
-        self.event(
-            Some(known.id),
-            "proxy_updated",
-            AlertSeverity::Info,
-            json!({ "changed": changed }),
-        )
-        .await;
+            .await;
+        match written {
+            Ok(Some(true)) => {}
+            // Retired or moved by another process a moment ago, or that one
+            // adopted the listed proxy.
+            Ok(_) => return Ok(false),
+            Err(error) if moves && error.is_conflict() => return Ok(false),
+            Err(error) => return Err(error.into()),
+        }
+        if !changed.is_empty() {
+            self.event(
+                Some(known.id),
+                "proxy_updated",
+                AlertSeverity::Info,
+                json!({ "changed": changed }),
+            )
+            .await;
+        }
         if declaration_changed {
             self.publish(PoolEvent::DeclarationChanged { proxy: known.id });
         }
@@ -1543,7 +1605,11 @@ impl Pool {
             .store
             .proxies()
             .modify_noting(proxy.id, |stored| {
-                if !machine::retire(stored, now) {
+                // One that went over to another provider since it was read is
+                // not the one this was decided for.
+                let same = stored.provider == proxy.provider
+                    && stored.provider_ref == proxy.provider_ref;
+                if !same || !machine::retire(stored, now) {
                     return (false, Vec::new());
                 }
                 let event = self.health_event(
@@ -1697,7 +1763,9 @@ impl Pool {
         }
         let provider = self.provider()?;
         let proxy = stored.ok_or(PoolError::NotFound(id))?;
-        if !provider.capabilities().replacement {
+        // A former provider's proxy is none of this one's: it is never asked
+        // to replace an address it does not have (F343).
+        if !provider.capabilities().replacement || self.is_former(&proxy) {
             return Ok(ReplacementOutcome::Unsupported);
         }
         let account = self.account();
@@ -2048,9 +2116,12 @@ impl Pool {
 
         let mut in_flight = false;
         if self.provider.is_some() {
+            report
+                .failed
+                .extend(self.end_former_replacements(&live, now).await?);
             for proxy in live
                 .iter()
-                .filter(|proxy| proxy.state == ProxyState::Replacing)
+                .filter(|proxy| proxy.state == ProxyState::Replacing && !self.is_former(proxy))
             {
                 self.follow_replacement(proxy, now, &mut report).await?;
             }
@@ -2063,20 +2134,22 @@ impl Pool {
 
         // The provider takes one replacement at a time.
         if self.provider.is_some() && !in_flight {
-            let mut due: Vec<(&Proxy, ReplaceReason)> = live
+            let due: Vec<(&Proxy, ReplaceReason)> = live
                 .iter()
                 .filter(|proxy| !report.failed.contains(&proxy.id))
                 .filter_map(|proxy| {
                     machine::replacement_due(proxy, now, &self.rules).map(|reason| (proxy, reason))
                 })
                 .collect();
-            if !self.offers(Operation::Replacement) {
-                // Nothing is asked: the proxy stays in backoff, probed at
-                // the cap, until the address comes back or the operator
-                // edits the list.
-                self.note_unreplaceable(&due).await;
-                due.clear();
-            }
+            // Where the provider offers no replacement, or the proxy is a
+            // former provider's, nothing is asked: the proxy stays in
+            // backoff, probed at the cap, until the address comes back or
+            // the operator edits the list or retires it.
+            let offered = self.offers(Operation::Replacement);
+            let (mut due, unreplaceable): (Vec<_>, Vec<_>) = due
+                .into_iter()
+                .partition(|(proxy, _)| offered && !self.is_former(proxy));
+            self.note_unreplaceable(&unreplaceable).await;
             // Unreachable before bad reputation; the longest failing first;
             // the worst score first.
             due.sort_by_key(|(proxy, reason)| {
@@ -2127,22 +2200,22 @@ impl Pool {
     /// its provider cannot make (`replacement_unsupported`, info). An
     /// episode ends when the proxy no longer qualifies.
     async fn note_unreplaceable(&self, due: &[(&Proxy, ReplaceReason)]) {
-        let new: Vec<(ProxyId, ReplaceReason)> = {
+        let new: Vec<(ProxyId, ProxyProviderKind, ReplaceReason)> = {
             let mut memory = self.memory();
             memory
                 .unreplaceable
                 .retain(|id| due.iter().any(|(proxy, _)| proxy.id == *id));
             due.iter()
                 .filter(|(proxy, _)| memory.unreplaceable.insert(proxy.id))
-                .map(|(proxy, reason)| (proxy.id, *reason))
+                .map(|(proxy, reason)| (proxy.id, proxy.provider, *reason))
                 .collect()
         };
-        let provider = self.provider_kind();
-        for (proxy, reason) in new {
+        for (proxy, provider, reason) in new {
             tracing::info!(
                 %proxy, reason = reason.as_str(),
-                "a proxy qualifies for replacement, which its provider does not offer; it stays \
-                 in backoff until it answers again or the list is edited"
+                "a proxy qualifies for replacement, which its provider does not offer or, no \
+                 longer configured, is not asked for; it stays in backoff until it answers again, \
+                 the list is edited or it is retired"
             );
             self.event(
                 Some(proxy),
@@ -2167,6 +2240,7 @@ impl Pool {
     ) {
         tokio::pin!(shutdown);
         let mut next_sync = tokio::time::Instant::now();
+        let mut started = false;
         loop {
             if self.provider.is_some() && tokio::time::Instant::now() >= next_sync {
                 next_sync = tokio::time::Instant::now() + sync_interval;
@@ -2185,6 +2259,10 @@ impl Pool {
                 {
                     tracing::warn!(%error, "cannot read the provider account");
                 }
+            }
+            // After the first sync, which may have carried some over.
+            if !std::mem::replace(&mut started, true) {
+                self.warn_of_former().await;
             }
             if let Err(error) = self.tick().await {
                 tracing::error!(%error, "proxy pool maintenance failed");

@@ -219,7 +219,8 @@ fn sync_line(report: &ReconcileReport) -> String {
     if report.gone > 0 {
         let _ = write!(line, "; {} gone from the list", report.gone);
         line.push_str(if report.suspect {
-            ", none retired: the list is empty or too short to be believed"
+            ", none retired: the list is empty or too short to be believed; `kage proxy retire` \
+             shows what it no longer names"
         } else if report.missing.is_empty() {
             ""
         } else {
@@ -313,8 +314,15 @@ fn summary_line(summary: &PoolSummary) -> String {
         ),
         BudgetWindow::Month => "month".to_owned(),
     };
+    let former = match summary.former_provider {
+        0 => String::new(),
+        many => format!(
+            "; {many} of a provider that is no longer configured, which nothing syncs (see \
+             `kage proxy retire`)"
+        ),
+    };
     format!(
-        "{} live, {} usable ({}); replacements this {window}: {} of {}; egress: {}",
+        "{} live, {} usable ({}){former}; replacements this {window}: {} of {}; egress: {}",
         summary.live,
         summary.usable,
         if states.is_empty() {
@@ -699,7 +707,8 @@ fn describe(outcome: &ReplacementOutcome) -> (AuditOutcome, String) {
         ReplacementOutcome::Unsupported => (
             AuditOutcome::Denied,
             "refused: the provider does not offer replacement (a declared list: edit the list; \
-             the host's own row: nobody replaces the host)"
+             a former provider's proxy: `kage proxy retire`; the host's own row: nobody replaces \
+             the host)"
                 .to_owned(),
         ),
         ReplacementOutcome::NotEligible { state } => (
@@ -1062,6 +1071,7 @@ mod tests {
                 (ProxyState::Retired, 2),
             ]),
             live: 20,
+            former_provider: 0,
             usable: 19,
             egress_unsafe: false,
             replacements_this_month: 2,
@@ -1078,10 +1088,17 @@ mod tests {
 
         summary.egress_unsafe = true;
         assert!(summary_line(&summary).contains("egress: UNSAFE"));
+        summary.former_provider = 3;
+        assert!(
+            summary_line(&summary).contains("; 3 of a provider that is no longer configured"),
+            "{}",
+            summary_line(&summary)
+        );
 
         let empty = PoolSummary {
             by_state: BTreeMap::new(),
             live: 0,
+            former_provider: 0,
             usable: 0,
             egress_unsafe: false,
             replacements_this_month: 0,

@@ -6942,7 +6942,7 @@
           },
           "proxies": {
             "$ref": "#/components/schemas/FreeForm",
-            "description": "The proxies: by state, how many are usable, whether a leak is on\nrecord, and the replacement budget of the current term."
+            "description": "The proxies: by state, how many are usable, how many are of a\nprovider that is no longer configured (`former_provider`: in use,\nand nothing syncs them), whether a leak is on record, and the\nreplacement budget of the current term."
           }
         }
       },
