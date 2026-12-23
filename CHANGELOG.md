@@ -215,6 +215,12 @@ version's date is the day, in UTC, its tag was made.
 - **A flow whose key was disabled while the server was away counts no page
   twice (F323).** A page of a second site that one of its steps names was
   counted a second time against the persona's day there.
+- **A fetch no longer reads every waiting item of its key's jobs (F316).** For
+  its advisory a fetch above level 0 read them all, whatever their site: 27 ms
+  with 100 000 of them, 52 ms when all were on the fetch's own site. It now
+  reads those of its own site from an index: 0.3 ms and 4 ms. Migration
+  0029 builds an index on `job_items`, beside the server's writes: 0.1 s
+  for 300 000 items.
 - **One cookie with a very long name no longer keeps a whole jar from being
   saved (F319).** Postgres refuses an index entry of more than 2704 bytes,
   and a cookie's name alone may have 4096. A cookie whose domain, path and

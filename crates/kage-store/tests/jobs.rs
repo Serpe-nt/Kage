@@ -2057,6 +2057,172 @@ async fn a_page_of_a_keys_jobs_is_read_from_the_index_of_the_key() {
     );
 }
 
+/// What `JobRepo::waiting_on_sites` asked before F316: it read every waiting
+/// item of the key. Kept as the reference its counts are held against.
+const WAITING_BEFORE_F316: &str = "SELECT i.site, \
+    (count(*) FILTER (WHERE j.kind <> 'flow') \
+     + count(DISTINCT j.id) FILTER (WHERE j.kind = 'flow'))::bigint \
+    FROM jobs j JOIN job_items i ON i.job_id = j.id \
+    WHERE j.api_key_id = $1 AND j.state IN ('queued', 'running', 'paused') \
+      AND i.state IN ('queued', 'running') AND i.site = ANY($2) \
+      AND ($3::text IS NULL OR j.spec ->> 'session_id' = $3) \
+    GROUP BY i.site";
+
+/// F316: what waits of a key on the sites of a request: the items that have
+/// not ended of its open jobs, a flow once however many steps are left. The
+/// query before F316 counts the same.
+#[tokio::test]
+async fn what_waits_on_a_site_is_the_keys_open_items_there_and_a_flow_once() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let other = common::seed_key(&db.store).await;
+    let idle = common::seed_key(&db.store).await;
+    let start = now();
+    let (a, b, c) = ("a.example", "b.example", "c.example");
+    let of = |owner: ApiKeyId, kind: JobKind, state: JobState, session: Option<&str>| Job {
+        kind,
+        state,
+        finished_at: (state == JobState::Failed).then_some(start),
+        spec: serde_json::json!({ "session_id": session }),
+        ..job(owner, start, 0)
+    };
+    let batch = of(key.id, JobKind::Batch, JobState::Queued, None);
+    let flow = of(key.id, JobKind::Flow, JobState::Running, None);
+    let second = of(key.id, JobKind::Flow, JobState::Queued, None);
+    let crawl = of(key.id, JobKind::Crawl, JobState::Running, None);
+    let paused = of(key.id, JobKind::Batch, JobState::Paused, Some("order-17"));
+    let over = of(key.id, JobKind::Batch, JobState::Failed, None);
+    let theirs = of(other.id, JobKind::Batch, JobState::Queued, None);
+    for (job, sites) in [
+        (&batch, &[a, a, a, a, a, b][..]),
+        (&flow, &[a, a, b]),
+        (&second, &[a, a]),
+        (&crawl, &[b, b, b]),
+        (&paused, &[a, c]),
+        (&over, &[a]),
+        (&theirs, &[a, a]),
+    ] {
+        let mut all = items(job, sites);
+        if job.id == flow.id {
+            // A step of no site is no page of any.
+            all[1].site = None;
+        }
+        if job.id == batch.id {
+            // One under way waits as well; one that ended does not.
+            all[0].state = JobItemState::Running;
+            for (item, state) in all[1..4].iter_mut().zip([
+                JobItemState::Succeeded,
+                JobItemState::Failed,
+                JobItemState::Cancelled,
+            ]) {
+                item.state = state;
+                item.finished_at = Some(start);
+            }
+        }
+        db.store.jobs().insert(job).await.unwrap();
+        for item in &all {
+            db.store.job_items().insert(item).await.unwrap();
+        }
+    }
+    let waiting = async |owner: ApiKeyId, sites: &[&str], session: Option<&str>| {
+        let sites: Vec<String> = sites.iter().map(|site| (*site).to_owned()).collect();
+        let jobs = db.store.jobs();
+        let found = jobs.waiting_on_sites(owner, &sites, session).await.unwrap();
+        let before: Vec<(String, i64)> = sqlx::query_as(WAITING_BEFORE_F316)
+            .bind(owner.as_uuid())
+            .bind(&sites)
+            .bind(session)
+            .fetch_all(db.store.pool())
+            .await
+            .unwrap();
+        let before = before.into_iter();
+        let before = before.map(|(site, pages)| (site, u64::try_from(pages).unwrap()));
+        let found: HashMap<String, u64> = found.into_iter().collect();
+        assert_eq!(found, before.collect(), "{sites:?} {session:?}");
+        found
+    };
+    let these = |counts: &[(&str, u64)]| -> HashMap<String, u64> {
+        let named = |(site, count): &(&str, u64)| ((*site).to_owned(), *count);
+        counts.iter().map(named).collect()
+    };
+    // Of the first two of the batch, one of each flow and one of the paused
+    // batch; of the second one of the batch, one of a flow and the crawl's
+    // three. A site named twice is counted once.
+    let found = waiting(key.id, &[a, b, a, "none.example"], None).await;
+    assert_eq!(found, these(&[(a, 5), (b, 5)]));
+    let found = waiting(key.id, &[a, b, c], Some("order-17")).await;
+    assert_eq!(found, these(&[(a, 1), (c, 1)]));
+    assert_eq!(waiting(other.id, &[a, b], None).await, these(&[(a, 2)]));
+    assert_eq!(waiting(key.id, &[], None).await, these(&[]));
+    assert_eq!(waiting(idle.id, &[a, b], None).await, these(&[]));
+}
+
+/// F316: a fetch's advisory reads the waiting items of its own site alone,
+/// and sorts none of them. The query is the committed one, as in the tests
+/// above.
+#[tokio::test]
+async fn what_waits_on_a_site_is_counted_without_the_items_of_others() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let start = now();
+    for _ in 0..3 {
+        let one = job(key.id, start, 5000);
+        db.store.jobs().insert(&one).await.unwrap();
+        // 4 990 items of one site and ten of another.
+        sqlx::query(
+            "INSERT INTO job_items (id, job_id, seq, state, input, site, created_at) \
+             SELECT gen_random_uuid(), $1, n, 'queued', '{}'::jsonb, \
+                    CASE WHEN n % 500 = 0 THEN 'few.example' ELSE 'many.example' END, now() \
+             FROM generate_series(1, 5000) AS n",
+        )
+        .bind(one.id.as_uuid())
+        .execute(db.store.pool())
+        .await
+        .unwrap();
+    }
+    sqlx::query("VACUUM ANALYZE jobs, job_items")
+        .execute(db.store.pool())
+        .await
+        .unwrap();
+    let query = committed_query(r#"AS "pages!""#);
+    for (site, pages) in [("few.example", 30), ("many.example", 14_970)] {
+        let sites = [site.to_owned()];
+        let jobs = db.store.jobs();
+        let waiting = jobs.waiting_on_sites(key.id, &sites, None).await.unwrap();
+        assert_eq!(waiting, [(site.to_owned(), pages)]);
+        let plan: serde_json::Value = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "EXPLAIN (ANALYZE, FORMAT JSON) {query}"
+        )))
+        .bind(key.id.as_uuid())
+        .bind(&sites[..])
+        .bind(None::<&str>)
+        .fetch_one(db.store.pool())
+        .await
+        .unwrap();
+        let mut nodes = vec![&plan[0]["Plan"]];
+        let (mut read, mut sorted) = (0.0, 0.0);
+        while let Some(node) = nodes.pop() {
+            nodes.extend(node["Plans"].as_array().into_iter().flatten());
+            let of = |name: &str| node[name].as_f64().unwrap_or_default();
+            let rows = of("Actual Rows") * of("Actual Loops");
+            if node["Relation Name"] == "job_items" {
+                read += rows + of("Rows Removed by Filter") * of("Actual Loops");
+            }
+            if node["Node Type"]
+                .as_str()
+                .is_some_and(|kind| kind.contains("Sort"))
+            {
+                sorted += rows;
+            }
+        }
+        // As many as are counted, and a row for each job that is sorted.
+        #[allow(clippy::cast_precision_loss)] // A count of a few thousand.
+        let counted = pages as f64;
+        assert!((read - counted).abs() < 1.0, "{site}: {read} read: {plan}");
+        assert!(sorted <= 3.0, "{site}: {sorted} sorted: {plan}");
+    }
+}
+
 /// F40: the one query for a page of items reads of each what the queries
 /// for its request read one by one, every column of them.
 #[tokio::test]

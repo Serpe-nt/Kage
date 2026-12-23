@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT waits.site AS \"site!\",\n                      sum(CASE WHEN j.kind = 'flow' THEN 1 ELSE waits.items END)::bigint\n                          AS \"pages!\"\n               FROM jobs j\n               CROSS JOIN LATERAL (\n                   SELECT i.site, count(*) AS items\n                   FROM job_items i\n                   WHERE i.job_id = j.id\n                     AND i.state IN ('queued', 'running')\n                     AND i.site = ANY($2)\n                   GROUP BY i.site\n               ) AS waits\n               WHERE j.api_key_id = $1\n                 AND j.state IN ('queued', 'running', 'paused')\n                 AND ($3::text IS NULL OR j.spec ->> 'session_id' = $3)\n               GROUP BY waits.site",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "site!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "job_items",
+            "name": "site"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "pages!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray",
+        "Text"
+      ]
+    },
+    "nullable": [
+      true,
+      null
+    ]
+  },
+  "hash": "dd9eaaf2066c7aa87fa4b6055e180182641c7e7e15e6b7739799aaa351d14711"
+}
