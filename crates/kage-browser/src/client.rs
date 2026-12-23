@@ -666,7 +666,7 @@ impl SidecarClient {
                 tracing::warn!(
                     context = %context,
                     hop = denied.hop,
-                    reason = %denied.reason,
+                    reason = denied.reason.loggable(),
                     "a browser navigation followed a hop the SSRF guard refuses"
                 );
                 ssrf::drop_captures(&mut result);

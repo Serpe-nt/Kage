@@ -328,6 +328,19 @@ pub enum SsrfDenial {
     TooManyRedirects(usize),
 }
 
+impl SsrfDenial {
+    /// The reason as it goes into the log. A URL that does not parse is
+    /// named whole in [`Self::InvalidUrl`], with the path and the query a
+    /// signed address or a token travels in; every other reason names a
+    /// host, an address or a number.
+    pub fn loggable(&self) -> String {
+        match self {
+            Self::InvalidUrl(_) => "the location is not a valid URL".to_owned(),
+            other => other.to_string(),
+        }
+    }
+}
+
 /// What a checked URL points at: the thing to resolve and connect to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
@@ -1440,6 +1453,12 @@ mod tests {
             "redirect:2:http://169.254.169.254/latest/meta-data/ (169.254.169.254 is in a denied range (cloud_metadata))"
         );
         assert!(denied.to_string().starts_with("redirect hop 2 to "));
+
+        // What the log gets names no address with its path and query (F318).
+        assert_eq!(denied.reason.loggable(), denied.reason.to_string());
+        let unparsed = SsrfDenial::InvalidUrl("http://[::1/x?token=secret".to_owned());
+        assert!(unparsed.to_string().contains("secret"));
+        assert_eq!(unparsed.loggable(), "the location is not a valid URL");
 
         // Refused after resolving the hop's name.
         chain.follow("https://innocent.example.net/x").unwrap();

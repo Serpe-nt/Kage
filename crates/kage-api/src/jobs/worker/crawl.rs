@@ -1272,7 +1272,7 @@ impl Crawl {
             if let Peek::Denied(verdict) = peek {
                 tracing::debug!(
                     job = %runner.job.id,
-                    url = url.as_str(),
+                    origin = kage_scheduler::robots::origin_of(&url),
                     rule = verdict.matched_rule.as_deref(),
                     "a page of a crawl is disallowed by robots.txt"
                 );
