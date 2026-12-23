@@ -568,12 +568,14 @@ What a PDF goes through:
 | before the first load | every other tab is closed, one that waits for its first document too, within 1 s; then no process is left that held a page of another request, after at most 1 s of waiting and the end of those that stay; then the fresh tab answers within 1 s, and is still alone | another fresh tab, three at most; then no PDF: "a tab or a process of the pages before a PDF was asked for did not end, and may still print" |
 | with it | the browser takes the script that listens within 5 s | no PDF: "the browser did not take the listener", with the reason |
 | before each further page of a crawl | every tab answers within 1 s | no PDF: "a page before this one, or a frame in a process of its own, may have printed unheard" |
+| before the keys, where a tab opened before and is gone | the open tab's process is the only one left that holds a page, and the open page answers, within 1 s | no PDF: "a tab a page opened is gone, and its page may still print" |
 | before the keys | every print told of has its file, within the print's 18 s | no PDF: "a print of a page before this one has not come to its file", and after 2 s "a page printed itself and nobody heard it" where a file is there that no document told of |
 | right before the `p`, and as its file is judged | no tab is there, or was, that may be another request's: any at all where nothing is clicked, in a flow or a visit that clicks its way in or may answer a consent dialog one its own tab did not lead to | no PDF: "a tab nobody asked for was there, and may have printed" |
 | after the `p` | one print in all tabs and frames, the open page's, and one file | no PDF: "after the keys 2 prints began, ..." |
 | when Firefox is done | the file is whole (`%%EOF`) | no PDF: "Firefox gave the print up" |
 
-Every refusal but the last says "whose file Firefox wrote is not
+Every refusal but the last, and those that say a page "may still print",
+says "whose file Firefox wrote is not
 certain, so none is taken" and makes the browser one to replace as its
 context is opened next. Also refused: a cross-origin isolated page
 (`Cross-Origin-Opener-Policy` and `-Embedder-Policy`) with a frame of

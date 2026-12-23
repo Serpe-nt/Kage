@@ -3139,6 +3139,10 @@ The release review of the browser side (2026-12-22, the same commits):
   pages of 1920 by 1080 points, not A4 as the runbook says; the API's
   document does not say that Firefox ignores `format` and `landscape`.
   The owner chose real paper, by the persona's locale (2026-12-23).
+- **F346 (medium, fixed; in 2.2.0 and earlier):** in Firefox the print of a
+  tab that was open before could be taken for the PDF of the page asked for.
+  While such a print may still come, the PDF is refused now and the browser
+  replaced.
 
 After 2.2.0:
 
