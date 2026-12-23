@@ -1094,6 +1094,10 @@ impl JobRepo<'_> {
     /// its steps are left; in the session `session` only, when it is named.
     /// A crawl's pages that are not items yet are [`Self::open_crawls_of_key`]'s.
     ///
+    /// It is asked for every fetch above level 0 (§16.7), and reads the items
+    /// of these sites alone (`job_items_open_site_idx`), counted job by job
+    /// and never sorted (F316).
+    ///
     /// # Errors
     ///
     /// Fails when the query fails.
@@ -1104,17 +1108,22 @@ impl JobRepo<'_> {
         session: Option<&str>,
     ) -> Result<Vec<(String, u64)>, StoreError> {
         let rows = sqlx::query!(
-            r#"SELECT i.site AS "site!",
-                      (count(*) FILTER (WHERE j.kind <> 'flow')
-                       + count(DISTINCT j.id) FILTER (WHERE j.kind = 'flow'))::bigint AS "pages!"
+            r#"SELECT waits.site AS "site!",
+                      sum(CASE WHEN j.kind = 'flow' THEN 1 ELSE waits.items END)::bigint
+                          AS "pages!"
                FROM jobs j
-               JOIN job_items i ON i.job_id = j.id
+               CROSS JOIN LATERAL (
+                   SELECT i.site, count(*) AS items
+                   FROM job_items i
+                   WHERE i.job_id = j.id
+                     AND i.state IN ('queued', 'running')
+                     AND i.site = ANY($2)
+                   GROUP BY i.site
+               ) AS waits
                WHERE j.api_key_id = $1
                  AND j.state IN ('queued', 'running', 'paused')
-                 AND i.state IN ('queued', 'running')
-                 AND i.site = ANY($2)
                  AND ($3::text IS NULL OR j.spec ->> 'session_id' = $3)
-               GROUP BY i.site"#,
+               GROUP BY waits.site"#,
             api_key_id.as_uuid(),
             sites,
             session,

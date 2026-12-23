@@ -3120,8 +3120,12 @@ and what came of it, all by [Serpe-nt/Kage#144](https://github.com/Serpe-nt/Kage
   did not say how many consent platforms are known.
 - **F315 (low):** a Firefox persona stored on an older major ends level 1
   as `level_unavailable`, though it gains level 1 once its browser opens.
-- **F316 (low):** the advisory reads all waiting items of a key at every
-  fetch above level 0 (64 ms for 100 000 of them).
+- **F316 (low, fixed after 2.2.0):** the advisory read all waiting items of
+  a key at every fetch above level 0. It reads those of the request's sites
+  from an index (migration 0029) and sorts none of them. With 100 000
+  waiting: 52 ms before and 3.7 ms after when all are on the site that is
+  asked, 27 ms and 0.3 ms when they are on others. The query of the key's
+  open crawls still counts all items of each.
 - **F317 (low, fixed after 2.2.0):** a site's scout that a browser led to a
   page of the site could stay its scout after a crash, and in a flow. It
   gives the role up in both cases; of a flow a crash cut off only the way
