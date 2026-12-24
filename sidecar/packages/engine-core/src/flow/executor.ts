@@ -701,9 +701,10 @@ export async function runFlow(
         }
         const asked = Date.now();
         const lost = (await host.watchInput?.(action)) ?? (() => Promise.resolve(null));
-        const spent = looked + Date.now() - asked;
-        left -= Date.now() - asked;
-        const timeout = Math.max(0, Math.min(own - spent, left));
+        // A host that watches no input took none of the step's time for it.
+        const took = host.watchInput === undefined ? 0 : Date.now() - asked;
+        left -= took;
+        const timeout = Math.max(0, Math.min(own - looked - took, left));
         // The wall clock, not the flow's `now`: the host compares it with
         // when the browser asked for a navigation.
         stepBegan = Date.now();
