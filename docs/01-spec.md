@@ -5849,12 +5849,14 @@ open items a job may have). Three kinds of work have limits of their own:
   takes a connection and keeps it until the database is done with it, also
   when nobody waits for the write any more. It waits for a place without a
   limit, `database.connect_timeout` does not count there, and its 10 minutes
-  begin after that. The renewals of the jobs' leases go one at a time beside
-  them, each with a sixtieth of the lease for a lock (`lock_timeout`), 100 ms
-  at least and 2 s at most: a job's writes hold its row, and behind a lock on
-  their table the renewals took the rest of the pool. One that is cut comes
-  again at the next third of the lease, in which twenty of them fit unless the
-  lease is shorter than 6 s. A job whose
+  begin after that. The log has a warning when the first has waited 5 s for a
+  place and a line when none waits any more, not one per write. The renewals
+  of the jobs' leases go one at a time beside them, each with a sixtieth of
+  the lease for a lock (`lock_timeout`), 100 ms at least and 2 s at most: a
+  job's writes hold its row, and behind a lock on their table the renewals
+  took the rest of the pool. One that is cut comes again at the next third of
+  the lease, in which twenty of them fit unless the lease is shorter than 6 s.
+  A job whose
   lease (`jobs.lease`) runs out behind a lock on `jobs` stays with the server
   that works it (F407, §16.6).
   All of them, cut or refused, end as when the database goes away at that
