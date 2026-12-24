@@ -19,7 +19,7 @@ use kage_core::outcome::{BlockType, Outcome};
 use kage_core::schedule::politeness::Courtesy;
 use kage_core::schedule::queue::Priority;
 use kage_scheduler::{
-    AttemptOutput, Backend, FetchOrder, FlowPlan, FlowRun, FlowStep, JobFetch, RobotsSettings,
+    AttemptOutput, Backend, FetchOrder, FlowPlan, FlowRun, FlowStep, JobFetch, ScoutSettings,
 };
 use kage_store::repo::Lease;
 use serde_json::{Value, json};
@@ -32,13 +32,12 @@ const ELSEWHERE: &str = "https://other.example/page";
 const OTHER: &str = "other.example";
 /// What the sidecar says of a tab at a very long address there (F414).
 const OVERLONG: &str = "an address of more than 8192 characters at https://other.example";
-const LOOSE: &str = "defaults: { pacing: fast, active_hours: ignore }\n\
-                     domains:\n  free.example: { robots: ignore }\n  \
-                     other.example: { robots: ignore }\n";
+/// Every site read at any hour, one page after the other.
+const SITES: &str = "defaults: { pacing: fast, active_hours: ignore }\ndomains: {}\n";
 
 /// A world of `personas` whose first persona is the scout of [`OTHER`].
 async fn world(personas: u8) -> World {
-    let world = World::new(personas, LOOSE);
+    let world = World::new(personas, SITES);
     let now = world.now();
     world.backend.set_scout(OTHER, id(0), now).await.unwrap();
     world
@@ -71,7 +70,7 @@ fn led(to: &str) -> AttemptOutput {
 /// The attempt of the first persona that was led to [`ELSEWHERE`], as a
 /// server stored it that then went away.
 async fn stored() -> Attempt {
-    let mut world = World::new(1, LOOSE);
+    let mut world = World::new(1, SITES);
     world.script.then(led(ELSEWHERE));
     let mut read = world.pipeline.fetch(order(Level::Human)).await.unwrap();
     world.shut_down().await;
@@ -173,15 +172,15 @@ async fn a_scout_is_a_reader_of_its_site_before_it_gives_the_role_up() {
     again.shut_down().await;
 }
 
-/// Where one persona both reads and asks for the files, it stays a site's
+/// Where one persona both reads a site and scouts it, it stays a site's
 /// scout, and what it read is counted once all the same.
 #[tokio::test(start_paused = true)]
 async fn a_reader_that_is_its_own_scout_is_counted_once_when_it_is_taken_up() {
     let attempt = stored().await;
     let mut world = world(1).await;
-    world.pipeline = world.pipeline.clone().with_robots(RobotsSettings {
+    world.pipeline = world.pipeline.clone().with_scouts(ScoutSettings {
         own_scout: true,
-        ..RobotsSettings::default()
+        ..ScoutSettings::default()
     });
     for _ in 0..3 {
         taken_up(&world, Level::Human, vec![attempt.clone()]).await;
@@ -260,7 +259,11 @@ async fn an_address_an_attempt_did_not_read_costs_no_scout_its_role() {
         ),
         (
             Level::Emulated,
-            failed(Render::Http, Outcome::RobotsDenied, None),
+            failed(
+                Render::Http,
+                Outcome::ProviderError,
+                Some("redirect_denied"),
+            ),
         ),
         // A browser had no answer.
         (
@@ -286,7 +289,7 @@ async fn an_address_an_attempt_did_not_read_costs_no_scout_its_role() {
     }
 }
 
-/// A persona may scout a site again once `robots.scout_quarantine` is over:
+/// A persona may scout a site again once `egress.scout_quarantine` is over:
 /// what it read before that takes no role from it.
 #[tokio::test(start_paused = true)]
 async fn a_page_read_before_the_quarantine_costs_no_scout_its_role() {
@@ -408,7 +411,7 @@ async fn a_flow_that_read_nothing_of_the_site_leaves_its_scout() {
 /// A site a step of the flow names was counted when the flow began.
 #[tokio::test(start_paused = true)]
 async fn a_site_a_flows_step_names_is_counted_once() {
-    let mut world = World::new(1, LOOSE);
+    let mut world = World::new(1, SITES);
     let page = json!({ "final_url": ELSEWHERE, "documents": [START, ELSEWHERE] });
     flow(&world, &[START, ELSEWHERE], &page, Vec::new()).await;
     assert_eq!(counted(&world), 1);
@@ -421,9 +424,7 @@ async fn a_site_a_flows_step_names_is_counted_once() {
 /// With `away`, the flow's attempt cannot be stored at first and its next
 /// try takes until that visit is under way.
 async fn next_visit_after(output: AttemptOutput, away: bool) -> impl PartialEq + std::fmt::Debug {
-    const PACED: &str = "defaults: { pacing: human, active_hours: ignore }\n\
-                         domains:\n  free.example: { robots: ignore }\n  \
-                         other.example: { robots: ignore }\n";
+    const PACED: &str = "defaults: { pacing: human, active_hours: ignore }\ndomains: {}\n";
     let mut world = World::new(1, PACED);
     let now = world.now();
     world.backend.set_scout(OTHER, id(0), now).await.unwrap();

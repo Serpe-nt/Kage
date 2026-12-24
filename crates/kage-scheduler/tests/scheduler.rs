@@ -151,7 +151,6 @@ async fn a_turn_that_nobody_used_leaves_nothing_behind() {
             active_hours: work.active_hours,
             breaker_threshold: work.breaker_threshold,
             breaker_pause: work.breaker_pause,
-            gap_floor: None,
         };
         Work {
             legs: vec![later],
@@ -274,7 +273,6 @@ async fn a_request_whose_trial_another_server_took_does_not_leave() {
             active_hours: work.active_hours,
             breaker_threshold: work.breaker_threshold,
             breaker_pause: work.breaker_pause,
-            gap_floor: None,
         };
         Work {
             legs: vec![later],
@@ -470,7 +468,6 @@ async fn a_turn_that_nobody_used_begins_no_visit() {
         active_hours: work.active_hours,
         breaker_threshold: work.breaker_threshold,
         breaker_pause: work.breaker_pause,
-        gap_floor: None,
     };
     let flow = Work {
         legs: vec![later],
