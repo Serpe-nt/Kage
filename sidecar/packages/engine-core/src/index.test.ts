@@ -58,7 +58,13 @@ describe('createStubEngine', () => {
   it('answers not_implemented to everything that needs a browser', async () => {
     const engine = createStubEngine('firefox');
     for (const call of [
-      () => engine.generatePersona({ seed: SEED, claimed_os: 'linux', languages: ['en'] }),
+      () =>
+        engine.generatePersona({
+          seed: SEED,
+          claimed_os: 'linux',
+          languages: ['en'],
+          generator: 'camoufox-js',
+        }),
       () => engine.openContext({} as never),
       () => engine.upgradePersona({ fingerprint: {} }),
     ]) {

@@ -113,6 +113,9 @@ export interface EngineContext {
   close(): Promise<void>;
 }
 
+/** What a generator draws a device for: the request, whose choice of a generator is made by then. */
+export type DeviceRequest = Omit<GeneratePersonaRequest, 'generator'>;
+
 /**
  * What every engine package implements. The server only talks to this
  * interface, so both engines stay interchangeable behind one contract.
@@ -123,7 +126,7 @@ export interface Engine {
   generatePersona(request: GeneratePersonaRequest): Promise<GeneratePersonaResponse>;
   /**
    * Moves a stored fingerprint to the browser major the engine runs, as a
-   * browser's own update moves it (contract 1.4.0): deterministic, and a
+   * browser's own update moves it: deterministic, and a
    * document of that major comes back unchanged.
    */
   upgradePersona(request: UpgradePersonaRequest): Promise<UpgradePersonaResponse>;

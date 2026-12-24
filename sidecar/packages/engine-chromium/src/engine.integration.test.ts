@@ -183,6 +183,7 @@ beforeAll(async () => {
       seed: SEED,
       claimed_os: 'linux',
       languages: LANGUAGES,
+      generator: null,
       screen: SCREEN,
     })
   ).fingerprint as FingerprintDocument;
@@ -454,6 +455,7 @@ describe('a persona keeps its state and its values', () => {
       seed: SEED,
       claimed_os: 'linux',
       languages: LANGUAGES,
+      generator: null,
       screen: SCREEN,
     });
     expect(JSON.stringify(again.fingerprint)).toBe(JSON.stringify(linux));
@@ -712,6 +714,7 @@ describe('coherence (spec §6.2)', () => {
         seed: SEED,
         claimed_os: 'windows',
         languages: LANGUAGES,
+        generator: null,
         screen: SCREEN,
       })
     ).fingerprint as FingerprintDocument;
@@ -790,6 +793,7 @@ describe('coherence (spec §6.2)', () => {
         seed: SEED,
         claimed_os: 'windows',
         languages: LANGUAGES,
+        generator: null,
         screen: SCREEN,
       })
     ).fingerprint as FingerprintDocument;
@@ -826,7 +830,7 @@ describe('coherence (spec §6.2)', () => {
     expect(headerOf(asked[0], 'user-agent')).toContain('Windows NT 10.0');
     expect(headerOf(asked[1], 'user-agent')).toContain('Linux');
     expect(headerOf(asked[1], 'user-agent')).not.toContain('Windows');
-    expect(steps.flatMap((step) => step.opened_tabs ?? [])).toEqual([named('/opener/new')]);
+    expect(steps.flatMap((step) => step.opened_tabs)).toEqual([named('/opener/new')]);
     expect(steps.map((step) => [step.action, step.ok, step.error])).toEqual(
       ['goto', 'wait_for', 'click', 'wait_for', 'click'].map((action) => [action, true, null]),
     );
@@ -835,7 +839,12 @@ describe('coherence (spec §6.2)', () => {
 
   it('refuses another operating system while such claims are off', async () => {
     const refused: unknown = await engine
-      .generatePersona({ seed: SEED, claimed_os: 'windows', languages: LANGUAGES })
+      .generatePersona({
+        seed: SEED,
+        claimed_os: 'windows',
+        languages: LANGUAGES,
+        generator: null,
+      })
       .catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(EngineError);
     expect((refused as EngineError).code).toBe('cross_os_claim_disabled');
@@ -845,6 +854,7 @@ describe('coherence (spec §6.2)', () => {
         seed: SEED,
         claimed_os: 'windows',
         languages: LANGUAGES,
+        generator: null,
         screen: SCREEN,
       })
     ).fingerprint as FingerprintDocument;
@@ -977,7 +987,7 @@ describe('how Chrome is started (ADR 0014)', () => {
         location: 'http://upgrade.example.com/landing',
       },
     ]);
-    expect(result.documents?.at(-1)).toBe('http://upgrade.example.com/landing');
+    expect(result.documents.at(-1)).toBe('http://upgrade.example.com/landing');
     expect(result.documents_truncated).toBe(false);
     // The names of the test world are never upgraded: Chrome leaves
     // non-unique names alone.
@@ -1323,7 +1333,7 @@ describe('the browser stays inside its limits', () => {
     expect(steps.map((step) => [step.action, step.error])).toEqual(
       actions.map((action) => [action.action, null]),
     );
-    return steps.flatMap((step) => step.opened_tabs ?? []);
+    return steps.flatMap((step) => step.opened_tabs);
   };
   const rest = (ms: number) => ({ action: 'wait_for', ms }) as const;
   const asked = async (start: string) =>
