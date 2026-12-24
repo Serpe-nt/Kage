@@ -105,6 +105,12 @@ version's date is the day, in UTC, its tag was made.
   before it as its `Referer`, as a browser does after a click. Both were
   so by default. A typed address still names none, and another origin is
   still told no more than the origin.
+- **A flow's `press` takes the keys a page hears, and no others.** `F1`,
+  `F3`, `F6`, `F7`, `F10`, `F11`, `F12` and `ContextMenu`, whatever is
+  held with them, `Alt` with nothing after it, and `Tab` with `Control`
+  are the browser's own. A flow that presses one is refused with
+  `validation_failed`, which names the step; with `human: false` too
+  (spec §10.5).
 
 ### Added
 

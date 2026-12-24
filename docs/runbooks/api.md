@@ -913,6 +913,10 @@ A flow is a script of steps in one browser, by one persona:
   (`click`, `hover`, `type`, `press`, `scroll`, `select`, `back`); `goto`
   and the steps that only read (`wait_for`, `assert`, `extract`,
   `screenshot`, `pdf`) take none (jobs-09).
+- `press` takes the keys a page hears. The keys the browser takes for
+  itself are refused with `validation_failed`, which names the step: `F1`,
+  `F3`, `F6`, `F7`, `F10`, `F11`, `F12` and `ContextMenu`, whatever is
+  held with them, `Alt` with nothing after it, and `Tab` with `Control`.
 - A `wait_for` of `ms` is done only when all of it was waited: one longer
   than its step's `timeout_ms`, or than what is left of the flow's
   `timeout_ms`, fails the step at once (jobs-11).
