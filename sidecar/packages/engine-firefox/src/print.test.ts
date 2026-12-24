@@ -250,6 +250,15 @@ describe('whose print a PDF is (F262)', () => {
     expect(presses()).toBe(0);
   });
 
+  it('counts what went by before it as its own time', async () => {
+    const { browser, printer } = printing([PAGE]);
+    browser.begins({ data: 'the page before', after: 0, fileAfter: 60_000 });
+    await browser.wait(50);
+    const print = withInputGrant(new InputGrant(), () => printer.print(4000));
+    await expect(print).rejects.toThrow('has not come to its file');
+    expect(browser.now()).toBeLessThanOrEqual(50 + 14_000);
+  });
+
   it('waits 2 s and no longer where a file is there that no document told of', async () => {
     const { browser, printer, presses } = printing([PAGE]);
     browser.begins({ data: 'the page before', after: 0, of: 'unheard' });

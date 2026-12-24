@@ -225,8 +225,10 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
       cacheEntries: path.join(root, 'entries'),
       bodies: {
         want: () => undefined,
+        visits: () => undefined,
         hear: () => undefined,
         read: () => Promise.resolve(null),
+        apart: <T>(work: () => Promise<T>) => work(),
         close: () => undefined,
       },
       browserVersion: '156.0.1',

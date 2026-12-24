@@ -5,7 +5,7 @@ import { Turns, type DriverMessage, type EngineLog, type ReadBody } from '@kage/
 import type { Frame, Page, Request, Response } from 'playwright-core';
 
 import { AnswerLog } from './answer-log.js';
-import type { BodyGuard } from './body-guard.js';
+import type { BodyGuard, DoubtedSites } from './body-guard.js';
 import {
   answerEntry,
   answerKeys,
@@ -62,6 +62,12 @@ const SURE_MS = 100;
 
 /** The most addresses asked with `OPTIONS` that are kept of a browser: no size is known after that. */
 const UNTOLD_KEPT = 65_536;
+
+/** The most watched bodies of one browser under way at once: a picture of its page takes the room of all. */
+const WATCHED = 64;
+
+/** How long a picture waits for the watched bodies under way. */
+const PICTURE_WAIT_MS = 3_000;
 
 /** How much longer a size is waited for where the entry of the answer is there already. */
 const SIZE_LEFT_MS = 500;
@@ -205,6 +211,8 @@ export interface BoundedBodiesParts {
   readonly turns: Turns;
   /** Watches the browser's memory while its driver unpacks a body whose size the browser told. */
   readonly guard: Pick<BodyGuard, 'during'>;
+  /** The sites where that ended a browser of the sidecar: a size told there is not believed. */
+  readonly doubted: DoubtedSites;
   readonly log: EngineLog;
   readonly limits?: BodyLimits;
   /** How long the page is asked for a size, where not {@link SIZE_MS}. */
@@ -242,9 +250,13 @@ export class BoundedBodies {
   private untold: Set<string> | null = new Set();
   /** One body of this browser at a time stands in the line of all browsers. */
   private readonly own: Turns;
+  /** Bodies the guard watches, and pictures, which take as much memory: never both. */
+  private readonly watched = new Turns(WATCHED, TURN_HOLD_MS);
   private readonly limits: BodyLimits;
   private readonly sizeMs: number;
   private wanted = false;
+  /** The hosts of the addresses the running request names. */
+  private visited: readonly string[] = [];
 
   constructor(private readonly parts: BoundedBodiesParts) {
     this.limits = parts.limits ?? BODY_LIMITS;
@@ -275,6 +287,11 @@ export class BoundedBodies {
         this.untold = null;
       }
     }
+  }
+
+  /** Hears which addresses the request that begins now goes to, whatever they lead to. */
+  visits(addresses: readonly string[]): void {
+    this.visited = addresses.flatMap(hostOf);
   }
 
   /**
@@ -335,6 +352,21 @@ export class BoundedBodies {
     });
   }
 
+  /**
+   * Has the browser draw its page for `work`, while its driver begins no body
+   * the guard watches: what the picture takes is not the body's. It waits for
+   * those under way, but not for long, and keeps its place before later ones.
+   */
+  async apart<T>(work: () => Promise<T>): Promise<T> {
+    const turn = this.watched.take(WATCHED, this.closing.signal);
+    try {
+      await until(turn, AbortSignal.timeout(PICTURE_WAIT_MS));
+      return await work();
+    } finally {
+      void turn.then((giveBack) => giveBack?.());
+    }
+  }
+
   /** Ends every wait: the browser is closed. */
   close(): void {
     this.closing.abort();
@@ -372,11 +404,19 @@ export class BoundedBodies {
     }
     const signal = AbortSignal.any([wanted, AbortSignal.timeout(READ_MS)]);
     const codings = codingsOf(named.join(','));
+    const sites = [
+      ...this.visited,
+      ...(frame === null ? [] : hostOf(frame.page().mainFrame().url())),
+    ];
     // The driver's own body, `weight` bytes unpacked at most, once it is its turn.
     const ask = async (weight: number, known: number | null = null): Promise<ReadBody | null> => {
+      if (known !== null) {
+        // Not in its turn, which other browsers wait for.
+        (await this.watched.take(1, signal))?.();
+      }
       const body = await this.inTurn(weight, signal, () =>
         // A page has a say in the size the browser tells, and in no other.
-        known === null ? response.body() : this.parts.guard.during(known, () => response.body()),
+        known === null ? response.body() : this.watch(response, known, sites, signal),
       );
       if (body === null && !isOver()) {
         this.leftOut(packed, known);
@@ -409,9 +449,11 @@ export class BoundedBodies {
       const sizing =
         named.length === 0
           ? Promise.resolve(sent)
-          : isDocument
-            ? this.documentSize(frame, response, sent, signal)
-            : this.answerSize(frame, document, request, sent, signal);
+          : this.parts.doubted.hasOneOf(sites)
+            ? Promise.resolve(null)
+            : isDocument
+              ? this.documentSize(frame, response, sent, signal)
+              : this.answerSize(frame, document, request, sent, signal);
       const entryNow = this.entryOf(response, frame, sent);
       const finding =
         entryNow === null
@@ -453,6 +495,33 @@ export class BoundedBodies {
       this.leftOut(packed, size);
     }
     return null;
+  }
+
+  /**
+   * The driver's own body, `known` bytes by what the browser told, with an eye
+   * on its memory; `null` where a picture of the page took too long, or
+   * another browser was ended for the site meanwhile.
+   */
+  private async watch(
+    response: Response,
+    known: number,
+    sites: readonly string[],
+    signal: AbortSignal,
+  ): Promise<Buffer | null> {
+    const giveBack = await this.watched.take(1, signal);
+    try {
+      return giveBack === null || this.parts.doubted.hasOneOf(sites)
+        ? null
+        : await this.parts.guard.during(
+            known,
+            () => response.body(),
+            () => {
+              this.parts.doubted.add(sites);
+            },
+          );
+    } finally {
+      giveBack?.();
+    }
   }
 
   private leftOut(packed: number | null, size: number | null): void {
@@ -738,6 +807,10 @@ async function lengthOf(request: Request): Promise<number | null> {
 
 /** An address as it is kept: a page may make it as long as it likes. */
 const digest = (address: string) => createHash('sha256').update(address).digest('base64');
+
+/** The host of an address, where it has one. */
+const hostOf = (address: string) =>
+  URL.canParse(address) ? [new URL(address).hostname].filter((host) => host !== '') : [];
 
 const originOf = (address: string) => (URL.canParse(address) ? new URL(address).origin : null);
 
