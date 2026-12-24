@@ -1458,7 +1458,7 @@ the sessions of `pg_stat_activity` that wait.
 The renewals of the jobs' leases take one more connection, one after the other;
 one that waits a sixtieth of `jobs.lease` for a lock (100 ms at least, 2 s at
 most) is given up and made again (`a job's lease could not be renewed` in the
-log). A lease that runs out so costs nothing: the server claims no job it works
+log, once until it is renewed). A lease that runs out so costs nothing: the server claims no job it works
 itself, and the next server claims only once this one is gone.
 
 With 1 or 2 connections there are not two to leave free: with 1, a

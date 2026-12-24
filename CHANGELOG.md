@@ -329,8 +329,8 @@ version's date is the day, in UTC, its tag was made.
   nor the `202` of `POST /v1/fetch`. The others wait their turn, however long,
   and the log says when that begins and ends. The renewals go one at a time
   and give up after a sixtieth of `jobs.lease` behind a lock (2 s at most), to
-  be made again a little later: a cancel of a job whose writes wait may be
-  seen that much later. With `database.max_connections` of 1 or 2 there are
+  be made again a little later: a cancel may be seen that much later, also of
+  another job when the writes of many wait. With `database.max_connections` of 1 or 2 there are
   not two to leave free: one connection is for these writes.
 - **A persona no longer waits for the record of its flow (F398).** With
   `attempts` locked, the write of a finished flow was tried up to four times

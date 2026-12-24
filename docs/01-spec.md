@@ -5849,13 +5849,15 @@ open items a job may have). Three kinds of work have limits of their own:
   (`requests`, `attempts`, `results`, `artifacts`, webhook events and all of a
   job but its creation), hold at most four of the seven. The rest is for what
   others wait for: what an attempt says of its persona and its site, since the
-  persona is held until it is written (F398), a site's scout and
-  `robots.txt`, and the job a fetch is carried on as, whose caller waits for
+  persona is held until it is written (F398), a site's scout and what its
+  `robots.txt` said (the attempt that asked for it is a record), and the job a fetch is carried on as, whose caller waits for
   the `202`. With a pool of 3 or less both share one place. A write takes a
   place of the share before it takes a connection and keeps it until the
-  database is done with it, also when nobody waits for the write any more. It
-  waits for a place without a limit, `database.connect_timeout` does not count
-  there, and its 10 minutes begin after that. The log has a warning when the first has waited 5 s for a
+  database is done with its statement, also when nobody waits for the write any
+  more. It waits for a place without a limit, and for its connection as long as
+  others hold them all (what has no place is cut after 30 s);
+  `database.connect_timeout` counts only where the database cannot be reached.
+  Its 10 minutes begin after that. The log has a warning when the first has waited 5 s for a
   place and a line when none waits any more, not one per write. The renewals
   of the jobs' leases go one at a time beside them, each with a sixtieth of
   the lease for a lock (`lock_timeout`), 100 ms at least and 2 s at most: a

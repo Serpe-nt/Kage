@@ -1456,6 +1456,7 @@ async fn keep_lease(
     let patience = (lease / 60).clamp(Duration::from_millis(100), Duration::from_secs(2));
     beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut told = false;
+    let mut failing = false;
     loop {
         tokio::select! {
             _ = beat.tick() => {}
@@ -1475,18 +1476,23 @@ async fn keep_lease(
             return;
         }
         let now = work.now();
-        match work
+        let renewed = work
             .state
             .store()
             .jobs()
             .renew(work.lease(), later(now, lease), patience)
-            .await
-        {
+            .await;
+        let failed_before = std::mem::replace(&mut failing, renewed.is_err());
+        match renewed {
             Ok(Some(job)) if job.cancel_requested => raise(&signal, Signal::Cancel),
             Ok(Some(_)) => {}
             Ok(None) => {
                 raise(&signal, Signal::Lost);
                 return;
+            }
+            // Behind a lock each renewal fails: said once, not at each beat.
+            Err(error) if failed_before => {
+                tracing::debug!(job = %work.job, %error, "a job's lease could not be renewed again");
             }
             Err(error) => {
                 tracing::warn!(job = %work.job, %error, "a job's lease could not be renewed");
