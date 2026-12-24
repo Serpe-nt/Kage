@@ -52,6 +52,7 @@ use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, ImageExt};
 use testcontainers_modules::postgres::Postgres;
 use tokio::sync::oneshot;
+use url::Url;
 use wiremock::matchers::any;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
@@ -415,6 +416,9 @@ impl SidecarResponder {
         page["url"] = json!(url);
         page["final_url"] = json!(url);
         page["redirects"] = json!([]);
+        page["documents"] = json!([]);
+        page["documents_unanswered"] = json!([]);
+        page["documents_truncated"] = json!(false);
         page["status"] = json!(200);
         page["error"] = Value::Null;
         page["headers"] = json!([{ "name": "content-type", "value": "text/html; charset=utf-8" }]);
@@ -460,17 +464,45 @@ impl SidecarResponder {
         }
     }
 
-    /// What a browser with one tab says of a navigation's behavior (the
-    /// contract since 1.3.0): how it arrived, the patience it was given
-    /// and where its scrolling ended. A link on a page the persona has been
-    /// reading is clicked when the tab holds that page, the open one or at
-    /// most `max_backs` before it; else the address is typed, and the report
-    /// says how far the persona went back where it found the page and not
-    /// the link.
+    /// The documents a tab went through that was led to its page by redirects
+    /// alone, or by the script that brought it to the address it shows: what
+    /// a page says of a test that names none.
+    fn went_through(page: &Value) -> Vec<String> {
+        let web = |url: &Url| matches!(url.scheme(), "http" | "https");
+        let mut asked = Vec::new();
+        asked.extend(page["url"].as_str().and_then(|url| Url::parse(url).ok()));
+        for hop in page["redirects"].as_array().into_iter().flatten() {
+            let from = hop["url"].as_str().and_then(|url| Url::parse(url).ok());
+            let to = from
+                .as_ref()
+                .zip(hop["location"].as_str())
+                .and_then(|(from, to)| from.join(to).ok());
+            asked.extend(from.into_iter().chain(to));
+        }
+        // The tab of an answer with no page stays where it was.
+        if page["error"]["code"] != "aborted" {
+            asked.extend(
+                page["final_url"]
+                    .as_str()
+                    .and_then(|url| Url::parse(url).ok()),
+            );
+        }
+        asked.iter_mut().for_each(|url| url.set_fragment(None));
+        asked.retain(web);
+        asked.dedup();
+        asked.iter().map(Url::to_string).collect()
+    }
+
+    /// What a browser with one tab says of a navigation's behavior: how it
+    /// arrived, the patience it was given and where its scrolling ended. A
+    /// link on a page the persona has been reading is clicked when the tab
+    /// holds that page, the open one or at most `max_backs` before it; else
+    /// the address is typed, and the report says how far the persona went
+    /// back where it found the page and not the link.
     fn behave(state: &mut SidecarState, context: &str, asked: &Value, page: &mut Value) {
         let behavior = &asked["behavior"];
         let url = asked["url"].as_str().unwrap_or_default().to_owned();
-        // The tab the navigation names (contract 1.7.0, F96): the open tab
+        // The tab the navigation names (F96): the open tab
         // goes on only under the name it was last used under; any other
         // name, or none, starts a fresh tab that holds nothing.
         let named = asked["tab"].as_str().map(str::to_owned);
@@ -482,8 +514,8 @@ impl SidecarResponder {
         // A consent dialog is answered only where the navigation asked
         // (F89): the lab's pages show one, which the persona refuses or
         // accepts as asked.
-        if let Some(kept) = page["behavior"].as_object_mut() {
-            kept.remove("consent");
+        if page["behavior"].is_object() {
+            page["behavior"]["consent"] = Value::Null;
         }
         if let Some(answer) = behavior["consent"]["answer"].as_str() {
             page["behavior"]["consent"] = json!({
@@ -564,7 +596,13 @@ impl SidecarResponder {
             .next_pages
             .pop_front()
             .or_else(|| state.pages.get(&url).cloned());
+        let named = over
+            .as_ref()
+            .is_some_and(|over| over["documents"].is_array());
         Self::lay(&mut page, over);
+        if !named {
+            page["documents"] = json!(Self::went_through(&page));
+        }
         Self::cut_file(&body, &mut page);
         if page["error"]["code"] == "aborted" {
             // A file, or an answer with no content: the tab stays on its page.
@@ -1297,8 +1335,8 @@ impl Lab {
     }
 
     /// A URL of the site.
-    pub fn url(path: &str) -> url::Url {
-        url::Url::parse(&format!("http://{SITE}{path}")).unwrap()
+    pub fn url(path: &str) -> Url {
+        Url::parse(&format!("http://{SITE}{path}")).unwrap()
     }
 
     /// The requests the site received for a path, in order.

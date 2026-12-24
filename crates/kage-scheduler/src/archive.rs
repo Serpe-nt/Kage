@@ -439,7 +439,7 @@ impl Archive for StoreArchive {
             // A file the browser saved stands where the document would, so
             // whoever asked for either gets it (F225).
             let keep = Keep {
-                raw: (keep.raw && !output.withholds_file()) || (keep.dom && output.brought_file()),
+                raw: keep.raw || (keep.dom && output.saved_file()),
                 ..keep
             };
             return self.keep_page(request, keep, page, now).await;

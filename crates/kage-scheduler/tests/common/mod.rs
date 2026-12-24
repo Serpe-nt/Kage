@@ -200,6 +200,9 @@ fn page(url: &str, status: u16, content_type: &str, over: &serde_json::Value) ->
     page["url"] = serde_json::json!(url);
     page["final_url"] = serde_json::json!(url);
     page["redirects"] = serde_json::json!([]);
+    page["documents"] = serde_json::json!([]);
+    page["documents_unanswered"] = serde_json::json!([]);
+    page["documents_truncated"] = serde_json::json!(false);
     page["status"] = serde_json::json!(status);
     page["error"] = serde_json::Value::Null;
     page["headers"] = serde_json::json!([{ "name": "content-type", "value": content_type }]);

@@ -50,6 +50,7 @@ fn page(status: i64) -> PageResult {
     page.status = Some(status);
     page.headers = Vec::new();
     "https://news.example/".clone_into(&mut page.final_url);
+    page.documents = Vec::new();
     page.challenge.interstitial = false;
     page.challenge.resolved = None;
     page.challenge.marker = None;

@@ -199,8 +199,7 @@ pub fn no_document(page: &PageResult) -> Option<NoDocument> {
     if message.contains("the tab closed") || message.contains("has been closed") {
         return None;
     }
-    // The sidecar says so itself since contract 1.13.0 (F225); what follows
-    // is how one of before told.
+    // A file the browser saved, by an address or by a click (F120, F225).
     if page.download.is_some() {
         return Some(NoDocument::File);
     }
@@ -208,32 +207,7 @@ pub fn no_document(page: &PageResult) -> Option<NoDocument> {
     // at a `204`, and its engine reports the wire's `304`: the site's
     // answer with no page, as Camoufox reports it and as at level 0 (QA
     // round three, class-02).
-    if matches!(page.status, Some(204 | 205 | 304)) {
-        return Some(NoDocument::Empty);
-    }
-    let attachment = page.headers.iter().any(|header| {
-        header.name.eq_ignore_ascii_case("content-disposition")
-            && header
-                .value
-                .trim_start()
-                .get(..10)
-                .is_some_and(|start| start.eq_ignore_ascii_case("attachment"))
-    });
-    // A load the browser turned into a download says so, in the driver's
-    // words (a typed address, F120).
-    let said = message.contains("download is starting");
-    // The sidecar's signature of a click the browser answered by saving a
-    // file: no status, no entry report, the click made (`NoPage`).
-    let clicked_to_nothing = page.status.is_none()
-        && page
-            .behavior
-            .as_ref()
-            .is_some_and(|behavior| behavior.clicks >= 1 && behavior.entry.is_none());
-    // A typed address answered with a file says so by its answer, whatever
-    // document the tab still shows from before (and Firefox may hand over
-    // the file's bytes: they are the file's). A click says so only by the
-    // sidecar's signature, with nothing read.
-    (attachment || said || (clicked_to_nothing && read_nothing(page))).then_some(NoDocument::File)
+    matches!(page.status, Some(204 | 205 | 304)).then_some(NoDocument::Empty)
 }
 
 /// Whether a failed navigation ended at the site's own error answer: an
@@ -796,9 +770,9 @@ mod tests {
         assert!(!read_nothing(&shown));
     }
 
-    /// F225: the sidecar names the file a browser saved (1.13.0), a click's
-    /// too, whose bytes came with it and whose entry is reported. Its bytes
-    /// are no page: a file that reads like a wall is none.
+    /// F225: the sidecar names the file a browser saved, a click's too, whose
+    /// bytes came with it and whose entry is reported. Its bytes are no page:
+    /// a file that reads like a wall is none.
     #[test]
     fn a_file_the_sidecar_names_is_the_answer_whatever_it_holds() {
         let mut named = page();
@@ -854,29 +828,16 @@ mod tests {
             assert!(!verdict.retryable, "{status}");
             assert_eq!(verdict.evidence, ["failure:no_content"]);
         }
-        // A file to save from a typed address: the answer said so.
-        let mut typed = aborted(Some(200));
-        typed.dom_html = None;
-        typed.raw_body = None;
-        typed.headers = vec![kage_browser::contract::Header {
-            name: "Content-Disposition".to_owned(),
-            value: "Attachment; filename=\"x.bin\"".to_owned(),
-        }];
-        assert_eq!(no_document(&typed), Some(NoDocument::File));
-        // A typed address the browser turned into a download, which says so
-        // in the driver's words and nothing else: no status, no headers.
-        let mut starting = aborted(None);
-        starting.dom_html = None;
-        starting.raw_body = None;
-        if let Some(error) = starting.error.as_mut() {
-            error.message = "page.goto: Download is starting".to_owned();
-        }
-        if let Some(behavior) = starting.behavior.as_mut() {
-            behavior.clicks = 0;
-        }
-        assert_eq!(no_document(&starting), Some(NoDocument::File));
-        // A click the browser answered by saving a file: the sidecar's
-        // signature, no status and no entry report after a click.
+        // A file the browser saved, whatever the tab still shows from before.
+        let mut saved = aborted(Some(200));
+        saved.raw_body = None;
+        saved.download = serde_json::from_value(serde_json::json!({ "file_name": "x.bin" })).ok();
+        assert_eq!(no_document(&saved), Some(NoDocument::File));
+        assert_eq!(page_failure(&saved), None);
+        // Anything else broken off stays a failure: a click that led to
+        // nothing, an entry that found no link, a page that closed with a
+        // status. The sidecar names a file where there is one, so nothing is
+        // guessed from a header or from words.
         let mut clicked = aborted(None);
         clicked.dom_html = None;
         clicked.raw_body = None;
@@ -884,37 +845,23 @@ mod tests {
             behavior.entry = None;
             behavior.clicks = 1;
         }
-        assert_eq!(no_document(&clicked), Some(NoDocument::File));
-        assert_eq!(page_failure(&clicked), None);
-        let verdict = judged(&clicked, None);
-        assert_eq!((verdict.outcome, verdict.retryable), (Outcome::Ok, false));
-        assert_eq!(verdict.evidence, ["failure:download"]);
-        // A typed file whose tab still shows the page before, and one whose
-        // bytes the browser handed over (Firefox): files all the same.
-        let mut stale = typed.clone();
-        stale.dom_html = Some("<html><body>the page before</body></html>".to_owned());
-        assert_eq!(no_document(&stale), Some(NoDocument::File));
-        stale.raw_body = page().raw_body.or_else(|| {
-            serde_json::from_value(serde_json::json!({
-                "data": "H4sI", "encoding": "base64", "bytes": 3, "truncated": false,
-            }))
-            .ok()
-        });
-        assert_eq!(no_document(&stale), Some(NoDocument::File));
-        // Anything else broken off stays a failure: an entry that found no
-        // link (its report says so), a click of which a page was read, a
-        // page that closed with a status.
-        let mut entered = clicked.clone();
-        entered.behavior = page().behavior;
-        assert_eq!(no_document(&entered), None);
-        let mut read = clicked.clone();
-        read.dom_html = Some("<html></html>".to_owned());
-        assert_eq!(no_document(&read), None);
-        assert_eq!(no_document(&aborted(Some(200))), None);
-        assert_eq!(
-            page_failure(&aborted(Some(200))).map(|failure| failure.reason),
-            Some("aborted")
-        );
+        let mut worded = aborted(Some(200));
+        worded.dom_html = None;
+        worded.raw_body = None;
+        worded.headers = vec![kage_browser::contract::Header {
+            name: "Content-Disposition".to_owned(),
+            value: "attachment; filename=\"x.bin\"".to_owned(),
+        }];
+        if let Some(error) = worded.error.as_mut() {
+            error.message = "page.goto: Download is starting".to_owned();
+        }
+        for broken in [&clicked, &worded, &aborted(Some(200))] {
+            assert_eq!(no_document(broken), None);
+            assert_eq!(
+                page_failure(broken).map(|failure| failure.reason),
+                Some("aborted")
+            );
+        }
         let mut loaded = page();
         loaded.status = Some(204);
         assert_eq!(no_document(&loaded), None);
@@ -924,7 +871,7 @@ mod tests {
             "the tab closed: the page could not be read",
             "page.goto: Target page, context or browser has been closed",
         ] {
-            for mut closed in [aborted(Some(304)), clicked.clone(), typed.clone()] {
+            for mut closed in [aborted(Some(304)), clicked.clone(), saved.clone()] {
                 if let Some(error) = closed.error.as_mut() {
                     error.message = message.to_owned();
                 }
