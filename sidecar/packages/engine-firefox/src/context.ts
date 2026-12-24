@@ -245,6 +245,8 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   private current: Page;
   private input: Promise<X11Input> | null = null;
   private closed = false;
+  /** Whether the browser ended, by itself or as it was closed (F336). */
+  browserEnded = false;
   /** The tabs this context closed before their first document began, as the driver keeps them (F280). */
   private readonly closedTabs = new WeakSet<object>();
   /** The tabs and windows the persona went back from (F282). */
@@ -301,6 +303,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     // request gets another, as Chromium's does. This is the reason, though
     // the driver tells of the tabs first and one was given for them.
     const ended = () => {
+      this.browserEnded = true;
       if (!this.closed) {
         this.spent = 'the browser ended';
       }
@@ -1091,6 +1094,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
       return;
     }
     this.closed = true;
+    this.browserEnded = true;
     this.printer?.close();
     this.watch?.end();
     // The windows go now: none of them is to have the focus.

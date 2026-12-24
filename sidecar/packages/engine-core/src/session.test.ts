@@ -279,6 +279,8 @@ interface Tabs {
   reports: (event: string, value: unknown) => void;
   /** Every stop of what the open tab loads, and whether it was of a load that failed (F261). */
   readonly stops: boolean[];
+  /** Whether the browser ended, as its driver tells (F336). */
+  ended: boolean;
   /** What the browser does when it is told to stop; answers at once unless a test says. */
   stop: () => Promise<void>;
   /** What the browser names a document's request that failed by; `null` for no name. */
@@ -409,6 +411,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     },
     reports: () => undefined,
     stops: [],
+    ended: false,
     stop: () => Promise.resolve(),
     failure: null,
     reads: [],
@@ -1389,6 +1392,9 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     },
     get readsWaitForCommit() {
       return tabs.readsWait;
+    },
+    get browserEnded() {
+      return tabs.ended;
     },
     classifyError: (thrown) => {
       const message = String(thrown);
@@ -4508,6 +4514,93 @@ describe('a page that stops answering (F103)', () => {
     const next = await navigate(on, site('/after'));
     expect(tabs.fresh).toBe(1);
     expect(next.error).toBeNull();
+  });
+
+  it.each([
+    ['the tab alone went', null, /^tab_closed: /],
+    // As Firefox does whose only tab a page closed.
+    ['the browser quit after its tab', 60, /^tab_closed: /],
+    ['the browser went with its tab', 0, /^browser_ended: /],
+  ])(
+    'ends a flow with why its page was gone, where %s (F336)',
+    async (_what, browserAfter, says) => {
+      const run = async (after: readonly FlowRequest['actions'][number][]) => {
+        const { session: on, tabs } = session(1000);
+        tabs.bare = true;
+        const actions = [{ action: 'goto', url: site('/a') } as const, ...after];
+        const events: FlowEvent[] = [];
+        await on.flow({ actions, capture }, env, (event) => {
+          events.push(event);
+          if (event.type === 'step' && event.index === 0) {
+            tabs.reports('close', undefined);
+            if (browserAfter !== null) {
+              setTimeout(() => {
+                tabs.ended = true;
+              }, browserAfter);
+            }
+          }
+        });
+        return events;
+      };
+      // In a wait, which said that no element came within its time.
+      const cut = await run([{ action: 'wait_for', selector: '#next', timeout_ms: 100 }]);
+      expect(cut).toMatchObject([
+        { ok: true },
+        { ok: false, error: expect.stringMatching(says) as string },
+        {
+          type: 'final',
+          ok: false,
+          result: {
+            dom_html: null,
+            error: { code: 'aborted', message: expect.stringMatching(says) as string },
+          },
+        },
+      ]);
+      // After every step succeeded, only the last page can say so.
+      expect(await run([])).toMatchObject([
+        { ok: true, error: null },
+        {
+          ok: true,
+          result: { error: { code: 'aborted', message: expect.stringMatching(says) as string } },
+        },
+      ]);
+    },
+  );
+
+  it('knows a browser that ended though nobody heard its tab close (F336)', async () => {
+    // As its tab opened, before the session listened to it.
+    const { session: on, tabs } = session(1000);
+    tabs.bare = true;
+    tabs.ended = true;
+    const events: FlowEvent[] = [];
+    const actions = [{ action: 'wait_for', selector: '#next', timeout_ms: 20 }] as const;
+    await on.flow({ actions: [...actions], capture }, env, (event) => events.push(event));
+    expect(events[0]).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/^browser_ended: /) as string,
+    });
+  });
+
+  it('ends a flow whose renderer crashed with that, not with the time its step had (F336)', async () => {
+    const { session: on, tabs } = session(1000);
+    tabs.bare = true;
+    const crashed = 'the renderer of the page crashed: the page could not be read';
+    const events: FlowEvent[] = [];
+    const actions = [
+      { action: 'goto', url: site('/a') },
+      { action: 'wait_for', selector: '#next', timeout_ms: 20 },
+    ] as const;
+    await on.flow({ actions: [...actions], capture }, env, (event) => {
+      events.push(event);
+      if (event.type === 'step' && event.index === 0) {
+        tabs.reports('crash', undefined);
+      }
+    });
+    expect(events).toMatchObject([
+      { ok: true },
+      { ok: false, error: crashed },
+      { ok: false, result: { error: { code: 'navigation_failed', message: crashed } } },
+    ]);
   });
 
   it('ends a flow on a page that stopped answering with the step that met it', async () => {

@@ -280,6 +280,11 @@ export interface DriverTab {
 export interface SessionDriver {
   readonly page: DriverPage;
   /**
+   * Whether the browser of the context ended, by itself or as it was
+   * closed; its tabs are gone with it (F336).
+   */
+  readonly browserEnded: boolean;
+  /**
    * Whether a read of the tab waits, while the tab waits for a new document
    * of its main frame, until that document comes (Chrome: its reads go to
    * the document the tab will show). An engine whose reads are answered by
@@ -696,6 +701,23 @@ const CLICK_NAVIGATION_MS = 15_000;
  * driver that reports the two the other way round.
  */
 const RESPONSE_GRACE_MS = 200;
+
+/**
+ * How soon after its tab a browser that ended is told of: the driver tells
+ * of both in one moment, the tab first (0 to 1 ms on Chrome 155 and Camoufox
+ * 156 as their process was killed). A Firefox whose only tab a page closed
+ * quits as well, but later (57 to 574 ms): there the tab closed first. A
+ * sidecar held up for as long hears of both at once and takes the tab's
+ * close for the browser's end; what the flow did is not done twice then
+ * either.
+ */
+const BROWSER_END_MS = 20;
+/** How the page of a tab that closed is reported, by itself or with its browser. */
+const TAB_CLOSED = 'the tab closed: the page could not be read';
+/** Why a flow stopped whose browser ended, for Kage to read. */
+const BROWSER_ENDED = 'browser_ended: the browser ended, and the tab closed with it';
+/** How a page whose renderer crashed is reported. */
+const RENDERER_CRASHED = 'the renderer of the page crashed: the page could not be read';
 
 /** How long the driver may take to name a file it said the browser begins to save (F225). */
 const FILE_NAMED_MS = 2000;
@@ -1780,6 +1802,8 @@ export class PageSession {
    * read of it fails at once, and the next request takes a fresh tab.
    */
   private unanswering: Unanswering | null = null;
+  /** What took the open tab away, once it closed ({@link PageSession.whatWent}). */
+  private gone: Promise<string> | null = null;
   /**
    * The navigation that was answered and whose document the tab neither
    * shows nor has to its end (F261): Firefox names an answer before it has
@@ -2741,7 +2765,7 @@ export class PageSession {
         if (live()) {
           this.stopAnswering({
             code: 'navigation_failed',
-            message: 'the renderer of the page crashed: the page could not be read',
+            message: RENDERER_CRASHED,
           });
         }
       }),
@@ -2754,8 +2778,9 @@ export class PageSession {
         if (live()) {
           this.stopAnswering({
             code: 'aborted',
-            message: 'the tab closed: the page could not be read',
+            message: TAB_CLOSED,
           });
+          this.gone = this.whatWent();
         }
       }),
     );
@@ -2897,6 +2922,39 @@ export class PageSession {
     for (const cut of [...this.reading.keys()]) {
       cut(new PageUnanswering(this.unanswering.message));
     }
+  }
+
+  /**
+   * What took the open tab away, asked as it closes (F336), in the words a
+   * flow reports and Kage reads.
+   */
+  private async whatWent(): Promise<string> {
+    const { driver } = this.parts;
+    await sleep(BROWSER_END_MS);
+    return driver.browserEnded
+      ? BROWSER_ENDED
+      : 'tab_closed: the tab closed before the flow was done';
+  }
+
+  /**
+   * Why the open tab is there no more; `null` while it is, its renderer
+   * crashed or not. A browser that ended as the tab opened closed it before
+   * anybody listened to it.
+   */
+  private async tabGone(): Promise<string | null> {
+    if (this.unanswering === null) {
+      return this.parts.driver.browserEnded ? BROWSER_ENDED : null;
+    }
+    return this.unanswering.message === TAB_CLOSED ? this.gone : null;
+  }
+
+  /** The last page of a flow, which says why its tab was gone before it was read (F336). */
+  private async withTabGone(result: PageResult): Promise<PageResult> {
+    if (result.error?.message !== TAB_CLOSED) {
+      return result;
+    }
+    const message = (await this.tabGone()) ?? TAB_CLOSED;
+    return { ...result, error: { ...result.error, message } };
   }
 
   /**
@@ -3420,6 +3478,7 @@ export class PageSession {
         cut(new PageUnanswering('the tab was replaced'));
       }
       this.unanswering = null;
+      this.gone = null;
       this.sending = null;
       this.unshown = null;
       this.waitedFor = null;
@@ -6789,6 +6848,9 @@ export class PageSession {
         const why = this.waitingOn(true) ?? this.stopWaiting(pending);
         return `${why.code}: ${why.message}`;
       },
+      tabGone: () => this.tabGone(),
+      crashed: () =>
+        this.unanswering?.message === RENDERER_CRASHED ? this.unanswering.message : null,
       stepFailed: (error) => {
         // Only a step that failed by that timeout names its address: one a
         // read of the session's own met, and passed on from, names nothing.
@@ -6811,7 +6873,9 @@ export class PageSession {
       }
       // A PDF the browser could not print takes nothing else of the final
       // page with it (the review of #116).
-      const result = await snapshot(request.capture, null, { failed: !outcome.ok });
+      const result = await this.withTabGone(
+        await snapshot(request.capture, null, { failed: !outcome.ok }),
+      );
       // The tabs the flow's page opened end with the flow, before it is
       // reported done (F184).
       this.flowTabs = null;

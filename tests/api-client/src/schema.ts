@@ -2017,6 +2017,10 @@ export interface components {
              *     `cors_refused` (the site does not let the page's script send its
              *     request, or follow its redirect, to another origin, or a redirect
              *     leads a page on `https` to plain `http`),
+             *     `tab_closed` (a flow whose tab closed before it was done, as a page
+             *     can in Firefox: not tried again), `flow_interrupted` (a flow cut off
+             *     under it once it had acted on a page: not tried again, so that
+             *     nothing is sent twice), `browser_ended` (the same before it had),
              *     `timeout`, `interrupted`
              *     (the server stopped while the page was being read),
              *     `hop_exit_unavailable` (a level-0 redirect to another site whose own

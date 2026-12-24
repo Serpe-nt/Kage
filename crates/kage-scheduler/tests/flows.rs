@@ -17,6 +17,7 @@ use kage_core::domain::{Attempt, BreakerState, Level, Render};
 use kage_core::ids::{AttemptId, RequestId};
 use kage_core::outcome::{Block, BlockType, Outcome, Vendor};
 use kage_core::schedule::breaker::BreakerRules;
+use kage_core::schedule::politeness::Courtesy;
 use kage_core::schedule::queue::Priority;
 use kage_scheduler::pipeline::attempt_seed;
 use kage_scheduler::{
@@ -510,6 +511,22 @@ async fn a_flow_that_ran_and_has_no_result_is_not_run_again() {
             (broken, Some("too_many_redirects")),
             1,
         ),
+        // Its tab closed, or its browser ended once it had acted; where it
+        // had not, it is run again, below (F336).
+        (
+            broken,
+            Some("tab_closed"),
+            None,
+            (broken, Some("tab_closed")),
+            1,
+        ),
+        (
+            broken,
+            Some("flow_interrupted"),
+            None,
+            (broken, Some("flow_interrupted")),
+            1,
+        ),
         (
             Outcome::SsrfDenied,
             Some("ssrf_denied"),
@@ -531,7 +548,8 @@ async fn a_flow_that_ran_and_has_no_result_is_not_run_again() {
             (Outcome::Ok, None),
             2,
         ),
-        (Outcome::Captcha, None, captcha, (Outcome::Ok, None), 3),
+        (broken, Some("browser_ended"), None, (Outcome::Ok, None), 3),
+        (Outcome::Captcha, None, captcha, (Outcome::Ok, None), 4),
     ] {
         let id = RequestId::new();
         let store = lab.store();
@@ -810,6 +828,66 @@ async fn everything_a_flow_visited_passes_the_guard_or_nothing_of_it_is_kept() {
     assert_eq!(again.outcome, Outcome::SsrfDenied);
     assert_eq!(again.attempts.len(), 1);
     lab.shut_down().await;
+}
+
+#[tokio::test]
+async fn a_flow_whose_tab_went_away_runs_again_only_where_nothing_is_done_twice() {
+    // F336: in Firefox a page may close the flow's tab, and either browser
+    // may end. `at` is the step that was cut short; `None` for a tab that
+    // was gone once every step had succeeded.
+    const TAB: &str = "tab_closed: the tab closed before the flow was done";
+    const BROWSER: &str = "browser_ended: the browser ended, and the tab closed with it";
+    let reads = json!([
+        { "action": "goto", "url": site("/start") },
+        { "action": "wait_for", "selector": "#next" },
+    ]);
+    let mut orders = reads.clone();
+    orders.as_array_mut().unwrap().insert(
+        1,
+        json!({ "action": "click", "selector": "#order", "human": null }),
+    );
+    let (closed, ended, cut) = ("tab_closed", "browser_ended", "flow_interrupted");
+    for (steps, at, words, reason, attempts) in [
+        (&reads, Some(1), TAB, closed, 1),
+        (&reads, None, TAB, closed, 1),
+        (&reads, Some(0), BROWSER, ended, 2),
+        (&reads, Some(1), BROWSER, ended, 2),
+        (&reads, None, BROWSER, ended, 2),
+        // The first page, before the click; the click itself; after it.
+        (&orders, Some(0), BROWSER, ended, 2),
+        (&orders, Some(1), BROWSER, cut, 1),
+        (&orders, Some(2), BROWSER, cut, 1),
+        (&orders, None, BROWSER, cut, 1),
+        (&orders, None, TAB, closed, 1),
+    ] {
+        let mut lab = Lab::start(2, 149, BROWSER_FAST).await;
+        lab.chromium.with(|sidecar| {
+            sidecar.next_flows.push_back(json!({
+                "fail": at.map(|index| json!({ "index": index, "error": words })),
+                "final": {
+                    "dom_html": null,
+                    "error": { "code": "aborted", "message": words, "net_error": null },
+                },
+            }));
+        });
+
+        let report = lab.pipeline.fetch(flow(steps)).await.unwrap();
+
+        let case = format!("{at:?} {words}: {steps}");
+        assert_eq!(report.attempts.len(), attempts, "{case}");
+        let first = &report.attempts[0];
+        assert_eq!(first.outcome, Outcome::ProviderError, "{case}");
+        assert_eq!(first.reason.as_deref(), Some(reason), "{case}");
+        if attempts == 1 {
+            assert_eq!(report.outcome, Outcome::ProviderError, "{case}");
+            // The site answered what it was asked: nothing is booked to it.
+            let last = report.last.as_ref().unwrap();
+            assert_eq!(last.courtesy, Courtesy::NotTheSite, "{case}");
+        } else {
+            assert_eq!(report.outcome, Outcome::Ok, "{case}: {:?}", report.reason);
+        }
+        lab.shut_down().await;
+    }
 }
 
 #[tokio::test]
@@ -1409,10 +1487,7 @@ async fn a_click_to_a_denied_address_that_never_answered_is_the_guards_refusal()
     assert_eq!(report.outcome, Outcome::SsrfDenied, "{:?}", report.reason);
     assert_eq!(report.attempts.len(), 1);
     let last = report.last.as_ref().unwrap();
-    assert_eq!(
-        last.courtesy,
-        kage_core::schedule::politeness::Courtesy::NotTheSite
-    );
+    assert_eq!(last.courtesy, Courtesy::NotTheSite);
     assert_eq!(last.final_url.as_deref(), Some(refused));
     assert_eq!(last.flow, None);
     assert_eq!(last.page.as_ref().unwrap().dom_html, None);

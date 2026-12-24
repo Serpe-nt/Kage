@@ -895,6 +895,11 @@ A flow is a script of steps in one browser, by one persona:
   timeout or server error: that site's own pause holds the next flow that
   goes there (F162). A fetch redirected to another site's wall is booked
   the same way (F187).
+- A flow whose tab closed before it was done ends `tab_closed` and is not
+  tried again: in Firefox a page can close the tab itself. One whose browser
+  ended is tried again (`browser_ended`) only where it had not yet clicked,
+  typed or done anything else on a page. Else it ends `flow_interrupted`:
+  what it sent is not sent twice (F336).
 - `human` is for the steps a person does with the mouse and the keys
   (`click`, `hover`, `type`, `press`, `scroll`, `select`, `back`); `goto`
   and the steps that only read (`wait_for`, `assert`, `extract`,

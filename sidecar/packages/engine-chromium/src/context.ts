@@ -225,6 +225,8 @@ export class ChromiumContext implements EngineContext, SessionDriver {
   /** The open tab's latest document request, as its debugger saw it (F167). */
   private requests = new DocumentRequests();
   private closed = false;
+  /** Whether the browser ended, by itself or as it was closed (F336). */
+  browserEnded = false;
   /** The tabs that did not close, and were given up (F261). */
   private readonly givenUp = new WeakSet<Page>();
   private wornBy: string | null = null;
@@ -256,6 +258,7 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     // A browser that ends of itself takes the context along: the next
     // request gets another (F146).
     parts.context.on('close', () => {
+      this.browserEnded = true;
       if (!this.closed && this.wornBy === null) {
         this.wornBy = 'the browser ended';
         parts.log.warn({}, this.wornBy);
@@ -630,6 +633,7 @@ export class ChromiumContext implements EngineContext, SessionDriver {
       return;
     }
     this.closed = true;
+    this.browserEnded = true;
     try {
       await this.pageSession.close();
       // Closing the context ends the browser the way a person quits it:
