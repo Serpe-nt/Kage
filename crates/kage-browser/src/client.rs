@@ -737,7 +737,9 @@ impl SidecarClient {
     /// (F388): that one goes to `let_act` with its permit as it comes, and
     /// is none of the events returned. The flow sends nothing until
     /// [`Self::permit_flow`] was called with the permit, which `let_act`
-    /// does or leaves; the rest of the answer is read once it is done. Like [`Self::navigate`], the page results in the events are what the
+    /// does or leaves; the rest of the answer is read once it is done.
+    ///
+    /// Like [`Self::navigate`], the page results in the events are what the
     /// browser did, unchecked: [`ssrf::check_chain`] reads each of them as
     /// it reads a navigation's.
     ///

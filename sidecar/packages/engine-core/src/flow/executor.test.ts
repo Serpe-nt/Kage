@@ -1174,6 +1174,20 @@ describe('a flow that asks before it acts (F388)', () => {
     }
   });
 
+  it('does not ask for a caller that hung up while the element was waited for', async () => {
+    const caller = new AbortController();
+    const bench = rig();
+    const human = await bench.host.human();
+    bench.host.human = () => {
+      caller.abort();
+      return Promise.resolve(human);
+    };
+    const step: FlowAction = { action: 'click', selector: '#a' };
+    const { ok, calls } = await asked([step], yes, bench, caller.signal);
+    expect(ok).toBe(false);
+    expect(calls.filter((call) => /^(ask|human)/.test(call))).toEqual([]);
+  });
+
   it('waits no longer once its caller hung up', async () => {
     const caller = new AbortController();
     const { ok, calls } = await asked(
