@@ -7507,7 +7507,14 @@ export class PageSession {
     try {
       // The final page is read as every step's is: a navigation the page
       // starts meanwhile is a document of its own (review of #106).
-      const outcome = await runFlow(request, host, emit, Date.now, env.signal);
+      const outcome = await runFlow(
+        request,
+        host,
+        emit,
+        Date.now,
+        env.signal,
+        env.askToAct,
+      );
       if (outcome.stopped === true) {
         // Its caller went away (F175): nobody reads a final page, and the
         // tabs the flow's page opened end with it.
