@@ -242,7 +242,11 @@ pub(crate) struct TypeStep {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PressStep {
-    /// The key as `KeyboardEvent.key` names it, for example `Enter`.
+    /// The key as `KeyboardEvent.key` names it, for example `Enter`. With
+    /// `human: false` also a combination, for example `Control+A`. Refused
+    /// (`validation_failed`) are the keys the browser takes for itself: `F1`,
+    /// `F3`, `F6`, `F7`, `F10`, `F11`, `F12` and `ContextMenu`, whatever is
+    /// held with them, `Alt` with nothing after it, and `Tab` with `Control`.
     #[schema(min_length = 1, max_length = 40)]
     pub(crate) key: String,
     /// See `click`.
@@ -1118,6 +1122,27 @@ fn step_field(index: usize, field: &str, detail: impl Into<String>) -> ApiError 
     )
 }
 
+/// Keys the browser takes for itself, whatever is held with them.
+const BROWSER_KEYS: [&str; 8] = ["F1", "F3", "F6", "F7", "F10", "F11", "F12", "ContextMenu"];
+
+/// Whether a key, or a combination as the driver writes it (`Control+A`),
+/// goes to the browser instead of the page: one of [`BROWSER_KEYS`], `Alt`
+/// with nothing after it, which opens the browser's menu, or `Tab` with
+/// `Control`, which goes through its tabs. The sidecar's contract refuses
+/// the same (`isBrowserKey`).
+fn is_browser_key(key: &str) -> bool {
+    let is_control = |name: &str| {
+        matches!(
+            name,
+            "Control" | "ControlLeft" | "ControlRight" | "ControlOrMeta"
+        )
+    };
+    let last = key.rsplit('+').next().unwrap_or(key);
+    key.split('+').any(|name| BROWSER_KEYS.contains(&name))
+        || matches!(last, "Alt" | "AltLeft" | "AltRight")
+        || (key.split('+').any(|name| name == "Tab") && key.split('+').any(is_control))
+}
+
 fn check_selector(index: usize, selector: &str) -> ApiResult<()> {
     if selector.is_empty() || selector.len() > 1000 {
         return Err(step_field(
@@ -1240,6 +1265,13 @@ async fn steps_of(
             FlowStepField::Press(press) => {
                 if press.key.is_empty() || press.key.len() > 40 {
                     return Err(step_field(index, "key", "a key name of 1 to 40 characters"));
+                }
+                if is_browser_key(&press.key) {
+                    return Err(step_field(
+                        index,
+                        "key",
+                        "the browser takes this key for itself: a flow presses the keys a page hears",
+                    ));
                 }
                 FlowAction::Press {
                     human: press.human,
@@ -2310,6 +2342,57 @@ mod tests {
             Some(std::time::Duration::from_secs(180))
         );
         assert!(!unhurried.planned.order.flow.unwrap().typos);
+    }
+
+    #[tokio::test]
+    async fn a_flow_presses_the_keys_a_page_hears_and_no_key_of_the_browser() {
+        let open = policies("");
+        let pressed = |key: &'static str, human: bool| {
+            let policies = open.clone();
+            async move {
+                flow(
+                    json!({
+                        "type": "flow",
+                        "actions": [
+                            { "action": "goto", "url": "https://shop.example/" },
+                            { "action": "press", "key": key, "human": human },
+                        ],
+                    }),
+                    &policies,
+                )
+                .await
+            }
+        };
+        for key in "F1 F3 F6 F7 F10 F11 F12 ContextMenu Shift+F10 Control+Shift+F6 F10+a \
+                    Shift+ContextMenu Alt AltLeft AltRight Shift+Alt Control+Tab Control+Shift+Tab \
+                    Shift+ControlLeft+Tab ControlOrMeta+Tab"
+            .split(' ')
+        {
+            for human in [true, false] {
+                let error = pressed(key, human).await.unwrap_err();
+                assert_eq!(error.code(), ErrorCode::ValidationFailed, "{key}");
+                let problem = error.problem();
+                assert_eq!(problem.extensions["step"], 1, "{key}");
+                assert_eq!(problem.extensions["field"], "actions[1].key", "{key}");
+            }
+        }
+        for key in "F2 F4 F5 F8 F9 Enter Escape Tab Backspace Delete Insert ArrowUp Home End \
+                    PageUp PageDown Shift Control AltGraph F 1 ' / + ñ"
+            .split(' ')
+        {
+            let planned = pressed(key, true).await.unwrap();
+            assert!(
+                matches!(
+                    &planned.planned.order.flow.as_ref().unwrap().actions[1],
+                    FlowAction::Press { key: sent, .. } if sent == key
+                ),
+                "{key}"
+            );
+        }
+        // The combinations are the driver's, which a site's policy allows.
+        for key in "Shift+Tab Control+A Control++ Alt+ArrowLeft Alt+F4 Alt++".split(' ') {
+            assert!(!super::is_browser_key(key), "{key}");
+        }
     }
 
     #[tokio::test]
