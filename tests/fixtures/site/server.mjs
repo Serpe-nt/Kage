@@ -755,6 +755,9 @@ let was = ''; setInterval(() => { const now = document.visibilityState + String(
 document.querySelector('#window').addEventListener('click', () => open(${JSON.stringify(url.searchParams.get('to') ?? '/landing')}, '_blank', 'width=500,height=400'));
 document.querySelector('#open').addEventListener('click', () => document.querySelector('#chosen').showPicker());
 for (const type of ['blur', 'focus']) addEventListener(type, (event) => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'opener', who: 'seen', type, at: Date.now(), target: event.target === window ? 'window' : event.target.nodeName })), true);
+// A file window that is closed with none chosen.
+document.querySelector('#chosen').addEventListener('cancel', () => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'opener', who: 'seen', type: 'cancel', at: Date.now(), target: 'chosen' })));
+${url.searchParams.has('leaves') ? "document.querySelector('#open').addEventListener('click', () => setTimeout(() => { location.href = '/chooses?what=file'; }, 600));" : ''}
 </script>`,
       ),
     );

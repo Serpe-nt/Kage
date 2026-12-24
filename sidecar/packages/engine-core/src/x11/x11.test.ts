@@ -1735,12 +1735,23 @@ describe('the keyboard focus of a display', () => {
       await vi.waitFor(() => {
         expect(windows.beside).toBe(false);
       });
+      // For the key that closes it the dialog has them, and none has again where it stays (F292).
+      expect(await windows.giveKeys()).toBe(true);
+      expect(await other.inputFocus()).toBe(chooser);
+      expect(await windows.withheld()).toBe(false);
+      await windows.takeKeys();
+      expect(await other.inputFocus()).toBe(0);
+      expect(await windows.withheld()).toBe(true);
+      expect(await windows.giveKeys()).toBe(true);
       // As the dialog goes, the tab's window has the focus again.
-      other.setInputFocus(0, 'none');
       other.send(4, 0, units(chooser));
       await focused(tab);
       expect(windows.held).toBe(false);
       expect(await windows.withheld()).toBe(false);
+      // Without one nothing is given the keys or loses them.
+      expect(await windows.giveKeys()).toBe(false);
+      await windows.takeKeys();
+      expect(await other.inputFocus()).toBe(tab);
       // One that asks for no focus keeps its window from input all the same.
       const quiet = await dialog(tab, true);
       await focused(0);

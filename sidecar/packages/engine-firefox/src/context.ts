@@ -211,6 +211,9 @@ export interface FirefoxContextParts {
     | 'greyed'
     | 'beside'
     | 'withheld'
+    | 'held'
+    | 'giveKeys'
+    | 'takeKeys'
     | 'comings'
     | 'cameAt'
     | 'awaited'
@@ -721,6 +724,12 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   withheld(): Promise<boolean> {
     return this.parts.windows.withheld();
   }
+
+  readonly dialog = {
+    open: () => this.parts.windows.held,
+    giveKeys: () => this.parts.windows.giveKeys(),
+    takeKeys: () => this.parts.windows.takeKeys(),
+  };
 
   comings(): number {
     return this.parts.windows.comings;

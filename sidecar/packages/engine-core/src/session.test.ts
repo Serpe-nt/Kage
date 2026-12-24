@@ -3516,6 +3516,153 @@ describe('a tab a flow’s page opens (F184)', () => {
     },
   );
 
+  /** A driver whose browser opens its file window at will, closed by a key where that has its keys. */
+  const chooser = () => {
+    const made = scriptedDriver();
+    const { driver, tabs } = made;
+    const now = { open: false, keys: false, closes: true, reopens: 0, refuses: 0 };
+    const done: string[] = [];
+    const began = Date.now();
+    const at: number[] = [];
+    driver.withheld = () => Promise.resolve(now.open);
+    const dialog: NonNullable<SessionDriver['dialog']> = {
+      open: () => now.open,
+      giveKeys: () => {
+        now.keys = now.refuses === 0;
+        now.refuses = Math.max(0, now.refuses - 1);
+        done.push('given');
+        return Promise.resolve(now.keys);
+      },
+      takeKeys: () => {
+        now.keys = false;
+        done.push('taken');
+        return Promise.resolve();
+      },
+    };
+    Object.assign(driver, { dialog });
+    const openInput = driver.openInput.bind(driver);
+    driver.openInput = async () => {
+      const device = await openInput();
+      return Object.assign(Object.create(device) as typeof device, {
+        keyDown: (key: string) => {
+          done.push(`${key}${now.keys ? '' : ' to the page'}`);
+          at.push(Date.now() - began);
+          if (now.keys && now.closes) {
+            now.keys = false;
+            now.open = now.reopens > 0;
+            now.reopens = Math.max(0, now.reopens - 1);
+            tabs.focused = !now.open;
+          }
+          return Promise.resolve();
+        },
+        keyUp: () => Promise.resolve(),
+        flush: () => Promise.resolve(),
+      });
+    };
+    const opens = () => {
+      now.open = true;
+      tabs.focused = false;
+      at.push(Date.now() - began);
+    };
+    const parts = { driver, personaSeed: PERSONA_SEED, selftestPages: [], log: silentLog };
+    return { session: new PageSession(parts), tabs, driver, now, done, at, opens };
+  };
+
+  it('closes the browser’s file window with one key after a look at it, and goes on (F292)', async () => {
+    const { session: on, tabs, now, done, opens } = chooser();
+    const errors = await waits(on, [], (nth) => {
+      if (nth === 1) {
+        opens();
+      }
+    });
+    // The step after it only reads: the next that acts would close it.
+    expect(errors).toEqual(Array(7).fill(null));
+    expect(done).toEqual([]);
+    const events: FlowEvent[] = [];
+    const again = chooser();
+    await again.session.flow(
+      {
+        actions: [
+          { action: 'goto', url: site('/a') },
+          { action: 'goto', url: site('/b') },
+          { action: 'goto', url: site('/a') },
+        ],
+        capture,
+      },
+      env,
+      (event) => {
+        events.push(event);
+        if (event.type === 'step' && events.length === 1) {
+          again.opens();
+        }
+      },
+    );
+    expect(events.flatMap((event) => (event.type === 'step' ? [event.error] : []))).toEqual([
+      null,
+      null,
+      null,
+    ]);
+    expect(again.done).toEqual(['given', 'Escape']);
+    const [opened = 0, pressed = 0] = again.at;
+    expect(pressed - opened).toBeGreaterThan(300);
+    expect(pressed - opened).toBeLessThan(5000);
+    expect([again.now.open, again.tabs.fronts, now.open, tabs.fronts]).toEqual([false, 0, true, 0]);
+  }, 20_000);
+
+  /** Runs a goto, and a step that acts, before which the file window opened. */
+  const actBehind = async (made: ReturnType<typeof chooser>, timeout_ms = 30_000) => {
+    const errors: (string | null)[] = [];
+    await made.session.flow(
+      {
+        actions: [
+          { action: 'goto', url: site('/a') },
+          { action: 'goto', url: site('/b'), timeout_ms },
+        ],
+        capture,
+      },
+      env,
+      (event) => {
+        if (event.type === 'step') {
+          errors.push(event.error);
+          if (errors.length === 1) {
+            made.opens();
+          }
+        }
+      },
+    );
+    return errors;
+  };
+
+  it('closes it again where the page opened another or a key did not reach it, three times at most (F292)', async () => {
+    const reopened = chooser();
+    reopened.now.reopens = 1;
+    const refused = chooser();
+    refused.now.refuses = 1;
+    const stays = chooser();
+    stays.now.closes = false;
+    const [one, two, three] = await Promise.all([
+      actBehind(reopened),
+      actBehind(refused),
+      actBehind(stays),
+    ]);
+    expect(one).toEqual([null, null]);
+    expect(reopened.done).toEqual(['given', 'Escape', 'taken', 'given', 'Escape']);
+    expect(two).toEqual([null, null]);
+    // No key goes out while the window has not got the keys: the page would have it.
+    expect(refused.done).toEqual(['given', 'taken', 'given', 'Escape']);
+    expect(three[1]).toBe(
+      "the window to choose a file in was closed 3 times and is still in front of the flow's page",
+    );
+    expect(stays.done).toEqual(Array(3).fill(['given', 'Escape', 'taken']).flat());
+  }, 30_000);
+
+  it('fails a step whose time the closing does not hold, and presses nothing once the flow is over (F292)', async () => {
+    const made = chooser();
+    expect((await actBehind(made, 100))[1]).toContain('or a window to choose a file in was still');
+    await sleep(3000);
+    expect(made.done.filter((what) => what.startsWith('Escape'))).toEqual([]);
+  }, 20_000);
+
   it('acts again only once a window that began to open is no more on its way and the page has the keys (F282)', async () => {
     const { session: on, tabs, driver } = session();
     let came = 0;

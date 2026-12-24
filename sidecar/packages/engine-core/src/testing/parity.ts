@@ -6463,13 +6463,13 @@ export function defineParitySuite(subject: ParitySubject): void {
     });
 
     /** What the page was told of its focus and of being shown, in order. */
-    const focusTold = async () =>
+    const focusTold = async (more: readonly string[] = []) =>
       (await site.reports())
         .filter(
           (report) =>
             report['page'] === 'opener' &&
             report['who'] === 'seen' &&
-            ['blur', 'focus', 'visibilitychange'].includes(String(report['type'])),
+            ['blur', 'focus', 'visibilitychange', ...more].includes(String(report['type'])),
         )
         .sort((one, other) => Number(one['at']) - Number(other['at']))
         .map((report) =>
@@ -6477,6 +6477,13 @@ export function defineParitySuite(subject: ParitySubject): void {
             ? String(report['visible'])
             : `${String(report['type'])}@${String(report['target'])}`,
         );
+    /** The keys the flow's page was told go down, in order. */
+    const keysTold = async () =>
+      (await site.reports())
+        .filter((report) => report['type'] === 'keydown' && report['who'] === 'opener')
+        .sort(asTold)
+        .map((report) => report['key'])
+        .join('');
 
     /** What a page is told of its focus as it loads: in Firefox that it has it (a stock one too). */
     const loaded = subject.name === 'firefox' ? ['focus@#document', 'focus@window'] : [];
@@ -6672,112 +6679,107 @@ export function defineParitySuite(subject: ParitySubject): void {
     );
 
     it.runIf(subject.name === 'firefox')(
-      'goes back to the page from a dialog of the browser’s own, which had the focus (F282)',
+      'goes back to the page from the dialog of a colour, which had the focus (F282)',
       async () => {
         // A stock Firefox 156 under a window manager gives a dialog the
         // focus, and the page has it again with a person's click on it
-        // (measured). The dialog of a file is modal: while it is open no
-        // click, no key and no focus reaches the page, there and here.
-        for (const what of ['color', 'file']) {
-          await withContext(`told-dialog-${what}`, async (context) => {
-            await site.reset();
-            const began = Date.now();
-            await flowUntilShown(context, { clicks: 1, windows: 2 }, [
-              { action: 'goto', url: secure(`/chooses?what=${what}`) },
-              { action: 'click', selector: '#open' },
-              awaited(),
-              rest(500),
-              { action: 'click', selector: '#q' },
-              { action: 'type', selector: '#q', text: 'hello' },
-              rest(300),
-            ]);
-            const took = Date.now() - began;
-            const told = await focusTold();
-            const keys = (await site.reports())
-              .filter((report) => report['type'] === 'keydown')
-              .sort(asTold)
-              .map((report) => report['key'])
-              .join('');
-            measured('what a page is told of a dialog of the browser', { what, told, keys, took });
-            const windows = told.filter((event) => event.endsWith('@window'));
-            expect([what, windows]).toEqual([
-              what,
-              ['focus@window', 'blur@window', ...(what === 'color' ? ['focus@window'] : [])],
-            ]);
-            expect(keys).toBe(what === 'color' ? 'hello' : '');
-          });
-        }
+        // (measured).
+        await withContext('told-dialog-color', async (context) => {
+          await site.reset();
+          const began = Date.now();
+          await flowUntilShown(context, { clicks: 1, windows: 2 }, [
+            { action: 'goto', url: secure('/chooses?what=color') },
+            { action: 'click', selector: '#open' },
+            awaited(),
+            rest(500),
+            { action: 'click', selector: '#q' },
+            { action: 'type', selector: '#q', text: 'hello' },
+            rest(300),
+          ]);
+          const took = Date.now() - began;
+          const told = await focusTold();
+          const keys = await keysTold();
+          measured('what a page is told of a dialog of the browser', { told, keys, took });
+          expect(told.filter((event) => event.endsWith('@window'))).toEqual([
+            'focus@window',
+            'blur@window',
+            'focus@window',
+          ]);
+          expect(keys).toBe('hello');
+        });
       },
     );
 
     it.runIf(subject.name === 'firefox')(
-      'goes on behind a file to choose, with a tab or a window of the page’s open too (F282)',
+      'closes a file to choose as a person does, and goes on in the page (F292)',
       async () => {
-        for (const first of ['tab', 'window']) {
-          await withContext(`dialog-and-${first}`, async (context) => {
+        // With Escape in a Firefox nothing drives the page hears `cancel`
+        // while it still has no focus, then `focus`, and no key pressed
+        // (measured). Alone, beside a tab or a window of the page's, and
+        // where the page goes on to another document meanwhile.
+        for (const first of ['none', 'tab', 'window', 'leaves']) {
+          await withContext(`closes-dialog-${first}`, async (context) => {
             await site.reset();
+            const beside = first === 'tab' || first === 'window';
             // `flowOf` has every step succeed.
-            const windows = first === 'window' ? 3 : 2;
-            await flowUntilShown(context, { clicks: 2, windows }, [
-              { action: 'goto', url: secure('/chooses?what=file') },
-              { action: 'click', selector: `#${first}` },
-              rest(1500),
+            await flowOf(context, [
+              {
+                action: 'goto',
+                url: secure(`/chooses?what=file${first === 'leaves' ? '&leaves' : ''}`),
+              },
+              ...(beside ? [{ action: 'click', selector: `#${first}` } as const, rest(1500)] : []),
               { action: 'click', selector: '#open' },
-              awaited(),
-              rest(500),
               { action: 'click', selector: '#q' },
               { action: 'type', selector: '#q', text: 'hello' },
               rest(300),
             ]);
-            const told = (await focusTold()).filter((event) => event.endsWith('@window'));
-            const keys = (await site.reports())
-              .filter((report) => report['type'] === 'keydown')
-              .sort(asTold);
-            measured('a page told of a dialog behind a tab or a window', { first, told, keys });
-            // The tab's or window's own pair, then the dialog's, which stays open.
+            const told = (await focusTold(['cancel'])).filter((event) => !/@[A-Z#]/.test(event));
+            const keys = await keysTold();
+            const times = (await site.reports()).filter((report) => report['who'] === 'seen');
+            const closed = Number(times.find((report) => report['type'] === 'cancel')?.['at']);
+            const lost = times
+              .filter((report) => report['type'] === 'blur' && report['target'] === 'window')
+              .map((report) => Number(report['at']))
+              .filter((at) => at < closed)
+              .sort((one, other) => other - one)[0];
+            const look = lost === undefined ? null : closed - lost;
+            measured('a file to choose, closed', { first, told, keys, look });
+            expect([first, keys]).toEqual([first, 'hello']);
+            if (first === 'leaves') {
+              // The page that opened it is gone: the next one has the focus as it goes.
+              expect(told.at(-1)).toBe('focus@window');
+              return;
+            }
+            const pair = beside ? ['blur@window', 'focus@window'] : [];
             expect([first, told]).toEqual([
               first,
-              ['focus@window', 'blur@window', 'focus@window', 'blur@window'],
+              ['focus@window', ...pair, 'blur@window', 'cancel@chosen', 'focus@window'],
             ]);
-            expect(keys).toEqual([]);
+            expect(look).toBeGreaterThan(500);
+            expect(look).toBeLessThan(10_000);
           });
         }
       },
     );
 
     it.runIf(subject.name === 'firefox')(
-      'types nothing into a window of the page’s that takes the focus behind a file to choose (F282)',
+      'types nothing into a window of the page’s that takes the focus behind a file to choose (F282, F292)',
       async () => {
         await withContext('dialog-and-taker', async (context) => {
           await site.reset();
-          const events: FlowEvent[] = [];
-          const flowing = context.flow(
-            {
-              capture: NO_CAPTURE,
-              timeout_ms: 60_000,
-              behavior: { seed: SEEDS.first },
-              actions: [
-                { action: 'goto', url: secure('/chooses?what=file&to=/takes') },
-                { action: 'click', selector: '#window' },
-                rest(1500),
-                { action: 'click', selector: '#open' },
-                awaited(),
-                // The persona is at its page once more, behind the dialog, before that.
-                rest(300),
-                awaited(2),
-                { action: 'type', selector: '#q', text: 'hello' },
-                rest(300),
-              ],
-            },
-            env,
-            (event) => events.push(event),
-          );
+          const flowing = flowOf(context, [
+            { action: 'goto', url: secure('/chooses?what=file&to=/takes') },
+            { action: 'click', selector: '#window' },
+            rest(1500),
+            { action: 'click', selector: '#open' },
+            { action: 'click', selector: '#q' },
+            { action: 'type', selector: '#q', text: 'hello' },
+            rest(300),
+          ]);
           // Firefox refuses the page's own `focus()` then (measured), so the
           // display gives the window the focus here, as a slow one takes it.
           const taking = (async () => {
             await windowsShown(context, 3);
-            await tell(context);
-            await nap(1500);
             const display = await displayOf(context);
             try {
               const { windows } = (
@@ -6800,19 +6802,12 @@ export function defineParitySuite(subject: ParitySubject): void {
             } finally {
               display.close();
             }
-            await tell(context, 2);
           })();
           await Promise.all([flowing, taking]);
-          const steps = events.flatMap((event) =>
-            event.type === 'step' ? [[event.action, event.error]] : [],
-          );
-          const keys = (await site.reports())
-            .filter((report) => report['type'] === 'keydown')
-            .sort(asTold);
-          measured('keys typed behind a dialog as a window takes the focus', { steps, keys });
-          expect(keys).toEqual([]);
-          // The persona went back to its page, which the dialog keeps from the keys.
-          expect(steps.every(([, error]) => error === null)).toBe(true);
+          const keys = (await site.reports()).filter((report) => report['type'] === 'keydown');
+          measured('keys typed after a window took the focus behind a dialog', { keys });
+          expect(keys.filter((report) => report['who'] === 'taker')).toEqual([]);
+          expect(await keysTold()).toBe('hello');
         });
       },
     );

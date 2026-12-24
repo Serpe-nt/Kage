@@ -2193,7 +2193,13 @@ window manager. A dialog of the browser's own does, and a flow's page that
 lost the focus to one (a colour to choose) is put in front again, once no
 tab was reported for 1.5 s. While a modal one (a file to choose) is open,
 the page's window has no focus, as in a stock Firefox, and no window has
-the keys. A step whose page does not get the focus back from another window
+the keys. The persona closes that one by hand and chooses no file: after a
+look at it, as long as at an empty tab (§10.5), it is given the keys for an
+Escape, and the page hears `cancel` and then `focus`, as of a person
+(F292). A step that acts does so as it ends, or the next one before it
+begins; one whose time that does not fit in fails, and so does one behind a
+window that is there still after three times. A step whose page does not
+get the focus back from another window
 fails, and a PDF's keys go out only once the page has it (F282). From when
 the display makes a window, before it is shown, a flow's hand presses no
 key and no button until the open tab's window has the focus again and its

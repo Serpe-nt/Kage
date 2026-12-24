@@ -234,6 +234,13 @@ Eight things followed from the focus being real, all measured:
   own `focus()` on its popup while the dialog was open.) The dialog is not given the keys, and the page's
   window is raised above it, neither of which a page can see: a flow's text,
   its Enter or its click would choose a file of the container's for the site.
+  *Since F292 the persona closes it:* the dialog does not stay until its tab
+  goes. After a look at it the persona presses Escape, and only for that key
+  is the dialog given the keys. In a Firefox that nothing drives, under a
+  window manager, the page then hears `cancel` while it still has no focus,
+  its `focus`, and the `keyup` of an Escape held as long as a person holds
+  it, whose `keydown` was the dialog's; here it hears the same, in the same
+  order (measured).
 - **A profile's startup cache is removed when the archive changed**, as ADR
   0010 had it. Firefox keeps the compiled scripts of its own code in the
   profile and trusts them while the build's version and place stay the

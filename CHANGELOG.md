@@ -207,6 +207,12 @@ version's date is the day, in UTC, its tag was made.
   had not yet clicked, typed or done anything else on a page; else it ends
   with the new reason `flow_interrupted`. The step says what went, and one
   whose renderer crashed says that.
+- **A flow closes Firefox's window to choose a file in (F292).** A click
+  that opened it left it there: the flow's later clicks and text did not
+  reach the page, though the steps said `ok`, nor the next page in the same
+  tab. After a short look the persona now presses Escape and goes on in the
+  page, which hears `cancel` as of a person. No file is chosen. A step
+  fails where the window does not go, or where its time ends before that.
 - **A flow that ran is not run a second time when the server stops while
   what it came to is written down (F374).** Its steps were ended one by one,
   the first of them without the flow's request: a server that stopped, or a

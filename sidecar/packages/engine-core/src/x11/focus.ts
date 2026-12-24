@@ -489,6 +489,52 @@ export class WindowFocus {
     return most > 0 && most < GREYED_MOST;
   }
 
+  /**
+   * Gives the modal dialog that keeps the open tab's window from input the
+   * keyboard focus, as a window manager does, for the key that closes it
+   * (F292). Whether it has it now. As it goes, the open tab's window has it
+   * back; where it stays, {@link WindowFocus.takeKeys} is to follow.
+   */
+  async giveKeys(): Promise<boolean> {
+    const connection = this.watching;
+    // The latest: one dialog may open another.
+    const dialog = [...this.modals].filter(([, blocked]) => blocked === this.window).at(-1)?.[0];
+    if (connection === null || dialog === undefined) {
+      return false;
+    }
+    const given = (async () => {
+      connection.setInputFocus(dialog, 'none');
+      await connection.sync();
+      return (await connection.inputFocus()) === dialog;
+    })().catch(() => false);
+    return (
+      (await Promise.race([given, sleep(FOCUS_ASK_MS).then(() => false)])) &&
+      this.modals.has(dialog)
+    );
+  }
+
+  /**
+   * Takes the keys from a dialog that was given them and is still open: no
+   * window has them then, as before.
+   */
+  async takeKeys(): Promise<void> {
+    const connection = this.watching;
+    if (connection === null || !this.held) {
+      return;
+    }
+    connection.setInputFocus(0, 'none');
+    await Promise.race([connection.sync().catch(() => undefined), sleep(FOCUS_ASK_MS)]);
+    // It may have gone meanwhile, and the open tab's window had the focus already.
+    if (!this.holdsNow()) {
+      await this.activate();
+    }
+  }
+
+  /** {@link WindowFocus.held}, asked again after a wait. */
+  private holdsNow(): boolean {
+    return this.held;
+  }
+
   private async changed(
     connection: X11Connection,
     change: WindowChange,
