@@ -5239,7 +5239,10 @@ database refuses it for what it is, or the item failed (its site may have
 been asked, and is not asked again for this), the failure is logged as an
 error, the item ends, and `GET /v1/results/{id}` answers from the item. The
 request of a crawl's page that failed is ended by the job's next claim when
-the item could not be written either (F394).
+the item could not be written either (F394). A write of a batch or a crawl that the
+database cuts gives the job back, to go on half a minute later. The pages
+under way are finished before that, for as long as they take, and recorded
+when the database takes it by then (F416).
 
 **A server that stops (F39).** A page that is being read when the server
 is told to stop is a request the site has seen. Cut without a word, the
@@ -5728,8 +5731,7 @@ open items a job may have). Three kinds of work have limits of their own:
   another site, the site's scout, the scout's request and the `robots.txt` it
   read (`site_scouts`, `requests`, `robots_cache`); the job a fetch under way
   is carried on as; and every write under a job's lease, with the webhook
-  events it leaves, since one that fails ends the run and drops the job's
-  other pages under way (`jobs`, `job_items`, `crawl_frontier`,
+  events it leaves, since one that fails gives the job back (F416) (`jobs`, `job_items`, `crawl_frontier`,
   `webhook_deliveries`). Some of these are written where no site was asked as
   well, and wait as long there: a result from the cache or of a request that
   was refused, and what belongs to a scout, which cannot tell whether a page

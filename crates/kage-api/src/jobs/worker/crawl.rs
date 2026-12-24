@@ -574,6 +574,8 @@ struct Crawl {
     /// nobody is a site's visitor.
     level: Level,
     frontier: Frontier,
+    /// The entries that changed and are not in the store yet.
+    unsaved: Vec<EntryId>,
     /// The stored identity of every entry, by position: its id and when
     /// the crawl came to know it.
     known: Vec<(FrontierId, DateTime<Utc>)>,
@@ -691,6 +693,7 @@ impl Crawl {
             robots,
             level,
             frontier,
+            unsaved: Vec::new(),
             known,
             items,
             read_at,
@@ -782,17 +785,21 @@ impl Crawl {
         while self.known.len() < self.frontier.entries().len() {
             self.known.push((FrontierId::new(), now));
         }
+        // Those of a write that failed go with the next one (F416).
+        self.unsaved.extend(self.frontier.take_changed());
+        self.unsaved.sort_unstable();
+        self.unsaved.dedup();
         let rows: Vec<FrontierEntry> = self
-            .frontier
-            .take_changed()
-            .into_iter()
-            .filter_map(|id| self.row(runner, id))
+            .unsaved
+            .iter()
+            .filter_map(|id| self.row(runner, *id))
             .collect();
         runner
             .store()
             .crawl_frontier()
             .save(runner.lease(), &rows)
             .await?;
+        self.unsaved.clear();
         let counts = self.frontier.counts();
         for (reason, count) in &counts.skipped {
             let before = self
@@ -960,16 +967,23 @@ impl Crawl {
             queue.make_contiguous().sort_by_key(|(item, _)| item.seq);
         }
         // What is left has a page that is recorded already, or none.
-        for (id, item) in open {
-            let entry = by_item
-                .get(&id)
-                .and_then(|entry| self.frontier.entry(*entry));
-            let read = entry.is_some_and(|entry| entry.state == State::Read);
+        for (id, mut item) in open {
+            let entry = by_item.get(&id).copied();
+            let state = entry
+                .and_then(|entry| self.frontier.entry(entry))
+                .map(|entry| entry.state);
+            let read = state == Some(State::Read);
+            let earlier = runner.work.earlier(item.request_id).await?;
+            if let Some(entry) = entry.filter(|_| read || state == Some(State::Failed)) {
+                // As when it is ended with its page (F416).
+                forget_reading(runner, &item).await;
+                item.output = Some(self.view(entry, None, None, None).stored());
+            }
             // As its result says: an answer that is no page of the crawl is
             // stored like any other (F393).
             if let Err(ItemEnd::Stored {
                 outcome, reason, ..
-            }) = runner.work.earlier(item.request_id).await?
+            }) = earlier
             {
                 runner
                     .finish_stored(item, outcome, reason.as_deref())
@@ -2269,7 +2283,7 @@ impl Crawl {
     async fn end(
         &mut self,
         runner: &Runner,
-        ending: Ending,
+        (mut ending, mut failed): (Ending, Option<WorkError>),
         mut set: JoinSet<Back>,
     ) -> Result<(), WorkError> {
         let _ = runner.stop.send(true);
@@ -2283,15 +2297,16 @@ impl Crawl {
         // A lease taken over while the crawl ends turns the end into a
         // lost one: what is left is waited for and nothing more is written
         // (F249).
-        let mut ending = ending;
-        // A request that could not be ended, or an item not written with it,
-        // gives the job back once what is under way is finished, as in a
-        // batch (F391). Nothing is written
-        // after the crawl itself could not be: the entries it had found
-        // would be missing among those found later.
-        let mut failed: Option<WorkError> = None;
+        // What could not be written gives the job back once what is under
+        // way is finished and kept, as in a batch (F391, F416).
         while let Some(joined) = set.join_next().await {
-            let back = joined?;
+            let back = match joined {
+                Ok(back) => back,
+                Err(error) => {
+                    failed = runner.first_of(failed, error.into());
+                    continue;
+                }
+            };
             let written: Result<(), WorkError> = async {
                 match (ending, back) {
                     // Not this runner's job any more: whoever has it finds
@@ -2328,7 +2343,7 @@ impl Crawl {
                             };
                             match self.close(runner, &ended.item, state, &said).await {
                                 Err(error) if !error.is_lease_lost() => {
-                                    failed = failed.take().or(Some(error));
+                                    failed = runner.first_of(failed.take(), error);
                                 }
                                 closed => {
                                     let ended = Ended {
@@ -2358,11 +2373,15 @@ impl Crawl {
                 Ok(())
             }
             .await;
-            if runner.kept(written)?.is_none() {
-                ending = Ending::Lost;
+            match runner.kept(written) {
+                Ok(Some(())) => {}
+                Ok(None) => ending = Ending::Lost,
+                Err(error) => failed = runner.first_of(failed, error),
             }
         }
         if let Some(error) = failed.filter(|_| ending != Ending::Lost) {
+            // What a write that failed left out, when none came after it.
+            let _ = self.persist(runner).await;
             return Err(error);
         }
         let done = self.ended(runner, ending, state, reason).await;
@@ -2567,20 +2586,33 @@ impl Runner {
 
         loop {
             if let Some(ending) = self.ending() {
-                return crawl.end(self, ending, set).await;
+                return crawl.end(self, (ending, None), set).await;
             }
             let now = self.now();
             // What a site waited for is over once its time has come.
             crawl.held.retain(|_, (until, _)| *until > now);
-            let Some(mut starved) = self.kept(crawl.start_sitemaps(self, &mut set, now).await)?
-            else {
-                continue;
+            // After what could not be read or written the job is given back,
+            // as when the server stops: what is under way is finished first
+            // (F416).
+            let mut starved = match self.kept(crawl.start_sitemaps(self, &mut set, now).await) {
+                Ok(Some(full)) => full,
+                Ok(None) => continue,
+                Err(error) => {
+                    return crawl
+                        .end(self, (Ending::Shutdown, self.first_of(None, error)), set)
+                        .await;
+                }
             };
-            match self.kept(crawl.start_pages(self, &mut set, now).await)? {
-                Some(Some(full)) => starved |= full,
+            match self.kept(crawl.start_pages(self, &mut set, now).await) {
+                Ok(Some(Some(full))) => starved |= full,
                 // Another worker has the job.
-                Some(None) => return crawl.end(self, Ending::Lost, set).await,
-                None => continue,
+                Ok(Some(None)) => return crawl.end(self, (Ending::Lost, None), set).await,
+                Ok(None) => continue,
+                Err(error) => {
+                    return crawl
+                        .end(self, (Ending::Shutdown, self.first_of(None, error)), set)
+                        .await;
+                }
             }
 
             // When to look again if nothing comes back first, and what
@@ -2621,21 +2653,24 @@ impl Runner {
             let wake = self.or_deadline(wake);
             tokio::select! {
                 Some(joined) = set.join_next(), if !set.is_empty() => {
-                    let written = match joined? {
-                        Back::Page { entry, flight, ended } => {
+                    let written = match joined {
+                        Ok(Back::Page { entry, flight, ended }) => {
                             crawl.page_back(self, entry, &flight, *ended).await
                         }
-                        Back::Sitemap { site, url, end } => {
+                        Ok(Back::Sitemap { site, url, end }) => {
                             crawl.sitemap_back(self, site, &url, *end).await
                         }
-                        Back::Robots { site, url, read } => {
+                        Ok(Back::Robots { site, url, read }) => {
                             crawl.robots_back(self, site, &url, read).await
                         }
-                        Back::RobotsFirst { site, url, read } => {
+                        Ok(Back::RobotsFirst { site, url, read }) => {
                             crawl.robots_first_back(self, site, &url, read).await
                         }
+                        Err(error) => Err(error.into()),
                     };
-                    self.kept(written)?;
+                    if let Err(error) = self.kept(written) {
+                        return crawl.end(self, (Ending::Shutdown, self.first_of(None, error)), set).await;
+                    }
                 }
                 _ = self.signal.changed() => {}
                 () = tokio::time::sleep(wake) => {}

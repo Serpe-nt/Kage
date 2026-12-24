@@ -1986,6 +1986,7 @@ impl Runner {
                     }
                 }
                 let own = (&own, &told);
+                let ending = (ending, None);
                 return self.end_batch(ending, set, &mut visitors, most, own).await;
             }
             let now = self.now();
@@ -2084,15 +2085,25 @@ impl Runner {
             let wake = self.or_deadline(wake);
             tokio::select! {
                 Some(joined) = set.join_next(), if !set.is_empty() => {
-                    let ended = joined?;
-                    if let Some(count) = running.get_mut(&ended.site) {
-                        *count = count.saturating_sub(1);
-                    }
-                    let waits = (&mut held, &mut alone, &mut told);
+                    let back = match joined {
+                        Ok(ended) => {
+                            if let Some(count) = running.get_mut(&ended.site) {
+                                *count = count.saturating_sub(1);
+                            }
+                            let waits = (&mut held, &mut alone, &mut told);
+                            self.item_back(ended, &mut queues, waits, &mut visitors, most).await
+                        }
+                        Err(error) => Err(error.into()),
+                    };
                     // A lease taken over ends the batch at the top of the
                     // loop, with what is in the scheduler waited for (F249).
-                    let back = self.item_back(ended, &mut queues, waits, &mut visitors, most).await;
-                    self.kept(back)?;
+                    if let Err(error) = self.kept(back) {
+                        // The job is given back, as when the server stops:
+                        // the pages under way are finished first (F416).
+                        let ending = (Ending::Shutdown, self.first_of(None, error));
+                        let own = (&HashMap::new(), &told);
+                        return self.end_batch(ending, set, &mut visitors, most, own).await;
+                    }
                 }
                 _ = self.signal.changed() => {}
                 () = tokio::time::sleep(wake) => {}
@@ -2189,12 +2200,19 @@ impl Runner {
         Ok(())
     }
 
+    /// What the job is given back for once its pages under way are finished:
+    /// the first of what failed. Each is logged as it comes (F416).
+    fn first_of(&self, failed: Option<WorkError>, error: WorkError) -> Option<WorkError> {
+        tracing::warn!(job = %self.job.id, %error, "a job is given back once its pages under way are finished");
+        failed.or(Some(error))
+    }
+
     /// Stops working a batch: what waits is ended or left as the reason
     /// says, what is in the scheduler comes back, and the job is ended or
-    /// given back.
+    /// given back. With an error in `failed` it is given back for that.
     async fn end_batch(
         &mut self,
-        ending: Ending,
+        (mut ending, mut failed): (Ending, Option<WorkError>),
         mut set: JoinSet<Ended>,
         visitors: &mut HashMap<String, Vec<PersonaId>>,
         most: u32,
@@ -2211,21 +2229,25 @@ impl Runner {
         // A lease taken over while the batch ends turns the end into a
         // lost one: what is left is waited for and nothing more is written
         // (F249).
-        let mut ending = ending;
         // What could not be written gives the job back once every page under
         // way is back: it is finished and kept, never cut (F391).
-        let mut failed = None;
         if matches!(ending, Ending::Cancelled | Ending::Expired) {
             match self.kept(self.end_queued(state, reason, own).await) {
                 Ok(Some(())) => {}
                 Ok(None) => ending = Ending::Lost,
-                Err(error) => failed = Some(error),
+                Err(error) => failed = self.first_of(failed, error),
             }
         }
         while let Some(joined) = set.join_next().await {
             let Ended {
                 item, site, end, ..
-            } = joined?;
+            } = match joined {
+                Ok(ended) => ended,
+                Err(error) => {
+                    failed = self.first_of(failed, error.into());
+                    continue;
+                }
+            };
             let written: Result<(), WorkError> = async {
                 match (ending, end) {
                     // Not this runner's job any more: whoever has it finds the
@@ -2287,7 +2309,7 @@ impl Runner {
             match self.kept(written) {
                 Ok(Some(())) => {}
                 Ok(None) => ending = Ending::Lost,
-                Err(error) => failed = failed.or(Some(error)),
+                Err(error) => failed = self.first_of(failed, error),
             }
         }
         if let Some(error) = failed.filter(|_| ending != Ending::Lost) {
