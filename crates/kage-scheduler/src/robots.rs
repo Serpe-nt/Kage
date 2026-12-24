@@ -20,6 +20,7 @@
 //!   nothing of the origin is fetched until it is asked for again).
 
 use std::collections::{HashMap, HashSet};
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -526,6 +527,32 @@ impl Desk {
         known
     }
 
+    /// Holds a row of the store: as it was read before when it is the same
+    /// row, else as `read` has it now. `None`, with nothing held, for a row
+    /// `read` panics on: it is as good as none, and the file is asked for again.
+    /// Such a row was stored by a version that did not read a file first (F471).
+    pub(crate) fn take(
+        &self,
+        entry: &RobotsCacheEntry,
+        now: DateTime<Utc>,
+        read: impl FnOnce(&RobotsCacheEntry) -> Known,
+    ) -> Option<Arc<Known>> {
+        let origin = &entry.origin;
+        let same = |held: &Arc<Known>| {
+            held.fetched_at == entry.fetched_at && held.expires_at == entry.expires_at
+        };
+        let known = if let Some(held) = self.held(origin).filter(same) {
+            held
+        } else if let Ok(known) = std::panic::catch_unwind(AssertUnwindSafe(|| read(entry))) {
+            Arc::new(known)
+        } else {
+            tracing::warn!(%origin, "the robots.txt that is stored cannot be read; it is asked for again");
+            self.forget(origin);
+            return None;
+        };
+        Some(self.keep(origin, known, now))
+    }
+
     /// The store has nothing of an origin's file any more.
     pub(crate) fn forget(&self, origin: &str) {
         locked(&self.known).remove(origin);
@@ -623,8 +650,8 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
-        Answer, Conflict, Desk, Known, MAX_KNOWN, RobotsSettings, RobotsWish, Scouted, Standing,
-        entry_of, file_of, gap_floor, mode, origin_of, pick_scout, unasked,
+        Answer, Conflict, Desk, Known, MAX_KNOWN, RobotsCacheEntry, RobotsSettings, RobotsWish,
+        Scouted, Standing, entry_of, file_of, gap_floor, mode, origin_of, pick_scout, unasked,
     };
 
     fn at() -> DateTime<Utc> {
@@ -1195,6 +1222,32 @@ mod tests {
             pick_scout("example.org", None, &one_firefox, &[], &chrome_only, 1),
             Some(id(2))
         );
+    }
+
+    /// F471: a stored file whose reading panics is as good as none, also when it
+    /// is due or an older one is held, and one that is stored anew is read.
+    #[test]
+    fn a_stored_file_that_cannot_be_read_is_as_good_as_none() {
+        const ORIGIN: &str = "https://example.org";
+        let desk = Desk::default();
+        let stored = |now| {
+            let file = Answer::File("User-agent: *\nDisallow: /private\n".to_owned());
+            entry_of(ORIGIN, "example.org", &file, Some(200), now, &settings())
+        };
+        let panics = |_: &RobotsCacheEntry| -> Known { panic!("a file that cannot be read") };
+        let (old, new) = (stored(at()), stored(at() + chrono::Duration::days(3)));
+
+        assert_eq!(desk.take(&old, at(), panics), None);
+        assert_eq!(desk.held(ORIGIN), None);
+
+        let known = desk.take(&old, at(), Known::of).unwrap();
+        assert_eq!(*known, Known::of(&old));
+        // The same row is not read again; another one is, and nothing of the
+        // one before it is held on to.
+        assert_eq!(desk.take(&old, at(), panics), Some(known));
+        assert_eq!(desk.take(&new, at(), panics), None);
+        assert_eq!(desk.held(ORIGIN), None);
+        assert!(desk.take(&new, at(), Known::of).is_some());
     }
 
     #[tokio::test(start_paused = true)]
