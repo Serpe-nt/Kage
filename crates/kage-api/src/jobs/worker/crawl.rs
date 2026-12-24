@@ -10,10 +10,10 @@
 //! for, and is a fetch like any other: the scheduler paces it, keeps the
 //! persona's visits, breaks and nights, and counts it for the breaker.
 //!
-//! With `use_sitemaps` the sitemaps of the seeds' sites are read before
-//! the first page of each site, by a persona that is not the site's reader
-//! (the site's scout) and never by the reader itself: a reader does not
-//! ask for `/sitemap.xml`. A scout is a Firefox persona when one is there,
+//! With `use_sitemaps` or `sitemaps` the sitemaps of the seeds' sites are
+//! read before the first page of each site, by a persona that is not the
+//! site's reader (the site's scout) and never by the reader itself: a reader
+//! does not ask for `/sitemap.xml`. A scout is a Firefox persona when one is there,
 //! because Chrome saves a gzipped sitemap as a file and shows nothing of it.
 //!
 //! What a crawl keeps besides its frontier (its counters, the tab of every
@@ -773,14 +773,19 @@ impl Crawl {
         Ok(())
     }
 
-    /// The seeds, once, and the sitemaps of their sites when the crawl
-    /// reads them.
+    /// The seeds, once, the sitemaps the crawl names, and the
+    /// `/sitemap.xml` of each seed when it reads those.
     async fn seed(&mut self, runner: &Runner) -> Result<(), WorkError> {
         if self.kept.seeded {
             return Ok(());
         }
         let most =
             usize::try_from(runner.work.state.config().crawl.max_sitemaps).unwrap_or(usize::MAX);
+        for file in &self.rules.sitemaps {
+            if let Some(site) = site::of(file) {
+                SiteFiles::open(&mut self.kept.progress.sitemaps, &site).add(file, WAITING);
+            }
+        }
         for seed in &self.rules.seeds.clone() {
             self.frontier.add_seed(seed);
             let (Some(site), true) = (site::of(seed), self.rules.use_sitemaps) else {
