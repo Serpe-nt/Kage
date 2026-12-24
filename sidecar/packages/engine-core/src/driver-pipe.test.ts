@@ -1,9 +1,11 @@
+import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 
 import { describe, expect, it, vi } from 'vitest';
 
 import { boundMessages, countMessages, MESSAGE_LIMITS, type MessageLimits } from './driver-pipe.js';
 import { silentLog } from './engine.js';
+import { MessageRoom } from './message-room.js';
 
 /** Limits of ten bytes. */
 const TEN = { event: 10, answer: 10 };
@@ -99,11 +101,14 @@ function driver() {
   let ends = (): void => undefined;
   const ended = new Promise<void>((resolve) => (ends = resolve));
   const kill = vi.fn(() => ended);
+  const close = vi.fn(() => ended);
+  const process = new EventEmitter();
+  const browserProcess = { kill, close, process };
   const side = {
-    _browser: { _connection: { _transport: transport }, options: { browserProcess: { kill } } },
+    _browser: { _connection: { _transport: transport }, options: { browserProcess } },
   };
   const context = { _connection: { toImpl: () => side } };
-  return { context, side, pipe, transport, heard, kill, ends };
+  return { context, side, pipe, transport, heard, kill, close, process, ends };
 }
 
 describe('a browser with bounded messages', () => {
@@ -175,6 +180,50 @@ describe('a browser with bounded messages', () => {
     ]);
   });
 
+  it.each<{
+    how: string;
+    ends: (one: ReturnType<typeof driver>) => unknown;
+    /** Whether it can end so while it waits: what waits sends nothing. */
+    waiting?: false;
+  }>([
+    { how: 'its process ends', ends: ({ process }) => process.emit('exit') },
+    { how: 'its pipe is closed', ends: ({ pipe }) => pipe.destroy() },
+    {
+      how: 'it is closed',
+      ends: ({ side, close }) => {
+        void side._browser.options.browserProcess.close();
+        expect(close).toHaveBeenCalledOnce();
+      },
+    },
+    {
+      how: 'its message is too long',
+      ends: ({ pipe }) => pipe.write('x'.repeat(60)),
+      waiting: false,
+    },
+  ])('waits for no other, and none for it, once $how', async ({ ends, waiting }) => {
+    const limits = { event: 100, answer: 100 };
+    const quiet = { together: 50, small: 10, silentMs: 60_000 };
+    // Once as the one that is read on, once as one that waits.
+    for (const which of waiting === false ? [0] : [0, 1]) {
+      const room = new MessageRoom(quiet);
+      const both = [driver(), driver()] as const;
+      for (const { context } of both) {
+        boundMessages(context, 'p1', silentLog, limits, undefined, room);
+      }
+      both[0].pipe.write('x'.repeat(45));
+      await new Promise(setImmediate);
+      both[1].pipe.write('x'.repeat(40));
+      await vi.waitFor(() => {
+        expect(both.map(({ pipe }) => pipe.isPaused())).toEqual([false, true]);
+      });
+      const [one, other] = which === 0 ? both : [both[1], both[0]];
+      ends(one);
+      await vi.waitFor(() => {
+        expect([one.pipe.isPaused(), other.pipe.isPaused()]).toEqual([false, false]);
+      });
+    }
+  });
+
   it('is not used where it ended already', () => {
     const { context, pipe } = driver();
     pipe.destroy();
@@ -198,7 +247,9 @@ describe('a browser with bounded messages', () => {
     refused(({ side }) => Reflect.deleteProperty(side, '_browser'));
     refused(({ side }) => Reflect.deleteProperty(side._browser, '_connection'));
     refused(({ side }) => Reflect.deleteProperty(side._browser._connection, '_transport'));
-    refused(({ side }) => Reflect.deleteProperty(side._browser.options.browserProcess, 'kill'));
+    for (const name of ['kill', 'close', 'process']) {
+      refused(({ side }) => Reflect.deleteProperty(side._browser.options.browserProcess, name));
+    }
     for (const name of ['_pipeRead', '_pendingBuffers', 'onmessage']) {
       refused(({ transport }) => Reflect.deleteProperty(transport, name));
     }

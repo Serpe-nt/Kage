@@ -1,6 +1,7 @@
 import type { Readable } from 'node:stream';
 
 import type { EngineLog } from './engine.js';
+import { MessageRoom } from './message-room.js';
 
 /** How many bytes one message of a browser has at most. */
 export interface MessageLimits {
@@ -44,11 +45,19 @@ interface DriverTransport {
   onmessage?: ((message: DriverMessage) => void) | undefined;
 }
 
+/** The browser's process, as the driver holds it. */
+interface BrowserProcess {
+  readonly process?: Pick<NodeJS.EventEmitter, 'once'>;
+  /** Asks the browser to end, and waits until it has. */
+  close?(): Promise<unknown>;
+  kill?(): Promise<unknown>;
+}
+
 /** The driver's own side of a browser's context, as far as it is read here. */
 interface DriverSide {
   readonly _browser?: {
     readonly _connection?: { readonly _transport?: DriverTransport };
-    readonly options?: { readonly browserProcess?: { kill?(): Promise<unknown> } };
+    readonly options?: { readonly browserProcess?: BrowserProcess };
   };
 }
 
@@ -64,11 +73,14 @@ const REQUEST_EVENTS: ReadonlySet<string> = new Set([
  *
  * @param over called once, with the bytes counted so far, as soon as a
  *   message has more than its limit; nothing is counted after it.
+ * @param unfinished called after each chunk with the bytes of the message
+ *   that has not ended yet.
  */
 export function countMessages(
   pipe: Readable,
   limits: MessageLimits,
   over: (bytes: number) => void,
+  unfinished: (bytes: number) => void = () => undefined,
 ): void {
   let bytes = 0;
   // Whether the message is an event, as far as it was seen.
@@ -89,6 +101,7 @@ export function countMessages(
         return;
       }
       if (end === -1) {
+        unfinished(bytes);
         return;
       }
       bytes = 0;
@@ -114,12 +127,18 @@ function letGoOfSentBody({ method, params }: DriverMessage): void {
   }
 }
 
+/** The room of every browser of this process. */
+const ROOM = new MessageRoom();
+
 /**
  * Bounds what the driver takes from one browser and keeps of it:
  *
  * - A message longer than its limit ends that browser, as if it had ended of
  *   itself: its running operation fails, its context is worn, and the next
  *   one starts it again on the same profile. No other browser is touched.
+ * - The messages of all browsers that have not ended yet have a limit
+ *   together ({@link MessageRoom}): past it the pipes of all but one wait.
+ *   One that ends or is ended waits no more, and none waits for it.
  * - The driver is told of a request without the body a page sent with it.
  *   Nothing here reads that, and the driver would keep it, on both of its
  *   sides, for as long as it knows the request. The browser is sent the
@@ -145,6 +164,7 @@ export function boundMessages(
   log: EngineLog,
   limits = MESSAGE_LIMITS,
   heard: (message: DriverMessage) => void = () => undefined,
+  room = ROOM,
 ): () => Promise<unknown> {
   const { _connection: connection } = context as {
     _connection?: { toImpl?(of: object): DriverSide | undefined };
@@ -170,6 +190,8 @@ export function boundMessages(
     typeof pipe.destroy !== 'function' ||
     typeof handOn !== 'function' ||
     typeof ending?.kill !== 'function' ||
+    typeof ending.close !== 'function' ||
+    typeof ending.process?.once !== 'function' ||
     !Array.isArray(transport._pendingBuffers)
   ) {
     throw new Error('the driver is not the one Kage knows: its messages could not be bounded');
@@ -179,8 +201,19 @@ export function boundMessages(
     heard(message);
     handOn(message);
   };
+  const place = room.enter(pipe);
+  // A pipe that waits is not read to its end: the driver would not see that
+  // the browser is gone, nor the browser get rid of what it still writes.
+  pipe.once('close', place.leave);
+  ending.process.once('exit', place.leave);
+  const close = ending.close.bind(ending);
+  ending.close = () => {
+    place.leave();
+    return close();
+  };
   let gone: Promise<unknown> = Promise.resolve();
-  countMessages(pipe, limits, (bytes) => {
+  const over = (bytes: number) => {
+    place.leave();
     log.warn(
       { persona_id: personaId, bytes },
       'a message of the browser is longer than the sidecar reads: the browser is ended',
@@ -192,6 +225,7 @@ export function boundMessages(
     });
     pipe.destroy();
     gone = ending.kill?.().catch(() => undefined) ?? gone;
-  });
+  };
+  countMessages(pipe, limits, over, place.has);
   return () => gone;
 }
