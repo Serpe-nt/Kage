@@ -150,6 +150,7 @@ const generated = await call('POST', '/v1/personas/generate', {
   seed: randomBytes(32).toString('hex'),
   claimed_os: 'windows',
   languages: ['en-GB', 'en'],
+  generator: 'camoufox-js',
 });
 const opened = await call('POST', '/v1/contexts', {
   persona_id: personaId,

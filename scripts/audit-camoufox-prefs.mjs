@@ -192,6 +192,7 @@ async function personaPrefs() {
     seed: '5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac',
     claimed_os: args.os,
     languages,
+    generator: 'camoufox-js',
   });
   const request = {
     persona_id: '0199c1f2-6b7a-7c3e-9d41-2f8a5b6c7d8e',

@@ -73,7 +73,7 @@ export function parseFingerprint(value: unknown): FingerprintDocument {
 
 /**
  * Moves a fingerprint document to the browser an engine runs, as a
- * browser's own update moves a person's (contract 1.4.0, spec §6.2): the
+ * browser's own update moves a person's (spec §6.2): the
  * browser's version and its `User-Agent` change; the device, the seeds,
  * the screen and everything the generator drew stay as they were, and so
  * does the profile the document belongs to.

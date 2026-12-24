@@ -461,7 +461,7 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
   };
 
   it('are the request’s own where the answer to a consent dialog led to one, and no other', async () => {
-    await clickedPage({ consent: { answer: 'reject', platforms: [] } });
+    await clickedPage({ consent: { answer: 'reject', platforms: [], text: null } });
     // One that nobody is named for is another request's all the same.
     browser.led = false;
     expect(strangers()).toBe(true);

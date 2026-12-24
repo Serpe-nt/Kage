@@ -188,6 +188,12 @@ export class FirefoxEngine implements Engine {
   }
 
   async generatePersona(request: GeneratePersonaRequest): Promise<GeneratePersonaResponse> {
+    if (request.generator === null) {
+      throw new EngineError(
+        'invalid_request',
+        'the firefox engine has two generators: `generator` names one',
+      );
+    }
     const document =
       request.generator === 'camoufox'
         ? (await this.officialGenerator()).generate(request, this.host)

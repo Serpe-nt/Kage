@@ -1193,6 +1193,7 @@ describe('the engine before it launches anything', () => {
       seed: SEED,
       claimed_os: 'macos',
       languages: LANGUAGES,
+      generator: 'camoufox-js',
     });
     expect(generated.summary).toMatchObject({
       engine: 'firefox',
@@ -1206,9 +1207,19 @@ describe('the engine before it launches anything', () => {
         seed: SEED,
         claimed_os: 'macos',
         languages: LANGUAGES,
+        generator: 'camoufox-js',
         browser_major: 1,
       }),
     ).rejects.toMatchObject({ code: 'browser_major_mismatch' });
+    // It has two generators and takes neither for the one that was meant.
+    await expect(
+      engine.generatePersona({
+        seed: SEED,
+        claimed_os: 'macos',
+        languages: LANGUAGES,
+        generator: null,
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_request' });
     const document = generated.fingerprint as FingerprintDocument;
     await expect(
       engine.openContext(request({ ...document, engine: 'chromium' })),
@@ -1238,7 +1249,7 @@ const asOf = (document: FingerprintDocument, version: string): FingerprintDocume
   };
 };
 
-describe('moving a persona to a newer Firefox (contract 1.4.0)', () => {
+describe('moving a persona to a newer Firefox', () => {
   it("rewrites the major in both places of a Firefox User-Agent, and nothing that isn't one", () => {
     for (const os of SYSTEMS) {
       const userAgent = generate(os).user_agent;

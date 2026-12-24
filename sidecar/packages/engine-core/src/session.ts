@@ -1737,7 +1737,7 @@ function countFrom(state: DocumentState, moment: number): void {
   }
 }
 
-/** What a still visit (contract 1.5.0) needs to be reported: its seed. */
+/** What a still visit needs to be reported: its seed. */
 interface StillVisit {
   readonly seed: string;
 }
@@ -5343,7 +5343,7 @@ export class PageSession {
   /**
    * @param patience the patience the request gave the scrolling; `null` without one, and for a flow.
    * @param scroll how the scrolling of a navigation ended; `null` when none was asked for, and for a flow.
-   * @param consent what the persona saw of a consent dialog and answered; `null` when nothing was asked of it, and the report then has no such field.
+   * @param consent what the persona saw of a consent dialog and answered; `null` when nothing was asked of it, and for a flow.
    */
   private report(
     seed: string,
@@ -5363,7 +5363,7 @@ export class PageSession {
       patience_ms: patience,
       scroll_reached: scroll?.reached ?? null,
       scroll_ended_by: scroll?.endedBy ?? null,
-      ...(consent === null ? {} : { consent }),
+      consent,
     };
   }
 
@@ -6691,7 +6691,7 @@ export class PageSession {
     // The request's own time: a patience lengthens it (F276).
     let ownEnd = deadline;
     const behavior = request.behavior ?? null;
-    // A still visit (contract 1.5.0) is the persona's browser loading the
+    // A still visit is the persona's browser loading the
     // page and nothing else: the input device is never opened, so nothing
     // can be sent through it, and the visit is reported all the same.
     const still = behavior?.mode === 'still' ? stillVisit(behavior) : null;

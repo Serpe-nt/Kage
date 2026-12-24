@@ -96,6 +96,7 @@ const open = async (name: string): Promise<EngineContext> => {
     seed: '5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac',
     claimed_os: 'linux',
     languages: ['en-US'],
+    generator: null,
     screen: { min_width: 1920, max_width: 1920, min_height: 1080, max_height: 1080 },
   });
   return engine.openContext({
