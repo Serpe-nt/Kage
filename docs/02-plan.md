@@ -3058,10 +3058,12 @@ What the round's fixes, reviews and runs found:
   the page after a navigation in the same tab. After a short pause Kage is
   to cancel it, and the page may hear `cancel`, as it does of a person.
   Built after [Serpe-nt/Kage#139](https://github.com/Serpe-nt/Kage/pull/139).
-- **F293 (low, by reading):** a page that opens a tab at an address longer
+- **F293 (low, fixed):** a page that opens a tab at an address longer
   than 8192 characters can break the answer of its flow, as
   `unanswered_url` did until [Serpe-nt/Kage#142](https://github.com/Serpe-nt/Kage/pull/142): `opened_tabs` takes no longer
-  one, and `openedTabs()` passes it on as it is.
+  one, and `openedTabs()` passed it on as it is. Words that are no address
+  stand in its place now, and one too long only with its fragment is named
+  without it.
 - **F294 (low, fixed by [Serpe-nt/Kage#148](https://github.com/Serpe-nt/Kage/pull/148)):** the tests `cli.rs` and `key_cli.rs` give `kage serve` a
   port that was free a moment before, and do not say so when it is taken
   meanwhile. `proxy_cli.rs` does since [Serpe-nt/Kage#142](https://github.com/Serpe-nt/Kage/pull/142).

@@ -898,8 +898,17 @@ interface AskedDocument {
  * nobody can say which of them was read (F53).
  */
 const UNLISTED_DOCUMENTS = `more than ${String(MAX_PAGE_DOCUMENTS)} documents while the page was read`;
-/** Stands in `documents` for an address the list cannot name: no address, so that Kage refuses the page. */
-const OVERLONG_DOCUMENT = `an address of more than ${String(MAX_URL_LENGTH)} characters`;
+/**
+ * Stands for an address a result cannot name, being no address itself: in
+ * `documents`, so that Kage refuses the page, and in `opened_tabs`.
+ */
+const OVERLONG_ADDRESS = `an address of more than ${String(MAX_URL_LENGTH)} characters`;
+
+/** An address as a result can name it: one too long only with its fragment, which is never sent, goes without it. */
+const nameable = (address: string): string => {
+  const named = address.length > MAX_URL_LENGTH ? withoutFragment(address) : address;
+  return named.length > MAX_URL_LENGTH ? OVERLONG_ADDRESS : named;
+};
 
 /** Words of the text nodes inside the viewport; a few thousand nodes at most are looked at. */
 const READ_WORDS = `(() => {
@@ -2375,7 +2384,11 @@ export class PageSession {
     await Promise.race([this.parts.driver.front().catch(() => undefined), sleep(within)]);
   }
 
-  /** The addresses of the tabs the flow's page opened that no step has reported yet (F184). */
+  /**
+   * The addresses of the tabs the flow's page opened that no step has
+   * reported yet (F184). One too long to name is told of in words: the tab
+   * was opened all the same (F293).
+   */
   private openedTabs(): string[] {
     const tabs = this.flowTabs;
     if (tabs === null) {
@@ -2385,7 +2398,7 @@ export class PageSession {
     for (const tab of fresh) {
       tabs.reported.add(tab);
     }
-    return fresh.map((tab) => tab.url());
+    return fresh.map((tab) => nameable(tab.url()));
   }
 
   /**
@@ -3633,7 +3646,7 @@ export class PageSession {
         // What stood between the two is left out.
         last.answered ||= answered;
       } else {
-        named.push({ url: overlong ? OVERLONG_DOCUMENT : url, answered });
+        named.push({ url: overlong ? OVERLONG_ADDRESS : url, answered });
       }
     }
     // A fragment is never sent: an address too long only with it is named.
@@ -3647,11 +3660,11 @@ export class PageSession {
       // The tab may have gone elsewhere since, and the list holds it no more.
       if (
         withoutFragment(finalUrl) !== silent &&
-        !named.some((document) => document.url === OVERLONG_DOCUMENT)
+        !named.some((document) => document.url === OVERLONG_ADDRESS)
       ) {
         const last = named.splice(-1);
         named.splice(MAX_PAGE_DOCUMENTS - 2);
-        named.push({ url: OVERLONG_DOCUMENT, answered: false }, ...last);
+        named.push({ url: OVERLONG_ADDRESS, answered: false }, ...last);
       }
     }
     return {

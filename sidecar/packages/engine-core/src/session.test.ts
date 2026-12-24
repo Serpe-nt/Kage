@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm';
 
 import {
   ExportStateResponseSchema,
+  FlowStepEventSchema,
   MAX_PAGE_DOCUMENTS,
   MAX_URL_LENGTH,
   PageResultSchema,
@@ -3412,6 +3413,29 @@ describe('a tab a flow’s page opens (F184)', () => {
     expect(tabs.fronts).toBeGreaterThanOrEqual(1);
     // The tab ended with the flow, before the flow said it was done.
     expect(tabs.opened).toEqual([expect.objectContaining({ url: site('/terms'), closed: true })]);
+    expect(run.final.ok).toBe(true);
+  });
+
+  it('is told of in words where its address is too long to name, and keeps the flow’s answer whole (F293)', async () => {
+    const { session: on } = session();
+    const long = 'x'.repeat(MAX_URL_LENGTH);
+    const run = await flow(on, [
+      { action: 'goto', url: site('/a') },
+      { action: 'click', selector: `#blank-ad?${long}`, human: false },
+      { action: 'wait_for', ms: 10 },
+      { action: 'click', selector: `#blank-terms#${long}`, human: false },
+    ]);
+    // What the sidecar itself checks of every line before it sends it.
+    for (const step of run.steps) {
+      expect(FlowStepEventSchema.parse(step)).toEqual(step);
+    }
+    expect(run.steps.map((step) => step.opened_tabs)).toEqual([
+      [],
+      [`an address of more than ${String(MAX_URL_LENGTH)} characters`],
+      [],
+      // Its fragment is sent to nobody: one too long only with it is named.
+      [site('/terms')],
+    ]);
     expect(run.final.ok).toBe(true);
   });
 
