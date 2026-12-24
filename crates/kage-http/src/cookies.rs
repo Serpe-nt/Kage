@@ -1831,7 +1831,7 @@ mod tests {
             "c=1; SameSite=None; Secure",
             "__Http-d=1; Secure; HttpOnly; Domain=example.org",
             "__Host-Http-e=1; Secure; HttpOnly; Path=/",
-            "__Httpf=1",
+            "__Httpf=1; Secure",
         ] {
             assert_eq!(
                 stored(&jar, "https://www.example.org/dir/page", header),
