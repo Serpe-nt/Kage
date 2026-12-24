@@ -455,13 +455,13 @@ describe('requests are strict', () => {
     expect(FlowEventSchema.safeParse(without).success).toBe(false);
   });
 
-  it('takes a patience, a click on the open page and a wish for the links, each inside its bounds', () => {
+  it('takes a patience, a click on a page of the tab and a wish for the links, each inside its bounds', () => {
     const base = first('NavigateRequest');
     const withBehavior = (behavior: unknown) =>
       NavigateRequestSchema.safeParse({ ...base, behavior }).success;
     const withEntry = (entry: Record<string, unknown>) =>
       withBehavior({
-        entry: { strategy: 'link', from_url: 'https://www.example.org/', ...entry },
+        entry: { from_url: 'https://www.example.org/', max_backs: 1, ...entry },
       });
     expect(
       [1000, 38_000, 600_000].every((patience) => withBehavior({ patience_ms: patience })),
@@ -469,16 +469,17 @@ describe('requests are strict', () => {
     for (const refused of [999, 600_001, 38_000.5, null, '38000']) {
       expect(withBehavior({ patience_ms: refused }), JSON.stringify(refused)).toBe(false);
     }
-    expect(withEntry({ from_open_page: true })).toBe(true);
-    expect(withEntry({ from_open_page: true, max_backs: 0, fallback: 'none' })).toBe(true);
-    expect(withEntry({ from_open_page: false, max_backs: 10 })).toBe(true);
+    expect([0, 1, 10].every((backs) => withEntry({ max_backs: backs }))).toBe(true);
     for (const refused of [
-      { from_open_page: 'yes' },
-      { from_open_page: null },
+      { from_url: null },
+      { from_url: undefined },
+      { from_url: 'about:blank' },
+      { max_backs: undefined },
       { max_backs: -1 },
       { max_backs: 11 },
       { max_backs: 1.5 },
       { backs: 1 },
+      { strategy: 'link' },
     ]) {
       expect(withEntry(refused), JSON.stringify(refused)).toBe(false);
     }
@@ -492,7 +493,7 @@ describe('requests are strict', () => {
     expect(NavigateRequestSchema.safeParse(base).success).toBe(true);
   });
 
-  it('takes a still visit with a typed entry and a fixed dwell, and nothing that needs a hand', () => {
+  it('takes a still visit with a typed address and a fixed dwell, and nothing that needs a hand', () => {
     const base = first('NavigateRequest');
     const seed = '5f'.repeat(32);
     const issues = (behavior: unknown) => {
@@ -506,26 +507,19 @@ describe('requests are strict', () => {
     expect(takes({ seed, mode: 'human' })).toBe(true);
     expect(takes({ seed, mode: 'still' })).toBe(true);
     expect(takes({ mode: 'still' })).toBe(true);
-    // A typed entry, by either name, and the fields a still visit leaves as they are.
-    for (const strategy of ['direct', 'none'] as const) {
-      expect(takes({ mode: 'still', entry: { strategy } }), strategy).toBe(true);
-    }
-    expect(
-      takes({ mode: 'still', entry: { strategy: 'direct', from_open_page: false }, wander: false }),
-    ).toBe(true);
+    // The fields a still visit leaves as they are.
+    expect(takes({ mode: 'still', wander: false })).toBe(true);
     expect(takes({ mode: 'still', dwell: 'fixed' })).toBe(true);
     // Everything that asks for input, or for a time only input fills, is refused,
     // and the refusal names the field.
-    const link = { strategy: 'link', from_url: 'https://www.example.org/' };
+    const link = { from_url: 'https://www.example.org/', max_backs: 0 };
     for (const [behavior, path] of [
       [{ scroll_depth: 0.5 }, 'behavior.scroll_depth'],
       [{ scroll_depth: 0 }, 'behavior.scroll_depth'],
       [{ patience_ms: 30_000 }, 'behavior.patience_ms'],
       [{ wander: true }, 'behavior.wander'],
       [{ dwell: 'human' }, 'behavior.dwell'],
-      [{ entry: link }, 'behavior.entry.strategy'],
-      [{ entry: { ...link, strategy: 'search_engine' } }, 'behavior.entry.strategy'],
-      [{ entry: { strategy: 'direct', from_open_page: true } }, 'behavior.entry.from_open_page'],
+      [{ entry: link }, 'behavior.entry'],
       [{ consent: { answer: 'reject', sites: [], platforms: [], text: null } }, 'behavior.consent'],
     ] as const) {
       expect(issues({ seed, mode: 'still', ...behavior }), path).toEqual([path]);
@@ -538,14 +532,9 @@ describe('requests are strict', () => {
         mode: 'still',
         scroll_depth: 0.4,
         wander: true,
-        entry: { ...link, from_open_page: true },
+        entry: link,
       }),
-    ).toEqual([
-      'behavior.scroll_depth',
-      'behavior.wander',
-      'behavior.entry.strategy',
-      'behavior.entry.from_open_page',
-    ]);
+    ).toEqual(['behavior.scroll_depth', 'behavior.wander', 'behavior.entry']);
     for (const refused of ['Still', 'idle', '', null, true]) {
       expect(takes({ mode: refused }), JSON.stringify(refused)).toBe(false);
     }
