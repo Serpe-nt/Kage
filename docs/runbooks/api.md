@@ -847,7 +847,11 @@ try, half a minute after the failure.
 An item that waited with a request (its site paused, its visitor away)
 ends that request with it: `GET /v1/results/{id}` answers `200` with
 `provider_error` and the item's reason (`cancelled`, `expired: …`,
-`interrupted`), never `202` for a request nothing runs for (F109).
+`interrupted`), never `202` for a request nothing runs for (F109). In rare
+cases the two differ: when the database cut the item's write after the
+request had ended (`expired: …`) and the job was cancelled before it was
+taken up again, the item is `cancelled`. The item says how the job ended,
+the result what ended the request first (F418).
 
 ### Flows
 

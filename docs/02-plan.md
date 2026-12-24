@@ -3491,9 +3491,10 @@ What the lanes found beside their work (2026-12-23):
   finished first now.
 - **F417 (accepted):** a crawl whose key was disabled ends a page it had read
   as `succeeded` without taking its links: nobody reads on for that key.
-- **F418 (low, not small):** an item can be `cancelled` while its result says
-  `expired`, where the cancel came between two claims. It touches four callers,
-  and a crawl needs handling of its own.
+- **F418 (accepted, documented after 2.2.0):** an item can be `cancelled` while
+  its result says `expired`, where the cancel came between two claims. No page
+  is lost or asked for twice, and an item that went by its result could end a
+  cancelled job `failed` or `partial`.
 - **F419 (low, fixed after 2.2.0):** a crawl could be shown as `running` with
   `crawl.ended` set, for the moment between two writes.
 - **F420 (low, fixed after 2.2.0):** the lists of jobs, the artifacts, the
@@ -3747,7 +3748,7 @@ every F number on 2026-12-21 corrected it:
    - What F277 and F278 leave open, F290 and F295.
    - Files a browser saves: F390, before the next release; F413 to F415.
    - Results: F285's `Tab` into the address bar.
-   - Jobs and the store: F396, F418, F434, F435 and F439 to F441; F388
+   - Jobs and the store: F396, F434, F435 and F439 to F441; F388
      with F395 once it is decided.
    - What the release review leaves: F315, F334 and F340's paper;
      of F336 a flow whose sidecar's answer broke off (F388).
