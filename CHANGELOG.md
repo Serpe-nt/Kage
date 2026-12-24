@@ -172,6 +172,12 @@ version's date is the day, in UTC, its tag was made.
   reason of its own (its key was disabled, or it cannot be taken up again)
   is `partial` as well, not `succeeded`, when all it read had succeeded.
   Any other crawl, one that was cancelled included, ends as before.
+- **Level 1 resumes TLS sessions as often as Firefox behind an HTTP proxy.**
+  Like Firefox there, it takes two of a site's session tickets for each
+  connection and offers the second, and it keeps ten for a host. How often a
+  connection resumes depends on how many tickets the site gives; one that
+  does not resume needs a full handshake, which takes slightly longer
+  (ADR 0017).
 
 ### Fixed
 

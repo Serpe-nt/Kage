@@ -21,11 +21,12 @@ mod common;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::{TestCertificates, TestEcho, TestProxy, factory, observation, spec};
+use futures_util::future::join_all;
 use kage_core::domain::{ClaimedOs, Engine};
 use kage_http::echo::{EchoTls, Observation, TlsObservation};
 use kage_http::headers::{DEFAULT_LANGUAGES, IdentityOverride, accept_language};
@@ -33,11 +34,15 @@ use kage_http::profile::{
     self, BROWSER_ONLY_MAJORS, Family, OWN_PROFILES, VERIFIED_MAJORS, mapping_table,
 };
 use kage_http::selftest::{self, BrowserCapture, CapturedEch, CapturedTls, Expected, Observed};
-use kage_http::{ClientFactory, ClientSpec, FetchSpec, HttpClient, ProfileChoice};
+use kage_http::{ClientFactory, ClientSpec, FetchSpec, HttpClient, HttpSettings, ProfileChoice};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::ProducesTickets;
-use rustls::{ServerConfig, SupportedProtocolVersion};
+use rustls::{HandshakeKind, ServerConfig, SupportedProtocolVersion};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Barrier;
+use tokio_rustls::TlsAcceptor;
 
 fn fixture_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/fingerprints")
@@ -1233,14 +1238,13 @@ impl ProducesTickets for Tickets {
     }
 }
 
-/// An echo that speaks `version` only and gives out `tickets`.
-async fn echo_with(
+/// A server of `version` only with the certificate of `certificates`.
+fn server_config(
+    certificates: &TestCertificates,
     version: &'static SupportedProtocolVersion,
-    tickets: Arc<dyn ProducesTickets>,
-) -> TestEcho {
-    let certificates = TestCertificates::generate();
+) -> ServerConfig {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let mut config = ServerConfig::builder_with_provider(provider)
+    ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[version])
         .unwrap()
         .with_no_client_auth()
@@ -1248,7 +1252,16 @@ async fn echo_with(
             vec![CertificateDer::from_pem_slice(certificates.cert_pem.as_bytes()).unwrap()],
             PrivateKeyDer::from_pem_slice(certificates.key_pem.as_bytes()).unwrap(),
         )
-        .unwrap();
+        .unwrap()
+}
+
+/// An echo that speaks `version` only and gives out `tickets`.
+async fn echo_with(
+    version: &'static SupportedProtocolVersion,
+    tickets: Arc<dyn ProducesTickets>,
+) -> TestEcho {
+    let certificates = TestCertificates::generate();
+    let mut config = server_config(&certificates, version);
     config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     config.ticketer = tickets;
     TestEcho::serve(certificates.ca_pem, EchoTls::from_config(config)).await
@@ -1286,9 +1299,143 @@ async fn a_session_that_cannot_be_offered_leaves_the_hello_of_a_first_visit() {
     let late = bench.again(&client, &url).await;
     assert_eq!(late.extensions, first.extensions, "expired sessions");
     assert_eq!(late.ja4, first.ja4, "expired sessions");
-    // The expired ones are gone, and the new ones are offered.
+    // The expired ones are gone, and of the two new ones the second is
+    // offered.
     let resumed = bench.again(&client, &url).await;
     assert!(resumed.pre_shared_key_len.is_some());
+}
+
+/// A site over HTTP/1.1 that gives `tickets` on every connection. It answers
+/// no hello of a round before the last one is there, so that no ticket of a
+/// round is used in it, and closes each connection after its answer.
+struct Rounds {
+    proxy: TestProxy,
+    client: Arc<HttpClient>,
+    /// Which connections of the round resumed a session, as the server says.
+    seen: Arc<Mutex<Vec<bool>>>,
+    together: Arc<Mutex<Arc<Barrier>>>,
+}
+
+impl Rounds {
+    async fn start(profile: &'static str, tickets: usize) -> Self {
+        let certificates = TestCertificates::generate();
+        let mut config = server_config(&certificates, &rustls::version::TLS13);
+        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        config.send_tls13_tickets = tickets;
+        let acceptor = TlsAcceptor::from(Arc::new(config));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = TestProxy::start().await;
+        proxy.route("echo.kage.test:443", listener.local_addr().unwrap());
+        // A tunnel takes a moment, so that the sockets of one round are all
+        // open before the first handshake begins.
+        proxy.set_delay(Duration::from_millis(150));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let together = Arc::new(Mutex::new(Arc::new(Barrier::new(1))));
+        tokio::spawn({
+            let (seen, together) = (Arc::clone(&seen), Arc::clone(&together));
+            async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    tokio::spawn(Self::serve(
+                        stream,
+                        acceptor.clone(),
+                        Arc::clone(&seen),
+                        Arc::clone(&together),
+                    ));
+                }
+            }
+        });
+        let client = ClientFactory::in_memory(HttpSettings::default())
+            .with_trust_anchor(certificates.ca_pem)
+            .client(&spec(profile, ClaimedOs::Windows), &proxy.endpoint())
+            .await
+            .unwrap();
+        Self {
+            proxy,
+            client,
+            seen,
+            together,
+        }
+    }
+
+    async fn serve(
+        stream: TcpStream,
+        acceptor: TlsAcceptor,
+        seen: Arc<Mutex<Vec<bool>>>,
+        together: Arc<Mutex<Arc<Barrier>>>,
+    ) {
+        // The hello is there once there is a byte to read.
+        stream.peek(&mut [0]).await.unwrap();
+        let round = Arc::clone(&together.lock().unwrap());
+        round.wait().await;
+        let mut stream = acceptor.accept(stream).await.unwrap();
+        let resumed = stream.get_ref().1.handshake_kind() == Some(HandshakeKind::Resumed);
+        seen.lock().unwrap().push(resumed);
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(stream.read_u8().await.unwrap());
+        }
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .await
+            .unwrap();
+        stream.shutdown().await.unwrap();
+    }
+
+    /// Sends `requests` at once and counts the connections that resumed.
+    async fn round(&self, requests: usize) -> usize {
+        *self.together.lock().unwrap() = Arc::new(Barrier::new(requests));
+        let before = self.proxy.tunnels().len();
+        let visit = FetchSpec::operator_get(TestEcho::url("/"));
+        for fetched in join_all((0..requests).map(|_| self.client.fetch(&visit))).await {
+            assert_eq!(fetched.unwrap().status, 200);
+        }
+        assert_eq!(self.proxy.tunnels().len() - before, requests);
+        let seen = std::mem::take(&mut *self.seen.lock().unwrap());
+        assert_eq!(seen.len(), requests);
+        seen.into_iter().filter(|&resumed| resumed).count()
+    }
+
+    async fn all(&self, rounds: &[usize]) -> Vec<usize> {
+        let mut resumed = Vec::new();
+        for &requests in rounds {
+            resumed.push(self.round(requests).await);
+        }
+        resumed
+    }
+}
+
+/// ADR 0017: as Firefox behind an HTTP proxy, `firefox_156` takes two stored
+/// sessions for each connection, the first when the socket to the proxy
+/// opens and the second, which it offers, when the handshake begins. It keeps
+/// ten per host.
+#[tokio::test(flavor = "multi_thread")]
+async fn firefox_takes_two_sessions_for_each_connection() {
+    // One ticket a connection: the opening socket takes the only one. After
+    // two connections at once there are two, and the next one resumes.
+    let one = Rounds::start("firefox_156", 1).await;
+    assert_eq!(
+        one.all(&[1, 1, 1, 2, 1, 1]).await,
+        [0, 0, 0, 0, 1, 0],
+        "one ticket"
+    );
+
+    // Two tickets: two sockets opened at once take both before either
+    // handshake begins, and leave four.
+    let two = Rounds::start("firefox_156", 2).await;
+    assert_eq!(
+        two.all(&[1, 1, 2, 2, 3, 3]).await,
+        [0, 1, 0, 2, 1, 3],
+        "two tickets"
+    );
+
+    // Four tickets: sixteen come in the second round and ten are kept, of
+    // which six sockets take six.
+    let four = Rounds::start("firefox_156", 4).await;
+    assert_eq!(four.all(&[1, 4, 6]).await, [0, 0, 4], "four tickets");
+
+    // The profile of a Chrome takes one session for each connection.
+    let chrome = Rounds::start("chrome_149", 1).await;
+    assert_eq!(chrome.all(&[1, 1, 1, 2, 2]).await, [0, 1, 1, 1, 2]);
 }
 
 /// ADR 0022: Kage's BoringSSL gives the GREASE `encrypted_client_hello` of
