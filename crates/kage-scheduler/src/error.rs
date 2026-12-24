@@ -8,6 +8,10 @@ use kage_persona::PersonaError;
 use kage_proxy::PoolError;
 use kage_store::StoreError;
 
+/// What [`SchedulerError::Panicked`] says: the panic's own text is made of
+/// what the code had at hand, and is in no line of the log.
+const PANICKED: &str = "it panicked, and the log has where (`panicked at`)";
+
 /// Why the scheduler could not do something. None of these is an outcome
 /// of a fetch: a fetch that fails still has an outcome.
 #[derive(Debug, thiserror::Error)]
@@ -88,7 +92,7 @@ impl SchedulerError {
     /// stops is [`SchedulerError::ShuttingDown`].
     pub(crate) fn of_join(error: &tokio::task::JoinError) -> Self {
         if error.is_panic() {
-            Self::Panicked(error.to_string())
+            Self::Panicked(PANICKED.to_owned())
         } else {
             Self::ShuttingDown
         }
@@ -106,10 +110,7 @@ pub fn caught<T>(work: impl Future<Output = T>) -> impl Future<Output = Result<T
     let mut work = Box::pin(work);
     std::future::poll_fn(move |context| {
         catch_unwind(AssertUnwindSafe(|| work.as_mut().poll(context))).map_or_else(
-            |_| {
-                let said = "it panicked, and the log has where (`panicked at`)";
-                Poll::Ready(Err(SchedulerError::Panicked(said.to_owned())))
-            },
+            |_| Poll::Ready(Err(SchedulerError::Panicked(PANICKED.to_owned()))),
             |polled| polled.map(Ok),
         )
     })
@@ -139,10 +140,10 @@ mod tests {
         let panicked = tokio::spawn(async { panic!("DateTime + TimeDelta overflowed") })
             .await
             .unwrap_err();
-        assert!(matches!(
-            SchedulerError::of_join(&panicked),
-            SchedulerError::Panicked(_)
-        ));
+        let error = SchedulerError::of_join(&panicked);
+        assert!(matches!(error, SchedulerError::Panicked(_)));
+        // Where it panicked is in the log, its text is not.
+        assert!(!error.to_string().contains("overflowed"), "{error}");
         let task = tokio::spawn(std::future::pending::<()>());
         task.abort();
         let cancelled = task.await.unwrap_err();

@@ -233,7 +233,10 @@ impl OwnForwarder {
     pub(crate) async fn stop(self) {
         let _ = self.stop.send(());
         if let Err(error) = self.task.await {
-            tracing::warn!(%error, "the command's forwarder ended badly");
+            tracing::warn!(
+                panicked = error.is_panic(),
+                "the command's forwarder ended badly"
+            );
         }
     }
 }

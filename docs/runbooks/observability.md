@@ -55,6 +55,12 @@ sidecar` or `the sidecar failed to start`, and the error under
 `fields.error`: its type, the first 2,000 characters of its message and the
 first 8,000 of its stack with its causes.
 
+A panic in Kage is an `ERROR` line, `panicked at <file>:<line>:<column>`,
+with `file`, `line`, `thread` and, in place of the panic's text, its length
+(`payload_bytes`). Inside a request it has the `trace_id`. Before the log is
+set up, or where `RUST_LOG` leaves the `kage` crate out, the same line is on
+standard error without the trace.
+
 ## Traces
 
 Every request is one trace:

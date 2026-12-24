@@ -280,7 +280,10 @@ impl StoreArchive {
         let described = file.clone();
         let read = tokio::task::spawn_blocking(move || read_described(&root, &path, &described))
             .await
-            .map_err(|error| NotTaken::Io(std::io::Error::other(error)));
+            .map_err(|error| {
+                let failed = format!("its reading failed (panicked: {})", error.is_panic());
+                NotTaken::Io(std::io::Error::other(failed))
+            });
         let (path, bytes) = match read.and_then(|read| read) {
             Ok(read) => read,
             Err(error) => {
