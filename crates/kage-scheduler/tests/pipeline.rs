@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use chrono::Duration as Span;
 use common::{
-    DEFAULT_DOMAINS, World, blocked, id, ok, page_with, persona, server_error, timed_out,
+    DEFAULT_DOMAINS, World, blocked, id, ok, page_with, persona, server_error, timed_out, unopened,
 };
 use kage_core::alert::AlertKind;
 use kage_core::domain::{BreakerState, Exit, Level, Render, RenderMode};
@@ -2150,4 +2150,157 @@ async fn an_attempt_that_met_another_servers_context_spends_no_retry() {
     assert_eq!(alone.script.seen().len(), 1, "{report:?}");
     assert_ne!(report.outcome, Outcome::Ok, "{report:?}");
     alone.shut_down().await;
+}
+
+/// F422: a browser that did not open asked the site nothing. On the trial
+/// of a paused site it was the trial all the same: the request was not
+/// tried again, and the site stayed shut until the trial's time ran out.
+/// The trial goes back, the next persona makes it, and the failure spends
+/// a retry as any other does.
+#[tokio::test(start_paused = true)]
+async fn a_browser_that_did_not_open_gives_the_trial_of_a_paused_site_back() {
+    let rules = "defaults: { breaker_threshold: 2, breaker_pause: 30m, retries: 1 }\ndomains: {}\n";
+    let mut world = World::new(8, rules);
+    let forbidden = || blocked(Outcome::Forbidden, 1.0);
+    world.script.then(forbidden()).then(forbidden());
+    world
+        .pipeline
+        .fetch(browser("https://wall.example/a"))
+        .await
+        .unwrap();
+    // The pages every persona together read of the site.
+    let pages = |world: &World| -> u32 {
+        (0..8)
+            .filter_map(|number| world.backend.domain_state(id(number), "wall.example"))
+            .map(|state| state.requests_today)
+            .sum()
+    };
+    assert_eq!(pages(&world), 2);
+    tokio::time::sleep(Duration::from_mins(31)).await;
+
+    // The trial's browser does not open, and no retry is left.
+    world.script.then(unopened());
+    let failed = world
+        .pipeline
+        .fetch(FetchOrder {
+            max_retries: Some(0),
+            ..browser("https://wall.example/b")
+        })
+        .await
+        .unwrap();
+    assert_eq!(failed.outcome, Outcome::ProviderError);
+    assert_eq!(failed.reason.as_deref(), Some("sidecar_error"));
+    assert_eq!(failed.attempts.len(), 1);
+    let breaker = world.backend.breaker("wall.example").unwrap();
+    assert_eq!(breaker.state, BreakerState::Open);
+    assert_eq!(breaker.trial_started_at, None);
+    assert_eq!((breaker.trips, breaker.block_count_1h), (1, 2));
+    assert_eq!(pages(&world), 2);
+
+    // The next request is the trial at once; its first browser does not
+    // open either, and the retry is the trial then.
+    world.script.then(unopened()).then(ok());
+    let report = world
+        .pipeline
+        .fetch(browser("https://wall.example/c"))
+        .await
+        .unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    assert_eq!(report.attempts.len(), 2);
+    assert_ne!(report.attempts[0].persona_id, report.attempts[1].persona_id);
+    let breaker = world.backend.breaker("wall.example").unwrap();
+    assert_eq!(breaker.state, BreakerState::Closed);
+    // One page more: the one that got through.
+    assert_eq!(pages(&world), 3);
+    world.shut_down().await;
+}
+
+/// F422: what a persona read of a site before stays as it was when its
+/// browser does not open: the pages of its day, and when it last asked. The
+/// same failure in a browser that was open counts as before.
+#[tokio::test(start_paused = true)]
+async fn a_browser_that_did_not_open_is_no_page_of_the_personas_day() {
+    let mut world = World::new(1, DEFAULT_DOMAINS);
+    let once = |url| FetchOrder {
+        max_retries: Some(0),
+        ..browser(url)
+    };
+    let read = world.pipeline.fetch(once("https://shop.example/a")).await;
+    assert_eq!(read.unwrap().outcome, Outcome::Ok);
+    let before = world.backend.domain_state(id(0), "shop.example").unwrap();
+    assert_eq!(before.requests_today, 1);
+
+    world.script.then(unopened());
+    let report = world.pipeline.fetch(once("https://shop.example/b")).await;
+    assert_eq!(report.unwrap().outcome, Outcome::ProviderError);
+    let mut after = world.backend.domain_state(id(0), "shop.example").unwrap();
+    // Only that it failed is kept: the next choice of a visitor heeds it.
+    assert_eq!(after.last_outcome, Some(Outcome::ProviderError));
+    after.last_outcome = before.last_outcome;
+    assert_eq!(after, before);
+
+    world.script.then(AttemptOutput {
+        unopened: false,
+        ..unopened()
+    });
+    let report = world.pipeline.fetch(once("https://shop.example/c")).await;
+    assert_eq!(report.unwrap().outcome, Outcome::ProviderError);
+    let after = world.backend.domain_state(id(0), "shop.example").unwrap();
+    assert_eq!(after.requests_today, 2);
+    assert!(after.last_request_at > before.last_request_at);
+    world.shut_down().await;
+}
+
+/// F422: a visit that a browser that did not open was to begin is none:
+/// where the sites of a flow have one seat each, the persona that makes the
+/// next attempt does not wait for the first one's visits to end.
+#[tokio::test(start_paused = true)]
+async fn a_browser_that_did_not_open_holds_no_seat_on_its_sites() {
+    let patient = "defaults: { pacing: patient, active_hours: ignore }\ndomains: {}\n";
+    let mut world = World::new(2, patient);
+    let seats = *world.policies.current().pacing.require("patient").unwrap();
+    assert_eq!(seats.domain_concurrency, 1);
+    world.script.then(unopened()).then(ok());
+    let report = world
+        .pipeline
+        .fetch(FetchOrder {
+            priority: Priority::Job,
+            max_retries: Some(1),
+            ..across()
+        })
+        .await
+        .unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    assert_eq!(report.attempts.len(), 2);
+    let waited = report.attempts[1].started_at - report.attempts[0].finished_at;
+    let idle = span(world.config.scheduler.visit_idle.get());
+    assert!(waited < idle / 2, "{waited} of {idle}");
+    world.shut_down().await;
+}
+
+/// F422: a session's persona makes its next attempt itself, so it keeps its
+/// seat: no other persona begins to read a site of one seat meanwhile.
+#[tokio::test(start_paused = true)]
+async fn a_sessions_persona_whose_browser_did_not_open_keeps_its_seat() {
+    let patient = "defaults: { pacing: patient, active_hours: ignore }\ndomains: {}\n";
+    let mut world = World::new(2, patient);
+    let job = |url| FetchOrder {
+        priority: Priority::Job,
+        max_retries: Some(0),
+        ..browser(url)
+    };
+    world.script.then(unopened());
+    let failed = world
+        .pipeline
+        .fetch(FetchOrder {
+            pin: Some(id(0)),
+            ..job("https://shop.example/a")
+        })
+        .await
+        .unwrap();
+    assert_eq!(failed.reason.as_deref(), Some("sidecar_error"));
+    let next = world.pipeline.fetch(job("https://shop.example/b")).await;
+    assert_eq!(next.unwrap().outcome, Outcome::Ok);
+    assert_eq!(world.script.personas(), [id(0), id(0)]);
+    world.shut_down().await;
 }

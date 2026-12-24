@@ -16,7 +16,6 @@ use kage_browser::contract::{FlowAction, PageResult};
 use kage_core::domain::{Attempt, BreakerState, Level, Render};
 use kage_core::ids::{AttemptId, RequestId};
 use kage_core::outcome::{Block, BlockType, Outcome, Vendor};
-use kage_core::schedule::breaker::BreakerRules;
 use kage_core::schedule::politeness::Courtesy;
 use kage_core::schedule::queue::Priority;
 use kage_scheduler::pipeline::attempt_seed;
@@ -1059,17 +1058,7 @@ async fn a_wall_at_a_flows_later_site_is_booked_to_the_site_that_showed_it() {
 /// Opens the other site's breaker an hour ago with a pause of half an
 /// hour: it is half open now, and the next request for it is its trial.
 async fn half_open_pay(lab: &Lab) {
-    let rules = BreakerRules {
-        threshold: 1,
-        pause: std::time::Duration::from_mins(30),
-        max_pause: std::time::Duration::from_hours(6),
-        trial_timeout: std::time::Duration::from_mins(10),
-    };
-    let opened = chrono::Utc::now() - chrono::Duration::hours(1);
-    lab.backend
-        .breaker_block(PAY, &rules, opened)
-        .await
-        .unwrap();
+    lab.half_open(PAY).await;
 }
 
 #[tokio::test]
@@ -1170,6 +1159,73 @@ async fn a_flow_that_ended_before_a_half_open_site_answered_gives_its_trial_back
     assert_eq!(plain.outcome, Outcome::Ok, "{:?}", plain.reason);
     let breaker = lab.backend.facts(PAY).await.unwrap().breaker.unwrap();
     assert_eq!(breaker.state, BreakerState::Closed);
+    lab.shut_down().await;
+}
+
+/// F422: a flow whose browser did not open ran no step, so it is run, by
+/// another persona, and once (F374). The first persona read a page of
+/// neither site, and the trials of both went back: the flow that ran closed
+/// their breakers.
+#[tokio::test]
+async fn a_flow_whose_browser_did_not_open_ran_no_step_and_is_run_once() {
+    let mut lab = Lab::start(2, 149, BROWSER_FAST).await;
+    half_open_pay(&lab).await;
+    lab.half_open(SITE).await;
+    lab.chromium.with(|sidecar| sidecar.not_starting = 1);
+
+    let report = lab.pipeline.fetch(flow(&across())).await.unwrap();
+
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    let reasons: Vec<Option<&str>> = report
+        .attempts
+        .iter()
+        .map(|attempt| attempt.reason.as_deref())
+        .collect();
+    assert_eq!(reasons, [Some("sidecar_error"), None]);
+    let failed = report.attempts[0].persona_id.unwrap();
+    let ran = report.attempts[1].persona_id.unwrap();
+    assert_ne!(failed, ran);
+    assert_eq!(lab.chromium.with(|sidecar| sidecar.flows.len()), 1);
+    for site in [SITE, PAY] {
+        let facts = lab.backend.facts(site).await.unwrap();
+        let breaker = facts.breaker.unwrap();
+        assert_eq!(breaker.state, BreakerState::Closed, "{site}");
+        let read = |persona| {
+            facts
+                .states
+                .get(persona)
+                .map_or(0, |state| state.requests_today)
+        };
+        assert_eq!((read(&failed), read(&ran)), (0, 1), "{site}");
+    }
+
+    // The same when the server went away after the failure was written
+    // down: whoever takes the flow up again runs it.
+    let (_keep, stop) = tokio::sync::watch::channel(false);
+    let id = RequestId::new();
+    let store = lab.store();
+    let first = store.requests().get(report.request).await.unwrap();
+    let mut request = first.unwrap();
+    request.id = id;
+    request.finished_at = None;
+    request.outcome = None;
+    store.requests().insert(&request).await.unwrap();
+    let earlier = Attempt {
+        id: AttemptId::new(),
+        request_id: id,
+        ..report.attempts[0].clone()
+    };
+    store.attempts().insert(&earlier).await.unwrap();
+    let fetched = lab
+        .pipeline
+        .fetch_for_job(id, flow(&across()), Some(vec![earlier]), stop)
+        .await
+        .unwrap();
+    let JobFetch::Finished(resumed) = fetched else {
+        panic!("the flow was not finished: {fetched:?}");
+    };
+    assert_eq!(resumed.outcome, Outcome::Ok, "{:?}", resumed.reason);
+    assert_eq!(lab.chromium.with(|sidecar| sidecar.flows.len()), 2);
     lab.shut_down().await;
 }
 

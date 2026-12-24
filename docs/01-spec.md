@@ -1290,8 +1290,10 @@ per domain: if `block_count_1h` over all personas ≥
 with `reason: domain_paused` immediately. The breaker is half-open: when
 the pause ends one trial request goes through on one persona; success
 closes it, a block reopens it with the pause doubled (at most 6 h) and a
-success resets the length. Blocks of real work and warm-up count; server
-errors, a passed challenge, an attempt at level 0 and self-tests never do;
+success resets the length; a trial whose browser did not open goes back,
+and the next request is the trial (§10.1, F422). Blocks of real work and
+warm-up count; server errors, a passed challenge, an attempt at level 0
+and self-tests never do;
 the server-error pause counts every level. A request at level 0 waits for
 the pause and nothing more (F126): it is refused `domain_paused` with the
 pause's end as `retry_at` while the pause runs, and goes on once it has
@@ -1702,7 +1704,17 @@ once, the next attempt goes to another persona. A context still busy at the thir
 such attempt runs something that may not end soon (the sidecar refuses
 to close a busy context): its persona is held from other work as after a
 flow's cancel (§16.6), until the context runs nothing or the attempt's
-time and the browser's grace (20 s) have passed. Requests and responses are validated against the
+time and the browser's grace (20 s) have passed. An attempt that fails
+before its browser is open for any other reason (the browser or its
+display does not start, the sidecar is full or cannot be reached, the
+persona's proxy cannot be used) is a failure as any other: it spends a
+retry, which another persona makes, and in a session the session's own.
+The site was asked nothing all the same, so the attempt is no page of the
+persona's day on the site, a breaker's trial goes back, and a visit it was
+to begin is none, except in a session, whose persona keeps its seat. What
+stays is that it failed, for the choice of the next visitor (§8.2). A flow
+whose browser did not open ran no step, and may be run (F422). Requests
+and responses are validated against the
 contract in both directions; errors are `{code, message}` with the stable
 codes of the contract.
 

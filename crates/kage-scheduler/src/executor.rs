@@ -828,6 +828,9 @@ pub struct AttemptOutput {
     /// left under at the forwarder: the exits a level 0 redirect to another
     /// site left by (F166). Never returned.
     pub asked_by: Vec<Caller>,
+    /// Whether the attempt ended before its browser was open: it failed,
+    /// and asked no site for anything (F422). Never returned.
+    pub unopened: bool,
 }
 
 impl AttemptOutput {
@@ -851,6 +854,7 @@ impl AttemptOutput {
             reached: None,
             asked: Vec::new(),
             asked_by: Vec::new(),
+            unopened: false,
         }
     }
 
@@ -884,6 +888,7 @@ impl AttemptOutput {
             reached: None,
             asked: Vec::new(),
             asked_by: Vec::new(),
+            unopened: false,
         }
     }
 
@@ -2553,6 +2558,7 @@ impl PathExecutor {
             reached: Some(Reached::Typed),
             asked: Vec::new(),
             asked_by: Vec::new(),
+            unopened: false,
         }
     }
 
@@ -2586,6 +2592,15 @@ impl PathExecutor {
         if retryable { output } else { output.finally() }
     }
 
+    /// [`Self::unavailable`] for a browser that was not opened: no site was
+    /// asked for anything (F422).
+    fn unopened(error: &PersonaError) -> AttemptOutput {
+        AttemptOutput {
+            unopened: true,
+            ..Self::unavailable(error)
+        }
+    }
+
     fn last_page(&self, persona: PersonaId, domain: &str) -> Option<Url> {
         self.last_pages
             .lock()
@@ -2605,6 +2620,7 @@ impl PathExecutor {
         pages.insert((persona, domain.to_owned()), (url, now));
     }
 
+    #[allow(clippy::too_many_lines)] // One attempt of the http path, from its client to its verdict.
     async fn http(&self, job: &AttemptJob) -> AttemptOutput {
         let persona = &job.persona;
         let Ok(spec) = http_spec(persona) else {
@@ -2710,6 +2726,7 @@ impl PathExecutor {
             reached: Some(reached),
             asked: Vec::new(),
             asked_by: Vec::new(),
+            unopened: false,
         }
     }
 
@@ -2903,11 +2920,11 @@ impl PathExecutor {
         let persona = &job.persona;
         let (proxy, endpoint) = match self.manager.egress(persona, Via::Browser).await {
             Ok(route) => route,
-            Err(error) => return Self::unavailable(&error),
+            Err(error) => return Self::unopened(&error),
         };
         let (lease, moved) = match self.manager.open_browser(persona, &endpoint).await {
             Ok(opened) => opened,
-            Err(error) => return Self::unavailable(&error),
+            Err(error) => return Self::unopened(&error),
         };
         // A persona whose engine runs a newer browser goes on as it was
         // moved and stored.
@@ -3105,6 +3122,7 @@ impl PathExecutor {
             flow: job.flow.is_some().then_some(flow),
             asked: Vec::new(),
             asked_by: Vec::new(),
+            unopened: false,
         }
     }
 
