@@ -1936,6 +1936,26 @@ describe('a persona at its mouse and keyboard', () => {
     expect(elapsed()).toBeGreaterThan(300);
   });
 
+  it('hands the mouse each position at its own time, never several at once (F284)', async () => {
+    const boxes = {
+      '#far': { x: 60, y: 40, width: 120, height: 40 },
+      '#near': { x: 900, y: 600, width: 120, height: 40 },
+    };
+    for (const hand of SEEDS.slice(0, 8)) {
+      const { human, log } = rig({ boxes, hand });
+      await human.hover('#far');
+      await human.hover('#near');
+      const times = log
+        .filter((entry) => entry.startsWith('move'))
+        .map((entry) => Number(entry.split('@')[1]));
+      expect(human.counts).toMatchObject({ moves: 2, positions: times.length });
+      expect(times.length).toBeGreaterThan(20);
+      // A mouse reports every 4 or 8 ms, a little early or late.
+      const gaps = times.slice(1).map((time, index) => time - (times[index] ?? time));
+      expect(Math.min(...gaps)).toBeGreaterThan(0);
+    }
+  });
+
   it('scrolls an element into view with the wheel before going to it', async () => {
     const { human, log, scrollY } = rig({
       boxes: { '#deep': { x: 100, y: 2600, width: 200, height: 40 } },
