@@ -1198,7 +1198,10 @@ async fn a_cookie_the_sidecar_refuses_leaves_the_rest() {
     let (log, _logging) = Log::start();
     let handed = shop.next_page().await.unwrap();
     assert_eq!(handed.moved, 1);
-    assert_eq!(handed.rejected, ["consent (shop.example): refused"]);
+    assert_eq!(
+        handed.rejected,
+        ["consent (shop.example): refused_by_browser"]
+    );
     // The log says how many and why, never which (F310).
     let said = log.take("");
     let refused: Vec<_> = said
@@ -1207,7 +1210,7 @@ async fn a_cookie_the_sidecar_refuses_leaves_the_rest() {
         .collect();
     assert_eq!(refused.len(), 1, "{said:?}");
     assert!(
-        refused[0].contains("cookies=1 reason=\"refused\""),
+        refused[0].contains("cookies=1 reason=\"refused_by_browser\""),
         "{said:?}"
     );
     for secret in ["consent", "yes", "shop.example"] {
@@ -2467,7 +2470,7 @@ async fn a_page_loaded_on_the_second_attempt_is_judged_as_if_it_had_loaded_first
         .unwrap();
     assert_eq!(run.verdict, Verdict::Passed);
     assert_eq!(run.persona.state, PersonaState::Active);
-    assert_eq!(run.report.pages[0].attempts, Some(2));
+    assert_eq!(run.report.pages[0].attempts, 2);
     let stored = runs().await;
     assert_eq!(stored.len(), 1);
     assert!(stored[0].passed);
@@ -2560,7 +2563,7 @@ async fn a_page_that_did_not_arrive_twice_is_unreachable_and_no_verdict() {
     assert_eq!(run.verdict, Verdict::Inconclusive);
     assert_eq!(run.persona.state, PersonaState::Active);
     assert_eq!(run.persona.cooling_reason, None);
-    assert_eq!(run.report.pages[0].attempts, Some(2));
+    assert_eq!(run.report.pages[0].attempts, 2);
     let stored = harness
         .store()
         .selftest_runs()

@@ -407,7 +407,7 @@ async fn readiness_says_what_is_missing_and_a_stop_lets_requests_in_flight_finis
         json!({
             "status": "ready",
             "checks": { "database": true, "persona": true, "sidecar": true },
-            "outdated_sidecars": [],
+            "mismatched_sidecars": [],
         })
     );
     // Liveness asks nothing.
