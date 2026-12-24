@@ -71,23 +71,17 @@ pub struct TlsObservation {
     /// The signature algorithms as sent, in hex.
     pub signature_algorithms: Vec<String>,
     /// The groups of the key shares as sent, GREASE included, in hex.
-    /// Absent from an answer of an echo before 2.2.
-    #[serde(default)]
     pub key_shares: Vec<String>,
     /// The bodies of the extensions whose content does not change between
     /// connections ([`clienthello::STABLE_BODIES`]), in hex, by type.
-    /// Absent from an answer of an echo before 2.2.
-    #[serde(default)]
     pub extension_bodies: BTreeMap<String, String>,
     /// The outer `encrypted_client_hello`: GREASE, since the echo
-    /// publishes no ECH configuration. Absent from an answer of an echo
-    /// before 2.2, and from a hello without the extension.
-    #[serde(default)]
+    /// publishes no ECH configuration. `None` for a hello without the
+    /// extension.
     pub ech: Option<EchObservation>,
     /// The length of the body of `pre_shared_key`: the client offered a
-    /// session of an earlier connection. Absent from a hello without the
-    /// extension, and from an answer of an echo of 2.2 or before.
-    #[serde(default)]
+    /// session of an earlier connection. `None` for a hello without the
+    /// extension.
     pub pre_shared_key_len: Option<usize>,
 }
 
