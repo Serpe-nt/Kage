@@ -14,7 +14,7 @@ const run = promisify(execFile);
 export const FIRST_DISPLAY = 100;
 
 /** How many display numbers are tried before giving up. */
-const DISPLAY_RANGE = 200;
+export const DISPLAY_RANGE = 200;
 
 /** How long an X server may take until it answers a client. */
 const START_TIMEOUT_MS = 10_000;
@@ -23,6 +23,10 @@ const socketOf = (display: number) => `/tmp/.X11-unix/X${display}`;
 const lockOf = (display: number) => `/tmp/.X${display}-lock`;
 /** What an X server writes its lock as before it has the number; one it finds there costs it up to 6 s. */
 const newLockOf = (display: number) => `/tmp/.tX${display}-lock`;
+
+/** Whether a display number is unused on this machine: no X server's files are there. */
+export const isDisplayFree = (display: number): boolean =>
+  ![socketOf, lockOf, newLockOf].some((file) => existsSync(file(display)));
 
 /** How many numbers another X server took first are passed over before a start gives up. */
 const TAKEN_RETRIES = 10;
@@ -123,8 +127,7 @@ export class DisplayPool {
    * @param startWithinMs how long one server may take until it answers; injectable for tests.
    */
   constructor(
-    private readonly isFree: (display: number) => boolean = (display) =>
-      ![socketOf, lockOf, newLockOf].some((file) => existsSync(file(display))),
+    private readonly isFree: (display: number) => boolean = isDisplayFree,
     private readonly startWithinMs: number = START_TIMEOUT_MS,
   ) {}
 

@@ -8,6 +8,7 @@ import { planTyping } from '../behavior/typing.js';
 import { DisplayPool, keyboardLayoutOf, startXvfb, type VirtualDisplay } from '../display.js';
 import { silentLog } from '../engine.js';
 import { SeededRandom } from '../seeded-random.js';
+import { ownDisplays } from '../testing/displays.js';
 
 import { OPCODE, X11Connection, X11Error, parseSetup, socketPathOf } from './connection.js';
 import { WindowFocus, activateWindowOn, focusTopWindow, focusTopWindowOn } from './focus.js';
@@ -20,7 +21,9 @@ import { announceWorkArea } from './workarea.js';
  * as a persona of a German proxy gets it.
  */
 
-const pool = new DisplayPool();
+// Numbers of its own: another suite may run beside this one (F376).
+const own = await ownDisplays(4);
+const pool = new DisplayPool(own.isFree);
 let number: number;
 let display: VirtualDisplay;
 let started = false;
@@ -38,6 +41,7 @@ afterAll(async () => {
     await display.stop();
   }
   pool.release(number);
+  await own.release();
 });
 
 describe('the connection', () => {
@@ -1100,7 +1104,7 @@ describe('the input of a display of another layout', () => {
       });
     }
     expect(found).toEqual(LENT);
-  });
+  }, 30_000);
 });
 
 describe('the keyboard focus of a display', () => {

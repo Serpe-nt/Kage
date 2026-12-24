@@ -4,6 +4,7 @@
  * to the code and left out of the images.
  */
 export * from './capture-echo.js';
+export * from './displays.js';
 export * from './fixture-site.js';
 export * from './parity.js';
 export * from './recorder.js';
