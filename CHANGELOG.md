@@ -115,6 +115,15 @@ version's date is the day, in UTC, its tag was made.
   `Tab` takes the focus out of the page, as in any browser. A `press` or a
   `type` now fails there with `` `Tab` left the page ``, types nothing more
   and goes back to the page (spec §10.5).
+- **A PDF from a Firefox persona is on real paper (F340).** Its pages were
+  as large as the persona's screen (1440 by 810 points for 1920 by 1080).
+  They are now the paper a new Firefox prints on with "Save to PDF": US
+  Letter where the persona claims Windows or macOS, whatever its country,
+  and US Letter or A4 by the country of its locale where it claims Linux.
+  `capture_notes` names `options_ignored` only where `pdf.format` (`a4` by
+  default), `pdf.landscape` or `pdf.print_background` asked for something
+  else, no longer with every PDF. A page's styles for print see the paper's
+  width.
 
 ### Added
 

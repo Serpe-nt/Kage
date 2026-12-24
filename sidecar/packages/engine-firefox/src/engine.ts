@@ -378,6 +378,7 @@ export class FirefoxEngine implements Engine {
         display: display.name,
         windows,
         printDir,
+        paper: plan.paper,
         processes: new PageProcesses(printDir),
         otherTabs: (page) => otherTabs(tabsOf, page),
         onTabOpened: (listener) => onTabOpened(tabsOf, listener),
