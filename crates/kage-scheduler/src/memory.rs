@@ -6,7 +6,7 @@
 //! (the domain types' own), so what a test sees here is what Postgres
 //! would hold.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -53,6 +53,12 @@ struct State {
     giving_back: Option<Arc<Notify>>,
     /// How many releases of a breaker's trial fail from now on.
     failing_releases: u32,
+    /// How many writes of an attempt fail from now on.
+    cut_saves: u32,
+    /// Which of the next bookings of an attempt fail.
+    cut_bookings: VecDeque<bool>,
+    /// While set, an attempt that is not cut is stored only once this says so.
+    saving: Option<Arc<Notify>>,
     /// Every exit a site ever had, released or not.
     exits_seen: Vec<(String, ProxyId)>,
     /// The plain exits a vendor moved, each to the address of another proxy.
@@ -129,6 +135,33 @@ impl MemoryBackend {
     /// The next `count` releases of a breaker's trial fail.
     pub fn fail_releases(&self, count: u32) {
         self.state().failing_releases = count;
+    }
+
+    /// Holds every write of an attempt that is not cut
+    /// ([`MemoryBackend::cut_saves`]) until `until` is notified, once for each.
+    pub fn hold_saving(&self, until: Option<Arc<Notify>>) {
+        self.state().saving = until;
+    }
+
+    /// Of the next writes of what an attempt says of its persona and its sites
+    /// ([`Backend::record_outcome`], [`Backend::breaker_block`],
+    /// [`Backend::led`]), those that are `true` fail as when the database
+    /// cannot be reached.
+    pub fn cut_bookings(&self, next: &[bool]) {
+        self.state().cut_bookings = next.iter().copied().collect();
+    }
+
+    fn booking(&self) -> Result<(), SchedulerError> {
+        if self.state().cut_bookings.pop_front() == Some(true) {
+            return Err(StoreError::Unreachable(Duration::from_secs(30)).into());
+        }
+        Ok(())
+    }
+
+    /// The next `count` writes of an attempt fail as when the database cannot
+    /// be reached.
+    pub fn cut_saves(&self, count: u32) {
+        self.state().cut_saves = count;
     }
 
     /// A plain exit leaves by the address of proxy `to` from now on, as
@@ -361,6 +394,7 @@ impl Backend for MemoryBackend {
         domain: &str,
         at: DateTime<Utc>,
     ) -> Result<(), SchedulerError> {
+        self.booking()?;
         self.dispatched(persona, domain, None, at).await.map(drop)
     }
 
@@ -432,6 +466,7 @@ impl Backend for MemoryBackend {
         cooldown: Option<Duration>,
         at: DateTime<Utc>,
     ) -> Result<(), SchedulerError> {
+        self.booking()?;
         let cooldown = cooldown.and_then(|cooldown| chrono::Duration::from_std(cooldown).ok());
         self.with_domain_state(persona, domain, |state| {
             state.record_outcome(outcome, at, cooldown);
@@ -445,6 +480,7 @@ impl Backend for MemoryBackend {
         rules: &BreakerRules,
         at: DateTime<Utc>,
     ) -> Result<BreakerChange, SchedulerError> {
+        self.booking()?;
         Ok(self
             .state()
             .facts
@@ -499,6 +535,17 @@ impl Backend for MemoryBackend {
     }
 
     async fn save_attempt(&self, attempt: &Attempt) -> Result<(), SchedulerError> {
+        let held = {
+            let mut state = self.state();
+            if state.cut_saves > 0 {
+                state.cut_saves -= 1;
+                return Err(StoreError::Unreachable(Duration::from_secs(30)).into());
+            }
+            state.saving.clone()
+        };
+        if let Some(held) = held {
+            held.notified().await;
+        }
         self.state().attempts.push(attempt.clone());
         Ok(())
     }

@@ -8,13 +8,15 @@
 //! An attempt is stored before this is written down. A server that goes
 //! away in between leaves it to whoever takes the request up again, from
 //! what is stored of the attempt, and a page is counted once
-//! ([`Pipeline::read_before`]). What was stored of a flow is the way of the
+//! ([`Pipeline::read_before`]). Of a flow it is written down before its
+//! persona is given back, also when the attempt could not be stored yet and
+//! is tried again: until it is, only this says what the persona read (F398).
+//! What was stored of a flow is the way of the
 //! page it ended on, so that what a step before that one read is not known
 //! any more; and a request nobody takes up again (a fetch whose caller
 //! waited for it) tells nothing. Nor does a flow that was cut, or ended
 //! with nothing kept: where its steps led is not reported then.
 
-use chrono::{DateTime, Utc};
 use kage_browser::contract::PageResult;
 use kage_browser::ssrf;
 use kage_core::domain::{Attempt, Render};
@@ -23,7 +25,7 @@ use kage_core::outcome::Outcome;
 use url::Url;
 
 use super::landing::host_of;
-use super::{Course, Pipeline};
+use super::{Course, Pipeline, Steps};
 use crate::SchedulerError;
 use crate::executor::{AttemptOutput, REDIRECT_DENIED, REDIRECT_SCOUT, same_page};
 
@@ -45,22 +47,26 @@ impl Pipeline {
             return Ok(());
         };
         let hosts = elsewhere(course, read);
-        self.read_there(course, persona, &hosts, self.now()).await
+        let mut steps = Steps::default();
+        self.read_there(&mut steps, course, persona, &hosts).await
     }
 
-    /// The same for the flow that was just run: every page its tab went to,
+    /// The same for the flow `persona` just ran: every page its tab went to,
     /// whichever step sent it there, and the tabs its page opened (whether one
     /// of those was answered is not reported: it counts as read). The
     /// sites its steps name are its own, counted when it began.
-    pub(super) async fn read_in_a_flow(&self, course: &Course) -> Result<(), SchedulerError> {
-        let Some(last) = course.last.as_ref() else {
-            return Ok(());
-        };
-        if kept_nothing(last.outcome(), last.reason.as_deref()) {
+    pub(super) async fn read_in_a_flow(
+        &self,
+        steps: &mut Steps,
+        course: &Course,
+        persona: PersonaId,
+        output: &AttemptOutput,
+    ) -> Result<(), SchedulerError> {
+        if kept_nothing(output.outcome(), output.reason.as_deref()) {
             return Ok(());
         }
-        let read = read_by_flow(last, &course.order.url);
-        self.read_on_the_way(course, &read).await
+        let hosts = elsewhere(course, &read_by_flow(output, &course.order.url));
+        self.read_there(steps, course, persona, &hosts).await
     }
 
     /// The same for the attempts a request had before it was taken up again.
@@ -87,20 +93,21 @@ impl Pipeline {
         Ok(())
     }
 
-    /// Counts a page of each of `hosts` that `persona` read at `at`, and
+    /// Counts a page of each of `hosts` that `persona` read just now, and
     /// takes it off as the scout of their sites. In this order: a choice of
     /// a site's scout made in between finds the persona among the readers
     /// and leaves it alone.
     async fn read_there(
         &self,
+        steps: &mut Steps,
         course: &Course,
         persona: PersonaId,
         hosts: &[Elsewhere],
-        at: DateTime<Utc>,
     ) -> Result<(), SchedulerError> {
+        let at = self.now();
         for (host, site) in hosts {
-            self.backend().led(persona, host, at).await?;
-            self.no_scout_of(course, persona, site).await?;
+            steps.once(self.backend().led(persona, host, at)).await?;
+            steps.once(self.no_scout_of(course, persona, site)).await?;
         }
         Ok(())
     }

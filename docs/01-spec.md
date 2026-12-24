@@ -5081,7 +5081,14 @@ attempt left, as that attempt ended or, after a success, with
 than that: what they did is not known any more, and what they captured is
 named by none of them. A flow's attempt is written before anything else it
 leads to, and the write of such a one is tried again three times while the
-database cannot be reached. A flow whose server went away before its
+database cannot be reached. The persona does not wait for those (F398): behind
+a locked table each try may take 10 minutes (§18). What its next visits go by
+is booked beside them, before it is given back: a wall's cooldown, the
+breakers, the pages of other sites the flow was led to (the gap and the day's
+pages at the site were when it began). While the database cannot be reached
+for that either, it is tried again as long as the attempt is and once more
+after it, from the write that failed, and the persona is kept; what then still
+fails is not made up for, and is told once the tries are over. A flow whose server went away before its
 attempt was written, or whose attempt could not be written because the
 database could not be reached, is begun again. A cancel stops a
 flow at the step under way (F175): Kage hangs up on the sidecar, which

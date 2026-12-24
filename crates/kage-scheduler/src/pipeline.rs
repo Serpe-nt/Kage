@@ -72,6 +72,7 @@ mod visit;
 mod wind_down;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -88,6 +89,7 @@ use kage_core::ids::{ApiKeyId, AttemptId, JobId, PersonaId, ProxyId, RequestId, 
 use kage_core::outcome::{Block, Outcome};
 use kage_core::pacing::Lognormal;
 use kage_core::policy::{EffectivePolicy, PacingDecision, PacingRequest};
+use kage_core::schedule::breaker::BreakerRules;
 use kage_core::schedule::planner::{
     Completion, Dispatch, Leg, PersonaView, Refusal, RetryPause, Visitors, Work,
 };
@@ -1145,6 +1147,38 @@ fn ended_for_good(attempt: &Attempt) -> bool {
             .contains(&reason)
         })
         || wall.is_some_and(|wall| FINAL_WALLS.contains(&wall.block_type.as_str()))
+}
+
+/// The writes that book one attempt. One that was made is not made again when
+/// the whole is tried again: a block is not counted twice because the write
+/// after it failed. One whose answer was lost is made again, and may count
+/// twice.
+#[derive(Debug, Default)]
+struct Steps {
+    /// How many were made.
+    made: usize,
+    /// How many this pass came by.
+    passed: usize,
+}
+
+impl Steps {
+    /// A pass over the same writes, in the same order, begins.
+    const fn begin(&mut self) {
+        self.passed = 0;
+    }
+
+    /// The next write, unless an earlier pass made it.
+    async fn once<T>(
+        &mut self,
+        write: impl Future<Output = Result<T, SchedulerError>>,
+    ) -> Result<(), SchedulerError> {
+        self.passed += 1;
+        if self.passed > self.made {
+            write.await?;
+            self.made = self.passed;
+        }
+        Ok(())
+    }
 }
 
 /// How a run of the pipeline ended.
@@ -2481,6 +2515,7 @@ impl Pipeline {
     /// site that showed it, and the domain gets the page it served (F101).
     async fn settle_sites(
         &self,
+        steps: &mut Steps,
         course: &Course,
         dispatch: &Dispatch,
         persona: &Persona,
@@ -2492,23 +2527,18 @@ impl Pipeline {
         // on every other one here.
         for leg in &dispatch.legs {
             if leg.trial && shown_by != Some(leg.domain.as_str()) {
-                self.verdicts
-                    .end_trial(&leg.domain, outcome.is_success())
+                let answered = outcome.is_success();
+                steps
+                    .once(self.verdicts.end_trial(&leg.domain, answered))
                     .await?;
             }
         }
+        let penalty = ruling.penalty.as_ref();
+        let own = (dispatch.trial, &dispatch.breaker);
         let Some(other) = shown_by else {
-            self.verdicts
-                .settle(
-                    (persona.id, &persona.seed),
-                    &course.domain,
-                    outcome,
-                    ruling.penalty.as_ref(),
-                    dispatch.trial,
-                    &dispatch.breaker,
-                )
-                .await?;
-            return Ok(());
+            return self
+                .settle_site(steps, persona, &course.domain, (outcome, penalty), own)
+                .await;
         };
         let leg = dispatch.legs.iter().find(|leg| leg.domain == other);
         let (trial, rules) = leg.map_or_else(
@@ -2516,27 +2546,31 @@ impl Pipeline {
             |leg| (leg.trial, leg.breaker),
         );
         metrics::breaker_threshold(other, rules.threshold);
-        self.verdicts
-            .settle(
-                (persona.id, &persona.seed),
-                other,
-                outcome,
-                ruling.penalty.as_ref(),
-                trial,
-                &rules,
-            )
+        self.settle_site(steps, persona, other, (outcome, penalty), (trial, &rules))
             .await?;
-        self.verdicts
-            .settle(
-                (persona.id, &persona.seed),
-                &course.domain,
-                Outcome::Ok,
-                None,
-                dispatch.trial,
-                &dispatch.breaker,
-            )
+        self.settle_site(steps, persona, &course.domain, (Outcome::Ok, None), own)
+            .await
+    }
+
+    /// [`Verdicts::settle`] of one site, its two writes a step each.
+    async fn settle_site(
+        &self,
+        steps: &mut Steps,
+        persona: &Persona,
+        site: &str,
+        (outcome, penalty): (Outcome, Option<&AttemptVerdict>),
+        (trial, rules): (bool, &BreakerRules),
+    ) -> Result<(), SchedulerError> {
+        let who = (persona.id, &persona.seed);
+        steps
+            .once(self.verdicts.settle_persona(who, site, outcome, penalty))
             .await?;
-        Ok(())
+        steps
+            .once(
+                self.verdicts
+                    .settle_breaker(site, outcome, penalty.is_some(), trial, rules),
+            )
+            .await
     }
 
     /// Makes the attempt a grant allows, settles what it means, stores it,
@@ -2679,42 +2713,11 @@ impl Pipeline {
             &output,
         );
         // A flow's is written down before anything else that may fail: what
-        // is not known to have run is run again (F374). What fails after it
-        // (a wall's cooldown) is not made up for.
+        // is not known to have run is run again (F374).
         let saved = match course.order.flow {
-            Some(_) => Some(self.save_run(&attempt).await),
-            None => None,
+            Some(_) => self.backend().save_attempt(&attempt).await,
+            None => Ok(()),
         };
-        // An attempt stopped at a redirect asked the site all the same.
-        if unmade.is_some_and(|why| why != Unmade::Robots) {
-            // Counted as a page when it was dispatched: taken back.
-            grant.take_back().await?;
-        } else {
-            self.settle_sites(
-                course,
-                &dispatch,
-                &persona,
-                (outcome, &ruling),
-                shown_by.as_deref(),
-            )
-            .await?;
-            // Nor is it the trial of the site's half-open breaker, whose
-            // answer told nothing of the site's health: the trial goes back,
-            // and whatever asks the site next is it (F53).
-            if output.stopped_at_hop() && dispatch.trial {
-                self.verdicts.end_trial(&course.domain, false).await?;
-            }
-        }
-        if ruling.penalty.is_some() {
-            let network = self
-                .backend()
-                .personas()
-                .await?
-                .into_iter()
-                .find(|view| view.id == persona.id)
-                .map(|view| view.network);
-            course.avoid.extend(network);
-        }
         // What another site answered says nothing of the domain's health,
         // and the persona's visit of the domain was not turned away: it
         // says what it says of the site that showed it (F162).
@@ -2725,27 +2728,85 @@ impl Pipeline {
             // Or when its proxy failed: the site had no say (F108).
             proxy_failed: at_the_proxy(output.reason.as_deref()),
         };
-        if cut || stuck {
-            // The sidecar still finishes the cut step on the persona's
-            // context (spec §16.6): the grant, which keeps the persona from
-            // any other work, goes back once that context runs nothing, at
-            // most when the flow's own time is up; the job does not wait
-            // for it (QA round three, flows-01). A context that stayed busy
-            // is waited for the same way, so that the persona's next
-            // requests do not each spend their waits on it (#78's review).
-            let executor = Arc::clone(&self.executor);
-            let settling = job.clone();
-            tokio::spawn(async move {
-                executor.settle(&settling).await;
+        // A write that did not reach the database is tried again beside what
+        // follows, not before it: each try may wait long for a locked table,
+        // and the persona is not kept that long (F398).
+        let again = ended_for_good(&attempt)
+            && matches!(&saved, Err(error) if error.is_store_unreachable());
+        let written = AtomicBool::new(!again);
+        let write = async {
+            let stored = match saved {
+                Err(error) if again => self.save_run(&attempt, error).await,
+                saved => saved,
+            };
+            written.store(true, Ordering::Relaxed);
+            stored
+        };
+        // Whatever paces the persona's next visits is booked while the grant
+        // keeps it from them. A database that is away for the one is away for
+        // the other: this is tried again as long as the write is, and once
+        // more after it. What fails then (a wall's cooldown) is not made up
+        // for.
+        let hand_back = async {
+            let mut steps = Steps::default();
+            let end = (&output, unmade, &ruling);
+            let (settled, led) = loop {
+                let last = written.load(Ordering::Relaxed);
+                steps.begin();
+                let settled = self
+                    .settle_attempt(
+                        &mut steps,
+                        course,
+                        &mut grant,
+                        &persona,
+                        end,
+                        shown_by.as_deref(),
+                    )
+                    .await;
+                let led = match (&settled, &course.order.flow) {
+                    (Ok(_), Some(_)) => {
+                        self.read_in_a_flow(&mut steps, course, persona.id, &output)
+                            .await
+                    }
+                    _ => Ok(()),
+                };
+                match settled.as_ref().err().or(led.as_ref().err()) {
+                    Some(error) if !last && error.is_store_unreachable() => {
+                        tracing::warn!(request = %attempt.request_id, %error, "what a flow's attempt says of its persona could not be stored; it is tried again");
+                        tokio::time::sleep(RUN_SAVE_PAUSE).await;
+                    }
+                    _ => break (settled, led),
+                }
+            };
+            if settled.is_err() {
+                // What it was counted as and is not taken back yet goes back
+                // with it.
+                drop(grant);
+            } else if cut || stuck {
+                // The sidecar still finishes the cut step on the persona's
+                // context (spec §16.6): the grant, which keeps the persona from
+                // any other work, goes back once that context runs nothing, at
+                // most when the flow's own time is up; the job does not wait
+                // for it (QA round three, flows-01). A context that stayed busy
+                // is waited for the same way, so that the persona's next
+                // requests do not each spend their waits on it (#78's review).
+                let executor = Arc::clone(&self.executor);
+                let settling = job.clone();
+                tokio::spawn(async move {
+                    executor.settle(&settling).await;
+                    grant.complete_on(completion, shown_by.as_deref());
+                });
+            } else {
                 grant.complete_on(completion, shown_by.as_deref());
-            });
-        } else {
-            grant.complete_on(completion, shown_by.as_deref());
-        }
-
-        match saved {
-            Some(saved) => saved?,
-            None => self.backend().save_attempt(&attempt).await?,
+            }
+            (settled, led)
+        };
+        let (stored, (settled, led)) = tokio::join!(write, hand_back);
+        course.avoid.extend(settled?);
+        stored?;
+        led?;
+        if course.order.flow.is_none() {
+            self.backend().save_attempt(&attempt).await?;
         }
         course.attempts.push(attempt);
         course.last = Some(output);
@@ -2753,29 +2814,68 @@ impl Pipeline {
         Ok(ruling)
     }
 
-    /// Stores the attempt of a flow. One that ended for good is tried again
-    /// while the database cannot be reached: any other is made again anyway
-    /// (F374).
-    async fn save_run(&self, attempt: &Attempt) -> Result<(), SchedulerError> {
-        let mut tried = 0;
-        loop {
-            match self.backend().save_attempt(attempt).await {
-                Err(error)
-                    if tried < RUN_SAVES
-                        && ended_for_good(attempt)
-                        && error.is_store_unreachable() =>
-                {
-                    tried += 1;
-                    tracing::warn!(request = %attempt.request_id, %error, "a flow's attempt could not be stored; it is tried again");
-                    tokio::time::sleep(RUN_SAVE_PAUSE).await;
-                }
-                // The write whose answer was lost had arrived.
-                Err(SchedulerError::Store(error)) if tried > 0 && error.is_attempt_written() => {
-                    return Ok(());
-                }
-                saved => return saved,
+    /// Books what an attempt that is over meant, before its grant goes back:
+    /// to the persona and the breakers, or, where it asked nothing of any
+    /// site, that it was not made. What `steps` says was booked before is left
+    /// as it is. Returns the network a persona was turned away from, for the
+    /// request's next attempt.
+    async fn settle_attempt(
+        &self,
+        steps: &mut Steps,
+        course: &Course,
+        grant: &mut Grant,
+        persona: &Persona,
+        (output, unmade, ruling): (&AttemptOutput, Option<Unmade>, &Ruling),
+        shown_by: Option<&str>,
+    ) -> Result<Option<Network>, SchedulerError> {
+        // An attempt stopped at a redirect asked the site all the same.
+        if unmade.is_some_and(|why| why != Unmade::Robots) {
+            // Counted as a page when it was dispatched: taken back.
+            steps.once(grant.take_back()).await?;
+        } else {
+            let dispatch = grant.dispatch();
+            let end = (output.outcome(), ruling);
+            self.settle_sites(steps, course, dispatch, persona, end, shown_by)
+                .await?;
+            // Nor is it the trial of the site's half-open breaker, whose
+            // answer told nothing of the site's health: the trial goes back,
+            // and whatever asks the site next is it (F53).
+            if output.stopped_at_hop() && dispatch.trial {
+                steps
+                    .once(self.verdicts.end_trial(&course.domain, false))
+                    .await?;
             }
         }
+        if ruling.penalty.is_none() {
+            return Ok(None);
+        }
+        let views = self.backend().personas().await?;
+        let view = views.into_iter().find(|view| view.id == persona.id);
+        Ok(view.map(|view| view.network))
+    }
+
+    /// Tries the write of a flow's attempt again that ended for good and
+    /// whose first write failed with `error`, as the database could not be
+    /// reached: a flow that is not known to have run is run again, clicks and
+    /// forms included (F374). Any other attempt is made again anyway. The
+    /// persona does not wait for this: each try may wait as long for a locked
+    /// table as the first (F398).
+    async fn save_run(
+        &self,
+        attempt: &Attempt,
+        mut error: SchedulerError,
+    ) -> Result<(), SchedulerError> {
+        for _ in 0..RUN_SAVES {
+            tracing::warn!(request = %attempt.request_id, %error, "a flow's attempt could not be stored; it is tried again");
+            tokio::time::sleep(RUN_SAVE_PAUSE).await;
+            error = match self.backend().save_attempt(attempt).await {
+                // The write whose answer was lost had arrived.
+                Err(SchedulerError::Store(error)) if error.is_attempt_written() => return Ok(()),
+                Err(error) if error.is_store_unreachable() => error,
+                saved => return saved,
+            };
+        }
+        Err(error)
     }
 
     /// Makes a plain client's attempt (level 0), stores it, and says what
