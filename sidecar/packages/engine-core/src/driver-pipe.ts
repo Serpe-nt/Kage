@@ -35,6 +35,8 @@ interface SentBody {
 /** A message of the browser's, as far as it is read here. */
 export interface DriverMessage {
   readonly method?: string;
+  /** Which tab's it is, where it is one's. */
+  readonly sessionId?: string;
   readonly params?: SentBody & { readonly request?: SentBody } & Readonly<Record<string, unknown>>;
 }
 
