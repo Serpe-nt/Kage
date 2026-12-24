@@ -962,7 +962,8 @@ impl Work {
         let policy = self.state.policies().current().domains.resolve(host);
         // The site's scout among them, chosen since the job was accepted
         // (QA round four's pool0-04).
-        let conflict = match conflict_of(&found.persona, planned, &policy) {
+        let engines = &self.state.config().engines;
+        let conflict = match conflict_of(&found.persona, planned, &policy, engines) {
             Some(constraint) => Some(constraint),
             // A site's scout that cannot be looked up because the
             // database cannot be reached is the database's failure, and a

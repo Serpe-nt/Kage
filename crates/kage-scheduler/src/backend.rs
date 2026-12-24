@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
+use kage_core::config::EnginesConfig;
 use kage_core::domain::{
     Attempt, CoolingReason, DomainBreaker, Exit, FetchRecord, Persona, PersonaDomainState,
     PersonaState, Proxy, ProxyProviderKind, ProxyState, RequestRecord,
@@ -25,7 +26,7 @@ use kage_core::persona::place;
 use kage_core::schedule::breaker::{Admission, BreakerChange, BreakerRules};
 use kage_core::schedule::planner::{DomainFacts, PersonaView};
 use kage_core::schedule::selection::Network;
-use kage_persona::identity::{http_spec, profile_for};
+use kage_persona::identity::{LevelOne, at_level_one};
 use kage_proxy::{Pool, machine};
 use kage_store::Store;
 use kage_store::repo::{HeldPersona, Lease, ResponseCacheEntry};
@@ -302,8 +303,15 @@ fn waits_for_its_proxy(persona: &Persona) -> bool {
 /// proxy whose latest probe failed carries nothing until a probe of it
 /// passes, as one in backoff, and its persona is not ready, so that work
 /// waits the outage out with `no_persona` instead of failing on dead
-/// proxies (F169, F107).
-pub fn view_of(persona: &Persona, proxy: Option<&Proxy>, outage: bool) -> PersonaView {
+/// proxies (F169, F107). `engines` names the browsers that run, which
+/// decide who has level 1 (ADR 0024).
+pub fn view_of(
+    persona: &Persona,
+    proxy: Option<&Proxy>,
+    outage: bool,
+    engines: &EnginesConfig,
+) -> PersonaView {
+    let level_one = at_level_one(persona, engines);
     let usable = proxy
         .is_some_and(|proxy| proxy.state.is_usable() && !machine::held_by_outage(proxy, outage));
     let asn = proxy.and_then(|proxy| {
@@ -328,8 +336,8 @@ pub fn view_of(persona: &Persona, proxy: Option<&Proxy>, outage: bool) -> Person
             .filter(|_| waits_for_its_proxy(persona) && !usable)
             .filter(|proxy| proxy.state == ProxyState::Backoff)
             .and_then(|proxy| proxy.backoff_until),
-        http: http_spec(persona).is_ok(),
-        level_one: profile_for(persona.engine, persona.browser_major, persona.claimed_os).is_some(),
+        http: level_one.is_on(),
+        level_one: !matches!(level_one, LevelOne::Off { for_good: true, .. }),
         network: Network::of(proxy.and_then(exit_address), asn),
     }
 }
@@ -339,6 +347,8 @@ pub fn view_of(persona: &Persona, proxy: Option<&Proxy>, outage: bool) -> Person
 pub struct StoreBackend {
     store: Store,
     pool: Arc<Pool>,
+    /// The browsers that run: who has level 1 goes by them (ADR 0024).
+    engines: EnginesConfig,
     /// Whether this installation leaves from the host's own connection
     /// (`egress.mode: direct`): then only the host's personas are
     /// scheduled, and a leak of the pool stops nothing.
@@ -376,11 +386,12 @@ impl StoreBackend {
         Ok((found, outage))
     }
 
-    /// A backend over the store and the pool.
-    pub const fn new(store: Store, pool: Arc<Pool>) -> Self {
+    /// A backend over the store and the pool, for the configured engines.
+    pub const fn new(store: Store, pool: Arc<Pool>, engines: EnginesConfig) -> Self {
         Self {
             store,
             pool,
+            engines,
             direct: false,
         }
     }
@@ -416,7 +427,14 @@ impl Backend for StoreBackend {
                     .get(&persona.proxy_id)
                     .is_none_or(|proxy| (proxy.provider == ProxyProviderKind::Host) == self.direct)
             })
-            .map(|persona| view_of(persona, proxies.get(&persona.proxy_id), outage))
+            .map(|persona| {
+                view_of(
+                    persona,
+                    proxies.get(&persona.proxy_id),
+                    outage,
+                    &self.engines,
+                )
+            })
             .collect())
     }
 

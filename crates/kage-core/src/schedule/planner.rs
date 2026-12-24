@@ -216,13 +216,16 @@ pub struct PersonaView {
     /// end of its proxy's backoff (F156). `None` when it is ready, or when
     /// nobody knows (a warm-up, a proxy held by a suspected outage).
     pub ready_at: Option<DateTime<Utc>>,
-    /// Whether it has an http path.
+    /// Whether it has an http path, now or once it is moved to the browser
+    /// its engine runs, which happens before its first request there (ADR
+    /// 0024).
     pub http: bool,
-    /// Whether its browser's major has a verified http profile in this
-    /// build. A persona without one never has an http path; one with one
-    /// may lack it for a while (a profile it could not gain at the last
-    /// start, a `User-Agent` of another major), and work it may serve
-    /// waits for it like for any persona that is not ready (ADR 0017).
+    /// Whether it can have one at all: the major its engine runs has a
+    /// verified http profile in this build, and the persona is of no newer
+    /// one. One that can may lack it for a while (a profile it could not
+    /// gain at the last start, a `User-Agent` of another major), and work it
+    /// may serve waits for it like for any persona that is not ready (ADR
+    /// 0017).
     pub level_one: bool,
     /// Where its address sits.
     pub network: Network,
