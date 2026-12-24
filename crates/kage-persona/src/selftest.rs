@@ -16,7 +16,7 @@
 //! nothing that was read failed hard): it changes nothing, so that an
 //! outage of a test site never cools a persona down. The sidecar loads a
 //! browser page whose navigation failed once more after a short pause
-//! before it counts as unreachable (contract 1.6.0, F95); a page that
+//! before it counts as unreachable (F95); a page that
 //! arrived on the second load is judged as any other, and the stored run
 //! and the persona's event say which pages took two loads (`retried`).
 //!
@@ -463,7 +463,7 @@ impl PersonaManager {
         let retried: Vec<&str> = report
             .pages
             .iter()
-            .filter(|page| page.attempts.is_some_and(|attempts| attempts > 1))
+            .filter(|page| page.attempts > 1)
             .map(|page| page.id.as_str())
             .collect();
         let persona = self
@@ -831,8 +831,8 @@ mod tests {
         outage.findings.push(finding(FindingStatus::Fail, true));
         assert_eq!(browser_verdict(&outage), Verdict::Failed);
 
-        // Nothing was judged: no verdict, whatever the report says of itself,
-        // as a sidecar of before contract 1.12.0 does or a later one (F77).
+        // Nothing was judged: no verdict, whatever the report says of itself
+        // (F77).
         let mut nothing = report();
         for findings in [Vec::new(), vec![finding(FindingStatus::Unknown, true)]] {
             nothing.findings = findings;
