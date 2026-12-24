@@ -579,6 +579,10 @@ version's date is the day, in UTC, its tag was made.
   about that host at all. The sidecar leaves that one cookie out now and logs
   how many there were, so level 1 goes without it; and level 1's own cookie of
   the same name does not replace it in the browser.
+- **`forwarder.advertise` with an IPv6 address is refused at the start
+  (F377).** Kage took one, and the sidecar then refused every start of a
+  browser, since the pinned Firefox finds no proxy there. The configuration's
+  error names the key now. No browser ever started with such an address.
 
 ## [2.2.0] - 2026-12-23
 

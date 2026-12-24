@@ -592,7 +592,7 @@ bandwidth:
 forwarder:
   # Where it listens. The sidecars must reach it; never publish this port.
   bind: 0.0.0.0:8899
-  # The forwarder as the sidecars reach it.
+  # The forwarder as the sidecars reach it, by a name or an IPv4 address.
   advertise: http://kage:8899
   # Longest the connection to a persona's proxy and its answer may take.
   connect_timeout: 20s
