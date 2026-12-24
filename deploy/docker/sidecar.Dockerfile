@@ -170,6 +170,9 @@ RUN --mount=type=cache,id=kage-camoufox,target=/var/cache/kage,sharing=locked \
         && apt-get autoremove --yes \
         && rm -rf /tmp/chrome.deb /var/lib/apt/lists/* /etc/apt/sources.list.d/google-chrome.list \
             /etc/cron.daily/google-chrome /opt/google/chrome/cron \
+        # Chrome hands a link to an app to these two of xdg-utils, which its
+        # package asks for. The image has no app, and they start nothing.
+        && printf '#!/bin/sh\nexit 0\n' | tee /usr/bin/xdg-email > /usr/bin/xdg-open \
         # fontconfig trusts its cache only while a font directory's
         # modification time is the one the cache recorded. An image layer
         # keeps whole seconds, so the times are made whole before the cache
