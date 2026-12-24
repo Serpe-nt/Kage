@@ -5388,8 +5388,10 @@ or whose key is disabled, does not end either: what is under way is finished,
 and the job's next claim ends both (F383, F391). One whose request has the
 result of its page already, since only the item could not be written, ends by
 that result, whatever ends its job (F393); a result that says the request
-was ended with its job leaves the item to end as the job does. When the
-database refuses it for what it is, or the item failed (its site may have
+was ended with its job leaves the item to end as the job does. The two then
+differ where a cancel, or the key being disabled, came between them: the item
+says how the job ended, the result what ended the request first (F418). When
+the database refuses it for what it is, or the item failed (its site may have
 been asked, and is not asked again for this), the failure is logged as an
 error, the item ends, and `GET /v1/results/{id}` answers from the item. The
 request of a crawl's page that failed is ended by the job's next claim when
