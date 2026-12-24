@@ -612,9 +612,11 @@ that a response replaced with such a one is gone at level 1, and the browser
 is given that as a deletion: a site is better sent no cookie than a wrong one
 (F409). Chrome lists such a cookie without those bytes. The size it gives
 still counts them, so an export leaves the cookie out like one with half a
-pair (F410). It does not count the path: a cookie whose `Path` holds such
-bytes is listed with a shorter one and handed over with that, so level 1
-sends it to more pages than Chrome does (F428, a limit that stays).
+pair (F410). It does not count the path. A cookie whose `Path` holds such
+bytes is sent to no page, for an address has them escaped, but Chrome lists
+it with a shorter path, of pages it is not sent to. So the engine asks Chrome
+which cookies it would send to the paths it listed, and an export leaves out
+one that is not among them (F428).
 
 Each persona has its own http jar (table `http_cookies`, keyed by proxy and
 persona, §9), and beside it what it remembers of the assets it fetched

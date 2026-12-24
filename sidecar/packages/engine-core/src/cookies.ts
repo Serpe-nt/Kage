@@ -104,7 +104,8 @@ const isCarried = (cookie: Cookie): boolean => CookieSchema.safeParse(cookie).su
  * the contract could take over. Firefox lists one of more than 1,024
  * characters without any path and sends it nowhere. A script can write half
  * a character pair into a cookie, which Chrome keeps; the Chromium engine
- * marks one its browser lists with bytes missing in the same way (F410).
+ * marks one its browser lists with bytes missing in the same way (F410,
+ * F428).
  *
  * A cookie of the same key as one of those stays behind as well: a browser
  * lists one twice where one of the two is in a partition, and does not say
