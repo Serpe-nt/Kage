@@ -393,7 +393,7 @@ async fn the_first_key_is_made_at_the_command_line_and_the_server_takes_it() {
         serde_json::json!({
             "status": "not_ready",
             "checks": { "database": true, "persona": false, "sidecar": false },
-            "outdated_sidecars": [],
+            "mismatched_sidecars": [],
         })
     );
     // The document it serves is the one the command prints.

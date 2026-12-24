@@ -267,12 +267,8 @@ fn came_of(report: &FetchReport, linked: bool, file: bool) -> Came {
 /// Whether the tab went from the address that was asked for to another by
 /// anything but redirects: by a script, a `meta` refresh or a form, each of
 /// which may have left an entry behind the page that nobody looked at. So may
-/// one the sidecar cannot name. One of before contract 1.11.0 names none, and
-/// nothing is known to speak of it.
+/// one the sidecar cannot name.
 fn moved_itself_on(page: &PageResult) -> bool {
-    let Some(documents) = &page.documents else {
-        return false;
-    };
     let same = |one: &Url, other: &Url| {
         one[..url::Position::AfterQuery] == other[..url::Position::AfterQuery]
     };
@@ -294,7 +290,8 @@ fn moved_itself_on(page: &PageResult) -> bool {
     };
     let asked = Url::parse(&page.url).ok();
     // What stands before it was asked for on the way back to its link.
-    let since: Option<Vec<Url>> = documents
+    let since: Option<Vec<Url>> = page
+        .documents
         .iter()
         .map(|document| Url::parse(document).ok())
         .skip_while(|document| {
@@ -302,7 +299,7 @@ fn moved_itself_on(page: &PageResult) -> bool {
             !both.is_some_and(|(document, asked)| same(document, asked))
         })
         .collect();
-    page.documents_truncated == Some(true)
+    page.documents_truncated
         || since.is_none_or(|since| {
             let goes_on =
                 |pair: &[Url]| !redirected(&pair[0], &pair[1]) && !tried(&pair[0], &pair[1]);
