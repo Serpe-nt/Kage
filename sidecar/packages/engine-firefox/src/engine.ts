@@ -34,7 +34,7 @@ import {
 import { firefox, type BrowserContext } from 'playwright-core';
 
 import { BODY_LIMITS, BoundedBodies, TURN_HOLD_MS } from './bounded-body.js';
-import { BodyGuard } from './body-guard.js';
+import { BodyGuard, DoubtedSites } from './body-guard.js';
 import { FirefoxContext } from './context.js';
 import { generateFingerprint, knowsProcessors, upgradeFingerprint } from './fingerprint.js';
 import { DEFAULT_FPGEN_MODEL_DIR } from './fpgen-model.js';
@@ -162,6 +162,7 @@ export class FirefoxEngine implements Engine {
   private official: Promise<OfficialGenerator> | null = null;
   /** By which every browser of the sidecar is asked for bodies. */
   private readonly bodyTurns = new Turns(BODY_LIMITS.together, TURN_HOLD_MS);
+  private readonly doubted = new DoubtedSites();
 
   /**
    * @param modelDir where the second generator's model is unpacked.
@@ -345,6 +346,7 @@ export class FirefoxEngine implements Engine {
         cacheEntries: path.join(paths.userData, 'cache2', 'entries'),
         turns: this.bodyTurns,
         guard,
+        doubted: this.doubted,
         log: this.options.log,
       });
       gone = boundMessages(
