@@ -3545,6 +3545,10 @@ What the lanes found beside their work (2026-12-23):
   more than `scheduler.breaker_trial_timeout` can release a later request's.
 - **F441 (low, by reading):** `read_today` of the API counts an attempt whose
   browser never opened.
+- **F442 (low, tests only, fixed after 2.2.0):** where a browser could not
+  start, the sidecar's test run never ended: the clean-up failed before it
+  stopped the fixture site, and vitest waited for the output that the site
+  still held. The site ends with the process that started it now.
 
 ---
 

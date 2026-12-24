@@ -3,7 +3,11 @@
 // of a real one. It has no dependencies, so the sidecar tests, the compose
 // end-to-end suite and a person with `node` can all start it:
 //
-//   node tests/fixtures/site/server.mjs [--port 0] [--host 127.0.0.1]
+//   node tests/fixtures/site/server.mjs [--port 0] [--host 127.0.0.1] [--until-input-ends]
+//
+// With `--until-input-ends` it ends as soon as its standard input does. A
+// starter that holds the other end of that pipe takes the site with it,
+// however the starter itself ends (F442).
 //
 // It prints one line of JSON with the port it listens on. Besides its pages
 // it keeps a log of every request it received, with the header lines in
@@ -1503,4 +1507,10 @@ server.listen(port, host, () => {
 });
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => server.close(() => process.exit(0)));
+}
+if (args.includes('--until-input-ends')) {
+  // At once, whatever is still open: nobody is left to be answered.
+  process.stdin.on('close', () => process.exit(0));
+  process.stdin.on('error', () => process.exit(0));
+  process.stdin.resume();
 }
