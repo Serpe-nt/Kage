@@ -210,9 +210,10 @@ impl RequestRepo<'_> {
         }
     }
 
-    /// Takes back what [`Self::mark_acted`] wrote for a flow that is known
-    /// not to have acted after all: it had given up waiting. Only whoever
-    /// marked it may, and while its job is held under the same `lease`.
+    /// Takes back what [`Self::mark_acted`] wrote with the same `at` for a
+    /// flow that is known not to have acted after all: it had given up
+    /// waiting. Only while its job is held under the same `lease`, and never
+    /// the mark of another run.
     ///
     /// # Errors
     ///
@@ -221,19 +222,21 @@ impl RequestRepo<'_> {
         &self,
         id: RequestId,
         lease: Option<Lease>,
+        at: DateTime<Utc>,
     ) -> Result<(), StoreError> {
         let row = sqlx::query!(
             r#"WITH held AS (
                    SELECT id FROM jobs WHERE id = $2 AND worker = $3 FOR SHARE
                ), unmarked AS (
                    UPDATE requests SET acted_at = NULL
-                   WHERE id = $1 AND job_id IS NOT DISTINCT FROM $2
+                   WHERE id = $1 AND acted_at = $4 AND job_id IS NOT DISTINCT FROM $2
                      AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM held))
                )
                SELECT EXISTS (SELECT 1 FROM held) AS "held!""#,
             id.as_uuid(),
             lease.map(|lease| lease.job.as_uuid()),
             lease.map(|lease| lease.token),
+            at,
         )
         .fetch_one(self.pool)
         .await?;

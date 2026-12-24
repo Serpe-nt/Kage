@@ -50,7 +50,7 @@ import type { z } from 'zod';
 
 import { answerText } from './answer.js';
 import type { LogLevel } from './config.js';
-import { ContextManager } from './context-manager.js';
+import { ContextManager, type Permit } from './context-manager.js';
 import { lineShape } from './log.js';
 import { SidecarMetrics } from './metrics.js';
 import {
@@ -537,45 +537,28 @@ export function buildApp(options: AppOptions): App {
     },
   );
 
-  /** The flow of each context that waits to be let act (F388). */
-  const asking = new Map<string, { readonly permit: string; readonly go: () => void }>();
-
-  /** Asks Kage in a line of the flow's own answer. */
+  /** Asks Kage in a line of the flow's own answer (F388). */
   const askThrough =
     (id: string, emit: (event: FlowEvent) => void): AskToAct =>
     (index, gaveUp) =>
       new Promise((resolve) => {
-        const permit = randomUUID();
-        const forget = () => {
-          if (asking.get(id)?.permit === permit) {
-            asking.delete(id);
-          }
-        };
-        gaveUp.addEventListener('abort', forget, { once: true });
-        emit({ type: 'acts', index, permit });
-        asking.set(id, {
-          permit,
-          go: () => {
-            forget();
-            resolve();
+        const permit: Permit = { id: randomUUID(), acts: null, go: resolve };
+        gaveUp.addEventListener(
+          'abort',
+          () => {
+            permit.acts ??= false;
           },
-        });
+          { once: true },
+        );
+        manager.asksWith(id, permit);
+        emit({ type: 'acts', index, permit: permit.id });
       });
 
   // Beside the flow that waits for it: the context is busy meanwhile.
   json<typeof ENDPOINTS.permitFlow.request, typeof PermitFlowResponseSchema>(
     ENDPOINTS.permitFlow,
     PermitFlowResponseSchema,
-    (body, request) => {
-      const id = contextId(request);
-      manager.mustBeOpen(id);
-      const waiting = asking.get(id);
-      const taken = waiting?.permit === body.permit;
-      if (taken) {
-        waiting.go();
-      }
-      return { taken };
-    },
+    (body, request) => ({ taken: manager.letAct(contextId(request), body.permit) }),
   );
 
   // A flow answers with one line of JSON per finished step and a final

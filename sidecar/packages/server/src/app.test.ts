@@ -414,7 +414,7 @@ describe('operations on a context', () => {
     expect(told?.aborted).toBe(false);
   });
 
-  it('lets a flow act that asked in its answer, once and with its own permit (F388)', async () => {
+  it('lets a flow act that asked in its answer, with its own permit alone, and says so each time (F388)', async () => {
     const { app, engine } = await start();
     const id = await open(app);
     const permitOf = (body: string, line: number) =>
@@ -423,7 +423,7 @@ describe('operations on a context', () => {
       const answer = await post(app, `/v1/contexts/${context}/flow/permit`, { permit: value });
       return answer.statusCode === 200 ? answer.json<{ taken: boolean }>().taken : answer.json();
     };
-    const gaveUp = new AbortController();
+    let gaveUp = new AbortController();
     let acted = 0;
     let asks: Promise<void> | undefined;
     engine.onFlow = async (env) => {
@@ -446,17 +446,23 @@ describe('operations on a context', () => {
     expect(JSON.parse(body.split('\n')[2] ?? '')).toMatchObject({ type: 'acts', index: 3 });
     const own = permitOf(body, 2);
     // Another's permit lets nothing go on, nor does one for another context.
-    expect(await permit('0199c1f3-5d2e-7b1a-9c4f-6a7b8c9d0e1f')).toBe(false);
+    const unknown = { code: 'permit_unknown' };
+    expect(await permit('0199c1f3-5d2e-7b1a-9c4f-6a7b8c9d0e1f')).toMatchObject(unknown);
     expect(await permit(own, '0199c1f3-5d2e-7b1a-9c4f-6a7b8c9d0e1f')).toMatchObject({
       code: 'context_not_found',
     });
     expect(acted).toBe(0);
     expect(await permit(own)).toBe(true);
+    // The answer was lost and is asked for again: it was let act, though it
+    // gives up on what comes next and is over by then.
+    expect(await permit(own)).toBe(true);
+    gaveUp.abort();
     await reader?.read();
     expect(acted).toBe(1);
-    expect(await permit(own)).toBe(false);
+    expect(await permit(own)).toBe(true);
 
-    // One that gave up is not let go on afterwards.
+    // One that gave up is not let go on afterwards, however often it is asked.
+    gaveUp = new AbortController();
     engine.onFlow = (env) => {
       asks = env.askToAct?.(0, gaveUp.signal);
       gaveUp.abort();
@@ -464,6 +470,9 @@ describe('operations on a context', () => {
     };
     const late = await post(app, `/v1/contexts/${id}/flow`, exampleOf('FlowRequest'));
     expect(await permit(permitOf(late.body, 2))).toBe(false);
+    expect(await permit(permitOf(late.body, 2))).toBe(false);
+    // Nothing is known any more of the flow before: it is not said to have done nothing.
+    expect(await permit(own)).toMatchObject(unknown);
   });
 
   it('tells a navigation and a self-test whose caller hung up, and nothing else (F277)', async () => {

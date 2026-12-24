@@ -971,6 +971,21 @@ async fn a_flow_that_was_not_let_act_in_time_has_not_acted() {
     lab.shut_down().await;
 }
 
+/// F388: what the sidecar does not know is no word that the flow did nothing:
+/// one started anew has forgotten what it let act.
+#[tokio::test]
+async fn a_flow_whose_permit_nobody_knows_counts_as_having_acted() {
+    let mut lab = Lab::start(2, 151, BROWSER_FAST).await;
+    lab.chromium.with(|sidecar| sidecar.forgets_permits = true);
+
+    let report = lab.pipeline.fetch(flow(&search())).await.unwrap();
+
+    assert!(report.last.unwrap().acted);
+    let acted = lab.store().requests().has_acted(report.request).await;
+    assert!(acted.unwrap());
+    lab.shut_down().await;
+}
+
 /// F304: a page or a flow whose answer is longer than Kage reads of one
 /// ended `sidecar_error` and was made again by the next persona, twice, a
 /// flow's click included. It is made once. The persona has read a page of the
