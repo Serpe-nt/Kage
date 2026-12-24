@@ -17,6 +17,8 @@ export const MAX_CONSENT_SELECTORS = 8;
 export const MAX_CONSENT_PHRASES = 256;
 /** Longest selector, word or phrase. */
 export const MAX_CONSENT_TEXT = 300;
+/** Most sites of which one request says what the persona answers there. */
+export const MAX_CONSENT_SITES = 1000;
 /** Longest the persona looks for a dialog a platform has yet to show; a bound, not a behavior. */
 export const MAX_CONSENT_LOOK_MS = 10_000;
 /** The look for a dialog where the request does not say. */
@@ -37,6 +39,32 @@ export const ConsentAnswerSchema = z.enum(['reject', 'accept']).meta({
     'What the persona answers a consent dialog. `reject`: the control that refuses everything not essential (the default of Kage, D56). `accept`: the control that accepts everything, where the policy of the site says so.',
 });
 export type ConsentAnswer = z.infer<typeof ConsentAnswerSchema>;
+
+/** What the persona does about the consent dialogs of a site: an answer, or nothing. */
+export const ConsentSettingSchema = z.enum(['reject', 'accept', 'leave']).meta({
+  id: 'ConsentSetting',
+  description:
+    'What the persona does about the consent dialogs of a site: `reject` and `accept` as `ConsentAnswer`; `leave`: it looks for none there and answers none.',
+});
+export type ConsentSetting = z.infer<typeof ConsentSettingSchema>;
+
+/** What the persona does about the consent dialogs of one site. */
+export const ConsentSiteSchema = z
+  .strictObject({
+    domain: z
+      .string()
+      .min(1)
+      .max(253)
+      .describe(
+        'A host as an address shows it (lower case, an international name in its ASCII form, an IPv6 address in brackets, no trailing dot). It stands for its subdomains too, unless a nearer one is named; an IP address stands for itself.',
+      ),
+    answer: ConsentSettingSchema.describe('What the persona does there.'),
+  })
+  .meta({
+    id: 'ConsentSite',
+    description: 'What the persona does about the consent dialogs of one site.',
+  });
+export type ConsentSite = z.infer<typeof ConsentSiteSchema>;
 
 const selectors = (description: string, least = 0) =>
   z
@@ -129,7 +157,15 @@ export type ConsentText = z.infer<typeof ConsentTextSchema>;
 /** What a navigation asks of the persona about a consent dialog. */
 export const ConsentOptionsSchema = z
   .strictObject({
-    answer: ConsentAnswerSchema.describe('What the persona answers a dialog it sees.'),
+    answer: ConsentSettingSchema.describe(
+      'What the persona does about the dialogs of a site that `sites` does not name.',
+    ),
+    sites: z
+      .array(ConsentSiteSchema)
+      .max(MAX_CONSENT_SITES)
+      .describe(
+        'The sites with a setting of their own. A dialog belongs to the site that shows it (the host of the document in the tab as the persona looks), whatever site the request asked for: after a redirect, a client redirect included, the setting is that of the site the tab came to. The nearest `domain` counts, whatever the order.',
+      ),
     platforms: z
       .array(ConsentPlatformSchema)
       .max(MAX_CONSENT_PLATFORMS)
@@ -150,7 +186,7 @@ export const ConsentOptionsSchema = z
   .meta({
     id: 'ConsentOptions',
     description:
-      "What the persona does about a consent dialog (spec §10.4, F89): before its first scroll it looks for one, between two turns of the wheel until it has acted on one, and once after the last; one it sees is answered by a click of the persona's own hand on the control that `answer` names, as on any link: the pointer travels there, rests, and the button goes down only where what the pointer rests on is that control. Where the answer is `reject` and the first layer shows no refusal, the persona opens the settings layer by hand and clicks a plain refusal there, else a save with every choice shown off; it never turns a choice, and with neither it leaves the dialog (owner, 2026-12-21). Nothing is clicked by a script and nothing of the page is changed. What the site keeps of the answer (its cookie, its storage) stays in the persona's profile, so that the next visit sees no dialog.",
+      "What the persona does about a consent dialog (spec §10.4, F89): before its first scroll it looks for one, between two turns of the wheel until it has acted on one, and once after the last; one it sees is answered by a click of the persona's own hand on the control that the answer of the site names, as on any link: the pointer travels there, rests, and the button goes down only where what the pointer rests on is that control. Where that answer is `reject` and the first layer shows no refusal, the persona opens the settings layer by hand and clicks a plain refusal there, else a save with every choice shown off; it never turns a choice, and with neither it leaves the dialog (owner, 2026-12-21). Nothing is clicked by a script and nothing of the page is changed. What the site keeps of the answer (its cookie, its storage) stays in the persona's profile, so that the next visit sees no dialog.",
   });
 export type ConsentOptions = z.infer<typeof ConsentOptionsSchema>;
 
@@ -175,7 +211,9 @@ export const ConsentReportSchema = z
       .describe(
         'The platform whose dialog showed, by its `id`, or `text` for the fallback by visible text; null when none showed.',
       ),
-    asked: ConsentAnswerSchema.describe('The answer the request asked for.'),
+    asked: ConsentAnswerSchema.describe(
+      'The answer the request asked for on the site the persona looked at.',
+    ),
     answered: ConsentAnswerSchema.nullable().describe(
       'The answer the persona clicked; null when it clicked none. A save of the settings layer with every choice off is `reject`.',
     ),

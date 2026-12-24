@@ -712,7 +712,7 @@ export const BehaviorReportSchema = z
       'Why that scrolling ended; null when no scrolling was asked for, and for a flow.',
     ),
     consent: ConsentReportSchema.nullable().describe(
-      'What the persona saw of a consent dialog and what it answered; null when the request asked nothing of it (`behavior.consent` absent), and for a flow.',
+      'What the persona saw of a consent dialog and what it answered; null when nothing was asked of it (`behavior.consent` absent, or `leave` on the site it last looked at, with no dialog seen before), and for a flow.',
     ),
   })
   .meta({

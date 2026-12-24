@@ -526,7 +526,7 @@ describe('requests are strict', () => {
       [{ entry: link }, 'behavior.entry.strategy'],
       [{ entry: { ...link, strategy: 'search_engine' } }, 'behavior.entry.strategy'],
       [{ entry: { strategy: 'direct', from_open_page: true } }, 'behavior.entry.from_open_page'],
-      [{ consent: { answer: 'reject', platforms: [], text: null } }, 'behavior.consent'],
+      [{ consent: { answer: 'reject', sites: [], platforms: [], text: null } }, 'behavior.consent'],
     ] as const) {
       expect(issues({ seed, mode: 'still', ...behavior }), path).toEqual([path]);
       // The same fields in a human visit are what they were.
