@@ -316,15 +316,12 @@ impl Verdicts {
         self.policies.current().signatures.classify(observation)
     }
 
-    /// What a visit to `domain` asks about a consent dialog under the
-    /// policies in force (F89): `None` where the site says `leave` or no
-    /// recogniser is configured.
-    pub fn consent(&self, domain: &str) -> Option<kage_browser::contract::ConsentOptions> {
+    /// What a visit asks about a consent dialog under the policies in force
+    /// (F89), for every site it may end at (F313): `None` where all are left
+    /// or no recogniser is configured.
+    pub fn consent(&self) -> Option<kage_browser::contract::ConsentOptions> {
         let policies = self.policies.current();
-        crate::executor::consent_options(
-            &policies.consent,
-            policies.domains.resolve(domain).consent,
-        )
+        crate::executor::consent_options(&policies.consent, policies.domains.consents())
     }
 
     /// The rules of a domain's breaker: its policy's threshold and first

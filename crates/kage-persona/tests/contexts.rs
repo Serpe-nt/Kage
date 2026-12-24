@@ -13,7 +13,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::Duration as Span;
 use common::{Harness, Log};
-use kage_browser::contract::{ConsentAnswer, ConsentOptions};
+use kage_browser::contract::{ConsentOptions, ConsentSetting};
 use kage_browser::{BrowserError, Navigation};
 use kage_core::config::{
     DelayRange, GapConfig, SelftestPageConfig, SelftestPageKind, VisitRange, WarmupSite,
@@ -398,14 +398,15 @@ impl BrowserGate for FakeGate {
         })
     }
 
-    fn consent(&self, _domain: &str) -> Option<ConsentOptions> {
+    fn consent(&self) -> Option<ConsentOptions> {
         // Each call answers differently, as a policy reloaded between the
         // visit and its count would.
         let mut given = self.consent_given.lock().unwrap();
         let look = Some(u64::try_from(given.len()).unwrap() + 1);
         given.push(look);
         Some(ConsentOptions {
-            answer: ConsentAnswer::Reject,
+            answer: ConsentSetting::Reject,
+            sites: Vec::new(),
             look_ms: look,
             platforms: Vec::new(),
             text: None,

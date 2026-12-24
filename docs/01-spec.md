@@ -2397,10 +2397,20 @@ of a stream and keep the profile and its id (the review of #115 did, with
   step.
 - Consent dialog (F89, D56, [ADR 0018](adr/0018-consent-dialogs-answered-by-hand.md)):
   where a navigation names `behavior.consent` (Kage does for a human
-  visit at level 3 and a warm-up visit whose site's policy does not say
-  `consent: leave`, where the policy directory recognises any dialog),
+  visit at level 3 and a warm-up visit, where the policy directory
+  recognises any dialog and the policy of any site does not say `consent:
+  leave`),
   the persona looks for a consent dialog after the page loaded and any
   challenge was waited out, before its first scroll, and answers it by
+  hand. What it answers is the setting of the site that shows the dialog
+  (the host of the tab's document), whatever site the request asked for, a
+  client redirect included (F313; owner, 2026-12-24: "The box belongs to
+  the site that shows it, so its own setting applies."). Only the sidecar
+  sees where a visit ends, so the request names the answer that holds
+  elsewhere (`answer`) and every site with one of its own (`sites`, at most
+  1000; the nearest domain counts); on a site that says `leave` nothing is
+  looked for, and nothing is pressed in a document of another host than the
+  one the persona looked at. The answer is a click of the persona's own
   hand: a thinking pause, the pointer's travel to the control and a press,
   through the same input and pacing as every click, from a stream of its
   own (`consent:<seed>`) so that the request's stream is not moved by it
@@ -4975,9 +4985,10 @@ As built (the OpenAPI document is the contract):
   `still_shown`), `platform` (`text` for the fallback by visible text,
   null when none showed), `asked` and `answered` (`reject` or `accept`,
   null when nothing was pressed) and `layer` (1, 2 where the persona
-  opened the dialog's settings, null when none showed); left out for a still visit, a flow, a
-  site whose policy says `consent: leave`, a policy directory that
-  recognises no dialog (§17) and a result of before 2.2,
+  opened the dialog's settings, null when none showed); left out for a
+  still visit, a flow, a visit whose persona last looked at a site whose
+  policy says `consent: leave` and had seen no dialog before, a policy directory that recognises no
+  dialog (§17) and a result of before 2.2,
   §10.4, F89) say what applied.
   They, `console`, `side_effects` and `capture_notes` (each a `capture`, a
   `kind` and a `message`, §10.2) are kept with the result (F36): the
@@ -5783,10 +5794,12 @@ cascade the same way. `cache.shared` (false) says that the site shows every key 
 and one key's page may serve another's; `cache.max_ttl` bounds how long
 its results are served, inside the configuration's; `cache.ttl` is what a
 request gets that does not name `cache_ttl_s` (nothing unless set).
-`consent` is what a persona at level 3 and on a warm-up visit answers the
-site's consent dialog (§10.4, F89, D56): `reject` unless set (everything
-not essential refused, on the settings layer where the first shows no
-refusal), `accept`, or `leave` (no dialog looked for, as before 2.2).
+`consent` is what a persona at level 3 and on a warm-up visit answers a
+consent dialog the site shows, also to a visit that a redirect led there
+(§10.4, F89, F313, D56): `reject` unless set (everything not essential
+refused, on the settings layer where the first shows no refusal), `accept`,
+or `leave` (no dialog looked for). A file in which more than 1000 entries
+say otherwise than what holds around them is refused.
 
 Consent dialogs (`policies/consent-dialogs.yaml`, F89, [ADR
 0018](adr/0018-consent-dialogs-answered-by-hand.md)): the recognisers
@@ -6361,7 +6374,8 @@ gzip-compressed on disk.
   `bypass` for a result the cache does not keep, and `joined` for a
   request that waited for an identical one under way). A persona's answer
   to a consent dialog adds `kage_consent_dialogs_total{engine,platform,outcome,layer}`
-  (one per page that asked, §10.4: the outcome of the report, the platform
+  (one per page whose persona was asked something on the site it read,
+  §10.4: the outcome of the report, the platform
   an id the navigation named, `text`, `none` when no dialog showed, or
   `other`, so that a sidecar cannot grow the series; F89). The scheduler's `kage_queue_depth{kind}` and
   `kage_scheduler_wait_seconds{kind}` have a `job` kind for what jobs have

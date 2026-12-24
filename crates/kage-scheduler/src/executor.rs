@@ -60,9 +60,9 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use kage_browser::contract::{
-    BehaviorMode, BehaviorOptions, CaptureOptions, ConsentAnswer, ConsentOptions, ConsentPlatform,
-    ConsentText, DwellMode, Entry, EntryOutcome, FlowAction, FlowBehavior, FlowEvent, FlowPace,
-    FlowRequest, NavigateRequest, PageResult, Wait, WaitUntil,
+    BehaviorMode, BehaviorOptions, CaptureOptions, ConsentOptions, ConsentPlatform, ConsentSetting,
+    ConsentSite, ConsentText, DwellMode, Entry, EntryOutcome, FlowAction, FlowBehavior, FlowEvent,
+    FlowPace, FlowRequest, NavigateRequest, PageResult, Wait, WaitUntil,
 };
 use kage_browser::ssrf::DeniedHop;
 use kage_browser::{BrowserError, Navigation, SidecarClient, navigation_bound, ssrf};
@@ -73,7 +73,9 @@ use kage_core::ids::{PersonaId, ProxyId, RequestId};
 use kage_core::outcome::Outcome;
 use kage_core::pacing::Lognormal;
 use kage_core::persona::{dwell, pacing_factor};
-use kage_core::policy::{CONSENT_TEXT_ID, ConsentDialogs, ConsentPolicy, EffectivePolicy};
+use kage_core::policy::{
+    CONSENT_TEXT_ID, ConsentDialogs, ConsentPolicy, EffectivePolicy, SiteConsents,
+};
 use kage_core::schedule::politeness::Courtesy;
 use kage_core::seed::Seed;
 use kage_core::ssrf::{SsrfDenial, SsrfPolicy, check_url};
@@ -757,7 +759,7 @@ pub struct AttemptJob {
     pub tab: Option<String>,
     /// What a human visit answers a consent dialog, with the recognisers
     /// in force when the attempt was made ([`consent_options`], F89);
-    /// `None` where the site's policy says `leave` or no recogniser is
+    /// `None` where no site's dialog is answered or no recogniser is
     /// configured. A still visit (level 2) answers none, whatever this
     /// holds.
     pub consent: Option<ConsentOptions>,
@@ -1244,20 +1246,33 @@ pub fn behavior_for(
 }
 
 /// What a human visit is asked to answer a consent dialog (spec §10.4,
-/// F89, D56): the answer the site's policy names, with the recognisers of
-/// `consent-dialogs.yaml`. `None` where the policy says `leave` or the
-/// file recognises nothing, and the sidecar then looks for no dialog.
-pub fn consent_options(dialogs: &ConsentDialogs, policy: ConsentPolicy) -> Option<ConsentOptions> {
-    let answer = match policy {
-        ConsentPolicy::Reject => ConsentAnswer::Reject,
-        ConsentPolicy::Accept => ConsentAnswer::Accept,
-        ConsentPolicy::Leave => return None,
+/// F89, D56): the answers the policies name, site by site, as the dialog is
+/// the site's that shows it and only the sidecar sees where a visit ends
+/// (F313), with the recognisers of `consent-dialogs.yaml`. `None` where
+/// every site is left or the file recognises nothing, and the sidecar then
+/// looks for no dialog.
+pub fn consent_options(
+    dialogs: &ConsentDialogs,
+    consents: &SiteConsents,
+) -> Option<ConsentOptions> {
+    let setting = |policy: ConsentPolicy| match policy {
+        ConsentPolicy::Reject => ConsentSetting::Reject,
+        ConsentPolicy::Accept => ConsentSetting::Accept,
+        ConsentPolicy::Leave => ConsentSetting::Leave,
     };
-    if dialogs.is_empty() {
+    if dialogs.is_empty() || !consents.any_answered() {
         return None;
     }
     Some(ConsentOptions {
-        answer,
+        answer: setting(consents.elsewhere),
+        sites: consents
+            .sites
+            .iter()
+            .map(|(domain, answer)| ConsentSite {
+                domain: domain.clone(),
+                answer: setting(*answer),
+            })
+            .collect(),
         look_ms: Some(dialogs.look_ms()),
         platforms: dialogs
             .platforms
@@ -4534,20 +4549,22 @@ mod tests {
             .resolve("example.org")
     }
 
-    /// F89: the recognisers go to the sidecar as the file says them, with
-    /// the policy's answer; `leave` and an empty file ask nothing.
+    /// F89, F313: the recognisers go to the sidecar as the file says them,
+    /// with the answer of every site; `leave` everywhere and an empty file
+    /// ask nothing.
     #[test]
-    fn the_consent_options_carry_the_recognisers_and_the_policys_answer() {
-        use kage_browser::contract::ConsentAnswer;
-        use kage_core::policy::{ConsentDialogs, ConsentPolicy};
+    fn the_consent_options_carry_the_recognisers_and_every_sites_answer() {
+        use kage_browser::contract::ConsentSetting;
+        use kage_core::policy::{ConsentDialogs, ConsentPolicy, DomainPolicies, SiteConsents};
 
         let shipped = ConsentDialogs::from_yaml(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../policies/consent-dialogs.yaml"
         )))
         .unwrap();
-        let refusing = super::consent_options(&shipped, ConsentPolicy::Reject).unwrap();
-        assert_eq!(refusing.answer, ConsentAnswer::Reject);
+        let refusing = super::consent_options(&shipped, &SiteConsents::default()).unwrap();
+        assert_eq!(refusing.answer, ConsentSetting::Reject);
+        assert!(refusing.sites.is_empty());
         assert_eq!(refusing.look_ms, Some(0));
         assert_eq!(refusing.platforms.len(), shipped.platforms.len());
         let usercentrics = refusing
@@ -4563,11 +4580,33 @@ mod tests {
             refusing.text.as_ref().unwrap().reject,
             shipped.text.as_ref().unwrap().reject
         );
-        let accepting = super::consent_options(&shipped, ConsentPolicy::Accept).unwrap();
-        assert_eq!(accepting.answer, ConsentAnswer::Accept);
-        assert!(super::consent_options(&shipped, ConsentPolicy::Leave).is_none());
+        let asked = |yaml: &str| {
+            let policies = DomainPolicies::from_yaml(yaml).unwrap();
+            super::consent_options(&shipped, policies.consents())
+        };
+        let accepting = asked("defaults:\n  consent: accept\n").unwrap();
+        assert_eq!(accepting.answer, ConsentSetting::Accept);
+        // One site that is answered is enough to ask, whatever holds elsewhere.
+        let one = asked(
+            "defaults:\n  consent: leave\ndomains:\n  a.test:\n    consent: accept\n  b.a.test:\n    consent: leave\n",
+        )
+        .unwrap();
+        assert_eq!(one.answer, ConsentSetting::Leave);
+        let sites: Vec<_> = one
+            .sites
+            .iter()
+            .map(|site| (site.domain.as_str(), site.answer))
+            .collect();
+        assert_eq!(
+            sites,
+            [
+                ("a.test", ConsentSetting::Accept),
+                ("b.a.test", ConsentSetting::Leave)
+            ]
+        );
+        assert!(asked("defaults:\n  consent: leave\n").is_none());
         assert!(
-            super::consent_options(&ConsentDialogs::default(), ConsentPolicy::Reject).is_none()
+            super::consent_options(&ConsentDialogs::default(), &SiteConsents::default()).is_none()
         );
         assert_eq!(policy("").consent, ConsentPolicy::Reject);
 
@@ -4584,16 +4623,17 @@ mod tests {
     /// stay equal. `KAGE_WRITE_FIXTURES=1` writes the file anew.
     #[test]
     fn the_parity_suites_recognisers_are_the_shipped_ones() {
-        use kage_core::policy::{ConsentDialogs, ConsentPolicy};
+        use kage_core::policy::{ConsentDialogs, SiteConsents};
 
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let shipped = ConsentDialogs::from_yaml(
             &std::fs::read_to_string(root.join("policies/consent-dialogs.yaml")).unwrap(),
         )
         .unwrap();
-        let mut sent =
-            serde_json::to_value(super::consent_options(&shipped, ConsentPolicy::Reject).unwrap())
-                .unwrap();
+        let mut sent = serde_json::to_value(
+            super::consent_options(&shipped, &SiteConsents::default()).unwrap(),
+        )
+        .unwrap();
         sent.as_object_mut().unwrap().remove("answer");
         let fixture = root.join("tests/fixtures/consent/shipped.json");
         let written = format!("{}\n", serde_json::to_string_pretty(&sent).unwrap());

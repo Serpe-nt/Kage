@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 pub use consent::{
     CONSENT_FILE, CONSENT_TEXT_ID, ConsentDialogs, ConsentError, ConsentPlatform, ConsentText,
     DEFAULT_CONSENT_LOOK, MAX_CONSENT_LOOK, MAX_CONSENT_PHRASES, MAX_CONSENT_PLATFORMS,
-    MAX_CONSENT_SELECTORS, MAX_CONSENT_TEXT,
+    MAX_CONSENT_SELECTORS, MAX_CONSENT_SITES, MAX_CONSENT_TEXT, SiteConsents,
 };
 pub use store::{
     DOMAINS_FILE, PACING_FILE, PolicyLoadError, PolicySet, PolicyStore, PolicyWatcher, ReloadHook,
@@ -623,6 +623,7 @@ impl EffectivePolicy {
 pub struct DomainPolicies {
     defaults: DomainRule,
     domains: BTreeMap<String, DomainRule>,
+    consents: SiteConsents,
 }
 
 #[derive(Deserialize)]
@@ -640,6 +641,7 @@ impl Default for DomainPolicies {
         Self {
             defaults: DomainRule::default(),
             domains: BTreeMap::new(),
+            consents: SiteConsents::default(),
         }
     }
 }
@@ -649,7 +651,8 @@ impl DomainPolicies {
     ///
     /// # Errors
     ///
-    /// Fails on an invalid or repeated domain key or an out-of-range field.
+    /// Fails on an invalid or repeated domain key, an out-of-range field, or
+    /// more sites with a `consent` of their own than a sidecar takes.
     pub fn new(
         defaults: DomainRule,
         domains: BTreeMap<String, DomainRule>,
@@ -663,10 +666,53 @@ impl DomainPolicies {
                 return Err(PolicyError::DuplicateDomain(host));
             }
         }
-        Ok(Self {
+        let mut policies = Self {
             defaults,
             domains: normalized,
-        })
+            consents: SiteConsents::default(),
+        };
+        policies.consents = policies.own_consents();
+        let own = policies.consents.sites.len();
+        if own > MAX_CONSENT_SITES {
+            return Err(PolicyError::InvalidField {
+                scope: "domains".to_owned(),
+                field: "consent",
+                reason: format!(
+                    "{own} entries answer a consent dialog otherwise than what holds around \
+                     them; at most {MAX_CONSENT_SITES}"
+                ),
+            });
+        }
+        Ok(policies)
+    }
+
+    /// What a persona answers a consent dialog, site by site: a visit may
+    /// end at another site than the one that was asked for, and the dialog
+    /// is the site's that shows it (F313).
+    pub const fn consents(&self) -> &SiteConsents {
+        &self.consents
+    }
+
+    /// The `consent` of `defaults`, and of every entry that says otherwise
+    /// than the entries around it.
+    fn own_consents(&self) -> SiteConsents {
+        let elsewhere = self.defaults.consent.unwrap_or(ConsentPolicy::Reject);
+        let sites = self
+            .domains
+            .iter()
+            .filter_map(|(host, rule)| {
+                let own = rule.consent?;
+                // The entry itself comes first in its chain.
+                let around = self
+                    .chain(host)
+                    .iter()
+                    .skip(1)
+                    .find_map(|(_, rule)| rule.consent)
+                    .unwrap_or(elsewhere);
+                (own != around).then(|| (host.clone(), own))
+            })
+            .collect();
+        SiteConsents { elsewhere, sites }
     }
 
     /// Whether the YAML document holds nothing: no key, only blank lines,
@@ -922,8 +968,8 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        ActiveHoursMode, ConsentPolicy, Cooldowns, DomainPolicies, DomainRule, PacingRequest,
-        PacingSource, PolicyError, PolicyMatch, normalize_host,
+        ActiveHoursMode, ConsentPolicy, Cooldowns, DomainPolicies, DomainRule, MAX_CONSENT_SITES,
+        PacingRequest, PacingSource, PolicyError, PolicyMatch, normalize_host,
     };
     use crate::domain::{Engine, Level};
     use crate::duration::HumanDuration;
@@ -993,6 +1039,29 @@ fast:
         );
     }
 
+    /// F313: a visit is told of every such site.
+    #[test]
+    fn a_file_names_no_more_sites_of_their_own_consent_than_a_sidecar_takes() {
+        use std::fmt::Write as _;
+
+        let file = |sites: usize| {
+            let mut text = "domains:\n".to_owned();
+            for site in 0..sites {
+                writeln!(text, "  s{site}.test:\n    consent: accept").unwrap();
+            }
+            DomainPolicies::from_yaml(&text)
+        };
+        assert_eq!(
+            file(MAX_CONSENT_SITES).unwrap().consents().sites.len(),
+            MAX_CONSENT_SITES
+        );
+        let refused = file(MAX_CONSENT_SITES + 1).unwrap_err().to_string();
+        assert!(
+            refused.starts_with("domain policies: domains: consent: 1001 entries"),
+            "{refused}"
+        );
+    }
+
     /// F89, D56: a persona refuses a consent dialog unless the site's
     /// policy says otherwise, and the key cascades like every field.
     #[test]
@@ -1015,6 +1084,35 @@ fast:
             ConsentPolicy::Reject
         );
         assert!(DomainPolicies::from_yaml("defaults:\n  consent: maybe\n").is_err());
+
+        // What a visit is told of every site it may end at (F313): only the
+        // entries that change something.
+        let consents = policies.consents();
+        assert_eq!(consents.elsewhere, ConsentPolicy::Leave);
+        assert_eq!(
+            consents.sites,
+            [
+                ("example.org".to_owned(), ConsentPolicy::Accept),
+                ("quiet.example.org".to_owned(), ConsentPolicy::Reject),
+            ]
+        );
+        assert!(consents.any_answered());
+        let same = DomainPolicies::from_yaml(
+            "domains:\n  example.org:\n    consent: reject\n  shop.example.org:\n    pacing: fast\n  a.shop.example.org:\n    consent: accept\n  b.a.shop.example.org:\n    consent: accept\n",
+        )
+        .unwrap();
+        assert_eq!(same.consents().elsewhere, ConsentPolicy::Reject);
+        assert_eq!(
+            same.consents().sites,
+            [("a.shop.example.org".to_owned(), ConsentPolicy::Accept)]
+        );
+        let left = DomainPolicies::from_yaml("defaults:\n  consent: leave\n").unwrap();
+        assert!(!left.consents().any_answered());
+        assert_eq!(
+            DomainPolicies::default().consents().elsewhere,
+            ConsentPolicy::Reject
+        );
+        assert_eq!(DomainPolicies::default().consents().sites, []);
         // The shipped file says what the default is.
         let shipped = DomainPolicies::from_yaml(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
