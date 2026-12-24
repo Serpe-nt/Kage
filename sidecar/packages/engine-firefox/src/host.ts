@@ -20,7 +20,7 @@ export const CAMOUFOX_VERSION = '156.0.1';
 export const CAMOUFOX_RELEASE = 'beta.39';
 
 /**
- * SHA-256 of the pinned build's `omni.ja` with the driver's focus change,
+ * SHA-256 of the pinned build's `omni.ja` with Kage's changes of the driver,
  * the archive of the browser's own scripts, its driver (Juggler) among
  * them: the only archive this engine runs (ADR 0021, `docs/versions.md`).
  *
@@ -29,7 +29,9 @@ export const CAMOUFOX_RELEASE = 'beta.39';
  * the driver that keep every page focused and active, so that a page hears
  * that another tab is in front of it as in a person's Firefox, and adds one
  * that gives the page its focus back from a window it opened (spec §10.5,
- * F282). It turns the release's archive into exactly this one; the image
+ * F282). It adds two more for each browser window: a print of the shortcut
+ * has a file of its own name (F445), and a window on the whole screen is not
+ * made smaller. It turns the release's archive into exactly this one; the image
  * build and `scripts/setup-camoufox.sh` run it. The same value is
  * `CAMOUFOX_OMNI_PATCHED_SHA256` in `deploy/docker/sidecar.Dockerfile`.
  *
@@ -40,7 +42,7 @@ export const CAMOUFOX_RELEASE = 'beta.39';
  * forced focus, without a word.
  */
 export const CAMOUFOX_OMNI_SHA256 =
-  '6d572c8182c693f2f8e454c34c76e2fb941674c9afbd87b71522cdda796b5d64';
+  '683b8a434dbda7b690082935398d28154b6f1377d98c254528934c9a08ceebd3';
 
 /** The archive of the build's own scripts, the driver's among them. */
 export const CAMOUFOX_OMNI = 'omni.ja';

@@ -125,7 +125,7 @@ setup-chrome:
 # Install the pinned Camoufox build, Xvfb, setxkbmap, Mesa and the libraries
 # a Firefox needs: what the Firefox engine's tests start. The build is the
 # one the firefox image is built with, unpacked into /opt/camoufox (or
-# KAGE_CAMOUFOX_DIR) and given the driver's focus change (ADR 0021), which
+# KAGE_CAMOUFOX_DIR) and given Kage's changes of the driver (ADR 0021), which
 # needs node; KAGE_CAMOUFOX_ARCHIVE keeps its archive between runs. Uses
 # sudo when not root; does nothing when everything is there already.
 setup-camoufox:
