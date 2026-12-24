@@ -612,8 +612,8 @@ pub(crate) struct FetchResult {
     /// When asking again is worth it, when Kage knows: the end of a
     /// domain's pause or of a persona's cooldown.
     pub(crate) retry_at: Option<DateTime<Utc>>,
-    /// The level the request was made at (spec §25); null for a result
-    /// stored before 2.0.
+    /// The level the request was made at (spec §25); null for an item of a
+    /// job that ended before its request was stored.
     #[schema(minimum = 0, maximum = 3, example = 3)]
     pub(crate) level: Option<u64>,
     /// The status of the last response.

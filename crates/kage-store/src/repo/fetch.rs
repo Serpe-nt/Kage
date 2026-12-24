@@ -28,8 +28,7 @@ struct RequestRow {
     url: String,
     method: String,
     domain: String,
-    render: String,
-    level: Option<i16>,
+    level: i16,
     spec: serde_json::Value,
     created_at: DateTime<Utc>,
     finished_at: Option<DateTime<Utc>>,
@@ -37,19 +36,15 @@ struct RequestRow {
 }
 
 /// A request's level as the table keeps it.
-pub(super) fn level_of(level: Option<i16>) -> Result<Option<Level>, StoreError> {
-    level
-        .map(|level| {
-            u64::try_from(level)
-                .ok()
-                .and_then(Level::from_number)
-                .ok_or_else(|| StoreError::Corrupt {
-                    table: "requests",
-                    column: "level",
-                    reason: format!("{level} is not a level"),
-                })
+pub(super) fn level_of(level: i16) -> Result<Level, StoreError> {
+    u64::try_from(level)
+        .ok()
+        .and_then(Level::from_number)
+        .ok_or_else(|| StoreError::Corrupt {
+            table: "requests",
+            column: "level",
+            reason: format!("{level} is not a level"),
         })
-        .transpose()
 }
 
 impl TryFrom<RequestRow> for RequestRecord {
@@ -65,7 +60,6 @@ impl TryFrom<RequestRow> for RequestRecord {
             url: row.url,
             method: row.method,
             domain: row.domain,
-            render: parse((TABLE, "render"), &row.render)?,
             level: level_of(row.level)?,
             spec: row.spec,
             created_at: row.created_at,
@@ -107,7 +101,7 @@ impl RequestRepo<'_> {
     pub async fn get(&self, id: RequestId) -> Result<Option<RequestRecord>, StoreError> {
         sqlx::query_as!(
             RequestRow,
-            "SELECT id, api_key_id, job_id, session_id, url, method, domain, render, level, spec,
+            "SELECT id, api_key_id, job_id, session_id, url, method, domain, level, spec,
                     created_at, finished_at, outcome
              FROM requests WHERE id = $1",
             id.as_uuid(),
@@ -349,9 +343,9 @@ async fn insert_request<'e>(
     request: &RequestRecord,
 ) -> Result<(), StoreError> {
     sqlx::query!(
-        "INSERT INTO requests (id, api_key_id, job_id, session_id, url, method, domain, render,
-                                   level, spec, created_at, finished_at, outcome)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+        "INSERT INTO requests (id, api_key_id, job_id, session_id, url, method, domain, level,
+                                   spec, created_at, finished_at, outcome)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
         request.id.as_uuid(),
         request.api_key_id.map(|id| id.as_uuid()),
         request.job_id.map(|id| id.as_uuid()),
@@ -359,8 +353,7 @@ async fn insert_request<'e>(
         request.url,
         request.method,
         request.domain,
-        request.render.as_str(),
-        request.level.map(|level| i16::from(level.number())),
+        i16::from(request.level.number()),
         request.spec,
         request.created_at,
         request.finished_at,

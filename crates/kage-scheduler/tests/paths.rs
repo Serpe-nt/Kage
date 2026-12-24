@@ -202,7 +202,7 @@ async fn the_http_path_leaves_through_the_forwarder_and_the_personas_own_proxy()
     let request = store.requests().get(report.request).await.unwrap().unwrap();
     assert_eq!(request.outcome, Some(Outcome::Ok));
     assert_eq!(request.domain, SITE);
-    assert_eq!(request.level, Some(Level::Emulated));
+    assert_eq!(request.level, Level::Emulated);
     let attempts = store
         .attempts()
         .list_for_request(report.request)
@@ -1476,7 +1476,7 @@ async fn a_plain_client_names_itself_and_leaves_through_the_sites_scouts_proxy()
     assert_eq!(attempts[0].exit, Some(Exit::Pool));
     assert_eq!(attempts[0].persona_id, None);
     let request = store.requests().get(report.request).await.unwrap().unwrap();
-    assert_eq!(request.level, Some(Level::Plain));
+    assert_eq!(request.level, Level::Plain);
     lab.shut_down().await;
 }
 

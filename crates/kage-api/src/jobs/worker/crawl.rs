@@ -605,8 +605,8 @@ impl Crawl {
                 .map(|found| found.persona.id),
             None => None,
         };
-        // A crawl of 1.x names none: its pages are refused when they are
-        // planned, with `level_required`.
+        // A crawl without one is not accepted; were one stored, its pages
+        // would be refused when they are planned, with `level_required`.
         let level = request
             .defaults
             .as_ref()

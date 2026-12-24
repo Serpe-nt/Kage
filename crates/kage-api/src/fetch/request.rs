@@ -681,7 +681,7 @@ impl Included {
     }
 
     /// What a request that was accepted earlier asked for; `None` when it
-    /// would not be accepted as it stands (a 1.x request names no level).
+    /// would not be accepted as it stands.
     pub(crate) fn of(request: &FetchRequest) -> Option<Self> {
         let level = level_of(request.level, "level").ok()?;
         included(request, level).ok()

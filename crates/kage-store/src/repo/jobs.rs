@@ -1616,7 +1616,7 @@ pub struct ReadItem {
     pub result: Option<FetchRecord>,
     /// The attempts of its request, in order.
     pub attempts: Vec<Attempt>,
-    /// The level its request was made at, when it is recorded.
+    /// The level its request was made at; `None` without a stored request.
     pub level: Option<Level>,
     /// The session its request was made in.
     pub session_id: Option<SessionId>,
@@ -1797,7 +1797,7 @@ impl JobItemRepo<'_> {
                     .transpose()?;
                 let attempts: Vec<AttemptRow> = from_json(("attempts", "row"), row.attempts)?;
                 Ok(ReadItem {
-                    level: level_of(row.level)?,
+                    level: row.level.map(level_of).transpose()?,
                     session_id: parse_opt(("requests", "session_id"), row.session_id.as_deref())?,
                     result: result.map(FetchRecord::try_from).transpose()?,
                     attempts: attempts

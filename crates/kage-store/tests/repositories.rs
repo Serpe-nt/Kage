@@ -3690,8 +3690,7 @@ async fn a_level_zero_attempt_names_its_exit_and_no_persona() {
     let store = &db.store;
     let persona = common::seed_persona(store).await;
     let plain = RequestRecord {
-        render: kage_core::domain::RenderMode::Http,
-        level: Some(Level::Plain),
+        level: Level::Plain,
         ..common::request(None)
     };
     store.requests().insert(&plain).await.unwrap();
@@ -3699,19 +3698,9 @@ async fn a_level_zero_attempt_names_its_exit_and_no_persona() {
         store.requests().get(plain.id).await.unwrap(),
         Some(plain.clone())
     );
-    // A request of 1.x had no level.
-    let old = RequestRecord {
-        level: None,
-        ..common::request(None)
-    };
-    store.requests().insert(&old).await.unwrap();
-    assert_eq!(
-        store.requests().get(old.id).await.unwrap().unwrap().level,
-        None
-    );
     for level in Level::ALL {
         let request = RequestRecord {
-            level: Some(level),
+            level,
             ..common::request(None)
         };
         store.requests().insert(&request).await.unwrap();
@@ -3723,7 +3712,7 @@ async fn a_level_zero_attempt_names_its_exit_and_no_persona() {
                 .unwrap()
                 .unwrap()
                 .level,
-            Some(level)
+            level
         );
     }
 

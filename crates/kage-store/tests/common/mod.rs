@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use chrono::{DateTime, SubsecRound, Utc};
 use kage_core::domain::{
     ApiKey, ClaimedOs, Engine, Geolocation, KeyLimits, Level, Persona, PersonaState, Proxy,
-    ProxyProviderKind, ProxyScheme, ProxyState, RenderMode, RequestRecord, Scope, Screen,
+    ProxyProviderKind, ProxyScheme, ProxyState, RequestRecord, Scope, Screen,
 };
 use kage_core::ids::{ApiKeyId, PersonaId, ProxyId, RequestId};
 use kage_core::secret::SealedSecret;
@@ -237,8 +237,7 @@ pub fn request(api_key_id: Option<ApiKeyId>) -> RequestRecord {
         url: "https://example.org/listing?page=2".to_owned(),
         method: "GET".to_owned(),
         domain: "example.org".to_owned(),
-        render: RenderMode::Browser,
-        level: Some(Level::Human),
+        level: Level::Human,
         spec: serde_json::json!({ "url": "https://example.org/listing?page=2", "level": 3 }),
         created_at: now(),
         finished_at: None,

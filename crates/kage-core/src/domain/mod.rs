@@ -82,40 +82,6 @@ string_enum! {
     }
 }
 
-string_enum! {
-    /// The path a request asked for, as stored: since 2.0 the one its level
-    /// implies (`http` or `browser`); `auto`, which let the domain's policy
-    /// decide, only in rows of 1.x (spec §8.1, §25).
-    pub enum RenderMode {
-        /// Let the domain policy decide.
-        Auto => "auto",
-        /// The http path.
-        Http => "http",
-        /// The browser path.
-        Browser => "browser",
-    }
-}
-
-impl RenderMode {
-    /// The concrete path, or `None` for `auto`.
-    pub const fn fixed(self) -> Option<Render> {
-        match self {
-            Self::Auto => None,
-            Self::Http => Some(Render::Http),
-            Self::Browser => Some(Render::Browser),
-        }
-    }
-}
-
-impl From<Render> for RenderMode {
-    fn from(render: Render) -> Self {
-        match render {
-            Render::Http => Self::Http,
-            Render::Browser => Self::Browser,
-        }
-    }
-}
-
 /// An ISO 3166-1 alpha-2 country code, stored in upper case.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CountryCode([u8; 2]);
@@ -182,7 +148,7 @@ impl<'de> Deserialize<'de> for CountryCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{ClaimedOs, CountryCode, Engine, InvalidCountryCode, Render, RenderMode};
+    use super::{ClaimedOs, CountryCode, Engine, InvalidCountryCode, Render};
     use crate::macros::test_support::assert_string_enum;
 
     #[test]
@@ -194,20 +160,6 @@ mod tests {
             &["windows", "macos", "linux"],
         );
         assert_string_enum(Render::ALL, Render::as_str, &["http", "browser"]);
-        assert_string_enum(
-            RenderMode::ALL,
-            RenderMode::as_str,
-            &["auto", "http", "browser"],
-        );
-    }
-
-    #[test]
-    fn render_mode_and_render_convert() {
-        assert_eq!(RenderMode::Auto.fixed(), None);
-        assert_eq!(RenderMode::Http.fixed(), Some(Render::Http));
-        assert_eq!(RenderMode::Browser.fixed(), Some(Render::Browser));
-        assert_eq!(RenderMode::from(Render::Http), RenderMode::Http);
-        assert_eq!(RenderMode::from(Render::Browser), RenderMode::Browser);
     }
 
     #[test]
