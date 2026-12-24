@@ -6,7 +6,7 @@ use std::str::FromStr;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::{ClaimedOs, CountryCode, Engine, Level, Render, RenderMode, SessionId};
+use super::{ClaimedOs, CountryCode, Engine, Level, Render, SessionId};
 use crate::ids::{ApiKeyId, ArtifactId, AttemptId, JobId, PersonaId, RequestId, ResultId};
 use crate::macros::string_enum;
 use crate::outcome::{Block, Outcome};
@@ -30,12 +30,9 @@ pub struct RequestRecord {
     pub method: String,
     /// The target host, the key for policy and pacing.
     pub domain: String,
-    /// The path the request asked for: the one its level implies; `auto`
-    /// only in rows of 1.x.
-    pub render: RenderMode,
-    /// The camouflage level the request named (spec §25); `None` only in
-    /// rows of 1.x, which had none.
-    pub level: Option<Level>,
+    /// The camouflage level the request named, which decides its path
+    /// (spec §8.1, §25).
+    pub level: Level,
     /// The full request body as accepted (spec §16.4).
     pub spec: serde_json::Value,
     /// When the request was accepted.

@@ -17,7 +17,7 @@ use common::{
     DEFAULT_DOMAINS, World, blocked, id, ok, page_with, persona, server_error, timed_out, unopened,
 };
 use kage_core::alert::AlertKind;
-use kage_core::domain::{BreakerState, Exit, Level, Render, RenderMode};
+use kage_core::domain::{BreakerState, Exit, Level, Render};
 use kage_core::ids::{ProxyId, RequestId};
 use kage_core::outcome::Outcome;
 use kage_core::pacing::{Distribution, PacingProfile, Uniform};
@@ -102,8 +102,7 @@ async fn a_page_is_fetched_by_one_persona_and_everything_about_it_is_stored() {
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].id, report.request);
     assert_eq!(requests[0].domain, "shop.example");
-    assert_eq!(requests[0].level, Some(Level::Human));
-    assert_eq!(requests[0].render, RenderMode::Browser);
+    assert_eq!(requests[0].level, Level::Human);
     assert_eq!(requests[0].outcome, Some(Outcome::Ok));
     assert!(requests[0].finished_at.is_some());
     assert_eq!(world.backend.attempts(), report.attempts);
@@ -343,8 +342,7 @@ async fn each_level_is_one_path_and_a_block_never_moves_a_request_up() {
             .block_count_1h,
         2
     );
-    assert_eq!(world.backend.requests()[0].level, Some(Level::Emulated));
-    assert_eq!(world.backend.requests()[0].render, RenderMode::Http);
+    assert_eq!(world.backend.requests()[0].level, Level::Emulated);
 
     // Level 2 and 3 are the browser.
     for level in [Level::Fast, Level::Human] {
@@ -391,8 +389,7 @@ async fn a_level_zero_fetch_is_nobodys_and_leaves_from_the_hosts_connection() {
     assert_eq!(attempt.seed, None);
     assert_eq!(world.backend.attempts(), report.attempts);
     let requests = world.backend.requests();
-    assert_eq!(requests[0].level, Some(Level::Plain));
-    assert_eq!(requests[0].render, RenderMode::Http);
+    assert_eq!(requests[0].level, Level::Plain);
     // Nobody's calendar counted the page; the site has no scout for it.
     for number in 0..4 {
         assert_eq!(world.backend.domain_state(id(number), "shop.example"), None);
