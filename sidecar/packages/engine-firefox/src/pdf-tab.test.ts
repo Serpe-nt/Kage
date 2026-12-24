@@ -40,7 +40,7 @@ class FakeWindows {
   alone = false;
   withheld = () => Promise.resolve(this.alone);
   comings = 0;
-  cameAt = () => undefined;
+  cameAt: (nth: number) => number | undefined = () => undefined;
   awaited = false;
   /** Whether the open tab's window has the keys. */
   has = true;
@@ -908,6 +908,25 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
     await going;
     expect(raised).not.toHaveBeenCalled();
     expect(windows.times).toBe(0);
+  });
+
+  it('are counted as they come, with the windows, but for those the context opens (F382)', async () => {
+    await run(true, false);
+    expect([context.comings(), context.cameAt(0)]).toEqual([0, undefined]);
+    const before = performance.now();
+    browser.opens();
+    const tab = context.cameAt(0) ?? 0;
+    expect([context.comings(), tab >= before]).toEqual([1, true]);
+    // One window before that tab, and one after it.
+    windows.comings = 2;
+    windows.cameAt = (nth) => [before - 1, tab + 1][nth];
+    expect(context.comings()).toBe(3);
+    expect([0, 1, 2, 3].map((nth) => context.cameAt(nth))).toEqual([
+      before - 1,
+      tab,
+      tab + 1,
+      undefined,
+    ]);
   });
 
   it('are watched until the context closes, and no longer (F282)', async () => {

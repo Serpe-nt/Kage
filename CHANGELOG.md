@@ -542,6 +542,11 @@ version's date is the day, in UTC, its tag was made.
   can tell which that is, or an accent was lost, the step fails with
   `something came in front of the page as the text was typed`; it said `ok`
   before.
+- **A tab that opens and closes itself at once no longer takes a letter of a
+  typed text unnoticed in Firefox (F382).** It was gone before Kage looked,
+  the letter of that moment was missing and the step said `ok`. Kage counts
+  such a tab as something that came in front, as it does a window, and types
+  the letter again or fails the step.
 - **A tab or a window that opens in the middle of a typed text no longer
   takes a letter of it unnoticed in Chrome (F357, F372).** About one such text
   in ten lost a letter, or kept the sign of an accent alone (`a´bcd`), and the

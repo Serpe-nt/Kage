@@ -2216,12 +2216,13 @@ fails, and a PDF's keys go out only once the page has it (F282). From when
 the display makes a window, before it is shown, a flow's hand presses no
 key and no button until the open tab's window has the focus again and its
 page says so (2 s for a window that is never shown; none for menus and
-lists): Firefox gives keys to a window it is still building. A text then
-goes on from the first key the page was not given. How many it was given
-is read from the browser's own count of the page's events, and which from
-the field: with a key missing, the ones before it have to be there. Where
-that cannot be told, or would make a wrong text, the step fails. A display
-that cannot be watched is logged.
+lists): Firefox gives keys to a window it is still building. A tab the
+browser tells of counts as one, though it closes itself at once (F382). A
+text then goes on from the first key the page was not given. How many it
+was given is read from the browser's own count of the page's events, and
+which from the field: with a key missing, the ones before it have to be
+there. Where that cannot be told, or would make a wrong text, the step
+fails. A display that cannot be watched is logged.
 The open tab's window is raised just above the highest window a window
 manager would focus, so that the browser's own menus and lists (a
 `select`'s) stay above it.
