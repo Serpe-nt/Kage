@@ -369,6 +369,14 @@ version's date is the day, in UTC, its tag was made.
 
 ### Fixed
 
+- **A body that is too large to be read is named (F266, F464).** 2.2.1 leaves
+  such a raw body out. `missing` lists it now as `not_kept`, as it does one
+  the browser no longer held, or as `timeout` where it did not come in time,
+  and the result is not kept in the cache. In Firefox and in Chrome.
+- **A page whose PDF had to wait before its print is kept, too (F463).** Where
+  the print then waited in vain for an image and had less than 10 s left for
+  it, the visit failed. It comes without its PDF now, and `capture_notes`
+  says why.
 - **Personas in western and central Canada keep the right hours (F495).** The
   time zones were those of 2025. Canada has kept summer time there since
   November 2026, so such a persona woke, slept and began its day an hour off.

@@ -3207,8 +3207,10 @@ The release review of the browser side (2026-12-22, the same commits):
   (Chrome that has drawn no frame for 2 s among them), a PDF that could
   not be printed outside a flow's final page, a failing
   `Page.printToPDF`, and an artifact that could not be written.
-- **F334 (low, as in 2.1.0):** a raw body of more than about 9 MB in Firefox
-  and 15 MB in Chrome comes as null, and nothing says so.
+- **F334 (low, as in 2.1.0, fixed in 2.2.1):** a raw body of more than about
+  9 MB in Firefox and 15 MB in Chrome came as null, and nothing said so. In
+  Firefox its beginning is read from the browser's cache now. One that is left
+  out is in `missing` (F266), and the API's description says when.
 - **F335 (closed, no fault):** where a site really breaks a download off,
   Chrome goes on with its page at once. The review's own test proxy had kept
   the connection open. Looking at it found F389 and F390 in Firefox.
@@ -3635,6 +3637,13 @@ What the lanes found beside their work (2026-12-23):
   moment waits for up to `scheduler.breaker_trial_timeout`.
 - **F462 (accepted):** a turn that is refused or dropped keeps its place in the
   planner's pacing memory, which costs a short extra wait.
+- **F463 (low, by reading, fixed after 2.2.1):** a print that waits in vain for
+  an image leaves the page without its PDF only after 10 s of waiting. What it
+  waited before its keys did not count, so with less than 10 s left the whole
+  visit failed. It counts now.
+- **F464 (low, by reading, fixed after 2.2.1):** `missing` said `timeout` of a
+  raw body that was left out at once where the picture and the PDF then took
+  long. It says so only where the body did not come in time.
 - **F465 (tests only, fixed after 2.2.0):** Firefox gives up a silent connection
   when the machine's network changes, as when a container starts beside it, and
   two parity tests waited for a silent page. Kage stopped nothing it should not.
@@ -4022,7 +4031,7 @@ agreed on the same day.
    - What F277, F278 and F300 leave open, F295 and F480.
    - Results: F285's `Tab` into the address bar.
    - Jobs and the store: F388 with F395 and what is left of F336; F396; F455.
-   - What the release review leaves: F315, F334 and F340's paper.
+   - What the release review leaves: F315, F334 (done) and F340's paper.
    - Beside it: F313, F421, F428 and F445.
    - F64 (done): Chrome's first page is a tab the driver opens, and no address
      is typed (the owner, 2026-12-25; "The owner's decision on F64", below).
