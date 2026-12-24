@@ -11,7 +11,7 @@
  * by host. It finds the processes without a command of its own, so
  * nothing but the driver can keep its thread.
  */
-import { mkdtemp, readdir, readFile, readlink, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, readlink } from 'node:fs/promises';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -25,7 +25,7 @@ import {
   type EngineContext,
   type FingerprintDocument,
 } from '@kage/engine-core';
-import { startTestProxy, type TestProxy } from '@kage/engine-core/testing';
+import { removeTempFolder, startTestProxy, type TestProxy } from '@kage/engine-core/testing';
 import { chromium, type Browser, type Page } from 'patchright';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -368,10 +368,7 @@ afterAll(async () => {
       crashes.forEach(clearTimeout);
     },
     () => (watcher as Worker | undefined)?.terminate(),
-    () =>
-      (root as string | undefined) === undefined
-        ? undefined
-        : rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
+    () => removeTempFolder(root),
   );
 });
 
