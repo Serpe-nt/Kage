@@ -492,6 +492,11 @@ version's date is the day, in UTC, its tag was made.
 - **A tab opened at a very long address no longer breaks its flow's answer
   (F293).** `opened_tabs` says in words that such a tab was opened, where its
   address has more than 8192 characters.
+- **In Firefox a file that breaks off ends its request soon after (F389).** A
+  visit whose file the site hung up on waited out the request's time and
+  ended as `timeout`. It ends as `navigation_failed` now, as in Chrome. A
+  file that only pauses is waited for as before. While another file is
+  under way it stays `timeout`.
 - **A window that opens in the middle of a typed text no longer takes
   letters of it unnoticed in Firefox (F282).** Kage presses no key from
   when the window is made until the page has the keys again, and types on

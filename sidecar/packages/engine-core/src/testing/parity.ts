@@ -3131,6 +3131,40 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('is no answer where it breaks off, and is one where it only pauses (F389)', async () => {
+      await withContext('persona-download-breaks', async (context) => {
+        const visit = (path: string) =>
+          go(context, named(path), {
+            capture: { ...NO_CAPTURE, raw: true },
+            timeout_ms: 20_000,
+          });
+        // The first visit of a browser, and one after a page.
+        for (const path of ['/download?pauses=1500&first', '/download?pauses=1500&after']) {
+          const paused = await visit(path);
+          expect(paused.error, path).toMatchObject({ code: 'aborted' });
+          expect(paused.raw_body?.data, path).toBe('a'.repeat(2000));
+          await go(context, named('/landing'));
+        }
+        // Never `timeout`: it ends soon after the site hung up.
+        expect((await visit('/download?breaks=300')).error).toMatchObject({
+          code: 'navigation_failed',
+        });
+        expect((await go(context, named('/landing'))).error).toBeNull();
+        // In a tab that is kept, as a crawl's: what Firefox shows of the
+        // first file stays, and says nothing of the next one.
+        const kept = (path: string) =>
+          go(context, named(path), {
+            tab: 'crawl',
+            capture: { ...NO_CAPTURE, raw: true },
+            timeout_ms: 20_000,
+          });
+        await kept('/landing');
+        expect((await kept('/download?breaks=300&kept')).error?.code).toBe('navigation_failed');
+        await kept('/landing');
+        expect((await kept('/download?pauses=1500&kept')).raw_body?.data).toBe('a'.repeat(2000));
+      });
+    }, 120_000);
+
     it('holds a file of a tab the page opened to the limits too, whoever reports it (F225)', async () => {
       await withContext('popup-file', async (context) => {
         const count = async () =>

@@ -5622,7 +5622,11 @@ export class PageSession {
       const kept = await driver.keptBody?.(shown, maxBody + 1).catch(() => null);
       return kept == null ? null : captureBody(kept, maxBody);
     };
-    const until = this.wholeEnd(extra.deadline ?? this.waitEndsBy ?? Number.POSITIVE_INFINITY);
+    // Of a file that broke off nothing more comes (F389).
+    const brokeOff = saved?.read.data === null && saved.read.why === 'failed';
+    const until = brokeOff
+      ? Date.now()
+      : this.wholeEnd(extra.deadline ?? this.waitEndsBy ?? Number.POSITIVE_INFINITY);
     // A file's bytes are read from the browser's download, never asked of the
     // driver: Firefox's holds the answer to such a question back until the
     // file is there to its end (F225).

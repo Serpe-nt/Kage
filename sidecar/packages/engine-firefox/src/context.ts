@@ -207,6 +207,7 @@ export interface FirefoxContextParts {
     | 'shown'
     | 'adopt'
     | 'activate'
+    | 'watched'
     | 'beside'
     | 'withheld'
     | 'comings'
@@ -283,6 +284,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     this.downloads = new Downloads(parts.log, {
       directory: parts.downloadDir,
       cancel: (id) => cancelById(parts.context, id),
+      brokeOff: () => this.messageIn(),
     });
     // From every tab, the open one and those pages opened. Firefox writes a
     // file in its place from the start.
@@ -676,6 +678,38 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     }
     await tab.bringToFront();
     await this.refocus();
+  }
+
+  /**
+   * Whether something in the open tab's own window has the keys in place of
+   * its page, such as the message Firefox shows where a file it saves broke
+   * off (F389): the window has the focus and the page has none. A tab in
+   * front of it is another such thing. The question is asked in the driver's own world, which the
+   * page cannot see. `false` where the page does not answer.
+   */
+  private async covered(): Promise<boolean> {
+    const { windows } = this.parts;
+    const tab = this.current;
+    if (this.closed || !windows.watched || windows.awaited) {
+      return false;
+    }
+    if ((await windows.withheld()) || !(await windows.keys())) {
+      return false;
+    }
+    const asked = tab.evaluate<boolean>('document.hasFocus()').catch(() => true);
+    return (await endsWithin(asked, SETTLE_LIMIT_MS)) && !(await asked) && tab === this.current;
+  }
+
+  /**
+   * The open tab where the message of a file that broke off is in its window
+   * (F389). `null` while a tab or a window a page opened is there too, one
+   * the driver has not reported included: that may be what has the keys.
+   */
+  private async messageIn(): Promise<Page | null> {
+    const tab = this.current;
+    const alone = () =>
+      !this.parts.windows.beside && this.parts.otherTabs(tab)?.length === 0 && tab === this.current;
+    return alone() && (await this.covered()) && alone() ? tab : null;
   }
 
   withheld(): Promise<boolean> {

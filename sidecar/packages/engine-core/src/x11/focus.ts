@@ -373,6 +373,11 @@ export class WindowFocus {
     connection?.close();
   }
 
+  /** Whether the display's word on the open tab's window is known at all: without it {@link WindowFocus.keys} says `true`. */
+  get watched(): boolean {
+    return this.watching !== null && this.window !== null;
+  }
+
   /** Whether a window that a page opened is there, behind the open tab's or in front of it. */
   get beside(): boolean {
     return this.opened.size > 0;
