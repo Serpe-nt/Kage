@@ -522,6 +522,10 @@ version's date is the day, in UTC, its tag was made.
 - **A sidecar whose browser engine does not start ends its process.** The
   sound server it had started kept the process alive without a server in it,
   so no restart policy started it again.
+- **Two runs of the sidecar's tests on one machine no longer fail each other
+  (F376).** The tests of the virtual displays take display numbers of their
+  own. Only the tests were affected: servers side by side already moved on to
+  the next number.
 
 ## [2.2.0] - 2026-12-23
 

@@ -3,7 +3,7 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
   DisplayPool,
@@ -14,7 +14,22 @@ import {
   startXvfb,
 } from './display.js';
 import { EngineError } from './engine.js';
+import { ownDisplays, type OwnDisplays } from './testing/displays.js';
 import { X11Connection } from './x11/connection.js';
+
+/**
+ * The numbers of this file: for every test that names one or says which one
+ * comes next. Another suite may run beside this one (F376).
+ */
+let own: OwnDisplays;
+
+beforeAll(async () => {
+  own = await ownDisplays(4);
+});
+
+afterAll(async () => {
+  await own.release();
+});
 
 describe('displays', () => {
   it('hands out free display numbers and takes them back', () => {
@@ -36,7 +51,7 @@ describe('displays', () => {
   });
 
   it('starts an X server with the asked geometry and stops it', async () => {
-    const pool = new DisplayPool();
+    const pool = new DisplayPool(own.isFree);
     const number = pool.acquire();
     const display = await startXvfb(number, { width: 1366, height: 768, depth: 24 });
     expect(display.name).toBe(`:${number}`);
@@ -70,7 +85,7 @@ describe('displays', () => {
   });
 
   it('reports an X server that cannot start', async () => {
-    const number = new DisplayPool().acquire();
+    const number = new DisplayPool(own.isFree).acquire();
     const error: unknown = await startXvfb(number, { width: 0, height: 0, depth: 7 }).catch(
       (thrown: unknown) => thrown,
     );
@@ -165,7 +180,7 @@ ${script.replaceAll('NODE', `'${process.execPath}' '${path.join(dir, 'stand-in.c
       { timeout: 15_000 },
       async () => {
         const started = await standIn(hanging(hangs), 1);
-        const number = new DisplayPool().acquire();
+        const number = new DisplayPool(own.isFree).acquire();
         const begun = Date.now();
         const error = await startXvfb(number, geometry, {}, within).catch(
           (thrown: unknown) => thrown,
@@ -187,7 +202,7 @@ ${script.replaceAll('NODE', `'${process.execPath}' '${path.join(dir, 'stand-in.c
       { timeout: 15_000 },
       async () => {
         const started = await standIn(hanging(hangs), 1);
-        const pool = new DisplayPool(undefined, within);
+        const pool = new DisplayPool(own.isFree, within);
         const { number, display } = await pool.start(geometry);
         try {
           const [first, second, ...more] = await started();
@@ -212,7 +227,7 @@ ${script.replaceAll('NODE', `'${process.execPath}' '${path.join(dir, 'stand-in.c
     { timeout: 15_000 },
     async () => {
       const started = await standIn(hanging('before it answers'), 9);
-      const pool = new DisplayPool(undefined, within);
+      const pool = new DisplayPool(own.isFree, within);
       const begun = Date.now();
       const error = await pool.start(geometry).catch((thrown: unknown) => thrown);
       expect(Date.now() - begun).toBeLessThan(2 * within + 1900);
@@ -231,23 +246,23 @@ ${script.replaceAll('NODE', `'${process.execPath}' '${path.join(dir, 'stand-in.c
   it('fails at once where the server ends with an error or is missing', async () => {
     const started = await standIn('echo "no screens found" >&2; exit 1', 9);
     const begun = Date.now();
-    await expect(new DisplayPool().start(geometry)).rejects.toThrow(
+    await expect(new DisplayPool(own.isFree).start(geometry)).rejects.toThrow(
       /exited with 1: no screens found$/,
     );
     expect(await started()).toHaveLength(1);
     vi.stubEnv('PATH', '/nonexistent');
-    await expect(new DisplayPool().start(geometry)).rejects.toThrow(
+    await expect(new DisplayPool(own.isFree).start(geometry)).rejects.toThrow(
       /could not be started: .*ENOENT/,
     );
     expect(Date.now() - begun).toBeLessThan(2000);
   });
 
   it('passes over a number whose lock another server is just writing, or left unfinished', async () => {
-    const free = new DisplayPool().acquire();
+    const free = new DisplayPool(own.isFree).acquire();
     const lock = `/tmp/.tX${String(free)}-lock`;
     await writeFile(lock, '    999999\n');
     cleanups.push(() => rm(lock, { force: true }));
-    expect(new DisplayPool().acquire()).not.toBe(free);
+    expect(new DisplayPool(own.isFree).acquire()).not.toBe(free);
   });
 });
 
@@ -264,7 +279,7 @@ describe('keyboard layouts', () => {
   });
 
   it('gives a display its layout and its work area, and says so when it cannot', async () => {
-    const pool = new DisplayPool();
+    const pool = new DisplayPool(own.isFree);
     const number = pool.acquire();
     const display = await startXvfb(
       number,
@@ -443,5 +458,5 @@ describe('keyboard layouts', () => {
         pool.release(number);
       }
     }
-  });
+  }, 30_000);
 });
