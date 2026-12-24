@@ -2593,6 +2593,56 @@ async fn a_worker_whose_lease_was_taken_over_ends_none_of_the_jobs_requests() {
     assert_eq!((kept.job_id, kept.outcome), (None, None));
 }
 
+/// F388: a flow is let act only by whoever holds its job, once, and only
+/// that worker takes the mark back.
+#[tokio::test]
+async fn a_flow_is_marked_as_acting_once_and_under_the_lease_of_its_job() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let start = now();
+    let parent = job(key.id, start, 1);
+    let jobs = db.store.jobs();
+    jobs.create(&parent, &items_of(&parent), start)
+        .await
+        .unwrap();
+    let old = Some(common::hold(&db.store, parent.id, start).await);
+    let new = Some(common::hold(&db.store, parent.id, start).await);
+    let requests = db.store.requests();
+    let mut request = common::request(Some(key.id));
+    request.job_id = Some(parent.id);
+    requests.insert(&request).await.unwrap();
+    let alone = common::request(Some(key.id));
+    requests.insert(&alone).await.unwrap();
+
+    // One whose job was taken over may not let it act.
+    let refused = requests.mark_acted(request.id, old, start).await;
+    assert!(refused.unwrap_err().is_lease_lost());
+    assert!(!requests.has_acted(request.id).await.unwrap());
+    // Nor does the lease of a job speak for a request that is not the job's.
+    assert!(!requests.mark_acted(alone.id, new, start).await.unwrap());
+    assert!(!requests.mark_acted(request.id, None, start).await.unwrap());
+
+    assert!(requests.mark_acted(request.id, new, start).await.unwrap());
+    assert!(requests.has_acted(request.id).await.unwrap());
+    // Marked before: a second run is not let act.
+    assert!(!requests.mark_acted(request.id, new, start).await.unwrap());
+
+    let refused = requests.unmark_acted(request.id, old).await;
+    assert!(refused.unwrap_err().is_lease_lost());
+    assert!(requests.has_acted(request.id).await.unwrap());
+    requests.unmark_acted(request.id, new).await.unwrap();
+    assert!(!requests.has_acted(request.id).await.unwrap());
+    assert!(requests.mark_acted(request.id, new, start).await.unwrap());
+
+    // The request of no job needs no lease; one that has ended acts no more.
+    assert!(requests.mark_acted(alone.id, None, start).await.unwrap());
+    requests.unmark_acted(alone.id, None).await.unwrap();
+    requests.finish(alone.id, Outcome::Ok, start).await.unwrap();
+    assert!(!requests.mark_acted(alone.id, None, start).await.unwrap());
+    // One nobody knows of has not acted.
+    assert!(!requests.has_acted(RequestId::new()).await.unwrap());
+}
+
 /// Review of #113's third round: a job created under its lease (a fetch
 /// carried on as a job) makes the requests its items name its own in the
 /// same transaction; one not written yet (its begin outlasted the wall
