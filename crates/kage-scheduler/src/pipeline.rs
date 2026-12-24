@@ -2739,11 +2739,12 @@ impl Pipeline {
             Some(_) => self.backend().save_attempt(&attempt).await,
             None => Ok(()),
         };
-        // A browser that did not open failed, and spends a retry; its sites
-        // were asked nothing all the same (F422). Another persona makes the
-        // next attempt, so the visits this turn was to begin are none and
-        // their seats are free; a session's persona makes it itself, and
-        // keeps its seats.
+        // A browser that did not open, or a client that was not made, failed
+        // and spends a retry; its sites were asked nothing all the same
+        // (F422, F439). Another persona makes the next attempt, so the visits
+        // this turn was to begin are none and their seats are free; a
+        // session's persona makes it itself, and keeps its seats, unless its
+        // proxy failed (F108).
         let gives_way = output.unopened && unmade.is_none() && course.order.pin.is_none();
         if gives_way {
             for leg in dispatch.legs.iter().filter(|leg| leg.starts_visit) {

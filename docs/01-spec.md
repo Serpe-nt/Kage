@@ -1292,8 +1292,9 @@ per domain: if `block_count_1h` over all personas ≥
 with `reason: domain_paused` immediately. The breaker is half-open: when
 the pause ends one trial request goes through on one persona; success
 closes it, a block reopens it with the pause doubled (at most 6 h) and a
-success resets the length; a trial whose browser did not open goes back,
-and the next request is the trial (§10.1, F422). Blocks of real work and
+success resets the length; a trial whose browser did not open, or whose
+client was not made, goes back, and the next request is the trial (§10.1,
+F422, F439). Blocks of real work and
 warm-up count; server errors, a passed challenge, an attempt at level 0
 and self-tests never do;
 the server-error pause counts every level. A request at level 0 waits for
@@ -1713,10 +1714,14 @@ persona's proxy cannot be used) is a failure as any other: it spends a
 retry, which another persona makes, and in a session the session's own.
 The site was asked nothing all the same, so the attempt is no page of the
 persona's day on the site, a breaker's trial goes back, and a visit it was
-to begin is none, except in a session, whose persona keeps its seat. What
+to begin is none, except in a session, whose persona keeps its seat
+unless its proxy cannot be used: that ends its visits (F108). What
 stays is that it failed, for the choice of the next visitor (§8.2). A flow
-whose browser did not open ran no step, and may be run (F422). Requests
-and responses are validated against the
+whose browser did not open ran no step, and may be run (F422). An attempt
+at level 1 that fails before its client is made is booked the same way
+(F439): the persona's proxy cannot be used, it has lost its http path, or
+its cookies cannot be read for another reason than a store that cannot be
+reached. Requests and responses are validated against the
 contract in both directions; errors are `{code, message}` with the stable
 codes of the contract.
 
