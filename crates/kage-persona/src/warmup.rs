@@ -36,8 +36,8 @@
 use chrono::Duration;
 use kage_browser::Navigation;
 use kage_browser::contract::{
-    BehaviorMode, BehaviorOptions, CaptureOptions, ConsentOptions, DwellMode, Entry, EntryStrategy,
-    NavigateRequest, NavigationErrorCode, Wait, WaitUntil,
+    BehaviorMode, BehaviorOptions, CaptureOptions, ConsentOptions, DwellMode, NavigateRequest,
+    NavigationErrorCode, Wait, WaitUntil,
 };
 use kage_core::alert::AlertSeverity;
 use kage_core::config::PatienceConfig;
@@ -111,13 +111,7 @@ fn visit_request(
             dwell: Some(DwellMode::Human),
             // A warm-up visit is a person reading (D35).
             mode: Some(BehaviorMode::Human),
-            entry: Some(Entry {
-                fallback: None,
-                from_open_page: None,
-                from_url: None,
-                max_backs: None,
-                strategy: EntryStrategy::Direct,
-            }),
+            entry: None,
             patience_ms: u64::try_from(patience.as_millis()).ok(),
             scroll_depth: Some(seed.child("scroll").rng().uniform(shallow, deep)),
             seed: Some(seed.to_string()),
@@ -430,7 +424,7 @@ mod tests {
     use chrono::Utc;
     use kage_browser::Navigation;
     use kage_browser::contract::{
-        DwellMode, EXAMPLES_JSON, EntryStrategy, NavigationError, NavigationErrorCode, PageResult,
+        DwellMode, EXAMPLES_JSON, NavigationError, NavigationErrorCode, PageResult,
     };
     use kage_core::config::PatienceConfig;
     use kage_core::domain::Engine;
@@ -573,7 +567,7 @@ mod tests {
             .unwrap()
         );
         assert_eq!(behavior.dwell, Some(DwellMode::Human));
-        assert_eq!(behavior.entry.unwrap().strategy, EntryStrategy::Direct);
+        assert_eq!(behavior.entry, None);
         assert_eq!(behavior.wander, Some(true));
         let depth = behavior.scroll_depth.unwrap();
         assert!((0.6..=0.9).contains(&depth), "{depth}");

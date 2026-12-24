@@ -423,10 +423,10 @@ and carries what the page holds. The owner kept it on 2026-11-08
 ## Input and flows
 
 Human input (the behavior engine of spec §10.4, the human steps of a flow,
-the click of a `link` or `search_engine` entry) goes through the mouse and
-keyboard of the context's own X display, not through the driver; the
-measurements behind that, the motor profile of a persona and the entry
-strategies are described in `engine-firefox.md` and hold for both engines.
+the click on the link that leads to a crawl's next page) goes through the
+mouse and keyboard of the context's own X display, not through the driver;
+the measurements behind that, the motor profile of a persona and the entry
+are described in `engine-firefox.md` and hold for both engines.
 On chromium a wheel notch scrolls 120 px, and two notches within one frame
 reach a page as one wheel event of twice the size.
 

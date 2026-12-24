@@ -94,6 +94,17 @@ version's date is the day, in UTC, its tag was made.
   what it does not report. Now the new check `probe.complete` names every
   missing value and fails, and a persona whose self-test fails is cooled. If
   you host a copy of `tests/fixtures/site/probe/`, update it before Kage.
+- **`referer_strategy` is gone.** It named three ways into a page, of which
+  only one ever happened: `direct` and `none` typed the address alike, and
+  `search_engine` did too, for want of a results page. A policy file or a
+  request's `behavior` that still names it is refused, and a result's
+  `behavior` no longer has it: take the key out of `domains.yaml` and of
+  your requests. Where you had set `none`, a site sees two things it did
+  not: a crawl in a browser clicks its links instead of typing every
+  address, and on the http path a later page of a visit names the page
+  before it as its `Referer`, as a browser does after a click. Both were
+  so by default. A typed address still names none, and another origin is
+  still told no more than the origin.
 
 ### Added
 
@@ -353,9 +364,8 @@ version's date is the day, in UTC, its tag was made.
   page within these 3 s, that one is the result, as before; where it does so
   later, the result is now the page that opened the app. A site sees no
   difference. In Chrome an image that takes longer may be missing. Still ended
-  by the timeout: a page that goes to the app by a redirect, one in Firefox that
-  keeps asking for something or that a service worker serves, and the page an
-  entry by `link` or `search_engine` starts from.
+  by the timeout: a page that goes to the app by a redirect, and one in Firefox
+  that keeps asking for something or that a service worker serves.
 - **A flow's step no longer says `ok` for input that Chrome kept from the page
   (F413).** After a link to an app (`tel:`, `zoommtg:`) Chrome asks over the
   page whether to open it. No later click, key, pointer or wheel reached the

@@ -1458,8 +1458,7 @@ document.getElementById('f').addEventListener('submit', (event) => {
   '/probe/scope.js': (_req, res) => send(res, 200, 'text/javascript', PROBE_SCOPE),
   '/probe/headers': (req, res) => json(res, { headers: headerPairs(req) }),
 
-  // A results page as a search engine shows one (spec §10.4, the search_engine
-  // entry): every `r` of the query is a result, in order, with a line of text.
+  // A results page as a search engine shows one: every `r` of the query is a result, in order, with a line of text.
   '/search': (_req, res, url) => {
     const results = url.searchParams.getAll('r').map((target, index) =>
       `<li><h3><a class="result" href="${target.replaceAll('"', '&quot;')}">Result ${index + 1}</a></h3><p>A line of text about result ${index + 1}.</p></li>`);

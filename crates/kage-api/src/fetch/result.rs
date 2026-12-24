@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
 
-use super::request::{EngineField, Include, Included, RefererStrategyField};
+use super::request::{EngineField, Include, Included};
 use crate::advisory::Advisory;
 use crate::handle::Handles;
 use crate::schema::FreeForm;
@@ -388,8 +388,6 @@ pub(crate) struct BehaviorView {
     pub(crate) patience_ms: Option<u64>,
     /// The time spent on the page after it loaded, in milliseconds.
     pub(crate) dwell_ms: Option<u64>,
-    /// How the page was arrived at.
-    pub(crate) referer_strategy: RefererStrategyField,
     /// Movements of the pointer.
     pub(crate) moves: Option<u64>,
     /// Notches of the wheel.
@@ -1067,7 +1065,6 @@ fn behavior_of(kept: &BehaviorDone, seed: Option<Seed>, viewer: &Viewer<'_>) -> 
             .and_then(ScrollEndField::named),
         patience_ms: kept.patience_ms,
         dwell_ms: kept.dwell_ms,
-        referer_strategy: kept.referer_strategy.into(),
         moves: kept.moves,
         notches: kept.notches,
         consent: kept.consent.as_ref().and_then(consent_of),

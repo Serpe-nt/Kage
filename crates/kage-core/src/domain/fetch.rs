@@ -10,7 +10,6 @@ use super::{ClaimedOs, CountryCode, Engine, Level, Render, SessionId};
 use crate::ids::{ApiKeyId, ArtifactId, AttemptId, JobId, PersonaId, RequestId, ResultId};
 use crate::macros::string_enum;
 use crate::outcome::{Block, Outcome};
-use crate::policy::RefererStrategy;
 use crate::seed::Seed;
 
 /// One fetch request as it was accepted, whether synchronous or a job item.
@@ -382,8 +381,6 @@ pub struct BehaviorDone {
     /// The time spent on the page after it loaded, in milliseconds.
     #[serde(default)]
     pub dwell_ms: Option<u64>,
-    /// How the page was arrived at.
-    pub referer_strategy: RefererStrategy,
     /// Movements of the pointer.
     #[serde(default)]
     pub moves: Option<u64>,
@@ -643,7 +640,6 @@ mod tests {
     use crate::ids::{ArtifactId, PersonaId, RequestId, ResultId};
     use crate::macros::test_support::assert_string_enum;
     use crate::outcome::Outcome;
-    use crate::policy::RefererStrategy;
 
     #[test]
     fn enum_names_are_stable() {
@@ -827,7 +823,6 @@ mod tests {
                 scroll_ended_by: Some("depth".to_owned()),
                 patience_ms: Some(38_000),
                 dwell_ms: Some(6100),
-                referer_strategy: RefererStrategy::Direct,
                 moves: Some(87),
                 notches: Some(12),
                 consent: Some(crate::domain::ConsentDone {
@@ -906,7 +901,7 @@ mod tests {
         // What a later version leaves out of a part reads as nothing said.
         let sparse: Visit = serde_json::from_value(json!({
             "pacing": { "applied": "fast" },
-            "behavior": { "referer_strategy": "none" },
+            "behavior": {},
         }))
         .unwrap();
         assert_eq!(sparse.pacing.unwrap().waited_ms, 0);
