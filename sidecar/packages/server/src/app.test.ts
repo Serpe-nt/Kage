@@ -414,6 +414,58 @@ describe('operations on a context', () => {
     expect(told?.aborted).toBe(false);
   });
 
+  it('lets a flow act that asked in its answer, once and with its own permit (F388)', async () => {
+    const { app, engine } = await start();
+    const id = await open(app);
+    const permitOf = (body: string, line: number) =>
+      (JSON.parse(body.split('\n')[line] ?? '') as { permit: string }).permit;
+    const permit = async (value: string, context = id) => {
+      const answer = await post(app, `/v1/contexts/${context}/flow/permit`, { permit: value });
+      return answer.statusCode === 200 ? answer.json<{ taken: boolean }>().taken : answer.json();
+    };
+    const gaveUp = new AbortController();
+    let acted = 0;
+    let asks: Promise<void> | undefined;
+    engine.onFlow = async (env) => {
+      asks = env.askToAct?.(3, gaveUp.signal);
+      await asks;
+      acted += 1;
+    };
+    const address = await app.server.listen({ port: 0, host: '127.0.0.1' });
+    const answer = await fetch(`${address}/v1/contexts/${id}/flow`, {
+      method: 'POST',
+      headers: { ...AUTH, 'content-type': 'application/json' },
+      body: JSON.stringify(exampleOf('FlowRequest')),
+    });
+    // The two lines of the fake engine, and the one that asks.
+    let body = '';
+    const reader = answer.body?.pipeThrough(new TextDecoderStream()).getReader();
+    while (body.split('\n').length < 4) {
+      body += (await reader?.read())?.value ?? '';
+    }
+    expect(JSON.parse(body.split('\n')[2] ?? '')).toMatchObject({ type: 'acts', index: 3 });
+    const own = permitOf(body, 2);
+    // Another's permit lets nothing go on, nor does one for another context.
+    expect(await permit('0199c1f3-5d2e-7b1a-9c4f-6a7b8c9d0e1f')).toBe(false);
+    expect(await permit(own, '0199c1f3-5d2e-7b1a-9c4f-6a7b8c9d0e1f')).toMatchObject({
+      code: 'context_not_found',
+    });
+    expect(acted).toBe(0);
+    expect(await permit(own)).toBe(true);
+    await reader?.read();
+    expect(acted).toBe(1);
+    expect(await permit(own)).toBe(false);
+
+    // One that gave up is not let go on afterwards.
+    engine.onFlow = (env) => {
+      asks = env.askToAct?.(0, gaveUp.signal);
+      gaveUp.abort();
+      return Promise.resolve();
+    };
+    const late = await post(app, `/v1/contexts/${id}/flow`, exampleOf('FlowRequest'));
+    expect(await permit(permitOf(late.body, 2))).toBe(false);
+  });
+
   it('tells a navigation and a self-test whose caller hung up, and nothing else (F277)', async () => {
     const { app, engine } = await start();
     const id = await open(app);

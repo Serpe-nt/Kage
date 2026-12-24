@@ -23,6 +23,7 @@ import type {
 
 import type { ArtifactWriter } from './artifacts.js';
 import type { MessageLimits } from './driver-pipe.js';
+import type { AskToAct } from './flow/executor.js';
 
 /** Facts an engine reports through `GET /v1/health`. */
 export interface EngineStatus {
@@ -85,6 +86,8 @@ export interface OperationEnv {
    * ends (F277). Absent: nobody stops the operation.
    */
   readonly signal?: AbortSignal;
+  /** What a flow asks before it acts for the first time (F388). Absent: it need not ask. */
+  readonly askToAct?: AskToAct;
 }
 
 /** One open persona context: a browser, its profile, its display, its proxy. */
