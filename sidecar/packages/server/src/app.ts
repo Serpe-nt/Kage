@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 
 import {
   CONSENT_ANSWER_ALLOWANCE_MS,
@@ -16,6 +16,7 @@ import {
   ImportStateResponseSchema,
   OpenContextResponseSchema,
   PageResultSchema,
+  PermitFlowResponseSchema,
   SelftestResponseSchema,
   TOKEN_HEADER,
   routePath,
@@ -33,6 +34,7 @@ import {
   DEFAULT_FLOW_TIMEOUT_MS,
   EngineError,
   judgedAnything,
+  type AskToAct,
   type Engine,
   type EngineLog,
   type OperationEnv,
@@ -535,6 +537,47 @@ export function buildApp(options: AppOptions): App {
     },
   );
 
+  /** The flow of each context that waits to be let act (F388). */
+  const asking = new Map<string, { readonly permit: string; readonly go: () => void }>();
+
+  /** Asks Kage in a line of the flow's own answer. */
+  const askThrough =
+    (id: string, emit: (event: FlowEvent) => void): AskToAct =>
+    (index, gaveUp) =>
+      new Promise((resolve) => {
+        const permit = randomUUID();
+        const forget = () => {
+          if (asking.get(id)?.permit === permit) {
+            asking.delete(id);
+          }
+        };
+        gaveUp.addEventListener('abort', forget, { once: true });
+        emit({ type: 'acts', index, permit });
+        asking.set(id, {
+          permit,
+          go: () => {
+            forget();
+            resolve();
+          },
+        });
+      });
+
+  // Beside the flow that waits for it: the context is busy meanwhile.
+  json<typeof ENDPOINTS.permitFlow.request, typeof PermitFlowResponseSchema>(
+    ENDPOINTS.permitFlow,
+    PermitFlowResponseSchema,
+    (body, request) => {
+      const id = contextId(request);
+      manager.mustBeOpen(id);
+      const waiting = asking.get(id);
+      const taken = waiting?.permit === body.permit;
+      if (taken) {
+        waiting.go();
+      }
+      return { taken };
+    },
+  );
+
   // A flow answers with one line of JSON per finished step and a final
   // line (spec §10.2), written as the steps finish. Whatever refuses the
   // flow before its first step is an ordinary error answer; once lines are
@@ -557,6 +600,10 @@ export function buildApp(options: AppOptions): App {
       }
     });
     const emit = (event: FlowEvent) => {
+      // A flow that outlasted its bound sends nothing more.
+      if (abandoned.flow) {
+        return;
+      }
       const checked = FlowEventSchema.safeParse(event);
       if (!checked.success) {
         throw new Error(
@@ -587,12 +634,11 @@ export function buildApp(options: AppOptions): App {
             id,
             'loads',
             (context) =>
-              context.flow(body, { ...operationEnv(id), signal: hungUp.signal }, (event) => {
-                // A flow that outlasted its bound sends nothing more.
-                if (!abandoned.flow) {
-                  emit(event);
-                }
-              }),
+              context.flow(
+                body,
+                { ...operationEnv(id), signal: hungUp.signal, askToAct: askThrough(id, emit) },
+                emit,
+              ),
             options.operationBoundMs ?? flowBoundMs(body),
           ),
         (_done, span) => {

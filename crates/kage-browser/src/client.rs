@@ -1,5 +1,6 @@
 //! The client for one sidecar.
 
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -19,8 +20,8 @@ use crate::contract::{
     CONTRACT_VERSION, DwellMode, ErrorCode, ErrorResponse, ExportStateRequest, ExportStateResponse,
     FlowEvent, FlowRequest, GeneratePersonaRequest, GeneratePersonaResponse, HealthResponse,
     ImportStateRequest, ImportStateResponse, NavigateRequest, OpenContextRequest,
-    OpenContextResponse, PageResult, SelftestRequest, SelftestResponse, TOKEN_HEADER,
-    UpgradePersonaRequest, UpgradePersonaResponse,
+    OpenContextResponse, PageResult, PermitFlowRequest, PermitFlowResponse, SelftestRequest,
+    SelftestResponse, TOKEN_HEADER, UpgradePersonaRequest, UpgradePersonaResponse,
 };
 use crate::error::BrowserError;
 use crate::ssrf::{self, DeniedHop};
@@ -167,6 +168,7 @@ pub const IMPLEMENTED_OPERATIONS: &[&str] = &[
     "close_context",
     "navigate",
     "flow",
+    "permit_flow",
     "export_state",
     "import_state",
     "selftest",
@@ -312,34 +314,9 @@ impl SidecarClient {
         response: wreq::Response,
     ) -> Result<(u16, Vec<u8>), BrowserError> {
         let status = response.status().as_u16();
-        let too_long = || BrowserError::AnswerTooLarge {
-            operation,
-            limit: self.max_answer,
-        };
-        let declared = response.content_length().unwrap_or(0);
-        if usize::try_from(declared).map_or(true, |declared| declared > self.max_answer) {
-            return Err(too_long());
-        }
-        let mut body = Box::pin(response);
+        let mut answer = Answer::new(operation, response, self.max_answer)?;
         let mut bytes = Vec::new();
-        while let Some(frame) = body.frame().await {
-            let frame = match frame {
-                Ok(frame) => frame,
-                Err(error) if error.is_timeout() => {
-                    return Err(BrowserError::Timeout { operation });
-                }
-                Err(source) => return Err(BrowserError::Transport { operation, source }),
-            };
-            // Trailers carry no content.
-            let Ok(data) = frame.into_data() else {
-                continue;
-            };
-            if data.len() > self.max_answer - bytes.len() {
-                // Dropping the response abandons the rest of it.
-                return Err(too_long());
-            }
-            bytes.extend_from_slice(&data);
-        }
+        while answer.read(&mut bytes).await? {}
         Ok((status, bytes))
     }
 
@@ -376,6 +353,20 @@ impl SidecarClient {
         body: Option<Vec<u8>>,
         within: Option<Duration>,
     ) -> Result<(u16, Vec<u8>), BrowserError> {
+        let response = self.ask(operation, method, path, body, within).await?;
+        self.read_answer(operation, response).await
+    }
+
+    /// Sends one request as [`Self::send_within`] and returns the answer as
+    /// it begins, its body unread.
+    async fn ask(
+        &self,
+        operation: &'static str,
+        method: wreq::Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+        within: Option<Duration>,
+    ) -> Result<wreq::Response, BrowserError> {
         let url = self.url(path)?;
         let mut backoff = FIRST_BACKOFF;
         let mut attempts = 0;
@@ -397,7 +388,7 @@ impl SidecarClient {
                     .body(body.clone());
             }
             let failure = match request.send().await {
-                Ok(response) => return self.read_answer(operation, response).await,
+                Ok(response) => return Ok(response),
                 Err(error) => error,
             };
             if failure.is_connect() {
@@ -741,8 +732,12 @@ impl SidecarClient {
     /// exactly one [`FlowEvent::Final`].
     ///
     /// The sidecar answers with one line of JSON per event, written as the
-    /// steps finish; the whole answer is read before anything is returned.
-    /// Like [`Self::navigate`], the page results in the events are what the
+    /// steps finish; the whole answer is read before anything is returned,
+    /// but for the line a flow asks with before it acts for the first time
+    /// (F388): that one goes to `let_act` with its permit as it comes, and
+    /// is none of the events returned. The flow sends nothing until
+    /// [`Self::permit_flow`] was called with the permit, which `let_act`
+    /// does or leaves; the rest of the answer is read once it is done. Like [`Self::navigate`], the page results in the events are what the
     /// browser did, unchecked: [`ssrf::check_chain`] reads each of them as
     /// it reads a navigation's.
     ///
@@ -755,11 +750,16 @@ impl SidecarClient {
     /// begun to answer, and the error carries the steps that did finish.
     /// A step that failed is not an error: its event and the final one say
     /// so.
-    pub async fn flow(
+    pub async fn flow<LetAct, Done>(
         &self,
         context: Uuid,
         request: &FlowRequest,
-    ) -> Result<Vec<FlowEvent>, BrowserError> {
+        mut let_act: LetAct,
+    ) -> Result<Vec<FlowEvent>, BrowserError>
+    where
+        LetAct: FnMut(Uuid) -> Done + Send,
+        Done: Future<Output = ()> + Send,
+    {
         let span = tracing::info_span!(
             "sidecar.flow",
             otel.kind = "client",
@@ -768,18 +768,28 @@ impl SidecarClient {
         );
         let answered = async {
             let body = Self::body("flow", request)?;
-            let (status, bytes) = self
-                .send(
-                    "flow",
-                    wreq::Method::POST,
-                    &format!("/v1/contexts/{context}/flow"),
-                    Some(body),
-                )
+            let path = format!("/v1/contexts/{context}/flow");
+            let response = self
+                .ask("flow", wreq::Method::POST, &path, Some(body), None)
                 .await?;
+            let status = response.status().as_u16();
             if !(200..300).contains(&status) {
+                let (status, bytes) = self.read_answer("flow", response).await?;
                 return Err(Self::refusal("flow", status, &bytes));
             }
-            flow_events(status, &bytes)
+            let mut answer = Answer::new("flow", response, self.max_answer)?;
+            let mut lines = Lines::default();
+            let mut events = FlowEvents::new(status);
+            let mut more = true;
+            while more {
+                more = answer.read(&mut lines.bytes).await?;
+                while let Some(line) = lines.next(!more) {
+                    if let Some(permit) = events.take(&line)? {
+                        let_act(permit).await;
+                    }
+                }
+            }
+            events.end()
         }
         .instrument(span.clone())
         .await;
@@ -792,6 +802,25 @@ impl SidecarClient {
         };
         span.record("outcome", outcome);
         answered
+    }
+
+    /// `POST /v1/contexts/{id}/flow/permit`: lets the flow that asked with
+    /// `permit` act. `false` when it no longer waits: it has given up, sent
+    /// nothing, and will send nothing.
+    ///
+    /// # Errors
+    ///
+    /// See [`BrowserError`]. After any but one that
+    /// [`BrowserError::was_not_done`] the flow may have been let act.
+    pub async fn permit_flow(&self, context: Uuid, permit: Uuid) -> Result<bool, BrowserError> {
+        let answer: PermitFlowResponse = self
+            .post(
+                "permit_flow",
+                &format!("/v1/contexts/{context}/flow/permit"),
+                &PermitFlowRequest { permit },
+            )
+            .await?;
+        Ok(answer.taken)
     }
 
     /// `POST /v1/contexts/{id}/state/export`: cookies and storage of an origin.
@@ -868,35 +897,147 @@ impl SidecarClient {
     }
 }
 
-/// Reads the answer of a flow: one event per line, the steps first and one
+/// The body of an answer, read as it comes, up to a limit.
+struct Answer {
+    operation: &'static str,
+    body: Pin<Box<wreq::Response>>,
+    limit: usize,
+    /// How much of the limit is left.
+    left: usize,
+}
+
+impl Answer {
+    fn new(
+        operation: &'static str,
+        response: wreq::Response,
+        limit: usize,
+    ) -> Result<Self, BrowserError> {
+        let declared = response.content_length().unwrap_or(0);
+        if usize::try_from(declared).map_or(true, |declared| declared > limit) {
+            return Err(BrowserError::AnswerTooLarge { operation, limit });
+        }
+        Ok(Self {
+            operation,
+            body: Box::pin(response),
+            limit,
+            left: limit,
+        })
+    }
+
+    /// Adds the next part of the body to `bytes`; `false` at its end.
+    async fn read(&mut self, bytes: &mut Vec<u8>) -> Result<bool, BrowserError> {
+        let operation = self.operation;
+        let frame = match self.body.frame().await {
+            None => return Ok(false),
+            Some(Ok(frame)) => frame,
+            Some(Err(error)) if error.is_timeout() => {
+                return Err(BrowserError::Timeout { operation });
+            }
+            Some(Err(source)) => return Err(BrowserError::Transport { operation, source }),
+        };
+        // Trailers carry no content.
+        if let Ok(data) = frame.into_data() {
+            // Dropping the response abandons the rest of it.
+            self.left = self
+                .left
+                .checked_sub(data.len())
+                .ok_or(BrowserError::AnswerTooLarge {
+                    operation,
+                    limit: self.limit,
+                })?;
+            bytes.extend_from_slice(&data);
+        }
+        Ok(true)
+    }
+}
+
+/// Cuts what has come of an answer into lines.
+#[derive(Default)]
+struct Lines {
+    /// What has come and is in no line yet.
+    bytes: Vec<u8>,
+    /// How much of it was looked through for the end of a line: a line may
+    /// hold a whole page and come in thousands of parts.
+    seen: usize,
+}
+
+impl Lines {
+    /// The next whole line, without its end; what is left once the answer
+    /// is `over`.
+    fn next(&mut self, over: bool) -> Option<Vec<u8>> {
+        let end = self.bytes[self.seen..]
+            .iter()
+            .position(|byte| *byte == b'\n');
+        let Some(end) = end else {
+            self.seen = self.bytes.len();
+            let last = over && !self.bytes.is_empty();
+            return last.then(|| {
+                self.seen = 0;
+                std::mem::take(&mut self.bytes)
+            });
+        };
+        let rest = self.bytes.split_off(self.seen + end + 1);
+        self.seen = 0;
+        let mut line = std::mem::replace(&mut self.bytes, rest);
+        line.pop();
+        Some(line)
+    }
+}
+
+/// The events of a flow's answer: one per line, the steps first and one
 /// final event last.
-fn flow_events(status: u16, body: &[u8]) -> Result<Vec<FlowEvent>, BrowserError> {
-    let unexpected = |detail: String| BrowserError::Unexpected {
-        operation: "flow",
-        status,
-        detail,
-    };
-    let mut events = Vec::new();
-    let mut finished = false;
-    for (index, line) in body.split(|byte| *byte == b'\n').enumerate() {
-        // A line may end in `\r\n`, and the body may end with a newline or
-        // without one.
+struct FlowEvents {
+    status: u16,
+    /// How many lines were read.
+    lines: usize,
+    events: Vec<FlowEvent>,
+    finished: bool,
+}
+
+impl FlowEvents {
+    const fn new(status: u16) -> Self {
+        Self {
+            status,
+            lines: 0,
+            events: Vec::new(),
+            finished: false,
+        }
+    }
+
+    /// Reads one line. Returns the permit when the flow asks with it.
+    fn take(&mut self, line: &[u8]) -> Result<Option<Uuid>, BrowserError> {
+        let status = self.status;
+        let unexpected = |detail: String| BrowserError::Unexpected {
+            operation: "flow",
+            status,
+            detail,
+        };
+        self.lines += 1;
+        let number = self.lines;
+        // A line may end in `\r\n`, and an empty one is no event.
         let line = line.trim_ascii();
         if line.is_empty() {
-            continue;
+            return Ok(None);
         }
-        let number = index + 1;
-        if finished {
+        if self.finished {
             return Err(unexpected(format!("line {number} follows the final event")));
         }
         let event: FlowEvent = serde_json::from_slice(line)
             .map_err(|error| unexpected(format!("line {number} is not a flow event: {error}")))?;
-        finished = matches!(event, FlowEvent::Final { .. });
-        events.push(event);
+        if let FlowEvent::Acts { permit, .. } = event {
+            return Ok(Some(permit));
+        }
+        self.finished = matches!(event, FlowEvent::Final { .. });
+        self.events.push(event);
+        Ok(None)
     }
-    if finished {
-        Ok(events)
-    } else {
-        Err(BrowserError::FlowInterrupted { steps: events })
+
+    /// The events, once the answer is over.
+    fn end(self) -> Result<Vec<FlowEvent>, BrowserError> {
+        if self.finished {
+            Ok(self.events)
+        } else {
+            Err(BrowserError::FlowInterrupted { steps: self.events })
+        }
     }
 }
