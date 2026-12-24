@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { uuid } from './common.js';
 import { SeedSchema } from './personas.js';
 import {
   BehaviorReportSchema,
@@ -298,8 +299,47 @@ export const FlowFinalEventSchema = z
   })
   .meta({ id: 'FlowFinalEvent', description: 'The end of a flow.' });
 
+/** The line a flow asks with before it acts. */
+export const FlowActsEventSchema = z
+  .strictObject({
+    type: z.literal('acts').describe('Always `acts`.'),
+    index: z
+      .number()
+      .int()
+      .nonnegative()
+      .describe('Position in `actions` of the step that is about to act.'),
+    permit: uuid(
+      'What `POST /v1/contexts/{id}/flow/permit` lets this run go on with; new for every run.',
+    ),
+  })
+  .meta({
+    id: 'FlowActsEvent',
+    description:
+      "A flow is about to act for the first time: the next thing is the first input of a `click`, `type`, `press` or `select`, by the persona's hand or by the driver, whose element was found. The flow sends no input until it is let act (`POST /v1/contexts/{id}/flow/permit`), so that Kage has written down that it acts before it does. It waits 10 s, or what the step has left where that is less; then the step fails with an `error` that begins with `flow_not_permitted: `, and no such step of the flow has sent any input. Sent once at most: a flow that was let act asks no more, and one without such a step never does.",
+  });
+
 /** One line of the NDJSON stream `POST /v1/contexts/{id}/flow` answers with. */
 export const FlowEventSchema = z
-  .discriminatedUnion('type', [FlowStepEventSchema, FlowFinalEventSchema])
+  .discriminatedUnion('type', [FlowStepEventSchema, FlowActsEventSchema, FlowFinalEventSchema])
   .meta({ id: 'FlowEvent', description: "One line of a flow's NDJSON stream, chosen by `type`." });
 export type FlowEvent = z.infer<typeof FlowEventSchema>;
+
+/** Body of `POST /v1/contexts/{id}/flow/permit`. */
+export const PermitFlowRequestSchema = z
+  .strictObject({
+    permit: uuid('The `permit` of the line the flow asked with.'),
+  })
+  .meta({ id: 'PermitFlowRequest', description: 'Lets the flow that asked go on and act.' });
+export type PermitFlowRequest = z.infer<typeof PermitFlowRequestSchema>;
+
+/** Answer of `POST /v1/contexts/{id}/flow/permit`. */
+export const PermitFlowResponseSchema = z
+  .strictObject({
+    taken: z
+      .boolean()
+      .describe(
+        'Whether this call let the flow go on. False: no flow of the context waits for this `permit` (it gave up, it is over, or it was let go on before), and the call changed nothing.',
+      ),
+  })
+  .meta({ id: 'PermitFlowResponse', description: 'Whether the flow was still waiting.' });
+export type PermitFlowResponse = z.infer<typeof PermitFlowResponseSchema>;
