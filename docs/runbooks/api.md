@@ -509,8 +509,8 @@ asked for at level 0, as a plain client.
 
 A `method` other than `GET`, a `body` and `headers` need level 0 or 1.
 At level 2 and 3 they are refused (`level_needs_http`) rather than
-dropped: a browser visit is a plain navigation. Arriving from a page is
-`behavior.referer_strategy` in a browser, not a `Referer` header.
+dropped: a browser visit is a plain navigation, its address typed. Only a
+crawl arrives from a page in a browser, by a click on its link.
 
 At level 1, headers that are the persona's identity or the transport's
 cannot be set (`header_denied` names the header): `User-Agent`,

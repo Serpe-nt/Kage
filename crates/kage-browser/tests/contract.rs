@@ -22,8 +22,8 @@ use std::path::Path;
 use kage_browser::IMPLEMENTED_OPERATIONS;
 use kage_browser::contract::{
     self, BehaviorOptions, CONTRACT_VERSION, CaptureOptions, ClaimedOs, DwellMode, Entry,
-    EntryFallback, EntryStrategy, ErrorCode, FlowAction, FlowEvent, NavigateRequest, OPERATIONS,
-    PageResult, SCHEMA_NAMES, TOKEN_HEADER, Wait, WaitUntil,
+    ErrorCode, FlowAction, FlowEvent, NavigateRequest, OPERATIONS, PageResult, SCHEMA_NAMES,
+    TOKEN_HEADER, Wait, WaitUntil,
 };
 use serde_json::{Value, json};
 
@@ -207,11 +207,8 @@ fn an_optional_field_is_left_out_and_a_nullable_one_is_written_as_null() {
         seed: None,
         mode: None,
         entry: Some(Entry {
-            strategy: EntryStrategy::Link,
-            from_url: Some("https://www.example.org/".to_owned()),
-            fallback: None,
-            from_open_page: None,
-            max_backs: None,
+            from_url: "https://www.example.org/".to_owned(),
+            max_backs: 0,
         }),
         scroll_depth: Some(0.5),
         dwell: Some(DwellMode::Human),
@@ -221,7 +218,7 @@ fn an_optional_field_is_left_out_and_a_nullable_one_is_written_as_null() {
     });
     let mut with_behavior = bare;
     with_behavior["behavior"] = json!({
-        "entry": { "strategy": "link", "from_url": "https://www.example.org/" },
+        "entry": { "from_url": "https://www.example.org/", "max_backs": 0 },
         "scroll_depth": 0.5,
         "dwell": "human",
     });
@@ -236,32 +233,19 @@ fn an_optional_field_is_left_out_and_a_nullable_one_is_written_as_null() {
     request.capture.links = Some(true);
     if let Some(behavior) = &mut request.behavior {
         behavior.patience_ms = Some(38_000);
-        behavior.entry = Some(Entry {
-            strategy: EntryStrategy::Link,
-            from_url: Some("https://www.example.org/".to_owned()),
-            fallback: Some(EntryFallback::None),
-            from_open_page: Some(true),
-            max_backs: Some(3),
-        });
+        behavior.entry = None;
     }
     with_behavior["capture"]["links"] = json!(true);
     with_behavior["behavior"]["patience_ms"] = json!(38_000);
-    with_behavior["behavior"]["entry"] = json!({
-        "strategy": "link", "from_url": "https://www.example.org/", "fallback": "none",
-        "from_open_page": true, "max_backs": 3,
-    });
+    with_behavior["behavior"]
+        .as_object_mut()
+        .unwrap()
+        .remove("entry");
     let written = serde_json::to_value(&request).unwrap();
     assert!(common::same_json(&written, &with_behavior), "{written:#}");
     assert_eq!(
         serde_json::from_value::<NavigateRequest>(written).unwrap(),
         request
-    );
-    assert_eq!(
-        EntryStrategy::ALL
-            .iter()
-            .map(|strategy| strategy.as_str())
-            .collect::<Vec<_>>(),
-        ["none", "direct", "link", "search_engine"]
     );
 }
 

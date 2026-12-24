@@ -1519,10 +1519,7 @@ async fn a_new_persona_warms_up_in_its_own_browser_before_it_is_ready() {
     assert_eq!(opened[0]["proxy"]["server"], json!("http://127.0.0.1:9"));
     assert_eq!(navigated[0]["url"], json!(plan[0].url.as_str()));
     assert_eq!(navigated[0]["behavior"]["dwell"], json!("human"));
-    assert_eq!(
-        navigated[0]["behavior"]["entry"]["strategy"],
-        json!("direct")
-    );
+    assert_eq!(navigated[0]["behavior"].get("entry"), None);
     assert_eq!(navigated[0]["behavior"]["wander"], json!(true));
     // The document, for the classifier alone (F85).
     assert_eq!(navigated[0]["capture"]["dom"], json!(true));

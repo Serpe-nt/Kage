@@ -21,7 +21,6 @@ export const DEFAULT_ENTRY = {
   retries: 2,
   breaker_threshold: 5,
   breaker_pause: '30m',
-  referer_strategy: 'direct',
   min_dwell: '2s',
   driver_input: false,
 };
@@ -392,7 +391,6 @@ export function policyEntry(site, { key = site.domain, comment = `site ${site.in
     `    retries: ${entry.retries}`,
     `    breaker_threshold: ${entry.breaker_threshold}`,
     `    breaker_pause: ${entry.breaker_pause}`,
-    `    referer_strategy: ${entry.referer_strategy}`,
     `    min_dwell: ${entry.min_dwell}`,
     `    driver_input: ${entry.driver_input}`,
   );

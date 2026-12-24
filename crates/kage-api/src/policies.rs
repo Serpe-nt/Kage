@@ -22,7 +22,7 @@ pub(crate) struct PolicyPreview {
     /// `matched` (the entry that applies), `inherits`, `min_level`,
     /// `countries`, `engines`, `pacing`, `pacing_locked`, `cache` (as it
     /// holds under the configuration's `cache.max_ttl`),
-    /// `referer_strategy`, `consent` (what a persona answers a consent
+    /// `consent` (what a persona answers a consent
     /// dialog), `active_hours`, `min_dwell`, `behavior_locked`,
     /// `retries`, `breaker_threshold`, `breaker_pause`, `cooldowns`.
     #[schema(value_type = FreeForm)]
