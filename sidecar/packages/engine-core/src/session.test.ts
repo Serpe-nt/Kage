@@ -3740,6 +3740,84 @@ describe('a tab a flow’s page opens (F184)', () => {
     }
   }, 20_000);
 
+  it('closes the message a file that broke off leaves in front of the page, and presses nothing else away (F390)', async () => {
+    for (const shows of [
+      'the message',
+      'a message but no still file',
+      'one that goes by itself',
+      'the address bar',
+    ]) {
+      const { session: on, tabs, driver } = session();
+      const keys: string[] = [];
+      let covered = false;
+      let looks = 0;
+      // The message stays over a page that is put in front; the address bar loses the keys.
+      tabs.frontable = shows !== 'the message';
+      driver.covered = () => {
+        looks += covered ? 1 : 0;
+        if (looks > 3 && shows === 'one that goes by itself') {
+          covered = false;
+          tabs.focused = true;
+        }
+        return Promise.resolve(covered && !tabs.focused);
+      };
+      Object.assign(driver, {
+        downloads: {
+          still: shows !== 'a message but no still file',
+          begin: () => undefined,
+          end: () => Promise.resolve(),
+        },
+      });
+      const device = await driver.openInput();
+      driver.openInput = () =>
+        Promise.resolve({
+          ...device,
+          keyDown: (key: string) => {
+            keys.push(`down ${key}`);
+            covered = false;
+            tabs.focused = true;
+            return Promise.resolve();
+          },
+          keyUp: (key: string) => {
+            keys.push(`up ${key}`);
+            return Promise.resolve();
+          },
+        });
+      // What each look at the page took of its step's time.
+      const taken: (number | null)[] = [];
+      const inside = on as unknown as { keepFront(within?: number): Promise<number | null> };
+      const keepFront = inside.keepFront.bind(on);
+      inside.keepFront = async (within) => {
+        const took = await keepFront(within);
+        taken.push(took);
+        return took;
+      };
+      const errors: (string | null)[] = [];
+      const wait = { action: 'wait_for', ms: 10 } as const;
+      const goes = (to: string) => ({ action: 'goto', url: site(to) }) as const;
+      await on.flow({ actions: [goes('/a'), wait, wait, goes('/b')], capture }, env, (event) => {
+        if (event.type !== 'step') {
+          return;
+        }
+        errors.push(event.error);
+        if (event.index === 1) {
+          covered = true;
+          tabs.focused = false;
+        } else if (event.index === 2) {
+          // A step that only reads leaves it to the next that acts.
+          expect(keys, shows).toEqual([]);
+        }
+      });
+      // The look takes its time whatever it was at.
+      expect(Math.max(...taken.map(Number)) > 600, shows).toBe(
+        shows !== 'a message but no still file',
+      );
+      expect(errors, shows).toEqual(Array(4).fill(null));
+      expect(keys, shows).toEqual(shows === 'the message' ? ['down Escape', 'up Escape'] : []);
+      expect(tabs.fronts, shows).toBe(shows === 'one that goes by itself' ? 0 : 1);
+    }
+  }, 20_000);
+
   it.each([false, true])(
     'takes a page that a modal dialog alone keeps from the keys for one in front, a tab behind it: %s (F282)',
     async (behind) => {
@@ -3913,9 +3991,221 @@ describe('a tab a flow’s page opens (F184)', () => {
 
   it('fails a step whose time the closing does not hold, and presses nothing once the flow is over (F292)', async () => {
     const made = chooser();
-    expect((await actBehind(made, 100))[1]).toContain('or a window to choose a file in was still');
+    expect((await actBehind(made, 100))[1]).toContain(
+      "or a window or a message of the browser's was still",
+    );
     await sleep(3000);
     expect(made.done.filter((what) => what.startsWith('Escape'))).toEqual([]);
+  }, 20_000);
+
+  /** The same beside the message of a file that broke off, which goes some time after its key. */
+  const chooserAndMessage = (goesAfterMs = 0) => {
+    const made = chooser();
+    const { driver, tabs, now, done } = made;
+    const message = { shown: false, keys: 0 };
+    let looked: () => void = () => undefined;
+    tabs.frontable = false;
+    // As in Firefox: under a window to choose a file in the message has no keys.
+    driver.covered = () => {
+      const covered = message.shown && !now.open;
+      if (covered) {
+        looked();
+      }
+      return Promise.resolve(covered);
+    };
+    Object.assign(driver, {
+      downloads: { still: true, size: 1, begin: () => undefined, end: () => Promise.resolve() },
+    });
+    const openInput = driver.openInput.bind(driver);
+    driver.openInput = async () => {
+      const device = await openInput();
+      const keyDown = device.keyDown.bind(device);
+      return Object.assign(Object.create(device) as typeof device, {
+        keyDown: async (key: string) => {
+          if (now.open || !message.shown) {
+            await keyDown(key);
+            tabs.focused = !now.open && !message.shown;
+            return;
+          }
+          done.push(`${key} to the message`);
+          setTimeout(() => {
+            message.shown = false;
+            tabs.focused = true;
+          }, goesAfterMs);
+        },
+      });
+    };
+    return {
+      ...made,
+      message,
+      /** Runs `then` at the first look that finds the message. */
+      atMessage: (then: () => void) => {
+        looked = () => {
+          looked = () => undefined;
+          then();
+        };
+      },
+    };
+  };
+
+  it('closes a file window and the message of a broken file one after the other, with one key each (F292, F390)', async () => {
+    const both = chooserAndMessage();
+    both.message.shown = true;
+    // The file window comes while the persona looks at the message.
+    const between = chooserAndMessage();
+    const openBetween = between.opens;
+    between.message.shown = true;
+    between.opens = () => {
+      between.tabs.focused = false;
+      between.atMessage(() => setTimeout(openBetween, 100));
+    };
+    // A file that stands still, and no message.
+    const alone = chooserAndMessage();
+    const [one, two, three] = await Promise.all(
+      [both, between, alone].map((made) => actBehind(made)),
+    );
+    for (const [errors, made] of [
+      [one, both],
+      [two, between],
+    ] as const) {
+      expect(errors).toEqual([null, null]);
+      expect(made.done.filter((what) => what !== 'taken')).toEqual([
+        'given',
+        'Escape',
+        'Escape to the message',
+      ]);
+    }
+    expect(three).toEqual([null, null]);
+    expect(alone.done).toEqual(['given', 'Escape']);
+  }, 30_000);
+
+  /** One whose file broke off before the step that acts. */
+  const messageAlone = (goesAfterMs = 0) => {
+    const made = chooserAndMessage(goesAfterMs);
+    made.opens = () => {
+      made.message.shown = true;
+      made.tabs.focused = false;
+    };
+    return made;
+  };
+
+  it('fails a step whose time the closing of a message does not hold, and presses nothing once the flow is over (F390)', async () => {
+    const made = messageAlone();
+    expect((await actBehind(made, 100))[1]).toContain("a message of the browser's was still");
+    await sleep(3000);
+    expect(made.done).toEqual([]);
+  }, 20_000);
+
+  it('holds a button back while a message is there, though the file does not stand still yet, and fails where it stays (F390)', async () => {
+    for (const how of ['stands still later', 'goes after a while', 'stays', 'no file']) {
+      const made = messageAlone(how === 'goes after a while' ? 1500 : 0);
+      const downloads = made.driver.downloads as unknown as { still: boolean; size: number };
+      const inside = made.session as unknown as {
+        keepFront(within?: number): Promise<number | null>;
+        messageCleared(tabs: unknown): Promise<boolean>;
+        flowTabs: { back: () => void };
+      };
+      const keepFront = inside.keepFront.bind(made.session);
+      const cleared: unknown[] = [];
+      inside.keepFront = async (within) => {
+        if (made.message.shown && cleared.length === 0) {
+          downloads.still = how === 'goes after a while';
+          downloads.size = how === 'no file' ? 0 : 1;
+          if (how === 'stands still later') {
+            setTimeout(() => {
+              downloads.still = true;
+            }, 300);
+          }
+          // As the hand asks right before its button goes down.
+          cleared.push(
+            await inside.messageCleared(inside.flowTabs).catch((error: unknown) => String(error)),
+          );
+          made.message.shown = false;
+          made.tabs.focused = true;
+        }
+        return keepFront(within);
+      };
+      await actBehind(made);
+      expect(cleared, how).toEqual([
+        how === 'stays'
+          ? "FlowStepError: a message of the browser's stays in front of the flow's page"
+          : how !== 'no file',
+      ]);
+      expect(made.done.length > 0, how).toBe(how !== 'stays' && how !== 'no file');
+    }
+  }, 40_000);
+
+  it.each(['message', 'window'] as const)(
+    'closes what a step that only reads left in front of the page before the page is printed: a %s (F292, F390)',
+    async (what) => {
+      for (const at of ['step', 'final']) {
+        const made = what === 'message' ? messageAlone() : chooserAndMessage();
+        const inFront: boolean[] = [];
+        Object.assign(made.driver, {
+          pdf: () => {
+            inFront.push(!made.message.shown && !made.now.open);
+            return Promise.resolve({ data: Buffer.from('%PDF-'), sideEffects: [] });
+          },
+        });
+        const wait = { action: 'wait_for', ms: 10 } as const;
+        const events: FlowEvent[] = [];
+        await made.session.flow(
+          {
+            actions: [
+              { action: 'goto', url: site('/a') },
+              wait,
+              wait,
+              ...(at === 'step' ? [{ action: 'pdf', options: {} } as const] : []),
+            ],
+            capture: at === 'final' ? { ...capture, pdf: {} } : capture,
+          },
+          env,
+          (event) => {
+            events.push(event);
+            if (event.type === 'step' && event.index === 1) {
+              made.opens();
+            }
+          },
+        );
+        expect(events.every((event) => event.type !== 'step' || event.ok)).toBe(true);
+        expect([at, inFront]).toEqual([at, [true]]);
+        expect(made.done.filter((key) => key.startsWith('Escape'))).toHaveLength(1);
+      }
+    },
+    20_000,
+  );
+
+  it('goes back to the page from a message as from a file window: the hand is on its way (F390)', async () => {
+    const made = messageAlone();
+    const inside = made.session as unknown as {
+      keepFront(within?: number): Promise<number | null>;
+      flowTabs: { back: () => void };
+    };
+    const keepFront = inside.keepFront.bind(made.session);
+    let back = 0;
+    inside.keepFront = (within) => {
+      inside.flowTabs.back = () => {
+        back += 1;
+      };
+      return keepFront(within);
+    };
+    expect(await actBehind(made)).toEqual([null, null]);
+    expect([back, made.done]).toEqual([1, ['Escape to the message']]);
+  }, 20_000);
+
+  it('presses once for one message, however many see it (F390)', async () => {
+    // The message stays for a while after the key: a second would find it there.
+    const made = messageAlone(700);
+    const inside = made.session as unknown as {
+      keepFront(within?: number): Promise<number | null>;
+    };
+    const keepFront = inside.keepFront.bind(made.session);
+    inside.keepFront = async (within) => {
+      const took = await Promise.all([keepFront(within), keepFront(within), keepFront(within)]);
+      return took[0];
+    };
+    expect(await actBehind(made)).toEqual([null, null]);
+    expect(made.done).toEqual(['Escape to the message']);
   }, 20_000);
 
   it('acts again only once a window that began to open is no more on its way and the page has the keys (F282)', async () => {
@@ -7779,6 +8069,38 @@ describe('a flow whose page opened a tab no site has answered (F280)', () => {
           : "a tab the page opened, whose site has not answered, stays in front of the flow's page",
       ]);
     }
+  }, 20_000);
+
+  it('looks at the next one too that opened while a message of a broken file was closed (F390)', async () => {
+    const { driver, tabs, opens, run } = rig();
+    tabs.frontable = false;
+    let message = true;
+    let second = 0;
+    driver.covered = () => Promise.resolve(message && !tabs.focused);
+    Object.assign(driver, {
+      downloads: { still: true, size: 1, begin: () => undefined, end: () => Promise.resolve() },
+    });
+    const device = await driver.openInput();
+    driver.openInput = () =>
+      Promise.resolve({
+        ...device,
+        keyDown: () => {
+          message = false;
+          tabs.frontable = true;
+          tabs.focused = true;
+          second = Date.now();
+          opens();
+          tabs.focused = true;
+          return Promise.resolve();
+        },
+        keyUp: () => Promise.resolve(),
+      });
+    const { steps } = await run([next]);
+    const acted = Date.now();
+    expect(steps).toMatchObject([{ ok: true }]);
+    expect(second).toBeGreaterThan(0);
+    // The first look, the one at the message, and the hold's draw come before it.
+    expect(acted - second).toBeGreaterThan(690);
   }, 20_000);
 
   it('fails a step whose time is over before the look is', async () => {

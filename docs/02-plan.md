@@ -3411,8 +3411,10 @@ What the lanes found beside their work (2026-12-23):
   10 s. A message of Firefox's own stays open, and the driver is not told of
   the end: the sidecar now sees by itself that the file broke off, unless
   another file is under way or an earlier one left its message in the tab.
-- **F390 (low, older than F225):** a flow's step that clicks to such a file
-  fails after some 2.7 s in Firefox, for the same reason.
+- **F390 (low, older than F225, fixed after 2.2.0):** a flow's step that
+  clicks to such a file failed after some 2.7 s in Firefox, for the same
+  reason. The persona closes the message now, after a pause drawn from the
+  flow's seed, with Escape, and the flow goes on.
 - **F391 (low, fixed after 2.2.0):** the item of a batch or a crawl could end
   although the store failed as its request was ended. The request stayed open
   then, as a flow's did (F383).

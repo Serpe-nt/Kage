@@ -848,7 +848,8 @@ let was = ''; setInterval(() => { const now = document.visibilityState + String(
         'Chooses',
         `<button id="open" style="display:block;width:420px;height:90px;background:#ddd">Choose</button><p><input type="${what}" id="chosen"></p><p><input id="q" style="width:520px;height:48px"></p><p><a id="tab" href="/landing" target="_blank" rel="noopener" style="display:inline-block;padding:20px">a tab</a> <button id="window" style="padding:20px">a window</button></p>${openerRecorder('opener')}<script>
 document.querySelector('#window').addEventListener('click', () => open(${JSON.stringify(url.searchParams.get('to') ?? '/landing')}, '_blank', 'width=500,height=400'));
-document.querySelector('#open').addEventListener('click', () => document.querySelector('#chosen').showPicker());
+// With \`file\` a click saves that file too, and the window comes \`later\` than it by that many ms (F390).
+document.querySelector('#open').addEventListener('click', () => { ${url.searchParams.has('file') ? `location.href = ${JSON.stringify(url.searchParams.get('file'))};` : ''} setTimeout(() => document.querySelector('#chosen').showPicker(), ${Number(url.searchParams.get('later') ?? '0')}); });
 for (const type of ['blur', 'focus']) addEventListener(type, (event) => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'opener', who: 'seen', type, at: Date.now(), target: event.target === window ? 'window' : event.target.nodeName })), true);
 // A file window that is closed with none chosen.
 document.querySelector('#chosen').addEventListener('cancel', () => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'opener', who: 'seen', type: 'cancel', at: Date.now(), target: 'chosen' })));
@@ -1275,9 +1276,9 @@ ${
       givenUp += 1;
     });
   },
-  // A page that opens an endless file in a tab it tells nothing of itself.
-  '/downloads/popup': (_req, res) =>
-    html(res, page('Opens a file', '<p><a id="file" target="_blank" rel="noopener" href="/download?endless&popup" style="display:block;width:420px;height:90px">A file in a tab of its own</a></p>')),
+  // A page that opens an endless file, or what `to` names, in a tab it tells nothing of itself.
+  '/downloads/popup': (_req, res, url) =>
+    html(res, page('Opens a file', `<p><a id="file" target="_blank" rel="noopener" href="${attribute(url.searchParams.get('to') ?? '/download?endless&popup')}" style="display:block;width:420px;height:90px">A file in a tab of its own</a></p>`)),
   '/downloads/given-up': (_req, res) => json(res, givenUp),
   '/status/404': (_req, res) => html(res, page('Not found', '<h1>404</h1>'), {}, 404),
   // Links of one pixel's height or width, and which of them was pressed, or

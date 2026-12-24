@@ -3534,6 +3534,57 @@ export function defineParitySuite(subject: ParitySubject): void {
       }
     }, 150_000);
 
+    it('that breaks off does not end the flow whose click asked for it (F390)', async () => {
+      await withContext('persona-download-breaks-flow', async (context) => {
+        const onward = (path: string) => `/onward?to=${encodeURIComponent(path)}`;
+        const { steps, final } = await flow(context, {
+          timeout_ms: 60_000,
+          actions: [
+            { action: 'goto', url: named(onward('/download?breaks=300&flow')) },
+            { action: 'click', selector: '#onward', timeout_ms: 8000 },
+            { action: 'wait_for', ms: 1500 },
+            // The hand and the keys are the page's again.
+            { action: 'goto', url: named(onward('/landing')) },
+            { action: 'click', selector: '#onward', timeout_ms: 8000 },
+          ],
+        });
+        expect(steps.map((step) => step.error)).toEqual([null, null, null, null, null]);
+        expect(final.ok).toBe(true);
+        expect(final.result.final_url).toBe(named('/landing'));
+        // One a link opens in a tab of its own, and one that breaks off
+        // while a tab the page opened is there.
+        const more = await flow(context, {
+          timeout_ms: 60_000,
+          actions: [
+            { action: 'goto', url: named(`/downloads/popup?to=${encodeURIComponent('/landing')}`) },
+            { action: 'click', selector: '#file', timeout_ms: 8000 },
+            {
+              action: 'goto',
+              url: named(`/downloads/popup?to=${encodeURIComponent('/download?breaks=100&tab')}`),
+            },
+            { action: 'click', selector: '#file', timeout_ms: 8000 },
+            { action: 'wait_for', ms: 1500 },
+            { action: 'goto', url: named(onward('/landing')) },
+            { action: 'click', selector: '#onward', timeout_ms: 8000 },
+          ],
+        });
+        expect(more.steps.map((step) => step.error)).toEqual(more.steps.map(() => null));
+        expect(more.final.ok).toBe(true);
+        // A page is printed with keys too, and the step before only waited.
+        const printed = await flow(context, {
+          timeout_ms: 60_000,
+          actions: [
+            { action: 'goto', url: named(onward('/download?breaks=300&print')) },
+            { action: 'click', selector: '#onward', timeout_ms: 8000 },
+            { action: 'wait_for', ms: 1500 },
+            { action: 'pdf', options: {} },
+          ],
+        });
+        expect(printed.steps.map((step) => step.error)).toEqual([null, null, null, null]);
+        expect(printed.steps.at(-1)?.capture?.pdf).not.toBeNull();
+      });
+    }, 150_000);
+
     it('holds a file of a tab the page opened to the limits too, whoever reports it (F225)', async () => {
       await withContext('popup-file', async (context) => {
         const count = async () =>
@@ -7060,6 +7111,80 @@ export function defineParitySuite(subject: ParitySubject): void {
             ]);
             expect(look).toBeGreaterThan(500);
             expect(look).toBeLessThan(10_000);
+          });
+        }
+      },
+    );
+
+    it.runIf(subject.name === 'firefox')(
+      'closes a file to choose and the message of a file that broke off with one key each (F292, F390)',
+      async () => {
+        for (const [what, asks, later] of [
+          // The file only pauses: there is no message.
+          ['pauses', '/download?pauses=9000&beside', 0],
+          // The message comes behind the open window.
+          ['breaks', '/download?breaks=1200&beside', 0],
+          // Firefox opens no such window while the message is there: the
+          // page hears `cancel` at once (measured).
+          ['broke', '/download?breaks=300&beside', 1300],
+        ] as const) {
+          await withContext(`dialog-and-message-${what}`, async (context) => {
+            await site.reset();
+            // What each Escape was pressed at.
+            const closed: string[] = [];
+            const inside = context as unknown as {
+              openInput: () => Promise<InputDevice>;
+              covered: () => Promise<boolean>;
+              parts: { windows: { held: boolean } };
+            };
+            const openInput = inside.openInput.bind(context);
+            inside.openInput = async () => {
+              const device = await openInput();
+              const keyDown = device.keyDown.bind(device);
+              device.keyDown = async (key, covered) => {
+                if (key === 'Escape') {
+                  closed.push(
+                    inside.parts.windows.held
+                      ? 'window'
+                      : (await inside.covered())
+                        ? 'message'
+                        : 'page',
+                  );
+                }
+                await keyDown(key, covered);
+              };
+              return device;
+            };
+            await flowOf(context, [
+              {
+                action: 'goto',
+                url: secure(`/chooses?what=file&later=${later}&file=${encodeURIComponent(asks)}`),
+              },
+              { action: 'click', selector: '#open' },
+              rest(1500),
+              { action: 'click', selector: '#q' },
+              { action: 'type', selector: '#q', text: 'hello' },
+              rest(300),
+            ]);
+            const told = (await focusTold(['cancel'])).filter((event) => !/@[A-Z#]/.test(event));
+            measured('a file to choose beside a file that stands still', { what, told, closed });
+            // On a slow machine the one may come before the other or not.
+            expect(
+              [
+                ['window'],
+                ...(what === 'pauses'
+                  ? []
+                  : [['window', 'message'], ['message', 'window'], ['message']]),
+              ],
+              what,
+            ).toContainEqual(closed);
+            expect([what, closed.includes('message')]).toEqual([what, what !== 'pauses']);
+            expect([what, told.filter((event) => event === 'cancel@chosen').length]).toEqual([
+              what,
+              1,
+            ]);
+            // The page heard neither key go down.
+            expect([what, await keysTold()]).toEqual([what, 'hello']);
           });
         }
       },

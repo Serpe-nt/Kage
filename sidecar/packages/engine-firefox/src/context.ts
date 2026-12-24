@@ -706,7 +706,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
    * greyed out as a whole. The page is asked in the driver's own world,
    * which it cannot see. `false` where it does not answer.
    */
-  private async covered(): Promise<boolean> {
+  async covered(): Promise<boolean> {
     const { windows } = this.parts;
     const tab = this.current;
     if (this.closed || !windows.watched || windows.awaited) {
