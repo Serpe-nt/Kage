@@ -57,6 +57,7 @@ describe('a processor count the card rule does not know (F303)', () => {
         seed: n.toString(16).padStart(64, '0'),
         claimed_os: 'macos',
         languages: ['de-DE', 'de'],
+        generator: 'camoufox-js',
       };
       const { fingerprint } = await engine.generatePersona(request);
       const document = fingerprint as FingerprintDocument;

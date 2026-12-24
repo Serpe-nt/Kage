@@ -130,6 +130,7 @@ describe('where the window of a persona is (F298)', { timeout: 180_000 }, () => 
         seed,
         claimed_os,
         languages: ['de-DE', 'de'],
+        generator: 'camoufox-js',
         screen: { min_width: width, max_width: width, min_height: height, max_height: height },
       })
     ).fingerprint as FingerprintDocument;

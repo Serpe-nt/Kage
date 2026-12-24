@@ -631,7 +631,7 @@ class Pacer {
     if (dwell <= 0) {
       return 0;
     }
-    // The idle hand wanders unless the flow asked it to rest (contract 1.5.0).
+    // The idle hand wanders unless the flow asked it to rest.
     const took = await this.rest(human, dwell, this.pace.wander ?? true);
     this.dwelled += dwell;
     this.rested = true;

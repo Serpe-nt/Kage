@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
-import type { ClaimedOs, GeneratePersonaRequest } from '@kage/contract';
+import type { ClaimedOs } from '@kage/contract';
 import {
   EngineError,
   FINGERPRINT_SCHEMA,
@@ -11,6 +11,7 @@ import {
   moveToVersion,
   osOfWebglRenderer,
   withSeededMathRandom,
+  type DeviceRequest,
   type FingerprintDocument,
 } from '@kage/engine-core';
 import Database from 'better-sqlite3';
@@ -343,7 +344,7 @@ export function generatorId(facts: GenerationFacts): string {
  * @throws {EngineError} `browser_major_mismatch` when the request expects another.
  */
 export function installedMajor(
-  request: GeneratePersonaRequest,
+  request: DeviceRequest,
   facts: Pick<GenerationFacts, 'version'>,
 ): number {
   const major = majorOfVersion(facts.version);
@@ -382,7 +383,7 @@ export const OSCPU: Record<ClaimedOs, string> = {
  *   no fingerprint satisfies the constraints.
  */
 export function generateFingerprint(
-  request: GeneratePersonaRequest,
+  request: DeviceRequest,
   facts: GenerationFacts,
 ): FingerprintDocument {
   const major = installedMajor(request, facts);
@@ -480,7 +481,7 @@ function processorsOf(config: CamoufoxConfig): number {
  *   the configuration, or the configuration has no `User-Agent` or platform.
  */
 export function documentOf(
-  request: GeneratePersonaRequest,
+  request: DeviceRequest,
   facts: GenerationFacts,
   made: {
     readonly generator: string;
@@ -548,7 +549,7 @@ export function firefoxUserAgentOf(userAgent: string, from: number, to: number):
 
 /**
  * Moves a Firefox persona's document to the build the engine runs, as
- * Firefox's own update moves a person's browser (contract 1.4.0): the
+ * Firefox's own update moves a person's browser: the
  * version, and the `User-Agent` in the two places it is, the document's and
  * the configuration's. The device the generator drew, the seeds and the
  * graphics card stay; the keys the new build no longer reads stay in the

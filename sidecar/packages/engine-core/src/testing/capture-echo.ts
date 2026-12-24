@@ -221,6 +221,7 @@ export async function captureEcho(
       seed: SEED,
       claimed_os: subject.claimedOs,
       languages: ['en-US', 'en'],
+      generator: subject.engine === 'firefox' ? 'camoufox-js' : null,
       screen: subject.screen,
     });
     const document = fingerprint as FingerprintDocument;

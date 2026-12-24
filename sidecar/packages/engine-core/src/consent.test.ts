@@ -34,6 +34,7 @@ const OPTIONS: ConsentOptions = {
     {
       id: 'onetrust',
       marker: ['#onetrust-consent-sdk'],
+      shadow_host: null,
       dialog: ['#onetrust-banner-sdk'],
       reject: ['#onetrust-reject-all-handler'],
       accept: ['#onetrust-accept-btn-handler'],
@@ -50,9 +51,21 @@ const OPTIONS: ConsentOptions = {
       dialog: ['[data-testid="uc-default-banner"]'],
       reject: ['[data-testid="uc-deny-all-button"]'],
       accept: ['[data-testid="uc-accept-all-button"]'],
+      settings: [],
+      panel: [],
+      panel_reject: [],
+      panel_save: [],
+      choices: [],
     },
   ],
-  text: { container: ['cookie'], reject: ['reject all'], accept: ['accept all'] },
+  text: {
+    container: ['cookie'],
+    reject: ['reject all'],
+    accept: ['accept all'],
+    settings: [],
+    panel_reject: [],
+    save: [],
+  },
   look_ms: 3000,
 };
 

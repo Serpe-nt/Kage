@@ -76,6 +76,7 @@ describe('a page that closes the tab of its flow (F336)', { timeout: 180_000 }, 
       seed: 'ab'.repeat(32),
       claimed_os: 'linux',
       languages,
+      generator: 'camoufox-js',
       screen,
     });
     const context = await engine.openContext({

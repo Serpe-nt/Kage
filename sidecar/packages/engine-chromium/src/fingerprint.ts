@@ -3,13 +3,14 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
-import type { ClaimedOs, GeneratePersonaRequest } from '@kage/contract';
+import type { ClaimedOs } from '@kage/contract';
 import {
   EngineError,
   FINGERPRINT_SCHEMA,
   hintPlatformOf,
   majorOfVersion,
   withSeededMathRandom,
+  type DeviceRequest,
   type FingerprintDocument,
 } from '@kage/engine-core';
 import { FingerprintGenerator } from 'fingerprint-generator';
@@ -85,7 +86,7 @@ function userAgentFor(os: ClaimedOs, major: number, generatedUserAgent: string):
  * A Chrome `User-Agent` of one major as the same browser's of another:
  * Chrome's reduced string names the major alone (`Chrome/155.0.0.0`). What
  * an injection script says is built from the document at launch, so the
- * version and this string are all that moves (contract 1.4.0).
+ * version and this string are all that moves.
  *
  * @throws {EngineError} `invalid_request` when it is not a Chrome
  *   `User-Agent` of that major.
@@ -111,7 +112,7 @@ export function chromeUserAgentOf(userAgent: string, from: number, to: number): 
  *   or `invalid_request` when no fingerprint satisfies the constraints.
  */
 export function generateFingerprint(
-  request: GeneratePersonaRequest,
+  request: DeviceRequest,
   facts: GenerationFacts,
 ): FingerprintDocument {
   const major = majorOfVersion(facts.browserVersion);

@@ -34,7 +34,7 @@ import { SEEN } from './seen.js';
  * profile.
  *
  * Everything the answer draws comes from a stream of its own, so that a
- * page without a dialog replays draw for draw as it did before 1.10.0.
+ * page without a dialog replays draw for draw as one that was never looked at.
  */
 
 /** A selector the session understands besides CSS: a control or dialog of a consent dialog, as JSON. */
@@ -302,12 +302,12 @@ const FINDER = `
 /** A platform as the page's script reads it. */
 const platformOnPage = (platform: ConsentPlatform) => ({
   id: platform.id,
-  host: platform.shadow_host ?? null,
+  host: platform.shadow_host,
   marker: platform.marker,
   dialog: platform.dialog,
   reject: platform.reject,
   accept: platform.accept,
-  settings: platform.settings ?? [],
+  settings: platform.settings,
 });
 
 /**
@@ -317,7 +317,7 @@ const platformOnPage = (platform: ConsentPlatform) => ({
  */
 export function consentLookExpression(options: ConsentOptions): string {
   const platforms = JSON.stringify(options.platforms.map(platformOnPage));
-  const text = JSON.stringify(options.text ?? null);
+  const text = JSON.stringify(options.text);
   return `(() => {
     if (!document.documentElement) return null;
     ${SEEN}
@@ -355,7 +355,7 @@ export function consentLookExpression(options: ConsentOptions): string {
       // The refusals are read first: where the look has read all it may, it
       // then finds no settings to open, not no refusal.
       const refusals = !reject && accept ? saying(own(text.reject)) : [];
-      const opening = !reject && accept ? findIn({ ...own(text.settings || []), beside: text.accept }) : null;
+      const opening = !reject && accept ? findIn({ ...own(text.settings), beside: text.accept }) : null;
       const settings = opening !== null
         && !refusals.some((other) => other.dialog === accepting.dialog || other.dialog === opening.dialog);
       if (reject || accept || findIn(own(text.reject)) !== null) return { platform: ${JSON.stringify(CONSENT_TEXT_ID)}, index: -1, marker, reject, accept, settings };
@@ -441,7 +441,7 @@ function bareOf(options: ConsentOptions, text: ConsentText): Pick<TextFind, 'bar
 
 /** What finds the refusal of the fallback's first layer; `null` without a fallback. */
 function refusalOf(options: ConsentOptions): TextFind | null {
-  const text = options.text ?? null;
+  const text = options.text;
   return text === null
     ? null
     : { container: text.container, phrases: text.reject, ...bareOf(options, text) };
@@ -457,9 +457,9 @@ export function controlOf(
     const platform = options.platforms[look.index];
     return platform === undefined
       ? null
-      : { host: platform.shadow_host ?? null, selectors: platform[answer] };
+      : { host: platform.shadow_host, selectors: platform[answer] };
   }
-  const text = options.text ?? null;
+  const text = options.text;
   if (text === null || answer === 'reject') {
     return refusalOf(options);
   }
@@ -472,9 +472,9 @@ export function dialogOf(options: ConsentOptions, look: ConsentLook): ConsentFin
     const platform = options.platforms[look.index];
     return platform === undefined
       ? null
-      : { host: platform.shadow_host ?? null, selectors: platform.dialog, area: true };
+      : { host: platform.shadow_host, selectors: platform.dialog, area: true };
   }
-  const text = options.text ?? null;
+  const text = options.text;
   return text === null
     ? null
     : {
@@ -491,15 +491,14 @@ export function dialogOf(options: ConsentOptions, look: ConsentLook): ConsentFin
 export function settingsOf(options: ConsentOptions, look: ConsentLook): ConsentFind | null {
   if (look.index >= 0) {
     const platform = options.platforms[look.index];
-    const selectors = platform?.settings ?? [];
-    return platform === undefined || selectors.length === 0
+    return platform === undefined || platform.settings.length === 0
       ? null
-      : { host: platform.shadow_host ?? null, selectors };
+      : { host: platform.shadow_host, selectors: platform.settings };
   }
-  const phrases = options.text?.settings ?? [];
-  return options.text === undefined || options.text === null || phrases.length === 0
+  const text = options.text;
+  return text === null || text.settings.length === 0
     ? null
-    : { container: options.text.container, phrases, beside: options.text.accept };
+    : { container: text.container, phrases: text.settings, beside: text.accept };
 }
 
 /** What finds the parts of a settings layer: its plain refusal, its save, its choices, and itself. */
@@ -516,42 +515,41 @@ export interface ConsentPanel {
 
 /** The settings layer of what a look found; `null` where nothing on it could be answered. */
 export function panelOf(options: ConsentOptions, look: ConsentLook): ConsentPanel | null {
-  const some = <T>(list: readonly T[] | undefined): readonly T[] => list ?? [];
   if (look.index >= 0) {
     const platform = options.platforms[look.index];
     if (platform === undefined) {
       return null;
     }
-    const host = platform.shadow_host ?? null;
+    const host = platform.shadow_host;
     const find = (selectors: readonly string[]) =>
       selectors.length === 0 ? null : { host, selectors };
-    const reject = find(some(platform.panel_reject));
-    const panel = some(platform.panel);
+    const reject = find(platform.panel_reject);
+    const panel = platform.panel;
     // A save is only clicked where the whole layer can be read.
     const choices =
-      panel.length === 0 || some(platform.choices).length === 0
+      panel.length === 0 || platform.choices.length === 0
         ? null
-        : { host, selectors: some(platform.choices), panel };
-    const save = choices === null ? null : find(some(platform.panel_save));
+        : { host, selectors: platform.choices, panel };
+    const save = choices === null ? null : find(platform.panel_save);
     const shown =
       panel.length > 0
         ? { host, selectors: panel, area: true as const }
-        : find([...some(platform.panel_reject), ...some(platform.panel_save)]);
+        : find([...platform.panel_reject, ...platform.panel_save]);
     return shown === null || (reject === null && save === null)
       ? null
       : { reject, save, choices: save === null ? null : choices, shown };
   }
-  const text = options.text ?? null;
+  const text = options.text;
   if (text === null) {
     return null;
   }
   const find = (phrases: readonly string[]) =>
     phrases.length === 0 ? null : { container: text.container, phrases };
   // Of its own: a first layer's "Reject" is, on a settings layer, often one purpose's.
-  const reject = find(some(text.panel_reject));
+  const reject = find(text.panel_reject);
   // The save button of the fallback finds its own dialog's choices.
-  const save = find(some(text.save));
-  const shown = find([...some(text.panel_reject), ...some(text.save)]);
+  const save = find(text.save);
+  const shown = find([...text.panel_reject, ...text.save]);
   return shown === null || (reject === null && save === null)
     ? null
     : { reject, save, choices: save, shown };

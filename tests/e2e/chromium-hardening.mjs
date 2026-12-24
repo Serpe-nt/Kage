@@ -153,6 +153,7 @@ const generated = await call('POST', '/v1/personas/generate', {
   seed: randomBytes(32).toString('hex'),
   claimed_os: 'linux',
   languages: ['en-GB', 'en'],
+  generator: null,
 });
 const opened = await call('POST', '/v1/contexts', {
   persona_id: personaId,

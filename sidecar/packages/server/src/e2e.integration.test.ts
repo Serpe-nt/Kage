@@ -117,6 +117,7 @@ describe('the sidecar through its HTTP contract', () => {
       seed: SEED,
       claimed_os: 'linux',
       languages: LANGUAGES,
+      generator: null,
       browser_major: major,
       screen: { min_width: 1920, max_width: 1920, min_height: 1080, max_height: 1080 },
     });
@@ -135,6 +136,7 @@ describe('the sidecar through its HTTP contract', () => {
           seed: SEED,
           claimed_os: 'linux',
           languages: LANGUAGES,
+          generator: null,
           screen: { min_width: 1920, max_width: 1920, min_height: 1080, max_height: 1080 },
         })
       ).json,
@@ -144,6 +146,7 @@ describe('the sidecar through its HTTP contract', () => {
       seed: SEED,
       claimed_os: 'windows',
       languages: LANGUAGES,
+      generator: null,
     });
     expect([refused.status, (refused.json as { code: string }).code]).toEqual([
       422,

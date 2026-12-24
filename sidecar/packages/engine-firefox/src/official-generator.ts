@@ -2,11 +2,12 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
-import type { ClaimedOs, GeneratePersonaRequest } from '@kage/contract';
+import type { ClaimedOs } from '@kage/contract';
 import {
   EngineError,
   SeededRandom,
   withSeededMathRandom,
+  type DeviceRequest,
   type FingerprintDocument,
 } from '@kage/engine-core';
 
@@ -211,7 +212,7 @@ export class OfficialGenerator {
    *   screen or system this generator has no devices for, and when every
    *   draw was refused, naming the checks and how often each refused.
    */
-  generate(request: GeneratePersonaRequest, facts: GenerationFacts): FingerprintDocument {
+  generate(request: DeviceRequest, facts: GenerationFacts): FingerprintDocument {
     const major = installedMajor(request, facts);
     const os = request.claimed_os;
     const bounds = request.screen;
@@ -256,7 +257,7 @@ export class OfficialGenerator {
 
   /** One draw: the generated part of a document, or the names of the checks that refuse it. */
   private draw(
-    request: GeneratePersonaRequest,
+    request: DeviceRequest,
     os: ClaimedOs,
     major: number,
     sizes: readonly ScreenSize[],
