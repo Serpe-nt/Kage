@@ -45,6 +45,7 @@ import {
   PageMoved,
   PageSession,
   READ_DOCUMENT_URI,
+  READ_LIMIT_MS,
   entriesToGoBack,
   errorPageTarget,
   plainAddress,
@@ -5025,6 +5026,32 @@ describe('a page that stops answering (F103)', () => {
       () => undefined,
     );
     expect(calls.filter((call) => call === 'end')).toHaveLength(2);
+  });
+
+  it('waits for nothing more of a file that broke off (F389)', async () => {
+    const { driver } = scriptedDriver();
+    const asked: string[] = [];
+    Object.assign(driver, {
+      // Told only once the whole answer is there, which it never is.
+      protocolOf: () => {
+        asked.push('protocol');
+        return new Promise<never>(() => undefined);
+      },
+      downloads: {
+        begin: () => undefined,
+        read: () => Promise.resolve({ data: null, why: 'failed', name: 'a.bin' }),
+        end: () => Promise.resolve(),
+      },
+    });
+    const parts = { driver, personaSeed: PERSONA_SEED, selftestPages: [], log: silentLog };
+    const began = Date.now();
+    const result = await navigate(new PageSession(parts), site('/b?stays=file'), {
+      timeout_ms: 60_000,
+    });
+    // Not the read limit's 10 s.
+    expect(Date.now() - began).toBeLessThan(READ_LIMIT_MS / 2);
+    expect(asked).toEqual(['protocol']);
+    expect(result).toMatchObject({ error: { code: 'navigation_failed' }, http_version: null });
   });
 
   it('asks the driver for no print of the tab the next request was given, for a capture its flow gave up on (F252)', async () => {

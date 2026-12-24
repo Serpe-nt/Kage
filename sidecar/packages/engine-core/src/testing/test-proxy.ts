@@ -105,6 +105,16 @@ export async function startTestProxy(routes: TestProxyRoutes): Promise<TestProxy
       },
       (answer) => {
         response.writeHead(answer.statusCode ?? 502, answer.rawHeaders);
+        // Its head goes on before any of its body came, as at Kage's forwarder.
+        response.flushHeaders();
+        answer.on('error', () => undefined);
+        answer.on('close', () => {
+          if (!answer.complete) {
+            // The site hung up in the middle of its answer: the browser
+            // hears so too, and not of an answer that only stalls (F389).
+            request.socket.destroy();
+          }
+        });
         answer.pipe(response);
       },
     );

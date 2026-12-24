@@ -1109,6 +1109,16 @@ ${
   // A file: nine bytes, `bytes` of them, or one that never ends (`endless`).
   '/download': (_req, res, url) => {
     const saved = { 'content-disposition': 'attachment; filename="file.bin"' };
+    // `breaks` hangs up in the middle of the file after that many ms,
+    // `pauses` sends its second half that much later (F389).
+    const [breaks, pauses] = ['breaks', 'pauses'].map((name) => url.searchParams.get(name));
+    if (breaks !== null || pauses !== null) {
+      const half = Buffer.alloc(1000, 'a');
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': '2000', ...saved });
+      res.write(half);
+      setTimeout(() => (breaks === null ? res.end(half) : res.destroy()), Number(breaks ?? pauses));
+      return;
+    }
     if (!url.searchParams.has('endless')) {
       const bytes = Number(url.searchParams.get('bytes') ?? '0');
       const body = bytes > 0 ? Buffer.alloc(bytes, 'a') : 'file body';

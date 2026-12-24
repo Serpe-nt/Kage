@@ -3402,10 +3402,12 @@ What the lanes found beside their work (2026-12-23):
   is begun again after a wall, a timeout or a failed connection (D42, spec
   §16.6), where the sidecar's answer broke off, and where its server went
   away while it ran. What it sent is sent twice then.
-- **F389 (medium):** in Firefox a visit to a file whose download breaks off
-  waits out the request's time and ends as `timeout`, not as
-  `navigation_failed`. Before F225 it ended as `aborted` after some 10 s. A
-  message of Firefox's own stays open, and the driver is not told of the end.
+- **F389 (medium, fixed after 2.2.0):** in Firefox a visit to a file whose
+  download breaks off waited out the request's time and ended as `timeout`,
+  not as `navigation_failed`. Before F225 it ended as `aborted` after some
+  10 s. A message of Firefox's own stays open, and the driver is not told of
+  the end: the sidecar now sees by itself that the file broke off, unless
+  another file is under way or an earlier one left its message in the tab.
 - **F390 (low, older than F225):** a flow's step that clicks to such a file
   fails after some 2.7 s in Firefox, for the same reason.
 - **F391 (low, fixed after 2.2.0):** the item of a batch or a crawl could end

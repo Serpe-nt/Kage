@@ -34,13 +34,17 @@ class FakeWindows {
   current: number | null = null;
   /** Whether a window opened that the persona has not left. */
   beside = false;
+  /** Whether the display is watched. */
+  watched = true;
   /** Whether a modal dialog alone keeps the open tab from the keys. */
   alone = false;
   withheld = () => Promise.resolve(this.alone);
   comings = 0;
   cameAt = () => undefined;
   awaited = false;
-  keys = () => Promise.resolve(true);
+  /** Whether the open tab's window has the keys. */
+  has = true;
+  keys = () => Promise.resolve(this.has);
   ended = 0;
   end = () => {
     this.ended += 1;
@@ -750,6 +754,49 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
     browser.tab();
     await context.front();
     expect(order).toEqual(['tab']);
+  });
+
+  it('and nothing else keep the page from the focus where a message in its own window does (F389)', async () => {
+    const covered = async () => {
+      const inside = context as unknown as { messageIn(): Promise<unknown> };
+      return (await inside.messageIn()) === context.page;
+    };
+    let answer: () => Promise<boolean> = () => Promise.resolve(false);
+    Object.assign(context.page, { evaluate: () => answer() });
+    expect(await covered()).toBe(true);
+    // The page has the focus, is between two documents, or never answers.
+    for (const other of [
+      () => Promise.resolve(true),
+      () => Promise.reject(new Error('between two documents')),
+      () => new Promise<never>(() => undefined),
+    ]) {
+      answer = other;
+      expect(await covered()).toBe(false);
+    }
+    answer = () => Promise.resolve(false);
+    // Something else has it, or nobody can tell.
+    const others: Partial<FakeWindows>[] = [
+      { beside: true },
+      { awaited: true },
+      { alone: true },
+      { has: false },
+      { watched: false },
+    ];
+    for (const other of others) {
+      const was = Object.fromEntries(
+        Object.keys(other).map((key) => [key, windows[key as keyof FakeWindows]]),
+      );
+      Object.assign(windows, other);
+      expect(await covered(), JSON.stringify(other)).toBe(false);
+      Object.assign(windows, was);
+    }
+    expect(await covered()).toBe(true);
+    browser.unreported.push({});
+    expect(await covered()).toBe(false);
+    browser.unreported = [];
+    expect(await covered()).toBe(true);
+    browser.tab();
+    expect(await covered()).toBe(false);
   });
 
   it('are left only once each has had the focus, or was waited for (F282)', async () => {

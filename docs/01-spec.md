@@ -1766,8 +1766,12 @@ file. A file longer than `max_body_bytes` is cut there and marked
 (§12, F88). One that has not come whole when the request's time is over
 fails the load as `timeout`, and one that breaks off as
 `navigation_failed`, as level 1 fails with a body it did not get in time or
-to its end: no part of it is returned. When the browser gives a file up,
-and what becomes of the others a page has it save, is in §10.5. A request
+to its end: no part of it is returned. Either engine says so soon after the
+file broke off, not at the end of the request's time (F389). Firefox's own
+message is what tells, so that there it stays `timeout` while another file
+is under way, and in a tab where an earlier file left that message. When the
+browser gives a file up, and what becomes of the others a page has it save,
+is in §10.5. A request
 that asked for neither the document nor the raw body (`capture.file:
 false`) gets the file's name and waits for none of it. The file's name is the site's words: it is shown without
 control characters and never used as a path. A file Chrome holds back for

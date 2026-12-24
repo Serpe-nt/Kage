@@ -405,6 +405,104 @@ describe('the files a browser saves (F225)', () => {
     expect(await onDisk()).toEqual([]);
   });
 
+  describe('where only the browser says that a file broke off (F389)', () => {
+    const tab = {};
+    const watched = async (brokeOff: () => Promise<object | null>) => {
+      const directory = await mkdtemp(path.join(root, 'browser-'));
+      const downloads = new Downloads(
+        log,
+        { directory, cancel: () => Promise.resolve(), brokeOff },
+        { each: 1000, quietMs: 50 },
+      );
+      open.push(downloads);
+      return downloads;
+    };
+
+    it('ends the file a request waits for', async () => {
+      const downloads = await watched(() => Promise.resolve(tab));
+      downloads.begin(100);
+      const file = saving();
+      await file.write('012');
+      downloads.began(file);
+      expect(await downloads.read(at(AT), soon())).toEqual({
+        data: null,
+        why: 'failed',
+        name: 'report.csv',
+      });
+      expect(file.cancels).toBe(1);
+    });
+
+    it('takes the message an earlier file left in the tab for none of a later file’s', async () => {
+      // Of a file that was seen to break off, and of one whose time was over before.
+      for (const time of [10_000, 20]) {
+        let shows: object = {};
+        const downloads = await watched(() => Promise.resolve(shows));
+        const next = async (until: number) => {
+          downloads.begin(100);
+          const file = saving();
+          await file.write('012');
+          downloads.began(file);
+          return { file, read: downloads.read(at(AT), Date.now() + until) };
+        };
+        const first = await next(time);
+        expect(await first.read).toMatchObject({ why: time === 20 ? 'timeout' : 'failed' });
+        await downloads.end();
+        // The same tab: this one only pauses.
+        const second = await next(10_000);
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        await second.file.finish();
+        expect((await second.read).data?.toString()).toBe('012');
+        await downloads.end();
+        // Another tab has a message of its own.
+        shows = {};
+        const third = await next(10_000);
+        expect(await third.read).toMatchObject({ why: 'failed' });
+        await downloads.close();
+      }
+    });
+
+    it('waits on for one that only stands still, or that the browser said so of once', async () => {
+      let asked = 0;
+      const downloads = await watched(() => Promise.resolve((asked += 1) % 2 === 1 ? tab : null));
+      downloads.begin(100);
+      const file = saving();
+      await file.write('012');
+      downloads.began(file);
+      const read = downloads.read(at(AT), soon());
+      await vi.waitFor(
+        () => {
+          expect(asked).toBeGreaterThan(4);
+        },
+        { timeout: 5000 },
+      );
+      await file.finish();
+      expect((await read).data?.toString()).toBe('012');
+      expect(file.cancels).toBe(0);
+    });
+
+    it('asks nothing while another file is under way, or none a request waits for', async () => {
+      let asked = 0;
+      const downloads = await watched(() => {
+        asked += 1;
+        return Promise.resolve(tab);
+      });
+      downloads.begin(100);
+      const other = saving(`${AT}?other`);
+      await other.write('012');
+      downloads.began(other);
+      // Several looks at a file that is no answer.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(asked).toBe(0);
+      const answer = saving();
+      await answer.write('012');
+      downloads.began(answer);
+      const read = await downloads.read(at(AT), Date.now() + 600);
+      expect(read).toMatchObject({ data: null, why: 'timeout' });
+      expect(asked).toBe(0);
+      expect([other.cancels, answer.cancels]).toEqual([0, 0]);
+    });
+  });
+
   it('removes what a killed sidecar left, and nothing of one that runs', async () => {
     const own = await makeDownloadDir(root);
     const name = (pid: number) => path.join(root, `kage-downloads-${String(pid)}-0123abcd`);

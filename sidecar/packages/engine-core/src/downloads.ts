@@ -53,6 +53,13 @@ const UNCLAIMED_MS = 5000;
 /** How long the driver may take to report a file that is there; one it never does is another tab's. */
 const UNREPORTED_MS = 1000;
 
+/**
+ * How long a file must have stood still before the browser is asked whether
+ * it broke off, and how many looks in a row must hear so.
+ */
+const QUIET_MS = 200;
+const BROKEN_LOOKS = 2;
+
 /** How long an unreported file may stand still: nothing tells when it is whole. */
 const STANDS_STILL_MS = 60_000;
 
@@ -119,6 +126,7 @@ export interface DownloadBounds {
   readonly together: number;
   readonly most: number;
   readonly unreportedMs: number;
+  readonly quietMs: number;
   readonly standsStillMs: number;
 }
 
@@ -126,6 +134,13 @@ export interface DownloadBounds {
 export interface DownloadPlace {
   readonly directory: string;
   cancel(id: string): Promise<unknown>;
+  /**
+   * The tab in whose window the browser says that a file it saves broke
+   * off, while its driver tells nothing of it (Firefox, F389); `null` where
+   * it says nothing, or nobody can tell. It never throws. An engine without
+   * it has a driver that tells at once.
+   */
+  brokeOff?(): Promise<object | null>;
 }
 
 /** Characters that end a line, control a terminal or turn the direction of a text around. */
@@ -221,6 +236,13 @@ export class Downloads {
   private timer: NodeJS.Timeout | null = null;
   private looking = false;
   private watcher: FSWatcher | null = null;
+  /** How many looks in a row the browser said that a file broke off (F389). */
+  private broken = 0;
+  /**
+   * The tab an earlier request's file left that message in: it stays there
+   * over the pages that come after, and says nothing of their files.
+   */
+  private leftIn: object | null = null;
   /** The files in the directory the driver has not reported, and when each was first seen. */
   private readonly unreported = new Map<string, number>();
 
@@ -234,6 +256,7 @@ export class Downloads {
       together: OTHER_FILES_BYTES,
       most: MOST_OTHER_FILES,
       unreportedMs: UNREPORTED_MS,
+      quietMs: QUIET_MS,
       standsStillMs: STANDS_STILL_MS,
       ...bounds,
     };
@@ -342,6 +365,8 @@ export class Downloads {
         if (kept.state !== 'under_way') {
           await this.drop(kept);
         } else if (kept.answer) {
+          // Its time may have ended before anybody could tell that it broke off.
+          this.leftIn = (await this.place?.brokeOff?.()) ?? this.leftIn;
           await this.giveUp(kept);
         }
       }),
@@ -450,6 +475,7 @@ export class Downloads {
         }
         // Else it moved to its other place as it was read: it has ended.
       }
+      await this.seeBroken();
       this.holdToBounds();
       const runs = [...this.kept].some(
         (kept) => kept.state === 'under_way' || (kept.state === 'cut' && !kept.answer),
@@ -464,6 +490,48 @@ export class Downloads {
     } finally {
       this.looking = false;
     }
+  }
+
+  /**
+   * Ends the file a request waits for where it broke off and the driver does
+   * not tell: Firefox tells its driver only once a person closed the message
+   * it shows of it, and the request would wait until its time is over
+   * (F389). A file that only stands still is no broken one. Nothing is said
+   * while any other file is under way, which the message may be of, nor
+   * where the message is one an earlier file left in the same tab.
+   */
+  private async seeBroken(): Promise<void> {
+    const only = (): Kept | null => {
+      const [kept, ...others] = [...this.kept].filter(({ state }) => state === 'under_way');
+      return kept?.answer === true && others.length === 0 && this.unreported.size === 0
+        ? kept
+        : null;
+    };
+    const kept = only();
+    const tab =
+      kept !== null && this.standing().includes(kept) ? await this.place?.brokeOff?.() : null;
+    if (kept === null || tab == null || tab === this.leftIn || only() !== kept) {
+      this.broken = 0;
+      return;
+    }
+    this.broken += 1;
+    if (this.broken < BROKEN_LOOKS) {
+      return;
+    }
+    this.broken = 0;
+    this.leftIn = tab;
+    kept.state = 'failed';
+    void this.giveUp(kept);
+  }
+
+  /** The files the driver reported that are under way and did not grow for a while. */
+  private standing(): Kept[] {
+    return [...this.kept].filter(
+      (kept) =>
+        kept.state === 'under_way' &&
+        kept.file.url !== '' &&
+        Date.now() - kept.grew >= this.bounds.quietMs,
+    );
   }
 
   /** Gives up the oldest of the files that are not the answer while they are too many or too large together. */
