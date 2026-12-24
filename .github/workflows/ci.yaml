@@ -90,8 +90,8 @@ jobs:
   node:
     name: node
     runs-on: ubuntu-24.04
-    # 26 to 28 minutes on 2026-12-24, and 30 on a slow runner.
-    timeout-minutes: 45
+    # 13 to 17 minutes by the times of 2026-12-24.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -112,7 +112,7 @@ jobs:
         run: just contract-check
       - name: The API test client
         run: just test-api-client
-      - name: The sidecar's suite but for the parity suites
+      - name: The sidecar's suite but for the parts below
         run: just test-node-part rest
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -130,13 +130,21 @@ jobs:
   node-parity:
     name: node ${{ matrix.part }}
     runs-on: ubuntu-24.04
-    # Firefox's first part takes 31 to 34 minutes.
-    timeout-minutes: 50
+    # Half as much again as the longest, a part of Firefox's: 23 to 25
+    # minutes by the times of 2026-12-24.
+    timeout-minutes: 35
     strategy:
       # One engine's failure says nothing about the other's.
       fail-fast: false
       matrix:
-        part: [parity-firefox-1, parity-firefox-2, parity-chromium-1, parity-chromium-2, print]
+        part:
+          - parity-firefox-1
+          - parity-firefox-2
+          - parity-firefox-3
+          - parity-chromium-1
+          - parity-chromium-2
+          - parity-chromium-3
+          - print
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
