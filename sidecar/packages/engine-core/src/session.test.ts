@@ -41,6 +41,7 @@ import {
   type OperationEnv,
 } from './engine.js';
 import { CAPTURE_RESERVE_MS } from './flow/executor.js';
+import { INPUT_LOST, type InputSeen } from './flow/input-reached.js';
 import { SeededRandom } from './seeded-random.js';
 import {
   NAVIGATION_IMAGES_MS,
@@ -204,6 +205,8 @@ interface Tabs {
   readsWait: boolean;
   /** Whether the driver tells nothing of an app’s link, as Firefox’s does not (F290). */
   untold: boolean;
+  /** What the page says of the input it was given (F413); the driver presses keys once there is one. */
+  seen: (() => InputSeen) | null;
   /** Whether the page has no element at all: the driver's wait for one runs out its time (F273). */
   bare: boolean;
   /** How long an element the driver waits for takes to appear, in ms. */
@@ -396,6 +399,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     evaluated: 0,
     breakOff: () => undefined,
     sendOn: () => undefined,
+    seen: null,
     goes: () => undefined,
     hang: () => undefined,
     stalls: (url) => {
@@ -1387,6 +1391,9 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
         if (expression === READ_DOCUMENT_URI && Date.now() < tabs.mute) {
           return Promise.reject(new Error('page.evaluate: Execution context was destroyed'));
         }
+        if (expression.includes('eventCounts')) {
+          return reading((tabs.seen?.() ?? null) as never);
+        }
         if (expression.includes("getEntriesByType('navigation')")) {
           const from = cameFrom ?? (written?.to === address ? written.from : address);
           const happens = tabs.whileAsked;
@@ -1432,7 +1439,15 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
       hover: refuse('driver hover'),
       fill: refuse('driver fill'),
       selectOption: refuse('driver select'),
-      keyboard: { press: refuse('driver key') },
+      keyboard: {
+        press: (key) => {
+          if (tabs.seen === null) {
+            return refuse('driver key')();
+          }
+          driven.input.push(key);
+          return Promise.resolve();
+        },
+      },
       mouse: { wheel: refuse('driver wheel') },
       on: (event: string, listener: (value: never) => void) => {
         listeners.set(event, [...(listeners.get(event) ?? []), listener]);
@@ -3041,6 +3056,52 @@ describe('the tab a request runs in (F96)', () => {
       true,
       24_000_000,
     ]);
+  });
+
+  it('fails a step the page got no input of, only once a page of the flow opened an app’s link (F413)', async () => {
+    const seen: InputSeen = {
+      born: 1,
+      frames: '1 0',
+      presses: 0,
+      downs: 0,
+      ups: 0,
+      overs: 0,
+      onTarget: null,
+      overOther: false,
+      otherAt: '',
+      keysElsewhere: false,
+      y: 0,
+      end: 0,
+      wheelElsewhere: false,
+    };
+    const press = { action: 'press', key: 'Tab', human: false } as const;
+    const pressing = async (opens: boolean, untold: boolean, arrives = false) => {
+      const { session: on, tabs, driven } = session();
+      tabs.seen = () => ({ ...seen, downs: arrives ? driven.input.length : 0 });
+      tabs.untold = untold;
+      const events: FlowEvent[] = [];
+      const actions = [
+        { action: 'goto', url: site('/a') },
+        // The question stays over the tab, whatever page comes.
+        { action: 'goto', url: site('/b') },
+        press,
+      ] as const;
+      await on.flow({ actions: [...actions], capture }, env, (event) => {
+        events.push(event);
+        if (opens && event.type === 'step' && event.index === 0) {
+          tabs.sendOn('zoommtg://join', true, true);
+        }
+      });
+      const asked = tabs.reads.filter(({ what }) => what.includes('eventCounts')).length;
+      return { asked, error: events.flatMap((e) => (e.type === 'step' ? [e.error] : [])).at(-1) };
+    };
+    const lost = await pressing(true, false);
+    expect(lost.error).toBe(INPUT_LOST);
+    // A key that came is asked about, and fails nothing.
+    expect(await pressing(true, false, true)).toEqual({ asked: 2, error: null });
+    // Nobody else is asked anything for it: no other flow, and not Firefox.
+    expect(await pressing(false, false)).toEqual({ asked: 0, error: null });
+    expect(await pressing(true, true)).toEqual({ asked: 0, error: null });
   });
 
   it('takes a page for loaded that opened an app’s link before its load, told of or not (F290)', async () => {

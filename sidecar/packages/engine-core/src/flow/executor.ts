@@ -120,6 +120,16 @@ export interface FlowHost {
    * @throws FlowStepError when a tab the page opened stays in front of it.
    */
   keepFront(withinMs?: number): Promise<number | null>;
+  /**
+   * Looks at what the page was given of mouse and keyboard, before a step
+   * that uses them, where something of the browser's may lie over the tab
+   * that nothing tells of (F413). `null` where nothing may, or the step uses
+   * neither. A host that cannot tell leaves it out.
+   *
+   * @returns says after the step why its input did not reach the page, or
+   *   `null` where it did or nobody can tell; asked with what the step threw, if it failed.
+   */
+  watchInput?(action: FlowAction): Promise<((thrown?: unknown) => Promise<string | null>) | null>;
   /** The addresses of the tabs the flow's page opened since the last time this was asked (F184). */
   openedTabs(): string[];
   /**
@@ -176,6 +186,10 @@ export interface FlowOutcome {
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
+
+/** What a failure says, in one line. */
+const wordsOf = (thrown: unknown): string =>
+  (thrown instanceof Error ? thrown.message : String(thrown)).split('\n')[0] ?? '';
 
 /**
  * How long a step that outlived its budget is given to stop once told
@@ -684,7 +698,11 @@ export async function runFlow(
           looked = waited;
           left -= waited;
         }
-        const timeout = Math.max(0, Math.min(own - looked, left));
+        const asked = Date.now();
+        const lost = (await host.watchInput?.(action)) ?? (() => Promise.resolve(null));
+        const spent = looked + Date.now() - asked;
+        left -= Date.now() - asked;
+        const timeout = Math.max(0, Math.min(own - spent, left));
         // The wall clock, not the flow's `now`: the host compares it with
         // when the browser asked for a navigation.
         stepBegan = Date.now();
@@ -695,7 +713,16 @@ export async function runFlow(
           250,
           action.action,
           host.log,
-        );
+        ).catch(async (thrown: unknown) => {
+          const why = await lost(thrown);
+          throw why === null
+            ? thrown
+            : new FlowStepError(`${wordsOf(thrown)}; ${why}`, { cause: thrown });
+        });
+        const why = await lost();
+        if (why !== null) {
+          throw new FlowStepError(why);
+        }
         capture = performed.capture;
         // A tab the step opened goes behind the flow's page before the
         // persona dwells there (F184). A look at an empty one is waited for
@@ -708,7 +735,7 @@ export async function runFlow(
           paced += await pacer.after(performed);
         }
       } catch (thrown) {
-        error = (thrown instanceof Error ? thrown.message : String(thrown)).split('\n')[0] ?? '';
+        error = wordsOf(thrown);
         if (!NAVIGATION_FAILURE.test(error)) {
           // A step that failed while the tab waited for a page that never
           // came (a click sent it there, and the step after it waited for an

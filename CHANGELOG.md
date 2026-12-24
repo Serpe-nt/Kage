@@ -232,6 +232,14 @@ version's date is the day, in UTC, its tag was made.
   sees nothing else than before. A page that goes to the app by a redirect
   still ends at the timeout, and so does one in Firefox that keeps asking for
   something or that a service worker serves.
+- **A flow's step no longer says `ok` for input that Chrome kept from the page
+  (F413).** After a link to an app (`tel:`, `zoommtg:`) Chrome asks over the
+  page whether to open it. No later click, key, pointer or wheel reached the
+  tab, nor the page a `goto` brought there, and every step said `ok`. Such a
+  step fails now and says that the question may be in the way; the click on
+  the link itself is `ok`. What comes after such a link goes into a flow of
+  its own, which gets a fresh tab. Only a flow whose page opened such a link
+  is checked, and a site sees nothing else than before.
 - **A flow that ran is not run a second time when the server stops while
   what it came to is written down (F374).** Its steps were ended one by one,
   the first of them without the flow's request: a server that stopped, or a
