@@ -8081,6 +8081,37 @@ describe('a visit whose page does more than close its consent dialog on the answ
     }
   }, 40_000);
 
+  /** Has Firefox's message of a file that broke off lie over the page, which goes with its key or stays. */
+  const broken = (made: ReturnType<typeof rig>, stays: boolean) => {
+    const { driver, tabs, done } = made;
+    const message = { shown: true };
+    tabs.focused = false;
+    tabs.frontable = false;
+    driver.covered = () => {
+      if (!stays && done.some((entry) => entry.what.startsWith('Escape'))) {
+        message.shown = false;
+        tabs.focused = true;
+      }
+      return Promise.resolve(message.shown);
+    };
+    Object.assign(driver, {
+      downloads: { still: true, size: 1, begin: () => undefined, end: () => Promise.resolve() },
+    });
+    return message;
+  };
+
+  it('goes on with the visit where the message of a file that broke off stays in front of its consent dialog (F476)', async () => {
+    const made = rig(() => undefined);
+    broken(made, true);
+    expect(await made.visit()).toMatchObject(answered);
+    const kinds = made.done.map((entry) => entry.what);
+    const press = kinds.indexOf('press');
+    // As often as in a flow, and no more once it stayed.
+    expect(kinds.slice(0, press).filter((what) => what.startsWith('Escape')).length).toBe(2);
+    expect(kinds.slice(press).filter((what) => what.startsWith('Escape'))).toEqual([]);
+    expect(kinds.slice(press)).toContain('wheel down');
+  }, 40_000);
+
   it('closes a file window an entry with no page left open before the next click on that page (F443)', async () => {
     const { tabs, done, file, session, visit } = rig(() => {
       file.open = true;
