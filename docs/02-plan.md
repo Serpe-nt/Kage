@@ -3185,7 +3185,9 @@ The release review of the browser side (2026-12-22, the same commits):
   breaks off leaves the flow's reads waiting 10 s, and the flow ends as a
   timeout. Firefox goes on with its page.
 - **F336 (low, as in 2.1.0):** a flow's step that a closed tab cut short
-  counts as the script's failure and is not tried again.
+  counts as the script's failure and is not tried again. Beside it (by
+  reading): a flow whose steps all succeeded and whose tab closed then is
+  tried again.
 - **F337 (low, fixed after 2.2.0):** the documents behind the code that the
   report lists, the sidecar's idle time in the runbooks and
   `deploy/.env.example`, and ADR 0016's count of the driver's wrapped
@@ -3314,8 +3316,10 @@ What the lanes found beside their work (2026-12-23):
   that hands the host's cookies over then, and none of them moves between
   the browser and the http path. The owner chose to leave out that one
   cookie (2026-12-24). Goes with F367.
-- **F374 (medium, by reading):** a flow that finished runs a second time
-  where the server stops while the flow's steps are written down.
+- **F374 (medium, fixed after 2.2.0):** a flow that finished ran a second
+  time where the server stopped while the flow's steps were written down.
+  They end in one write now, and a flow that is over is not run again
+  because its result is missing. What stays is F388.
 - **F375 (low, by reading):** a click on a consent dialog that starts a
   download can count as a new page. Only the hand's behaviour changes.
 - **F376 (low, tests only):** two sidecar suites at once in one container can
@@ -3334,6 +3338,20 @@ What the lanes found beside their work (2026-12-23):
 - **F382 (low, measured beside F357):** in Firefox a tab that a page opens and
   that closes itself as it loads can take a letter of a text, and the step
   says `ok`: 14 of 69 texts aimed at that moment. A window does not.
+- **F383 (low, by reading):** the request of a flow that is ended stays open
+  for good, with nothing in the log, where the store fails as the request,
+  its result or its attempts are read.
+- **F384 (low, by reading):** for a disabled key, where ending the flow's
+  request fails, the way that is taken instead does not know the flow's
+  steps: a site that a step names can be counted twice for the persona.
+- **F385 (low, by reading):** a flow that fails or is ended in its first run
+  has items that do not name its request.
+- **F386 (low, narrow, by reading):** a runner that lost its job to another
+  can still count a page that an earlier attempt was led to.
+- **F388 (the owner's to decide):** a flow that has already clicked or typed
+  is begun again after a wall, a timeout or a failed connection (D42, spec
+  §16.6), where the sidecar's answer broke off, and where its server went
+  away while it ran. What it sent is sent twice then.
 
 ---
 
@@ -3492,7 +3510,9 @@ every F number on 2026-12-21 corrected it:
      F303; F314, F318, F337 and the rest of F310; F26 and F32 (Firefox);
      F316, F321 to F323 and F358 to F363; F88's second step.
    - [Serpe-nt/Kage#153](https://github.com/Serpe-nt/Kage/pull/153): F225, F231, F260 and F266; F351 to F353; F23 and
-     F77; F332; F370; and the rest of F361.
+     F77; F332; F370; F374 and the rest of F361; and level 1 takes two
+     stored TLS sessions for each connection, as Firefox does behind a proxy
+     (ADR 0017; the owner's decision of 2026-12-23).
 3. **What the field campaign found:**
    - **F89 (done):** the behaviour engine answers a consent dialog by hand
      before its first scroll:
@@ -3527,7 +3547,7 @@ every F number on 2026-12-21 corrected it:
    - What F277 and F278 leave open, F290, F292, F293 and F295.
    - Results: F375, and F285's `Tab` into the address bar.
    - The second generator: F63.
-   - Jobs: F374, then F364.
+   - Jobs: F364, then F383 to F386; F388 once it is decided.
    - What the release review leaves: F315, F333 to F336, F340 and F356.
    - Beside it: F357 with F372 and F382; F367 with F373; F368 and F377 to
      F380; F376.
