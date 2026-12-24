@@ -60,14 +60,18 @@ pub(crate) const fn contract_os(os: ClaimedOs) -> contract::ClaimedOs {
     }
 }
 
-/// A generator as the contract writes it: named only when it is not the one
-/// a sidecar takes by itself.
+/// The generator a request for a persona of `engine` names: Firefox's, by
+/// its name; Chromium has one, and no name for it.
 pub(crate) const fn contract_generator(
+    engine: Engine,
     generator: FirefoxGenerator,
 ) -> Option<contract::PersonaGenerator> {
-    match generator {
-        FirefoxGenerator::CamoufoxJs => None,
-        FirefoxGenerator::Camoufox => Some(contract::PersonaGenerator::Camoufox),
+    match (engine, generator) {
+        (Engine::Chromium, _) => None,
+        (Engine::Firefox, FirefoxGenerator::CamoufoxJs) => {
+            Some(contract::PersonaGenerator::CamoufoxJs)
+        }
+        (Engine::Firefox, FirefoxGenerator::Camoufox) => Some(contract::PersonaGenerator::Camoufox),
     }
 }
 

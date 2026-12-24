@@ -173,26 +173,25 @@ fn settle(
     jar.to_hand_over(&newer, listing, now)
 }
 
-impl PersonaManager {
-    /// What an engine's browser `holds`, `loaded` where a page of the host was
-    /// just read.
-    ///
-    /// Chrome lists its cookies in the order it sends them. Of Firefox the
-    /// engine knows the order from what the browser sent the host since it
-    /// started, and before a page that may be nothing; only it takes a deletion
-    /// and the cookie after it in one step. Both came with contract 1.18.0: a sidecar that
-    /// is older, or not known yet, is asked for neither.
-    fn listing<'a>(&self, engine: Engine, holds: &'a [HttpCookie], loaded: bool) -> Listing<'a> {
-        let family = Family::of_engine(engine);
-        let firefox = family == Family::Firefox && self.is_up_to_date(engine);
-        Listing {
-            family,
-            cookies: holds,
-            in_order: family == Family::Chrome || (firefox && loaded),
-            sets_anew: firefox,
-        }
+/// What an engine's browser `holds`, `loaded` where a page of the host was
+/// just read.
+///
+/// Chrome lists its cookies in the order it sends them. Of Firefox the
+/// engine knows the order from what the browser sent the host since it
+/// started, and before a page that may be nothing; only it takes a deletion
+/// and the cookie after it in one step.
+fn listing(engine: Engine, holds: &[HttpCookie], loaded: bool) -> Listing<'_> {
+    let family = Family::of_engine(engine);
+    let firefox = family == Family::Firefox;
+    Listing {
+        family,
+        cookies: holds,
+        in_order: loaded || !firefox,
+        sets_anew: firefox,
     }
+}
 
+impl PersonaManager {
     /// The cookies the persona's open context holds for the host of `url`.
     async fn browser_cookies(
         &self,
@@ -251,7 +250,7 @@ impl PersonaManager {
         let moved = holds.len();
         let covers = |cookie: &HttpCookie| is_of_host(cookie, &url);
         // What is newer is left from an import that failed before the page.
-        let listing = self.listing(persona.engine, &holds, true);
+        let listing = listing(persona.engine, &holds, true);
         settle(client.jar(), covers, listing, self.now());
         client.persist().await;
         Ok(Handoff {
@@ -302,7 +301,7 @@ impl PersonaManager {
         }
         let holds = self.browser_cookies(persona, context, &url).await?;
         let now = self.now();
-        let listing = self.listing(persona.engine, &holds, false);
+        let listing = listing(persona.engine, &holds, false);
         let (newer, sent) = settle(client.jar(), covers, listing, now);
         client.jar().offered(&newer, &holds, now);
         client.persist().await;
