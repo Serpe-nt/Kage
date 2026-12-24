@@ -1424,6 +1424,21 @@ fn raise(signal: &watch::Sender<Signal>, to: Signal) {
     });
 }
 
+/// [`keep_lease`] until what this returns is dropped: with the runner, also
+/// when it panics. A lease that outlived its runner kept the job from every
+/// claim until the server restarted (F427).
+fn hold_lease(
+    work: &Work,
+    signal: watch::Sender<Signal>,
+    worked: &Worked,
+    stopping: watch::Receiver<bool>,
+) -> JoinSet<()> {
+    let mut held = JoinSet::new();
+    let nudge = Arc::clone(&worked.nudge);
+    held.spawn(keep_lease(work.clone(), signal, nudge, stopping));
+    held
+}
+
 /// Keeps a job's lease while it is worked, and reads what the job's row
 /// says: a cancel, or that the job is another worker's by now. Also keeps
 /// the job's session in use.
@@ -2921,12 +2936,7 @@ async fn run_job(
     } else {
         Signal::Run
     });
-    let lease = tokio::spawn(keep_lease(
-        work.clone(),
-        signal_tx,
-        Arc::clone(&worked.nudge),
-        stopping,
-    ));
+    let lease = hold_lease(&work, signal_tx, &worked, stopping);
     let mut runner = Runner::new(work, job, signal);
     if key.is_active() {
         Box::pin(runner.run()).await;
@@ -2936,7 +2946,7 @@ async fn run_job(
             tracing::warn!(job = %id, %error, "a job of a disabled key could not be ended");
         }
     }
-    lease.abort();
+    drop(lease);
 }
 
 /// Runs the job worker until `shutdown` resolves: claims jobs nobody
@@ -3220,12 +3230,7 @@ async fn carried(
     };
     let (signal_tx, signal) = watch::channel(Signal::Run);
     let (_never, stopping) = watch::channel(false);
-    let lease = tokio::spawn(keep_lease(
-        work.clone(),
-        signal_tx,
-        Arc::clone(&worked.nudge),
-        stopping,
-    ));
+    let lease = hold_lease(&work, signal_tx, &worked, stopping);
     let told = signal.clone();
     let runner = Runner::new(work, job, signal);
     let left = runner.or_deadline(Duration::MAX);
@@ -3289,7 +3294,7 @@ async fn carried(
             tracing::warn!(job = %id, %error, "a fetch that is carried on as a job could not be written back; its lease runs out");
         }
     }
-    lease.abort();
+    drop(lease);
     drop(worked);
     state.jobs().wake();
 }

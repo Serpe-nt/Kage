@@ -319,6 +319,10 @@ version's date is the day, in UTC, its tag was made.
   after the first try now, as soon as what the flow says of it is stored (a
   cooldown, the pages of other sites), so that its next visit goes by that.
   A flow is run a second time no sooner than before.
+- **A job whose runner panicked is taken up again (F427).** Its lease was
+  renewed on and on, and the job stood still until the server restarted. It
+  is claimed again once the lease (`jobs.lease`) is over now, and goes on
+  where it stood.
 - **A long lock on `jobs` no longer has a job worked twice (F407).** When the
   lock lasted longer than `jobs.lease`, the server could claim a job again
   that it was still working, and ask for the pages under way twice. A

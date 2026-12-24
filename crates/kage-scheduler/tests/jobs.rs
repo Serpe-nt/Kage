@@ -1119,3 +1119,26 @@ async fn an_attempt_whose_record_is_refused_is_counted() {
     }
     lab.shut_down().await;
 }
+
+/// F427: whoever carried the fetch on is gone. Its job is taken up again, so
+/// the fetch does not go on beside that.
+#[tokio::test(start_paused = true)]
+async fn a_fetch_nobody_waits_for_any_more_is_cut() {
+    let mut world = World::with(1, false, DEFAULT_DOMAINS, &[]);
+    world.script.takes(Duration::from_secs(200));
+    let order = FetchOrder {
+        level: Level::Human,
+        ..FetchOrder::get(
+            Url::parse("https://slow.example/a").unwrap(),
+            Priority::Sync,
+        )
+    };
+    let Synchronous::Overflowed(running) = world.pipeline.fetch_sync(order).await.unwrap() else {
+        panic!("a fetch of 200 s outlasts the wall time");
+    };
+    let given_up = tokio::time::timeout(Duration::from_secs(1), running.wait()).await;
+    assert!(given_up.is_err());
+    tokio::time::sleep(Duration::from_mins(10)).await;
+    assert_eq!(world.backend.attempts(), Vec::new());
+    world.shut_down().await;
+}
