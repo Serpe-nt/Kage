@@ -1295,7 +1295,10 @@ closes it, a block reopens it with the pause doubled (at most 6 h) and a
 success resets the length; a trial whose browser did not open, or whose
 client was not made, goes back, and the next request is the trial (§10.1,
 F422, F439). A trial given back after its time (`breaker_trial_timeout`)
-leaves the one another request has begun since (F440). Blocks of real work and
+leaves the one another request has begun since (F440). Servers that share a
+database share the breaker: a request chosen as the trial that finds
+another server's request to be it when it takes the trial does not leave,
+and is refused `domain_paused` like any other (F451). Blocks of real work and
 warm-up count; server errors, a passed challenge, an attempt at level 0
 and self-tests never do;
 the server-error pause counts every level. A request at level 0 waits for

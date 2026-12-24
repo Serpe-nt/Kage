@@ -27,7 +27,7 @@ use kage_store::repo::{HeldPersona, Lease, ResponseCacheEntry, RobotsCacheEntry}
 use tokio::sync::Notify;
 
 use crate::SchedulerError;
-use crate::backend::{Backend, CacheHit};
+use crate::backend::{Backend, CacheHit, Dispatched};
 
 #[derive(Debug, Default)]
 struct State {
@@ -442,7 +442,7 @@ impl Backend for MemoryBackend {
         domain: &str,
         trial: Option<BreakerRules>,
         at: DateTime<Utc>,
-    ) -> Result<Option<DateTime<Utc>>, SchedulerError> {
+    ) -> Result<Dispatched, SchedulerError> {
         let held = self.state().counting.clone();
         if let Some(held) = held {
             held.notified().await;
@@ -460,12 +460,13 @@ impl Backend for MemoryBackend {
             .or_insert_with(|| PersonaDomainState::new(persona, domain));
         let before = counted.last_request_at;
         counted.record_request(at, today);
-        if let (Some(rules), Some(breaker)) = (trial, facts.breaker.as_mut())
-            && breaker.admission(at, &rules) == Admission::Trial
-        {
-            breaker.begin_trial(at);
-        }
-        Ok(before)
+        let breaker = &mut facts.breaker;
+        let admission = trial.map(|rules| {
+            breaker
+                .as_mut()
+                .map_or(Admission::Flow, |breaker| breaker.take_trial(at, &rules))
+        });
+        Ok(Dispatched { before, admission })
     }
 
     async fn read_since(

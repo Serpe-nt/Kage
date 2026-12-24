@@ -23,6 +23,7 @@ use kage_core::domain::{
 use kage_core::ids::{PersonaId, ProxyId};
 use kage_core::outcome::Outcome;
 use kage_core::persona::{dwell, pacing_factor};
+use kage_core::schedule::breaker::{Admission, BreakerRules};
 use kage_core::schedule::budget::{BudgetLevel, BudgetRules};
 use kage_core::schedule::planner::Refusal;
 use kage_core::schedule::queue::Priority;
@@ -1866,10 +1867,10 @@ async fn a_request_taken_back_in_the_store_was_never_made() {
     };
 
     let before = lab.backend.dispatched(persona, SITE, None, first).await;
-    assert_eq!(before.unwrap(), None);
+    assert_eq!(before.unwrap().before, None);
     let read = state().await;
     let before = lab.backend.dispatched(persona, SITE, None, second).await;
-    let before = before.unwrap();
+    let before = before.unwrap().before;
     assert_eq!(before, read.last_request_at);
     lab.backend
         .undispatched(persona, SITE, second, before)
@@ -1884,6 +1885,54 @@ async fn a_request_taken_back_in_the_store_was_never_made() {
     let gone = PersonaId::new();
     let unknown = lab.backend.undispatched(gone, SITE, first, None).await;
     assert!(unknown.is_ok(), "{unknown:?}");
+    lab.shut_down().await;
+}
+
+/// F451: the step that takes the trial of a paused site says who has it: the
+/// first request is the trial, a later one is told when to ask again, also
+/// once the site has turned the first away, and goes when it has answered.
+#[tokio::test]
+async fn the_store_makes_one_request_the_trial_of_a_paused_site() {
+    let mut lab = Lab::start(2, 149, FAST).await;
+    let [first, second] = [0, 1].map(|n| lab.personas[n].id);
+    let rules = BreakerRules {
+        threshold: 1,
+        pause: Duration::from_mins(30),
+        max_pause: Duration::from_hours(6),
+        trial_timeout: Duration::from_mins(10),
+    };
+    lab.half_open(SITE).await;
+    let began = lab.now();
+    let (backend, store) = (&lab.backend, lab.store());
+    let asks = async |persona, trial, at| {
+        let counted = backend.dispatched(persona, SITE, trial, at).await;
+        counted.unwrap().admission
+    };
+    let breaker = async || store.domain_breakers().get(SITE).await.unwrap().unwrap();
+
+    assert_eq!(asks(second, None, began).await, None);
+    assert_eq!(breaker().await.trial_started_at, None);
+    let taken = asks(first, Some(rules), began).await;
+    assert_eq!(taken, Some(Admission::Trial));
+    let trial = breaker().await.trial_started_at;
+    assert!(trial.is_some());
+
+    let later = began + chrono::Duration::seconds(1);
+    let until = trial.map(|trial| trial + chrono::Duration::minutes(10));
+    let paused = asks(second, Some(rules), later).await;
+    assert_eq!(paused, Some(Admission::Paused { until }));
+    assert_eq!(breaker().await.trial_started_at, trial);
+
+    backend.breaker_block(SITE, &rules, later).await.unwrap();
+    let until = breaker().await.paused_until;
+    assert!(until > Some(later));
+    let paused = asks(second, Some(rules), later).await;
+    assert_eq!(paused, Some(Admission::Paused { until }));
+
+    let over = later + chrono::Duration::hours(2);
+    backend.breaker_success(SITE, over).await.unwrap();
+    let goes = asks(second, Some(rules), over).await;
+    assert_eq!(goes, Some(Admission::Flow));
     lab.shut_down().await;
 }
 

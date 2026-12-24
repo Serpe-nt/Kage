@@ -48,7 +48,7 @@ use kage_core::schedule::politeness::ServerErrorRules;
 use kage_core::schedule::retry::CooldownRules;
 
 pub use archive::{Archive, Archived, Keep, StoreArchive};
-pub use backend::{Backend, CacheHit, PoolRoutes, StoreBackend};
+pub use backend::{Backend, CacheHit, Dispatched, PoolRoutes, StoreBackend};
 pub use bandwidth::{Bandwidth, Ledger, StoreLedger, Term};
 pub use error::SchedulerError;
 pub use executor::{
