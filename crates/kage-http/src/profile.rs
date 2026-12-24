@@ -16,10 +16,11 @@
 //! # The mapping from a persona to a profile (spec §6.1 step 4)
 //!
 //! [`resolve`] maps (engine, browser major, claimed OS) to a profile whose
-//! major is exactly the engine's: a wreq-util profile of the current
-//! generation, or Kage's own profile of a major a capture verified
-//! ([`VERIFIED_MAJORS`]). Otherwise the answer is `None` and the persona is
-//! browser-only (risk R7). The wreq-util part of the table is derived from
+//! major is exactly the engine's: wreq-util's newest profile of the family,
+//! or Kage's own profile of a major a capture verified
+//! ([`VERIFIED_MAJORS`]). wreq-util's older profiles are not offered.
+//! Otherwise the answer is `None` and the persona is browser-only (risk
+//! R7). The wreq-util part of the table is derived from
 //! the profiles wreq-util enumerates, so it cannot drift from the pin; a
 //! test fails when the pin moves and the newest profiles are no longer the
 //! ones `docs/versions.md` records.
@@ -84,12 +85,12 @@ impl fmt::Display for Family {
 /// Why a profile cannot be used.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProfileError {
-    /// The name is not a profile this build of wreq-util ships.
+    /// The name is not a profile this build serves.
     #[error("unknown emulation profile {name:?}; this build knows: {known}")]
     Unknown {
         /// The name asked for.
         name: String,
-        /// The Chrome and Firefox profiles this build knows.
+        /// The profiles this build serves.
         known: String,
     },
     /// The profile exists but is not desktop Chrome or Firefox.
@@ -311,15 +312,15 @@ impl ProfileChoice {
     ///
     /// # Errors
     ///
-    /// Fails when neither this build of wreq-util nor Kage has such a
-    /// profile (the error lists the Chrome and Firefox profiles there are),
-    /// or when the profile is not desktop Chrome or Firefox.
+    /// Fails when the profile is neither wreq-util's newest of its family
+    /// nor Kage's own (the error lists those there are), or when it is not
+    /// desktop Chrome or Firefox.
     pub fn named(name: &str, os: ClaimedOs) -> Result<Self, ProfileError> {
         let unknown = || ProfileError::Unknown {
             name: name.to_owned(),
-            known: profile_names()
+            known: [Family::Chrome, Family::Firefox]
                 .into_iter()
-                .filter(|known| family_and_major(known).is_some())
+                .filter_map(|family| Some(format!("{}{}", family.prefix(), newest_major(family)?)))
                 .chain(OWN_PROFILES.iter().map(OwnProfile::name))
                 .collect::<Vec<_>>()
                 .join(", "),
@@ -331,6 +332,9 @@ impl ProfileChoice {
                 .map_err(|_| unknown())?;
         let (family, major) =
             family_and_major(name).ok_or_else(|| ProfileError::Unsupported(name.to_owned()))?;
+        if own.is_none() && newest_major(family) != Some(major) {
+            return Err(unknown());
+        }
         Ok(Self {
             name: name.to_owned(),
             profile,
@@ -517,23 +521,6 @@ pub struct MappingRow {
 /// The operating systems a persona can claim.
 pub const CLAIMED_OSES: [ClaimedOs; 3] = [ClaimedOs::Windows, ClaimedOs::Macos, ClaimedOs::Linux];
 
-/// How many of a family's newest majors the mapping covers.
-///
-/// The header tables in `crate::headers` describe the current generation of
-/// each browser (Chrome since 132 and Firefox since 135 share one TLS and
-/// HTTP/2 configuration and one header set in wreq-util). A browser updates
-/// itself, so an engine never bundles a major far behind the newest
-/// profile; older profiles are left out rather than mapped to tables that
-/// were not written for them.
-pub const MAPPED_MAJORS: usize = 8;
-
-/// The majors of a family the mapping covers: its newest
-/// [`MAPPED_MAJORS`], in ascending order.
-pub fn mapped_majors(family: Family) -> Vec<u32> {
-    let all = majors(family);
-    all[all.len().saturating_sub(MAPPED_MAJORS)..].to_vec()
-}
-
 /// The majors of a family Kage serves with a profile of its own: the
 /// verified majors ([`VERIFIED_MAJORS`]), in ascending order.
 pub fn own_majors(family: Family) -> Vec<u32> {
@@ -547,13 +534,13 @@ pub fn own_majors(family: Family) -> Vec<u32> {
 }
 
 /// The whole table of exact matches (spec §6.1 step 4): every (engine,
-/// major, OS) this build has a profile of exactly that major for, from
-/// wreq-util ([`mapped_majors`]) or of Kage's own ([`own_majors`]). Each row
-/// has a fingerprint fixture.
+/// major, OS) this build has a profile of exactly that major for,
+/// wreq-util's newest ([`newest_major`]) or Kage's own ([`own_majors`]).
+/// Each row has a fingerprint fixture.
 pub fn mapping_table() -> Vec<MappingRow> {
     let mut rows = Vec::new();
     for family in [Family::Chrome, Family::Firefox] {
-        for major in mapped_majors(family).into_iter().chain(own_majors(family)) {
+        for major in newest_major(family).into_iter().chain(own_majors(family)) {
             for os in CLAIMED_OSES {
                 rows.push(MappingRow {
                     engine: family.engine(),
@@ -675,15 +662,15 @@ impl ResolvedProfile {
 
 /// The profile for a persona (spec §6.1 step 4).
 ///
-/// 1. An exact match: the wreq-util profile whose major is the engine's,
-///    when it is of the current generation ([`mapped_majors`]).
+/// 1. An exact match: wreq-util's newest profile of the family, when its
+///    major is the engine's ([`newest_major`]).
 /// 2. Kage's own profile of the engine's major, only for a major in
 ///    [`VERIFIED_MAJORS`] ([`OWN_PROFILES`], ADR 0017).
 /// 3. Otherwise `None`: the persona is browser-only (risk R7) and the alert
 ///    `http_profile_missing` is raised.
 pub fn resolve(engine: Engine, browser_major: u32, os: ClaimedOs) -> Option<ResolvedProfile> {
     let family = Family::of_engine(engine);
-    let served = mapped_majors(family).contains(&browser_major)
+    let served = newest_major(family) == Some(browser_major)
         || (VERIFIED_MAJORS.contains(&(engine, browser_major))
             && own_profile(family, browser_major).is_some());
     if !served {
@@ -764,11 +751,8 @@ pub fn check_engine_majors(chromium: Option<u32>, firefox: Option<u32>) -> Resul
         {
             continue;
         }
-        let exact = mapped_majors(family)
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(", ");
+        let exact =
+            newest_major(family).map_or_else(|| "none".to_owned(), |major| major.to_string());
         let verified = VERIFIED_MAJORS
             .iter()
             .filter(|(verified, _)| *verified == engine)
@@ -777,7 +761,7 @@ pub fn check_engine_majors(chromium: Option<u32>, firefox: Option<u32>) -> Resul
             .join(", ");
         return Err(format!(
             "engines.{engine}.browser_major: there is no emulation profile for {family} {major}. \
-             This build has exact profiles for {exact} and verified captures for [{verified}]. \
+             This build has an exact profile for {exact} and verified captures for [{verified}]. \
              The http path would be off for every {engine} persona: record the browser capture \
              that verifies {major} (docs/runbooks/fingerprint-echo.md) or unset the key"
         ));
@@ -791,10 +775,10 @@ mod tests {
 
     use super::{
         BROWSER_ONLY_MAJORS, CHROME_155_NEEDS, CLAIMED_OSES, FIREFOX_156_CIPHERS,
-        FIREFOX_156_GROUPS, Family, MAPPED_MAJORS, OWN_PROFILES, ProfileChoice, ProfileError,
-        StreamDependency, StreamId, VERIFIED_MAJORS, check_engine_majors, chrome_brands, derive,
-        family_and_major, majors, mapped_majors, mapping_table, newest_major, os_named, own_majors,
-        own_profile, own_profile_named, platform_of, present_major, profile_names, resolve,
+        FIREFOX_156_GROUPS, Family, OWN_PROFILES, ProfileChoice, ProfileError, StreamDependency,
+        StreamId, VERIFIED_MAJORS, check_engine_majors, chrome_brands, derive, family_and_major,
+        majors, mapping_table, newest_major, os_named, own_majors, own_profile, own_profile_named,
+        platform_of, present_major, profile_names, resolve,
     };
     use wreq_util::{Emulation, Profile};
 
@@ -825,14 +809,6 @@ mod tests {
         assert!(!majors(Family::Chrome).contains(&150));
         assert!(!majors(Family::Firefox).contains(&152));
         assert!(!majors(Family::Firefox).contains(&141));
-        assert_eq!(
-            mapped_majors(Family::Chrome),
-            [142, 143, 144, 145, 146, 147, 148, 149]
-        );
-        assert_eq!(
-            mapped_majors(Family::Firefox),
-            [144, 145, 146, 147, 148, 149, 150, 151]
-        );
     }
 
     #[test]
@@ -874,7 +850,7 @@ mod tests {
     #[test]
     fn every_row_of_the_mapping_table_resolves_and_claims_what_it_says() {
         let table = mapping_table();
-        assert_eq!(table.len(), (MAPPED_MAJORS * 2 + OWN_PROFILES.len()) * 3);
+        assert_eq!(table.len(), (2 + OWN_PROFILES.len()) * 3);
         let shipped = profile_names();
 
         for row in &table {
@@ -952,18 +928,11 @@ mod tests {
                 .map(|name| name.as_str().to_owned())
                 .collect()
         };
-        for family in [Family::Chrome, Family::Firefox] {
-            let newest = ProfileChoice::named(
-                &format!("{}{}", family.prefix(), newest_major(family).unwrap()),
-                ClaimedOs::Windows,
-            )
-            .unwrap();
-            for major in mapped_majors(family) {
-                for os in CLAIMED_OSES {
-                    let choice =
-                        ProfileChoice::named(&format!("{}{major}", family.prefix()), os).unwrap();
-                    assert_eq!(names(&choice), names(&newest), "{choice}");
-                }
+        for name in ["chrome_149", "firefox_151"] {
+            let windows = ProfileChoice::named(name, ClaimedOs::Windows).unwrap();
+            for os in CLAIMED_OSES {
+                let choice = ProfileChoice::named(name, os).unwrap();
+                assert_eq!(names(&choice), names(&windows), "{choice}");
             }
         }
 
@@ -1332,10 +1301,10 @@ mod tests {
             (Engine::Chromium, 156),
             (Engine::Chromium, 0),
             (Engine::Firefox, u32::MAX),
-            // Shipped by wreq-util, but of an older generation.
+            // Shipped by wreq-util, but not its newest.
             (Engine::Chromium, 120),
-            (Engine::Chromium, 141),
-            (Engine::Firefox, 143),
+            (Engine::Chromium, 148),
+            (Engine::Firefox, 150),
             (Engine::Firefox, 128),
         ] {
             for os in CLAIMED_OSES {
@@ -1352,10 +1321,9 @@ mod tests {
             assert_eq!(firefox.user_agent, None);
             assert_eq!(firefox.client_hint_brands, None);
         }
-        // The neighbours that are mapped resolve.
+        // wreq-util's newest of each family resolve.
         assert!(resolve(Engine::Firefox, 151, ClaimedOs::Linux).is_some());
         assert!(resolve(Engine::Chromium, 149, ClaimedOs::Macos).is_some());
-        assert!(resolve(Engine::Chromium, 142, ClaimedOs::Windows).is_some());
         // A Chrome major never resolves to a Firefox profile or back.
         assert_eq!(
             resolve(Engine::Chromium, 151, ClaimedOs::Windows),
@@ -1436,7 +1404,6 @@ mod tests {
     fn a_configured_engine_major_must_resolve() {
         assert_eq!(check_engine_majors(None, None), Ok(()));
         assert_eq!(check_engine_majors(Some(149), Some(151)), Ok(()));
-        assert_eq!(check_engine_majors(Some(142), None), Ok(()));
 
         // Chrome 155 was captured in M4, and no profile this build can make
         // equals it: it is accepted as the engine's major and resolves to
@@ -1480,10 +1447,7 @@ mod tests {
             "{chrome}"
         );
         assert!(chrome.contains("chrome 156"), "{chrome}");
-        assert!(
-            chrome.contains("142, 143, 144, 145, 146, 147, 148, 149"),
-            "{chrome}"
-        );
+        assert!(chrome.contains("an exact profile for 149"), "{chrome}");
         assert!(chrome.contains("fingerprint-echo.md"), "{chrome}");
 
         let firefox = check_engine_majors(Some(149), Some(157)).unwrap_err();
@@ -1505,6 +1469,14 @@ mod tests {
         assert!(message.contains("firefox_156"), "{message}");
         assert!(!message.contains("okhttp"), "{message}");
         assert!(!message.contains("edge_"), "{message}");
+        // wreq-util ships these too, but no browser of Kage's is that old.
+        for name in ["chrome_148", "firefox_150"] {
+            assert!(!message.contains(name), "{message}");
+            assert!(matches!(
+                ProfileChoice::named(name, ClaimedOs::Windows),
+                Err(ProfileError::Unknown { .. })
+            ));
+        }
 
         for name in ["edge_148", "safari_26.4", "okhttp_5", "firefox_private_136"] {
             assert_eq!(
