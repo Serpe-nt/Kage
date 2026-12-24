@@ -482,7 +482,11 @@ mod tests {
                 persona: false,
                 sidecar: true,
             },
-            outdated_sidecars: vec![EngineField::Firefox],
+            mismatched_sidecars: vec![MismatchedSidecar {
+                engine: EngineField::Firefox,
+                sidecar_contract: "1.18.0".to_owned(),
+                kage_contract: "2.0.0".to_owned(),
+            }],
         };
 
         assert_eq!(
@@ -490,7 +494,11 @@ mod tests {
             serde_json::json!({
                 "status": "not_ready",
                 "checks": { "database": true, "persona": false, "sidecar": true },
-                "outdated_sidecars": ["firefox"],
+                "mismatched_sidecars": [{
+                    "engine": "firefox",
+                    "sidecar_contract": "1.18.0",
+                    "kage_contract": "2.0.0",
+                }],
             })
         );
     }

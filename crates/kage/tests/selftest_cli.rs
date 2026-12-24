@@ -524,13 +524,19 @@ fn firefox_persona(claimed_os: &str) -> Value {
     persona
 }
 
-/// A stand-in for an engine's sidecar: it answers one self-test
-/// conversation with `persona`, the contract's examples and `report`, and
+/// A stand-in for an engine's sidecar: it says that it speaks Kage's
+/// contract, whenever it is asked, and answers one self-test conversation with `persona`, the contract's examples and `report`, and
 /// only to calls that carry the shared secret. `context` is what the
 /// request that opens the context must say.
 async fn sidecar(stand_in: &StandIn, persona: Value, context: Value, report: Value) -> MockServer {
     let server = MockServer::start().await;
     let authorized = || header("x-kage-sidecar-token", "sidecar-token-77c1");
+    Mock::given(method("GET"))
+        .and(path("/v1/health"))
+        .and(authorized())
+        .respond_with(ResponseTemplate::new(200).set_body_json(contract_example("HealthResponse")))
+        .mount(&server)
+        .await;
     Mock::given(method("POST"))
         .and(path("/v1/personas/generate"))
         .and(authorized())

@@ -2960,6 +2960,44 @@ async fn an_attempt_whose_browser_did_not_open_is_none_of_the_sites() {
     lab.shut_down().await;
 }
 
+/// A sidecar replaced by one of another release while the server runs: the
+/// next page asks nothing of it, and the persona is not blamed.
+#[tokio::test]
+async fn a_sidecar_replaced_by_one_of_another_contract_gets_no_visit() {
+    let mut lab = Lab::start(1, 149, FAST).await;
+    let once = || FetchOrder {
+        max_retries: Some(0),
+        ..at(Level::Human, "/a")
+    };
+    let speaks = |contract: &str| {
+        lab.chromium.with(|sidecar| {
+            contract.clone_into(&mut sidecar.contract);
+            // Another container knows none of the contexts.
+            sidecar.contexts.clear();
+        });
+    };
+    let asked = || {
+        lab.chromium
+            .with(|sidecar| (sidecar.opened.len(), sidecar.navigated.len()))
+    };
+    let report = lab.pipeline.fetch(once()).await.unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    let before = asked();
+
+    for other in ["1.18.0", "9.0.0"] {
+        speaks(other);
+        let report = lab.pipeline.fetch(once()).await.unwrap();
+        assert_eq!(report.outcome, Outcome::ProviderError, "{other}");
+        assert_eq!(report.reason.as_deref(), Some("other_contract"), "{other}");
+        assert_eq!(asked(), before, "{other}");
+    }
+
+    speaks(kage_browser::contract::CONTRACT_VERSION);
+    let report = lab.pipeline.fetch(once()).await.unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    lab.shut_down().await;
+}
+
 /// What a persona's browser asks the forwarder for while its page is loaded,
 /// one request after the other, as the sidecar's hook of the next page or
 /// flow. Each is answered, or its connection closed, before the next one.

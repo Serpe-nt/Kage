@@ -400,29 +400,58 @@ async fn the_contract_is_asked_for_each_time_something_begins() {
 }
 
 /// A sidecar one of whose contexts hangs fails its health check (F103); the
-/// others work on, and so does what begins there.
+/// others work on, and so does what begins there, but only where the sidecar
+/// said before that it speaks Kage's contract: the failed check names none.
 #[tokio::test]
-async fn a_sidecar_that_fails_its_health_check_is_not_one_of_another_contract() {
+async fn a_sidecar_that_fails_its_health_check_works_on_where_its_contract_is_known() {
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/v1/health"))
-        .respond_with(ResponseTemplate::new(500).set_body_json(json!({
-            "code": "internal", "message": "the engine does not answer"
-        })))
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/v1/contexts"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(example_json("OpenContextResponse", 0)),
-        )
-        .expect(1)
-        .mount(&server)
-        .await;
-    client(&server)
-        .open_context(&example::<OpenContextRequest>("OpenContextRequest", 0))
-        .await
-        .unwrap();
+    let client = client(&server);
+    let hangs = async || {
+        server.reset().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/health"))
+            .respond_with(ResponseTemplate::new(500).set_body_json(json!({
+                "code": "internal", "message": "the engine does not answer"
+            })))
+            .mount(&server)
+            .await;
+    };
+    let opens = async |times: u64| {
+        Mock::given(method("POST"))
+            .and(path("/v1/contexts"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(example_json("OpenContextResponse", 0)),
+            )
+            .expect(times)
+            .mount(&server)
+            .await;
+    };
+    let request = example::<OpenContextRequest>("OpenContextRequest", 0);
+
+    // Nobody knows what it speaks: nothing is begun.
+    hangs().await;
+    opens(0).await;
+    let refused = client.open_context(&request).await.unwrap_err();
+    assert_eq!(refused.code(), Some(ErrorCode::Internal), "{refused:?}");
+    server.verify().await;
+
+    // It said Kage's, to this client or a clone of it.
+    server.reset().await;
+    speaks(&server, contract::CONTRACT_VERSION).await;
+    client.clone().health().await.unwrap();
+    hangs().await;
+    opens(1).await;
+    client.open_context(&request).await.unwrap();
+    server.verify().await;
+
+    // It said another one since.
+    server.reset().await;
+    speaks(&server, "1.18.0").await;
+    client.health().await.unwrap_err();
+    hangs().await;
+    opens(0).await;
+    client.open_context(&request).await.unwrap_err();
+    server.verify().await;
 }
 
 #[tokio::test]
@@ -1072,7 +1101,7 @@ async fn a_self_test_is_waited_for_as_long_as_its_pages_may_take() {
             .iter()
             .map(|page| page.attempts)
             .collect::<Vec<_>>(),
-        [Some(1), Some(2)]
+        [1, 2]
     );
 }
 
