@@ -462,22 +462,55 @@ gh workflow run image-scan.yaml --ref main
    against the list as it was at their own commit (`git show
    vX.Y.Z:.github/allowed_signers`), not against the one on `main`.
 4. `release.yaml` refuses a tag that is lightweight, unsigned, signed by a
-   key the list on `main` does not hold, not on `main`, or not the
-   workspace version. Then, for `ghcr.io/serpe-nt/kage` and
+   key the list on `main` does not hold, neither on `main` nor on the
+   release branch of its own X.Y, or not the workspace version. Then, for
+   `ghcr.io/serpe-nt/kage` and
    `ghcr.io/serpe-nt/kage-browser-chromium`, it builds the image, scans it
    with Trivy, pushes it by digest only, checks that the pushed image has the
    scanned one's layers, signs it by digest with cosign (keyless: the signature is made under the workflow's own identity, from
    GitHub's OIDC token, and is recorded in Sigstore's transparency log), and
    attests its SLSA build provenance and its CycloneDX SBOM to the digest.
    Only when both images passed every step does the `tags` job give each
-   its tags `X.Y.Z`, `X.Y` and `latest`, and check that every tag names
-   the signed digest. The GitHub release has each digest and each SBOM.
+   its tags `X.Y.Z` and `X.Y`, and `latest` where no version is higher, and
+   check that every tag names the signed digest. The GitHub release has each
+   digest and each SBOM.
    A release whose image fails a step moves no tag of either image and
    has no GitHub release; its version tag stays where it is (D52), and
    the fix ships as the next patch version, as 2.0.3's refused image did
    in 2.0.4.
 5. Open a follow-up pull request that records the digests in
    `deploy/compose.yaml`.
+
+### A fix of a released version
+
+While `main` is past X.Y, a fix of it is released from `release/X.Y`
+([ADR 0025](../adr/0025-release-branches.md)):
+
+1. Where the branch does not exist yet, make it at the last tag of X.Y, and
+   protect it before its first pull request: the commands of "Branch
+   protection on `main`" with `release%2FX.Y` for `main`, and a ruleset with
+   the rules of "Main safety" for `refs/heads/release/X.Y`.
+
+   ```bash
+   git push origin 'vX.Y.Z^{commit}:refs/heads/release/X.Y'
+   ```
+2. The fix, the version and its section of `CHANGELOG.md` go in by a pull
+   request against `release/X.Y`. A branch from before ADR 0025 takes
+   `release.yaml` and `scripts/check-release-tag.sh` from `main` with it:
+   the workflow runs as the tagged commit has it.
+3. `ci` does not run on the merge commit: it runs on pushes to `main` alone,
+   and a run started by hand would hold the sidecar's contract against the
+   one on `main`. The pull request's own run counts, where the merge has the
+   very tree it ran on:
+
+   ```bash
+   git diff --exit-code <head of the pull request> origin/release/X.Y
+   gh workflow run nightly-live.yaml --ref release/X.Y -f suite=load
+   ```
+4. Tag the merge commit and go on as above from step 3. The digests go into
+   `deploy/compose.yaml` on `main` where the version is the highest one.
+5. The fix and the version's section of the changelog go to `main` by a pull
+   request of their own.
 
 Only the `images` job of `release.yaml` holds `id-token: write` and
 `attestations: write`; no job holds a signing key, and no repository secret
