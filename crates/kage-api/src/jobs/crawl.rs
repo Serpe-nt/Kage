@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use kage_core::config::{Config, MAX_CRAWL_DEPTH, MAX_CRAWL_SEEDS};
 use kage_core::domain::Level;
-use kage_core::ids::PersonaId;
+use kage_core::ids::{PersonaId, RequestId};
 use kage_core::urlnorm::{NormalizeOptions, normal_url, normalize};
 use kage_crawl::frontier::{Counts, Limits};
 use kage_crawl::scope::{Scope, ScopeError, ScopeRequest};
@@ -709,6 +709,10 @@ pub(crate) struct Kept {
     /// none of them ever reads a page of the crawl.
     #[serde(default)]
     pub(crate) scouts: BTreeMap<String, Vec<PersonaId>>,
+    /// The request of each sitemap that was put off, by the file: it counts
+    /// against the key's day already (F468).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) put_off: BTreeMap<String, RequestId>,
     /// Whether the seeds were put into the frontier.
     #[serde(default)]
     pub(crate) seeded: bool,
