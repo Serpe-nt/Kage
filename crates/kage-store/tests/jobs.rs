@@ -720,6 +720,60 @@ async fn the_counters_of_a_job_move_with_its_items_and_never_twice() {
     assert_eq!(Tally::of(JobItemState::Running), Tally::default());
 }
 
+/// F374: several items end in one write. A write that the database refuses
+/// at the second leaves the first open and the job's counters where they
+/// were.
+#[tokio::test]
+async fn items_that_end_together_end_all_or_none() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let at = now();
+    let row = job(key.id, at, 3);
+    let all = items(&row, &["a.example", "a.example", "a.example"]);
+    db.store.jobs().create(&row, &all, at).await.unwrap();
+    let held = common::hold(&db.store, row.id, at).await;
+    let ends: Vec<JobItem> = all
+        .iter()
+        .map(|item| JobItem {
+            state: if item.seq == 2 {
+                JobItemState::Failed
+            } else {
+                JobItemState::Succeeded
+            },
+            finished_at: Some(at),
+            ..item.clone()
+        })
+        .collect();
+    for statement in [
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'refused'; END $$",
+        "CREATE TRIGGER refuse BEFORE UPDATE ON job_items
+         FOR EACH ROW WHEN (NEW.seq = 1) EXECUTE FUNCTION refuse()",
+    ] {
+        sqlx::query(statement)
+            .execute(db.store.pool())
+            .await
+            .unwrap();
+    }
+
+    let repo = db.store.job_items();
+    repo.finish_all(held, &ends).await.unwrap_err();
+
+    assert_eq!(repo.open(row.id).await.unwrap().len(), 3);
+    assert_eq!(stored(&db.store, row.id).await.items_finished(), 0);
+
+    sqlx::query("DROP TRIGGER refuse ON job_items")
+        .execute(db.store.pool())
+        .await
+        .unwrap();
+    let ended = repo.finish_all(held, &ends).await.unwrap();
+    assert_eq!((ended.items_succeeded, ended.items_failed), (2, 1));
+    assert_eq!(repo.open(row.id).await.unwrap(), []);
+    // Said twice, counted once.
+    let again = repo.finish_all(held, &ends).await.unwrap();
+    assert_eq!(again.items_finished(), 3);
+}
+
 #[tokio::test]
 async fn the_visitors_of_a_job_are_kept_with_it() {
     let db = TestDb::migrated().await;

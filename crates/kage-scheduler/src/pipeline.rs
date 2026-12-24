@@ -121,8 +121,9 @@ use crate::archive::{Archive, Archived, Keep};
 use crate::backend::Backend;
 use crate::executor::{
     Arrival, AttemptExecutor, AttemptJob, AttemptOutput, BehaviorWish, CONTEXT_BUSY,
-    CONTEXT_CONFLICT, FlowPlan, PlainJob, REDIRECT_SCOUT, STORE_UNAVAILABLE, SiteExits,
-    default_capture, default_wait, found_no_answer, same_page,
+    CONTEXT_CONFLICT, FLOW_STEP_FAILED, FlowPlan, PROXY_REFUSED, PlainJob, REDIRECT_SCOUT,
+    STORE_UNAVAILABLE, SiteExits, TOO_MANY_REDIRECTS, default_capture, default_wait,
+    found_no_answer, same_page,
 };
 use crate::forwarder::PlainRoute;
 use crate::metrics;
@@ -477,6 +478,12 @@ pub struct Kept {
 /// exit that can carry traffic: a job comes back after it, a caller is
 /// told when.
 const PLAIN_EXIT_WAIT: Duration = Duration::from_mins(5);
+
+/// How often the write of a flow's attempt is tried again while the
+/// database cannot be reached, and how long after each time. Each try may
+/// wait `database.connect_timeout` for a connection besides.
+const RUN_SAVES: u32 = 3;
+const RUN_SAVE_PAUSE: Duration = Duration::from_secs(2);
 
 /// Tells work for a job to stop waiting: `true` once it should. An attempt
 /// that is under way is not cut by it, but for a flow's (F175).
@@ -1067,6 +1074,16 @@ impl Course {
             .is_some_and(|last| last.reason.as_deref() == Some(INTERRUPTED))
     }
 
+    /// Whether this is a flow taken up again that ran to its end before:
+    /// its last stored attempt is one that would not have been made again.
+    /// Its result was never written, and it is not run again for that,
+    /// whatever is left of its retries: its clicks and forms were sent
+    /// (F374).
+    fn flow_ran(&self) -> bool {
+        let last = self.attempts.last();
+        self.order.flow.is_some() && self.last.is_none() && last.is_some_and(ended_for_good)
+    }
+
     /// Whether the crawl's `deny` patterns name `url`.
     fn lists(&self, url: &Url) -> bool {
         let deny = self.order.deny.as_ref();
@@ -1103,6 +1120,24 @@ impl Course {
             (None, None) => (Outcome::ProviderError, None),
         }
     }
+}
+
+/// The walls of `policies/block-signatures.yaml` that no other persona is
+/// sent to: they ask for a login, a consent or a script engine.
+const FINAL_WALLS: [&str; 3] = ["login_wall", "consent_wall", "js_required"];
+
+/// Whether a stored attempt of a flow ended in a way that no other persona
+/// would change, which its record does not say in so many words: a success,
+/// an address that is refused, a step that failed on a page, or one of
+/// [`FINAL_WALLS`].
+fn ended_for_good(attempt: &Attempt) -> bool {
+    let reason = attempt.reason.as_deref();
+    let wall = attempt.block.as_ref();
+    !attempt.outcome.is_retryable()
+        || reason.is_some_and(|reason| {
+            [FLOW_STEP_FAILED, TOO_MANY_REDIRECTS, PROXY_REFUSED].contains(&reason)
+        })
+        || wall.is_some_and(|wall| FINAL_WALLS.contains(&wall.block_type.as_str()))
 }
 
 /// How a run of the pipeline ended.
@@ -1672,8 +1707,9 @@ impl Pipeline {
             );
         }
         // A request that was taken up again with nothing left of its
-        // budget ends with what its last attempt reached.
-        if !course.progress.attempts_left() {
+        // budget ends with what its last attempt reached, and so does a
+        // flow that ran to its end.
+        if !course.progress.attempts_left() || course.flow_ran() {
             let (outcome, reason) = course.standing();
             return finished(self.conclude(course, outcome, reason, None).await?);
         }
@@ -2591,6 +2627,48 @@ impl Pipeline {
         // or read that site's page (F101). The first site served what the
         // flow asked of it there.
         let shown_by = shown_by(course, &output);
+        let attempt = Attempt {
+            id: AttemptId::new(),
+            request_id: course.request.id,
+            n,
+            persona_id: Some(persona.id),
+            engine: Some(persona.engine),
+            exit: None,
+            render: dispatch.render,
+            started_at,
+            finished_at,
+            status: output.status,
+            final_url: output.final_url.clone(),
+            redirects: way_to(&output, &course.order.url),
+            truncated: output.body_cut(),
+            outcome,
+            block: output.classification.block.clone(),
+            timing: output.timing,
+            seed: Some(seed),
+            reason: output.reason.clone(),
+            patience_ms: output
+                .behavior
+                .as_ref()
+                .and_then(|behavior| behavior.patience)
+                .and_then(|patience| u64::try_from(patience.as_millis()).ok()),
+        };
+        // Counted before it is written down: it was made whether its record
+        // is taken or not, as that of a worker whose job another claim took
+        // meanwhile is not (F268).
+        note(
+            &attempt,
+            course.order.level,
+            &course.domain,
+            Some(dispatch.page_of_visit),
+            &output,
+        );
+        // A flow's is written down before anything else that may fail: what
+        // is not known to have run is run again (F374). What fails after it
+        // (a wall's cooldown) is not made up for.
+        let saved = match course.order.flow {
+            Some(_) => Some(self.save_run(&attempt).await),
+            None => None,
+        };
         // An attempt stopped at a redirect asked the site all the same.
         if unmade.is_some_and(|why| why != Unmade::Robots) {
             // Counted as a page when it was dispatched: taken back.
@@ -2649,46 +2727,39 @@ impl Pipeline {
             grant.complete_on(completion, shown_by.as_deref());
         }
 
-        let attempt = Attempt {
-            id: AttemptId::new(),
-            request_id: course.request.id,
-            n,
-            persona_id: Some(persona.id),
-            engine: Some(persona.engine),
-            exit: None,
-            render: dispatch.render,
-            started_at,
-            finished_at,
-            status: output.status,
-            final_url: output.final_url.clone(),
-            redirects: way_to(&output, &course.order.url),
-            truncated: output.body_cut(),
-            outcome,
-            block: output.classification.block.clone(),
-            timing: output.timing,
-            seed: Some(seed),
-            reason: output.reason.clone(),
-            patience_ms: output
-                .behavior
-                .as_ref()
-                .and_then(|behavior| behavior.patience)
-                .and_then(|patience| u64::try_from(patience.as_millis()).ok()),
-        };
-        // Counted before it is written down: it was made whether its record
-        // is taken or not, as that of a worker whose job another claim took
-        // meanwhile is not (F268).
-        note(
-            &attempt,
-            course.order.level,
-            &course.domain,
-            Some(dispatch.page_of_visit),
-            &output,
-        );
-        self.backend().save_attempt(&attempt).await?;
+        match saved {
+            Some(saved) => saved?,
+            None => self.backend().save_attempt(&attempt).await?,
+        }
         course.attempts.push(attempt);
         course.last = Some(output);
         course.last_persona = Some(persona);
         Ok(ruling)
+    }
+
+    /// Stores the attempt of a flow. One that ended for good is tried again
+    /// while the database cannot be reached: any other is made again anyway
+    /// (F374).
+    async fn save_run(&self, attempt: &Attempt) -> Result<(), SchedulerError> {
+        let mut tried = 0;
+        loop {
+            match self.backend().save_attempt(attempt).await {
+                Err(error)
+                    if tried < RUN_SAVES
+                        && ended_for_good(attempt)
+                        && error.is_store_unreachable() =>
+                {
+                    tried += 1;
+                    tracing::warn!(request = %attempt.request_id, %error, "a flow's attempt could not be stored; it is tried again");
+                    tokio::time::sleep(RUN_SAVE_PAUSE).await;
+                }
+                // The write whose answer was lost had arrived.
+                Err(SchedulerError::Store(error)) if tried > 0 && error.is_attempt_written() => {
+                    return Ok(());
+                }
+                saved => return saved,
+            }
+        }
     }
 
     /// Makes a plain client's attempt (level 0), stores it, and says what
@@ -3022,7 +3093,26 @@ fn pick_plain_exit(site: &str, exits: &[ProxyId]) -> Option<ProxyId> {
 mod tests {
     use kage_core::schedule::retry::Unmade;
 
-    use super::{CONTEXT_BUSY, CONTEXT_CONFLICT, STORE_UNAVAILABLE, unmade_by};
+    use super::{CONTEXT_BUSY, CONTEXT_CONFLICT, FINAL_WALLS, STORE_UNAVAILABLE, unmade_by};
+
+    /// F374: the walls a flow is not run again for are those the shipped
+    /// signatures never retry.
+    #[test]
+    fn the_final_walls_are_those_of_the_shipped_signatures() {
+        let shipped = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../policies/block-signatures.yaml"
+        ));
+        let mut never: Vec<&str> = shipped
+            .split("\n  - id: ")
+            .filter(|rule| rule.contains("\n    retryable: false\n"))
+            .filter_map(|rule| rule.split("\n    type: ").nth(1)?.lines().next())
+            .collect();
+        never.sort_unstable();
+        let mut walls = FINAL_WALLS;
+        walls.sort_unstable();
+        assert_eq!(never, walls);
+    }
 
     /// An attempt never made says why, and counts against nothing: a busy
     /// context, one open with other parameters, a cookie jar the database

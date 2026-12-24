@@ -1577,6 +1577,11 @@ async fn requests_attempts_and_results_round_trip() {
     assert!(twice.is_record_conflict());
     assert!(taken.is_attempt_number_taken());
     assert!(!twice.is_attempt_number_taken());
+    // F374: the same attempt written again is told from another worker's
+    // of its number.
+    let again = store.attempts().insert(&blocked).await.unwrap_err();
+    assert!(again.is_attempt_written(), "{again}");
+    assert!(!taken.is_attempt_written());
 
     let finished_at = now();
     assert!(

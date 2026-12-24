@@ -3199,6 +3199,110 @@ async fn a_flow_that_waits_after_a_failed_run_is_cancelled_at_once() {
     api.shut_down().await;
 }
 
+/// A job as a server leaves it that went away while it worked it: its lease
+/// has run out.
+async fn left_by_its_server(api: &Api, job: &str) {
+    let left = sqlx::query(
+        "UPDATE jobs SET state = 'running', worker = gen_random_uuid(),
+                lease_until = now() - interval '1 second',
+                paused_until = NULL, paused_reason = NULL
+         WHERE id = $1::uuid AND finished_at IS NULL",
+    )
+    .bind(job)
+    .execute(api.lab.store().pool())
+    .await
+    .unwrap();
+    assert_eq!(left.rows_affected(), 1);
+}
+
+/// F374: a flow that ran, and whose server went away while the ends of its
+/// steps were written, is not run again: the next claim ends its items by
+/// the flow's stored result.
+#[tokio::test]
+async fn a_flow_whose_steps_were_half_written_is_not_run_again() {
+    let mut api = Api::start_with(2, 149, BROWSER_FAST, quick).await;
+    let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
+    let pool = api.lab.store().pool().clone();
+    for statement in [
+        "CREATE FUNCTION refuse_step() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'refused'; END $$",
+        "CREATE TRIGGER refuse_step BEFORE UPDATE ON job_items FOR EACH ROW
+         WHEN (NEW.seq = 1 AND NEW.finished_at IS NOT NULL)
+         EXECUTE FUNCTION refuse_step()",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    let flow = json!({
+        "type": "flow", "level": 3,
+        "actions": [
+            { "action": "goto", "url": Api::url("/start") },
+            { "action": "type", "selector": "input[name=q]", "text": "lamp" },
+            { "action": "press", "key": "Enter" },
+        ],
+    });
+    let created = api.post(&token, "/v1/jobs", &flow).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    let job = created.json()["id"].as_str().unwrap().to_owned();
+    let flows = |api: &Api| api.lab.chromium.with(|sidecar| sidecar.flows.len());
+
+    // The flow runs, and its second step's end cannot be written.
+    let work = api.work();
+    let failed = |job: &Value| job["paused"]["reason"] == "error";
+    api.job_until(&token, &job, failed).await;
+    work.stop().await;
+    assert_eq!(flows(&api), 1);
+
+    // The next server takes the job up.
+    sqlx::query("DROP TRIGGER refuse_step ON job_items")
+        .execute(&pool)
+        .await
+        .unwrap();
+    left_by_its_server(&api, &job).await;
+    let work = api.work();
+    let done = api.job_until(&token, &job, ended).await;
+    assert_eq!(flows(&api), 1, "{done}");
+    assert_eq!(done["state"], "partial", "{done}");
+    let items = api.job_items(&token, &job).await;
+    assert_eq!(items.len(), 4);
+    for step in &items[..3] {
+        assert_eq!(step["error"], "interrupted", "{step}");
+    }
+    assert_eq!(items[3]["state"], "succeeded", "{}", items[3]);
+    let request = items[3]["request_id"].as_str().unwrap();
+    let result = api.get(&token, &format!("/v1/results/{request}")).await;
+    assert_eq!(result.status, StatusCode::OK, "{:?}", result.json());
+    assert_eq!(result.json()["outcome"], "ok");
+    let written: i64 = sqlx::query_scalar("SELECT count(*) FROM requests WHERE job_id = $1::uuid")
+        .bind(&job)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(written, 1);
+
+    // One an earlier release left with its first step ended and nothing
+    // that names its request.
+    work.stop().await;
+    let created = api.post(&token, "/v1/jobs", &flow).await;
+    let job = created.json()["id"].as_str().unwrap().to_owned();
+    for change in [
+        "UPDATE job_items SET state = 'succeeded', finished_at = now()
+         WHERE job_id = $1::uuid AND seq = 0",
+        "UPDATE jobs SET items_succeeded = 1 WHERE id = $1::uuid",
+    ] {
+        sqlx::query(change).bind(&job).execute(&pool).await.unwrap();
+    }
+    left_by_its_server(&api, &job).await;
+    let work = api.work();
+    let done = api.job_until(&token, &job, ended).await;
+    assert_eq!(flows(&api), 1, "{done}");
+    assert_eq!(done["state"], "partial", "{done}");
+    for step in &api.job_items(&token, &job).await[1..] {
+        assert_eq!(step["error"], "interrupted", "{step}");
+    }
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// The stored attempt of a flow that `persona` ran from a second after
 /// `began` on, for eight seconds, to the page `last`.
 fn flow_attempt(

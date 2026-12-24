@@ -13,13 +13,15 @@ mod common;
 
 use common::lab::{HIDDEN, Lab, OnFlow, SITE};
 use kage_browser::contract::FlowAction;
-use kage_core::domain::{BreakerState, Level, Render};
-use kage_core::ids::RequestId;
-use kage_core::outcome::Outcome;
+use kage_core::domain::{Attempt, BreakerState, Level, Render};
+use kage_core::ids::{AttemptId, RequestId};
+use kage_core::outcome::{Block, BlockType, Outcome, Vendor};
 use kage_core::schedule::breaker::BreakerRules;
 use kage_core::schedule::queue::Priority;
 use kage_scheduler::pipeline::attempt_seed;
-use kage_scheduler::{Backend, Capture, FetchOrder, FetchReport, FlowPlan, JobFetch, Keep};
+use kage_scheduler::{
+    Backend, Capture, FetchOrder, FetchReport, FlowPlan, JobFetch, Keep, SchedulerError,
+};
 use serde_json::{Value, json};
 
 /// Every request goes to the browser.
@@ -441,6 +443,228 @@ async fn a_step_that_fails_ends_the_flow_and_no_other_persona_tries_the_script()
         None
     );
     assert_eq!(facts.breaker, None);
+    lab.shut_down().await;
+}
+
+/// F374: the server went away between a flow's attempt and its result. A
+/// flow that ran to its end, or to a step that failed for good, is not run
+/// again when it is taken up, though it has retries left; one whose page
+/// did not arrive is, as if the server had stayed.
+#[tokio::test]
+async fn a_flow_that_ran_and_has_no_result_is_not_run_again() {
+    let mut lab = Lab::start(3, 149, BROWSER_FAST).await;
+    let (_keep, stop) = tokio::sync::watch::channel(false);
+    let first = lab.pipeline.fetch(flow(&search())).await.unwrap();
+    assert_eq!(first.outcome, Outcome::Ok, "{:?}", first.reason);
+    let run = |lab: &Lab| lab.chromium.with(|sidecar| sidecar.flows.len());
+    let broken = Outcome::ProviderError;
+    let wall = |kind: &str| {
+        Some(Block {
+            vendor: Vendor::new(Vendor::GENERIC).unwrap(),
+            block_type: BlockType::new(kind).unwrap(),
+            confidence: 0.9,
+            evidence: Vec::new(),
+        })
+    };
+    let (login, captcha) = (wall("login_wall"), wall("captcha"));
+    for (outcome, reason, block, ends, runs) in [
+        (Outcome::Ok, None, None, (broken, Some("interrupted")), 1),
+        (
+            broken,
+            Some("flow_step_failed"),
+            None,
+            (broken, Some("flow_step_failed")),
+            1,
+        ),
+        (
+            broken,
+            Some("too_many_redirects"),
+            None,
+            (broken, Some("too_many_redirects")),
+            1,
+        ),
+        (
+            Outcome::SsrfDenied,
+            Some("ssrf_denied"),
+            None,
+            (Outcome::SsrfDenied, Some("ssrf_denied")),
+            1,
+        ),
+        (
+            Outcome::SoftBlock,
+            None,
+            login,
+            (Outcome::SoftBlock, None),
+            1,
+        ),
+        (
+            Outcome::Timeout,
+            Some("timeout"),
+            None,
+            (Outcome::Ok, None),
+            2,
+        ),
+        (Outcome::Captcha, None, captcha, (Outcome::Ok, None), 3),
+    ] {
+        let id = RequestId::new();
+        let store = lab.store();
+        let mut request = store.requests().get(first.request).await.unwrap().unwrap();
+        request.id = id;
+        request.finished_at = None;
+        request.outcome = None;
+        store.requests().insert(&request).await.unwrap();
+        let earlier = Attempt {
+            id: AttemptId::new(),
+            request_id: id,
+            outcome,
+            reason: reason.map(str::to_owned),
+            block,
+            ..first.attempts[0].clone()
+        };
+        store.attempts().insert(&earlier).await.unwrap();
+
+        let fetched = lab
+            .pipeline
+            .fetch_for_job(id, flow(&search()), Some(vec![earlier]), stop.clone())
+            .await
+            .unwrap();
+
+        let JobFetch::Finished(report) = fetched else {
+            panic!("the flow was not finished: {fetched:?}");
+        };
+        assert_eq!((report.outcome, report.reason.as_deref()), ends);
+        assert_eq!(run(&lab), runs, "{outcome:?} {reason:?}");
+        let record = lab.store().results().get_by_request(id).await.unwrap();
+        assert_eq!(record.unwrap().outcome, ends.0);
+    }
+    lab.shut_down().await;
+}
+
+/// F374: that a flow ran is written down before anything else that may
+/// fail, and once more when the database went away under the write.
+#[tokio::test]
+async fn that_a_flow_ran_is_written_down_whatever_else_fails() {
+    let mut lab = Lab::start(2, 149, BROWSER_FAST).await;
+    let pool = lab.store().pool().clone();
+    for statement in [
+        "CREATE SEQUENCE saves",
+        "CREATE FUNCTION cut() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN
+             IF nextval('saves') = 1 THEN PERFORM pg_terminate_backend(pg_backend_pid()); END IF;
+             RETURN NEW;
+         END $$",
+        "CREATE TRIGGER cut BEFORE INSERT ON attempts FOR EACH ROW EXECUTE FUNCTION cut()",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    let report = lab.pipeline.fetch(flow(&search())).await.unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    assert_eq!(report.attempts.len(), 1);
+    assert_eq!(lab.chromium.with(|sidecar| sidecar.flows.len()), 1);
+
+    // The write arrived and its answer was lost: another session stored the
+    // same row before this one was ended. It is stored once, and the flow
+    // goes on by it.
+    for statement in [
+        "CREATE EXTENSION dblink",
+        "CREATE OR REPLACE FUNCTION cut() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN
+             IF nextval('saves') = 1 THEN
+                 PERFORM dblink_exec(
+                     'dbname=' || current_database() || ' user=' || current_user,
+                     format('INSERT INTO attempts
+                             SELECT * FROM jsonb_populate_record(NULL::attempts, %L::jsonb)',
+                            to_jsonb(NEW)));
+                 PERFORM pg_terminate_backend(pg_backend_pid());
+             END IF;
+             RETURN NEW;
+         END $$",
+        "ALTER SEQUENCE saves RESTART",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    let report = lab.pipeline.fetch(flow(&search())).await.unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    assert_eq!(lab.chromium.with(|sidecar| sidecar.flows.len()), 2);
+
+    // A wall's cooldown cannot be written: the attempt is there.
+    for statement in [
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'refused'; END $$",
+        "CREATE TRIGGER refuse BEFORE INSERT OR UPDATE ON persona_domain_state
+         FOR EACH ROW WHEN (NEW.cooldown_until IS NOT NULL) EXECUTE FUNCTION refuse()",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    lab.chromium.with(|sidecar| {
+        sidecar
+            .next_flows
+            .push_back(json!({ "final": waf_block() }));
+    });
+    lab.pipeline.fetch(flow(&search())).await.unwrap_err();
+    assert_eq!(lab.chromium.with(|sidecar| sidecar.flows.len()), 3);
+    let written: i64 = sqlx::query_scalar("SELECT count(*) FROM attempts")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(written, 3);
+    lab.shut_down().await;
+}
+
+/// F374: a write tried again that meets another worker's record of the same
+/// number is refused, not taken for its own; and only a flow that is over
+/// has its write tried again, as any other is run again anyway.
+#[tokio::test]
+async fn a_flows_attempt_tried_again_is_not_taken_for_another_workers() {
+    let mut lab = Lab::start(2, 149, BROWSER_FAST).await;
+    let pool = lab.store().pool().clone();
+    for statement in [
+        "CREATE EXTENSION dblink",
+        "CREATE SEQUENCE saves",
+        "CREATE FUNCTION cut() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN
+             IF nextval('saves') = 1 THEN
+                 PERFORM dblink_exec(
+                     'dbname=' || current_database() || ' user=' || current_user,
+                     format('INSERT INTO attempts
+                             SELECT * FROM jsonb_populate_record(NULL::attempts, %L::jsonb)',
+                            to_jsonb(NEW) || jsonb_build_object('id', gen_random_uuid())));
+                 PERFORM pg_terminate_backend(pg_backend_pid());
+             END IF;
+             RETURN NEW;
+         END $$",
+        "CREATE TRIGGER cut BEFORE INSERT ON attempts FOR EACH ROW EXECUTE FUNCTION cut()",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    let error = lab.pipeline.fetch(flow(&search())).await.unwrap_err();
+    assert!(
+        matches!(&error, SchedulerError::Store(store) if store.is_attempt_number_taken()),
+        "{error:?}"
+    );
+
+    for statement in [
+        "CREATE OR REPLACE FUNCTION cut() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN
+             IF nextval('saves') = 1 THEN PERFORM pg_terminate_backend(pg_backend_pid()); END IF;
+             RETURN NEW;
+         END $$",
+        "ALTER SEQUENCE saves RESTART",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    lab.chromium.with(|sidecar| {
+        sidecar.next_flows.push_back(json!({
+            "fail": { "index": 0, "error": "timeout: the page did not load in 30000 ms" },
+        }));
+    });
+    let error = lab.pipeline.fetch(flow(&search())).await.unwrap_err();
+    assert!(error.is_store_unreachable(), "{error:?}");
+    let tries: i64 = sqlx::query_scalar("SELECT last_value FROM saves")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(tries, 1);
     lab.shut_down().await;
 }
 

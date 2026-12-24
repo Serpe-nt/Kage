@@ -68,7 +68,7 @@ use kage_scheduler::{
     Stop, at_the_proxy,
 };
 use kage_store::StoreError;
-use kage_store::repo::Lease;
+use kage_store::repo::{Lease, Tally};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, OwnedMutexGuard, OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::JoinSet;
@@ -1464,27 +1464,64 @@ impl Runner {
     /// Writes an item's end and moves the job's counters by it.
     async fn finish_item(
         &self,
-        mut item: JobItem,
+        item: JobItem,
         state: JobItemState,
         outcome: Option<Outcome>,
         error: Option<String>,
     ) -> Result<(), StoreError> {
+        self.finish_items(&[self.over(item, state, outcome, error)])
+            .await
+    }
+
+    /// An item with its end, to be written.
+    fn over(
+        &self,
+        mut item: JobItem,
+        state: JobItemState,
+        outcome: Option<Outcome>,
+        error: Option<String>,
+    ) -> JobItem {
         item.state = state;
         item.outcome = outcome;
         item.error = error;
         item.not_before = None;
         item.finished_at = Some(crate::stored(self.now()));
-        let job = self.store().job_items().finish(self.lease(), &item).await?;
+        item
+    }
+
+    /// Writes the ends of items ([`Self::over`]) in one write: all of them
+    /// or none (F374).
+    async fn finish_items(&self, items: &[JobItem]) -> Result<(), StoreError> {
+        let job = self
+            .store()
+            .job_items()
+            .finish_all(self.lease(), items)
+            .await?;
         // Counted once it is written: an end the lease refused is the new
         // holder's to count (review of #113).
-        metrics::counter!(
-            "kage_job_items_total",
-            "job_type" => self.job.kind.as_str(),
-            "state" => state.as_str(),
-            "level" => super::item_level(&self.job, &item.input),
-        )
-        .increment(1);
-        self.progressed(&job).await?;
+        for item in items {
+            metrics::counter!(
+                "kage_job_items_total",
+                "job_type" => self.job.kind.as_str(),
+                "state" => item.state.as_str(),
+                "level" => super::item_level(&self.job, &item.input),
+            )
+            .increment(1);
+        }
+        if stored_progress(&job.spec).is_none() {
+            return Ok(());
+        }
+        // The job's progress is told as if they had ended one by one.
+        for done in 1..=items.len() {
+            let mut then = job.clone();
+            for later in items.iter().skip(done) {
+                let tally = Tally::of(later.state);
+                then.items_succeeded = then.items_succeeded.saturating_sub(tally.succeeded);
+                then.items_failed = then.items_failed.saturating_sub(tally.failed);
+                then.items_cancelled = then.items_cancelled.saturating_sub(tally.cancelled);
+            }
+            self.progressed(&then).await?;
+        }
         Ok(())
     }
 
@@ -2190,6 +2227,23 @@ impl Runner {
                 let request = open.iter().find_map(|item| item.request_id);
                 return self.end_flow(ending, open, request).await;
             }
+            // Some of its steps ended and what is left names no request: a
+            // worker of 2.2.0 or earlier, which ended them one by one, went
+            // away in the middle. The flow was over; which request it was
+            // is not known any more, and it is not run again (F374).
+            let ran = u32::try_from(open.len()).is_ok_and(|open| open < self.job.items_total);
+            if ran && open.iter().all(|item| item.request_id.is_none()) {
+                let left: Vec<JobItem> = open
+                    .into_iter()
+                    .map(|item| {
+                        let why = INTERRUPTED.to_owned();
+                        self.over(item, JobItemState::Failed, None, Some(why))
+                    })
+                    .collect();
+                self.finish_items(&left).await?;
+                self.finalize(None).await?;
+                return Ok(());
+            }
             // Not before what it was told to wait for is over.
             let now = self.now();
             if let Some(until) = first.not_before.filter(|until| *until > now) {
@@ -2249,6 +2303,7 @@ impl Runner {
                     // The flow's own result was stored and its steps were
                     // not written: what they did is not known any more.
                     let last = open.len().saturating_sub(1);
+                    let mut ends = Vec::with_capacity(open.len());
                     for (index, mut item) in open.into_iter().enumerate() {
                         if index == last {
                             item.request_id = Some(request);
@@ -2258,28 +2313,27 @@ impl Runner {
                                 JobItemState::Failed
                             };
                             let error = error_of(outcome, reason.as_deref());
-                            self.finish_item(item, state, Some(outcome), error).await?;
+                            ends.push(self.over(item, state, Some(outcome), error));
                         } else {
                             item.request_id = None;
-                            self.finish_item(
-                                item,
-                                JobItemState::Failed,
-                                None,
-                                Some("interrupted".to_owned()),
-                            )
-                            .await?;
+                            let why = INTERRUPTED.to_owned();
+                            ends.push(self.over(item, JobItemState::Failed, None, Some(why)));
                         }
                     }
+                    self.finish_items(&ends).await?;
                     self.finalize(None).await?;
                     return Ok(());
                 }
                 ItemEnd::Failed { error, outcome } => {
                     // Its request, when it was written, ends with it (F361).
                     self.end_flow_request(Some(request), &error).await?;
-                    for item in open {
-                        self.finish_item(item, JobItemState::Failed, outcome, Some(error.clone()))
-                            .await?;
-                    }
+                    let ends: Vec<JobItem> = open
+                        .into_iter()
+                        .map(|item| {
+                            self.over(item, JobItemState::Failed, outcome, Some(error.clone()))
+                        })
+                        .collect();
+                    self.finish_items(&ends).await?;
                     self.finalize(Some(&error)).await?;
                     return Ok(());
                 }
@@ -2325,10 +2379,11 @@ impl Runner {
             Ending::Expired => (JobItemState::Failed, expired.as_str()),
         };
         self.end_flow_request(request, reason).await?;
-        for item in open {
-            self.finish_item(item, state, None, Some(reason.to_owned()))
-                .await?;
-        }
+        let ends: Vec<JobItem> = open
+            .into_iter()
+            .map(|item| self.over(item, state, None, Some(reason.to_owned())))
+            .collect();
+        self.finish_items(&ends).await?;
         self.finalize(None).await?;
         Ok(())
     }
@@ -2404,7 +2459,10 @@ impl Runner {
     }
 
     /// Writes the items of a flow that is over: its steps as they ran,
-    /// each capture as a result of its own, and the page it ended on.
+    /// each capture as a result of its own, and the page it ended on. The
+    /// captures are kept first and the items end in one write: until then
+    /// the first names the flow's request, by whose result a claim that
+    /// finds them open knows that the flow ran (F374).
     async fn write_flow(
         &self,
         open: Vec<JobItem>,
@@ -2418,6 +2476,7 @@ impl Runner {
             _ => None,
         }
         .unwrap_or(Level::Human);
+        let mut ends = Vec::with_capacity(open.len());
         for mut item in open {
             let is_last = item.input.get("final").and_then(Value::as_bool) == Some(true);
             if is_last {
@@ -2428,8 +2487,7 @@ impl Runner {
                     JobItemState::Failed
                 };
                 let error = error_of(report.outcome, report.reason.as_deref());
-                self.finish_item(item, state, Some(report.outcome), error)
-                    .await?;
+                ends.push(self.over(item, state, Some(report.outcome), error));
                 continue;
             }
             // The flow's own request, which its first open item carried
@@ -2452,8 +2510,7 @@ impl Runner {
                         .clone()
                         .unwrap_or_else(|| report.outcome.as_str().to_owned())
                 };
-                self.finish_item(item, JobItemState::Failed, None, Some(why))
-                    .await?;
+                ends.push(self.over(item, JobItemState::Failed, None, Some(why)));
                 continue;
             };
             item.output = Some(json!({
@@ -2496,9 +2553,9 @@ impl Runner {
                 JobItemState::Failed
             };
             let error = step.error.clone().filter(|_| !step.ok);
-            self.finish_item(item, state, outcome, error).await?;
+            ends.push(self.over(item, state, outcome, error));
         }
-        Ok(())
+        Ok(self.finish_items(&ends).await?)
     }
 }
 

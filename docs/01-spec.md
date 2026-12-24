@@ -4930,7 +4930,21 @@ A step's item says whether it ran and succeeded, how long it took and how
 much of that was pacing; a step that captured the page (`extract`,
 `screenshot`, `pdf`) names a result of its own, read, kept and deleted
 like any other; the last item is the flow's own request with its attempts.
-Steps after one that failed are `failed` with `not_run`. A cancel stops a
+Steps after one that failed are `failed` with `not_run`. The items of a
+flow end in one write, and a flow that is over is not run a second time
+because what it came to was not written down (F374). One taken up again
+with its result stored ends by that result. One without, whose last stored
+attempt nobody would have made again (a success, a step that failed for
+good, an address or a chain of redirects that is refused, a wall that asks
+for a login, a consent or scripts), ends its request as any request with no
+attempt left, as that attempt ended or, after a success, with
+`interrupted`, whatever is left of its retries. Its steps then say no more
+than that: what they did is not known any more, and what they captured is
+named by none of them. A flow's attempt is written before anything else it
+leads to, and the write of such a one is tried again three times while the
+database cannot be reached. A flow whose server went away before its
+attempt was written, or whose attempt could not be written because the
+database could not be reached, is begun again. A cancel stops a
 flow at the step under way (F175): Kage hangs up on the sidecar, which
 finishes that step and begins no other, so that at most the page the step
 was reading is asked for after the cancel. The job does not wait for that
