@@ -8,8 +8,8 @@ by one added statement ("Add the statement"; the option read "Three driver
 lines changed instead of two, recorded in ADR 0021. It merges only if the
 full tests and a review pass and the events still match stock Firefox;
 otherwise I come back to you."), and on 2026-12-24 by two for each browser
-window (F445: "Yes, change Firefox (Recommended)"; the addition at the
-end). Any other change of the driver is a new
+window (F445: "Yes, change Firefox (Recommended)"; the window on the whole
+screen: "Yes, fix both (Recommended)"; the addition at the end). Any other change of the driver is a new
 question to the owner. It does not change the pin of ADR 0011: the build
 is still `v156.0.1-beta.39`, fetched by URL and checksum. It changes what
 the engine runs of it, by 252 bytes, and 1488 since the addition.
