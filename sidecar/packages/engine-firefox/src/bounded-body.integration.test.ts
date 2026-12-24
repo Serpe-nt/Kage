@@ -676,7 +676,9 @@ describe('the bodies of a browser’s answers', () => {
     page = scripted(`
       await (await fetch('/sent-on')).text();
       const over = new AbortController();
-      await fetch('/data?coding=br&broken', { headers: { 'x-held': 1 }, signal: over.signal });
+      const held = await fetch('/data?coding=br&broken', { headers: { 'x-held': 1 }, signal: over.signal });
+      // Broken off once something of it came: before that the browser lists no size of it.
+      await held.body.getReader().read();
       over.abort();
       await (await fetch('/data?coding=br&broken')).text();
       await navigator.serviceWorker.register('/worker.js');
