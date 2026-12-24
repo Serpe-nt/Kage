@@ -1992,7 +1992,10 @@ export interface components {
              *     bytes, always. For a file a browser saved instead of showing a page
              *     (the reason `download`, levels 2 and 3) it is that file, with
              *     `include: ["dom"]` too: there is no document then, and `download`
-             *     names the file.
+             *     names the file. Null, with no artifact, for a body of a Firefox
+             *     persona's page that is too large once unpacked: above 16 MB, or of a
+             *     size the browser does not tell, where the browser's cache does not
+             *     hold it either. The page is not affected.
              */
             raw_body: string | null;
             /**
@@ -3645,7 +3648,11 @@ export interface components {
              * @description The responses that matched the request's filter: each with `url`,
              *     `method`, `kind` (`xhr` or `fetch`), `status`, `content_type`,
              *     `bytes`, `truncated`, and its body as `body` (text, when it is at
-             *     most 256 kB) or as `body_artifact` (an artifact's id).
+             *     most 256 kB) or as `body_artifact` (an artifact's id). `bytes` is
+             *     null where the body could not be had, as for one of a Firefox
+             *     persona's page that is too large once unpacked: above 16 MB, or of
+             *     a size the browser does not tell, where the browser's cache does not
+             *     hold it either.
              */
             responses: components["schemas"]["FreeForm"][];
         };

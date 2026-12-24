@@ -15,6 +15,7 @@ import {
   DisplayPool,
   EngineError,
   KeptHeads,
+  Turns,
   boundMessages,
   checkBodies,
   majorOfVersion,
@@ -31,6 +32,7 @@ import {
 } from '@kage/engine-core';
 import { firefox, type BrowserContext } from 'playwright-core';
 
+import { BODY_LIMITS, BoundedBodies, TURN_HOLD_MS } from './bounded-body.js';
 import { FirefoxContext } from './context.js';
 import { generateFingerprint, knowsProcessors, upgradeFingerprint } from './fingerprint.js';
 import { DEFAULT_FPGEN_MODEL_DIR } from './fpgen-model.js';
@@ -156,6 +158,8 @@ export class FirefoxEngine implements Engine {
   private readonly displays = new DisplayPool();
   private readonly open = new Set<EngineContext>();
   private official: Promise<OfficialGenerator> | null = null;
+  /** By which every browser of the sidecar is asked for bodies. */
+  private readonly bodyTurns = new Turns(BODY_LIMITS.together, TURN_HOLD_MS);
 
   /**
    * @param modelDir where the second generator's model is unpacked.
@@ -329,11 +333,19 @@ export class FirefoxEngine implements Engine {
           ...plan.configEnv,
         },
       });
+      const bodies = new BoundedBodies({
+        cacheEntries: path.join(paths.userData, 'cache2', 'entries'),
+        turns: this.bodyTurns,
+        log: this.options.log,
+      });
       gone = boundMessages(
         browser,
         request.persona_id,
         this.options.log,
         this.options.messageLimits,
+        (message) => {
+          bodies.heard(message);
+        },
       );
       // The window the browser starts with has the keyboard focus in its
       // address bar, not in its page: a page loaded there never has the
@@ -371,6 +383,7 @@ export class FirefoxEngine implements Engine {
         keptHeads: KeptHeads.parse(await readFile(paths.keptHeads, 'utf8').catch(() => null)),
         keptHeadsPath: paths.keptHeads,
         cacheEntries: path.join(paths.userData, 'cache2', 'entries'),
+        bodies,
         browserVersion: this.host.version,
         applied,
         personaSeed: document.seed,
