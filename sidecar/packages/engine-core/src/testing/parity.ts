@@ -32,7 +32,7 @@ import {
   type PageResult,
   type SideEffect,
 } from '@kage/contract';
-import { afterAll, beforeAll, describe, expect, it as everyIt, vi } from 'vitest';
+import { afterAll, beforeAll, describe as everyDescribe, expect, it as everyIt, vi } from 'vitest';
 
 import { ArtifactWriter } from '../artifacts.js';
 import type { InputDevice, KeyEar } from '../behavior/device.js';
@@ -266,8 +266,11 @@ function compositionEvents(
 export function defineParitySuite(subject: ParitySubject): void {
   vi.setConfig({ testTimeout: 240_000, hookTimeout: 240_000 });
 
-  // Shadows vitest's own, so that a new test is in one part by itself.
-  const it = testsOfPart(everyIt, process.env['KAGE_PARITY_PART']);
+  // Shadow vitest's own, so that a new test is in one part by itself.
+  const { it, describe } = testsOfPart(
+    { it: everyIt, describe: everyDescribe },
+    process.env['KAGE_PARITY_PART'],
+  );
 
   let site: FixtureSite;
   let proxy: TestProxy;

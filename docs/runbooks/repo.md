@@ -158,8 +158,8 @@ queue. Each job calls the same `just` targets a developer runs locally, and
 | `rust` | `fmt-check-rust`, `lint-rust`, `setup-sqlx`, `sqlx-check`, `test-rust` | rustfmt, clippy `-D warnings`, migrations and committed query data, tests |
 | `rust-coverage` | `cov-rust` | the same tests instrumented, a build of its own: 80 % line coverage on the gated crates |
 | `node` | `fmt-check-node`, `lint-node`, `lint-observability`, `lint-docs`, `lint-scripts`, `test-scripts`, `contract-check`, `test-api-client`, `test-node-part rest` | prettier, tsc, eslint, the dashboards and alert rules (promtool), the README's badges and figures, every `*.sh` executable in git, the gate scripts' own tests, the sidecar contract, the API test client, vitest but for the parity suites and the print suite |
-| `node-parity`, five legs | `test-node-part parity-<engine>-<n>`, `test-node-part print` | each engine's parity suite, in two parts, and the print suite |
-| `node-coverage` | `cov-node-merge` | 80 % line coverage on each of the sidecar's five packages, from the six parts above together; fails when a part is missing |
+| `node-parity`, seven legs | `test-node-part parity-<engine>-<n>`, `test-node-part print` | each engine's parity suite, in three parts, and the print suite |
+| `node-coverage` | `cov-node-merge` | 80 % line coverage on each of the sidecar's five packages, from the eight parts above together; fails when a part is missing |
 | `security` | `deny`, `hardening`, `secrets`, `sbom` | cargo-deny, cargo-audit, pnpm audit, sidecar license policy, `openssl-sys` check, the container checklist on the Dockerfiles and compose files, gitleaks, CycloneDX SBOMs |
 | `images` | `build-images kage browser-chromium`, `save-images` | the builds of the two published images; the jobs below load them from the run's `images` artifact |
 | `image-checks` | `load-images`, `build-images browser-firefox`, `hardening-images`, `scan-images`, `sbom-images` | the container checklist on the images, Trivy (fixable HIGH and CRITICAL), SBOM per image |
@@ -204,7 +204,7 @@ not publish, by one of the commands the test lists (docker's own ways to
 save, push, export or cache an image, and a few tools for registries). It
 reads them as YAML, so a comment or another way to write a key hides
 nothing; a tool it does not know gets by (F284). GitHub runs 20 jobs of one account at
-a time, over all its repositories, and a run starts with 12: more legs shorten
+a time, over all its repositories, and a run starts with 14: more legs shorten
 one run and make two at once wait.
 
 Every step that uses `.github/actions/setup-rust` is bounded to 15
