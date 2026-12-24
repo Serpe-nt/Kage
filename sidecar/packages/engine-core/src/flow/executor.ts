@@ -135,6 +135,18 @@ export interface FlowHost {
    */
   unansweredNavigation?(stepBegan: number): string | null;
   /**
+   * Why the flow's tab is there no more, once a step failed: `tab_closed: …`
+   * where only the tab went (Firefox lets a page close it), or
+   * `browser_ended: …` where the browser went with it (F336). `null` while
+   * the tab is open. A host that cannot tell leaves it out.
+   */
+  tabGone?(): Promise<string | null>;
+  /**
+   * That the renderer of the flow's page crashed, once a step failed;
+   * `null` where it did not. A host that cannot tell leaves it out.
+   */
+  crashed?(): string | null;
+  /**
    * Hears how a step failed, in the words its event reports, before that
    * event is sent (the third review of #112): the host's last page names
    * the address such a timeout is of.
@@ -706,10 +718,13 @@ export async function runFlow(
           // Only a navigation under way when the step began, whose document's
           // time was over (review of #112).
           const unanswered = host.unansweredNavigation?.(stepBegan) ?? null;
-          if (unanswered !== null) {
-            error = `${unanswered}; the step: ${error}`;
-          }
+          // Else, whatever the step waited for, it failed by the page that
+          // went away under it: "no element matched within 30000 ms" is not
+          // true of a wait that ended at once (F336).
+          error =
+            unanswered === null ? (host.crashed?.() ?? error) : `${unanswered}; the step: ${error}`;
         }
+        error = (await host.tabGone?.()) ?? error;
         if (looked > 0) {
           error = `${error} (${Math.round(looked)} ms of the step's time passed at a tab the page had opened)`;
         }

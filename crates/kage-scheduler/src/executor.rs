@@ -105,6 +105,29 @@ pub struct FlowPlan {
     pub typos: bool,
 }
 
+impl FlowPlan {
+    /// Whether a flow that began its first `begun` steps did something its
+    /// page hears, beyond being loaded and read: what it did (an order, a
+    /// form sent) may not be done twice by itself (F336).
+    fn acted(&self, begun: usize) -> bool {
+        self.actions.iter().take(begun).any(|action| match action {
+            FlowAction::Click { .. }
+            | FlowAction::Hover { .. }
+            | FlowAction::Type { .. }
+            | FlowAction::Press { .. }
+            | FlowAction::Scroll { .. }
+            | FlowAction::Select { .. }
+            | FlowAction::Back { .. } => true,
+            FlowAction::Goto { .. }
+            | FlowAction::WaitFor { .. }
+            | FlowAction::Extract { .. }
+            | FlowAction::Screenshot { .. }
+            | FlowAction::Pdf { .. }
+            | FlowAction::Assert { .. } => false,
+        })
+    }
+}
+
 /// One finished step of a flow.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FlowStep {
@@ -393,6 +416,71 @@ fn step_failure(error: &str, page: &PageResult) -> StepFailure {
             retryable: false,
         },
     }
+}
+
+/// Why an attempt ended whose flow's tab closed before the flow was done: it
+/// is not tried again (F336).
+pub(crate) const TAB_CLOSED: &str = "tab_closed";
+
+/// Why an attempt ended whose browser ended before the flow had done anything
+/// its page hears: it is tried again (F336).
+const BROWSER_ENDED: &str = "browser_ended";
+
+/// Why an attempt ended whose flow was cut off, by no doing of its site or
+/// its script, once it had acted on a page: it is not tried again. A reason
+/// of its own, as a stored attempt says nothing else of how far its flow came
+/// (F336).
+pub(crate) const FLOW_INTERRUPTED: &str = "flow_interrupted";
+
+/// What took a flow's tab away before the flow was done (F336).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gone {
+    /// Only the tab closed: Firefox lets a page close it.
+    Tab,
+    /// The browser ended, and its tabs with it.
+    Browser,
+}
+
+impl Gone {
+    /// Reads the sidecar's words for it, which a failed step and the flow's
+    /// last page begin with.
+    fn of(words: &str) -> Option<Self> {
+        match words.split(':').next() {
+            Some(TAB_CLOSED) => Some(Self::Tab),
+            Some(BROWSER_ENDED) => Some(Self::Browser),
+            _ => None,
+        }
+    }
+
+    /// What it means for an attempt whose flow `acted` or did not: no
+    /// failure of the site's or the script's. A page that closes its tab
+    /// closes the next persona's too; a browser that ended says nothing of
+    /// the page, and the flow runs again where that does nothing twice.
+    fn failure(self, acted: bool) -> StepFailure {
+        StepFailure {
+            outcome: Outcome::ProviderError,
+            reason: match self {
+                Self::Tab => TAB_CLOSED,
+                Self::Browser if acted => FLOW_INTERRUPTED,
+                Self::Browser => BROWSER_ENDED,
+            },
+            courtesy: Courtesy::NotTheSite,
+            retryable: self == Self::Browser && !acted,
+        }
+    }
+}
+
+/// Why a flow did not do what was asked, whatever the page it stopped on
+/// looks like: a step failed, or its tab was gone before the last page was
+/// read, though every step had succeeded. `None` for a flow that did.
+fn flow_failure(plan: &FlowPlan, flow: &FlowRun, page: &PageResult) -> Option<StepFailure> {
+    let acted = plan.acted(flow.steps.len());
+    let Some(failed) = flow.failed() else {
+        let error = page.error.as_ref()?;
+        return Gone::of(&error.message).map(|gone| gone.failure(acted));
+    };
+    let error = failed.error.as_deref().unwrap_or_default();
+    Some(Gone::of(error).map_or_else(|| step_failure(error, page), |gone| gone.failure(acted)))
 }
 
 /// A browser attempt that did not come to a page: what it ended with. Its
@@ -2932,21 +3020,20 @@ impl PathExecutor {
             Some(failure) if !classification.outcome.is_block() => failure.courtesy,
             _ => courtesy_of(classification.outcome, status),
         };
-        // A flow whose step failed on a page that is no wall did not do
-        // what was asked, whatever the page it stopped on looks like.
-        if job.flow.is_some()
-            && !flow.ok
+        // A wall the flow stopped on is told as one.
+        if let Some(plan) = &job.flow
             && !classification.outcome.is_block()
-            && let Some(failed) = flow.failed()
+            && let Some(stopped) = flow_failure(plan, &flow, &page)
         {
-            let stopped = step_failure(failed.error.as_deref().unwrap_or_default(), &page);
             classification = unanswered(stopped.outcome, stopped.reason);
             classification.retryable = stopped.retryable;
-            classification.evidence.push(format!(
-                "step:{}:{}",
-                failed.index,
-                failed.error.as_deref().unwrap_or_default()
-            ));
+            if let Some(failed) = flow.failed() {
+                classification.evidence.push(format!(
+                    "step:{}:{}",
+                    failed.index,
+                    failed.error.as_deref().unwrap_or_default()
+                ));
+            }
             reason = Some(stopped.reason.to_owned());
             courtesy = stopped.courtesy;
         }

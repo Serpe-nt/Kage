@@ -197,6 +197,16 @@ version's date is the day, in UTC, its tag was made.
 
 ### Fixed
 
+- **A flow whose tab closed is not run a second time (F336).** In Firefox a
+  page can close the tab a flow runs in. Where every step had succeeded by
+  then, the flow ran again, clicks and forms included; where a step was cut
+  short, it ended as that step's failure, mostly with "no element matched
+  within" a time that had not passed. Both end `provider_error` with the new
+  reason `tab_closed`, not tried again and not booked to the site. Where the
+  whole browser ended, the flow is tried again (`browser_ended`) only if it
+  had not yet clicked, typed or done anything else on a page; else it ends
+  with the new reason `flow_interrupted`. The step says what went, and one
+  whose renderer crashed says that.
 - **A flow that ran is not run a second time when the server stops while
   what it came to is written down (F374).** Its steps were ended one by one,
   the first of them without the flow's request: a server that stopped, or a

@@ -3200,10 +3200,13 @@ The release review of the browser side (2026-12-22, the same commits):
 - **F335 (closed, no fault):** where a site really breaks a download off,
   Chrome goes on with its page at once. The review's own test proxy had kept
   the connection open. Looking at it found F389 and F390 in Firefox.
-- **F336 (low, as in 2.1.0):** a flow's step that a closed tab cut short
-  counts as the script's failure and is not tried again. Beside it (by
-  reading): a flow whose steps all succeeded and whose tab closed then is
-  tried again.
+- **F336 (low, fixed after 2.2.0):** a flow's step that a closed tab cut
+  short counted as the script's failure, and a flow whose steps had all
+  succeeded and whose tab closed then ran again. Both end by what went:
+  `tab_closed` is not tried again; `browser_ended` is, where no step had
+  acted on the page, else it is `flow_interrupted` and is not. In Firefox a
+  page can close the flow's tab while it is the first the tab shows; in
+  Chrome none of six ways did (both measured).
 - **F337 (low, fixed after 2.2.0):** the documents behind the code that the
   report lists, the sidecar's idle time in the runbooks and
   `deploy/.env.example`, and ADR 0016's count of the driver's wrapped

@@ -3120,6 +3120,22 @@ is the script's failure (`flow_step_failed`) and is not tried again,
 unless the page did not arrive at all (a timeout, a failed connection). A
 flow in a session is never moved to another persona.
 
+A flow whose tab is gone before it is done ends `provider_error` with the
+reason of that, and nothing is booked to the site, whether a step was cut
+short or every step had succeeded and only the last page could not be read
+(F336). `tab_closed`: the tab closed and its browser had not ended with it,
+as in Firefox a page may close the tab whose first page it is. It is not
+tried again: the page would do the same. (Firefox quits with its last tab, a
+moment later; a sidecar held up just then takes it for the next case.)
+`browser_ended`: the browser ended
+and the tab with it, before the flow had begun a step that acts on its page
+(`click`, `hover`, `type`, `press`, `scroll`, `select`, `back`); it is tried
+again. `flow_interrupted`: the same once such a step had begun, the one cut
+short included; it is not tried again, as what the step sent may not be sent
+twice by itself. The step that was cut short says in its error what went
+(`tab_closed: …`, `browser_ended: …`), not the time it had. A step
+that was done as its tab went (a click that closes it) stays `ok`.
+
 A navigation the last step began (a form it submitted, a link it clicked,
 a `select` whose page goes on by itself) is not waited for beyond what the
 step and the reads of the final page wait, and the flow does not end later
@@ -3273,7 +3289,8 @@ their profiles, and the page that stopped the engine fails alone.
 request fails, and no other persona notices. Most such requests end
 `navigation_failed`. A crash as the load starts can end `aborted`. A crash
 as the request's tab opens ends `internal`, and the context is opened
-again. A flow's wait for an element still runs to its step's limit. The
+again. A flow's wait for an element ends with it, and its step says that the
+renderer crashed (F336). The
 persona's next request takes a fresh tab of the same browser, and cookies
 imported before it still go in. Where Chrome ended with the page, the
 request ends then, and the context is worn (`the browser ended`): the next
@@ -5049,8 +5066,9 @@ flow end in one write, and a flow that is over is not run a second time
 because what it came to was not written down (F374). One taken up again
 with its result stored ends by that result. One without, whose last stored
 attempt nobody would have made again (a success, a step that failed for
-good, an address or a chain of redirects that is refused, a wall that asks
-for a login, a consent or scripts), ends its request as any request with no
+good, a tab that closed, a flow cut off once it had acted (F336), an
+address or a chain of redirects that is refused, a wall that asks for a
+login, a consent or scripts), ends its request as any request with no
 attempt left, as that attempt ended or, after a success, with
 `interrupted`, whatever is left of its retries. Its steps then say no more
 than that: what they did is not known any more, and what they captured is

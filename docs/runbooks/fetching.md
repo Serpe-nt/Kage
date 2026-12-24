@@ -127,9 +127,10 @@ let its page send to another origin: not tried again), `redirect_denied`,
 attempt of level 0 or 1 that stopped at a redirect until the other site's
 `robots.txt` is known), `redirect_scout` (an attempt of level 1 that
 stopped at a redirect to a site whose scout its persona is: another
-persona makes it), `timeout`, and `interrupted`. Neither of the last
-two redirect reasons spends a retry, and neither is the trial of a
-half-open breaker: the site's answer, a redirect, says nothing of its
+persona makes it), `tab_closed`, `browser_ended` and `flow_interrupted` (a
+flow whose tab went away before it was done, `docs/runbooks/api.md`),
+`timeout`, and `interrupted`. Neither of the last two redirect reasons
+spends a retry, and neither is the trial of a half-open breaker: the site's answer, a redirect, says nothing of its
 health. A `POST` stopped either way is never sent again: it ends with
 that reason, and its caller sends it. `proxy_failed`
 counts nothing against the site: no pause after server errors, no
