@@ -244,6 +244,10 @@ version's date is the day, in UTC, its tag was made.
   ended `persona_error`, a failure of the request. It is now
   `store_unavailable` at every level that has a persona, as it is for the
   persona's cookies: not made, and tried again up to three times.
+- **Old results are deleted without reading the whole cache for each
+  (F381).** With half a million cache entries, deleting 500 requests took
+  about 10 s and now takes 0.03 s. Migration 0030 builds the index without
+  holding writes.
 - **A level-0 request keeps its `Content-Type` over a `303` (F358).** Only a
   `POST` that a redirect turns into a `GET` leaves the headers of its body
   behind, as at level 1, and then all four: `Content-Encoding`,

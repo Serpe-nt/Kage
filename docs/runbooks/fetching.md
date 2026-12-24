@@ -394,11 +394,12 @@ beforehand: 0021 has no `IF NOT EXISTS`, and the migration would then fail.
 Later migrations build their indexes with `CONCURRENTLY`, which holds no
 writes (a test of the store checks every migration after 0022). When such a
 build is cut off, the next `migrate` says that the index exists already. Once
-`pg_stat_activity` shows no build any more, drop 0029's with `DROP INDEX
-CONCURRENTLY job_items_open_site_idx` and run `migrate` again; never run two
-at once. An upgrade from 1.x also runs 0014 and 0017, which add a unique
-constraint to `crawl_frontier` and `bandwidth_usage`: those hold reads of the
-table as well while the index is built, one more reason to stop `kage` first.
+`pg_stat_activity` shows no build any more, drop it (0029's with `DROP INDEX
+CONCURRENTLY job_items_open_site_idx`, 0030's with `DROP INDEX CONCURRENTLY
+response_cache_result_idx`) and run `migrate` again; never run two at once. An
+upgrade from 1.x also runs 0014 and 0017, which add a unique constraint to
+`crawl_frontier` and `bandwidth_usage`: those hold reads of the table as well
+while the index is built, one more reason to stop `kage` first.
 
 **Going back.** The older release's `migrate` refuses the newer schema and
 the stack does not start:
