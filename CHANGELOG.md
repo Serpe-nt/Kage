@@ -7,6 +7,14 @@ version's date is the day, in UTC, its tag was made.
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-25
+
+2.2.1 is a patch of 2.2.0, and everyone who runs 2.2.0 should take it. A page
+with very large bodies takes far less memory in the sidecars. What a
+result lacks because of that is listed below. There is no migration and no new
+setting. The sidecars, the Firefox image among them, are built or pulled again
+together with `kage`.
+
 ### Fixed
 
 - **A Firefox persona's page with a very large body no longer takes
@@ -4333,7 +4341,8 @@ M12 that made it, newest first within each kind of change.
   secret is missing. `deploy/.env` gained `KAGE_SIDECAR_TOKEN` and
   `KAGE_MASTER_KEY`; `just setup` adds them to an existing file.
 
-[Unreleased]: https://github.com/Serpe-nt/Kage/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/Serpe-nt/Kage/compare/v2.2.1...HEAD
+[2.2.1]: https://github.com/Serpe-nt/Kage/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/Serpe-nt/Kage/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/Serpe-nt/Kage/compare/v2.0.4...v2.1.0
 [2.0.4]: https://github.com/Serpe-nt/Kage/compare/v2.0.3...v2.0.4
