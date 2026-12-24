@@ -14,32 +14,9 @@ out=/out/qa4/sweep
 # http-03..08, ssrf-02, ssrf-04; those are left out here.
 r1_core() { ls /out/qa1/findings | grep -E '^(api|auth|cli|jobs|sched|secrecy|ssrf|docs)-' | grep -vxE 'api-08|jobs-02'; }
 r2_core() { ls /out/qa2/findings | grep -E '^(flows|http|pool|ssrf|timers)-|^tls-01$|^left-01$' | grep -vxE 'flows-02|http-0[3-8]|ssrf-0[24]'; }
-r3_core() { ls /out/qa3/findings | grep -E '^(api|flows|lock|level0|ops)-'; }
-# Round three's ops-02 and ops-03 start the 2.0.2 release before main: kage
-# and Chromium 2.0.2 from ghcr (container/pull4.sh), Firefox 2.0.2 built from
-# its tree (container/build-202.sh), both before the firewall goes on. Behind
-# it compose asks the registries in vain and the scripts say NOT-REPRODUCED
-# for an old stack that never came up (QA round four, F245): without the
-# images they are not run, and summary.txt says so.
-release_images=(ghcr.io/serpe-nt/kage:2.0.2 ghcr.io/serpe-nt/kage-browser-chromium:2.0.2 kage-browser-firefox:2.0.2)
-needs_release() { # IDS on stdin -> the same, less ops-02 and ops-03 when an image is missing
-    local id image missing=""
-    for image in "${release_images[@]}"; do
-        docker image inspect "${image}" > /dev/null 2>&1 || missing="${missing} ${image}"
-    done
-    while read -r id; do
-        case "${id}" in
-        ops-02 | ops-03)
-            if [ -n "${missing}" ]; then
-                mkdir -p "${out}/r3"
-                echo "${id} NOT-RUN(missing${missing}; pull4.sh and build-202.sh before the firewall) $(date -u +%H:%M:%SZ)" | tee -a "${out}/r3/summary.txt" >&2
-                continue
-            fi
-            ;;
-        esac
-        echo "${id}"
-    done
-}
+# Round three's ops-02 and ops-03 upgraded from the 2.0.2 release; the world
+# that did so is gone.
+r3_core() { ls /out/qa3/findings | grep -E '^(api|flows|lock|level0|ops)-' | grep -vxE 'ops-0[23]'; }
 own_or_other() {
     local dir="$1" want="$2" id
     while read -r id; do
@@ -77,7 +54,7 @@ r3)
     # the wrong reason; that disparity is F235).
     # api-09's second line says `own-stack`, but it adds infra/api/nopool.sh's
     # server beside a stack that is up: it runs on a fresh stack (F245).
-    r3_ids="$(r3_core | needs_release)"
+    r3_ids="$(r3_core)"
     SWEEP_OUT="${out}/r3" SWEEP_FINDINGS=/out/qa3/findings bash /scripts/qa/sweep.sh fresh $({ echo "${r3_ids}" | own_or_other /out/qa3/findings other | grep -vxE 'flows-04|api-09'; echo "${r3_ids}" | grep -x api-09; })
     SWEEP_OUT="${out}/r3" SWEEP_FINDINGS=/out/qa3/findings bash /scripts/qa/sweep.sh alt flows-04 /out/qa3/support/alt/flows-04.sh
     SWEEP_OUT="${out}/r3" SWEEP_FINDINGS=/out/qa3/findings bash /scripts/qa/sweep.sh own $(echo "${r3_ids}" | own_or_other /out/qa3/findings own | grep -vx api-09)
