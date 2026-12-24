@@ -41,13 +41,26 @@ impl SchedulerError {
     /// about the request, and asking again later may succeed (QA round four
     /// lock-01, review of #98).
     pub fn is_store_unreachable(&self) -> bool {
+        self.store().is_some_and(StoreError::is_connection)
+    }
+
+    /// Whether the same write may succeed in a moment: the database could not
+    /// be reached ([`Self::is_store_unreachable`]), and the store is not
+    /// closed for good, as a fenced one is.
+    pub(crate) fn is_store_away(&self) -> bool {
+        self.store()
+            .is_some_and(|error| error.is_connection() && !error.is_closed())
+    }
+
+    /// What the store said, under whatever part of the scheduler met it.
+    const fn store(&self) -> Option<&StoreError> {
         match self {
             Self::Store(store)
             | Self::Pool(PoolError::Store(store))
             | Self::Persona(
                 PersonaError::Store(store) | PersonaError::Pool(PoolError::Store(store)),
-            ) => store.is_connection(),
-            _ => false,
+            ) => Some(store),
+            _ => None,
         }
     }
 

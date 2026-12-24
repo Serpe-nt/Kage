@@ -55,8 +55,14 @@ struct State {
     failing_releases: u32,
     /// How many writes of an attempt fail from now on.
     cut_saves: u32,
+    /// What those writes that fail say, if not that nothing answered.
+    cut_with: Option<fn() -> StoreError>,
     /// Which of the next bookings of an attempt fail.
     cut_bookings: VecDeque<bool>,
+    /// How long each of them takes.
+    slow_bookings: Duration,
+    /// Whether the answer to the next scout taken off is lost.
+    lose_cleared_scout: bool,
     /// While set, an attempt that is not cut is stored only once this says so.
     saving: Option<Arc<Notify>>,
     /// Every exit a site ever had, released or not.
@@ -73,6 +79,16 @@ struct State {
     sessions: Vec<(ApiKeyId, String, PersonaId, DateTime<Utc>)>,
     /// Leases another claim took: a write under one of them is lost.
     lost: Vec<Lease>,
+}
+
+impl State {
+    /// What a write that is to fail says.
+    fn cut(&self) -> StoreError {
+        self.cut_with
+            .map_or(StoreError::Unreachable(Duration::from_secs(30)), |error| {
+                error()
+            })
+    }
 }
 
 /// See the module documentation.
@@ -151,9 +167,31 @@ impl MemoryBackend {
         self.state().cut_bookings = next.iter().copied().collect();
     }
 
-    fn booking(&self) -> Result<(), SchedulerError> {
-        if self.state().cut_bookings.pop_front() == Some(true) {
-            return Err(StoreError::Unreachable(Duration::from_secs(30)).into());
+    /// What the writes say that are to fail as when the database cannot be
+    /// reached.
+    pub fn cut_with(&self, error: fn() -> StoreError) {
+        self.state().cut_with = Some(error);
+    }
+
+    /// Those of [`Self::cut_bookings`] take this long before they fail, as
+    /// behind a locked table.
+    pub fn slow_bookings(&self, wait: Duration) {
+        self.state().slow_bookings = wait;
+    }
+
+    /// The next scout that is taken off a site is, and the answer is lost.
+    pub fn lose_cleared_scout(&self) {
+        self.state().lose_cleared_scout = true;
+    }
+
+    async fn booking(&self) -> Result<(), SchedulerError> {
+        let (cut, wait) = {
+            let mut state = self.state();
+            (state.cut_bookings.pop_front(), state.slow_bookings)
+        };
+        if cut == Some(true) {
+            tokio::time::sleep(wait).await;
+            return Err(self.state().cut().into());
         }
         Ok(())
     }
@@ -394,7 +432,7 @@ impl Backend for MemoryBackend {
         domain: &str,
         at: DateTime<Utc>,
     ) -> Result<(), SchedulerError> {
-        self.booking()?;
+        self.booking().await?;
         self.dispatched(persona, domain, None, at).await.map(drop)
     }
 
@@ -466,7 +504,7 @@ impl Backend for MemoryBackend {
         cooldown: Option<Duration>,
         at: DateTime<Utc>,
     ) -> Result<(), SchedulerError> {
-        self.booking()?;
+        self.booking().await?;
         let cooldown = cooldown.and_then(|cooldown| chrono::Duration::from_std(cooldown).ok());
         self.with_domain_state(persona, domain, |state| {
             state.record_outcome(outcome, at, cooldown);
@@ -480,7 +518,7 @@ impl Backend for MemoryBackend {
         rules: &BreakerRules,
         at: DateTime<Utc>,
     ) -> Result<BreakerChange, SchedulerError> {
-        self.booking()?;
+        self.booking().await?;
         Ok(self
             .state()
             .facts
@@ -539,7 +577,7 @@ impl Backend for MemoryBackend {
             let mut state = self.state();
             if state.cut_saves > 0 {
                 state.cut_saves -= 1;
-                return Err(StoreError::Unreachable(Duration::from_secs(30)).into());
+                return Err(state.cut().into());
             }
             state.saving.clone()
         };
@@ -722,6 +760,9 @@ impl Backend for MemoryBackend {
                         .is_some_and(|state| state.last_request_at.is_some())
             });
             state.taken_off.push((site.to_owned(), persona, read));
+            if std::mem::take(&mut state.lose_cleared_scout) {
+                return Err(state.cut().into());
+            }
         }
         Ok(())
     }
