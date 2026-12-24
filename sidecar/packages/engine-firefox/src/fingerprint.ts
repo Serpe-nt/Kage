@@ -525,7 +525,6 @@ export function documentOf(
       hardware_concurrency: processorsOf(config),
     },
     host_bound: [...HOST_BOUND],
-    inject: 'none',
     generated: generated as unknown as Record<string, unknown>,
   };
 }

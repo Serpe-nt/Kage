@@ -154,7 +154,6 @@ describe('a Chrome that ends as it starts (F285)', () => {
     engine = new ChromiumEngine(
       {
         personasDir: root,
-        allowCrossOsClaims: false,
         gl: 'llvmpipe',
         selftestPages: [],
         log: silentLog,

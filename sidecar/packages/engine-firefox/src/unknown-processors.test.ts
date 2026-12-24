@@ -44,7 +44,6 @@ describe('a processor count the card rule does not know (F303)', () => {
     const engine = new FirefoxEngine(
       {
         personasDir: '/nowhere',
-        allowCrossOsClaims: false,
         gl: 'llvmpipe',
         selftestPages: [],
         log: { ...silentLog, warn },

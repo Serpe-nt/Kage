@@ -20,7 +20,6 @@ import {
   createStubEngine,
   cutBodies,
   headerValue,
-  hintPlatformOf,
   hostOf,
   httpOrigin,
   isOverlong,
@@ -555,7 +554,6 @@ describe('identity marks', () => {
       'linux',
       null,
     ]);
-    expect(hintPlatformOf('macos')).toBe('macOS');
   });
 
   it('reads browser majors', () => {
@@ -589,7 +587,6 @@ describe('fingerprint document', () => {
       hardware_concurrency: 8,
     },
     host_bound: ['device_memory', 'webgl'],
-    inject: 'none',
     generated: { fingerprint: {}, headers: {} },
   };
 
@@ -607,7 +604,6 @@ describe('fingerprint document', () => {
       languages: ['de-DE', 'de', 'en-US', 'en'],
       generator: 'fingerprint-generator@2.1.88',
       seed: SEED,
-      inject: 'none',
     });
   });
 

@@ -32,12 +32,7 @@ import { BrowserProcess } from './browser-process.js';
 import { ChromiumContext, type ChromiumTab } from './context.js';
 import { endCrashedFrames, endWithBrowser, endWithCrash, orBrowserEnd } from './driver-crash.js';
 import { driverClasses, handleDriverPromise, handleDriverPromiseEarly } from './driver-promise.js';
-import {
-  buildInjection,
-  chromeUserAgentOf,
-  generateFingerprint,
-  type Injection,
-} from './fingerprint.js';
+import { chromeUserAgentOf, generateFingerprint, requireLinux } from './fingerprint.js';
 import type { HostFacts } from './host.js';
 import { DRIVER_SWITCHES_LEFT_OUT, cpuListOf, launchPlan } from './launch-plan.js';
 import { PageReader } from './page-reader.js';
@@ -54,16 +49,11 @@ const LAUNCH_TIMEOUT_MS = 60_000;
  * Makes a tab the persona's, before its first navigation so that every
  * document of it gets all of this: the engine's own debugger session on it
  * (log entries and the protocol of responses are read from the browser
- * process and are invisible to pages), the reader's world, and the
- * fingerprint's `User-Agent` and script where the plan injects them. The
- * tab a browser begins with and the fresh tab of a later request (F96) are
- * made alike.
+ * process and are invisible to pages) and the reader's world. The tab a
+ * browser begins with and the fresh tab of a later request (F96) are made
+ * alike.
  */
-async function prepareTab(
-  browser: BrowserContext,
-  page: Page,
-  injection: Injection | null,
-): Promise<ChromiumTab> {
+async function prepareTab(browser: BrowserContext, page: Page): Promise<ChromiumTab> {
   handleDriverPromise(page);
   const session = await browser.newCDPSession(page);
   endWithCrash(session, page);
@@ -71,11 +61,6 @@ async function prepareTab(
   await session.send('Log.enable');
   await session.send('Network.enable');
   const reader = await PageReader.attach(session);
-  if (injection !== null) {
-    await session.send('Emulation.setUserAgentOverride', injection.userAgentOverride);
-    await session.send('Page.enable');
-    await session.send('Page.addScriptToEvaluateOnNewDocument', { source: injection.script });
-  }
   return { page, targetId: targetInfo.targetId, session, reader };
 }
 
@@ -114,10 +99,7 @@ export class ChromiumEngine implements Engine {
           'the chromium engine has one generator: `generator` is for firefox',
         );
       }
-      const document = generateFingerprint(request, {
-        browserVersion: this.host.chromeVersion,
-        allowCrossOsClaims: this.options.allowCrossOsClaims,
-      });
+      const document = generateFingerprint(request, { browserVersion: this.host.chromeVersion });
       return Promise.resolve({ fingerprint: document, summary: summarize(document) });
     } catch (error) {
       return Promise.reject(error instanceof Error ? error : new Error(String(error)));
@@ -152,12 +134,7 @@ export class ChromiumEngine implements Engine {
         `a ${document.engine} fingerprint cannot open a chromium context`,
       );
     }
-    if (document.claimed_os !== 'linux' && !this.options.allowCrossOsClaims) {
-      throw new EngineError(
-        'cross_os_claim_disabled',
-        `the chromium engine claims linux only; this fingerprint claims ${document.claimed_os} (ADR 0009)`,
-      );
-    }
+    requireLinux(document.claimed_os);
     const installed = majorOfVersion(this.host.chromeVersion);
     if (majorOfVersion(document.browser_version) !== installed) {
       throw new EngineError(
@@ -166,7 +143,6 @@ export class ChromiumEngine implements Engine {
       );
     }
     const plan = launchPlan(document, request, { cpus: this.host.cpus, gl: this.options.gl });
-    const injection: Injection | null = plan.inject === 'window' ? buildInjection(document) : null;
     const profileDir = path.join(this.options.personasDir, ...request.profile_dir.split('/'));
     const paths = await prepareProfile(profileDir, plan.preferences);
 
@@ -243,20 +219,18 @@ export class ChromiumEngine implements Engine {
       // navigation; the fresh tab of a later request is made the same way
       // (F96).
       const persistent = browser;
-      const makeTab = (page: Page) => prepareTab(persistent, page, injection);
+      const makeTab = (page: Page) => prepareTab(persistent, page);
       const first = browser.pages()[0] ?? (await started.orEnd(browser.newPage()));
       endCrashedFrames(first);
       const tab = await started.orEnd(makeTab(first));
       const applied: AppliedIdentity = {
         claimed_os: document.claimed_os,
-        user_agent: injection === null ? version.userAgent : injection.userAgentOverride.userAgent,
+        user_agent: version.userAgent,
         screen: document.native.screen,
         timezone: request.timezone,
         languages: [...request.languages],
         hardware_concurrency: plan.cpus.length,
         gl: plan.gl,
-        inject: plan.inject,
-        script_sha256: injection?.sha256 ?? null,
       };
       const context: EngineContext = new ChromiumContext({
         context: browser,
@@ -279,12 +253,7 @@ export class ChromiumEngine implements Engine {
       });
       this.open.add(context);
       this.options.log.info(
-        {
-          persona_id: request.persona_id,
-          display: display.name,
-          cpus: cpuListOf(plan),
-          inject: plan.inject,
-        },
+        { persona_id: request.persona_id, display: display.name, cpus: cpuListOf(plan) },
         'context opened',
       );
       return context;

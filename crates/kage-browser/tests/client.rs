@@ -862,8 +862,8 @@ async fn a_refusal_carries_the_contracts_code_and_status() {
         .await;
     Mock::given(method("POST"))
         .and(path("/v1/personas/generate"))
-        .respond_with(ResponseTemplate::new(422).set_body_json(json!({
-            "code": "cross_os_claim_disabled", "message": "linux only"
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({
+            "code": "browser_major_mismatch", "message": "another Chrome"
         })))
         .mount(&server)
         .await;
@@ -882,14 +882,14 @@ async fn a_refusal_carries_the_contracts_code_and_status() {
     assert_eq!(full.code(), Some(ErrorCode::ContextLimit));
     assert!(full.to_string().contains("context_limit (409)"), "{full}");
 
-    let claim = client
+    let mismatch = client
         .generate_persona(&example::<GeneratePersonaRequest>(
             "GeneratePersonaRequest",
             0,
         ))
         .await
         .unwrap_err();
-    assert_eq!(claim.code(), Some(ErrorCode::CrossOsClaimDisabled));
+    assert_eq!(mismatch.code(), Some(ErrorCode::BrowserMajorMismatch));
 
     // The wrong secret is found out before anything begins.
     server.reset().await;

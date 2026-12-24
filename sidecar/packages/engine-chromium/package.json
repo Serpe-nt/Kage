@@ -28,7 +28,6 @@
     "@kage/contract": "workspace:*",
     "@kage/engine-core": "workspace:*",
     "fingerprint-generator": "2.1.88",
-    "fingerprint-injector": "2.1.88",
     "patchright": "1.63.0"
   }
 }

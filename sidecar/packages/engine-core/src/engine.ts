@@ -143,8 +143,6 @@ export interface Engine {
 export interface EngineOptions {
   /** Root of the personas volume; profile directories live below it. */
   readonly personasDir: string;
-  /** Whether a persona may claim another operating system than the host's. */
-  readonly allowCrossOsClaims: boolean;
   /** Where WebGL comes from. */
   readonly gl: 'none' | 'swiftshader' | 'llvmpipe' | 'host';
   /** Default page set of a self-test: Kage's own pages only. */

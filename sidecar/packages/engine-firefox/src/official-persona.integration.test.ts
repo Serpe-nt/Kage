@@ -213,7 +213,6 @@ beforeAll(async () => {
   root = await mkdtemp(path.join(tmpdir(), 'kage-official-'));
   engine = await createEngine({
     personasDir: path.join(root, 'personas'),
-    allowCrossOsClaims: false,
     gl: 'llvmpipe',
     selftestPages: [],
     log: silentLog,

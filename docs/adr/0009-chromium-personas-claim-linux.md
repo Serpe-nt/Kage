@@ -7,6 +7,11 @@ standing delegation to pick the option best for stealth (consult 1 of 5,
 the chromium rule of spec §6.2 and the chromium rows of the persona mix in
 §6.1.
 
+Changed 2026-12-24 by the owner for 3.0.0: the switch of decision 2 and the
+injection path of decision 3 are gone, and with them `inject`,
+`cross_os_claim_disabled` and `fingerprint-injector`. A chromium persona is
+the Linux it runs on, and any other claim is refused.
+
 ## Context
 
 Spec §6.2 expected the Chromium engine, which runs real Chrome on Linux in a

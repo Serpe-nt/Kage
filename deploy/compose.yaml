@@ -216,8 +216,6 @@ services:
       # A sidecar that stops answering this long ends itself, so that
       # `restart: unless-stopped` starts it again (F103).
       SIDECAR_STALL_MS: ${KAGE_SIDECAR_STALL_MS:-30000}
-      # A chromium persona claims the system it runs on, Linux (docs/adr/0009).
-      SIDECAR_ALLOW_CROSS_OS_CLAIMS: ${KAGE_SIDECAR_ALLOW_CROSS_OS_CLAIMS:-false}
       # Where WebGL comes from: llvmpipe (Mesa's software renderer), or host
       # when a GPU of the host is mapped in (docs/runbooks/engine-chromium.md).
       SIDECAR_GL: ${KAGE_SIDECAR_GL:-llvmpipe}
@@ -253,7 +251,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       SIDECAR_TOKEN: ${KAGE_SIDECAR_TOKEN:?run 'just setup' to create deploy/.env}
       # The same limits and switches as browser-chromium, from the same
-      # variables. There is no cross-OS switch and no GL mode here: Camoufox
+      # variables. There is no GL mode here: Camoufox
       # sets the claimed system inside the browser, and the WebGL names a
       # page reads come from the persona's fingerprint.
       # With `camoufox` the sidecar does not start without that generator's
