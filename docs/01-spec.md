@@ -5091,7 +5091,7 @@ ended it before every item ran. A crawl has no item for a page it never
 asked for. When its deadline came with pages left to read, it ends `failed`
 when no page succeeded, else `partial`, with the `error`
 `expired: waiting`; when it ends for another reason of its own
-(`key_disabled`), the same with that reason (F360).
+(`key_disabled`, `worker_lost`), the same with that reason (F360).
 
 **Acceptance.** `POST /v1/jobs` takes `{ "type": "batch", ... }`,
 `{ "type": "flow", ... }` or `{ "type": "crawl", ... }` (§13; every seed
@@ -5292,7 +5292,18 @@ itself, whatever the job's lease says (F407): behind a lock on `jobs` that
 outlasts the lease, the renewal and a claim wait together, and the claim may
 be let through first. A lease is renewed no longer than its runner lives
 (F427): the job of a runner that panicked is claimed again once the lease ran
-out, as after a server that was lost. Kage drops the pages that runner had
+out, as after a server that was lost. A claim that finds the token of the one
+before it follows a worker that was lost, since a job that is given back (a
+stop, a wait, a write that was cut) has none; the claim counts it in the same
+statement (`jobs.lost_leases`), and an item that ends sets the count to 0. The
+claim that counts five fetches nothing more: what is left of the job fails
+with `worker_lost`, and the job ends as one whose key was disabled does, its
+webhook included (F434); a job that is cancelled or past its deadline ends as
+that instead, unless that costs five more workers. A page that takes its
+server down each time would otherwise be asked for until the job's deadline.
+Whether it was the job's doing nobody can tell, so a server killed five times
+during one long page counts as well, for every job it was working, and so does
+a give-back the database was away for. Kage drops the pages that runner had
 under way, a fetch it carried on included; a browser finishes the step it is
 in, which the next claim's visit may meet. The records of a request (its
 attempts, its result) are not the job's and are written whoever holds
@@ -5438,7 +5449,8 @@ does (F362). An item that ends without its page (cancelled, expired, failed
 before an attempt) ends its request with it, so that
 `GET /v1/results/{id}` answers `200` with what ended it (F109). When the
 database cannot end that request now, an item that was cancelled or expired,
-or whose key is disabled, does not end either: what is under way is finished,
+whose key is disabled or whose job lost its workers (F434), does not end
+either: what is under way is finished,
 and the job's next claim ends both (F383, F391). One whose request has the
 result of its page already, since only the item could not be written, ends by
 that result, whatever ends its job (F393); a result that says the request
@@ -5880,7 +5892,8 @@ session keeps the host it was opened for (`domain`, §5). A job
 keeps its lease (`worker`, the token of the claim that holds it, new for
 every claim, and `lease_until`; §16.6), its deadline, why and until
 when it is paused, the keyed fingerprint of the request its
-`Idempotency-Key` named and the visitors of each of its sites; an item its
+`Idempotency-Key` named, the visitors of each of its sites and how many
+workers in a row it lost (`lost_leases`, migration 0031; §16.6); an item its
 site, the time before which it is not to be taken up, how often it was
 taken up, its outcome and what a flow's step reported. `job_items.request_id`
 is not a foreign key: an item names its request before the request is
@@ -5983,14 +5996,17 @@ open items a job may have). Three kinds of work have limits of their own:
   addresses, but `crawl.max_frontier` has no largest value) 30 s, the end of
   a job's waiting items 10 minutes. The sweeps of audit events and artifact
   rows go in batches, under the 30 s.
-- **A migration** runs, and waits, without any limit.
+- **A migration** runs, and waits, without any limit. 0031 alone bounds its wait
+  for `jobs` itself, whatever `lock_timeout` says: two seconds at a time, and
+  five minutes in all, after which it fails without having changed anything
+  (F434).
 
 An operator sets another limit than the 30 s in `database.url`
 (`?options[statement_timeout]=2min`), and one longer than 10 minutes holds for
 what follows an answer too; there is no key for it. A role's or a database's
 own `statement_timeout` in Postgres does not count, since what the connection
 asks for goes before it; a `lock_timeout` set there or in `database.url` does,
-and ends a wait sooner, a migration's and one after an answer too. A pooler in
+and ends a wait sooner, another migration's and one after an answer too. A pooler in
 front of Postgres is not supported (§16.6: the server's lock needs a session
 of its own): PgBouncer refuses the `options` Kage connects with, the TCP
 keepalives' as well, and told to ignore them it drops the limit without a

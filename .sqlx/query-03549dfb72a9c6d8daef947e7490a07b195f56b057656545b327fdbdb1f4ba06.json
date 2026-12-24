@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs SET lease_until = $3\n             WHERE id = $1 AND worker = $2 AND finished_at IS NULL\n             RETURNING id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,\n                       idempotency_until, origin, webhook_url, webhook_secret, items_total,\n                       items_succeeded, items_failed, items_cancelled, cancel_requested, error,\n                       deadline, paused_until, paused_reason, created_at, started_at, finished_at",
+  "query": "SELECT id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,\n                    idempotency_until, origin, webhook_url, webhook_secret, items_total,\n                    items_succeeded, items_failed, items_cancelled, cancel_requested, error,\n                    deadline, paused_until, paused_reason, created_at, started_at, finished_at,\n                    lost_leases\n             FROM jobs WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -255,13 +255,22 @@
             "name": "finished_at"
           }
         }
+      },
+      {
+        "ordinal": 23,
+        "name": "lost_leases",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "lost_leases"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Uuid",
-        "Timestamptz"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -287,8 +296,9 @@
       true,
       false,
       true,
-      true
+      true,
+      false
     ]
   },
-  "hash": "8873d6652abbd2aee57fab3e58f792b3fd093dcda0dd16e5dcbd2c652a138ab7"
+  "hash": "03549dfb72a9c6d8daef947e7490a07b195f56b057656545b327fdbdb1f4ba06"
 }

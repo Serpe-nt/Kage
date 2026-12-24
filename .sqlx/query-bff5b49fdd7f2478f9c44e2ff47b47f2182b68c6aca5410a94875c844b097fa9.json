@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs\n             SET items_succeeded = items_succeeded + $2, items_failed = items_failed + $3,\n                 items_cancelled = items_cancelled + $4\n             WHERE id = $1\n             RETURNING id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,\n                       idempotency_until, origin, webhook_url, webhook_secret, items_total,\n                       items_succeeded, items_failed, items_cancelled, cancel_requested, error,\n                       deadline, paused_until, paused_reason, created_at, started_at, finished_at",
+  "query": "UPDATE jobs\n             SET items_succeeded = items_succeeded + $2, items_failed = items_failed + $3,\n                 items_cancelled = items_cancelled + $4,\n                 lost_leases = CASE WHEN $2 + $3 + $4 > 0 AND lost_leases < $5 THEN 0\n                                    ELSE lost_leases END\n             WHERE id = $1\n             RETURNING id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,\n                       idempotency_until, origin, webhook_url, webhook_secret, items_total,\n                       items_succeeded, items_failed, items_cancelled, cancel_requested, error,\n                       deadline, paused_until, paused_reason, created_at, started_at, finished_at,\n                       lost_leases",
   "describe": {
     "columns": [
       {
@@ -255,11 +255,23 @@
             "name": "finished_at"
           }
         }
+      },
+      {
+        "ordinal": 23,
+        "name": "lost_leases",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "lost_leases"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "Uuid",
+        "Int4",
         "Int4",
         "Int4",
         "Int4"
@@ -288,8 +300,9 @@
       true,
       false,
       true,
-      true
+      true,
+      false
     ]
   },
-  "hash": "85c31c4da7dea33524f3eefe5c6cfacb909e18d4bf22a7c8cad46cf9878d29dd"
+  "hash": "bff5b49fdd7f2478f9c44e2ff47b47f2182b68c6aca5410a94875c844b097fa9"
 }

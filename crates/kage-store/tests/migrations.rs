@@ -446,6 +446,75 @@ async fn the_upgrade_remembers_the_plain_exits_the_sites_have() {
     assert_eq!(exit, Some(proxy.id));
 }
 
+/// F434: 0031 needs `jobs` to itself for a moment. While another session holds
+/// the table it lets everybody else through, and it is applied once that one is
+/// done.
+#[tokio::test]
+async fn the_column_on_jobs_holds_nobody_up_while_it_waits() {
+    let db = TestDb::migrated().await;
+    let store = &db.store;
+    let key = common::seed_key(store).await;
+    for back in [
+        "ALTER TABLE jobs DROP COLUMN lost_leases",
+        "DELETE FROM _sqlx_migrations WHERE version = 31",
+    ] {
+        sqlx::query(back).execute(store.pool()).await.unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO jobs (id, api_key_id, kind, state, spec, items_total, created_at)
+         VALUES (gen_random_uuid(), $1, 'batch', 'queued', '{}', 1, now())",
+    )
+    .bind(key.id.as_uuid())
+    .execute(store.pool())
+    .await
+    .unwrap();
+
+    // A long read, as a backup's.
+    let mut reader = store.pool().begin().await.unwrap();
+    sqlx::query("SELECT id FROM jobs")
+        .execute(&mut *reader)
+        .await
+        .unwrap();
+    let migrating = tokio::spawn({
+        let store = store.clone();
+        async move { store.migrate().await }
+    });
+    // Each time it is seen to wait, a write of the server's comes after it.
+    for _ in 0..2 {
+        let mut waits = false;
+        for _ in 0..1000 {
+            waits = sqlx::query_scalar(
+                "SELECT count(*) > 0 FROM pg_locks
+                 WHERE NOT granted AND relation = 'jobs'::regclass",
+            )
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+            if waits {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(waits, "the migration does not wait for the reader");
+        let mut writer = store.pool().begin().await.unwrap();
+        sqlx::raw_sql("SET LOCAL lock_timeout = '30s'; UPDATE jobs SET state = 'running'")
+            .execute(&mut *writer)
+            .await
+            .unwrap();
+        writer.commit().await.unwrap();
+    }
+    assert!(!migrating.is_finished());
+    reader.rollback().await.unwrap();
+
+    migrating.await.unwrap().unwrap();
+    assert!(store.migration_status().await.unwrap().is_clean());
+    let lost: Vec<i32> = sqlx::query_scalar("SELECT lost_leases FROM jobs")
+        .fetch_all(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(lost, [0]);
+}
+
 /// The migrations that build an index on a table they did not create
 /// without `CONCURRENTLY`, which holds every write to the table while the
 /// index is built, and every read too for a constraint's index (0014 and

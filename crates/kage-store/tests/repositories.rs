@@ -1831,6 +1831,7 @@ fn job(api_key_id: ApiKeyId, idempotency_key: Option<&str>) -> Job {
         items_succeeded: 0,
         items_failed: 0,
         items_cancelled: 0,
+        lost_leases: 0,
         cancel_requested: false,
         error: None,
         deadline: None,

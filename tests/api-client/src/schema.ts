@@ -579,8 +579,8 @@ export interface paths {
         /**
          * The result of a fetch, by the request's id.
          * @description `200` with the result once the fetch has ended; `202` while it runs.
-         *     A request whose job ended without it (cancelled, expired, interrupted)
-         *     has ended too: `200` with what ended it.
+         *     A request whose job ended without it (cancelled, expired, interrupted, its
+         *     worker lost) has ended too: `200` with what ended it.
          *     What the visit did (`pacing`, `behavior`, `console`, `side_effects`) is
          *     kept with the result and said here as the synchronous answer said it
          *     (F36); `console` when the request asked for it.
@@ -2028,7 +2028,8 @@ export interface components {
              *     a flow had clicked or sent by then is done. Ask for less: fewer steps
              *     that capture, a smaller `xhr.max_bytes`),
              *     `timeout`, `interrupted`
-             *     (the server stopped while the page was being read),
+             *     (the server stopped while the page was being read), `worker_lost`
+             *     (its job lost five workers in a row),
              *     `hop_exit_unavailable` (a level-0 redirect to another site whose own
              *     plain exit could not carry traffic now: the hop was not asked for,
              *     and never from another address) and others.
@@ -2288,7 +2289,8 @@ export interface components {
             crawl: components["schemas"]["CrawlItemView"] | null;
             /**
              * @description Why it failed, or was not attempted: an outcome's name, a reason
-             *     such as `domain_paused` or `cancelled`, or a step's own error.
+             *     such as `domain_paused`, `cancelled` or `worker_lost`, or a step's
+             *     own error.
              */
             error: string | null;
             /**
@@ -2378,8 +2380,9 @@ export interface components {
             deadline: string | null;
             /**
              * @description What ended the job as a whole, when something did: for example
-             *     `key_disabled`, or `expired: waiting` for a crawl whose deadline came
-             *     with pages left to read.
+             *     `key_disabled`, `worker_lost` for a job that lost five workers in a
+             *     row with none of its items ended in between, or `expired: waiting`
+             *     for a crawl whose deadline came with pages left to read.
              */
             error: string | null;
             /**
@@ -5297,7 +5300,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The result; for a request whose job ended without it (cancelled, expired, interrupted), `provider_error` with the item's reason. */
+            /** @description The result; for a request whose job ended without it (cancelled, expired, interrupted, its worker lost), `provider_error` with the item's reason. */
             200: {
                 headers: {
                     [name: string]: unknown;

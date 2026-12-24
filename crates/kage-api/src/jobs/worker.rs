@@ -393,6 +393,10 @@ enum ItemEnd {
 /// Why every open item of a job ends whose key was disabled.
 const KEY_DISABLED: &str = "key_disabled";
 
+/// Why the items of a job fail that lost [`Job::MAX_LOST_LEASES`] workers in a
+/// row (F434).
+const WORKER_LOST: &str = "worker_lost";
+
 /// What an item nobody will attempt any more comes to when its request has a
 /// result already: what that says, though the item could not be written with it
 /// (F393). `None` for a result that says the request was ended with its job, or
@@ -418,7 +422,7 @@ fn came_to(result: FetchRecord, said: &str) -> Option<ItemEnd> {
 /// Whether the reason of a `provider_error` says that a request was ended with
 /// its job.
 fn is_its_jobs(reason: &str) -> bool {
-    [CANCELLED, KEY_DISABLED].contains(&reason) || reason.starts_with("expired: ")
+    [CANCELLED, KEY_DISABLED, WORKER_LOST].contains(&reason) || reason.starts_with("expired: ")
 }
 
 /// What became of the request of a flow that is not run any more.
@@ -2946,15 +2950,32 @@ async fn run_job(
     } else {
         Signal::Run
     });
+    let lost = job.lost_leases;
+    // Nothing of a job that is cancelled or past its deadline is fetched any
+    // more: it ends as that, unless that takes as many workers down again.
+    let now = state.clock().now();
+    let ends = job.cancel_requested || job.deadline.is_some_and(|deadline| deadline <= now);
+    let most = Job::MAX_LOST_LEASES * if ends { 2 } else { 1 };
+    let over = if !key.is_active() {
+        Some(KEY_DISABLED)
+    } else if lost >= most {
+        tracing::error!(job = %id, lost, "a job lost its worker again and again, and none of its items ended in between: it is ended");
+        Some(WORKER_LOST)
+    } else {
+        if lost > 0 {
+            tracing::warn!(job = %id, lost, "a job is taken up that lost its worker and has ended no item since");
+        }
+        None
+    };
     let lease = hold_lease(&work, signal_tx, &worked, stopping);
     let mut runner = Runner::new(work, job, signal);
-    if key.is_active() {
-        Box::pin(runner.run()).await;
-    } else {
-        let ended = runner.fail_all(KEY_DISABLED).await;
+    if let Some(reason) = over {
+        let ended = runner.fail_all(reason).await;
         if let Err(error) = runner.kept(ended) {
-            tracing::warn!(job = %id, %error, "a job of a disabled key could not be ended");
+            tracing::warn!(job = %id, reason, %error, "a job that is worked no more could not be ended");
         }
+    } else {
+        Box::pin(runner.run()).await;
     }
     drop(lease);
 }
@@ -3107,6 +3128,7 @@ pub(crate) async fn carry_on(
         items_succeeded: 0,
         items_failed: 0,
         items_cancelled: 0,
+        lost_leases: 0,
         cancel_requested: false,
         error: None,
         deadline: Some(later(now, config.max_age.get())),

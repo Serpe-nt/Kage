@@ -364,6 +364,15 @@ version's date is the day, in UTC, its tag was made.
   renewed on and on, and the job stood still until the server restarted. It
   is claimed again once the lease (`jobs.lease`) is over now, and goes on
   where it stood.
+- **A job that loses its worker again and again is ended (F434).** A page
+  that took the server or its job's worker down was asked for again after
+  every restart, for up to seven days. After five lost workers in a row with
+  no item ended in between, what is left of the job fails with `worker_lost`,
+  and its webhook goes out. Jobs given back by a stop or a wait do not count;
+  jobs that were running beside the one that took the server down do.
+  Migration 0031 adds one column to `jobs`; it holds nobody up for longer
+  than two seconds, and gives up after five minutes when another session keeps
+  the table (run `migrate` again then).
 - **A long lock on `jobs` no longer has a job worked twice (F407).** When the
   lock lasted longer than `jobs.lease`, the server could claim a job again
   that it was still working, and ask for the pages under way twice. A

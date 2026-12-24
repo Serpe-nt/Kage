@@ -267,7 +267,8 @@ while one is open and no time when none is.
   `jobs.wind_down` and 50 s. Raise both together. A killed process writes
   nothing: its pages are fetched again (a flow from its first step) when
   `jobs.lease` (1 min) has run out, and nothing says they had been asked
-  for.
+  for. A job this happens to five times with none of its items ended in
+  between is ended as `worker_lost` ([api.md](api.md), "A job that waits").
 
 The log says what happened: `the server stops: the pages that are being
 read are finished first` with their number, and a warning with the number
@@ -425,7 +426,12 @@ CONCURRENTLY job_items_open_site_idx`, 0030's with `DROP INDEX CONCURRENTLY
 response_cache_result_idx`) and run `migrate` again; never run two at once. An
 upgrade from 1.x also runs 0014 and 0017, which add a unique constraint to
 `crawl_frontier` and `bandwidth_usage`: those hold reads of the table as well
-while the index is built, one more reason to stop `kage` first.
+while the index is built, one more reason to stop `kage` first. 0031 adds a
+column to `jobs`, at once whatever the table's size, but needs the table to
+itself for that moment. It asks for it two seconds at a time, so that nobody
+waits behind it for longer, and gives up after five minutes when another
+session holds `jobs` all along (a backup, a long statement): nothing is
+changed then, and `migrate` can be run again once that session is done.
 
 **Going back.** The older release's `migrate` refuses the newer schema and
 the stack does not start:

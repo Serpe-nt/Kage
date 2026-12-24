@@ -571,6 +571,7 @@ pub(crate) async fn create(
         items_succeeded: 0,
         items_failed: 0,
         items_cancelled: 0,
+        lost_leases: 0,
         cancel_requested: false,
         error: None,
         deadline: later(config.max_age.get()),

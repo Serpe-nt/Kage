@@ -313,6 +313,14 @@ impl Background {
         Self { stop, tasks }
     }
 
+    /// Ends both where they are, as a server that is killed does.
+    pub async fn kill(self) {
+        for task in self.tasks {
+            task.abort();
+            let _ = task.await;
+        }
+    }
+
     /// Stops both the way a server stops them, and waits until they have.
     pub async fn stop(self) {
         let _ = self.stop.send(true);
