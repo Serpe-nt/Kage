@@ -381,6 +381,27 @@ describe('requests are strict', () => {
     expect(FlowActionSchema.safeParse({ action: 'teleport' }).success).toBe(false);
   });
 
+  it.each([true, false])('presses the keys a page hears (human: %s)', (human) => {
+    const takes = (key: string) =>
+      FlowActionSchema.safeParse({ action: 'press', key, human }).success;
+    const browser = [
+      'F1 F3 F6 F7 F10 F11 F12 ContextMenu Shift+F10 Control+Shift+F6 F10+a Shift+ContextMenu',
+      'Alt AltLeft AltRight Shift+Alt',
+      'Control+Tab Control+Shift+Tab Shift+ControlLeft+Tab ControlOrMeta+Tab',
+    ];
+    for (const key of browser.join(' ').split(' ')) {
+      expect(takes(key), key).toBe(false);
+    }
+    const page = [
+      "F2 F4 F5 F8 F9 Enter Escape Tab Backspace Delete Insert Shift Control AltGraph F 1 ' / + ñ",
+      'ArrowUp ArrowDown ArrowLeft ArrowRight Home End PageUp PageDown',
+      'Shift+Tab Control+A Control++ Alt+ArrowLeft Alt+F4 Alt++',
+    ];
+    for (const key of page.join(' ').split(' ')) {
+      expect(takes(key), key).toBe(true);
+    }
+  });
+
   it('takes the pace of a flow, with or without its two times, and nothing it does not name', () => {
     const base = first('FlowRequest');
     const paced = (pace: unknown) =>
