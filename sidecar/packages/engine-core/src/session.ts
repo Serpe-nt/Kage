@@ -916,15 +916,32 @@ interface AskedDocument {
 const UNLISTED_DOCUMENTS = `more than ${String(MAX_PAGE_DOCUMENTS)} documents while the page was read`;
 /**
  * Stands for an address a result cannot name, being no address itself: in
- * `documents`, so that Kage refuses the page, and in `opened_tabs`.
+ * `documents`, so that Kage refuses the page, and in `opened_tabs`, by
+ * {@link nameable}.
  */
 const OVERLONG_ADDRESS = `an address of more than ${String(MAX_URL_LENGTH)} characters`;
 
-/** An address as a result can name it: one too long only with its fragment, which is never sent, goes without it. */
-const nameable = (address: string): string => {
+/**
+ * The address of a tab as `opened_tabs` can name it: one too long only with
+ * its fragment, which is never sent, goes without it. A longer one is told
+ * of in words that end on its origin, for which Kage counts the site as read
+ * (F414): `led.rs` of `kage-scheduler` reads them, and
+ * `tests/fixtures/opened-tabs.json` holds the two together. The words go
+ * without an origin where that is no site's, or too long itself.
+ */
+export function nameable(address: string): string {
   const named = address.length > MAX_URL_LENGTH ? withoutFragment(address) : address;
-  return named.length > MAX_URL_LENGTH ? OVERLONG_ADDRESS : named;
-};
+  if (named.length <= MAX_URL_LENGTH) {
+    return named;
+  }
+  const url = URL.canParse(named) ? new URL(named) : null;
+  // The origin of a `blob:` address is that of the page that made it: nothing was asked there.
+  if (url === null || !/^https?:$/.test(url.protocol)) {
+    return OVERLONG_ADDRESS;
+  }
+  const at = `${OVERLONG_ADDRESS} at ${url.origin}`;
+  return at.length > MAX_URL_LENGTH ? OVERLONG_ADDRESS : at;
+}
 
 /** Words of the text nodes inside the viewport; a few thousand nodes at most are looked at. */
 const READ_WORDS = `(() => {

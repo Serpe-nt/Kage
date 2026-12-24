@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -18,6 +19,7 @@ import {
   type RedirectHop,
 } from '@kage/contract';
 import { describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import { ArtifactWriter } from './artifacts.js';
 import {
@@ -48,6 +50,7 @@ import {
   READ_LIMIT_MS,
   entriesToGoBack,
   errorPageTarget,
+  nameable,
   plainAddress,
   type DriverPage,
   type DriverRequest,
@@ -3432,12 +3435,37 @@ describe('a tab a flow’s page opens (F184)', () => {
     }
     expect(run.steps.map((step) => step.opened_tabs)).toEqual([
       [],
-      [`an address of more than ${String(MAX_URL_LENGTH)} characters`],
+      [`an address of more than ${String(MAX_URL_LENGTH)} characters at ${site('')}`],
       [],
       // Its fragment is sent to nobody: one too long only with it is named.
       [site('/terms')],
     ]);
     expect(run.final.ok).toBe(true);
+  });
+
+  it('names the origin of an address too long to name, as Kage reads it (F414)', () => {
+    const cases = z
+      .array(z.strictObject({ opened: z.string(), says: z.string(), host: z.string().nullable() }))
+      .parse(
+        JSON.parse(
+          readFileSync(
+            new URL('../../../../tests/fixtures/opened-tabs.json', import.meta.url),
+            'utf8',
+          ),
+        ),
+      );
+    const long = 'x'.repeat(MAX_URL_LENGTH);
+    const words = 'an address of more than 8192 characters';
+    for (const { opened, says } of cases) {
+      expect(nameable(opened + long), opened).toBe(says);
+    }
+    // An origin the words have no room for would break the answer again.
+    const room = MAX_URL_LENGTH - `${words} at https://`.length;
+    const host = (length: number) => `https://${'a'.repeat(length)}`;
+    expect(nameable(`${host(room)}/${long}`)).toHaveLength(MAX_URL_LENGTH);
+    expect(nameable(`${host(room + 1)}/${long}`)).toBe(words);
+    // One that fits is named as it is.
+    expect(nameable(`https://ads.example/${'x'.repeat(8172)}`)).toHaveLength(MAX_URL_LENGTH);
   });
 
   /** A flow of waits, none of which loads a page: one that does counts as focused meanwhile. */

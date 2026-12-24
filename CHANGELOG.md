@@ -529,6 +529,12 @@ version's date is the day, in UTC, its tag was made.
 - **A tab opened at a very long address no longer breaks its flow's answer
   (F293).** `opened_tabs` says in words that such a tab was opened, where its
   address has more than 8192 characters.
+- **A site whose tab had such a long address counts as read (F414).** Nobody
+  knew which site it was, so the persona could go on as the one that asks for
+  that site's `robots.txt`. The words in `opened_tabs` end on the tab's origin
+  now, as in `an address of more than 8192 characters at https://ads.example`,
+  and the API's description says so (F415). Contract 1.17.0: with an older
+  sidecar such a site is still not counted. Upgrade the sidecars with Kage.
 - **In Firefox a file that breaks off ends its request soon after (F389).** A
   visit whose file the site hung up on waited out the request's time and
   ended as `timeout`. It ends as `navigation_failed` now, as in Chrome. A

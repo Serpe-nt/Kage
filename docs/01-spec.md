@@ -1951,7 +1951,7 @@ with NDJSON: one `step` line per finished step as it finishes, then one
 before its first step is an ordinary error answer; a flow that breaks
 after lines were sent ends without its final line.
 
-The contract is at 1.16.0: everything M5 added (1.1.0) is optional in
+The contract is at 1.17.0: everything M5 added (1.1.0) is optional in
 requests and additional in responses, and so is what M9 added (1.2.0: a
 flow's `behavior.pace` and the `paced_ms` of a step, §10.5) and what M10
 added: `behavior.patience_ms` and what the scrolling came to
@@ -2023,7 +2023,9 @@ with an underscore, which the proxy's address may have too
 (`forwarder.advertise`; an IPv6 address there is refused as before, since the
 pinned Firefox finds no proxy at one). A sidecar of before answers `invalid_request` for
 such a host, as it did: the page is read, and its cookies stay with the
-browser.
+browser. F414 names the origin of a tab whose address is too long for
+`opened_tabs` (1.17.0, §10.5); a sidecar of before says only that there was
+one, and Kage counts no site for it.
 
 A breaking change of the contract needs a new major of the contract
 version; `just contract-check` compares the committed document with the
@@ -2948,8 +2950,12 @@ focus while no tab is reported yet is given 1.5 s for the report, since a
 driver reports a tab once its first document has come. The step during
 which the browser reported the tab names it in its result (`opened_tabs`,
 the address the tab was loading, in the sidecar's step event and the
-public job item's `step`; one longer than 8192 characters without its
-fragment is told of in words that are no address, as in `documents`, F293); nothing of the tab is captured, its requests are
+public job item's `step`). One longer than 8192 characters without its
+fragment is told of in words that are no address and end on its origin
+(F293, F414):
+`an address of more than 8192 characters at https://ads.example`. The words
+go without an origin where the address is neither `http` nor `https`, or its
+origin leaves no room for them. Nothing of the tab is captured, its requests are
 no part of the flow's capture, and the page the flow ended on is the
 flow's own. Every such tab is closed when the flow ends, before the flow is
 reported done, whether it succeeded or not. A tab a page opens while no
@@ -4322,7 +4328,8 @@ never fetch what the file disallows, keep to its `Crawl-delay`).
     persona is: the persona has read that site then, and is its scout no
     more from that moment (D46). The same holds for a flow, whichever step
     sent its tab there, and for a tab its page opened, answered or not (the
-    sidecar does not say); a site a step names is the flow's own, and its
+    sidecar does not say), also one whose address was too long to name, by
+    its origin (F414); a site a step names is the flow's own, and its
     scout runs no such flow. A server that goes away before this is written
     down leaves it to the claim that takes the request up again or ends it,
     from what is stored of the attempt, and the page is counted once

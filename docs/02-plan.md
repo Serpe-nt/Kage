@@ -3477,10 +3477,14 @@ What the lanes found beside their work (2026-12-23):
   take it out is something a site can see as well.
 - **F413 (low, measured beside F390):** in Firefox a flow's click on a
   `mailto:` link opens the browser's own chooser, and the next step fails.
-- **F414 (low, by reading):** the site of an opened tab whose address is too
-  long to be named (F293) is not counted as read (D46).
-- **F415 (low, documents):** the contract's descriptions of `opened_tabs` say
-  "addresses" only, though such a tab is told of in words.
+- **F414 (low, by reading, fixed after 2.2.0):** the site of an opened tab
+  whose address has more than 8192 characters was not counted as read: the
+  words in its place (F293) named no site, and the persona could go on as the
+  scout of that site's `robots.txt` (D46). The words end on the tab's origin
+  now, and Kage counts that site (contract 1.17.0).
+- **F415 (low, documents, fixed after 2.2.0):** the descriptions of
+  `opened_tabs`, in the sidecar's contract and in the API's, spoke of
+  addresses only, not of the words.
 - **F416 (medium, fixed after 2.2.0):** where the database cut the write of
   one item, a batch or a crawl stopped at once and dropped its other pages
   under way, whose sites were asked again when the job went on. They are

@@ -333,9 +333,14 @@ pub(crate) struct StepView {
     /// Why it failed.
     pub(crate) error: Option<String>,
     /// The addresses of the tabs the flow's page opened while the step ran
-    /// (a link with `target=_blank`, a window a click opened). Such a tab
-    /// is the flow's: no later step acts on it, nothing of it is captured,
-    /// and it is closed when the flow ends. Empty when the step opened none.
+    /// (a link with `target=_blank`, a window a click opened). One of more
+    /// than 8192 characters goes without its fragment; where it is still
+    /// longer, words that are no address stand in its place, with its origin
+    /// where it is an `http` or `https` one that leaves room for it:
+    /// `an address of more than 8192 characters at https://ads.example`.
+    /// Such a tab is the flow's: no later step acts on it, nothing of it is
+    /// captured, and it is closed when the flow ends. Empty when the step
+    /// opened none.
     pub(crate) opened_tabs: Vec<String>,
 }
 

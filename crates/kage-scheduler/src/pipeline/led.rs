@@ -32,6 +32,11 @@ use crate::executor::{AttemptOutput, REDIRECT_DENIED, REDIRECT_SCOUT, same_page}
 /// The reason of an attempt whose chain was too long: nothing of it is kept.
 const TOO_MANY_REDIRECTS: &str = "too_many_redirects";
 
+/// What the sidecar says of an opened tab whose address is too long to name,
+/// before the tab's origin (F414): `nameable` of its `session.ts` makes the
+/// words, and `tests/fixtures/opened-tabs.json` holds the two together.
+const OVERLONG_AT: &str = "an address of more than 8192 characters at ";
+
 /// A host a page was read of, and its site.
 type Elsewhere = (String, String);
 
@@ -208,11 +213,22 @@ fn read_by_flow(output: &AttemptOutput, start: &Url) -> Vec<Url> {
         read.extend(read_of_page(page));
     }
     let tabs = steps().flat_map(|step| &step.opened_tabs);
-    read.extend(
-        tabs.filter_map(|url| Url::parse(url).ok())
-            .filter(|url| matches!(url.scheme(), "http" | "https")),
-    );
+    read.extend(tabs.filter_map(|said| opened_at(said)));
     read
+}
+
+/// Where a tab was opened, by what the sidecar says of it: its address, or
+/// the origin at the end of [`OVERLONG_AT`]. `None` where that is no
+/// site's, and for words that name no origin or more than one: whose site
+/// it was is not known then.
+fn opened_at(said: &str) -> Option<Url> {
+    let url = match said.strip_prefix(OVERLONG_AT) {
+        Some(origin) => Url::parse(origin)
+            .ok()
+            .filter(|url| url.origin().ascii_serialization() == origin)?,
+        None => Url::parse(said).ok()?,
+    };
+    matches!(url.scheme(), "http" | "https").then_some(url)
 }
 
 /// The addresses of a page a flow's tab showed that answered.
@@ -224,4 +240,62 @@ fn read_of_page(page: &PageResult) -> Vec<Url> {
         .filter(|url| matches!(url.scheme(), "http" | "https"))
         .filter(|url| !silent.iter().any(|silent| same_page(silent, url)))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    use super::{OVERLONG_AT, host_of, opened_at};
+
+    #[test]
+    fn a_tab_too_long_to_name_was_opened_at_the_origin_the_sidecar_says() {
+        let cases: Vec<Value> = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/opened-tabs.json"
+        )))
+        .unwrap();
+        assert_ne!(cases.len(), 0);
+        for case in &cases {
+            let said = case["says"].as_str().unwrap();
+            let host = opened_at(said).as_ref().map(host_of);
+            assert_eq!(host.as_deref(), case["host"].as_str(), "{said}");
+        }
+    }
+
+    #[test]
+    fn what_only_looks_like_it_names_no_site() {
+        for rest in [
+            "",
+            "ads.example",
+            "https://",
+            "https://ads.example/",
+            "https://ads.example/page",
+            "https://ads.example?page",
+            "https://ads.example:443",
+            "https://someone@ads.example",
+            "https://Ads.Example",
+            " https://ads.example",
+            "https://ads.example ",
+            "https://ads.example at https://other.example",
+            "https://ads.example/ at https://other.example",
+            "ftp://ads.example",
+            "ws://ads.example",
+            "blob:https://ads.example",
+            "null",
+        ] {
+            assert_eq!(opened_at(&format!("{OVERLONG_AT}{rest}")), None, "{rest}");
+        }
+        // Only at the start.
+        for said in [
+            format!("{OVERLONG_AT}{OVERLONG_AT}https://ads.example"),
+            format!(" {OVERLONG_AT}https://ads.example"),
+            "about:blank".to_owned(),
+        ] {
+            assert_eq!(opened_at(&said), None, "{said}");
+        }
+        // An address is read as ever.
+        let page = "https://ads.example/page";
+        assert_eq!(opened_at(page).unwrap().as_str(), page);
+    }
 }

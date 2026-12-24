@@ -146,7 +146,8 @@ pub struct FlowStep {
     /// What an `extract`, `screenshot` or `pdf` step captured.
     pub capture: Option<Box<PageResult>>,
     /// The addresses of the tabs the flow's page opened while the step ran
-    /// (F184): the flow's, kept behind its page and closed with it.
+    /// (F184): the flow's, kept behind its page and closed with it. One too
+    /// long to name is told of in words, with its origin (F414).
     pub opened_tabs: Vec<String>,
 }
 
