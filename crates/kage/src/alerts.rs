@@ -27,8 +27,8 @@ pub(crate) fn subject_of(kind: AlertKind) -> SubjectKind {
         // (`Alert::about_persona`).
         | AlertKind::HttpSelftestFailed => SubjectKind::Proxy,
         AlertKind::BrowserSelftestFailed => SubjectKind::Persona,
-        // The pool as a whole, the provider account and the host. Kinds
-        // added by later milestones land here too until they are mapped.
+        // The pool as a whole, the provider account and the host. A kind
+        // that is not mapped above lands here too.
         _ => SubjectKind::System,
     }
 }

@@ -26,7 +26,7 @@
 //!   `<-loopback>`, which takes that exception away: loopback names and
 //!   addresses go to the proxy like every other host (its integration tests
 //!   show a redirect to `127.0.0.1` arriving at the proxy). The Firefox
-//!   engine must do the equivalent (M5).
+//!   engine sets `network.proxy.allow_hijacking_localhost` for the same.
 //! - The chain is checked after the navigation with these same functions.
 //!   The check lives next to them, in `kage_browser::ssrf::check_chain`,
 //!   and not in the sidecar: the rules, the configured exceptions

@@ -61,9 +61,8 @@ pub enum PacingError {
 /// Parameters of a log-normal distribution of durations, in milliseconds.
 ///
 /// The parameters are a plain value, and sampling takes them together with
-/// a random stream, so whoever resolves a profile for a persona can adjust
-/// them first. That is the hook for per-persona variation: the persona
-/// manager (milestones M6 and M7) is meant to scale `median` and `p95` by a
+/// a random stream, so whoever resolves a profile for a persona adjusts
+/// them first: [`PacingProfile::for_persona`] scales `median` and `p95` by a
 /// fixed factor drawn once from the persona's seed, roughly in
 /// `[0.8, 1.25]`, so that twenty personas do not share one identical gap
 /// distribution, which would correlate them with each other.
