@@ -827,7 +827,8 @@ One message from the browser to the sidecar has a limit, 64 MiB
 for an event and 192 MiB for the answer to a command
 (`engine-core/src/driver-pipe.ts`, shared with Chromium): a browser that
 writes a longer one is ended, and the next request starts it again
-(`engine-chromium.md` has the log line).
+(`engine-chromium.md` has the log line, and the limit of all browsers'
+messages together).
 
 ## Camoufox's own calls
 

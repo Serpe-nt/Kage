@@ -23,6 +23,11 @@ version's date is the day, in UTC, its tag was made.
   (`raw_body: null`, or `bytes: null` for a script's answer); the
   sidecar's log says so. The page and everything else of the result are as
   before.
+- **Large messages of several browsers at the same time no longer add up
+  without end.** One message was limited to 192 MiB, but every browser of a
+  sidecar could have one under way. Once they have 192 MB together, only the
+  longest is read on, in either engine, and the others wait for it; nothing
+  is lost.
 
 ## [2.2.0] - 2026-12-23
 
