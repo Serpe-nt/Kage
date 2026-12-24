@@ -192,6 +192,13 @@ version's date is the day, in UTC, its tag was made.
   did is not known any more. A flow that was still running when its server
   went away, or whose attempt could not be written because the database could
   not be reached, is begun again, as before.
+- **A job does not end without its webhook event (F364).** The job's end was
+  written first and the `job.completed` or `job.failed` it owes after it: a
+  server that stopped between the two, or a second write that failed, left an
+  ended job whose receiver was never told. Both are one transaction now. While
+  the event cannot be stored the job has not ended, and its next claims try
+  again to end and report it. A flow that failed as a whole keeps the error it
+  failed for when its end has to be tried again.
 - **A database that stops answering no longer holds level 1 up without end
   (F359).** The wait for a connection was bounded
   (`database.connect_timeout`), a statement already sent was not: a

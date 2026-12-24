@@ -1469,7 +1469,7 @@ impl Runner {
         outcome: Option<Outcome>,
         error: Option<String>,
     ) -> Result<(), StoreError> {
-        self.finish_items(&[self.over(item, state, outcome, error)])
+        self.finish_items(&[self.over(item, state, outcome, error)], None)
             .await
     }
 
@@ -1490,12 +1490,12 @@ impl Runner {
     }
 
     /// Writes the ends of items ([`Self::over`]) in one write: all of them
-    /// or none (F374).
-    async fn finish_items(&self, items: &[JobItem]) -> Result<(), StoreError> {
+    /// or none (F374), with why the job failed as a whole, when it did.
+    async fn finish_items(&self, items: &[JobItem], why: Option<&str>) -> Result<(), StoreError> {
         let job = self
             .store()
             .job_items()
-            .finish_all(self.lease(), items)
+            .finish_all(self.lease(), items, why)
             .await?;
         // Counted once it is written: an end the lease refused is the new
         // holder's to count (review of #113).
@@ -1511,9 +1511,11 @@ impl Runner {
         if stored_progress(&job.spec).is_none() {
             return Ok(());
         }
-        // The job's progress is told as if they had ended one by one.
+        // The job's progress is told as if they had ended one by one; what
+        // it failed for is its end's to say.
         for done in 1..=items.len() {
             let mut then = job.clone();
+            then.error = None;
             for later in items.iter().skip(done) {
                 let tally = Tally::of(later.state);
                 then.items_succeeded = then.items_succeeded.saturating_sub(tally.succeeded);
@@ -1543,6 +1545,9 @@ impl Runner {
         let Some(job) = self.store().jobs().get(self.job.id).await? else {
             return Ok(());
         };
+        // Written with the items of a flow that failed as a whole, by a
+        // claim that could not end the job (F364).
+        let error = error.or(job.error.as_deref());
         let state = match (forced, job.final_state()) {
             (Some(forced), _) => forced,
             _ if error.is_some() && job.items_succeeded == 0 => JobState::Failed,
@@ -1552,10 +1557,13 @@ impl Runner {
             (None, state) => state,
         };
         let now = self.now();
+        let crawl = webhook::crawl_of(self.store(), &job).await?;
         let ended = self
             .store()
             .jobs()
-            .finish(self.lease(), state, error, crate::stored(now))
+            .finish_and_tell(self.lease(), state, error, crate::stored(now), |ended| {
+                webhook::delivery(ended, crawl, webhook::end_event(ended), now)
+            })
             .await?;
         metrics::counter!(
             "kage_jobs_finished_total",
@@ -1572,7 +1580,7 @@ impl Runner {
             cancelled = ended.items_cancelled,
             "a job has ended"
         );
-        if webhook::enqueue(self.store(), &ended, webhook::end_event(&ended), now).await? {
+        if ended.webhook_url.is_some() {
             self.hub().wake_sender();
         }
         Ok(())
@@ -2240,7 +2248,7 @@ impl Runner {
                         self.over(item, JobItemState::Failed, None, Some(why))
                     })
                     .collect();
-                self.finish_items(&left).await?;
+                self.finish_items(&left, None).await?;
                 self.finalize(None).await?;
                 return Ok(());
             }
@@ -2320,7 +2328,7 @@ impl Runner {
                             ends.push(self.over(item, JobItemState::Failed, None, Some(why)));
                         }
                     }
-                    self.finish_items(&ends).await?;
+                    self.finish_items(&ends, None).await?;
                     self.finalize(None).await?;
                     return Ok(());
                 }
@@ -2333,7 +2341,7 @@ impl Runner {
                             self.over(item, JobItemState::Failed, outcome, Some(error.clone()))
                         })
                         .collect();
-                    self.finish_items(&ends).await?;
+                    self.finish_items(&ends, Some(&error)).await?;
                     self.finalize(Some(&error)).await?;
                     return Ok(());
                 }
@@ -2383,7 +2391,7 @@ impl Runner {
             .into_iter()
             .map(|item| self.over(item, state, None, Some(reason.to_owned())))
             .collect();
-        self.finish_items(&ends).await?;
+        self.finish_items(&ends, None).await?;
         self.finalize(None).await?;
         Ok(())
     }
@@ -2555,7 +2563,7 @@ impl Runner {
             let error = step.error.clone().filter(|_| !step.ok);
             ends.push(self.over(item, state, outcome, error));
         }
-        Ok(self.finish_items(&ends).await?)
+        Ok(self.finish_items(&ends, None).await?)
     }
 }
 

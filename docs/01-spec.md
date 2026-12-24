@@ -5160,9 +5160,13 @@ may resolve to a private or loopback address; link-local, metadata and
 multicast addresses are refused for everyone.
 
 Events: `job.completed` or `job.failed` when the job ends, and
-`job.progress` whenever `progress_every` more items are over. The body is
-thin: `{ id, type, created_at, job }` with the job as `GET /v1/jobs/{id}`
-shows it to its key, and nothing of items, URLs, personas or proxies.
+`job.progress` whenever `progress_every` more items are over. The end of a
+job and its event are stored in one transaction (F364): while the event
+cannot be stored the job has not ended, whatever its items say, and waits
+like a job whose run failed inside (F362); every claim tries again to end
+and report it. The body is thin:
+`{ id, type, created_at, job }` with the job as `GET /v1/jobs/{id}` shows
+it to its key, and nothing of items, URLs, personas or proxies.
 `X-Kage-Signature: sha256=<hex>` is the HMAC-SHA-256, under the job's
 secret, of `<X-Kage-Timestamp>.<body>` (the timestamp in Unix seconds, the
 body exactly as sent); `X-Kage-Event` names the event and
