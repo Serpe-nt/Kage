@@ -61,8 +61,8 @@ use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use kage_browser::contract::{
     BehaviorMode, BehaviorOptions, CaptureOptions, ConsentAnswer, ConsentOptions, ConsentPlatform,
-    ConsentText, DwellMode, Entry, EntryFallback, EntryOutcome, EntryStrategy, FlowAction,
-    FlowBehavior, FlowEvent, FlowPace, FlowRequest, NavigateRequest, PageResult, Wait, WaitUntil,
+    ConsentText, DwellMode, Entry, EntryOutcome, FlowAction, FlowBehavior, FlowEvent, FlowPace,
+    FlowRequest, NavigateRequest, PageResult, Wait, WaitUntil,
 };
 use kage_browser::ssrf::DeniedHop;
 use kage_browser::{BrowserError, Navigation, SidecarClient, navigation_bound, ssrf};
@@ -73,9 +73,7 @@ use kage_core::ids::{PersonaId, ProxyId, RequestId};
 use kage_core::outcome::Outcome;
 use kage_core::pacing::Lognormal;
 use kage_core::persona::{dwell, pacing_factor};
-use kage_core::policy::{
-    CONSENT_TEXT_ID, ConsentDialogs, ConsentPolicy, EffectivePolicy, RefererStrategy,
-};
+use kage_core::policy::{CONSENT_TEXT_ID, ConsentDialogs, ConsentPolicy, EffectivePolicy};
 use kage_core::schedule::politeness::Courtesy;
 use kage_core::seed::Seed;
 use kage_core::ssrf::{SsrfDenial, SsrfPolicy, check_url};
@@ -490,8 +488,6 @@ pub struct BehaviorWish {
     pub scroll_depth: Option<f64>,
     /// The median of the time spent on the page after it loaded.
     pub dwell: Option<Duration>,
-    /// How the page is arrived at.
-    pub referer_strategy: Option<RefererStrategy>,
 }
 
 impl BehaviorWish {
@@ -505,8 +501,7 @@ impl BehaviorWish {
 /// been reading (a crawl's next page, spec §13).
 ///
 /// Nothing of it is forged: a link is followed only from a page that
-/// holds it, and a policy whose `referer_strategy` is `none` types every
-/// address.
+/// holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Arrival {
     /// Nothing the persona has been reading leads to the page: its address
@@ -560,8 +555,6 @@ pub struct BehaviorApplied {
     /// this attempt from its seed, at the persona's pace (follow-up F44).
     /// `None` for a flow, which scrolls where its steps say.
     pub patience: Option<Duration>,
-    /// How the page is arrived at.
-    pub referer_strategy: RefererStrategy,
     /// The seed of the attempt, from which all of it was drawn.
     pub seed: Seed,
 }
@@ -1134,23 +1127,12 @@ pub fn still_behavior(
     let (mode, entry) = match link {
         // A click is the hand's: the one way of reaching a page that
         // sends input at this level.
-        Some((from, max_backs)) if policy.referer_strategy != RefererStrategy::None => {
-            (BehaviorMode::Human, entry_from(from, max_backs))
-        }
-        _ => (
-            BehaviorMode::Still,
-            Entry {
-                fallback: None,
-                from_open_page: None,
-                from_url: None,
-                max_backs: None,
-                strategy: EntryStrategy::Direct,
-            },
-        ),
+        Some((from, max_backs)) => (BehaviorMode::Human, Some(entry_from(from, max_backs))),
+        None => (BehaviorMode::Still, None),
     };
     let options = BehaviorOptions {
         dwell: Some(DwellMode::Fixed),
-        entry: Some(entry),
+        entry,
         mode: Some(mode),
         patience_ms: None,
         scroll_depth: None,
@@ -1166,7 +1148,6 @@ pub fn still_behavior(
         scroll_depth: None,
         dwell: Some(dwell),
         patience: None,
-        referer_strategy: RefererStrategy::Direct,
         seed: *seed,
     };
     (options, applied)
@@ -1237,10 +1218,6 @@ pub fn behavior_for(
     let dwell = wish
         .and_then(|wish| wish.dwell)
         .map(|median| draw_dwell(median, policy.min_dwell.get(), seed));
-    let referer_strategy = arrives_as(
-        wish.and_then(|wish| wish.referer_strategy)
-            .unwrap_or(policy.referer_strategy),
-    );
     let patience = browser.patience.draw(pace, seed);
     let options = BehaviorOptions {
         dwell: Some(if dwell.is_some() {
@@ -1248,16 +1225,7 @@ pub fn behavior_for(
         } else {
             DwellMode::Human
         }),
-        entry: Some(Entry {
-            fallback: None,
-            from_open_page: None,
-            from_url: None,
-            max_backs: None,
-            strategy: match referer_strategy {
-                RefererStrategy::None => EntryStrategy::None,
-                RefererStrategy::Direct | RefererStrategy::SearchEngine => EntryStrategy::Direct,
-            },
-        }),
+        entry: None,
         mode: Some(BehaviorMode::Human),
         patience_ms: u64::try_from(patience.as_millis()).ok(),
         scroll_depth,
@@ -1271,7 +1239,6 @@ pub fn behavior_for(
         scroll_depth,
         dwell,
         patience: Some(patience),
-        referer_strategy,
         seed: *seed,
     };
     (options, applied)
@@ -1372,29 +1339,14 @@ pub(crate) fn note_consent_asked(
     }
 }
 
-/// How a visit arrives under the strategy a policy or a request names. A
-/// search entry needs a results page built from a template, and none can be
-/// configured yet (`policies/domains.yaml`): the visit is typed, and what
-/// applied says so, never `search_engine` for a visit no results page led
-/// to (F143).
-const fn arrives_as(strategy: RefererStrategy) -> RefererStrategy {
-    match strategy {
-        RefererStrategy::SearchEngine => RefererStrategy::Direct,
-        other => other,
-    }
-}
-
 /// The entry of a navigation that arrives from a page the persona has been
 /// reading (`from`): the link there is clicked, on the open page or after
 /// going back to it, at most `max_backs` entries; when the tab does not
 /// hold the page or the page does not hold the link, the address is typed.
 fn entry_from(from: &Url, max_backs: u32) -> Entry {
     Entry {
-        fallback: Some(EntryFallback::None),
-        from_open_page: Some(true),
-        from_url: Some(from.to_string()),
-        max_backs: Some(u64::from(max_backs)),
-        strategy: EntryStrategy::Link,
+        from_url: from.to_string(),
+        max_backs: u64::from(max_backs),
     }
 }
 
@@ -1459,22 +1411,14 @@ fn reached_of(page: &PageResult) -> Reached {
         .as_ref()
         .and_then(|behavior| behavior.entry.as_ref());
     match entry {
-        Some(entry)
-            if entry.outcome == EntryOutcome::Arrived
-                && matches!(
-                    entry.strategy,
-                    EntryStrategy::Link | EntryStrategy::SearchEngine
-                ) =>
-        {
-            Reached::Link {
-                backs: Some(
-                    entry
-                        .backs
-                        .and_then(|backs| u32::try_from(backs).ok())
-                        .unwrap_or(0),
-                ),
-            }
-        }
+        Some(entry) if entry.outcome == EntryOutcome::Arrived => Reached::Link {
+            backs: Some(
+                entry
+                    .backs
+                    .and_then(|backs| u32::try_from(backs).ok())
+                    .unwrap_or(0),
+            ),
+        },
         _ => Reached::Typed,
     }
 }
@@ -1487,8 +1431,7 @@ fn reached_of(page: &PageResult) -> Reached {
 /// above the policy's `min_dwell` ([`dwell::draw`]): the sidecar's human
 /// dwell knows no floor, and 19 of the first field round's 439 were
 /// shorter than the policy's two seconds (follow-up F59). An attempt with
-/// an [`Arrival`] clicks its way there, unless the entry in force is
-/// `none`.
+/// an [`Arrival::Link`] clicks its way there.
 pub fn navigation_for(
     job: &AttemptJob,
     browser: &BrowserConfig,
@@ -1507,11 +1450,7 @@ pub fn navigation_for(
             pacing_factor(&job.persona.seed),
             job.behavior.as_ref(),
         );
-        if let Some((from, max_backs)) = link
-            && applied.referer_strategy != RefererStrategy::None
-        {
-            behavior.entry = Some(entry_from(from, max_backs));
-        }
+        behavior.entry = link.map(|(from, max_backs)| entry_from(from, max_backs));
         behavior.consent.clone_from(&job.consent);
         (behavior, applied)
     };
@@ -1598,7 +1537,6 @@ pub fn flow_for(
         scroll_depth: None,
         dwell: paced,
         patience: None,
-        referer_strategy: RefererStrategy::Direct,
         seed: job.seed,
     };
     (request, applied)
@@ -2634,10 +2572,7 @@ impl PathExecutor {
             .iter()
             .any(|(name, _)| name.eq_ignore_ascii_case("referer"));
         let mut reached = Reached::Typed;
-        if !job.starts_visit
-            && !has_referer
-            && arrives_as(job.policy.referer_strategy) == RefererStrategy::Direct
-        {
+        if !job.starts_visit && !has_referer {
             // A later page of a visit arrives from a page before it: the
             // one that holds the link to it when the attempt names one,
             // else the last one read.
@@ -3377,14 +3312,12 @@ mod tests {
     use std::time::Duration;
 
     use async_trait::async_trait;
-    use kage_browser::contract::{
-        DwellMode, EXAMPLES_JSON, EntryFallback, EntryStrategy, PageResult,
-    };
+    use kage_browser::contract::{DwellMode, EXAMPLES_JSON, PageResult};
     use kage_core::classifier::SignatureSet;
     use kage_core::config::BrowserConfig;
     use kage_core::domain::{Header, Timing};
     use kage_core::outcome::Outcome;
-    use kage_core::policy::{DomainPolicies, EffectivePolicy, RefererStrategy};
+    use kage_core::policy::{DomainPolicies, EffectivePolicy};
     use kage_core::schedule::politeness::Courtesy;
     use kage_core::seed::Seed;
     use kage_core::ssrf::{SsrfDenial, SsrfPolicy};
@@ -4695,29 +4628,6 @@ mod tests {
         );
     }
 
-    /// QA round one's policy-10 (F143): a policy that names the search
-    /// engine strategy, which no results page can serve yet, gets a typed
-    /// visit, and what applied says `direct`, never `search_engine`.
-    #[test]
-    fn a_search_entry_that_cannot_be_made_is_typed_and_says_so() {
-        let browser = BrowserConfig::default();
-        let seed = Seed::from_u64(5);
-        let searched = policy("domains:\n  example.org: { referer_strategy: search_engine }\n");
-        assert_eq!(searched.referer_strategy, RefererStrategy::SearchEngine);
-        let (behavior, applied) = behavior_for(&searched, &browser, &seed, 1.0, None);
-        assert_eq!(behavior.entry.unwrap().strategy, EntryStrategy::Direct);
-        assert_eq!(applied.referer_strategy, RefererStrategy::Direct);
-        // The other strategies are what they say.
-        assert_eq!(
-            super::arrives_as(RefererStrategy::None),
-            RefererStrategy::None
-        );
-        assert_eq!(
-            super::arrives_as(RefererStrategy::Direct),
-            RefererStrategy::Direct
-        );
-    }
-
     #[test]
     fn a_browser_render_asks_for_human_behavior() {
         let browser = BrowserConfig::default();
@@ -4728,15 +4638,12 @@ mod tests {
         assert_eq!(behavior.dwell, Some(DwellMode::Human));
         assert_eq!(behavior.wander, Some(true));
         assert_eq!(behavior.seed.as_deref(), Some(seed.to_string().as_str()));
-        let entry = behavior.entry.clone().unwrap();
-        assert_eq!(entry.strategy, EntryStrategy::Direct);
-        assert_eq!((entry.from_url, entry.fallback), (None, None));
-        assert_eq!((entry.from_open_page, entry.max_backs), (None, None));
+        // The address is typed.
+        assert_eq!(behavior.entry, None);
         // What was asked for is what is reported, and it was the policy's.
         assert!(!applied.from_request && !applied.request_ignored);
         assert_eq!(applied.scroll_depth, behavior.scroll_depth);
         assert_eq!(applied.dwell, None);
-        assert_eq!(applied.referer_strategy, RefererStrategy::Direct);
         assert_eq!(applied.seed, seed);
         // The same seed scrolls as deep every time; other seeds cover the
         // range and never leave it.
@@ -4756,26 +4663,6 @@ mod tests {
         assert!(depths.iter().any(|depth| *depth < 0.63));
         assert!(depths.iter().any(|depth| *depth > 0.87));
 
-        // `none` is asked for as written; a search entry has no template
-        // and is a typed navigation.
-        let none = policy("defaults:\n  referer_strategy: none\n");
-        assert_eq!(
-            behavior_for(&none, &browser, &seed, 1.0, None)
-                .0
-                .entry
-                .unwrap()
-                .strategy,
-            EntryStrategy::None
-        );
-        let search = policy("defaults:\n  referer_strategy: search_engine\n");
-        assert_eq!(
-            behavior_for(&search, &browser, &seed, 1.0, None)
-                .0
-                .entry
-                .unwrap()
-                .strategy,
-            EntryStrategy::Direct
-        );
         // A wish that asks for nothing is no wish.
         let (empty, applied) = behavior_for(
             &policy(""),
@@ -4795,21 +4682,18 @@ mod tests {
         let wish = BehaviorWish {
             scroll_depth: Some(0.3),
             dwell: Some(Duration::from_secs(3)),
-            referer_strategy: Some(RefererStrategy::None),
         };
 
         let (behavior, applied) = behavior_for(&policy(""), &browser, &seed, 1.0, Some(&wish));
 
         assert_eq!(behavior.scroll_depth, Some(0.3));
         assert_eq!(behavior.dwell, Some(DwellMode::Fixed));
-        assert_eq!(behavior.entry.unwrap().strategy, EntryStrategy::None);
         // The pointer wanders whatever the request says: there is no way
         // to ask for a page nobody touches.
         assert_eq!(behavior.wander, Some(true));
         assert!(applied.from_request && !applied.request_ignored);
         let dwell = applied.dwell.unwrap();
         assert!(dwell >= Duration::from_secs(2), "{dwell:?}");
-        assert_eq!(applied.referer_strategy, RefererStrategy::None);
 
         // No scrolling is `0`, and is asked of the sidecar as no depth.
         let still = BehaviorWish {
@@ -4885,7 +4769,6 @@ mod tests {
         let wish = BehaviorWish {
             scroll_depth: Some(0.0),
             dwell: Some(Duration::from_secs(1)),
-            referer_strategy: Some(RefererStrategy::None),
         };
 
         let (behavior, applied) = behavior_for(&locked, &browser, &seed, 1.0, Some(&wish));
@@ -4897,7 +4780,6 @@ mod tests {
         assert_eq!(behavior.dwell, Some(DwellMode::Human));
         assert!((0.6..0.9).contains(&behavior.scroll_depth.unwrap()));
         assert!(applied.request_ignored && !applied.from_request);
-        assert_eq!(applied.referer_strategy, RefererStrategy::Direct);
 
         // Without the lock the policy's own floor holds.
         let floored = policy("defaults:\n  min_dwell: 5s\n");
@@ -4934,7 +4816,6 @@ mod tests {
         let wish = BehaviorWish {
             scroll_depth: Some(1.0),
             dwell: Some(Duration::from_secs(1)),
-            referer_strategy: None,
         };
         let wished = behavior_for(&policy(""), &browser, &seed, 1.0, Some(&wish)).1;
         assert_eq!(wished.patience, Some(patience));
@@ -4973,19 +4854,8 @@ mod tests {
     fn a_page_the_persona_has_been_reading_is_left_by_a_click_on_its_link() {
         let entry = entry_from(&Url::parse("https://example.org/list?page=2").unwrap(), 3);
 
-        assert_eq!(entry.strategy, EntryStrategy::Link);
-        assert_eq!(
-            entry.from_url.as_deref(),
-            Some("https://example.org/list?page=2")
-        );
-        // Nothing is loaded to start from: the tab holds the page or it
-        // does not, and then the address is typed. A crawl never stops at
-        // a link that is gone.
-        assert_eq!(
-            (entry.from_open_page, entry.max_backs),
-            (Some(true), Some(3))
-        );
-        assert_eq!(entry.fallback, Some(EntryFallback::None));
+        assert_eq!(entry.from_url, "https://example.org/list?page=2");
+        assert_eq!(entry.max_backs, 3);
     }
 
     #[test]
@@ -4996,9 +4866,8 @@ mod tests {
             page["behavior"]["entry"] = entry;
             reached_of(&serde_json::from_value::<PageResult>(page).unwrap())
         };
-        let entry = |strategy: &str, outcome: &str, backs: Option<u64>| {
+        let entry = |outcome: &str, backs: Option<u64>| {
             serde_json::json!({
-                "strategy": strategy,
                 "outcome": outcome,
                 "from_url": "https://example.org/list",
                 "referer": "https://example.org/list",
@@ -5008,23 +4877,17 @@ mod tests {
 
         // A click on the open page, and one after going back twice.
         assert_eq!(
-            reached(entry("link", "arrived", Some(0))),
+            reached(entry("arrived", Some(0))),
             Reached::Link { backs: Some(0) }
         );
         assert_eq!(
-            reached(entry("link", "arrived", Some(2))),
+            reached(entry("arrived", Some(2))),
             Reached::Link { backs: Some(2) }
         );
-        // A link on a page that was loaded to start from: no going back.
-        assert_eq!(
-            reached(entry("link", "arrived", None)),
-            Reached::Link { backs: Some(0) }
-        );
-        // The link was not there and the address was typed; so it was for
-        // an entry that never asked for a click, and for no entry at all.
-        assert_eq!(reached(entry("link", "fell_back", None)), Reached::Typed);
-        assert_eq!(reached(entry("direct", "arrived", None)), Reached::Typed);
-        assert_eq!(reached(entry("none", "arrived", None)), Reached::Typed);
+        // The page or its link was not there and the address was typed; so
+        // it was where no click was asked for.
+        assert_eq!(reached(entry("fell_back", None)), Reached::Typed);
+        assert_eq!(reached(entry("fell_back", Some(1))), Reached::Typed);
         assert_eq!(reached(serde_json::Value::Null), Reached::Typed);
         let mut bare = examples["PageResult"][0].clone();
         bare["behavior"] = serde_json::Value::Null;
@@ -5454,7 +5317,6 @@ mod tests {
             scroll_depth: None,
             dwell: None,
             patience: None,
-            referer_strategy: RefererStrategy::Direct,
             seed: Seed::from_u64(7),
         };
         let policy = SsrfPolicy::default();
