@@ -1335,7 +1335,9 @@ one job's, begun once and ended once (QA round three's flows-03).
   byte order mark, its `Content-Type` or its XML declaration, else UTF-8
   (§13). A cut `<meta>` declares nothing, as in a browser. A body with no
   `Content-Type` is text when it begins as markup does, has a byte order
-  mark or is UTF-8 (MIME sniffing); `raw_body` is null for other bytes.
+  mark or is UTF-8 (MIME sniffing); `raw_body` is null for other bytes,
+  and for a body a Firefox persona's browser does not hand over because it
+  is too large once unpacked (§16.5).
   Where the two browsers differ, level 0 follows one of them: a `<meta>`
   inside `<noscript>` counts in Chrome's scan (it runs with scripting off)
   and not in Firefox's, and level 0 reads as Chrome; Chrome's tokenizer
@@ -4232,6 +4234,20 @@ As built (the OpenAPI document is the contract):
   (`dcb`, `dcz`: its decoding needs the dictionary) give `raw_body: null`
   (`docs/runbooks/engine-firefox.md`) (QA round three, browser-05: since 2.0.4 such a
   Firefox result said `200` and had no `raw_body` and no artifact).
+- A body takes little memory whatever its size unpacked, in both engines.
+  Chrome's driver keeps none that is too large. Firefox's unpacks a body
+  whole, at some thirty times its size in memory, so the Firefox engine
+  asks it only for one whose unpacked size is known: up to 8 MB always, up
+  to 16 MB where the browser's HTTP cache does not hold it, and 16 MB at
+  one time over all browsers of the sidecar (one of up to 256 kB waits for
+  no other). Any other is read from that
+  cache, from the disk, no further than its limit (`max_body_bytes`,
+  `xhr.max_bytes`), and is cut there. One the cache does not hold (the
+  answer to a `POST`, one with `Cache-Control: no-store`, one it did not
+  take) is left out, and so is one whose turn does not come in time:
+  `raw_body` is null and has no artifact, a script's answer has
+  `bytes: null` and no body, and the sidecar's log has a warning. The page
+  itself is not affected.
 - `dom_html` and `raw_body` are inline when `include` asks; the http path
   (levels 0 and 1) has no document, so `dom` is refused there
   (`level_include_conflict`) and its body is `raw_body`.

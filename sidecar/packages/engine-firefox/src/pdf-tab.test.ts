@@ -223,6 +223,12 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
       keptHeads: KeptHeads.parse(null),
       keptHeadsPath: path.join(root, 'heads.json'),
       cacheEntries: path.join(root, 'entries'),
+      bodies: {
+        want: () => undefined,
+        hear: () => undefined,
+        read: () => Promise.resolve(null),
+        close: () => undefined,
+      },
       browserVersion: '156.0.1',
       applied: {},
       personaSeed: '00'.repeat(32),

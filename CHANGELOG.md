@@ -7,6 +7,23 @@ version's date is the day, in UTC, its tag was made.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A Firefox persona's page with a very large body no longer takes
+  gigabytes of memory.** A response that is small as sent and large once
+  unpacked was unpacked whole, inside the browser, before it was cut: 100 MB
+  took 2.7 GB, and could end every browser of the sidecar. It is now read
+  from the browser's cache, no further than `max_body_bytes` or
+  `xhr.max_bytes`. What is lost: a body above 16 MB unpacked, or of a size
+  the browser does not tell for certain (a worker's request is one), that
+  the cache does not hold, as the answer to a `POST` or one with
+  `Cache-Control: no-store`; and one whose size or turn did not come in
+  time. It was in the result before, cut where it was too long, and now is
+  not
+  (`raw_body: null`, or `bytes: null` for a script's answer); the
+  sidecar's log says so. The page and everything else of the result are as
+  before.
+
 ## [2.2.0] - 2026-12-23
 
 2.2.0 adds level 1 for Firefox personas, a persona's answer to a site's

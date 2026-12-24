@@ -38,12 +38,14 @@ import {
   type OperationEnv,
   type Point,
   type KeptHeads,
+  type ReadBody,
   type SessionDriver,
   type ShownHead,
   type WindowFocus,
 } from '@kage/engine-core';
 import type { BrowserContext, Page, Response } from 'playwright-core';
 
+import type { BoundedBodies } from './bounded-body.js';
 import { keptBody as readKeptBody } from './cache-entry.js';
 import { keptTab, type OtherTab } from './other-tabs.js';
 import type { PageProcesses } from './page-processes.js';
@@ -173,6 +175,8 @@ export interface FirefoxContextParts {
    * never written (browser-05).
    */
   readonly cacheEntries: string;
+  /** Reads the bodies of the browser's answers with bounded memory. */
+  readonly bodies: Pick<BoundedBodies, 'want' | 'hear' | 'read' | 'close'>;
   readonly browserVersion: string;
   readonly applied: AppliedIdentity;
   /** The persona's seed: its motor profile derives from it. */
@@ -265,6 +269,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
    */
   private listen(page: Page): void {
     readInPage(page);
+    this.parts.bodies.hear(page);
     // Every document's answer, for the page the browser will show when it
     // revalidates it (F178). Read from the driver, never from the page.
     page.on('response', (response) => {
@@ -699,6 +704,20 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     return readKeptBody(this.parts.cacheEntries, response.url(), kept.headers, limit);
   }
 
+  /** As {@link BoundedBodies.want}. */
+  wantBodies(wanted: boolean): void {
+    this.parts.bodies.want(wanted);
+  }
+
+  /** As {@link BoundedBodies.read}: the responses the session hands back are the driver's own. */
+  boundedBody(
+    response: DriverResponse,
+    limit: number,
+    signal?: AbortSignal,
+  ): Promise<ReadBody | null> {
+    return this.parts.bodies.read(response as Response, limit, signal);
+  }
+
   async protocolOf(response: DriverResponse): Promise<string | null> {
     // The responses the session hands back are the driver's own.
     const version = await (response as Partial<Response>).httpVersion?.().catch(() => null);
@@ -787,6 +806,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
       return;
     }
     this.closed = true;
+    this.parts.bodies.close();
     this.printer?.close();
     this.watch?.end();
     try {
