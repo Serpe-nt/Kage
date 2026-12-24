@@ -1,7 +1,7 @@
 import { pino } from 'pino';
 import { describe, expect, it } from 'vitest';
 
-import { line, lineShape, shapeFields } from './log.js';
+import { line, lineShape, originsOnly, shapeFields } from './log.js';
 
 /** A pino logger in Kage's shape whose lines are kept, parsed. */
 function logger(): { log: pino.Logger; lines: Record<string, unknown>[] } {
@@ -96,5 +96,90 @@ describe("the log's shape (F144)", () => {
     });
     expect(typeof written['timestamp']).toBe('string');
     expect(shapeFields({ gone: undefined, err: 'text' })).toEqual({ fields: { error: 'text' } });
+  });
+});
+
+describe('addresses in the log', () => {
+  it.each([
+    ['https://shop.example/a?q=leftout#leftout', 'https://shop.example'],
+    ['http://shop.example:8080/leftout', 'http://shop.example:8080'],
+    ['HTTPS://Shop.example/leftout', 'https://shop.example'],
+    ['https://user:leftout@shop.example/', 'https://shop.example'],
+    ['https://[2001:db8::1]:8443/leftout', 'https://[2001:db8::1]:8443'],
+    ['https://[::1]', 'https://[::1]'],
+    [
+      'at [https://shop.example/leftout], (https://[::1])',
+      'at [https://shop.example], (https://[::1])',
+    ],
+    ['wss://live.example/leftout', 'wss://live.example'],
+    ['blob:https://shop.example/leftout', 'blob:https://shop.example'],
+    // One address inside another is part of it.
+    ['https://shop.example/?to=https://other.example/leftout', 'https://shop.example'],
+    ["https://shop.example/it's(leftout),leftout;leftout", 'https://shop.example'],
+    // A query may hold a backslash, which JSON escapes.
+    [String.raw`https://shop.example/?a=\leftout\\leftout`, 'https://shop.example'],
+    // A quote ends neither the address nor the line's string.
+    ['https://shop.example/a"b?q=leftout', 'https://shop.example'],
+    ['https://a%22b.example/leftout', 'https://a"b.example'],
+    ['https://a%22,%22b/leftout', 'https://a","b'],
+    ['["https://a.example/leftout"]', '["https://a.example"]'],
+    // Half a character, which JSON escapes.
+    ['https://shop.example/\ud800leftout', 'https://shop.example'],
+    ['https://', '(an address)'],
+    [
+      'the page (https://shop.example/leftout) did not answer',
+      'the page (https://shop.example) did not answer',
+    ],
+    [
+      'tabs https://a.example/leftout, https://b.example/leftout.',
+      'tabs https://a.example, https://b.example.',
+    ],
+    ['to "https://shop.example/leftout" now', 'to "https://shop.example" now'],
+    ['at https://shop.example/leftout\n    at next', 'at https://shop.example\n    at next'],
+    [
+      'no address: 10:30, a/b?c=d, file:///app/x.js',
+      'no address: 10:30, a/b?c=d, file:///app/x.js',
+    ],
+  ])('writes %j as %j', (given, written) => {
+    const { log, lines } = logger();
+    log.warn({ url: given, all: [{ given }] }, given);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.['fields']).toEqual({
+      url: written,
+      all: [{ given: written }],
+      message: written,
+    });
+    expect(JSON.parse(line('WARN', { url: given }, given))).toMatchObject({
+      fields: { url: written, message: written },
+    });
+  });
+
+  it("cuts them in an error's message, stack and fields, and in what a child is bound to", () => {
+    const { log, lines } = logger();
+    const address = 'https://shop.example/leftout?q=leftout';
+    const error = Object.assign(
+      new Error(`could not load ${address}`, { cause: new Error(address) }),
+      {
+        at: address,
+      },
+    );
+    log.child({ page: address }).error({ err: error }, 'request failed');
+    log.error(error);
+    expect(lines).toHaveLength(2);
+    expect(JSON.stringify(lines)).not.toContain('leftout');
+    expect(lines[0]).toMatchObject({
+      page: 'https://shop.example',
+      fields: { error: { type: 'Error', at: 'https://shop.example' } },
+    });
+    expect(lines[1]).toMatchObject({
+      fields: { message: 'could not load https://shop.example' },
+    });
+  });
+
+  it('cuts a very long address in one pass', () => {
+    const long = `https://shop.example/${').'.repeat(4_000_000)}`;
+    expect(originsOnly(`{"url":"${long}"}`)).toBe('{"url":"https://shop.example.)."}');
+    const many = 'https://a.example/x '.repeat(100_000);
+    expect(originsOnly(many)).toBe('https://a.example '.repeat(100_000));
   });
 });
