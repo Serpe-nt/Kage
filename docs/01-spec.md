@@ -1197,7 +1197,9 @@ tried again from the same exit after the same pause at the middle pace.
 Cooldown = `Cooldowns::resolve(outcome, class)` × confidence, at least
 5 min, ±10 % seeded per persona. Non-retryable: `ssrf_denied`,
 `robots_denied`, 4xx other than 403/429 (returned as `ok` with the
-status). Three 5xx or timeouts in a row from one domain pause it for 30 s,
+status). Not retried either, though a `provider_error`, is an attempt whose
+page or flow the sidecar answered with more than Kage reads of an answer
+(`answer_too_large`, §10, "How much of a page is read"; F304). Three 5xx or timeouts in a row from one domain pause it for 30 s,
 doubling to 10 min (`scheduler.server_errors`), with no cooldown and no
 breaker count; a fetch the pause holds is refused, and a job's item waits,
 with the reason `server_errors` (§16.6). A page that is itself a 5xx is
@@ -3540,6 +3542,24 @@ bytes, as are those of all the pages a flow left; the later ones are cut
 and flagged. A page that has `max_responses` of them has the bodies of
 later ones read only where they may turn out to be another page's of the
 tab.
+
+**How much of an answer Kage reads (F304).** At most 128 MiB (134,217,728
+bytes) of what a sidecar answers to one call, so that no answer fills
+Kage's memory. A page's answer is its document, the body of its main
+response where `raw` is captured, the responses of `capture.xhr`, its links
+and its log, written as JSON; a flow's is that of every step that captured
+a page and of the page it ended on. Files (a screenshot, a PDF) are not in
+it. An attempt whose answer is longer ends `provider_error` with the reason
+`answer_too_large`: nothing of the answer is kept, and it is not tried
+again (§8.3). The site has served the page already and would serve as much
+to the next persona, and a flow may have clicked and sent what may not be
+sent twice. A page near the limit might have stayed below it on another
+visit, since each visit scrolls and stays as it is drawn to; it is not
+visited again for that. The persona's day counts the page, its browser is
+closed, and nothing else is booked: no cooldown, no breaker, no pause.
+When a flow passes the limit while it runs, the sidecar finishes the step
+under way and begins no other. No step of it is reported, so every item of
+its job ends with the reason.
 
 ---
 

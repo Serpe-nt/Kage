@@ -968,6 +968,18 @@ impl Lab {
         domains: &str,
         change: impl FnOnce(&mut Config),
     ) -> Self {
+        let most = kage_browser::MAX_ANSWER_BYTES;
+        Box::pin(Self::start_reading(most, personas, major, domains, change)).await
+    }
+
+    /// The same, whose sidecars are read at most `most` bytes of an answer.
+    pub async fn start_reading(
+        most: usize,
+        personas: usize,
+        major: u32,
+        domains: &str,
+        change: impl FnOnce(&mut Config),
+    ) -> Self {
         let db = TestDb::migrated().await;
         let store = db.store.clone();
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
@@ -1060,7 +1072,9 @@ impl Lab {
             PersonaManager::new(PersonaParts {
                 store: store.clone(),
                 pool: Arc::clone(&pool),
-                sidecars: Sidecars::from_config(&config).unwrap(),
+                sidecars: Sidecars::from_config(&config)
+                    .unwrap()
+                    .with_answer_limit(most),
                 http,
                 alerts: sink.clone(),
                 config: config.clone(),

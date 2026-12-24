@@ -526,6 +526,14 @@ async fn a_flow_that_ran_and_has_no_result_is_not_run_again() {
             (broken, Some("flow_interrupted")),
             1,
         ),
+        // Its answer was too large to be read (F304).
+        (
+            broken,
+            Some("answer_too_large"),
+            None,
+            (broken, Some("answer_too_large")),
+            1,
+        ),
         (
             Outcome::SsrfDenied,
             Some("ssrf_denied"),
@@ -909,6 +917,64 @@ async fn a_flow_whose_tab_went_away_runs_again_only_where_nothing_is_done_twice(
         } else {
             assert_eq!(report.outcome, Outcome::Ok, "{case}: {:?}", report.reason);
         }
+        lab.shut_down().await;
+    }
+}
+
+/// F304: a page or a flow whose answer is longer than Kage reads of one
+/// ended `sidecar_error` and was made again by the next persona, twice, a
+/// flow's click included. It is made once. The persona has read a page of the
+/// site; nothing else is booked, and its browser is closed as before.
+#[tokio::test]
+async fn an_answer_too_large_ends_a_page_and_a_flow_at_once() {
+    const MOST: usize = 200_000;
+    let steps = json!([
+        { "action": "goto", "url": site("/large") },
+        { "action": "click", "selector": "#order", "human": null },
+        { "action": "extract", "capture": document() },
+    ]);
+    let page = FetchOrder::get(Lab::url("/large"), Priority::Sync);
+    for (order, copies) in [(page, 1), (flow(&steps), 2)] {
+        let mut lab = Box::pin(Lab::start_reading(MOST, 3, 163, BROWSER_FAST, |_| {})).await;
+        // The document is in a flow's answer twice: as the step's capture and
+        // as the page it ended on.
+        let serve = |bytes: usize| {
+            let html = format!("<html><body>{}</body></html>", "a ".repeat(bytes / 2));
+            lab.chromium.with(|sidecar| {
+                sidecar
+                    .pages
+                    .insert(site("/large"), json!({ "dom_html": html }));
+            });
+        };
+        let asked = || {
+            lab.chromium
+                .with(|sidecar| sidecar.navigated.len() + sidecar.flows.len())
+        };
+
+        serve(MOST / copies);
+        let report = lab.pipeline.fetch(order.clone()).await.unwrap();
+
+        assert_eq!(report.outcome, Outcome::ProviderError, "{copies}");
+        assert_eq!(report.reason.as_deref(), Some("answer_too_large"));
+        assert_eq!(report.attempts.len(), 1, "{copies}");
+        assert_eq!(asked(), 1, "{copies}");
+        let last = report.last.as_ref().unwrap();
+        assert_eq!(last.courtesy, Courtesy::NotTheSite, "{copies}");
+        // No step is told of: the job's items all name the reason.
+        assert_eq!(last.flow, None, "{copies}");
+        let facts = lab.backend.facts(SITE).await.unwrap();
+        assert_eq!(facts.breaker, None, "{copies}");
+        let state = &facts.states[&report.attempts[0].persona_id.unwrap()];
+        assert_eq!(state.requests_today, 1, "{copies}");
+        assert_eq!(state.cooldown_until, None, "{copies}");
+        assert_eq!(state.block_count_24h, 0, "{copies}");
+        assert_eq!(lab.chromium.with(|sidecar| sidecar.closed.len()), 1);
+
+        // Half of it is read, by whoever comes next.
+        serve(MOST / copies / 2);
+        let report = lab.pipeline.fetch(order).await.unwrap();
+        assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+        assert_eq!(asked(), 2, "{copies}");
         lab.shut_down().await;
     }
 }

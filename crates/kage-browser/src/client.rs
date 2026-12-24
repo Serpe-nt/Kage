@@ -49,8 +49,9 @@ const MAX_BACKOFF: Duration = Duration::from_secs(2);
 
 /// The most of an answer a sidecar may send. A page result with its
 /// document, the responses it captured and its log is a few MiB, a flow a
-/// few of those. More comes only from a sidecar that is broken or was
-/// taken over, and is not read into memory (security review).
+/// few of those. More is not read into memory, whether it comes from a
+/// sidecar that was taken over (security review) or from a page or a flow
+/// that captured as much ([`BrowserError::AnswerTooLarge`], F304).
 pub const MAX_ANSWER_BYTES: usize = 128 * 1024 * 1024;
 
 /// What a navigation has to reach its page when the request does not say:
@@ -305,10 +306,9 @@ impl SidecarClient {
         response: wreq::Response,
     ) -> Result<(u16, Vec<u8>), BrowserError> {
         let status = response.status().as_u16();
-        let too_long = || BrowserError::Unexpected {
+        let too_long = || BrowserError::AnswerTooLarge {
             operation,
-            status,
-            detail: format!("the answer is longer than {} bytes", self.max_answer),
+            limit: self.max_answer,
         };
         let declared = response.content_length().unwrap_or(0);
         if usize::try_from(declared).map_or(true, |declared| declared > self.max_answer) {

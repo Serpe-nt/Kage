@@ -225,6 +225,28 @@ sites.)
   `pacing_locked: true` ignores `pacing`; the result's `behavior` and
   `pacing` say what applied and whether the request's wish was ignored.
 
+**A page at level 2 or 3 may hold too much.** Kage reads at most 128 MiB of
+what a browser captured in one fetch, or in all the steps of one flow. A
+request over that ends `provider_error` with the reason `answer_too_large`
+after one attempt: the site was asked once, nothing of the page is kept,
+and it is not tried again, since the next persona would be served as much.
+A flow has done by then what its steps did (F304).
+
+- What counts: the document, the `raw_body` with `raw` in `include`, the
+  bodies of `xhr`, the links and the `console`; in a flow those of every
+  step that captures a page and of the page it ended on. They count as JSON
+  text: a quote, a backslash or a line break counts twice, and a body that
+  is no text a third more. Screenshots and PDFs do not count.
+- What to ask for less of: a smaller `xhr.max_bytes` or
+  `xhr.max_responses`, or fewer `xhr.content_types`; no `raw`; in a flow
+  fewer `extract` steps, or two flows in place of one. A smaller
+  `max_body_bytes` helps with `raw` in `include` and in a flow that
+  captures a page on its way. In any other request the document is read up
+  to the operator's `http.max_body_bytes` whatever yours says.
+- With the shipped limits (10 MB a document, 64 MB for all `xhr` bodies of
+  a page) one page hardly gets there; a flow with many `extract` steps can,
+  and so can a page where the operator raised `http.max_body_bytes`.
+
 For a listing that is paged through, `scroll_depth: 0.3, dwell_ms: 3000`
 is the setting that still looks like someone skimming. Keep the default
 for a site that watches.
@@ -905,6 +927,11 @@ A flow is a script of steps in one browser, by one persona:
   ended is tried again (`browser_ended`) only where it had not yet clicked,
   typed or done anything else on a page. Else it ends `flow_interrupted`:
   what it sent is not sent twice (F336).
+- A flow that captured more than Kage reads of it (128 MiB, "What a fetch
+  costs, and what a request may shorten") ends `answer_too_large` and is
+  not tried again. All its items end with that reason and a `step.ok` of
+  null: the steps up to there were done, the site has what they sent, and
+  Kage does not know which was the last (F304).
 - `human` is for the steps a person does with the mouse and the keys
   (`click`, `hover`, `type`, `press`, `scroll`, `select`, `back`); `goto`
   and the steps that only read (`wait_for`, `assert`, `extract`,

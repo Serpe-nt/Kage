@@ -144,7 +144,7 @@ A sidecar that was taken over
   Kage takes a file only below `sidecar/`, as a plain file, with the size
   and SHA-256 the sidecar named (fixed, S1);
 - **cannot** exhaust Kage's memory with an answer: at most 128 MiB is read
-  (fixed, S4);
+  (fixed, S4; an honest answer of that size ends `answer_too_large`, F304);
 - **can** read and change every persona's profile (the `personas` volume
   is the sidecars' by design) and the files the sidecars wrote and kage
   has not yet taken; **cannot** read or delete the stored results of other

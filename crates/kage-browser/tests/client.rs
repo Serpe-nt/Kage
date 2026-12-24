@@ -1091,10 +1091,10 @@ async fn an_answer_longer_than_the_limit_is_not_read() {
     let tight = client(&server).with_answer_limit(page.len() - 1);
     let error = tight.navigate(context(), &request).await.unwrap_err();
     assert!(
-        matches!(error, BrowserError::Unexpected { .. }),
+        matches!(error, BrowserError::AnswerTooLarge { operation: "navigate", limit } if limit == page.len() - 1),
         "{error:?}"
     );
-    assert!(error.to_string().contains("longer than"), "{error}");
+    assert_eq!(error.kind(), "answer_too_large");
 
     // An answer that does not say how long it is: a mebibyte of spaces in
     // chunks, read only up to the limit.
@@ -1122,10 +1122,10 @@ async fn an_answer_longer_than_the_limit_is_not_read() {
         .with_answer_limit(16 * 1024);
     let error = endless.health().await.unwrap_err();
     assert!(
-        matches!(error, BrowserError::Unexpected { .. }),
+        matches!(error, BrowserError::AnswerTooLarge { .. }),
         "{error:?}"
     );
-    assert!(error.to_string().contains("longer than"), "{error}");
+    assert!(error.to_string().contains("16384 bytes"), "{error}");
 }
 
 #[tokio::test]

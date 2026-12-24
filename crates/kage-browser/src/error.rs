@@ -65,6 +65,19 @@ pub enum BrowserError {
         /// What was wrong with the body.
         detail: String,
     },
+    /// The answer is longer than Kage reads of one
+    /// ([`crate::MAX_ANSWER_BYTES`]). The operation was carried out, a flow's
+    /// up to the step under way when the limit was passed, and nothing of its
+    /// answer is known.
+    #[error(
+        "the sidecar's answer to `{operation}` is longer than the {limit} bytes Kage reads of one"
+    )]
+    AnswerTooLarge {
+        /// The operation of the contract that was called.
+        operation: &'static str,
+        /// The most of an answer the client reads, in bytes.
+        limit: usize,
+    },
     /// The answer of a flow ended without its final event: the flow broke
     /// after the sidecar had begun to answer. The steps listed here did
     /// happen; what came after them is not known.
@@ -90,6 +103,7 @@ impl BrowserError {
             Self::Transport { .. } => "transport",
             Self::Refused { code, .. } => code.as_str(),
             Self::Unexpected { .. } => "unexpected",
+            Self::AnswerTooLarge { .. } => "answer_too_large",
             Self::FlowInterrupted { .. } => "flow_interrupted",
         }
     }
