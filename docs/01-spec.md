@@ -4820,10 +4820,10 @@ As built (the OpenAPI document is the contract):
   cache, from the disk, no further than its limit (`max_body_bytes`,
   `xhr.max_bytes`), and is cut there. One the cache does not hold (the
   answer to a `POST`, one with `Cache-Control: no-store`, one it did not
-  take) is left out, and so is one whose turn does not come in time:
-  `raw_body` is null and has no artifact, a script's answer has
-  `bytes: null` and no body, and with Firefox the sidecar's log has a
-  warning. The page itself is not affected.
+  take), or holds in an entry that may be another answer's, is left
+  out, and so is one whose turn does not come in time: `raw_body` is null and
+  has no artifact, a script's answer has `bytes: null` and no body, and with
+  Firefox the sidecar's log has a warning. The page itself is not affected.
   Only a browser that takes over 1 GB more than such a body needs is ended,
   as one is that writes too long a message: its running request fails.
 - `dom_html` and `raw_body` are inline when `include` asks; the http path

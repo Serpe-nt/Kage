@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Turns, type DriverMessage, type EngineLog, type ReadBody } from '@kage/engine-core';
 import type { Frame, Page, Request, Response } from 'playwright-core';
 
+import { AnswerLog } from './answer-log.js';
 import type { BodyGuard } from './body-guard.js';
 import {
   answerEntry,
@@ -216,7 +217,8 @@ export interface BoundedBodiesParts {
  * it, so it is asked only for one whose size unpacked is known to be small.
  * A larger one, and one longer as sent than the driver keeps, is read from
  * the browser's own cache, from the disk, unpacked as a stream up to the
- * limit. One that is neither is left out.
+ * limit, where the entry is of that very answer. One that is neither is left
+ * out.
  *
  * The size is what the browser tells the page of its answers, which are the
  * page's and its server's to make: a small one never speaks for a large one.
@@ -231,6 +233,7 @@ export class BoundedBodies {
   /** The latest answer to a frame's navigation. */
   private readonly answered = new WeakMap<Frame, Response>();
   private readonly tabs = new WeakMap<Page, AbortController>();
+  private readonly log = new AnswerLog();
   /**
    * The digests of addresses a script asked with `OPTIONS`: the browser tells
    * the page of these answers, and the driver nobody. `null` once there are
@@ -250,7 +253,9 @@ export class BoundedBodies {
   }
 
   /** Hears every message of the browser before the driver does. */
-  heard({ method, params }: DriverMessage): void {
+  heard(message: DriverMessage): void {
+    this.log.heard(message);
+    const { method, params } = message;
     if (method !== 'Network.requestWillBeSent') {
       return;
     }
@@ -407,7 +412,11 @@ export class BoundedBodies {
           : isDocument
             ? this.documentSize(frame, response, sent, signal)
             : this.answerSize(frame, document, request, sent, signal);
-      const finding = this.entryOf(response, frame, sent, signal);
+      const entryNow = this.entryOf(response, frame, sent);
+      const finding =
+        entryNow === null
+          ? Promise.resolve(null)
+          : repeated(entryNow, AbortSignal.any([signal, AbortSignal.timeout(ENTRY_MS)]));
       size = await Promise.race([
         sizing,
         // Where the entry is there, the size is only good to know.
@@ -423,7 +432,10 @@ export class BoundedBodies {
       const entry = await finding;
       const body =
         entry === null ? null : await this.unpack(entry, sent, codings, limit + 1, signal);
-      if (body !== null) {
+      // Another may have taken its place before it was read. Once the browser
+      // answers this, everything it told of until now was heard.
+      const heard = body === null ? null : await until(frame.page().context().cookies(), signal);
+      if (body !== null && heard !== null && (await entryNow?.()) === entry) {
         return {
           body: body.subarray(0, limit),
           // Of one that is cut the browser may still say how long it is.
@@ -483,28 +495,32 @@ export class BoundedBodies {
     return this.inTurn(limit, signal, () => unpacked(entry, packed, codings, limit, signal));
   }
 
-  /** The entry of an answer in the browser's cache, `null` where none comes. */
+  /**
+   * What looks for the entry of an answer in the browser's cache, and gives
+   * `null` where there is none that is of this very answer
+   * ({@link AnswerLog.isOf}); `null` for an answer the browser does not keep.
+   */
   private entryOf(
     response: Response,
     frame: Frame,
     packed: number,
-    signal: AbortSignal,
-  ): Promise<string | null> {
+  ): (() => Promise<string | null>) | null {
     const request = response.request();
     if (
       request.method() !== 'GET' ||
       /\bno-store\b/i.test(response.headers()['cache-control'] ?? '')
     ) {
-      return Promise.resolve(null);
+      return null;
     }
     const url = response.url();
+    const began = request.timing().startTime;
     const keys = request.isNavigationRequest()
       ? cacheKeys(url)
       : answerKeys(url, frame.page().mainFrame().url());
-    return repeated(
-      () => answerEntry(this.parts.cacheEntries, keys, packed),
-      AbortSignal.any([signal, AbortSignal.timeout(ENTRY_MS)]),
-    );
+    return () =>
+      answerEntry(this.parts.cacheEntries, keys, packed, (entry, alone) =>
+        this.log.isOf(url, began, entry, alone),
+      );
   }
 
   /** Has the browser list the answers of the document a frame shows, once for each. */

@@ -64,6 +64,21 @@ async function log(bytes: number, before = '', after = ''): Promise<Buffer> {
   return Buffer.concat(packed);
 }
 
+/** Gzipped bodies made equally long as sent: the name of the file in the header is as long as is needed. */
+function alike(bodies: readonly Buffer[]): Buffer[] {
+  const longest = Math.max(...bodies.map(({ length }) => length));
+  return bodies.map((body) =>
+    Buffer.concat([
+      body.subarray(0, 3),
+      Buffer.from([8]),
+      body.subarray(4, 10),
+      Buffer.alloc(longest + 100 - body.length, 'n'),
+      Buffer.from([0]),
+      body.subarray(10),
+    ]),
+  );
+}
+
 const BEFORE = '<!doctype html><title>Log</title><script type="application/json">';
 const NO_CAPTURE: CaptureOptions = {
   dom: false,
@@ -98,16 +113,16 @@ describe('the bodies of a browser’s answers', () => {
     }
     // As long as sent as another of the same address, and forty times as large.
     const large = await log(40 * MB);
-    // The name of the file in a gzip header is as long as is needed for it.
-    const twins = [gzipSync(LINE.repeat(100)), large].map((body) =>
-      Buffer.concat([
-        body.subarray(0, 3),
-        Buffer.from([8]),
-        body.subarray(4, 10),
-        Buffer.alloc(large.length + 100 - body.length, 'n'),
-        Buffer.from([0]),
-        body.subarray(10),
-      ]),
+    const twins = alike([gzipSync(LINE.repeat(100)), large]);
+    const texts = ['first', 'later'].map((which) => `<!doctype html><title>${which}</title>`);
+    const again = `<script type="module">
+      if (document.title === 'first') {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        await (await fetch(location.href, { cache: 'reload' })).arrayBuffer();
+      }
+      document.body.dataset.done = 1;</script><script type="application/json">`;
+    const editions = alike(
+      await Promise.all(texts.map((text) => log(20 * MB, text + again, '</script>'))),
     );
     // Forty megabytes of gzip's empty blocks before one with two bytes, gzipped again.
     const end = Buffer.alloc(8);
@@ -122,6 +137,7 @@ describe('the bodies of a browser’s answers', () => {
         end,
       ]),
     );
+    const started = new Date().toUTCString();
     server = createServer((request, response) => {
       const url = new URL(request.url ?? '/', 'http://site');
       const size = Number(url.searchParams.get('mb'));
@@ -132,6 +148,7 @@ describe('the bodies of a browser’s answers', () => {
           'access-control-allow-origin': '*',
           'content-length': Buffer.byteLength(body),
           ...(coding === undefined ? {} : { 'content-encoding': coding }),
+          ...(url.searchParams.has('dated') ? { date: started } : {}),
         });
         response.end(body);
       };
@@ -150,6 +167,13 @@ describe('the bodies of a browser’s answers', () => {
           response.writeHead(200, { 'content-type': json, 'content-encoding': coding });
           response.write(PACKED[coding]?.subarray(0, 200) ?? '');
         }
+      } else if (url.pathname.startsWith('/edition')) {
+        // Another one each time, as long as the one before.
+        if (request.headers['x-held'] !== undefined) {
+          return;
+        }
+        turn += 1;
+        send(url.pathname === '/edition' ? json : 'text/html', editions[turn - 1] ?? '', 'gzip');
       } else if (url.pathname === '/twin') {
         // One address for both. Who sends no header gets the small one first.
         turn += 1;
@@ -555,6 +579,74 @@ describe('the bodies of a browser’s answers', () => {
     });
     await browser(async (go) => {
       expect((await go('/log.html?mb=12', { raw: true })).raw_body?.data).toHaveLength(10 * MB);
+    });
+  });
+
+  it('are never an older or a newer one of the same address and length', async () => {
+    const first = '<!doctype html><title>first';
+    const beginning = (body: { data: string } | null | undefined) =>
+      body?.data.slice(0, first.length);
+    await browser(async (go) => {
+      turn = 0;
+      page = scripted(`
+        const get = async (cache) => {
+          await (await fetch('/edition?cache=max-age%3D600', { cache })).arrayBuffer();
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+        };
+        await get('default'); await get('default'); await get('no-store')`);
+      const { xhr } = await go('/app', { xhr: XHR });
+      // The second one came from the cache, the third from the site, and is kept nowhere.
+      expect(xhr.map(({ body }) => beginning(body))).toEqual([first, first, undefined]);
+      expect(turn).toBe(2);
+    });
+    await browser(async (go) => {
+      turn = 0;
+      // By the time its body is read, the page has had the browser fetch it anew.
+      const { raw_body } = await go('/edition.html?cache=max-age%3D600', { raw: true, xhr: XHR });
+      expect(turn).toBe(2);
+      expect(beginning(raw_body) ?? first).toBe(first);
+      // Shown again, it is the one the browser keeps.
+      const shown = await go('/edition.html?cache=max-age%3D600', { raw: true, xhr: XHR });
+      expect(turn).toBe(2);
+      expect(beginning(shown.raw_body)).toBe('<!doctype html><title>later');
+    });
+    await browser(async (go) => {
+      turn = 0;
+      // One that never ended may have made any later entry, until its tab is closed.
+      page = scripted(`
+        void fetch('/edition?cache=max-age%3D600&anew', { headers: { 'x-held': 1 }, cache: 'no-store' });
+        await new Promise((resolve) => setTimeout(resolve, 200))`);
+      await go('/app', { xhr: XHR });
+      page = scripted(`
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        await (await fetch('/edition?cache=max-age%3D600&anew')).arrayBuffer()`);
+      const { xhr } = await go('/app', { xhr: XHR });
+      expect(xhr.map(({ body }) => beginning(body))).toEqual([first]);
+      expect(turn).toBe(1);
+    });
+    await browser(async (go) => {
+      turn = 0;
+      // The browser keeps one for requests with cookies and one for those
+      // without. All but the first and one of the pair are answered by the
+      // latter, whose file is not finished for some seconds.
+      page = scripted(`
+        const get = (credentials) => fetch('/edition?cache=max-age%3D9000&dated', { credentials });
+        await (await get('include')).arrayBuffer();
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        const both = [get('omit'), get('omit')];
+        for (const one of both) await (await one).arrayBuffer();
+        for (let nth = 0; nth < 3; nth += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          await (await get('omit')).arrayBuffer();
+        }`);
+      const { xhr } = await go('/app', { xhr: XHR });
+      expect(turn).toBe(2);
+      const later = '<!doctype html><title>later';
+      // The browser may not have finished its entry in time: there is no body then.
+      expect(xhr.map(({ body }, at) => beginning(body) ?? (at === 0 ? '' : later))).toEqual([
+        first,
+        ...Array.from({ length: 5 }, () => later),
+      ]);
     });
   });
 
