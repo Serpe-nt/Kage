@@ -31,21 +31,25 @@ and a choice of the scout that reached into sessions.
    crawl's `allow` and `deny`, `min_level`, the pace and the breaker. The
    README and the runbooks say so.
 3. **Sitemaps stay**, in a crawl that asks for them (`use_sitemaps`, off by
-   default). `/sitemap.xml` is the one place Kage looks, and what an index
-   there names.
-4. **The scout stays, for two things**: it asks for the sitemaps, and its
-   proxy is the site's level 0 exit where the pool has no plain exit of its
-   own (D50). Both mark an address, which must not be a reader's. The
-   quarantine stays for the same reason, as `egress.scout_quarantine`, and
-   so does the rule that no persona is led to a page of a site whose scout
-   it is. The `409` of a session names it `site.scout`.
+   default). `/sitemap.xml` is the one place Kage looks by itself, and what
+   an index there names. A crawl may name the files of its seeds' sites
+   (`sitemaps`), each held to a seed's checks.
+4. **The scout stays, for two things.** Its name and its history come from
+   the file that goes: it was the persona that asked for `robots.txt`, so
+   that no reader had to. Now it is the persona that asks for a crawl's
+   sitemaps and whose proxy is the site's level 0 exit where the pool has no
+   plain exit of its own (D50). Both mark an address, which must not be a
+   reader's. The quarantine stays for the same reason, as
+   `egress.scout_quarantine`, and so does the rule that no persona is led to
+   a page of a site whose scout it is. The `409` of a session names it
+   `site.scout`.
 
 ## Consequences
 
 - An operator who relied on `robots: enforce` has to write the paths into
   `deny`, and to look at the site's file by hand when it changes.
-- A sitemap that only the file named is not found any more. Its pages are
-  given as `seeds`.
+- A sitemap that only the file named is not found any more. The crawl names
+  it in `sitemaps`.
 - A fetch waits for no file, a job is never paused for one, and no session
   loses its persona to one.
 - A site sees less than before: no request for `/robots.txt` from any

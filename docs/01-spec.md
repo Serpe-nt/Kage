@@ -3850,7 +3850,7 @@ running; if the page proceeds, outcome is `challenge_passed`.
 ## 13. Crawler
 
 Job type `crawl`: `seeds[]`, `allow[]`/`deny[]` (regex on the normalized
-URL), `max_depth`, `max_pages`, `same_site_only`, `use_sitemaps`,
+URL), `max_depth`, `max_pages`, `same_site_only`, `use_sitemaps`, `sitemaps[]`,
 `defaults` (what every page is fetched with: any field of a fetch request
 but `url`, `session_id`, `method`, `body` and `request_kind`, so `include`,
 `pacing`, `level` (required) and `behavior` are a crawl's as they are a
@@ -4001,7 +4001,7 @@ and stored like any page. On the fixture site the near pair is 5 bits
 apart and the closest unrelated pair 22 (median 31); a page with 1 % of
 its words changed is within 6 bits 95 times of 100.
 
-**Sitemaps.** Off unless `use_sitemaps`: a reader does not ask for
+**Sitemaps.** Off unless `use_sitemaps`, or `sitemaps` names some: a reader does not ask for
 `/sitemap.xml`, and a site that watches for the request sees it. When on,
 the sitemaps of the seeds' sites are read before the first page of each
 site by the site's **scout** (§14): the one persona that asks a site for
@@ -4009,8 +4009,12 @@ what no reader asks for, is not the site's reader and never becomes it, a
 Firefox persona when one is free (Chrome saves a gzipped sitemap as a
 file and shows nothing of it: `sitemap_unreadable`; a file a browser
 saved and showed nothing of is no empty page, and turns nobody away).
-Nothing but `/sitemap.xml` is guessed. Each file is a typed navigation
-through the scheduler in the scout's browser, `/sitemap.xml` and what an index names of the same site, at most
+Nothing but `/sitemap.xml` is guessed. A crawl may name files itself
+(`sitemaps`), which are read first: each on the site of a seed, at most
+`crawl.max_sitemaps` of one site, and refused as a seed is (the guard of
+§19, `deny`; a problem names its place as `item`). Each file is a typed navigation
+through the scheduler in the scout's browser: those named, `/sitemap.xml`, and what
+an index names of the same site, at most
 `crawl.max_sitemaps` (10) files per site (up to 1000 further ones are
 listed as `not_read`; one whose address is longer than a request may name
 is not listed) and `crawl.max_sitemap_urls`
@@ -4184,8 +4188,8 @@ it, at any level, and has no setting that would (ADR 0027, D64): what a
 site's rules allow is for the operator to know and to keep to, with a
 crawl's `allow` and `deny`, the floors and paces of the domain policy and
 the choice of what to fetch at all. Two kinds of request that no reader
-makes are left, and each marks the address too: a crawl with
-`use_sitemaps` asks for the site's sitemaps (§13), and the plain client of
+makes are left, and each marks the address too: a crawl that reads
+sitemaps asks for them (§13), and the plain client of
 level 0 says that it is Kage and leaves by one address (§25). Were that a
 reader's address, the site would see it do both.
 
