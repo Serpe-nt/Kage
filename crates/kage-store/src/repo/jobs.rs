@@ -277,7 +277,7 @@ impl Lease {
 
     /// The error of a write under this lease that found the job not held
     /// under it.
-    const fn lost(self) -> StoreError {
+    pub(super) const fn lost(self) -> StoreError {
         StoreError::LeaseLost { job: self.job }
     }
 }

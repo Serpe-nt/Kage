@@ -8,7 +8,7 @@ use serde::Deserialize;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::{begin_record, begin_unbounded, repository};
+use super::{Lease, begin_record, begin_unbounded, repository};
 use crate::StoreError;
 use crate::convert::{
     from_json, from_json_opt, parse, parse_opt, to_i32, to_i64, to_json, to_json_opt, to_u16_opt,
@@ -166,6 +166,96 @@ impl RequestRepo<'_> {
         .await?;
         transaction.commit().await?;
         Ok(done.rows_affected() == 1)
+    }
+
+    /// Writes down that the flow of a request acts from `at` on, before it
+    /// does (F388): `true` once that is written, and only then may the flow
+    /// act. `false`, and nothing is written, when the request has ended, was
+    /// marked before or does not exist. The job's row is locked for the
+    /// statement, as every write under a lease locks it; `lease` is `None`
+    /// for the request of no job, which nobody takes up again.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::LeaseLost`] when the job is not held under `lease`;
+    /// fails when the query fails.
+    pub async fn mark_acted(
+        &self,
+        id: RequestId,
+        lease: Option<Lease>,
+        at: DateTime<Utc>,
+    ) -> Result<bool, StoreError> {
+        let row = sqlx::query!(
+            r#"WITH held AS (
+                   SELECT id FROM jobs WHERE id = $3 AND worker = $4 FOR SHARE
+               ), marked AS (
+                   UPDATE requests SET acted_at = $2
+                   WHERE id = $1 AND acted_at IS NULL AND finished_at IS NULL
+                     AND job_id IS NOT DISTINCT FROM $3
+                     AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM held))
+                   RETURNING id
+               )
+               SELECT EXISTS (SELECT 1 FROM held) AS "held!",
+                      EXISTS (SELECT 1 FROM marked) AS "done!""#,
+            id.as_uuid(),
+            at,
+            lease.map(|lease| lease.job.as_uuid()),
+            lease.map(|lease| lease.token),
+        )
+        .fetch_one(self.pool)
+        .await?;
+        match lease {
+            Some(lease) if !row.held => Err(lease.lost()),
+            _ => Ok(row.done),
+        }
+    }
+
+    /// Takes back what [`Self::mark_acted`] wrote for a flow that is known
+    /// not to have acted after all: it had given up waiting. Only whoever
+    /// marked it may, and while its job is held under the same `lease`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::mark_acted`]; the mark then stays.
+    pub async fn unmark_acted(
+        &self,
+        id: RequestId,
+        lease: Option<Lease>,
+    ) -> Result<(), StoreError> {
+        let row = sqlx::query!(
+            r#"WITH held AS (
+                   SELECT id FROM jobs WHERE id = $2 AND worker = $3 FOR SHARE
+               ), unmarked AS (
+                   UPDATE requests SET acted_at = NULL
+                   WHERE id = $1 AND job_id IS NOT DISTINCT FROM $2
+                     AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM held))
+               )
+               SELECT EXISTS (SELECT 1 FROM held) AS "held!""#,
+            id.as_uuid(),
+            lease.map(|lease| lease.job.as_uuid()),
+            lease.map(|lease| lease.token),
+        )
+        .fetch_one(self.pool)
+        .await?;
+        match lease {
+            Some(lease) if !row.held => Err(lease.lost()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether the flow of a request was let act ([`Self::mark_acted`]).
+    ///
+    /// # Errors
+    ///
+    /// Fails when the query fails.
+    pub async fn has_acted(&self, id: RequestId) -> Result<bool, StoreError> {
+        let acted = sqlx::query_scalar!(
+            r#"SELECT acted_at IS NOT NULL AS "acted!" FROM requests WHERE id = $1"#,
+            id.as_uuid(),
+        )
+        .fetch_optional(self.pool)
+        .await?;
+        Ok(acted.unwrap_or(false))
     }
 
     /// Makes a request that was accepted by itself part of a job: a
@@ -501,11 +591,7 @@ impl ResultRepo<'_> {
     /// made the lease's job's: a fetch carried on as a job whose request
     /// was written after the job; one of another key is
     /// [`StoreError::OtherJob`] too (review of #113).
-    pub async fn insert_under(
-        &self,
-        record: &FetchRecord,
-        lease: super::Lease,
-    ) -> Result<(), StoreError> {
+    pub async fn insert_under(&self, record: &FetchRecord, lease: Lease) -> Result<(), StoreError> {
         let mut transaction = begin_record(self.places).await?;
         super::jobs::hold(&mut transaction, lease).await?;
         insert_result(&mut transaction, record).await?;
