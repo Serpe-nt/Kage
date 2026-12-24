@@ -54,6 +54,7 @@ import {
   GatedInput,
   Human,
   childGrant,
+  closeByHand,
   currentGrant,
   motorProfile,
   withoutInputGrant,
@@ -63,6 +64,7 @@ import {
   drawEmptyTabLook,
   type BehaviorCounts,
   type Box,
+  type InTheWay,
   type InputDevice,
   type KeyEar,
   type MotorProfile,
@@ -1725,6 +1727,8 @@ interface FlowTabs {
   readonly back: () => void;
   /** What the hand waits for while one is in front of the page. */
   readonly lifted: () => Promise<unknown>;
+  /** Closes something of the browser's own that keeps the page from the keys: see {@link closeByHand}. */
+  readonly closeByHand: (what: InTheWay) => Promise<boolean>;
 }
 
 export class PageSession {
@@ -2020,7 +2024,11 @@ export class PageSession {
     let stream: SeededRandom | null = null;
     const random = () =>
       (stream ??= new SeededRandom(this.parts.personaSeed, `${EMPTY_TAB_LABEL}:${seed}`));
-    return {
+    const drawLook = () => {
+      this.tempo ??= tempo(this.parts.personaSeed);
+      return drawEmptyTabLook(this.tempo, random());
+    };
+    const tabs: FlowTabs = {
       fronted: new Set(),
       reported: new Set(),
       covered: false,
@@ -2030,15 +2038,30 @@ export class PageSession {
       looks: 0,
       random,
       drawn: () => stream !== null,
-      drawLook: () => {
-        this.tempo ??= tempo(this.parts.personaSeed);
-        return drawEmptyTabLook(this.tempo, random());
-      },
+      drawLook,
       back: () => {
         back(random());
       },
       lifted,
+      closeByHand: (what) =>
+        closeByHand(
+          {
+            drawLook,
+            random,
+            hold: () => (this.profile ??= motorProfile(this.parts.personaSeed)).typing.hold,
+            device: async () =>
+              (this.input ??= new GatedInput(
+                await outsideRequest(() => this.parts.driver.openInput()),
+              )),
+            going: () => {
+              this.ofFlow(tabs);
+            },
+            inFront: () => this.inFront(),
+          },
+          what,
+        ),
     };
+    return tabs;
   }
 
   /** Closes every tab of the context besides the open one (F184). */
