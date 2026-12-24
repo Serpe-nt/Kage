@@ -6271,6 +6271,10 @@ gzip-compressed on disk.
   message and stack alike; what a sidecar answers Kage is not cut.
   An error nobody caught and a failed start are a line of this shape too,
   level `FATAL`, on standard error, before the sidecar ends with exit code 1.
+  A panic in Kage is an `ERROR` line with its place (`file`, `line`), its
+  `thread` and the length of its text (`payload_bytes`), never the text; where
+  the log does not take it, before the subscriber is there or past
+  `RUST_LOG`, the same line goes to standard error.
   `RUST_LOG` and `LOG_LEVEL` reach Kage and the sidecars through the
   shipped compose file.
 - Metrics (Prometheus): `kage_requests_total{domain,level,outcome,vendor}`,

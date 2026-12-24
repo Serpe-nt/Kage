@@ -353,7 +353,7 @@ enum WorkError {
     Store(#[from] StoreError),
     #[error(transparent)]
     Scheduler(#[from] SchedulerError),
-    #[error("a task of the job did not come back: {0}")]
+    #[error("a task of the job did not come back (panicked: {})", .0.is_panic())]
     Task(#[from] tokio::task::JoinError),
 }
 

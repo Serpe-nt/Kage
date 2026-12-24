@@ -855,7 +855,7 @@ async fn serve_api(
             for task in background {
                 let _ = task.await;
             }
-            ended.context("the API server task failed")??;
+            ended.map_err(|error| api_task_failed(&error))??;
             return Ok(None);
         }
     }
@@ -909,7 +909,7 @@ async fn serve_api(
             .settle(signalled + config.server.shutdown_grace.get())
             .await;
         let _ = close.send(true);
-        let served = api.await.context("the API server task failed")?;
+        let served = api.await.map_err(|error| api_task_failed(&error))?;
         if let Some(server) = metrics_server {
             let _ = server.await;
         }
@@ -928,6 +928,13 @@ async fn serve_api(
         },
     )
     .await
+}
+
+/// The API server's task did not return: whether it panicked, and not the
+/// panic's text.
+fn api_task_failed(error: &tokio::task::JoinError) -> anyhow::Error {
+    let panicked = error.is_panic();
+    anyhow::anyhow!("the API server task failed (panicked: {panicked})")
 }
 
 /// Finishes the stop of a server: `stopping` is what it waits for. A stop
