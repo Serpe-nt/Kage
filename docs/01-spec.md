@@ -4317,8 +4317,8 @@ minute like any call.
   without it, an operator's cleanup) is a miss and a visit, which fills
   the entry again, never `cached: true` without the body it was asked for
   (F124).
-- **Storage.** `response_cache`; an entry goes with the result it serves
-  and is swept when it expires.
+- **Storage.** `response_cache`; an entry goes with the result it serves,
+  found by an index (F381), and is swept when it expires.
 - **Two at once (F52).** Of two requests with one key under way at the
   same moment in one process, the second waits for the first and is
   answered from the cache with what the first one stored, the moment it

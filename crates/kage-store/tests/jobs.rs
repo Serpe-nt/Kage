@@ -30,6 +30,7 @@ use kage_store::repo::{
     AttemptEnd, Created, Deleted, JobCursor, Lease, ReadItem, RobotsCacheEntry, Tally,
 };
 use kage_store::{ArtifactStore, NewArtifact, Store, StoreError};
+use sqlx::Connection;
 use uuid::Uuid;
 
 fn job(api_key_id: ApiKeyId, created_at: DateTime<Utc>, items: u32) -> Job {
@@ -2868,4 +2869,47 @@ async fn what_follows_an_answer_waits_longer_for_a_lock_than_what_comes_before_i
         let requests = store.requests();
         limits!(limits, requests.finish(page.id, Outcome::Ok, at));
     }
+}
+
+/// F381: a cache entry goes with the result it serves, and what looks for
+/// it reads an index, not the whole cache for every result deleted.
+#[tokio::test]
+async fn deleting_a_result_finds_its_cache_entry_by_an_index() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let request = fetched(&db.store, key.id, None, now()).await;
+    let mut session = sqlx::PgConnection::connect(&db.url).await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO response_cache (cache_key, url_key, result_id, cached_at, expires_at)
+         SELECT n::text, 'https://example.org/', id, now(), now()
+         FROM results, generate_series(1, 20) AS n;
+         INSERT INTO requests (id, url, method, domain, render, spec, created_at)
+         SELECT gen_random_uuid(), 'https://example.org/', 'GET', 'example.org', 'http', '{}',
+                now() FROM generate_series(1, 5000);
+         INSERT INTO results (id, request_id, outcome, headers, redirects, artifacts, created_at)
+         SELECT gen_random_uuid(), r.id, 'ok', '[]', '{}', '[]', now() FROM requests r
+         WHERE NOT EXISTS (SELECT 1 FROM results WHERE request_id = r.id);
+         INSERT INTO response_cache (cache_key, url_key, result_id, cached_at, expires_at)
+         SELECT id::text, 'https://example.org/', id, now(), now() FROM results;
+         ANALYZE response_cache; ANALYZE results;",
+    )
+    .execute(&mut session)
+    .await
+    .unwrap();
+
+    let mut transaction = session.begin().await.unwrap();
+    sqlx::query("DELETE FROM results WHERE request_id = $1")
+        .bind(request.as_uuid())
+        .execute(&mut *transaction)
+        .await
+        .unwrap();
+    let (whole, by_index, deleted): (i64, i64, i64) = sqlx::query_as(
+        "SELECT seq_scan, idx_scan, n_tup_del FROM pg_stat_xact_user_tables
+         WHERE relname = 'response_cache'",
+    )
+    .fetch_one(&mut *transaction)
+    .await
+    .unwrap();
+    assert_eq!((whole, deleted), (0, 21), "{by_index} by an index");
+    assert!(by_index > 0);
 }
