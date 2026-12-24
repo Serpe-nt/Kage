@@ -635,17 +635,19 @@ async fn sitemaps_are_read_by_a_scout_and_never_by_the_sites_reader() {
             )),
         );
         // A browser saves a gzipped file and says the navigation was
-        // aborted. Chrome hands over nothing of it; Firefox hands over the
-        // bytes (measured in both), and they are a sitemap.
-        let saved = json!({ "code": "aborted", "message": "page.goto: Download is starting", "net_error": null });
+        // aborted. Of one the bytes did not come; those of the other did, and
+        // they are a sitemap.
+        let saved = json!({ "code": "aborted", "message": "the answer is a file", "net_error": null });
+        let file = json!({ "file_name": null });
         sidecar.pages.insert(
             Api::url("/sitemaps/more.xml.gz"),
-            json!({ "error": saved, "raw_body": null, "dom_html": null }),
+            json!({ "error": saved, "download": file, "raw_body": null, "dom_html": null }),
         );
         sidecar.pages.insert(
             Api::url("/sitemaps/kept.xml.gz"),
             json!({
                 "error": saved,
+                "download": file,
                 "dom_html": null,
                 "raw_body": { "data": PACKED, "encoding": "base64", "bytes": 176, "truncated": false },
             }),
@@ -2369,7 +2371,7 @@ async fn the_tab_is_what_the_browser_says_of_the_way_back() {
                         "net_error": null,
                     },
                     "status": null, "title": null, "headers": [], "dom_html": null,
-                    "raw_body": null, "links": null,
+                    "raw_body": null, "links": null, "download": { "file_name": null },
                 });
                 sidecar.pages.insert(Api::url("/typed"), saved);
             }

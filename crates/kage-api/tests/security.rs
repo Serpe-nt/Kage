@@ -428,17 +428,42 @@ async fn readiness_says_what_is_missing_and_a_stop_lets_requests_in_flight_finis
         json!({ "database": true, "persona": true, "sidecar": false })
     );
     api.lab.chromium.with(|sidecar| sidecar.healthy = true);
-    // A sidecar left behind at an upgrade is named, and refuses nothing of
-    // Kage's: it is ready all the same (F310).
-    api.lab
-        .chromium
-        .with(|sidecar| "1.9.0".clone_into(&mut sidecar.contract));
-    let fresh = api.restarted();
-    let sent = request(Method::GET, "/readyz", None, None);
-    let behind = common::ask(&fresh, sent).await;
-    assert_eq!(behind.status, StatusCode::OK);
-    assert_eq!(behind.json()["status"], "ready");
-    assert_eq!(behind.json()["outdated_sidecars"], json!(["chromium"]));
+    // A sidecar of another contract is named with both versions, and is no
+    // sidecar Kage can fetch with, whether it is older or newer.
+    let named = |engine: &str, speaks: &str| {
+        json!([{
+            "engine": engine,
+            "sidecar_contract": speaks,
+            "kage_contract": kage_browser::contract::CONTRACT_VERSION,
+        }])
+    };
+    let ready_with = async |chromium: &str| {
+        api.lab
+            .chromium
+            .with(|sidecar| chromium.clone_into(&mut sidecar.contract));
+        let sent = request(Method::GET, "/readyz", None, None);
+        common::ask(&api.restarted(), sent).await
+    };
+    for other in ["1.18.0", "9.0.0"] {
+        let alone = ready_with(other).await;
+        assert_eq!(alone.status, StatusCode::SERVICE_UNAVAILABLE, "{other}");
+        assert_eq!(alone.json()["checks"]["sidecar"], json!(false), "{other}");
+        assert_eq!(
+            alone.json()["mismatched_sidecars"],
+            named("chromium", other)
+        );
+    }
+    // Beside one of this release, it is named all the same.
+    api.lab.firefox.with(|sidecar| sidecar.healthy = true);
+    let beside = ready_with("1.18.0").await;
+    assert_eq!(beside.status, StatusCode::OK);
+    assert_eq!(beside.json()["status"], "ready");
+    assert_eq!(
+        beside.json()["mismatched_sidecars"],
+        named("chromium", "1.18.0")
+    );
+    let again = ready_with(kage_browser::contract::CONTRACT_VERSION).await;
+    assert_eq!(again.json()["mismatched_sidecars"], json!([]));
     // Without a pool there is no persona to be ready.
     let bare = api.with_parts(|parts| parts.engine = None);
     let sent = request(Method::GET, "/readyz", None, None);

@@ -15,7 +15,8 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::http::header::{CONTENT_TYPE, HeaderValue};
 use axum::response::{IntoResponse, Response};
-use kage_browser::is_older_contract;
+use kage_browser::BrowserError;
+use kage_browser::contract::CONTRACT_VERSION;
 use kage_core::domain::{Engine, PersonaState, Render, Scope};
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -76,7 +77,8 @@ pub(crate) struct Checks {
     /// At least one persona is ready (active, warmed up) behind a proxy
     /// that can carry traffic.
     pub(crate) persona: bool,
-    /// At least one browser sidecar answers.
+    /// At least one browser sidecar answers, and speaks the contract of
+    /// this Kage.
     pub(crate) sidecar: bool,
 }
 
@@ -99,18 +101,31 @@ pub(crate) struct ReadyReport {
     pub(crate) status: ReadyStatus,
     /// What was checked.
     pub(crate) checks: Checks,
-    /// The engines whose sidecar answers with an older contract than this
-    /// Kage was built against: a container left behind at an upgrade, which
-    /// refuses requests that use what it does not know. Empty when there is
-    /// none. It does not change `status`.
-    pub(crate) outdated_sidecars: Vec<EngineField>,
+    /// The sidecars that answer and speak another contract than this Kage: a
+    /// container left behind at an upgrade, or one that is ahead. Kage asks
+    /// nothing of such a sidecar and fetches nothing with it: build and
+    /// start the one of this release. Empty when there is none.
+    pub(crate) mismatched_sidecars: Vec<MismatchedSidecar>,
+}
+
+/// A sidecar that speaks another contract than Kage.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub(crate) struct MismatchedSidecar {
+    /// The engine it runs.
+    pub(crate) engine: EngineField,
+    /// The contract version it says it speaks.
+    #[schema(example = "2.1.0")]
+    pub(crate) sidecar_contract: String,
+    /// The contract version this Kage speaks.
+    #[schema(example = "2.0.0")]
+    pub(crate) kage_contract: String,
 }
 
 /// An answer about readiness and when it was found.
 #[derive(Debug, Clone)]
 pub(crate) struct Readiness {
     checks: Checks,
-    outdated_sidecars: Vec<EngineField>,
+    mismatched_sidecars: Vec<MismatchedSidecar>,
     at: Instant,
 }
 
@@ -123,7 +138,7 @@ async fn check(state: &ApiState) -> Readiness {
                 persona: false,
                 sidecar: false,
             },
-            outdated_sidecars: Vec::new(),
+            mismatched_sidecars: Vec::new(),
             at: Instant::now(),
         };
     };
@@ -144,24 +159,31 @@ async fn check(state: &ApiState) -> Readiness {
         tokio::time::timeout(SIDECAR_PATIENCE, sidecars.of(Engine::Chromium).health()),
         tokio::time::timeout(SIDECAR_PATIENCE, sidecars.of(Engine::Firefox).health()),
     );
-    let answers: Vec<_> = [
+    let mut sidecar = false;
+    let mut mismatched_sidecars = Vec::new();
+    for (engine, answer) in [
         (EngineField::Chromium, chromium),
         (EngineField::Firefox, firefox),
-    ]
-    .into_iter()
-    .filter_map(|(engine, answer)| Some((engine, answer.ok()?.ok()?)))
-    .collect();
+    ] {
+        match answer {
+            Ok(Ok(_)) => sidecar = true,
+            Ok(Err(BrowserError::OtherContract { sidecar })) => {
+                mismatched_sidecars.push(MismatchedSidecar {
+                    engine,
+                    sidecar_contract: sidecar,
+                    kage_contract: CONTRACT_VERSION.to_owned(),
+                });
+            }
+            Ok(Err(_)) | Err(_) => {}
+        }
+    }
     Readiness {
         checks: Checks {
             database,
             persona,
-            sidecar: !answers.is_empty(),
+            sidecar,
         },
-        outdated_sidecars: answers
-            .iter()
-            .filter(|(_, health)| is_older_contract(&health.contract_version))
-            .map(|(engine, _)| *engine)
-            .collect(),
+        mismatched_sidecars,
         at: Instant::now(),
     }
 }
@@ -172,10 +194,11 @@ async fn sqlx_ping(state: &ApiState) -> bool {
 }
 
 /// Readiness probe: the database answers, at least one persona is ready
-/// behind a usable proxy, and at least one sidecar answers (spec §16.1).
-/// `503` otherwise, and from the moment the server is told to stop. A
-/// sidecar with an older contract than Kage's is named in
-/// `outdated_sidecars`, and Kage is ready all the same.
+/// behind a usable proxy, and at least one sidecar answers that speaks
+/// Kage's own contract (spec §16.1). `503` otherwise, and from the moment
+/// the server is told to stop. A sidecar that speaks another contract is
+/// named in `mismatched_sidecars`; with the other engine's of this release
+/// beside it, Kage is ready all the same.
 #[utoipa::path(
     get,
     path = "/readyz",
@@ -212,7 +235,7 @@ pub(crate) async fn readyz(State(state): State<ApiState>) -> Response {
     let report = ReadyReport {
         status,
         checks,
-        outdated_sidecars: readiness.outdated_sidecars,
+        mismatched_sidecars: readiness.mismatched_sidecars,
     };
     (code, Json(report)).into_response()
 }

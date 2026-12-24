@@ -2311,67 +2311,6 @@ async fn a_file_the_browser_saved_is_the_result() {
     api.shut_down().await;
 }
 
-/// QA round three's crawl-04: what a sidecar of before contract 1.13.0
-/// hands over of a file (nothing from Chrome, some files from Camoufox) is
-/// no body of the result in either engine, though `include` asks for it.
-#[tokio::test]
-async fn a_file_an_older_sidecar_names_no_download_for_carries_no_body() {
-    let mut api = Api::start(1, 155, BROWSER_FAST).await;
-    let token = api.key(&[Scope::Fetch]).await;
-    let file = "name,value\nalpha,1\n";
-    let saved = |raw: Value| {
-        json!({
-            "status": 200,
-            "title": null,
-            "headers": [
-                { "name": "content-type", "value": "text/csv" },
-                { "name": "content-disposition", "value": "attachment; filename=\"report.csv\"" },
-            ],
-            "error": { "code": "aborted", "message": "page.goto: Download is starting", "net_error": null },
-            "dom_html": null,
-            "raw_body": raw,
-        })
-    };
-    api.lab.chromium.with(|sidecar| {
-        // As Camoufox reports it: the file's bytes.
-        sidecar.pages.insert(
-            Api::url("/report.csv"),
-            saved(json!({ "data": file, "encoding": "utf8", "bytes": file.len(), "truncated": false })),
-        );
-        // As Chrome reports it: nothing.
-        sidecar
-            .pages
-            .insert(Api::url("/chrome.csv"), saved(Value::Null));
-    });
-    for path in ["/report.csv", "/chrome.csv"] {
-        let asked = json!({
-            "url": Api::url(path), "level": 2, "max_retries": 0, "include": ["raw", "headers"],
-        });
-        let got = api.post(&token, "/v1/fetch", &asked).await.json();
-        assert_eq!(
-            (&got["outcome"], &got["status"], &got["reason"]),
-            (&json!("ok"), &json!(200), &json!("download")),
-            "{path}: {got}"
-        );
-        assert_eq!(got["raw_body"], Value::Null, "{path}: {got}");
-        assert_eq!(got["artifacts"].get("raw_body"), None, "{path}: {got}");
-        let stored = api
-            .get(
-                &token,
-                &format!("/v1/results/{}", got["id"].as_str().unwrap()),
-            )
-            .await
-            .json();
-        assert_eq!(stored["raw_body"], Value::Null, "{path}, stored: {stored}");
-        assert_eq!(
-            stored["artifacts"].get("raw_body"),
-            None,
-            "{path}: {stored}"
-        );
-    }
-    api.shut_down().await;
-}
-
 /// An extraction that reached the most it holds says so in the answer, in
 /// its stored result and from the cache, and says of its links what it says
 /// of any.

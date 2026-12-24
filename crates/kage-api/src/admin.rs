@@ -28,6 +28,7 @@ use axum::http::StatusCode;
 use axum::http::header::{CACHE_CONTROL, HeaderValue};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
+use kage_browser::BrowserError;
 use kage_core::config::EgressMode;
 use kage_core::domain::{
     ApiKey, AuditActor, AuditEvent, KeyLimits, Persona, PersonaDomainState, PersonaState, Proxy,
@@ -201,6 +202,12 @@ fn persona_failed(error: &PersonaError) -> ApiError {
             "the persona has no http path: its browser's version has no verified profile",
         )
         .with("reason", "http_path_off"),
+        // Its sentence names both versions and what to do.
+        PersonaError::Browser(browser @ BrowserError::OtherContract { .. }) => {
+            tracing::warn!(error = %browser, "an admin request needs a sidecar of this release");
+            ApiError::new(ErrorCode::Unavailable, browser.to_string())
+                .with("reason", "other_contract")
+        }
         PersonaError::Browser(browser) if browser.is_unreachable() => {
             tracing::warn!(error = %browser, "a sidecar did not answer an admin request");
             ApiError::new(

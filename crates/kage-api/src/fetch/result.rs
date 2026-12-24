@@ -1239,11 +1239,6 @@ fn read_bodies(report: &FetchReport) -> Bodies {
         .filter(|_| readable)
         .map(bodies_of_page)
         .unwrap_or_default();
-    // What a sidecar of before contract 1.13.0 hands over of a saved file is
-    // no body of the result.
-    if last.is_some_and(kage_scheduler::AttemptOutput::withholds_file) {
-        bodies.raw_body = None;
-    }
     if let Some(fetched) = fetched.filter(|_| readable) {
         // Read in the encoding a browser would take for it (F100).
         // A body cut at `max_body_bytes` ends at its last whole character
