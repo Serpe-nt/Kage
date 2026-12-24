@@ -59,8 +59,8 @@ a site's policy may refuse them (`min_level`).
 | Session | A caller-visible handle that pins subsequent requests to one persona for a TTL. |
 | Level | How much of a person a request is (§25): 0 a plain client, 1 a persona's http client, 2 a persona's browser that loads the page and leaves, 3 a person. Named by every request. |
 | Render | The path an attempt takes: `http` (wreq, no JavaScript; levels 0 and 1) or `browser` (sidecar; levels 2 and 3). Decided by the level, never by a policy. |
-| Domain policy | Per-domain configuration: the floor `min_level`, pacing, robots, countries, engines, retries, locks. |
-| Outcome | Classified result of an attempt: `ok`, `challenge_passed`, `challenge_failed`, `captcha`, `rate_limited`, `forbidden`, `soft_block`, `provider_error`, `timeout`, `ssrf_denied`, `robots_denied`. |
+| Domain policy | Per-domain configuration: the floor `min_level`, pacing, countries, engines, retries, locks. |
+| Outcome | Classified result of an attempt: `ok`, `challenge_passed`, `challenge_failed`, `captcha`, `rate_limited`, `forbidden`, `soft_block`, `provider_error`, `timeout`, `ssrf_denied`. |
 | Job | Asynchronous unit: `batch`, `flow`, or `crawl`. |
 | Sidecar | The Node service that owns browsers. One container per engine, same codebase. |
 | Self-test | A persona loading detection test pages and asserting its expected identity. |
@@ -76,7 +76,7 @@ consumers ──HTTPS/JSON──▶ kage (Rust, axum)
                            ├─ api        : auth, OpenAPI, validation, SSRF guard, rate limits
                            ├─ scheduler  : queue, pacing, persona selection, retries, circuit breakers
                            ├─ forwarder  : the one proxy every persona is given; adds the provider's credentials, counts bytes
-                           ├─ policy     : domain policies, robots, block signatures (hot reload)
+                           ├─ policy     : domain policies, block signatures (hot reload)
                            ├─ http path  : wreq clients per persona (TLS/H2/header emulation), and the plain client of level 0
                            ├─ browser    : client for the sidecar contract
                            ├─ personas   : generation, lifecycle, state export/import
@@ -107,10 +107,7 @@ otel-collector, jaeger, prometheus, grafana (optional compose profiles)
    (`min_level`, §25).
    A request that named a cache lifetime is answered from the response
    cache when the cache holds its page (§15): none of the steps below
-   happen. Where the site's policy has its `robots.txt` asked for, what
-   the file says of the address is looked up, and under `enforce` waited
-   for and kept to (§14); the file is asked for by the site's scout, never
-   by the persona of step 3.
+   happen.
 3. Scheduler picks a persona (none at level 0, which waits only for the
    site's own limits and leaves from its exit, §25): session-pinned if a
    session is given, otherwise
@@ -163,7 +160,7 @@ kage/
     kage-persona/            persona manager: generation, lifecycle, sessions, per-domain state, cookie handoff, warm-up, self-tests, profile archive, the owner of persona contexts
     kage-scheduler/          scheduler over the rules in kage-core (`schedule`): grants, the fetch pipeline, the attempt executor over both paths, verdicts, the forwarder, the bandwidth budget
     kage-crawl/              frontier, sitemap, dedupe (url normalization lives in kage-core)
-    kage-extract/            html → text/markdown/metadata/links/jsonld, robots parsing
+    kage-extract/            html → text/markdown/metadata/links/jsonld
     kage-api/                axum router, handlers, OpenAPI, auth, webhooks
   sidecar/
     package.json, pnpm-workspace.yaml, .nvmrc
@@ -183,7 +180,7 @@ kage/
     grafana/, otel/
   docs/                      this spec, plan, ADRs, versions, runbooks
   tests/
-    fixtures/                recorded block pages, sample sites, robots files
+    fixtures/                recorded block pages, sample sites
     e2e/                     compose-based end-to-end suite
     live/                    network tests gated by KAGE_LIVE=1
   .github/workflows/         ci.yaml, nightly-live.yaml, release.yaml
@@ -256,7 +253,7 @@ All ids are UUIDv7. Timestamps are UTC.
 | api_key_id | owner |
 | persona_id | pinned persona: the ready persona with the fewest open sessions when the session is opened; it never moves |
 | created_at, last_used_at, expires_at | idle TTL default 10 min, max lifetime default 6 h (`sessions.idle_ttl`, `sessions.max_lifetime`); ended at once when the persona is retired; an id whose session has ended names a new session. A key has at most `sessions.max_open_per_key` (100) open (§16.2) |
-| domain | the host the session was opened for (`domain` of `POST /v1/sessions`, normalized), recorded when the session is new and never changed; `NULL` for one opened for no host. While the session is open its persona is chosen as the `robots.txt` scout of the host's site only when the site cannot do without a scout and nobody else is left (§14; QA round four's F248, F264) |
+| domain | the host the session was opened for (`domain` of `POST /v1/sessions`, normalized), recorded when the session is new and never changed; `NULL` for one opened for no host. While the session is open its persona is chosen as the scout of the host's site only when the site cannot do without a scout and nobody else is left (§14; QA round four's F248, F264) |
 
 ### FetchRequest (API) — see §16.3
 
@@ -275,7 +272,7 @@ All ids are UUIDv7. Timestamps are UTC.
 
 Stored per request: outcome, status, headers, final_url, redirect chain,
 body reference(s), extract jsonb, xhr jsonb, artifacts list, persona summary,
-attempts, robots verdict, cached flag.
+attempts, cached flag.
 
 ### Job, JobItem, CrawlFrontier, ApiKey, AuditEvent — see §18.
 
@@ -316,7 +313,7 @@ declared by the rule above. Their personas run the engines
 `egress.direct.engines` names, else the mix, and are warmed up and
 self-tested like any. Under `direct` the pool's personas wait unused, and
 under `proxies` the host's rows are retired: never both. A host with one
-persona has it ask for a site's files itself (it is its own scout).
+persona has it ask for a site's sitemaps itself (it is its own scout).
 
 1. **Geo.** Everything derives from the declaration of a declared row (the
    rule above), else from the observed geo record of the proxy (§7.4); the
@@ -1127,7 +1124,7 @@ retried in a browser. The level is the caller's ceiling as much as the
 policy's `min_level` is its floor. `requests.render` keeps the path the
 level implies (`auto` only in rows of 1.x); `render` is no request field
 and no policy field any more. Kage's own traffic (scouts, warm-up,
-self-tests) has no request level: robots.txt and sitemaps are asked for at
+self-tests) has no request level: sitemaps are asked for at
 level 3 in the scout's browser, or by the plain client for a request at
 level 0.
 
@@ -1143,7 +1140,7 @@ on such a site (at most eight sites per domain, kept by the planner, not
 across a restart) a persona that cools there is held from the domain as
 well, so that the domain's next page does not send it into the same wall
 (F219): until its cooldown there ends, and at most a day after the last
-such fetch; never from the fetch of the domain's `robots.txt` by its scout
+such fetch; never from the fetch of the domain's sitemaps by its scout
 (§14), which reads none of its pages. Its cap, gap and seats there are
 not looked at. A persona already visiting the domain keeps its
 work while its visit lasts (§11); the score chooses a new visitor only
@@ -1158,9 +1155,7 @@ redirected to, F219) or at its daily cap, until after its own wall time
 ends (§8.4, F285; behind a fetch that waits for a full site, once its turn
 to be looked at comes): `retry_at` is the moment the first of them
 may read (in the morning, where the site's hours are enforced), and no
-page is asked of the site. Its `robots.txt` is not asked for either, except
-where the site had no scout yet and the persona chosen for it was the last
-that could read. One that is free before that, or that only its hours, its
+page is asked of the site. One that is free before that, or that only its hours, its
 pace or a full site hold, is waited for, and so is one that is not ready
 and may be back in time: its proxy is known to be, or nobody knows. A fetch
 that has made an attempt waits for its retry; a job's page and a fetch
@@ -1212,7 +1207,7 @@ retried from another address; a network failure, a timeout or a 5xx is
 tried again from the same exit after the same pause at the middle pace.
 Cooldown = `Cooldowns::resolve(outcome, class)` × confidence, at least
 5 min, ±10 % seeded per persona. Non-retryable: `ssrf_denied`,
-`robots_denied`, 4xx other than 403/429 (returned as `ok` with the
+4xx other than 403/429 (returned as `ok` with the
 status). Not retried either, though a `provider_error`, is an attempt whose
 page or flow the sidecar answered with more than Kage reads of an answer
 (`answer_too_large`, §10, "How much of a page is read"; F304). Three 5xx or timeouts in a row from one domain pause it for 30 s,
@@ -1507,9 +1502,9 @@ one job's, begun once and ended once (QA round three's flows-03).
   (`HopResolver`) and nothing is looked up from the host. At level 0 a
   hop to another site is asked for from that site's own plain exit, never
   from the first site's (§25, F166). Before any hop is asked for, the
-  request's own rules are asked too (`kage_http::HopRules`): the
-  `robots.txt` of the hop's site (§14) and a crawl's `deny` patterns
-  (§13). A hop they refuse is not asked for (F53).
+  request's own rules are asked too (`kage_http::HopRules`): a crawl's
+  `deny` patterns (§13), and at level 1 whether the persona is the scout
+  of the hop's site (§14). A hop they refuse is not asked for (F53).
 - **Cookies.** One jar per persona (§6.4; per proxy for a client without a persona), with
   the rules browsers apply (RFC 6265bis): `SameSite` with `Lax` as the
   default, `Secure`, the prefixes `__Secure-`, `__Host-`, `__Http-` and
@@ -3252,9 +3247,7 @@ accepted, and every page a step captured and the page the flow ended on
 pass the redirect-chain check of §19 afterwards: one refused hop and
 nothing of the flow is kept. Every `goto` meets the policy of its own site
 as a fetch of that address would (F101): its floor at acceptance
-(`level_below_policy`, with the step), its enforced `robots.txt` before the
-flow begins (`robots_denied` with that address's verdict, and nothing of
-the flow is asked for), and in the scheduler its breaker (an open one
+(`level_below_policy`, with the step), and in the scheduler its breaker (an open one
 refuses the flow, a half-open one takes it as its one trial), its pause
 after server errors, its `domain_concurrency` and `domain_rpm`, its hours
 and the persona's cooldown, daily cap and gap there. `domain_concurrency`
@@ -3862,7 +3855,7 @@ URL), `max_depth`, `max_pages`, `same_site_only`, `use_sitemaps`,
 but `url`, `session_id`, `method`, `body` and `request_kind`, so `include`,
 `pacing`, `level` (required) and `behavior` are a crawl's as they are a
 fetch's; at level 0 every page is typed, its links are read from the
-markup, `visitors` is refused, and robots.txt and sitemaps are asked for
+markup, `visitors` is refused, and sitemaps are asked for
 by the plain client from the site's plain exit; `headers` go to the
 origins of the seeds, and a page of any other origin gets only those that
 cross origins on a redirect. A crawl follows the rule of its own level: the
@@ -3910,8 +3903,7 @@ nothing of it (Firefox keeps none here, Chrome not every page), at the
 address it showed last, which its page's script may have written there
 (`history.pushState`). So before a page is sent whose link stands some
 entries back, the crawl looks at the address of every entry on the way
-there: where `deny` names one, or a `robots.txt` that is held and enforced
-disallows it, what it knows of the tab is dropped and the next address is
+there: where `deny` names one, what it knows of the tab is dropped and the next address is
 typed, as where the tab holds nothing more (F53). That look is taken before
 the page's first attempt. Once a browser made one, every later one in a
 browser (a retry, a page that waited and is sent again) has its address
@@ -3983,7 +3975,7 @@ query sorted, the trailing slash kept as written. `www.` is not folded and
 the DNS root that may end a fully qualified name is no part of it:
 `example.org.` is `example.org` to everything keyed by a host or a site
 (the policy, the breaker, the cooldowns, the pace, the daily cap, the
-visits, the scout, the plain exit, the cache, `robots_cache`, a crawl's
+visits, the scout, the plain exit, the cache, a crawl's
 frontier). The API's parsers and the pipeline put a request's URL in that
 form as it arrives, so it is stored and asked for without the dot; the
 sites of a flow's `goto` steps and the site its last page showed are read
@@ -4017,8 +4009,8 @@ what no reader asks for, is not the site's reader and never becomes it, a
 Firefox persona when one is free (Chrome saves a gzipped sitemap as a
 file and shows nothing of it: `sitemap_unreadable`; a file a browser
 saved and showed nothing of is no empty page, and turns nobody away).
-Each file is a typed navigation through the scheduler in the scout's
-browser, `/sitemap.xml` and what an index names of the same site, at most
+Nothing but `/sitemap.xml` is guessed. Each file is a typed navigation
+through the scheduler in the scout's browser, `/sitemap.xml` and what an index names of the same site, at most
 `crawl.max_sitemaps` (10) files per site (up to 1000 further ones are
 listed as `not_read`; one whose address is longer than a request may name
 is not listed) and `crawl.max_sitemap_urls`
@@ -4046,31 +4038,9 @@ with no content (`204`, `205`) is a page reached by its click, `ok` with
 its status, landed where it was asked, that holds no links: its tab, too, still shows the page the
 link stands on (crawl-02).
 
-**robots.txt.** Where the policy of a seed's site has its `robots.txt`
-asked for (`report` or `enforce`, §14) and the crawl reads sitemaps, the
-file is read first, by the same scout, and listed with the sitemaps: the
-`Sitemap:` lines of the same site take the place of the guess
-`/sitemap.xml`, which is asked for only when the file names none or
-there is no file. Every file it names counts towards
-`crawl.max_sitemaps`, a `robots.txt` of another origin of the site too,
-and so does what that one names. The file of a seed's origin itself counts
-only where an index names further files. Where a site's file is enforced,
-an address the file is
-known to disallow never becomes a page of the crawl: no item, no request,
-no page of the budget, counted as `skipped.robots_denied`. Nor is a
-sitemap the file disallows asked for: the guess `/sitemap.xml`, a file a
-`Sitemap:` line or an index names alike; it is listed with the state
-`robots_denied` (F119; D46). A sitemap on another origin of the site
-waits for that origin's own file, read first by the site's scout, and a
-file that cannot be had holds the site as the seed's does (crawl-03). An address no request can be made for
-(longer than the 8192 bytes a request may name) is no page either:
-`skipped.invalid_url`, never an item that fails (F139). The first page
-of an origin whose file is not known yet waits for it in the pipeline
-like any fetch, and a file that cannot be had holds the site
-(`robots_unavailable`). A page whose redirect leads to an address an
-enforced file disallows is dropped, and nothing in it is followed (§14).
-Every page's result carries the verdict. A crawl's
-`defaults` may say `robots` like a fetch.
+An address no request can be made for (longer than the 8192 bytes a
+request may name) is no page: `skipped.invalid_url`, never an item that
+fails (F139).
 
 **The job.** A crawl has no items when it is accepted; an item is added
 for every page it asks for, in the order it asks, and paginated like a
@@ -4084,7 +4054,7 @@ status is a fetch that was made, stored like any other, and no page of
 the crawl: nothing is taken from what an error page says, and the crawl
 counts it as `failed`. The job's `crawl` counts what it discovered,
 fetched, failed, skipped by reason, found repeated, how its pages were
-reached, its sitemaps (and the `robots.txt` that named them), and why it
+reached, its sitemaps, and why it
 stopped reading (`completed`,
 `max_pages`, `cancelled`, `expired`). Cancel, pause, deadline and
 idempotency are a batch's (§16.6); a cancel finishes the page that is
@@ -4104,7 +4074,7 @@ works crawls.
 
 ---
 
-## 14. Extraction and robots
+## 14. Extraction and the scout
 
 **Extraction.** `include: ["extract"]` returns what the page says, read
 from the document the visit captured (the DOM in a browser, the body on
@@ -4208,57 +4178,56 @@ compares) the mean F1 is 97.0, against 76.2 for the furniture rule of §13
 alone; on three further pages written afterwards and never tuned on
 (`tests/fixtures/extract-heldout/`) it is 97.7.
 
-**robots.txt.** A reader never asks for `/robots.txt`, so the request
-marks the address that makes it. Whether a site's file is asked for at
-all is therefore its policy's: `robots: ignore` (the default: nobody
-asks, and every result says `{ "fetched": false, "allowed": true }`),
-`report` (ask, report the verdict, fetch either way) or `enforce` (ask,
-never fetch what the file disallows, keep to its `Crawl-delay`).
+**The scout.** A reader never asks for a site's `/robots.txt`, so the
+request marks the address that makes it. Kage therefore asks no site for
+it, at any level, and has no setting that would (ADR 0027, D64): what a
+site's rules allow is for the operator to know and to keep to, with a
+crawl's `allow` and `deny`, the floors and paces of the domain policy and
+the choice of what to fetch at all. Two kinds of request that no reader
+makes are left, and each marks the address too: a crawl with
+`use_sitemaps` asks for the site's sitemaps (§13), and the plain client of
+level 0 says that it is Kage and leaves by one address (§25). Were that a
+reader's address, the site would see it do both.
 
 - **Who asks.** The site's *scout*: one persona per site (registrable
-  domain), which asks for the `robots.txt` of each of the site's origins
-  and for its sitemaps (§13) and never reads a page of the site; the
-  pipeline keeps it out of every other fetch of the site, a session's
-  too: a session opened for the site is not pinned to it, and a session
-  whose persona it is, or has become since, fetches nothing of the site
-  (`409 session_persona_conflict`, constraint `robots.scout`; QA round
-  four's pool0-04). A persona whose address the site knows as a plain
-  exit is kept out in the same way, and is never the scout (§25, F74).
-  Nor does the persona of a session opened for a host
-  of the site become its scout while the session is open, as long as
-  anybody else can ask: the session records its host
-  (`sessions.domain`), and the scout is chosen, by a fetch or on the
-  operator's word, as if that persona had read the site, with no session
-  opened between the look at the scout and the session stored (F248). A
-  session opened for no host, or one whose persona was the scout already,
-  is kept from the site by the `409` alone. It is remembered
-  (`site_scouts`), so that one address is marked and no other.
-  The sessions of one key never close a site for every key while a
-  persona that has not read it is left to be its scout (F264). A session
-  for a host whose policy says `enforce`, at a site with no scout that
-  lives, is opened once the site has one: another persona than the
-  session would take while there is one, else that one, and the session
-  goes to the next (`409 no_matching_persona` when none is left). And
-  where a scout cannot be done without and only personas in sessions for
-  the site are left, one of them is the scout: at a host whose policy
-  says `enforce` (the scout was retired, or the sessions were opened
-  under another policy or for a host that ignores the file); at level 0
-  whatever the policy says, when the plain client leaves by the scout's
-  proxy (§25, no plain exit of the pool's own); and on the operator's
-  word, whatever the policy says, when the site's scout is not ready or
-  it has none. Of the personas in sessions for the site
-  it is one the fewest keys hold, where the key with the most open
-  sessions for the site (each of them, at a tie) is not counted; the
-  order below and the draw decide among equals. So that key gives a
-  persona it has to itself where it has one, and where it puts its
-  sessions does not move the draw. Other keys can still raise the odds
-  against one persona: keys that open sessions on every persona but that
-  one leave it the one the fewest keys hold, and any rule of fewest keys
-  can be moved so by keys that add sessions (review of #122). The harm is
-  one `409`: that session meets it from then on, and its caller opens
-  another.
-  A fetch that waited for its turn meanwhile is no reader yet, so the
-  site's scout is looked at again when the turn is granted, before
+  domain), which asks for its sitemaps and lends level 0 its proxy where
+  the pool has no plain exit of its own, and never reads a page of the
+  site; the pipeline keeps it out of every other fetch of the site, a
+  session's too: a session whose persona it is, or has become since,
+  fetches nothing of the site (`409 session_persona_conflict`, constraint
+  `site.scout`; QA round four's pool0-04), and a session opened for the
+  site is not pinned to it. A persona whose address the site knows as a
+  plain exit is kept out in the same way, and is never the scout (§25,
+  F74). A site has a scout only once one is needed, and it is remembered
+  (`site_scouts`), so that one address is marked and no other. A host that
+  leaves from its own connection with one persona (`egress.mode: direct`,
+  `egress.direct.personas: 1`) has nobody else: that persona is its own
+  scout, and none of what follows holds it back.
+- **Sessions.** The persona of a session opened for a host of the site does
+  not become its scout while the session is open, as long as anybody else
+  can ask: the session records its host (`sessions.domain`), and the scout
+  is chosen, by a fetch or on the operator's word, as if that persona had
+  read the site, with no session opened between the look at the scout and
+  the session stored (F248). A session opened for no host, or one whose
+  persona was the scout already, is kept from the site by the `409` alone.
+  The sessions of one key never close a site for every key while a persona
+  that has not read it is left to be its scout (F264): where a scout cannot
+  be done without and only personas in sessions for the site are left, one
+  of them is the scout. That is so at level 0 when the plain client leaves
+  by the scout's proxy, and on the operator's word when the site's scout is
+  not ready or it has none; a crawl reads on without the sitemaps instead.
+  Of the personas in sessions for the site it is one the fewest keys hold,
+  where the key with the most open sessions for the site (each of them, at
+  a tie) is not counted; the order below and the draw decide among equals.
+  So that key gives a persona it has to itself where it has one, and where
+  it puts its sessions does not move the draw. Other keys can still raise
+  the odds against one persona: keys that open sessions on every persona
+  but that one leave it the one the fewest keys hold, and any rule of
+  fewest keys can be moved so by keys that add sessions (review of #122).
+  The harm is one `409`: that session meets it from then on, and its caller
+  opens another.
+- **At the turn.** A fetch that waited for its turn is no reader yet, so
+  the site's scout is looked at again when the turn is granted, before
   anything is sent (the turn is then given back whole: the persona's page
   of the day, when it last asked, the breakers' trials, and the seat on
   every site of a flow, though not its place in the pacing, §11; F283; so
@@ -4266,17 +4235,10 @@ never fetch what the file disallows, keep to its `Crawl-delay`).
   request is then refused as one whose persona was the scout from the
   start (a job's item ends with the error `session_persona_conflict`), and
   any other goes to another persona with no attempt spent.
-  Elsewhere `ignore` and `report` take nobody from a session: no session
-  chooses a scout there, and no fetch at level 1, 2 or 3 needs one. So a
-  request at one of them that asks for `enforce` itself at a site that
-  only reports can still be `robots_no_scout` while sessions hold every
-  persona that could ask. And a site all of whose personas have read it within
-  `robots.scout_quarantine` has no scout, in sessions or not: it stays
-  closed where a scout cannot be done without.
-  The scout is, in this order: the persona that asked before; a ready
+- **The choice** is, in this order: the persona that asked before; a ready
   persona the site's policy keeps from reading anyway (another country or
   engine), which costs the site no reader; a ready persona that has not
-  read a page of the site for `robots.scout_quarantine` (30 days), as
+  read a page of the site for `egress.scout_quarantine` (30 days), as
   long as the readers the fetch needs stay, first one whose engine keeps
   another persona that may read the site (ready or not), so that a site's
   only Firefox stays its reader while a Chrome can ask (F51); nobody.
@@ -4284,254 +4246,115 @@ never fetch what the file disallows, keep to its `Crawl-delay`).
   address that both read the site and asked it is the price of a site
   that would otherwise have no scout for good once every persona has read
   it. Among equals a Firefox goes first, and then the site's name draws.
-  A scout that is not ready (its proxy down, the persona cooling) closes
-  a site that enforces its file until it is back or retired;
+  While a scout is not ready (its proxy down, the persona cooling), the
+  site's sitemaps are not read, and level 0 waits where it leaves by the
+  scout's proxy;
   `POST /v1/admin/sites/{site}/scout` gives the site another one, chosen
   by the same rule for one reader and never the one it had (`409
   no_matching_persona`, and the site keeps its scout, when nobody else
   may ask).
-- **How.** Through the scheduler like any page, in the scout's browser,
-  the address typed, once (no retry from another address), with the dwell
-  of any visit; the request is Kage's own and no key's. Measured in
-  Chrome 155 and Camoufox 152: what the site sees is one document
-  navigation of a person who typed the address (Firefox also asks for the
-  favicon), the file is there in under 100 ms, and the visit lasts 3 to
-  16 s, 8 s at the median. A scout that is blocked cools down for the
-  site and counts on its breaker like any persona.
-- **What is kept.** One answer per origin (`robots_cache`): the file as
-  the site sent it, from the raw body of the scout's page or, at level 0,
-  the body the plain client got (F99: that one was dropped, and a file
-  first asked for at level 0 was kept empty, so `enforce` enforced
-  nothing at any level until it expired), for
-  `robots.ttl` (24 h, moved by up to a tenth either way so that files are
-  not asked for on a grid), and asked for again only when a request needs
-  it. A `4xx` that is no block is "no file": everything is allowed. A
-  server error, a timeout or a block is "unreachable" for
-  `robots.error_ttl` (1 h). An attempt that failed before the site had a
-  say (the proxy, the sidecar) is nothing: nothing is kept, and it is
-  tried again a minute later. A certificate the client refuses is the
-  site's say (§9, F170): "unreachable" for the hour, not a minute. A
-  `304 Not Modified` to the scout says the file is what it was: what is
-  kept of the origin (a file, or "no file") stands for another
-  `robots.ttl` from then, with the status it was kept with (F90, F209: a
-  304 was "unreachable" for the hour, and the kept file was dropped). A
-  304 with nothing kept, or only "unreachable", says nothing of the file.
-  At level 0 the plain client then asks once more, past the caches on the
-  way (`Cache-Control: no-cache`, `Pragma: no-cache`): what that request
-  brings is the answer, and another 304 is "unreachable" (F90's second
-  half). In the scout's browser it is "unreachable" at the first. At most
-  `robots.max_bytes` (512 KiB, what Google reads) of a file are read. The
-  file is text as RFC 9309 has it, UTF-8, or the encoding its byte order
-  mark names (a file saved as UTF-16); a byte that is no UTF-8 is replaced
-  and a NUL left out, so that a file saved as UTF-16 without a mark reads
-  as its ASCII and a NUL in a rule is no fault of Kage's: the answer is
-  kept once like any other, never `500 internal` on every fetch of the
-  origin (F171).
-- **The verdict** is Kage's own reading of the file by Google's rules
-  and RFC 9309, which is the rule where the two differ: a percent-escape
-  of an unreserved character (a letter, a digit, `-`, `.`, `_`, `~`) is
-  that character in the rule's path and in the request's alike
-  (§2.2.2: `/%70rivate` is `/private` and `Disallow: /private` refuses
-  it), where Google's matcher compares escapes as written; an escape of
-  any other octet stays one (`/a%2Fb` is not `/a/b`; F179). The rest is
-  where the two agree (the longest match, `Allow` on a tie, `*` and `$`; the group
-  of `*`, and before it any group that names a token of `robots.agents`,
-  `["kage"]`, so that a site owner can address Kage):
-  `{ fetched, allowed, matched_rule, crawl_delay }` on every result: of the
-  address that was asked for (`matched_rule` is the rule that decided,
-  `Allow: <pattern>` or `Disallow: <pattern>`, its pattern as the file
-  writes it, `Disallow: /a/%7euser`, not as it is compared, and its key
-  spelt so whatever the file's spelling: `DISALLOW:/x` is `Disallow:
-  /x`; QA round three's level0-03, round four's pool0-03), and a file
-  that could not be had (kept as
-  unreachable, or no scout could bring it) is `fetched: false,
-  allowed: false` (QA round three's level0-04, round four's pool0-01);
-  and for a flow of the address it ended on,
-  under its own site's policy, from what is known of that site's file
-  (nothing is asked for it; F186). The
-  parser and the matcher are Kage's; the `robotstxt` crate (a port of
-  Google's parser) is the test oracle only, because it fails on a long
-  line with characters of more than one byte, loses the first line of a
-  file with a byte order mark, and matches `*` wrongly in one case.
-- **`report`**: nothing waits. A fetch reports what is known; when
-  nothing is, its result says `fetched: false` and the scout is sent
-  after it, at job priority, so that the next result of the origin has
-  the verdict. Whoever read the page is not chosen as the scout.
-- **`enforce`**: the first fetch of an origin waits for the scout.
-  Nothing of an origin is fetched without a verdict. A disallowed address
-  is `robots_denied` with the rule, and nothing is asked of the site. An
-  unreachable file means disallowed (RFC 9309 §2.3.1.4): `robots_denied`
-  with `reason: robots_unavailable` and `retry_at` for a caller that
-  waits, while a job's page waits (`paused`, `robots_unavailable`) up to
-  `jobs.max_age`; `robots_no_scout` when nobody can ask, which sessions
-  alone never bring about where the policy itself says `enforce`. A scout the
-  scheduler refuses (the site is paused, the scout sleeps) is the page's
-  own refusal. `Crawl-delay` is a floor under the gap from the start of
-  one page to the start of the next for each persona on the host, and
-  for the plain client of level 0, whose one exit reads the site, with up
-  to a fifth added so that no two gaps are alike, and no cap but 366
-  days: a site that asks for an hour gets an hour, and `report` is the
-  way out. Under `report` it is reported only.
-- **A request** (`robots: policy | report | enforce | ignore`) may ask
-  for more care than the policy takes and never for less, and never
-  makes Kage ask a site its policy leaves alone: `enforce` where the
-  policy reports is honoured, with the same file; `report` or `ignore`
-  where it enforces is refused (`robots_enforced`); `enforce` where it
-  ignores is refused (`robots_ignored`: no verdict will ever exist);
-  `report` where it ignores answers `fetched: false`.
-- **A redirect** leads to an address like the one that was asked for, and
-  the file of its site is kept to as that site's own policy says, with
-  the request's wish (F53). When that can be known depends on who follows
-  the redirect:
-  - *Levels 0 and 1*: Kage's clients ask before each hop, and only what is
-    known: the attempt holds its turn at the site, for which the scout
-    might have to wait. Under `enforce` a disallowed hop is not asked for:
-    the attempt and the request end `robots_denied`, as a request for that
-    address would. Where nothing is known of the file, the client stops at
-    the redirect (the attempt is `robots_denied`,
-    `robots_unavailable`), the scout brings the file once the attempt's
-    turn is given back, and the attempt is made again, which spends no
-    retry (at most three times for a request). The address asked for is
-    therefore asked once more for every origin on the way whose enforced
-    file nobody had. A `POST` is not sent twice, across a job's wait and
-    a restart too: it ends `robots_unavailable` at once and never waits,
-    with `retry_at` only when the file is known by then; its caller sends
-    it again. The persona of a level 1 attempt is never led to a page of a
-    site whose scout it is, whatever that site's policy says of its file
-    (D46): its client stops at the redirect (`provider_error`,
-    `redirect_scout`) and another persona makes the attempt, which spends
-    no retry; a session's request ends `session_persona_conflict`, as one
-    that names the scout does, after its own address was asked (a `POST`
-    sent), and a `POST`, or a request no other persona may make, ends
-    `redirect_scout`.
-  - *Levels 2 and 3*: a browser follows by itself, and its requests are
-    not intercepted. What the sidecar reports of the way is judged once
-    the page is there: every document the tab went through (`documents`
-    of the page result, since contract 1.11.0), which is the address
-    asked for, every hop of a redirect, every page a script, a `meta`
-    refresh, a form or the persona's answer to a consent dialog (§10.4)
-    sent the tab to while it was open, each in turn, and last the document
-    the page was read from, also where the browser had it without asking
-    (prerendered, or kept in its cache); and every HTTP
-    redirect of the page's main navigation, which Chrome does not all
-    hand the driver (F167). An address a script only wrote into the
-    address bar (`history.pushState`, `replaceState`) asked the site for
-    nothing and is not judged: the page was read from the last document.
-    Nor is a link to an app (`tel:`, `whatsapp:`), which asks no site.
-    A script can do so within its document's origin only, so an address
-    shown of another origin is judged whether or not a document names
-    it. With an entry by `link` or `search_engine` that loads the page it
-    starts from, that page is Kage's own choice and not on the way: the
-    documents begin with the click, or with the address typed where no
-    link led there. With an entry from a page the tab holds, what the
-    browser asked for on the way back to it is on the way (§13).
-    Where a sidecar names no documents, or not all of them, the address
-    the page showed is judged as one asked for, beside the redirects and
-    the documents it does name: the cautious choice. It names not all
-    where there were more than 64 (the last one always has its place), one
-    had an address longer than 8192 characters, the page did not say which
-    document it is, the tab moved on while the page was read (the document
-    that was read is listed all the same, before where it went), or Kage
-    cannot read one as an address, which the SSRF guard refuses besides
-    (§19). A page that moved on more often than 64 times while it was read
-    is refused that way: nobody can say which document was read. So is one
-    that waits for an address longer than 8192 characters, or sent its tab
-    to a file at such an address, though the page itself was read: a known
-    limit. The address shown is judged as one asked for, too, where a job's
-    page is taken up again: the attempt stores the address shown and not
-    that a script wrote it, and the last document as a hop where a script
-    wrote over another one than the address asked for.
-    *An address the tab was sent to and that never answered*, of which
-    nothing was read, is judged by what is known alone, since the tab did
-    ask for it: the crawl's `deny`, and a `robots.txt` Kage holds. Its file
-    is not asked for; one that is missing or could not be had neither
-    refuses the page nor lets it wait, and neither does a policy that
-    conflicts with the request's `robots`. It is no page the persona read
-    there: none is booked, its site keeps its scout (who makes none of the
-    request's later attempts), and it is not stored with the attempt as a
-    hop. Such are the documents the sidecar heard no answer to
-    (`documents_unanswered`: one still under way when the page was read,
-    one the page broke off by going on to another, and a `304` Chrome had
-    kept no page for where the tab went on after it, though its site was
-    heard: nothing was read there either), the address in
-    `unanswered_url`, and the address of a page the browser could not load
-    and that has no status; each behind a redirect too, and none where the
-    same address answered another time. A job taken up again judges the
-    address its last attempt failed at in the same way. The address that
-    was asked for is always judged in full, and so is a file the browser
-    saved, which did answer.
-    Chrome's own try of an `http` address over https (§10.3) is judged
-    by the crawl's `deny` alone: nobody was sent there, the address
-    itself is judged by its own file, and the file of an https origin
-    that does not answer could never be had. It is told by the internal
-    307 from the https address back to the same `http` one, where no
-    redirect sent the tab to the https address. An https origin that
-    itself answers Chrome's try with a 307 to the same `http` address
-    looks the same and is taken as one. The try is not stored with the
-    attempt: a job taken up again judges the rest of the way, and its next
-    attempt the try.
-    Under `enforce` a page reached over a disallowed address is dropped:
-    the result is `robots_denied`, and nothing that was read is kept or
-    handed on. Where nothing is known of a file, the scout asks for it
-    then, and the page waits for the verdict and is not read twice. A
-    browser cannot be stopped before a redirect to a site whose scout its
-    persona is: the persona has read that site then, and is its scout no
-    more from that moment (D46). The same holds for a flow, whichever step
-    sent its tab there, and for a tab its page opened, answered or not (the
-    sidecar does not say), also one whose address was too long to name, by
-    its origin (F414); a site a step names is the flow's own, and its
-    scout runs no such flow. A server that goes away before this is written
-    down leaves it to the claim that takes the request up again or ends it,
-    from what is stored of the attempt, and the page is counted once
-    (F317). What is stored of a flow is the way of the page it ended on: a
-    page of an earlier step is not known any more then. Neither is that of a fetch nobody takes up again (its caller
-    waited for it), nor where the steps of a flow led that was cut by a
-    cancel or ended with nothing kept (`ssrf_denied`,
-    `too_many_redirects`). The scout keeps its role in all of these.
-    The next file the site needs chooses another, among the personas that
-    have not read it for `robots.scout_quarantine`; where the site's level
-    0 traffic leaves by its scout's proxy (§25), it leaves by the new
-    scout's from then on.
-  - *The scouts of every site on the way* make none of the request's
-    later attempts, at any level and whatever the attempt is made again
-    for. A job taken up again judges every address its last attempt went
-    through, as stored with the attempt, before it asks anything.
-  - *Under `report`*, at every level, the redirect is followed and the page
-    kept. The result reports the first address of the way its file
-    disallows; a file nobody had is asked for after the fetch, for the
-    next result.
-  - *What the result says*: `robots.url` names the address the verdict is
-    about whenever that is not the one asked for, and `final_url` of a
-    refused request is the address that was refused. A refused request has
-    its attempts, which say what the site answered.
-  - *At most five files* are asked for because of where a request was
-    led, counted over its attempts at every level: each origin once (the
-    `http` and the `https` one of a host are two), not one whose file is
-    known, and not that of the address asked for; other hosts of its
-    site count like any. Beyond that `report` asks for no more, and
-    `robots` names the first address nobody asked about
-    (`fetched: false`), unless the file of another one disallows it;
-    `enforce` ends the request `robots_denied`, `robots_unavailable`, with no
-    `retry_at`, and a job's page does not wait. No scout is chosen for a
-    file past the limit; level 0, which leaves by the proxy of a site's
-    scout where the pool has no plain exit of its own (§25), has one for
-    each site it goes to all the same. The count is not stored: a job's
-    page that is taken up again, whatever it waited for, begins it anew.
-    It is one request's: every page of a crawl or a batch has its own five.
-  - A file that cannot be had refuses the page or lets a job's page wait,
-    as above; a job's page that waits asks for that file again before it
-    asks the site for anything. A wish is settled with the policy of
-    every site on the way as with the first one's: `enforce` is refused
-    (`robots_ignored`) where a redirect leads to a site whose policy
-    ignores its file, `report` and `ignore` (`robots_enforced`) where it
-    leads to one whose policy enforces it. The `Crawl-delay` of another site a redirect led to
-    paces nothing.
-- **A flow** is not refused for a redirect or a click: the file of every
-  address its `goto` steps name is read before it begins (F101), and its
-  result reports the verdict of the address it ended on (F186), named by
-  `robots.url`.
+
+**Where a redirect leads.** An address a redirect leads to is held against
+the `deny` patterns of the request's crawl (§13), and no persona is to read
+a page of a site whose scout it is (F53). When that can be known depends on
+who follows the redirect:
+
+- *Levels 0 and 1*: Kage's clients ask before each hop. A hop `deny` names
+  is not asked for: the attempt and the request end `provider_error`,
+  `redirect_denied`. The persona of a level 1 attempt is never led to a
+  page of a site whose scout it is: its client stops at the redirect
+  (`provider_error`, `redirect_scout`) and another persona makes the
+  attempt, which spends no retry; a session's request ends
+  `session_persona_conflict`, as one that names the scout does, after its
+  own address was asked (a `POST` sent), and a `POST`, or a request no
+  other persona may make, ends `redirect_scout`. Where the store cannot say
+  whose scout the persona is, the client stops too (`store_unavailable`)
+  and the attempt is made again, a `POST` never.
+- *Levels 2 and 3*: a browser follows by itself, and its requests are
+  not intercepted. What the sidecar reports of the way is judged once
+  the page is there: every document the tab went through (`documents`
+  of the page result, since contract 1.11.0), which is the address
+  asked for, every hop of a redirect, every page a script, a `meta`
+  refresh, a form or the persona's answer to a consent dialog (§10.4)
+  sent the tab to while it was open, each in turn, and last the document
+  the page was read from, also where the browser had it without asking
+  (prerendered, or kept in its cache); and every HTTP
+  redirect of the page's main navigation, which Chrome does not all
+  hand the driver (F167). An address a script only wrote into the
+  address bar (`history.pushState`, `replaceState`) asked the site for
+  nothing and is not judged: the page was read from the last document.
+  Nor is a link to an app (`tel:`, `whatsapp:`), which asks no site.
+  A script can do so within its document's origin only, so an address
+  shown of another origin is judged whether or not a document names
+  it. With an entry by `link` or `search_engine` that loads the page it
+  starts from, that page is Kage's own choice and not on the way: the
+  documents begin with the click, or with the address typed where no
+  link led there. With an entry from a page the tab holds, what the
+  browser asked for on the way back to it is on the way (§13).
+  Where a sidecar names no documents, or not all of them, the address
+  the page showed is judged as one asked for, beside the redirects and
+  the documents it does name: the cautious choice. It names not all
+  where there were more than 64 (the last one always has its place), one
+  had an address longer than 8192 characters, the page did not say which
+  document it is, the tab moved on while the page was read (the document
+  that was read is listed all the same, before where it went), or Kage
+  cannot read one as an address, which the SSRF guard refuses besides
+  (§19). A page that moved on more often than 64 times while it was read
+  is refused that way: nobody can say which document was read. So is one
+  that waits for an address longer than 8192 characters, or sent its tab
+  to a file at such an address, though the page itself was read: a known
+  limit. The address shown is judged as one asked for, too, where a job's
+  page is taken up again: the attempt stores the address shown and not
+  that a script wrote it, and the last document as a hop where a script
+  wrote over another one than the address asked for.
+  *An address the tab was sent to and that never answered*, of which
+  nothing was read, is held against `deny` too, since the tab did ask for
+  it. It is no page the persona read there: none is booked, its site keeps
+  its scout (who makes none of the request's later attempts), and it is
+  not stored with the attempt as a hop. Such are the documents the sidecar
+  heard no answer to (`documents_unanswered`: one still under way when the
+  page was read, one the page broke off by going on to another, and a
+  `304` Chrome had kept no page for where the tab went on after it, though
+  its site was heard: nothing was read there either), the address in
+  `unanswered_url`, and the address of a page the browser could not load
+  and that has no status; each behind a redirect too, and none where the
+  same address answered another time.
+  Chrome's own try of an `http` address over https (§10.3) is held
+  against `deny` as well. It is told by the internal 307 from the https
+  address back to the same `http` one, where no redirect sent the tab to
+  the https address. An https origin that itself answers Chrome's try with
+  a 307 to the same `http` address looks the same and is taken as one. The
+  try is not stored with the attempt: a job taken up again judges the rest
+  of the way, and its next attempt the try.
+  A page reached over an address `deny` names is dropped: nothing that was
+  read is kept or handed on. A browser cannot be stopped before a redirect
+  to a site whose scout its persona is: the persona has read that site
+  then, and is its scout no more from that moment. The same holds for a
+  flow, whichever step sent its tab there, and for a tab its page opened,
+  answered or not (the sidecar does not say), also one whose address was
+  too long to name, by its origin (F414); a site a step names is the
+  flow's own, and its scout runs no such flow. A server that goes away
+  before this is written down leaves it to the claim that takes the
+  request up again or ends it, from what is stored of the attempt, and the
+  page is counted once (F317). What is stored of a flow is the way of the
+  page it ended on: a page of an earlier step is not known any more then.
+  Neither is that of a fetch nobody takes up again (its caller waited for
+  it), nor where the steps of a flow led that was cut by a cancel or ended
+  with nothing kept (`ssrf_denied`, `too_many_redirects`). The scout keeps
+  its role in all of these. When the site needs a scout again, another is
+  chosen, among the personas that have not read it for
+  `egress.scout_quarantine`; where the site's level 0 traffic leaves by its
+  scout's proxy (§25), it leaves by the new scout's from then on.
+- *The scouts of every site on the way* make none of the request's
+  later attempts, at any level and whatever the attempt is made again
+  for. A job taken up again judges every address its last attempt went
+  through, as stored with the attempt, before it asks anything.
+- *What the result says*: `final_url` of a refused request is the address
+  that was refused. A refused request has its attempts, which say what the
+  site answered.
 - **Not covered**: what a page itself asks for (its scripts, images and
-  frames), as for a person's browser.
+  frames), as for a person's browser, and a flow, whose steps are its
+  caller's.
 
 ---
 
@@ -4558,8 +4381,7 @@ minute like any call.
   `screenshot`, `pdf`, `xhr` and `extract` options, `max_body_bytes`, the
   persona hints as asked (never the country of whoever happened to
   fetch), and the API key, unless the site's policy says `cache.shared`.
-  Not in it: `cache_ttl_s`, `timeout_ms`, `max_retries`, `pacing`,
-  `robots`.
+  Not in it: `cache_ttl_s`, `timeout_ms`, `max_retries`, `pacing`.
 - **Age.** An entry lives as long as the request that wrote it asked for,
   and is served to a later request only while it is also no older than
   that request's own lifetime: nobody gets a page older than they asked
@@ -4585,7 +4407,7 @@ minute like any call.
   depends on its cookies).
 - **A hit** is a request and a result of the key that asked, with
   `cached: true`, `cached_at` (when the page was fetched), no attempts,
-  the stored extraction and robots verdict, artifact rows of its own that
+  the stored extraction, artifact rows of its own that
   point at the stored bodies, and the persona handle only for the key
   that had the page fetched. What the persona did on the page, the
   browser's log and what a capture fired in it are the stored visit's;
@@ -4834,19 +4656,18 @@ else. A fetch that names one that is not open is `404 session_not_found`,
 so a caller always knows when the persona behind an id is a new one. A
 session never moves: a fetch whose persona hints, or whose domain's
 policy, exclude the session's persona, or that reaches a site whose
-`robots.txt` scout the session's persona is (`robots.scout`, §14) or that
+scout the session's persona is (`site.scout`, §14) or that
 knows its address as a plain exit (`egress.plain_exit`, §25), is
 `409 session_persona_conflict` naming the constraint, and nothing is
 fetched; a job is refused so when it is accepted, and its item when it
 is run. A session opened with a `domain` keeps its persona from becoming
 the scout of the domain's site while it is open (F248), so that it
-meets `robots.scout` only when it was opened for no host, for one whose
+meets `site.scout` only when it was opened for no host, for one whose
 scout its persona was already, or when the site cannot do without a
-scout (its file is enforced, or level 0 leaves by the scout's proxy) and
+scout (level 0 leaves by the scout's proxy) and
 nobody but a session's persona is left. The sessions of every key count.
-A site that enforces its file has its scout before a session takes a
-persona, and one that needs a scout takes it from a session before it has
-none: a persona the fewest keys hold, the key with the most sessions for
+A site that needs a scout takes it from a session before it has none: a
+persona the fewest keys hold, the key with the most sessions for
 the site not counted (§14, F264). Where that key puts its sessions does
 not move the draw; other keys can still raise the odds against one
 persona by opening sessions on the others, and the harm is the `409`
@@ -4876,7 +4697,6 @@ A key has at most `sessions.max_open_per_key` sessions open (§16.2).
   "timeout_ms": 60000,
   "max_retries": 2,
   "cache_ttl_s": 600,
-  "robots": "policy",
   "extract": { "markdown": true, "links": true },
   "xhr": { "content_types": ["application/json"], "max_bytes": 2000000 },
   "max_body_bytes": 10000000
@@ -4896,7 +4716,7 @@ else the request may name:
 | `wait` | refused | refused | yes | yes |
 | `pacing` | refused | yes | yes | yes |
 | `include` `dom`, `xhr`, `screenshot`, `pdf`, `console` | `level_include_conflict` | `level_include_conflict` | yes | yes |
-| `robots`, `cache_ttl_s`, `extract` | yes | yes | yes | yes |
+| `cache_ttl_s`, `extract` | yes | yes | yes | yes |
 | `timeout_ms` at least | 1 000 | 1 000 | 15 000 | 15 000 |
 
 "refused" is `validation_failed` naming the field. A level below the
@@ -4996,10 +4816,7 @@ and is refused without it. `cache_ttl_s` is for how many seconds the
 result may be served from the response cache (§15): left out, the site's
 policy decides (`cache.ttl`, never unless set); 0 is never; more than the
 site's results may be served for is `cache_ttl_too_long`; in a session it
-is refused. `robots` (`policy`, `report`, `enforce`, `ignore`) is what
-the request says about the site's `robots.txt`: it may ask for more care
-than the policy takes and never for less, and never makes Kage ask a site
-its policy leaves alone (`robots_enforced`, `robots_ignored`; §14). The
+is refused. The
 code `not_available_yet` is gone: nothing answers it any more.
 
 ### 16.5 FetchResult
@@ -5018,7 +4835,6 @@ code `not_available_yet` is gone: nothing answers it any more.
   "attempts": [ { "n": 1, "render": "browser", "outcome": "ok", "status": 200, "total_ms": 9800,
                   "persona": "p_…", "engine": "chromium", "exit": null } ],
   "block": null,
-  "robots": { "fetched": true, "allowed": true, "matched_rule": null, "crawl_delay": null },
   "pacing": { "applied": "human", "waited_ms": 3900 },
   "cached": false, "cached_at": null
 }
@@ -5140,23 +4956,7 @@ As built (the OpenAPI document is the contract):
   the last attempt's and for a key with the admin scope only.
 - `extract` is the object of §14, with `include: ["extract"]`; null for a
   fetch that did not get its page and for a response that is no HTML
-  document. `robots` is `{ fetched, allowed, matched_rule, crawl_delay }`
-  on every result that got as far as the site's policy, with `url` beside
-  them when the verdict is about another address than the one asked for
-  (one a redirect led to, or a flow's; §14); `fetched: false`
-  says that nothing is known of the file (the default: nobody asks), or,
-  with `allowed: false`, that the file could not be had: it is kept as
-  unreachable, or no scout could bring it. A page refused
-  `robots_unavailable` or `robots_no_scout` never says `allowed: true`.
-- `outcome: "robots_denied"` is a result like a block: `200`, no attempts,
-  nothing asked of the site; attempts, and no page, when a redirect led to
-  the address (`robots.url`, §14). Its `reason` is null when a rule of the file
-  disallows the address (`robots.matched_rule` names it),
-  `robots_unavailable` when the file is enforced and could not be had
-  (`retry_at` says when it is asked for again), `robots_no_scout` when
-  nobody can ask for it, and `robots_enforced` or `robots_ignored` when a
-  redirect led to a site whose policy the request's `robots` cannot be
-  had with, or a policy changed under a job's request.
+  document.
 - `advisories`, in the answer to the fetch itself and only when there is
   something to say: the site is asked for more than a day's reading
   (§16.7).
@@ -5172,16 +4972,13 @@ As built (the OpenAPI document is the contract):
 
 ### 16.6 Jobs and webhooks
 
-Extraction, the cache and `robots.txt` in a job (§14, §15): a batch's
-`defaults` and items take `include: ["extract"]`, `extract`,
-`cache_ttl_s` and `robots` like a fetch, and an item the cache holds is
+Extraction and the cache in a job (§14, §15): a batch's
+`defaults` and items take `include: ["extract"]`, `extract`
+and `cache_ttl_s` like a fetch, and an item the cache holds is
 answered from it (no visit, no page of the budget). A flow's `include`
 and its `extract` step take `extract`; a flow never reads or fills the
-cache. A crawl's `defaults` take all four; its pages fill the cache and
-are never answered from it (§15), and what an enforced `robots.txt`
-disallows never becomes one of its pages (§13). A page whose site's
-enforced file cannot be had pauses the job with the reason
-`robots_unavailable` until the file is asked for again.
+cache. A crawl's `defaults` take all three; its pages fill the cache and
+are never answered from it (§15).
 
 Job states: `queued`, `running`, `paused`, `succeeded`, `partial`,
 `failed`, `cancelled`. A job ends `succeeded` when every item succeeded,
@@ -5235,8 +5032,8 @@ priority of a job.
 
 **An item that cannot be attempted now is not failed.** A paused site
 (`domain_paused` for its breaker; `server_errors` for its own pause after
-server errors in a row, §8.3, at any level; `crawl_delay` for level 0's
-wait for the site's `Crawl-delay`; QA round three level0-02), a visitor
+server errors in a row, §8.3, at any level; QA round three level0-02), a
+visitor
 that sleeps or is on a break, the bandwidth term, the key's daily page
 budget, a pool with no persona ready (every proxy in backoff:
 `no_persona`, asked again when the first backoff ends, F107, F156): the
@@ -5415,11 +5212,7 @@ that instead, unless that costs five more workers. A page that takes its
 server down each time would otherwise be asked for until the job's deadline.
 One whose fetch panics takes down nothing: its item ends `failed` with
 `internal`, as a synchronous fetch does (api-08), and the job goes on; so it
-does when the fetch of a crawl's sitemap panics, and a `robots.txt` whose
-reading panics counts as unreachable for `robots.error_ttl` (F456). One that an
-earlier version stored and whose reading panics is taken for none, and is asked
-for again (F471); if the site answers that with a `304`, the file counts as
-unreachable for `robots.error_ttl` first. A panic in
+does when the fetch of a crawl's sitemap panics (F456). A panic in
 what the runner does with a page that was read ends the runner, and counts.
 Whether it was the job's doing nobody can tell, so a server killed five times
 during one long page counts as well, and so does a give-back the database was
@@ -5459,8 +5252,7 @@ job ends none of its requests that way, and stops at the first it tries
 no job (a fetch carried on as a job whose request was written after the
 job, which is made the job's then); a request of another job is refused
 as such, never as a lease lost. A result the pipeline itself comes to (the site's
-answer, and its refusals of the page: `ssrf_denied`, a robots.txt that
-denies it, a wait it may not wait as a job) is the request's record, like
+answer, and its refusals of the page: `ssrf_denied`, a wait it may not wait as a job) is the request's record, like
 its attempts, and is written whoever holds the job. A claim that takes a
 job over while the other runner's attempt is under way runs the page
 again, and the site may then be asked for it twice at once, by the same
@@ -5767,8 +5559,7 @@ and then by name, at most 20; `sites_total` counts them all. An entry is
   store that cannot be read counts none, with a warning, and the request
   is accepted all the same. A page answered from the cache is no visit:
   a fetch the cache answers has no advisory and is not counted. A
-  refusal before any attempt (no persona, a `robots.txt` that cannot be
-  had, a session's persona that is the site's scout) is no request to a
+  refusal before any attempt (no persona, a session's persona that is the site's scout) is no request to a
   cap and is not counted.
 - **What a job was told stays with it.** It is stored with the job's
   request, so the `201`, its replay under an `Idempotency-Key`,
@@ -5865,9 +5656,7 @@ linux, ADR 0019), `scheduler`
 drawn from, §10.4), `crawl` (`default_max_depth` 3, `default_max_pages`
 100, `max_seeds` 100, `max_frontier` 50 000, `back_limit` 3,
 `near_duplicate_bits` 6, `max_sitemaps` 10, `max_sitemap_urls` 50 000,
-`skipped_extensions`; §13), `extract` (`thin_words` 80; §14), `robots`
-(`ttl` 24 h, `error_ttl` 1 h, `max_bytes` 512 KiB, `agents` `["kage"]`,
-`scout_quarantine` 30 d; §14), `telemetry` (`otlp_endpoint` none,
+`skipped_extensions`; §13), `extract` (`thin_words` 80; §14), `telemetry` (`otlp_endpoint` none,
 `service_name` `kage`, `export_timeout` 10 s; §20), `cache` (`max_ttl` 24 h, never longer than
 `artifacts.retention_days`; §15; a policy's `cache.max_ttl` or `cache.ttl`
 longer than it is refused at load, at a reload and by `kage config
@@ -5911,7 +5700,6 @@ Domain policy (`policies/domains.yaml`):
 defaults:
   min_level: 0
   pacing: human
-  robots: ignore
   retries: 2
   breaker_threshold: 5
   breaker_pause: 30m
@@ -5922,7 +5710,6 @@ domains:
     engines: ["chromium", "firefox"]
     pacing: human
     pacing_locked: false
-    robots: enforce
     cache: { shared: false, max_ttl: 6h, ttl: 10m }
     referer_strategy: search_engine
     consent: reject
@@ -5964,9 +5751,7 @@ it, and `pacing_locked`, `min_dwell` (between 500 ms and 45 s: the floor
 below which neither a request nor the persona's own draw shortens its stay
 on a page),
 `behavior_locked`, the per-outcome cooldowns and each member of `cache`
-cascade the same way. `robots` is `ignore` unless set (§14: asking for
-the file marks an address, so the operator says where a verdict is worth
-one). `cache.shared` (false) says that the site shows every key the same
+cascade the same way. `cache.shared` (false) says that the site shows every key the same
 and one key's page may serve another's; `cache.max_ttl` bounds how long
 its results are served, inside the configuration's; `cache.ttl` is what a
 request gets that does not name `cache_ttl_s` (nothing unless set).
@@ -6015,7 +5800,7 @@ says the same and is not refused, so that the other files reload.
 
 Tables: `proxies`, `personas`, `persona_domain_state`, `sessions`,
 `requests`, `attempts`, `results`, `artifacts`, `jobs`, `job_items`,
-`crawl_frontier`, `robots_cache`, `site_scouts`, `site_exits`,
+`crawl_frontier`, `site_scouts`, `site_exits`,
 `plain_exit_sites`,
 `response_cache`, `api_keys`,
 `audit_events`, `health_events`, `selftest_runs`, `domain_breakers`
@@ -6051,10 +5836,7 @@ was found, the positions it links to, where a redirect ended, content hash
 and SimHash, what it repeats, a sitemap's `lastmod`, and the item that
 carries its page) and, in `jobs.crawl`, its counters, its sitemaps and the
 tab of each of its visitors; nothing of who reads is ever returned.
-`robots_cache` holds one answer per origin (the file, or that there is
-none, or that it could not be had; its site, when it was asked for and
-when it is due again) and is never swept by age: a row that is due says
-"ask again". `site_scouts` names the one persona per site (registrable
+`site_scouts` names the one persona per site (registrable
 domain) that asks for what no reader asks for; the row goes with the
 persona. `site_exits` names the proxy a site's plain traffic leaves from
 when it is one of the pool's own plain exits (§25): chosen once, the
@@ -6095,8 +5877,8 @@ open items a job may have). Three kinds of work have limits of their own:
   `persona_domain_state`, `domain_breakers`); a result, the end of its
   request, the bodies it keeps, and the request of a page a flow captured
   (`results`, `requests`, `artifacts`); what a page needs that was led to
-  another site, the site's scout, the scout's request and the `robots.txt` it
-  read (`site_scouts`, `requests`, `robots_cache`); the job a fetch under way
+  another site, the site's scout and the scout's request (`site_scouts`,
+  `requests`); the job a fetch under way
   is carried on as; and every write under a job's lease, with the webhook
   events it leaves, since one that fails gives the job back (F416) (`jobs`, `job_items`, `crawl_frontier`,
   `webhook_deliveries`). Some of these are written where no site was asked as
@@ -6109,8 +5891,7 @@ open items a job may have). Three kinds of work have limits of their own:
   (`requests`, `attempts`, `results`, `artifacts`, webhook events and all of a
   job but its creation), hold at most four of the seven. The rest is for what
   others wait for: what an attempt says of its persona and its site, since the
-  persona is held until it is written (F398), a site's scout and what its
-  `robots.txt` said (the attempt that asked for it is a record), and the job a fetch is carried on as, whose caller waits for
+  persona is held until it is written (F398), a site's scout, and the job a fetch is carried on as, whose caller waits for
   the `202`. With a pool of 3 or less both share one place. A write takes a
   place of the share before it takes a connection and keeps it until the
   database is done with its statement, also when nobody waits for the write any
@@ -6194,7 +5975,7 @@ gzip-compressed on disk.
   assets its subresource emulation asks for (F148), webhook
   hosts, every name the forwarder relays through a proxy (a browser's own
   requests and those a page's redirect, script or form makes, the
-  sitemaps and `robots.txt` a scout reads in one) and, after the fact,
+  sitemaps a scout reads in one) and, after the fact,
   every name of a browser navigation's chain and of a flow's pages are
   also resolved with the system's resolver, and a name with any address
   in a denied range, or with none, is refused: a name the host cannot
@@ -6467,10 +6248,9 @@ gzip-compressed on disk.
   first refusal it met: a job's page that waits and is put off again is
   not counted again. Whoever refused it, the planner, or the pipeline
   before it asks the planner (`plain_exit_unavailable`,
-  `robots_unavailable`, the latter also where nobody can ask for the file,
-  `robots_no_scout`, `shutting_down`, and `session_persona_conflict`
+  `shutting_down`, and `session_persona_conflict`
   where a session's persona is the site's scout). A scout's own request, for a
-  site's `robots.txt` or a sitemap, is not counted: the caller's page it
+  sitemap, is not counted: the caller's page it
   was asked for is. F67, the review of #123), `kage_breaker_open{domain}` (1
   while a domain's pause runs, read from the stored breakers at the scrape,
   F126),
@@ -6535,13 +6315,9 @@ gzip-compressed on disk.
   `failed`) from the process. A crawl is a job (`job_type="crawl"`) and
   adds `kage_crawl_pages_total{reached}` (`typed`, `click`, `back_click`,
   `referer`), `kage_crawl_skipped_total{reason}` and
-  `kage_crawl_duplicates_total{kind}` (`exact`, `near`). Extraction,
-  `robots.txt` and the cache add `kage_extract_duration_seconds` (reading
-  a page's document: its links, its text, its extraction),
-  `kage_robots_requests_total{result}` (what came of asking for a file:
-  `file`, `missing`, `unreachable`, `not_asked`, `no_scout`),
-  `kage_robots_denied_total{reason}` (`rule`, `robots_unavailable`,
-  `robots_no_scout`, `robots_enforced`, `robots_ignored`) and
+  `kage_crawl_duplicates_total{kind}` (`exact`, `near`). Extraction
+  and the cache add `kage_extract_duration_seconds` (reading
+  a page's document: its links, its text, its extraction) and
   `kage_cache_requests_total{result}` (`hit`, `miss`, `stored`,
   `bypass` for a result the cache does not keep, and `joined` for a
   request that waited for an identical one under way). A persona's answer
@@ -6675,7 +6451,7 @@ tag `latest` names the highest version (ADR 0025).
 | R6 | BoringSSL build fragility and OpenSSL conflicts. | CI check that no `openssl-sys` is linked; builder image pinned. |
 | R7 | wreq-util has no profile for the engine's exact browser major. | Persona becomes browser-only automatically; alert so an upgrade is scheduled. |
 | R8 | Residential ISP IPs are shared with other Webshare customers' history. | Reputation checks, replacement budget, per-domain cooldown learned from outcomes. |
-| R9 | Legal and ethical exposure from scraping. | robots verdicts, responsible-use README, no credentialed scraping, short retention, purge endpoint. |
+| R9 | Legal and ethical exposure from scraping. | responsible-use README (a site's rules are the operator's to keep, D64), no credentialed scraping, short retention, purge endpoint. |
 
 ---
 
@@ -6702,7 +6478,7 @@ attempts carry a `level` label.
 
 | Level | Name | What runs | Persona | Pacing | A site sees |
 |---|---|---|---|---|---|
-| 0 | plain | wreq with its own TLS and HTTP/2 settings; `User-Agent: kage/<version>` unless the caller sets one; the caller's headers and body as given; no cookie jar (a `Cookie` header is the caller's); redirects as a plain client follows them, through the SSRF chain check | none; `persona: null` | none of a persona's; the key's limits, the daily budget and the policy's robots and cache rules apply | a well-behaved HTTP client that says who it is |
+| 0 | plain | wreq with its own TLS and HTTP/2 settings; `User-Agent: kage/<version>` unless the caller sets one; the caller's headers and body as given; no cookie jar (a `Cookie` header is the caller's); redirects as a plain client follows them, through the SSRF chain check | none; `persona: null` | none of a persona's; the key's limits, the daily budget and the policy's cache rules apply | a well-behaved HTTP client that says who it is |
 | 1 | http-emulated | the persona's http client (§9): its verified browser profile, header tables, cookie jar, request kinds | yes | the persona's | a browser's wire fingerprint with no page behaviour; Firefox personas in this release (D55), refused with `level_unavailable` where only engines without a verified major may serve |
 | 2 | browser-fast | the persona's real browser context, a plain navigation: no scrolling, no wandering pointer, no patience, the dwell at the site policy's `min_dwell`; captures, screenshots and extraction as at 3 | yes | the persona's pacing, visits and nights (the address's rhythm, D37) | a real browser that loads a page and leaves |
 | 3 | human | everything of 1.0: the behaviour engine, the patience and the rest, the reader's order, the floors of D40 and D44 | yes | the persona's | a person |
@@ -6735,9 +6511,8 @@ from then on); when that proxy cannot carry traffic the request waits or
 is refused (`plain_exit_unavailable`), never sent from another address. A
 proxy that leaves by an older proxy's address carries no level 0, nor one
 a suspected outage of the pool holds (§7.3, F193).
-robots.txt
-and sitemaps at level 0 go the same way, and so does a redirect hop of
-a level 0 fetch or of its `robots.txt` that leads to another site: it is
+Sitemaps at level 0 go the same way, and so does a redirect hop of
+a level 0 fetch that leads to another site: it is
 asked for from that site's own plain exit (the site's own, else its
 scout's), and when that exit cannot carry traffic the hop is not asked
 for at all and the attempt ends `provider_error` with the reason
@@ -6768,8 +6543,8 @@ the site gets another exit, or its scout's. The exit a site has is weighed
 the same way before each request, and once more when the request's turn
 comes: a vendor may have moved it. The record has no end, unlike §14's
 quarantine. A browser follows a redirect before
-anybody can tell where it leads, as for a scout (§14); and under
-`robots.own_scout`, where one address does both by design, the rule is off
+anybody can tell where it leads, as for a scout (§14); and where the one
+persona of a host is its own scout, and does both by design, the rule is off
 as the scout's is. An exit released or retired before migration 0026 left
 no record. A scout
 that was replaced (`POST
@@ -6784,7 +6559,7 @@ visitor move from a residential address to the host's has seen a bot.
 
 **What a level never changes.** Persona handles, sessions (a session
 needs a persona: `session_needs_persona` at level 0), jobs, crawls,
-flows, webhooks, extraction, robots.txt, the cache (its key includes the
+flows, webhooks, extraction, the cache (its key includes the
 level) and the shape of a result. The SSRF guard, the key's scopes and
 rate limits and the daily page budget apply at every level.
 
