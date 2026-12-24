@@ -61,8 +61,8 @@ use tokio::task::JoinSet;
 use url::Url;
 
 use super::{
-    Alone, AloneWait, Ended, Ending, HOLD, Hold, ItemEnd, PATIENCE, PageEnd, Runner, STARVED, Told,
-    Tune, WorkError, default_wait, error_of, expired, expired_in_flight, first_counted,
+    Alone, AloneWait, Ended, Ending, HOLD, Hold, ItemEnd, Next, PATIENCE, PageEnd, Runner, STARVED,
+    Told, Tune, WorkError, default_wait, error_of, expired, expired_in_flight, first_counted,
     holds_again, is_counted, is_spent, later, page_lifts_alone, put_back, told_to, waits_alone,
 };
 use crate::error::ErrorCode;
@@ -2255,6 +2255,11 @@ impl Crawl {
         // lost one: what is left is waited for and nothing more is written
         // (F249).
         let mut ending = ending;
+        // A request that could not be ended gives the job back once what is
+        // under way is finished, as in a batch (F391). Nothing is written
+        // after the crawl itself could not be: the entries it had found
+        // would be missing among those found later.
+        let mut failed = None;
         while let Some(joined) = set.join_next().await {
             let back = joined?;
             let written: Result<(), WorkError> = async {
@@ -2291,7 +2296,14 @@ impl Crawl {
                             } else {
                                 reason.to_owned()
                             };
-                            runner.work.abandon(&ended.item, &said).await?;
+                            let ending = runner.work.abandon(&ended.item, &said, Next::Ends);
+                            match ending.await {
+                                Err(error) if !error.is_lease_lost() => {
+                                    failed = failed.take().or(Some(error));
+                                    return Ok(());
+                                }
+                                tried => tried?,
+                            }
                             self.kept.flights.remove(&position(entry));
                             self.frontier.put_back(entry);
                             runner
@@ -2319,6 +2331,9 @@ impl Crawl {
             if runner.kept(written)?.is_none() {
                 ending = Ending::Lost;
             }
+        }
+        if let Some(error) = failed.filter(|_| ending != Ending::Lost) {
+            return Err(error.into());
         }
         let done = self.ended(runner, ending, state, reason).await;
         runner.kept(done)?;
@@ -2357,7 +2372,7 @@ impl Crawl {
                     } else {
                         reason.to_owned()
                     };
-                    runner.work.abandon(&item, &said).await?;
+                    runner.work.abandon(&item, &said, Next::Ends).await?;
                     self.kept.flights.remove(&position(entry));
                     self.frontier.put_back(entry);
                     runner.finish_item(item, state, None, Some(said)).await?;

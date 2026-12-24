@@ -4039,6 +4039,246 @@ async fn a_flow_that_ran_is_not_run_again_to_end_its_request() {
     api.shut_down().await;
 }
 
+/// The request of the first item of a job, once it is written.
+async fn first_request(api: &Api, job: &str) -> String {
+    for _ in 0..600 {
+        let request: Option<String> = sqlx::query_scalar(
+            "SELECT request.id::text FROM job_items item
+             JOIN requests request ON request.id = item.request_id
+             WHERE item.job_id = $1::uuid AND item.seq = 0",
+        )
+        .bind(job)
+        .fetch_optional(api.lab.store().pool())
+        .await
+        .unwrap();
+        if let Some(request) = request {
+            return request;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("no item of {job} was given a request");
+}
+
+/// The reason of a request's result, if it has one.
+async fn reason_of(api: &Api, request: &str) -> Option<String> {
+    sqlx::query_scalar("SELECT reason FROM results WHERE request_id = $1::uuid")
+        .bind(request)
+        .fetch_optional(api.lab.store().pool())
+        .await
+        .unwrap()
+        .flatten()
+}
+
+/// F391: an item of a batch or a crawl that waits is cancelled, and its
+/// request cannot be ended now. The job is given back, and its next claim
+/// ends both.
+#[tokio::test]
+async fn an_item_whose_request_could_not_be_ended_is_tried_again() {
+    let scopes = [Scope::Jobs, Scope::Fetch, Scope::Crawl];
+    for body in [
+        json!({ "type": "batch", "urls": [Api::url("/visit/2")] }),
+        json!({ "type": "crawl", "seeds": [Api::url("/visit/2")] }),
+    ] {
+        let mut api = Api::start_with(1, 149, FAST, quick).await;
+        let token = api.key(&scopes).await;
+        let work = api.work();
+        persona_has_read(&api, &token).await;
+        let mut body = body;
+        body["defaults"] = json!({ "level": 1, "pacing": one_seat(60_000) });
+        let created = api.post(&token, "/v1/jobs", &body).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+        let job = created.json()["id"].as_str().unwrap().to_owned();
+        let request = first_request(&api, &job).await;
+        refuse_one(&api, "results", NOT_NOW).await;
+        let cancel = format!("/v1/jobs/{job}/cancel");
+        let cancelled = api.post(&token, &cancel, &json!({})).await;
+        assert!(cancelled.status.is_success(), "{:?}", cancelled.json());
+
+        let given_back = api.job_until(&token, &job, ended_or_given_back).await;
+        assert_eq!(given_back["state"], "paused", "{given_back}");
+        assert_eq!(reason_of(&api, &request).await, None);
+        claimed_again(&api, &job).await;
+        let done = api.job_until(&token, &job, ended).await;
+        assert_eq!(done["state"], "cancelled", "{done}");
+        let reason = reason_of(&api, &request).await;
+        assert_eq!(reason.as_deref(), Some("cancelled"));
+        work.stop().await;
+        api.shut_down().await;
+    }
+}
+
+/// F391: an item whose request the database refuses to end for what it is
+/// ends without it, as every claim would be refused.
+#[tokio::test]
+async fn an_item_whose_request_can_never_be_ended_ends_without_it() {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
+    let work = api.work();
+    persona_has_read(&api, &token).await;
+    let batch = json!({
+        "type": "batch", "urls": [Api::url("/visit/2")],
+        "defaults": { "level": 1, "pacing": one_seat(60_000) },
+    });
+    let batch = api.post(&token, "/v1/jobs", &batch).await.json();
+    let job = batch["id"].as_str().unwrap().to_owned();
+    let request = first_request(&api, &job).await;
+    refuse_one(&api, "results", NEVER).await;
+    let cancel = format!("/v1/jobs/{job}/cancel");
+    let cancelled = api.post(&token, &cancel, &json!({})).await;
+    assert!(cancelled.status.is_success(), "{:?}", cancelled.json());
+
+    let done = api.job_until(&token, &job, ended_or_given_back).await;
+    assert_eq!(done["state"], "cancelled", "{done}");
+    assert_eq!(tried(&api, "results").await, 1);
+    let result = api.get(&token, &format!("/v1/results/{request}")).await;
+    assert_eq!(result.status, StatusCode::OK, "{:?}", result.json());
+    assert_eq!(result.json()["reason"], "cancelled");
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F391: a page was read and nothing says so, as its attempt was refused by
+/// the database. That its request cannot be ended now is no reason to give
+/// the job back: the next claim would ask the site again.
+#[tokio::test]
+async fn a_page_that_was_asked_for_is_not_asked_again_to_end_its_request() {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    pages(&api, "/visit", page("A page")).await;
+    let token = api.key(&[Scope::Jobs]).await;
+    refuse_one(&api, "attempts", NEVER).await;
+    refuse_one(&api, "results", NOT_NOW).await;
+    let batch = json!({
+        "type": "batch", "urls": [Api::url("/visit/1")], "defaults": { "level": 1 },
+    });
+    let batch = api.post(&token, "/v1/jobs", &batch).await.json();
+    let job = batch["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+    let done = api.job_until(&token, &job, ended_or_given_back).await;
+    assert_eq!(done["state"], "failed", "{done}");
+    assert_eq!(tried(&api, "attempts").await, 1);
+    assert_eq!(tried(&api, "results").await, 1);
+    assert_eq!(asked(&api, "/visit").await, ["/visit/1"]);
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// Has every proxy of the lab lead to the lab's site for another host too.
+fn also_serves(api: &Api, host: &str) {
+    for proxy in &api.lab.proxies {
+        proxy.route(&format!("{host}:80"), *api.lab.site.address());
+    }
+}
+
+/// Waits until the site was asked for `count` pages under `prefix`.
+async fn until_asked(api: &Api, prefix: &str, count: usize) {
+    for _ in 0..600 {
+        if asked(api, prefix).await.len() >= count {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the site was not asked for {count} pages under {prefix}");
+}
+
+/// F391: a batch is cancelled while one page is read and another waits, and
+/// the request of the one that waits cannot be ended now. The page under way
+/// is finished and kept before the job is given back, and is not asked for
+/// again.
+#[tokio::test]
+async fn a_page_under_way_is_kept_when_another_items_request_cannot_be_ended() {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    let token = api.key(&[Scope::Jobs]).await;
+    let slow = page("Slow").set_delay(Duration::from_secs(5));
+    pages(&api, "/slow", slow).await;
+    also_serves(&api, "shop.other.test");
+    let work = api.work();
+    persona_has_read(&api, &token).await;
+    let batch = json!({
+        "type": "batch",
+        "urls": [Api::url("/visit/2"), "http://shop.other.test/slow/1"],
+        "defaults": { "level": 1, "pacing": one_seat(60_000) },
+    });
+    let batch = api.post(&token, "/v1/jobs", &batch).await.json();
+    let job = batch["id"].as_str().unwrap().to_owned();
+    let request = first_request(&api, &job).await;
+    until_asked(&api, "/slow", 1).await;
+    refuse_one(&api, "results", NOT_NOW).await;
+    let cancel = format!("/v1/jobs/{job}/cancel");
+    let cancelled = api.post(&token, &cancel, &json!({})).await;
+    assert!(cancelled.status.is_success(), "{:?}", cancelled.json());
+
+    let given_back = api.job_until(&token, &job, ended_or_given_back).await;
+    assert_eq!(given_back["state"], "paused", "{given_back}");
+    let items = api.job_items(&token, &job).await;
+    assert_eq!(items[1]["state"], "succeeded", "{}", items[1]);
+    claimed_again(&api, &job).await;
+    let done = api.job_until(&token, &job, ended).await;
+    assert_eq!(done["state"], "cancelled", "{done}");
+    assert_eq!(asked(&api, "/slow").await, ["/slow/1"]);
+    let reason = reason_of(&api, &request).await;
+    assert_eq!(reason.as_deref(), Some("cancelled"));
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// Review of F391: a crawl is cancelled while it reads a page of each of two
+/// sites, and what it found on the first cannot be written. Nothing it finds
+/// after that is written either, so that its next claim can read what it
+/// knows, and ends it.
+#[tokio::test]
+async fn a_crawl_that_could_not_be_written_as_it_ended_ends_at_the_next_claim() {
+    let mut api = Api::start_with(2, 149, FAST, quick).await;
+    also_serves(&api, "shop.other.test");
+    for number in [1, 2] {
+        // Each says something else: links of a repeated page are not taken.
+        let words: Vec<String> = (0..400).map(|word| format!("w{number}x{word}")).collect();
+        let html = format!(
+            "<!DOCTYPE html><html><head><title>{number}</title></head><body><p>{}</p>\
+             <p><a href=\"/found/{number}\">more</a></p></body></html>",
+            words.join(" "),
+        );
+        let slow = ResponseTemplate::new(200)
+            .set_body_raw(html, "text/html; charset=utf-8")
+            .set_delay(Duration::from_secs(5));
+        Mock::given(method("GET"))
+            .and(path(format!("/slow/{number}")))
+            .respond_with(slow)
+            .mount(&api.lab.site)
+            .await;
+    }
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let crawl = json!({
+        "type": "crawl",
+        "seeds": [Api::url("/slow/1"), "http://shop.other.test/slow/2"],
+        "defaults": { "level": 1 },
+    });
+    let created = api.post(&token, "/v1/jobs", &crawl).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    let job = created.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+    until_asked(&api, "/slow", 2).await;
+    refuse_one(&api, "crawl_frontier", NOT_NOW).await;
+    let cancel = format!("/v1/jobs/{job}/cancel");
+    let cancelled = api.post(&token, &cancel, &json!({})).await;
+    assert!(cancelled.status.is_success(), "{:?}", cancelled.json());
+
+    let given_back = api.job_until(&token, &job, ended_or_given_back).await;
+    assert_eq!(given_back["state"], "paused", "{given_back}");
+    claimed_again(&api, &job).await;
+    let done = api.job_until(&token, &job, ended).await;
+    assert_eq!(done["state"], "cancelled", "{done}");
+    let gaps: i64 = sqlx::query_scalar(
+        "SELECT max(seq) + 1 - count(*) FROM crawl_frontier WHERE job_id = $1::uuid",
+    )
+    .bind(&job)
+    .fetch_one(api.lab.store().pool())
+    .await
+    .unwrap();
+    assert_eq!(gaps, 0);
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// Review of F268: a failure at a persona's proxy ends its visits of every
 /// site, so that it asks a retry that waits for one of them again whatever
 /// site the failure was on. The visitor of the first page's site fails at

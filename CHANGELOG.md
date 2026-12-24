@@ -224,6 +224,11 @@ version's date is the day, in UTC, its tag was made.
   claim ends both. When the database refuses it for what it is, or the flow
   ran and failed, the flow is not tried again for it: it ends without its
   request, and the log says so as an error.
+- **Nor does the request of an item of a batch or a crawl (F391).** Such an
+  item ended although its request could not be read or ended. The rule is that
+  of a flow now (F383): while the database cannot do it, a job that is over is
+  not ended until its next claim, and the pages under way are finished first;
+  otherwise the item ends without its request, and the log has an error.
 - **A flow whose key was disabled counts no page twice when its request
   cannot be ended (F384).** The request was then ended as if it were the page
   of the flow's first step, and a site that another step names was counted
