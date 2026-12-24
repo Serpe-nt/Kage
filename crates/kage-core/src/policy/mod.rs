@@ -949,8 +949,8 @@ pub fn normalize_host(host: &str) -> Option<String> {
 }
 
 /// Whether a name is a host name as DNS and a browser have it: labels of
-/// letters, digits and hyphens (an internationalized name in its ASCII
-/// form), none empty, none longer than 63 characters, at most 253 in all.
+/// letters, digits, hyphens and underscores (F379; an internationalized name
+/// in its ASCII form), none empty, none longer than 63 characters, at most 253 in all.
 /// A wildcard is none: `*.example.org` is compared as it is written and
 /// matches nothing (F136).
 pub fn is_host_name(name: &str) -> bool {
@@ -964,7 +964,7 @@ pub fn is_host_name(name: &str) -> bool {
                 && !label.ends_with('-')
                 && label
                     .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
         })
 }
 

@@ -128,6 +128,9 @@ fn a_host_name_is_labels_and_no_wildcard() {
         "xn--bcher-kva.example",
         "localhost",
         "10.0.0.1",
+        // No name of a machine, but one browsers and DNS take (F379).
+        "my_shop.example",
+        "_a_.example.org",
     ] {
         assert!(is_host_name(good), "{good}");
     }

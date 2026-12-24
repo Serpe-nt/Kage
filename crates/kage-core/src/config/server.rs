@@ -435,6 +435,7 @@ mod tests {
         assert_eq!(with("https://console.example.org"), Ok(()));
         assert_eq!(with("http://localhost:5173"), Ok(()));
         assert_eq!(with("http://127.0.0.1:5173"), Ok(()));
+        assert_eq!(with("http://my_console:5173"), Ok(()));
         for bad in [
             // A wildcard is compared as it is written, and so matches no
             // origin a browser sends (F136).
