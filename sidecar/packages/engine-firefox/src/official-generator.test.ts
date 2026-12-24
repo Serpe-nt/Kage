@@ -365,7 +365,6 @@ describe('the model on disk', () => {
 
   const options = {
     personasDir: '/nowhere',
-    allowCrossOsClaims: false,
     gl: 'llvmpipe',
     selftestPages: [],
     log: silentLog,

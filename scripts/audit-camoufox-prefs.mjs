@@ -182,7 +182,6 @@ async function personaPrefs() {
   const personas = path.join(root, 'personas');
   const engine = await firefox.createEngine({
     personasDir: personas,
-    allowCrossOsClaims: false,
     gl: 'llvmpipe',
     selftestPages: [],
     log: core.silentLog,

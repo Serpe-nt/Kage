@@ -322,7 +322,6 @@ describe('generateFingerprint', () => {
         hardware_concurrency: 16,
       },
       host_bound: ['webgl_rendering', 'text_rendering'],
-      inject: 'none',
     });
     expect(generatorId(host)).toBe(document.generator);
     const { config, webgl2 } = generatedOf(document);
@@ -1113,7 +1112,6 @@ describe('the engine before it launches anything', () => {
     const engine = new FirefoxEngine(
       {
         personasDir: personas,
-        allowCrossOsClaims: false,
         gl: 'llvmpipe',
         selftestPages: [],
         log: silentLog,
@@ -1147,7 +1145,6 @@ describe('the engine before it launches anything', () => {
     const engine = new FirefoxEngine(
       {
         personasDir: await mkdtemp(path.join(tmpdir(), 'kage-firefox-bodies-')),
-        allowCrossOsClaims: false,
         gl: 'llvmpipe',
         selftestPages: [],
         log: silentLog,
@@ -1181,7 +1178,6 @@ describe('the engine before it launches anything', () => {
     const engine = new FirefoxEngine(
       {
         personasDir: path.join(root, 'personas'),
-        allowCrossOsClaims: false,
         gl: 'llvmpipe',
         selftestPages: [],
         log: silentLog,
@@ -1200,7 +1196,6 @@ describe('the engine before it launches anything', () => {
       claimed_os: 'macos',
       browser_major: 156,
       platform: 'MacIntel',
-      inject: 'none',
     });
     await expect(
       engine.generatePersona({
@@ -1319,7 +1314,6 @@ describe('moving a persona to a newer Firefox', () => {
     const engine = new FirefoxEngine(
       {
         personasDir: await mkdtemp(path.join(tmpdir(), 'kage-firefox-up-')),
-        allowCrossOsClaims: false,
         gl: 'llvmpipe',
         selftestPages: [],
         log: silentLog,

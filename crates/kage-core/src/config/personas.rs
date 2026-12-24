@@ -426,24 +426,19 @@ pub fn warmup_url(template: &str, language: &str) -> Option<url::Url> {
         .filter(|url| url.scheme() == "https" && url.host_str().is_some())
 }
 
-/// Checks the two sections; returns the first problem as a message that
-/// names the key. `allow_cross_os_claims` is
-/// `engines.chromium.allow_cross_os_claims`.
 /// The most days a persona's retention and archive delay may be: ten years.
 pub(super) const MAX_PERSONA_DAYS: u32 = 3650;
 
-pub(super) fn validate(
-    personas: &PersonasConfig,
-    sessions: &SessionsConfig,
-    allow_cross_os_claims: bool,
-) -> Result<(), String> {
+/// Checks the two sections; returns the first problem as a message that
+/// names the key.
+pub(super) fn validate(personas: &PersonasConfig, sessions: &SessionsConfig) -> Result<(), String> {
     let fail = |message: &str| Err(message.to_owned());
     let second = Duration::from_secs(1);
 
     if personas.dir.as_os_str().is_empty() {
         return fail("personas.dir must not be empty");
     }
-    mix::validate(&personas.mix, allow_cross_os_claims).map_err(|error| error.to_string())?;
+    mix::validate(&personas.mix).map_err(|error| error.to_string())?;
     // A bound the program can count with: beyond it a date would overflow
     // and the persona manager's sweep would end (F137).
     if personas.retention_days == 0 || personas.retention_days > MAX_PERSONA_DAYS {
@@ -550,7 +545,7 @@ mod tests {
         let personas = PersonasConfig::default();
         let sessions = SessionsConfig::default();
 
-        assert_eq!(validate(&personas, &sessions, false), Ok(()));
+        assert_eq!(validate(&personas, &sessions), Ok(()));
         assert_eq!(personas.retention_days, 7);
         assert_eq!(personas.retention(), Duration::from_hours(7 * 24));
         assert_eq!(personas.upgrade_backup_days, 7);
@@ -773,23 +768,14 @@ mod tests {
             let mut personas = PersonasConfig::default();
             let mut sessions = SessionsConfig::default();
             change(&mut personas, &mut sessions);
-            let error = validate(&personas, &sessions, false).unwrap_err();
+            let error = validate(&personas, &sessions).unwrap_err();
             assert!(error.starts_with(expected), "{expected}: {error}");
         }
 
-        // The same chromium entry is fine once cross-OS claims are allowed,
-        // and warm-up may be switched off or given no sites.
+        // Warm-up may be switched off or given no sites.
         let mut personas = PersonasConfig::default();
-        personas.mix.push(MixEntry {
-            engine: Engine::Chromium,
-            os: ClaimedOs::Windows,
-            weight: 10,
-        });
         personas.warmup.enabled = false;
         personas.warmup.sites.clear();
-        assert_eq!(
-            validate(&personas, &SessionsConfig::default(), true),
-            Ok(())
-        );
+        assert_eq!(validate(&personas, &SessionsConfig::default()), Ok(()));
     }
 }

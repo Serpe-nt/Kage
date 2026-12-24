@@ -17,11 +17,6 @@ export type LogLevel = z.infer<typeof LogLevelSchema>;
 /** Shortest shared secret the server accepts. `just setup` generates 64 hexadecimal characters. */
 export const MIN_TOKEN_LENGTH = 24;
 
-const flag = z
-  .enum(['true', 'false'])
-  .default('false')
-  .transform((value) => value === 'true');
-
 // An empty variable is how compose passes an optional value that is not set.
 const url = z.preprocess(
   (value) => (value === '' ? undefined : value),
@@ -55,7 +50,6 @@ const EnvironmentSchema = z.object({
     .default(30_000),
   SIDECAR_PERSONAS_DIR: z.string().min(1).default('/var/lib/kage/personas'),
   SIDECAR_ARTIFACTS_DIR: z.string().min(1).default('/var/lib/kage/artifacts'),
-  SIDECAR_ALLOW_CROSS_OS_CLAIMS: flag,
   SIDECAR_FIREFOX_GENERATOR: PersonaGeneratorSchema.default('camoufox-js'),
   SIDECAR_GL: GlModeSchema.default('llvmpipe'),
   SIDECAR_AUDIO: z.enum(['none', 'pulse']).default('none'),
@@ -109,12 +103,6 @@ export interface ServerConfig {
   readonly personasDir: string;
   /** Where the artifacts volume shared with Kage is mounted. */
   readonly artifactsDir: string;
-  /**
-   * Whether a persona may claim another operating system than the host's.
-   * Off by default: on the pinned Chrome such a claim is contradicted by the
-   * browser's own workers (ADR 0009).
-   */
-  readonly allowCrossOsClaims: boolean;
   /**
    * The generator the operator set for new Firefox personas
    * (`engines.firefox.generator` on Kage's side, ADR 0019): the Firefox
@@ -213,7 +201,6 @@ export function loadConfig(
     stallMs: data.SIDECAR_STALL_MS,
     personasDir: data.SIDECAR_PERSONAS_DIR,
     artifactsDir: data.SIDECAR_ARTIFACTS_DIR,
-    allowCrossOsClaims: data.SIDECAR_ALLOW_CROSS_OS_CLAIMS,
     personaGenerator: data.SIDECAR_FIREFOX_GENERATOR,
     gl: data.SIDECAR_GL,
     audio: data.SIDECAR_AUDIO,

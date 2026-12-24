@@ -104,7 +104,6 @@ describe('where the window of a persona is (F298)', { timeout: 180_000 }, () => 
     root = await mkdtemp(path.join(tmpdir(), 'kage-place-firefox-'));
     engine = await createEngine({
       personasDir: path.join(root, 'personas'),
-      allowCrossOsClaims: false,
       gl: 'llvmpipe',
       selftestPages: [],
       log: silentLog,

@@ -80,9 +80,6 @@ importers:
       fingerprint-generator:
         specifier: 2.1.88
         version: 2.1.88
-      fingerprint-injector:
-        specifier: 2.1.88
-        version: 2.1.88
       patchright:
         specifier: 1.63.0
         version: 1.63.0
@@ -858,18 +855,6 @@ packages:
   fingerprint-generator@2.1.88:
     resolution: {integrity: sha512-rwYKE/UZTAnfu3DoBgFH+otrRewvkscG8TkiDY8xw7QBga0evHoL7H70HrtP/CBqjspVrfqE7ZYt7qDM3dYk+g==}
     engines: {node: '>=16.0.0'}
-
-  fingerprint-injector@2.1.88:
-    resolution: {integrity: sha512-npQr/Nc00x3XfbT9TE6RqPLIaYbun63rCL8isGqZVp0mlWw2mAr0J81WsIW3ENZB2w/dkCA9QewA0ufoYMB0Qw==}
-    engines: {node: '>=16.0.0'}
-    peerDependencies:
-      playwright: ^1.22.2
-      puppeteer: '>= 9.x'
-    peerDependenciesMeta:
-      playwright:
-        optional: true
-      puppeteer:
-        optional: true
 
   flat-cache@6.1.23:
     resolution: {integrity: sha512-f++BY9pTk+983xK1FLzlLpmM0i0z+jHmx3QESGkURMXujQZz1k5wzwX6hjnQ8goaD0B+sYnDK1yZ6MTyZfUaqA==}
@@ -2247,11 +2232,6 @@ snapshots:
     dependencies:
       generative-bayesian-network: 2.1.88
       header-generator: 2.1.88
-      tslib: 2.8.1
-
-  fingerprint-injector@2.1.88:
-    dependencies:
-      fingerprint-generator: 2.1.88
       tslib: 2.8.1
 
   flat-cache@6.1.23:

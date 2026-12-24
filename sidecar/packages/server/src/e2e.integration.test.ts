@@ -78,7 +78,6 @@ beforeAll(async () => {
   artifactsDir = path.join(root, 'artifacts');
   const engine = await loadEngine('chromium', {
     personasDir: path.join(root, 'personas'),
-    allowCrossOsClaims: false,
     gl: 'llvmpipe',
     selftestPages: [
       { id: 'probe', url: `http://fixture.localhost:${site.port}/probe/`, kind: 'probe' },
@@ -127,7 +126,6 @@ describe('the sidecar through its HTTP contract', () => {
     expect(persona.summary).toMatchObject({
       claimed_os: 'linux',
       browser_major: major,
-      inject: 'none',
       seed: SEED,
     });
     // The same seed over HTTP gives the same document.
@@ -142,7 +140,7 @@ describe('the sidecar through its HTTP contract', () => {
         })
       ).json,
     ).toEqual(generated.json);
-    // A Windows claim is refused while such claims are off.
+    // A Chrome persona is the Linux it runs on: a Windows claim is refused.
     const refused = await call('POST', '/v1/personas/generate', {
       seed: SEED,
       claimed_os: 'windows',
@@ -150,8 +148,8 @@ describe('the sidecar through its HTTP contract', () => {
       generator: null,
     });
     expect([refused.status, (refused.json as { code: string }).code]).toEqual([
-      422,
-      'cross_os_claim_disabled',
+      400,
+      'invalid_request',
     ]);
 
     const openRequest: OpenContextRequest = {
@@ -176,7 +174,6 @@ describe('the sidecar through its HTTP contract', () => {
         claimed_os: 'linux',
         timezone: 'Europe/Paris',
         languages: LANGUAGES,
-        inject: 'none',
         gl: 'llvmpipe',
       },
     });

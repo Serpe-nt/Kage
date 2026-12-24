@@ -801,11 +801,11 @@ describe('what goes wrong', () => {
     expectError(response, 502, 'browser_launch_failed');
     expect(ErrorResponseSchema.parse(response.json()).message).toBe('Chrome did not start: exit 1');
     engine.beforeOpen = () =>
-      Promise.reject(new EngineError('cross_os_claim_disabled', 'linux only'));
+      Promise.reject(new EngineError('browser_major_mismatch', 'another Chrome'));
     expectError(
       await post(app, '/v1/contexts', exampleOf('OpenContextRequest')),
-      422,
-      'cross_os_claim_disabled',
+      409,
+      'browser_major_mismatch',
     );
     // A failed open leaves no context behind and frees the slot.
     engine.beforeOpen = () => Promise.resolve();

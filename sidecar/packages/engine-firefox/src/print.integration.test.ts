@@ -457,7 +457,6 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
     root = await mkdtemp(path.join(tmpdir(), 'kage-print-firefox-'));
     engine = await createEngine({
       personasDir: path.join(root, 'personas'),
-      allowCrossOsClaims: false,
       gl: 'llvmpipe',
       selftestPages: [],
       log: silentLog,

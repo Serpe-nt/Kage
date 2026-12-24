@@ -219,7 +219,6 @@ try {
       claimed_os: opened.applied.claimed_os,
       screen: opened.applied.screen,
       gl: opened.applied.gl,
-      inject: opened.applied.inject,
       hardware_concurrency: opened.applied.hardware_concurrency,
     },
     processes: camoufox.length,

@@ -676,12 +676,7 @@ impl Config {
             .map_err(ConfigError::Invalid)?;
         list_url::validate(&self.list_url).map_err(ConfigError::Invalid)?;
         http::validate(&self.http, &self.selftest, &self.engines).map_err(ConfigError::Invalid)?;
-        personas::validate(
-            &self.personas,
-            &self.sessions,
-            self.engines.chromium.allow_cross_os_claims,
-        )
-        .map_err(ConfigError::Invalid)?;
+        personas::validate(&self.personas, &self.sessions).map_err(ConfigError::Invalid)?;
         scheduler::validate(
             &self.scheduler,
             &self.browser,
@@ -1024,7 +1019,6 @@ mod tests {
                 ("KAGE__SIDECAR__CHROMIUM_URL", "http://10.0.0.7:9000"),
                 ("KAGE__SIDECAR__TIMEOUT", "6m"),
                 ("KAGE__SIDECAR__CONNECT_RETRIES", "0"),
-                ("KAGE__ENGINES__CHROMIUM__ALLOW_CROSS_OS_CLAIMS", "true"),
                 ("KAGE__ENGINES__CHROMIUM__BROWSER_MAJOR", "155"),
             ]),
         )
@@ -1032,7 +1026,6 @@ mod tests {
         assert_eq!(changed.sidecar.chromium_url, "http://10.0.0.7:9000");
         assert_eq!(changed.sidecar.timeout.get(), Duration::from_mins(6));
         assert_eq!(changed.sidecar.connect_retries, 0);
-        assert!(changed.engines.chromium.allow_cross_os_claims);
         assert_eq!(changed.engines.chromium.browser_major, Some(155));
     }
 
