@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { defineConfig } from 'vitest/config';
@@ -65,6 +66,11 @@ export default defineConfig({
       ),
     ],
     environment: 'node',
+    // Chrome hands a link to an app to `xdg-email` and `xdg-open`. In the
+    // tests they start nothing: the engine gives the browser its own PATH.
+    env: {
+      PATH: [source('engine-core/src/testing/bin'), process.env['PATH'] ?? ''].join(path.delimiter),
+    },
     // The integration tests start real browsers, one per context, each on
     // its own virtual display: files run one after another so that a CI
     // runner with two cores is not asked for a dozen browsers at once.
