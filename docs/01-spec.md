@@ -1319,7 +1319,13 @@ database share the breaker: a request chosen as the trial that finds
 another server's request to be it when it takes the trial does not leave,
 and is refused `domain_paused` like any other (F451). The trial and the
 page of the persona's day are booked in one transaction, and a request that
-could not be booked does not leave (F460). Blocks of real work and
+could not be booked does not leave (F460). A limit: a flow takes the
+trials of its sites one after the other, in the order of their names, and
+gives back those it has when the next one is another request's. A request
+for one of them in that moment is refused `domain_paused` like any other,
+or waits as a job's, with a `retry_at` up to `breaker_trial_timeout`
+(10 min) away, though the trial is free again at once (F461). Blocks of
+real work and
 warm-up count; server errors, a passed challenge, an attempt at level 0
 and self-tests never do;
 the server-error pause counts every level. A request at level 0 waits for
