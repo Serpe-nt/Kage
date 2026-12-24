@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use kage_core::config::EnginesConfig;
 use kage_core::domain::{
     Attempt, DomainBreaker, FetchRecord, Persona, PersonaDomainState, RequestRecord,
 };
@@ -21,7 +22,7 @@ use kage_core::persona::place;
 use kage_core::schedule::breaker::{Admission, BreakerChange, BreakerRules};
 use kage_core::schedule::planner::{DomainFacts, PersonaView};
 use kage_core::schedule::selection::Network;
-use kage_persona::identity::{http_spec, profile_for};
+use kage_persona::identity::{LevelOne, at_level_one};
 use kage_store::StoreError;
 use kage_store::repo::{HeldPersona, Lease, ResponseCacheEntry};
 use tokio::sync::Notify;
@@ -93,13 +94,17 @@ impl State {
 /// See the module documentation.
 #[derive(Debug, Default)]
 pub struct MemoryBackend {
+    engines: EnginesConfig,
     state: Mutex<State>,
 }
 
 impl MemoryBackend {
-    /// An empty backend.
-    pub fn new() -> Self {
-        Self::default()
+    /// An empty backend for the configured engines.
+    pub fn new(engines: EnginesConfig) -> Self {
+        Self {
+            engines,
+            ..Self::default()
+        }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -348,18 +353,20 @@ impl Backend for MemoryBackend {
             .state()
             .personas
             .values()
-            .map(|(persona, usable, network)| PersonaView {
-                id: persona.id,
-                seed: persona.seed,
-                engine: persona.engine,
-                country: persona.country,
-                timezone: persona.timezone.clone(),
-                ready: persona.is_ready() && *usable,
-                ready_at: None,
-                http: http_spec(persona).is_ok(),
-                level_one: profile_for(persona.engine, persona.browser_major, persona.claimed_os)
-                    .is_some(),
-                network: network.clone(),
+            .map(|(persona, usable, network)| {
+                let level_one = at_level_one(persona, &self.engines);
+                PersonaView {
+                    id: persona.id,
+                    seed: persona.seed,
+                    engine: persona.engine,
+                    country: persona.country,
+                    timezone: persona.timezone.clone(),
+                    ready: persona.is_ready() && *usable,
+                    ready_at: None,
+                    http: level_one.is_on(),
+                    level_one: !matches!(level_one, LevelOne::Off { for_good: true, .. }),
+                    network: network.clone(),
+                }
             })
             .collect())
     }

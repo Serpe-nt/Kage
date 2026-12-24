@@ -294,7 +294,8 @@ async fn check_session(
     for (index, one) in planned.iter().enumerate().skip(1) {
         let host = one.order.url.host_str().unwrap_or_default();
         let policy = policies.domains.resolve(host);
-        let constraint = match conflict_of(persona, one, &policy) {
+        let engines = &state.config().engines;
+        let constraint = match conflict_of(persona, one, &policy, engines) {
             Some(constraint) => Some(constraint),
             None => scout_conflict(engine, persona, one)
                 .await
