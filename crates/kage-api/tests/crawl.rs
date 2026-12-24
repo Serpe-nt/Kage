@@ -1633,13 +1633,16 @@ async fn a_crawls_retry_is_not_asked_again_by_the_other_places_pages() {
         .up_to_n_times(1)
         .mount(&api.lab.site)
         .await;
-    // The page that fails is the first the crawl finds: the other place
-    // has pages to read after it.
+    // The page that fails is known only from the second place's first page:
+    // by then each place has its visitor, so the retry may have neither, and
+    // both seats are taken, however slowly anything runs. The other place has
+    // pages to read after it.
     let links = [
-        "/c0", "/c1", "/c2", "/c3", "/c4", "/c5", "/c6", "/c7", "/c8", "/c9",
+        "/c1", "/c2", "/c3", "/c4", "/c5", "/c6", "/c7", "/c8", "/c9",
     ];
-    let mut site = vec![leaf("/", &links)];
-    site.extend(links.iter().map(|link| leaf(link, &[])));
+    let mut site = vec![leaf("/", &links), leaf("/c0", &[]), leaf("/c2", &["/c0"])];
+    let others = links.iter().filter(|link| **link != "/c2");
+    site.extend(others.map(|link| leaf(link, &[])));
     serve(&api, &site, Duration::ZERO).await;
     let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
     let two_seats = json!({ "custom": {
@@ -1651,7 +1654,7 @@ async fn a_crawls_retry_is_not_asked_again_by_the_other_places_pages() {
         "domain_rpm": 1000,
     } });
     let body = json!({
-        "type": "crawl", "seeds": [Api::url("/")], "max_depth": 1, "visitors": 2,
+        "type": "crawl", "seeds": [Api::url("/")], "max_depth": 2, "visitors": 2,
         "defaults": { "level": 1, "max_retries": 1, "pacing": two_seats },
     });
     let reply = api.post(&token, "/v1/jobs", &body).await;
