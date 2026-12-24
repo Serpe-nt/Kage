@@ -1,8 +1,13 @@
-//! `kage job list`: the jobs of every API key at the command line (spec
-//! §16.2, §16.6; F40).
+//! `kage job`: the jobs of every API key at the command line (spec §16.2,
+//! §16.6).
 //!
-//! It works on the store alone and only reads, so it runs next to a server.
-//! `GET /v1/jobs` shows a key its own jobs and nobody else's; this is the
+//! `kage job end-flows` is for a restored backup, before the server starts:
+//! it ends the open flows that can act, which nobody knows whether they did
+//! since the backup was taken (ADR 0026). It holds the database's server
+//! lock while it runs and writes an audit event.
+//!
+//! `kage job list` (F40) works on the store alone and only reads, so it runs
+//! next to a server. `GET /v1/jobs` shows a key its own jobs and nobody else's; this is the
 //! operator's view. It names no page, no visitor and no webhook: what a job
 //! is, whose, and how far it has come. A job is read in full through the
 //! API, with a key that has the `admin` scope beside `jobs`.
@@ -12,11 +17,12 @@ use std::io::Write;
 
 use anyhow::{Context, bail};
 use chrono::{DateTime, Utc};
+use kage_api::jobs::restored::end_flows_that_act;
 use kage_core::config::Config;
-use kage_core::domain::{Job, JobState};
-use kage_core::ids::ApiKeyId;
-use kage_store::Store;
+use kage_core::domain::{AuditActor, AuditEvent, AuditOutcome, Job, JobState};
+use kage_core::ids::{ApiKeyId, AuditEventId, JobId};
 use kage_store::repo::JobCursor;
+use kage_store::{ServerLock, Store};
 use serde_json::{Value, json};
 
 use crate::migrate;
@@ -111,6 +117,77 @@ pub(crate) async fn list(
     let result = list_in(&store, options, out).await;
     store.close().await;
     result
+}
+
+/// What ending the flows refuses with while a server runs on the database.
+const SERVER_RUNS: &str = "a kage server is running on this database and works its jobs, so no \
+     flow was ended. Stop it, end the flows, and start it again";
+
+/// `kage job end-flows`.
+pub(crate) async fn end_flows(
+    config: &Config,
+    dry_run: bool,
+    json: bool,
+    out: &mut impl Write,
+) -> anyhow::Result<()> {
+    let store = migrate::connect(config).await?;
+    let result = end_flows_in(&store, dry_run, json, out).await;
+    store.close().await;
+    result
+}
+
+async fn end_flows_in(
+    store: &Store,
+    dry_run: bool,
+    json: bool,
+    out: &mut impl Write,
+) -> anyhow::Result<()> {
+    let status = store
+        .migration_status()
+        .await
+        .context("cannot read the migration state")?;
+    migrate::ensure_clean(&status)?;
+    let Some(lock) = ServerLock::take(store)
+        .await
+        .context("cannot take the database's server lock")?
+    else {
+        bail!(SERVER_RUNS);
+    };
+    let ended = end_flows_that_act(store, Utc::now(), dry_run)
+        .await
+        .context("cannot end the flows; what was ended stays so, and another run ends the rest");
+    if let Err(error) = lock.release().await {
+        // Its session ends with the command anyway, and the lock with it.
+        tracing::warn!(%error, "cannot give the server lock back");
+    }
+    let ids: Vec<JobId> = ended?.iter().map(|job| job.id).collect();
+    if !dry_run {
+        let event = AuditEvent {
+            id: AuditEventId::new(),
+            at: Utc::now(),
+            actor: AuditActor::Cli,
+            action: "jobs.end_flows".to_owned(),
+            target: None,
+            outcome: AuditOutcome::Success,
+            details: json!({ "jobs": ids }),
+        };
+        if let Err(error) = store.audit_events().insert(&event).await {
+            tracing::error!(%error, action = "jobs.end_flows", "cannot write the audit event");
+            crate::audit_unwritten();
+        }
+    }
+    if json {
+        serde_json::to_writer_pretty(&mut *out, &json!({ "dry_run": dry_run, "jobs": ids }))?;
+        writeln!(out)?;
+        return Ok(());
+    }
+    let flows = if ids.len() == 1 { "flow" } else { "flows" };
+    let did = if dry_run { "would end" } else { "ended" };
+    writeln!(out, "{did} {} open {flows} that can act", ids.len())?;
+    for id in ids {
+        writeln!(out, "{id}")?;
+    }
+    Ok(())
 }
 
 async fn list_in(store: &Store, options: &ListOptions, out: &mut impl Write) -> anyhow::Result<()> {

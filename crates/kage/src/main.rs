@@ -565,6 +565,19 @@ enum JobCommand {
         #[arg(long)]
         json: bool,
     },
+    /// After a backup was restored and before the server starts: end every
+    /// open flow that can click, type, press or select, since nobody knows
+    /// whether it did after the backup was taken. Each ends with the reason
+    /// `backup_restored`; pages and flows that only read go on. Refuses
+    /// while a server runs on the database. Writes an audit event.
+    EndFlows {
+        /// Only say which flows would end.
+        #[arg(long)]
+        dry_run: bool,
+        /// Print one JSON document instead of sentences.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -626,6 +639,9 @@ async fn job(
                 json,
             };
             job_cmd::list(config, &options, out).await
+        }
+        JobCommand::EndFlows { dry_run, json } => {
+            job_cmd::end_flows(config, dry_run, json, out).await
         }
     }
 }

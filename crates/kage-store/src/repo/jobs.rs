@@ -919,6 +919,62 @@ impl JobRepo<'_> {
         }
     }
 
+    /// The flows that have not ended, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the query fails or a row does not parse.
+    pub async fn open_flows(&self) -> Result<Vec<Job>, StoreError> {
+        sqlx::query_as!(
+            JobRow,
+            "SELECT id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,
+                    idempotency_until, origin, webhook_url, webhook_secret, items_total,
+                    items_succeeded, items_failed, items_cancelled, cancel_requested, error,
+                    deadline, paused_until, paused_reason, created_at, started_at, finished_at,
+                    lost_leases
+             FROM jobs
+             WHERE kind = 'flow' AND finished_at IS NULL
+             ORDER BY created_at, id",
+        )
+        .fetch_all(self.pool)
+        .await?
+        .into_iter()
+        .map(Job::try_from)
+        .collect()
+    }
+
+    /// Puts an open job under `lease`, whoever holds it: for a command that
+    /// has made sure that no server runs, never for a worker, which claims
+    /// ([`Self::claim`]).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::LeaseLost`] when the job has ended or is gone; fails
+    /// when the query fails.
+    pub async fn take(
+        &self,
+        lease: Lease,
+        now: DateTime<Utc>,
+        lease_until: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
+        let taken = sqlx::query!(
+            "UPDATE jobs SET worker = $2, lease_until = $3, state = 'running',
+                    started_at = COALESCE(started_at, $4), paused_until = NULL,
+                    paused_reason = NULL
+             WHERE id = $1 AND finished_at IS NULL",
+            lease.job.as_uuid(),
+            lease.token,
+            lease_until,
+            now,
+        )
+        .execute(self.pool)
+        .await?;
+        if taken.rows_affected() == 0 {
+            return Err(lease.lost());
+        }
+        Ok(())
+    }
+
     /// Renews a worker's lease on a job. `None` when the job is no longer
     /// held under `lease` (its lease ran out and another claim took it, it
     /// was given back or ended, or it is gone); otherwise the job as it
