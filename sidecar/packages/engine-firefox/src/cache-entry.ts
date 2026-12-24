@@ -11,6 +11,8 @@ import {
   createZstdDecompress,
 } from 'node:zlib';
 
+import type { Made } from './answer-log.js';
+
 /** One header line. */
 interface Line {
   readonly name: string;
@@ -116,23 +118,46 @@ export function entryFileName(key: string): string {
   return createHash('sha1').update(key, 'latin1').digest('hex').toUpperCase();
 }
 
+/** A cache entry: how long its data is, and what tells which answer it is of. */
+export interface Entry extends Made {
+  readonly length: number;
+}
+
+/** The response head an entry's elements hold: names and values, each ended by a zero byte. */
+function headIn(elements: string): Line[] {
+  const parts = elements.split('\0');
+  for (let at = 0; at + 1 < parts.length; at += 2) {
+    if (parts[at] === 'response-head') {
+      return (parts[at + 1] ?? '')
+        .split('\r\n')
+        .slice(1)
+        .filter((line) => line.includes(':'))
+        .map((line) => ({
+          name: line.slice(0, line.indexOf(':')),
+          value: line.slice(line.indexOf(':') + 1),
+        }));
+    }
+  }
+  return [];
+}
+
 /**
- * The length of the data of the cache entry in `file` when it holds `key`;
- * `null` when the file is not there, is not an entry of this format, or
- * holds another key. An entry is its data, then its metadata, then the
- * offset of the metadata (32 bits, big-endian), which is the data's length;
- * the metadata is a hash, one 16-bit hash per chunk of data, then its
+ * The cache entry in `file` when it holds `key`; `null` when the file is
+ * not there, is not an entry of this format, or holds another key. An entry
+ * is its data, then its metadata, then the offset of the metadata (32 bits,
+ * big-endian), which is the data's length; the metadata is a hash, one 16-bit
+ * hash per chunk of data, then its
  * header (version, fetch count, last fetched, last modified, frecency,
- * expiration, key size, flags), then the key. Every read is checked for
- * what it got, and the metadata is read only up to a bound.
+ * expiration, key size, flags), then the key and its elements. Every read is
+ * checked for what it got, and the metadata is read only up to a bound.
  */
-export async function entryLength(file: string, key: string): Promise<number | null> {
+export async function entryIn(file: string, key: string): Promise<Entry | null> {
   const handle = await open(file, 'r').catch(() => null);
   if (handle === null) {
     return null;
   }
   try {
-    const { size } = await handle.stat();
+    const { size, birthtimeMs } = await handle.stat();
     if (size < 4) {
       return null;
     }
@@ -161,11 +186,19 @@ export async function entryLength(file: string, key: string): Promise<number | n
     ) {
       return null;
     }
-    return length;
+    return {
+      length,
+      head: headIn(meta.toString('latin1', header + 32 + keySize + 1)),
+      born: birthtimeMs,
+    };
   } finally {
     await handle.close();
   }
 }
+
+/** The length of the data of the cache entry in `file` when it holds `key`; else `null`. */
+export const entryLength = async (file: string, key: string): Promise<number | null> =>
+  (await entryIn(file, key))?.length ?? null;
 
 /** The content codings undone, the ones Firefox asks for (`gzip, deflate, br, zstd`). */
 export type Coding = 'gzip' | 'deflate' | 'deflate-raw' | 'br' | 'zstd';
@@ -301,20 +334,27 @@ export const unpacked = (
 /**
  * The file of the entry an answer that just ended has under one of `keys`,
  * which is there a moment after the answer; `null` where there is none of
- * `packed` bytes, which is how long the answer was as it was sent.
+ * `packed` bytes, which is how long the answer was as it was sent, that is
+ * `own`: the entry of another answer of the address may be as long, and
+ * `alone` says whether none is. Where more than one is `own`, under the keys
+ * of requests with cookies and without, it is not known which.
  */
 export async function answerEntry(
   entries: string,
   keys: readonly string[],
   packed: number,
+  own: (entry: Entry, alone: boolean) => boolean,
 ): Promise<string | null> {
+  const long: { file: string; entry: Entry }[] = [];
   for (const key of keys) {
     const file = path.join(entries, entryFileName(key));
-    if ((await entryLength(file, key).catch(() => null)) === packed) {
-      return file;
+    const entry = await entryIn(file, key).catch(() => null);
+    if (entry?.length === packed) {
+      long.push({ file, entry });
     }
   }
-  return null;
+  const [mine, ...more] = long.filter(({ entry }) => own(entry, long.length === 1));
+  return more.length === 0 ? (mine?.file ?? null) : null;
 }
 
 const field = (lines: readonly Line[], name: string) =>

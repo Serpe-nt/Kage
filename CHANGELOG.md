@@ -17,9 +17,9 @@ version's date is the day, in UTC, its tag was made.
   `xhr.max_bytes`. What is lost: a body above 16 MB unpacked, or of a size
   the browser does not tell for certain (a worker's request is one), that
   the cache does not hold, as the answer to a `POST` or one with
-  `Cache-Control: no-store`; and one whose size or turn did not come in
-  time. It was in the result before, cut where it was too long, and now is
-  not
+  `Cache-Control: no-store`, or holds in an entry that may be another
+  answer's; and one whose size or turn did not come in time. It was in the
+  result before, cut where it was too long, and now is not
   (`raw_body: null`, or `bytes: null` for a script's answer); the
   sidecar's log says so. The page and everything else of the result are as
   before.

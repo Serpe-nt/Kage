@@ -781,7 +781,7 @@ first and then takes the first of these that applies:
    (F334).
 2. In the browser's HTTP cache (`cache2/entries`): the entry is read from
    the disk as a stream, unpacked where it is packed, no further than the
-   request's limit.
+   request's limit. Only the entry of that very answer counts (below).
 3. Up to 16 MB: the driver is asked.
 4. Otherwise the body is left out, and the log says `a body is left out`,
    with `packed_bytes` and, where it is known, `bytes`. The result has
@@ -825,6 +825,32 @@ the document that asked. The size of a compressed answer is unknown
   first page of a tab or frame;
 - where the page does not answer in time: 3 s, and 0.5 s where the cache has
   the body.
+
+An address may have an entry of another answer as long as this one: an older
+one, where the page asked with `cache: 'no-store'`, or a newer one, where it
+asked again before the body was read. So an entry is read only
+(`engine-firefox/src/answer-log.ts`) where its head has the answer's `Date`,
+`ETag`, `Last-Modified`, `Content-Length` and `Content-Encoding`, and
+
+- for an answer of the site: its file was made while the answer was under way,
+  or up to a second after it, and no other answer of the address with the same
+  head was;
+- for one of the browser's cache: its file was there as the request began, and
+  the site was not asked for the address since, nor within a second before;
+  and where the browser heard the site give an answer with that head, it was
+  one only, and this is its file. So the second of two requests made shortly
+  after each other has no body where it needs the cache; of two made at once
+  neither may have one, since the browser finishes their entry some seconds
+  later.
+
+It is looked at again once it was read. Two answers of one address that are
+as long as each other, say the same of themselves and were under way at once
+cannot be told apart, and neither is read; nor are two such entries, one for
+requests with cookies and one for those without (for an answer of the cache,
+two as long as each other, whatever they say); nor any entry on a file
+system that does not say when a file was made (ext4, XFS, Btrfs and overlay
+do). The comparison covers the answers the driver tells the sidecar of; in
+rare cases one it does not tell of may be taken for another.
 
 Where the size came from that list, the browser's own memory is watched
 while its driver unpacks the body (`engine-firefox/src/body-guard.ts`), in
