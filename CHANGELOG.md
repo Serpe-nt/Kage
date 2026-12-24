@@ -91,13 +91,9 @@ version's date is the day, in UTC, its tag was made.
   `GET /v1/admin/personas/{id}` has `cooldowns`: every host that refused the
   persona and to which it is not sent yet, each with its `cooling_until`.
   The list of personas is as it was.
-- **Kage says when a sidecar is older than itself (F310).** It reads the
-  contract each sidecar reports, at the start and once a minute, and warns
-  in the log when that is older than its own; `/readyz` names the engine in
-  the new member `outdated_sidecars`. Nothing is refused for it. A warm-up
-  visit such a sidecar refuses no longer counts as made, nor toward the
-  site's daily count, and is tried again after a visit's wait, not at every
-  sweep. Cookies a sidecar refuses when level 1 hands them over are in the
+- **A warm-up visit the sidecar refuses is no visit (F310).** It no longer
+  counts as made, nor toward the site's daily count, and is tried again after
+  a visit's wait, not at every sweep. Cookies a sidecar refuses when level 1 hands them over are in the
   log with their number and the reason, never a name or a value.
 - **The start and a policy reload say how many consent platforms are
   recognised (F314).** `consent_platforms` is in the log line `policies
@@ -110,11 +106,7 @@ version's date is the day, in UTC, its tag was made.
   and `firefox: 10` unless set. One threshold of 50 % for both saw no rise on
   a Firefox, which sits at 6 %, nor a small one on Chrome, at 38 %. The
   check weighs a quarter of what it did, so that a warning alone fails no run
-  at the default `min_score`; before, one on a run of CreepJS alone did. The
-  sidecar contract is 1.12.0 (an addition): a sidecar of before refuses a run
-  with a `creepjs` page, those of `--third-party` and any that lists one in
-  `selftest.browser.pages`, so Kage and its sidecars are upgraded together as
-  always.
+  at the default `min_score`; before, one on a run of CreepJS alone did.
 - **A download at levels 2 and 3 returns the file (F225).** Where the
   browser answered an address by saving a file (reason `download`), the
   result has the file: `download.file_name`, and its bytes as the
@@ -147,7 +139,7 @@ version's date is the day, in UTC, its tag was made.
   corrected keeps its own generator. A device that fails a check is refused,
   never repaired. The model is fetched by checksum when the Firefox image is
   built, or by `just setup-camoufox`; nothing is downloaded while Kage runs.
-  The Firefox image grows by 211 MB. The sidecar contract is 1.14.0 (an addition)
+  The Firefox image grows by 211 MB.
   ([ADR 0019](docs/adr/0019-the-official-launcher-as-a-second-generator.md),
   D57).
 
@@ -616,8 +608,7 @@ version's date is the day, in UTC, its tag was made.
   that site's `robots.txt`: one address then asked for the file and read pages
   as a visitor. The words in `opened_tabs` end on the tab's origin now, as in
   `an address of more than 8192 characters at https://ads.example`, and the
-  API's description says so (F415). Contract 1.17.0: with an older sidecar such
-  a site is still not counted. Upgrade the sidecars with Kage.
+  API's description says so (F415).
 - **In Firefox a file that breaks off ends its request soon after (F389).** A
   visit whose file the site hung up on waited out the request's time and
   ended as `timeout`. It ends as `navigation_failed` now, as in Chrome. A
@@ -804,8 +795,6 @@ version's date is the day, in UTC, its tag was made.
   level 1 never had the browser's cookies of such a site, nor the browser
   level 1's. A `forwarder.advertise` whose name has an underscore, as a
   compose service may, was refused at every start of a browser and works now.
-  Contract 1.16.0: an older sidecar still refuses all three, and Kage names it
-  as older as before. Upgrade the sidecars with Kage.
 - **A cookie with half a character pair no longer keeps a host's other
   cookies from level 1 (F373).** A script can write one into a cookie's name
   or value. Chrome keeps it, and Kage could not read the sidecar's answer

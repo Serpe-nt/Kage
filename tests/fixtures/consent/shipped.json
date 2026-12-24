@@ -30,12 +30,14 @@
       ],
       "settings": [
         "#onetrust-pc-btn-handler"
-      ]
+      ],
+      "shadow_host": null
     },
     {
       "accept": [
         "#didomi-notice-agree-button"
       ],
+      "choices": [],
       "dialog": [
         "#didomi-popup",
         "#didomi-notice"
@@ -45,15 +47,21 @@
         "#didomi-host",
         "script[src*='sdk.privacy-center.org']"
       ],
+      "panel": [],
+      "panel_reject": [],
+      "panel_save": [],
       "reject": [
         "#didomi-notice-disagree-button",
         ".didomi-continue-without-agreeing"
-      ]
+      ],
+      "settings": [],
+      "shadow_host": null
     },
     {
       "accept": [
         "[data-testid='uc-accept-all-button']"
       ],
+      "choices": [],
       "dialog": [
         "[data-testid='uc-default-banner']",
         "[data-testid='uc-center-container']"
@@ -69,6 +77,7 @@
       "panel_reject": [
         "[data-testid='uc-center-container'] [data-testid='uc-deny-all-button']"
       ],
+      "panel_save": [],
       "reject": [
         "[data-testid='uc-deny-all-button']"
       ],
@@ -82,6 +91,7 @@
         "#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll",
         "#CybotCookiebotDialogBodyButtonAccept"
       ],
+      "choices": [],
       "dialog": [
         "#CybotCookiebotDialog"
       ],
@@ -90,14 +100,20 @@
         "script#Cookiebot",
         "script[src*='consent.cookiebot.com']"
       ],
+      "panel": [],
+      "panel_reject": [],
+      "panel_save": [],
       "reject": [
         "#CybotCookiebotDialogBodyButtonDecline"
-      ]
+      ],
+      "settings": [],
+      "shadow_host": null
     },
     {
       "accept": [
         ".cky-btn-accept"
       ],
+      "choices": [],
       "dialog": [
         ".cky-consent-container"
       ],
@@ -105,14 +121,20 @@
       "marker": [
         "script[src*='cdn-cookieyes.com']"
       ],
+      "panel": [],
+      "panel_reject": [],
+      "panel_save": [],
       "reject": [
         ".cky-btn-reject"
-      ]
+      ],
+      "settings": [],
+      "shadow_host": null
     },
     {
       "accept": [
         ".cmplz-btn.cmplz-accept"
       ],
+      "choices": [],
       "dialog": [
         ".cmplz-cookiebanner"
       ],
@@ -120,14 +142,20 @@
       "marker": [
         "#cmplz-cookiebanner-container"
       ],
+      "panel": [],
+      "panel_reject": [],
+      "panel_save": [],
       "reject": [
         ".cmplz-btn.cmplz-deny"
-      ]
+      ],
+      "settings": [],
+      "shadow_host": null
     },
     {
       "accept": [
         ".iubenda-cs-accept-btn"
       ],
+      "choices": [],
       "dialog": [
         "#iubenda-cs-banner"
       ],
@@ -135,14 +163,20 @@
       "marker": [
         "script[src*='cdn.iubenda.com']"
       ],
+      "panel": [],
+      "panel_reject": [],
+      "panel_save": [],
       "reject": [
         ".iubenda-cs-reject-btn"
-      ]
+      ],
+      "settings": [],
+      "shadow_host": null
     },
     {
       "accept": [
         ".qc-cmp2-summary-buttons button[mode='primary']"
       ],
+      "choices": [],
       "dialog": [
         ".qc-cmp2-container"
       ],
@@ -151,7 +185,12 @@
         "#qc-cmp2-ui",
         "script[src*='quantcast']"
       ],
-      "reject": []
+      "panel": [],
+      "panel_reject": [],
+      "panel_save": [],
+      "reject": [],
+      "settings": [],
+      "shadow_host": null
     }
   ],
   "text": {

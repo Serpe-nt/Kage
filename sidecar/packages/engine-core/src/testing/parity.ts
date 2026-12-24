@@ -659,7 +659,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             expect(height).toBeGreaterThanOrEqual(40_000);
           } else {
             expect(height).toBeLessThan(40_000);
-            expect(result.capture_notes.[0]?.message).toContain(` by ${height}`);
+            expect(result.capture_notes[0]?.message).toContain(` by ${height}`);
           }
           expect(result.capture_notes).toEqual(
             subject.name === 'chromium'

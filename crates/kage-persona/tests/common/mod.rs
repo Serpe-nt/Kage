@@ -598,7 +598,7 @@ impl Respond for SidecarResponder {
                         json!({
                             "name": cookie["name"],
                             "domain": cookie["domain"],
-                            "reason": "refused",
+                            "reason": "refused_by_browser",
                         })
                     })
                     .collect();

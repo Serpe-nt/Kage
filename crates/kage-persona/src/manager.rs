@@ -30,6 +30,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use kage_browser::BrowserError;
 use kage_browser::contract::{CONTRACT_VERSION, GeneratePersonaRequest, PersonaSummary};
 use kage_core::alert::{Alert, AlertKind, AlertSeverity, AlertSink};
 use kage_core::config::{Config, EgressMode};
