@@ -233,8 +233,8 @@ async fn the_self_test_passes_for_chrome_and_firefox_and_says_when_it_cannot_jud
     // What cannot be judged or built fails with the reason.
     for (arguments, expect) in [
         (
-            vec!["--proxy", id.as_str(), "--profile", "chrome_120"],
-            "no recorded fingerprint values for chrome_120 on windows",
+            vec!["--proxy", id.as_str(), "--profile", "chrome_148"],
+            "unknown emulation profile",
         ),
         (
             vec![

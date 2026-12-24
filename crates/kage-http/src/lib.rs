@@ -185,8 +185,8 @@ pub fn describe(config: &kage_core::config::Config) -> serde_json::Value {
     };
     serde_json::json!({
         "exact_profiles": {
-            "chromium": profile::mapped_majors(Family::Chrome),
-            "firefox": profile::mapped_majors(Family::Firefox),
+            "chromium": profile::newest_major(Family::Chrome).as_slice(),
+            "firefox": profile::newest_major(Family::Firefox).as_slice(),
         },
         // Profiles Kage builds itself for verified majors (ADR 0017).
         "own_profiles": profile::OWN_PROFILES
@@ -259,10 +259,9 @@ mod tests {
 
         let described = describe(&config);
         assert_eq!(
-            described["exact_profiles"]["chromium"],
-            serde_json::json!([142, 143, 144, 145, 146, 147, 148, 149])
+            described["exact_profiles"],
+            serde_json::json!({ "chromium": [149], "firefox": [151] })
         );
-        assert_eq!(described["exact_profiles"]["firefox"][7], 151);
         assert_eq!(
             described["own_profiles"],
             serde_json::json!(["firefox_156"])
@@ -274,8 +273,8 @@ mod tests {
         assert!(described["engines"]["chromium"]["browser_major"].is_null());
         assert!(described["engines"]["chromium"]["profile"].is_null());
         assert_eq!(described["engines"]["chromium"]["level_one"], false);
-        // 48 wreq-util profiles and Kage's own on three systems.
-        assert_eq!(described["fingerprint_fixtures"], 51);
+        // wreq-util's newest two and Kage's own, on three systems.
+        assert_eq!(described["fingerprint_fixtures"], 9);
         assert_eq!(described["scheduled_selftest"], false);
         // No major named: no level 1.
         assert_eq!(described["level_one"], false);

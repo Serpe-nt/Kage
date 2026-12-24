@@ -179,10 +179,10 @@ impl Bench {
 async fn every_mapped_profile_looks_on_the_wire_as_recorded() {
     let bench = Bench::start().await;
     let table = mapping_table();
-    // wreq-util's newest eight majors per family and Kage's own profiles,
-    // each on three systems.
-    assert_eq!(table.len(), (8 * 2 + OWN_PROFILES.len()) * 3);
-    assert_eq!(table.len(), 51);
+    // wreq-util's newest profile per family and Kage's own profiles, each
+    // on three systems.
+    assert_eq!(table.len(), (2 + OWN_PROFILES.len()) * 3);
+    assert_eq!(table.len(), 9);
     let mut problems = Vec::new();
 
     for row in &table {
@@ -245,10 +245,9 @@ fn own_fixture_is_its_capture(
     assert_eq!(fixture.headers, capture.headers, "{choice}");
 }
 
-/// The fixtures themselves: one transport fingerprint per browser family
-/// among wreq-util's profiles (its current generation shares it), the
-/// well-known shapes, Kage's own profiles equal to their browser's
-/// capture, and no fixture without a mapped profile.
+/// The fixtures themselves: one transport fingerprint per wreq-util
+/// profile, whichever system it claims, the well-known shapes, Kage's own
+/// profiles equal to their browser's capture, and no fixture without a mapped profile.
 #[test]
 fn the_fixtures_say_what_is_known_about_each_browser() {
     if recording() {
@@ -479,22 +478,6 @@ async fn a_self_test_that_cannot_be_judged_says_why() {
         "{error}"
     );
     assert!(error.to_string().contains("could not be reached"));
-
-    // A profile nobody recorded: an older generation is not mapped.
-    let old = bench
-        .factory
-        .ephemeral(
-            &spec("chrome_120", ClaimedOs::Windows),
-            &bench.proxy.endpoint(),
-        )
-        .unwrap();
-    let error = selftest::run(&old, &TestEcho::url("/"), Duration::from_secs(10))
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(&error, selftest::SelftestError::NoExpectation { profile } if profile == "chrome_120 on windows"),
-        "{error}"
-    );
 }
 
 /// The derivation of consult 4: the newest profile's transport, presenting
@@ -632,9 +615,7 @@ async fn differences(
             }
         }
         differing.dedup();
-        if !captured.extension_bodies.is_empty()
-            && sent.extension_bodies != captured.extension_bodies
-        {
+        if sent.extension_bodies != captured.extension_bodies {
             write!(
                 detail,
                 "extension bodies sent {:?}, captured {:?}; ",
@@ -801,19 +782,15 @@ fn firefox_156_is_what_kage_builds(capture: &BrowserCapture) {
         capture.ja4.rsplit('_').next(),
         newest.ja4.rsplit('_').next()
     );
-    // Firefox weights its languages like Chrome since 147, and the http
-    // path writes them so for 156 (but not for 146 and before).
+    // Firefox weights its languages like Chrome, and the http path writes
+    // them so.
     assert_eq!(
         navigation_header(capture, "accept-language"),
         Some("en-US,en;q=0.9")
     );
     assert_eq!(
-        accept_language(Family::Firefox, 156, &DEFAULT_LANGUAGES).unwrap(),
+        accept_language(&DEFAULT_LANGUAGES).unwrap(),
         "en-US,en;q=0.9"
-    );
-    assert_eq!(
-        accept_language(Family::Firefox, 146, &DEFAULT_LANGUAGES).unwrap(),
-        "en-US,en;q=0.5"
     );
 }
 
