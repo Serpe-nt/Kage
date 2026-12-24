@@ -3,6 +3,8 @@
 //! `http_cookie_changes`, what of a jar the persona's browser has not been
 //! given yet. The changes go wherever their cookies go.
 
+use std::net::Ipv6Addr;
+
 use chrono::{DateTime, Utc};
 use kage_core::domain::{CookieChange, CookieSameSite, HeldCookie, HttpCookie, OfferedCookie};
 use kage_core::ids::{PersonaId, ProxyId};
@@ -211,6 +213,20 @@ impl TryFrom<JarCookieRow> for JarCookie {
 /// A domain as the jar stores it: lower case, without a leading dot.
 fn domain_key(domain: &str) -> String {
     domain.trim_start_matches('.').to_ascii_lowercase()
+}
+
+/// A cookie's domain as `http_assets` names the host: an address has the
+/// brackets there that it has in a URL, and one that maps an IPv4 address is
+/// written in hexadecimal, not with that address in it.
+fn asset_host(domain: &str) -> String {
+    let Ok(address) = domain.parse::<Ipv6Addr>() else {
+        return domain.to_owned();
+    };
+    if address.to_ipv4_mapped().is_some() {
+        let [.., high, low] = address.segments();
+        return format!("[::ffff:{high:x}:{low:x}]");
+    }
+    format!("[{address}]")
 }
 
 impl HttpCookieRepo<'_> {
@@ -516,7 +532,7 @@ impl HttpCookieRepo<'_> {
                AND ($2::text IS NULL OR host = $2
                     OR right(host, length($2) + 1) = '.' || $2)",
             proxy,
-            domain,
+            domain.as_deref().map(asset_host),
         )
         .execute(&mut *transaction)
         .await?

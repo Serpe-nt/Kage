@@ -583,6 +583,10 @@ version's date is the day, in UTC, its tag was made.
   (F377).** Kage took one, and the sidecar then refused every start of a
   browser, since the pinned Firefox finds no proxy there. The configuration's
   error names the key now. No browser ever started with such an address.
+- **`kage cookies list` and `clear` take an IPv6 address as `--domain`
+  (F378).** It was refused, so the cookies of a site at such an address could
+  be cleared only with the whole jar. It is written with or without its
+  brackets, and what is remembered of the site's assets goes too.
 
 ## [2.2.0] - 2026-12-23
 

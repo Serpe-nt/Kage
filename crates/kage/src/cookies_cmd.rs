@@ -21,6 +21,7 @@
 //! (personas runbook).
 
 use std::io::Write;
+use std::net::Ipv6Addr;
 
 use anyhow::{Context, bail};
 use chrono::{DateTime, Utc};
@@ -74,9 +75,10 @@ async fn open(config: &Config) -> anyhow::Result<Store> {
     Ok(store)
 }
 
-/// A domain as the jars store it: lower case, without a leading dot. One
-/// that is empty, or not written in ASCII (an internationalised name is
-/// stored as its `xn--` form), is refused.
+/// A domain as the jars store it: lower case, without a leading dot, an
+/// IPv6 address (F378) in its short form without brackets. One that is
+/// empty, or not written in ASCII (an internationalised name is stored as
+/// its `xn--` form), is refused.
 fn domain_of(domain: Option<&str>) -> anyhow::Result<Option<String>> {
     let Some(domain) = domain else {
         return Ok(None);
@@ -84,6 +86,13 @@ fn domain_of(domain: Option<&str>) -> anyhow::Result<Option<String>> {
     let key = domain.trim().trim_start_matches('.').to_ascii_lowercase();
     if key.is_empty() {
         bail!("--domain is empty");
+    }
+    let address = key
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(&key);
+    if let Ok(address) = address.parse::<Ipv6Addr>() {
+        return Ok(Some(address.to_string()));
     }
     if !key.is_ascii() || key.contains(['/', ':', ' ']) {
         bail!(
@@ -344,7 +353,24 @@ mod tests {
             domain_of(Some(" .Shop.Example.ORG")).unwrap().as_deref(),
             Some("shop.example.org")
         );
-        for refused in ["", ".", "bücher.example", "https://example.org", "a b"] {
+        // As an address bar shows it, and as a listing does.
+        for address in ["[2001:DB8:0::7]", "2001:db8::7", " 2001:db8:0:0::7 "] {
+            assert_eq!(
+                domain_of(Some(address)).unwrap().as_deref(),
+                Some("2001:db8::7"),
+                "{address}"
+            );
+        }
+        for refused in [
+            "",
+            ".",
+            "bücher.example",
+            "https://example.org",
+            "a b",
+            "example.org:8080",
+            "[2001:db8::7]:8080",
+            "[2001:db8::7",
+        ] {
             assert!(domain_of(Some(refused)).is_err(), "{refused:?}");
         }
     }
