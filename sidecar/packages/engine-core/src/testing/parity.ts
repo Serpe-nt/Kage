@@ -8648,6 +8648,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             ['terms', left, []],
             ['word', answered('text', 'reject'), ['word Decline']],
             ['both', answered('text', 'reject'), ['all Reject all']],
+            ['beside', answered('text', 'reject'), ['all Reject all']],
           ] as const) {
             const visit = await go(
               context,

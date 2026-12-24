@@ -98,9 +98,9 @@ export interface ConsentLook {
   /** Whether a platform's marker is on the page. */
   readonly marker: boolean;
   /**
-   * Whether the control that refuses is in the hand's reach. One of the
-   * fallback that does not say what it refuses is none: its box is a dialog
-   * the persona saw and leaves (F332).
+   * Whether the control that refuses is in the hand's reach. For a persona
+   * that refuses, one of the fallback that does not say what it refuses is
+   * none: its box is a dialog the persona saw and leaves (F332).
    */
   readonly reject: boolean;
   /** Whether the control that accepts is in the hand's reach. */
@@ -132,10 +132,11 @@ export interface ConsentLook {
  * gate that names a privacy policy. Words that two buttons of one dialog
  * say are neither's: a "Reject" beside each purpose turns that purpose, and
  * is no refusal of them all. Nor does an element's name say what a refusal
- * of one word ("Decline") refuses: it counts only where the dialog's text
- * says "cookie" and something in the dialog accepts too, be it a link or a
- * button of a form, which are never pressed (F332). One look reads a bounded
- * part of a page.
+ * of one word ("Decline") refuses: one that the find names as `bare` counts
+ * only where the dialog's text (that of no script or style) says "cookie"
+ * and something in the dialog accepts too, be it a link or a button of a
+ * form, which are never pressed (F332). One look reads a bounded part of a
+ * page.
  */
 const FINDER = `
   let steps = 200000;
@@ -168,16 +169,20 @@ const FINDER = `
     return said.length > 5000 ? null : said.replace(/\\s+/g, ' ').trim().toLowerCase();
   };
   const dialogs = new Map();
-  const saysCookie = (dialog) => {
-    if (dialogs.has(dialog)) return dialogs.get(dialog);
+  const texts = new Map();
+  // Whether a dialog holds the word; \`text\`: in what it says, and not in a script or a style of its own.
+  const saysCookie = (dialog, text = false) => {
+    const known = text ? texts : dialogs;
+    if (known.has(dialog)) return known.get(dialog);
     let says = false;
     const nodes = walk(dialog);
     while (!says && nodes.nextNode()) {
       const node = nodes.currentNode;
       if (!spend(node.nodeType === 3 ? 1 + node.data.length / 200 : 1)) break;
-      says = node.nodeType === 3 && node.data.toLowerCase().includes('cookie');
+      says = node.nodeType === 3 && node.data.toLowerCase().includes('cookie')
+        && !(text && /^(script|style|noscript)$/.test(node.parentElement.localName));
     }
-    dialogs.set(dialog, says);
+    known.set(dialog, says);
     return says;
   };
   const outermostOf = (element, words) => {
@@ -247,7 +252,10 @@ const FINDER = `
       if (found.some((other) => other.said === one.said && other.dialog === one.dialog && !same(one, other))) continue;
       const seen = one.shown.filter(inReach);
       if (seen.length === 0) continue;
-      if (bare.has(one.said) && !(accepting.some((other) => other.dialog === one.dialog) && saysCookie(one.dialog))) continue;
+      if (bare.has(one.said) && !(accepting.some((other) => other.dialog === one.dialog) && saysCookie(one.dialog, true))) continue;
+      // A box whose one word is left is no dialog of cookies: what accepts there says nothing of one.
+      if (accepting.some((other) => other.element === one.element)
+        && found.some((other) => bare.has(other.said) && other.dialog === one.dialog) && !saysCookie(one.dialog, true)) continue;
       if (find.beside && !saying({ container: find.container, phrases: find.beside }).some((other) => other.dialog === one.dialog && other.shown.some(inReach))) continue;
       return { element: one.element, seen, dialog: one.dialog };
     }
@@ -472,8 +480,9 @@ export function dialogOf(options: ConsentOptions, look: ConsentLook): ConsentFin
     : {
         container: text.container,
         phrases: [...text.reject, ...text.accept],
-        // After a refusal, a one-word refusal the persona would leave is no
-        // sign that the dialog it answered still shows.
+        // After a refusal, a box the persona would leave for its one-word
+        // refusal is no sign that the dialog it answered still shows, nor is
+        // what accepts there.
         ...bareOf(options, text),
       };
 }

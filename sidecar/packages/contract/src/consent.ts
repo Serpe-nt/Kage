@@ -107,7 +107,7 @@ export const ConsentTextSchema = z
       'Words that mark a consent dialog: an element whose `id`, `class` or `aria-label` holds one of them (compared in lower case) is one, and so is a `dialog` or an element with the role `dialog` or `alertdialog` whose text says "cookie". At least one is needed for the fallback to look at all.',
     ),
     reject: phrases(
-      'What the control that refuses everything not essential says, in the languages of the personas: compared with the visible text of a button (white space collapsed, lower case), equal and nothing else. One that is a single word, with no white space in it ("Decline"), does not say what it refuses: it is pressed only where the text of its dialog says "cookie" and something in the dialog says one of `accept`; else the dialog is left (`no_control`), its settings closed.',
+      'What the control that refuses everything not essential says, in the languages of the personas: compared with the visible text of a button (white space collapsed, lower case), equal and nothing else. One that is a single word, with no white space in it ("Decline"), does not say what it refuses: it is pressed only where the text of its dialog says "cookie" and something in the dialog says one of `accept`; else it is not pressed, the settings of its dialog stay closed, and a dialog with no other refusal is left (`no_control`, unless another dialog is answered).',
     ),
     accept: phrases('What the control that accepts everything says, compared the same way.'),
     settings: phrases(
@@ -163,7 +163,7 @@ export const ConsentOutcomeSchema = z
   .meta({
     id: 'ConsentOutcome',
     description:
-      'How the answer to a consent dialog ended. `not_seen`: no dialog showed while the persona looked. `answered`: the control was clicked and the dialog went away (or the page went on to another document). `no_control`: the dialog was left with no control for the answer asked: on the first layer (`layer` 1: none came into the window, and no settings to open), or on the settings layer the persona opened (`layer` 2: no plain refusal, and no save with every choice off; or the layer never showed). `not_on_control`: the hand did not come to rest on the control (something lay over it, or it went away), so it did not click. `still_shown`: the control was clicked and the dialog still showed a moment later.',
+      'How the answer to a consent dialog ended. `not_seen`: no dialog showed while the persona looked. `answered`: the control was clicked and the dialog went away (or the page went on to another document). `no_control`: the dialog was left with no control for the answer asked: on the first layer (`layer` 1: none came into the window, and no settings to open; or a refusal of one word that does not say what it refuses), or on the settings layer the persona opened (`layer` 2: no plain refusal, and no save with every choice off; or the layer never showed). `not_on_control`: the hand did not come to rest on the control (something lay over it, or it went away), so it did not click. `still_shown`: the control was clicked and the dialog still showed a moment later.',
   });
 export type ConsentOutcome = z.infer<typeof ConsentOutcomeSchema>;
 

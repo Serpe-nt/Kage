@@ -56,7 +56,8 @@
 #                  that is one word ("decline") does not say what it
 #                  refuses: it is pressed only where the text of its dialog
 #                  says "cookie" and something there says one of `accept`;
-#                  else the dialog is left
+#                  else it is not pressed, and a dialog with no other
+#                  refusal is left
 #     accept       what the accepting button says
 #     settings     what the button that opens the settings layer says (a
 #                  dialog shows a refusal or an acceptance in view; this
