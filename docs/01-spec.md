@@ -1885,7 +1885,8 @@ as the step that asked for the file ends or before the next that acts or
 prints, after a look drawn as its look at an empty tab is (§10.5), with
 Escape. The flow goes on then. The page hears its `focus` and that key let
 go, and no key go down (F390). One closing goes on at a time, whichever of the two
-it is of.
+it is of. Where the message stays over a visit's page as it answers a consent
+dialog, the visit goes on behind it (F476).
 The classifier judges the answer's head, never the
 file's bytes. A sidecar of before 1.13.0 names no `download`, and what it
 hands over of a file is no body of the result (QA round three, crawl-04);

@@ -1828,6 +1828,8 @@ interface FlowTabs {
   readonly closeByHand: (what: InTheWay) => Promise<boolean>;
   /** The closing by hand that goes on, of a file window or of a message: one at a time, as a second key would be the page's (F292, F390). */
   closing: Promise<unknown> | null;
+  /** Whether a message of the browser's own stayed over the page of a visit: no more is tried then (F476). */
+  messageStays: boolean;
   /**
    * Whether a page of the flow, or a frame in it (F474), opened an app's
    * link, as Chrome announces it: its question may lie over the tab from then
@@ -2174,6 +2176,7 @@ export class PageSession {
           what,
         ),
       closing: null,
+      messageStays: false,
       openedApp: false,
     };
     return tabs;
@@ -2783,6 +2786,31 @@ export class PageSession {
       this.ofFlow(tabs);
     }
     return there;
+  }
+
+  /**
+   * As {@link PageSession.messageCleared} for the hand of a visit, which has
+   * no step to fail: where the message stays the visit goes on behind it, as
+   * it does behind a file window that stays (F476).
+   */
+  private async visitMessageCleared(): Promise<boolean> {
+    const { flowTabs: tabs } = this;
+    if (tabs === null || tabs.messageStays) {
+      return false;
+    }
+    try {
+      return await this.messageCleared(tabs);
+    } catch (thrown) {
+      if (!(thrown instanceof FlowStepError)) {
+        throw thrown;
+      }
+      this.parts.log.warn(
+        { err: thrown },
+        "a message of the browser's stays in front of the page of a visit",
+      );
+      tabs.messageStays = true;
+      return false;
+    }
   }
 
   /**
@@ -5249,8 +5277,12 @@ export class PageSession {
    * The persona at its mouse and keyboard for one request.
    *
    * @param seed the request's seed; drawn here when the request has none.
+   * @param visit whether the request is a visit, which has no step to fail.
    */
-  private async human(seed: string | undefined): Promise<{ human: Human; seed: string }> {
+  private async human(
+    seed: string | undefined,
+    visit: boolean,
+  ): Promise<{ human: Human; seed: string }> {
     const requestSeed = seed ?? randomBytes(32).toString('hex');
     // The device outlives the request that opens it (the review of #116).
     this.input ??= new GatedInput(await outsideRequest(() => this.parts.driver.openInput()));
@@ -5268,7 +5300,9 @@ export class PageSession {
         cover: {
           on: () => this.covering() !== null || this.behindDialog(),
           lifted: () => this.covering()?.lifted() ?? this.closeVisitDialog(),
-          cleared: async () => this.flowTabs !== null && (await this.messageCleared(this.flowTabs)),
+          cleared: visit
+            ? () => this.visitMessageCleared()
+            : async () => this.flowTabs !== null && (await this.messageCleared(this.flowTabs)),
           came: () => this.parts.driver.comings?.() ?? 0,
           cameAt: (nth) => this.parts.driver.cameAt?.(nth),
           // The browser may give the keys to a window the display knows nothing new of.
@@ -6636,7 +6670,8 @@ export class PageSession {
     // page and nothing else: the input device is never opened, so nothing
     // can be sent through it, and the visit is reported all the same.
     const still = behavior?.mode === 'still' ? stillVisit(behavior) : null;
-    const acting = behavior === null || still !== null ? null : await this.human(behavior.seed);
+    const acting =
+      behavior === null || still !== null ? null : await this.human(behavior.seed, true);
     const entry = behavior?.entry ?? null;
     const filters = [request.capture.xhr];
 
@@ -7209,7 +7244,7 @@ export class PageSession {
     };
     const host: FlowHost = {
       human: async () => {
-        acting.current ??= await this.human(seed);
+        acting.current ??= await this.human(seed, false);
         return acting.current.human;
       },
       log: this.parts.log,
