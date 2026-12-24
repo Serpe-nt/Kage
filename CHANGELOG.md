@@ -60,6 +60,26 @@ version's date is the day, in UTC, its tag was made.
   constraint of a `409 session_persona_conflict` that was `robots.scout` is
   `site.scout`.
 - The Grafana dashboard `kage-cache-robots` is `kage-cache`.
+- **Every stored request has a level, and the column `requests.render` is
+  gone** (migration 0035). The level decides the path, so nothing else
+  stored it; a query of your own reads `requests.level`, or
+  `attempts.render` for the path an attempt took. A database that still
+  holds requests of 1.x, which had no level, is not migrated: the migration
+  stops and changes nothing.
+- **`render` in `domains.yaml` and `escalate` in a block signature are
+  unknown keys like any other.** A file with one was refused before and
+  still is; the message now names the key instead of saying what took its
+  place (`min_level`, and nothing).
+- **Kage serves the emulation profiles `chrome_149`, `firefox_151` and
+  `firefox_156` only.** Those of Chrome 142 to 148 and Firefox 144 to 150,
+  which no browser Kage ships uses, are unknown now: as
+  `proxies.health.profile`, as `kage selftest http --profile`, and as the
+  major of an engine, where `kage config check` refuses them.
+  `http.exact_profiles` of that command lists one major per browser.
+- **What an older sidecar remembered of a page's headers is not read.** A
+  persona's `kept-heads.json` that 2.2.0 or an older version wrote is empty
+  to this version, so a revalidated page may be reported with its `304`
+  until the site answers it whole again.
 
 ### Added
 

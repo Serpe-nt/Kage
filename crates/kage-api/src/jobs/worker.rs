@@ -1433,7 +1433,7 @@ impl Work {
                 return Ok(None);
             };
             FetchOrder {
-                level: record.level.unwrap_or(Level::Human),
+                level: record.level,
                 ..FetchOrder::get(url, Priority::Job)
             }
         };
@@ -2840,7 +2840,7 @@ impl Runner {
             // Its steps cannot be read any more: under its address alone. A
             // site they name is then taken for one it was led to.
             _ => url::Url::parse(&record.url).ok().map(|url| FetchOrder {
-                level: record.level.unwrap_or(Level::Human),
+                level: record.level,
                 ..FetchOrder::get(url, Priority::Job)
             }),
         };

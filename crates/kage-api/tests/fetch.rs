@@ -273,7 +273,7 @@ async fn a_page_is_fetched_on_the_http_path_and_found_again_by_its_id() {
         .unwrap()
         .unwrap();
     assert_eq!(record.api_key_id, Some(key));
-    assert_eq!(record.level, Some(Level::Emulated));
+    assert_eq!(record.level, Level::Emulated);
     assert_eq!(record.spec["level"], 1);
     api.shut_down().await;
 }
@@ -1901,7 +1901,7 @@ async fn a_plain_client_says_it_is_kage_sends_the_callers_headers_and_keeps_no_c
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(record.level, Some(Level::Plain));
+    assert_eq!(record.level, Level::Plain);
     assert_eq!(record.spec["level"], 0);
     assert_eq!(record.spec["headers"]["Cookie"], "[redacted]");
     assert_eq!(record.spec["headers"]["Authorization"], "[redacted]");

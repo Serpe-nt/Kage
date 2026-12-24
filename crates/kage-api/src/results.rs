@@ -275,7 +275,7 @@ pub(crate) async fn result(
         handles: state.handles(),
     };
     let result = from_stored(
-        (&record, request.level),
+        (&record, Some(request.level)),
         &attempts,
         bodies,
         &include,
