@@ -2734,6 +2734,12 @@ mouse and the keys (`click`, `hover`, `type`, `press`, `scroll`, `select`,
 address typed or a page loaded by the browser, nothing a client can
 choose) and the five that only read (`wait_for`, `assert`, `extract`,
 `screenshot`, `pdf`) have none, and refuse it (jobs-09).
+`press` takes the keys a page hears. The API and the contract refuse those
+the browser takes for itself, for the hand and for the driver: `F1`,
+`F3`, `F6`, `F7`, `F10`, `F11`, `F12` and `ContextMenu`, whatever is
+held with them, `Alt` with nothing after it (it opens the browser's
+menu), and `Tab` with `Control` (it goes through its tabs). The hand
+presses one key; a combination (`Control+A`) is the driver's.
 Each step reports success, duration and a capture when requested. A
 `wait_for` of `ms` succeeds only when it waited all of it: a wait longer
 than the step's time (its `timeout_ms`, or what is left of the flow's
