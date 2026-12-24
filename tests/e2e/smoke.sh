@@ -111,6 +111,11 @@ sandbox="$("${compose[@]}" exec -T browser-chromium node --input-type=module - <
     || fail "the Chromium hardening check failed"
 echo "    ${sandbox}"
 
+echo "==> browser-chromium starts no other program for a link to an app"
+links="$("${compose[@]}" exec -T browser-chromium node --input-type=module - < tests/e2e/chromium-links.mjs)" \
+    || fail "the check of links to apps failed"
+echo "    ${links}"
+
 echo "==> browser-firefox is hardened and runs Camoufox under Docker's default seccomp profile"
 container="$("${compose[@]}" ps --quiet browser-firefox)"
 hardening="$(hardening_of "${container}")"
