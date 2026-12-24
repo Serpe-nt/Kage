@@ -2173,7 +2173,14 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "$ref": "#/components/responses/Unavailable"
+            "description": "`unavailable`: the database cannot answer now; send the same request again later. Also when the database could not be reached to check the API key: nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2191,7 +2198,7 @@
           "jobs"
         ],
         "summary": "Stop a job.",
-        "description": "What waits is cancelled at once; an item that waits for its persona is\ntaken out of the queue; a page that is being fetched at this moment is\nfinished, so at most one more item per visitor ends after the cancel.\nA flow stops at the step under way: the step is finished and no other\nbegins; its items are `cancelled`. The answer is the job as it stands;\nit is `cancelled` once what was under way is over. A job that has\nended is answered as it ended.",
+        "description": "What waits is cancelled at once; an item that waits for its persona is\ntaken out of the queue; a page that is being fetched at this moment is\nfinished, so at most one more item per visitor ends after the cancel.\nA flow stops at the step under way: the step is finished and no other\nbegins; its items are `cancelled`. The answer is the job as it stands;\nit is `cancelled` once what was under way is over. A job that has\nended is answered as it ended. A cancel may be sent again: it changes\nnothing more.",
         "operationId": "cancel_job",
         "parameters": [
           {
@@ -2254,7 +2261,14 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "$ref": "#/components/responses/Unavailable"
+            "description": "`unavailable`: the database cannot answer now; send the same request again later. Also when the database could not be reached to check the API key: nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2375,7 +2389,14 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "$ref": "#/components/responses/Unavailable"
+            "description": "`unavailable`: the database cannot answer now; send the same request again later. Also when the database could not be reached to check the API key: nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2556,7 +2577,14 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "$ref": "#/components/responses/Unavailable"
+            "description": "`unavailable`: the database cannot answer now; send the same request again later. Also when the database could not be reached to check the API key: nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [

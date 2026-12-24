@@ -500,7 +500,9 @@ pub(crate) async fn fetch(
             // Served from the cache: the stored result of the visit that
             // filled it, with the bodies it kept.
             let result = if let Some(record) = report.cached.as_deref() {
-                let bodies = crate::results::bodies(&state, record, &planned.include).await?;
+                let bodies = crate::results::bodies(&state, record, &planned.include)
+                    .await
+                    .map_err(|error| ApiError::internal(&error))?;
                 from_stored(
                     (record, Some(planned.level)),
                     &[],

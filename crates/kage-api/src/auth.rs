@@ -592,6 +592,21 @@ pub(crate) async fn record(
     outcome: AuditOutcome,
     details: Value,
 ) -> ApiResult<()> {
+    written(state, caller, action, target, outcome, details)
+        .await
+        .map_err(|error| ApiError::internal(&error))
+}
+
+/// Does what [`record`] says, for a caller that has its own answer to a
+/// database that fails.
+pub(crate) async fn written(
+    state: &ApiState,
+    caller: &Caller,
+    action: String,
+    target: Option<String>,
+    outcome: AuditOutcome,
+    details: Value,
+) -> Result<(), kage_store::StoreError> {
     let event = AuditEvent {
         id: AuditEventId::new(),
         at: state.clock().now(),
@@ -606,9 +621,8 @@ pub(crate) async fn record(
         .audit_events()
         .insert(&event)
         .await
-        .map_err(|error| {
+        .inspect_err(|error| {
             tracing::error!(%error, action = event.action, "an audit event could not be written");
-            ApiError::internal(&error)
         })
 }
 
