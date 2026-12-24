@@ -248,17 +248,19 @@ while one is open and no time when none is.
   reason `interrupted`; it cools no persona and counts on no breaker. The
   request is taken up again after the restart (a job's, a carried
   fetch's) and counts that attempt against its retries, so the site sees
-  that page twice. A flow is taken up from its first step: its sites see
-  the earlier pages again as well, and what it clicked or sent is clicked
-  and sent again. A fetch whose caller still waited ends with it.
+  that page twice. A flow that had only read is taken up from its first step,
+  and its sites see the earlier pages again as well. One that had clicked,
+  typed, pressed a key or selected is not run again: it ends with the reason
+  `flow_acted`. A fetch whose caller still waited ends with it.
 - `jobs.wind_down: 0s` is a stop that waits for nothing: every page under
   way is cut and written down.
 - Docker kills a container that has not stopped after
   `stop_grace_period`; `deploy/compose.yaml` gives `kage` 200 s, which is
   `jobs.wind_down` and 50 s. Raise both together. A killed process writes
-  nothing: its pages are fetched again (a flow from its first step) when
-  `jobs.lease` (1 min) has run out, and nothing says they had been asked
-  for. A job this happens to five times with none of its items ended in
+  nothing: its pages are fetched again when `jobs.lease` (1 min) has run
+  out, and nothing says they had been asked for. A flow starts again at its
+  first step, unless it had acted: that was written down before it did, and
+  it ends with `flow_acted`. A job this happens to five times with none of its items ended in
   between is ended as `worker_lost` ([api.md](api.md), "A job that waits").
 
 The log says what happened: `the server stops: the pages that are being
@@ -367,6 +369,15 @@ migration 0025; step 3):
 - **Three settings are new, and none has to be set:** `list_url`,
   `engines.firefox.generator` and `selftest.browser.like_headless_warn`.
   2.2.0 does not start with them ("Going back").
+
+**Before the first start of 3.0.0**:
+
+- **Let the flows that click or type end, or cancel them, before you stop the
+  old release** (before step 2; `POST /v1/jobs/{id}/cancel`). An older release
+  did not write down that a flow had acted. One it was running, or had begun,
+  is taken up by 3.0.0 from its first step, and what it had clicked or sent is
+  clicked and sent again. Flows that only read, batches and crawls can stay
+  open.
 
 **A migration holds writes while it builds an index.** `docker compose up` of
 a new release without step 2 runs `migrate` while the old `kage` still serves:
