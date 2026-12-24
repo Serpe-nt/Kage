@@ -391,13 +391,14 @@ pub(crate) enum PaperFormatField {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PdfField {
-    /// The paper size. A firefox persona's browser ignores it: its page has
-    /// the size of the persona's screen, and `capture_notes` of the result
-    /// says so.
+    /// The paper size. A firefox persona's browser prints on its own paper
+    /// instead: US Letter where it claims Windows or macOS, by the country
+    /// of its locale where it claims Linux. `capture_notes` of the result
+    /// says so where that is not the one asked for.
     #[serde(default)]
     pub(crate) format: PaperFormatField,
-    /// Landscape orientation. Ignored by a firefox persona's browser, as
-    /// `format` is.
+    /// Landscape orientation. A firefox persona's browser always prints
+    /// upright, and it is said so where this was true.
     #[serde(default)]
     pub(crate) landscape: bool,
     /// Print background graphics. A firefox persona's browser always

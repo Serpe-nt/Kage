@@ -1,4 +1,4 @@
-import type { PdfOptions } from '@kage/contract';
+import type { PaperFormat, PdfOptions } from '@kage/contract';
 import {
   EngineError,
   PrintUnavailable,
@@ -41,15 +41,26 @@ export async function pressPrint(
   await device.flush();
 }
 
+/** What a paper is called in a sentence. */
+const PAPER_NAMES: Readonly<Record<PaperFormat, string>> = { a4: 'A4', letter: 'US Letter' };
+
 /**
- * What a print of Firefox does not follow, in a sentence. Every print is
- * made as the browser was launched, with the persona's screen as its page
- * (F340): no paper size is ever the one asked for, the default neither.
+ * What a print of Firefox did not follow of the options, in a sentence;
+ * `null` where it is as asked. Every print is made as the browser was
+ * launched: on the paper of the persona's Firefox, upright and with
+ * backgrounds (F340).
+ *
+ * @param paper the paper the browser prints on.
  */
-export function ignoredPdfOptions(options: PdfOptions): string {
-  const page =
-    'Firefox prints on a page of the size of the visitor\u2019s screen, whatever `format` and `landscape` ask for';
-  return options.print_background === false ? `${page}, and always with backgrounds` : page;
+export function ignoredPdfOptions(options: PdfOptions, paper: PaperFormat): string | null {
+  const ignored = [
+    ...((options.format ?? 'a4') === paper ? [] : ['format']),
+    ...(options.landscape === true ? ['landscape'] : []),
+    ...(options.print_background === false ? ['print_background'] : []),
+  ].map((name) => `\`${name}\``);
+  return ignored.length === 0
+    ? null
+    : `the persona\u2019s Firefox prints on upright ${PAPER_NAMES[paper]}, with backgrounds, whatever ${ignored.join(' and ')} asked for`;
 }
 
 /** How often a print looks whether something came. */

@@ -2225,10 +2225,12 @@ The same captures as chromium, with three differences that the contract
 names or the runbook explains: the console holds the page's own calls, a
 full-page screenshot has no side effect and holds only the first part of a
 very large page, and a PDF is printed with the
-keyboard shortcut into a file. Its page is the persona's screen, not A4
-(F340), and carries Firefox's own header and footer; `capture_notes` says
-that `format` and `landscape` were ignored, and `print_background: false`
-where it was asked for.
+keyboard shortcut into a file. Its page is the paper a new Firefox prints
+on with "Save to PDF" (F340): US Letter where the persona claims Windows or
+macOS, whatever its country, and on Linux US Letter or A4 by the country of
+its locale. It is upright, with backgrounds, and carries Firefox's own
+header and footer; `capture_notes` says so where `format` (A4 by default),
+`landscape` or `print_background` asked for something else.
 
 **A second generator (F63, ADR 0019).** A generate request may name
 `generator: camoufox` (contract 1.14.0; Firefox claiming Windows only). The
