@@ -590,8 +590,8 @@ async fn proxies_the_pool_and_the_policies_are_an_admins_to_see_and_to_act_on() 
         .json();
     assert_eq!(preview["min_level"], 2, "{preview}");
     assert!(preview.get("first_render").is_none(), "{preview}");
-    // A file of 1.x that still names a render mode is refused, as is a
-    // floor that is no level: the level of each request decides the path.
+    // A file with a key nobody reads is refused, as is a floor that is no
+    // level.
     // An empty file, a writer's moment between truncating and writing,
     // changes nothing either (F127).
     for invalid in [
