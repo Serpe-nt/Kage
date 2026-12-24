@@ -3859,6 +3859,72 @@ async fn a_flow_that_is_cancelled_after_a_restart_has_its_request_ended() {
     api.shut_down().await;
 }
 
+/// F385: the last item of a flow that was ended before it ran, or that
+/// failed, names the flow's request, whichever run it was; one whose request
+/// was never written names none.
+#[tokio::test]
+async fn the_last_item_of_a_flow_that_did_not_run_names_its_request() {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    let token = api.key(&[Scope::Jobs]).await;
+    let pool = api.lab.store().pool().clone();
+    let work = api.work();
+    let named = async |job: &str| -> Vec<Value> {
+        let items = api.job_items(&token, job).await;
+        items
+            .iter()
+            .map(|item| item["request_id"].clone())
+            .collect()
+    };
+
+    // Cancelled in its first run, while it waits for the persona.
+    persona_has_read(&api, &token).await;
+    let first = flow_that_waits(&api, &token).await;
+    let cancel = format!("/v1/jobs/{first}/cancel");
+    let cancelled = api.post(&token, &cancel, &json!({})).await;
+    assert!(cancelled.status.is_success(), "{:?}", cancelled.json());
+    let done = api.job_until(&token, &first, ended).await;
+    assert_eq!(done["state"], "cancelled", "{done}");
+    let requests = requests_of(&api, &first).await;
+    assert_eq!(requests[0].1.as_deref(), Some("cancelled"));
+    assert_eq!(named(&first).await, [Value::Null, json!(requests[0].0)]);
+
+    // Taken up again by a server that cannot read its steps any more.
+    let second = flow_that_waits(&api, &token).await;
+    work.stop().await;
+    sqlx::query("UPDATE jobs SET spec = '{\"type\": \"flow\"}' WHERE id = $1::uuid")
+        .bind(&second)
+        .execute(&pool)
+        .await
+        .unwrap();
+    left_by_its_server(&api, &second).await;
+    let work = api.work();
+    let done = api.job_until(&token, &second, ended).await;
+    assert_eq!(done["error"], "validation_failed", "{done}");
+    let requests = requests_of(&api, &second).await;
+    assert_eq!(requests[0].1.as_deref(), Some("validation_failed"));
+    assert_eq!(named(&second).await, [Value::Null, json!(requests[0].0)]);
+    work.stop().await;
+
+    // Refused before a request was written.
+    let flow = json!({
+        "type": "flow", "level": 3,
+        "actions": [{ "action": "goto", "url": Api::url("/visit/3") }],
+    });
+    let third = api.post(&token, "/v1/jobs", &flow).await.json();
+    let third = third["id"].as_str().unwrap().to_owned();
+    sqlx::query("UPDATE jobs SET spec = '{\"type\": \"flow\"}' WHERE id = $1::uuid")
+        .bind(&third)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let work = api.work();
+    let done = api.job_until(&token, &third, ended).await;
+    assert_eq!(done["error"], "validation_failed", "{done}");
+    assert_eq!(named(&third).await, [Value::Null, Value::Null]);
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// Asks for the next claim of a job that was given back as `error`.
 async fn claimed_again(api: &Api, job: &str) {
     let changed = sqlx::query(
@@ -3944,7 +4010,7 @@ async fn a_flow_whose_request_can_never_be_ended_ends_without_it() {
 #[tokio::test]
 async fn a_flow_that_ran_is_not_run_again_to_end_its_request() {
     let mut api = Api::start_with(1, 149, BROWSER_FAST, quick).await;
-    let token = api.key(&[Scope::Jobs]).await;
+    let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
     refuse_one(&api, "attempts", NEVER).await;
     refuse_one(&api, "results", NOT_NOW).await;
     let flow = json!({
@@ -3963,6 +4029,12 @@ async fn a_flow_that_ran_is_not_run_again_to_end_its_request() {
     assert_eq!(tried(&api, "results").await, 1);
     let flows = api.lab.chromium.with(|sidecar| sidecar.flows.len());
     assert_eq!(flows, 1);
+    // Its last item names the request, and says what became of it.
+    let request = &api.job_items(&token, &job).await[1]["request_id"];
+    let request = request.as_str().unwrap();
+    let result = api.get(&token, &format!("/v1/results/{request}")).await;
+    assert_eq!(result.status, StatusCode::OK, "{:?}", result.json());
+    assert_eq!(result.json()["outcome"], "provider_error");
     work.stop().await;
     api.shut_down().await;
 }

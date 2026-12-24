@@ -1741,11 +1741,8 @@ impl Runner {
             // none of them is ended as if it were one (F384).
             let open = self.store().job_items().open(self.job.id).await?;
             let request = open.iter().find_map(|item| item.request_id);
-            self.end_flow_request(request, reason, Next::Ends).await?;
-            let ends: Vec<JobItem> = open
-                .into_iter()
-                .map(|item| self.over(item, JobItemState::Failed, None, Some(reason.to_owned())))
-                .collect();
+            let request = self.end_flow_request(request, reason, Next::Ends).await?;
+            let ends = self.flow_over(open, request, JobItemState::Failed, None, reason);
             self.finish_items(&ends, Some(reason)).await?;
             self.finalize(Some(reason)).await?;
             return Ok(());
@@ -2392,14 +2389,10 @@ impl Runner {
                 }
                 ItemEnd::Failed { error, outcome } => {
                     // Its request, when it was written, ends with it (F361).
-                    self.end_flow_request(Some(request), &error, Next::Asks)
+                    let request = self
+                        .end_flow_request(Some(request), &error, Next::Asks)
                         .await?;
-                    let ends: Vec<JobItem> = open
-                        .into_iter()
-                        .map(|item| {
-                            self.over(item, JobItemState::Failed, outcome, Some(error.clone()))
-                        })
-                        .collect();
+                    let ends = self.flow_over(open, request, JobItemState::Failed, outcome, &error);
                     self.finish_items(&ends, Some(&error)).await?;
                     self.finalize(Some(&error)).await?;
                     return Ok(());
@@ -2445,21 +2438,38 @@ impl Runner {
             Ending::Cancelled => (JobItemState::Cancelled, "cancelled"),
             Ending::Expired => (JobItemState::Failed, expired.as_str()),
         };
-        self.end_flow_request(request, reason, Next::Ends).await?;
-        let ends: Vec<JobItem> = open
-            .into_iter()
-            .map(|item| self.over(item, state, None, Some(reason.to_owned())))
-            .collect();
+        let request = self.end_flow_request(request, reason, Next::Ends).await?;
+        let ends = self.flow_over(open, request, state, None, reason);
         self.finish_items(&ends, None).await?;
         self.finalize(None).await?;
         Ok(())
+    }
+
+    /// The items of a flow that is over without having ended by itself, each
+    /// with the same end. The last one is the flow's own request, as in a
+    /// flow that ran, when `request` says that it was written (F385).
+    fn flow_over(
+        &self,
+        open: Vec<JobItem>,
+        request: Option<RequestId>,
+        state: JobItemState,
+        outcome: Option<Outcome>,
+        why: &str,
+    ) -> Vec<JobItem> {
+        let last = open.len().saturating_sub(1);
+        let ends = open.into_iter().enumerate().map(|(index, mut item)| {
+            item.request_id = request.filter(|_| index == last);
+            self.over(item, state, outcome, Some(why.to_owned()))
+        });
+        ends.collect()
     }
 
     /// Ends the request of a flow that is not run any more, when it was
     /// written and has no result: with the plan of the flow's steps, or what
     /// is stored of them when it cannot be planned any more (F361), so that
     /// the sites they name, counted when its attempts began, are told from
-    /// those it was led to (F317, F323).
+    /// those it was led to (F317, F323). Returns the request, but for one
+    /// that was never written.
     ///
     /// # Errors
     ///
@@ -2470,28 +2480,32 @@ impl Runner {
         request: Option<RequestId>,
         reason: &str,
         next: Next,
-    ) -> Result<(), WorkError> {
+    ) -> Result<Option<RequestId>, WorkError> {
         let Some(request) = request else {
-            return Ok(());
+            return Ok(None);
         };
-        if let Err(error) = self.flow_request_ends(request, reason).await {
-            self.work.not_ended(request, error, next)?;
+        match self.flow_request_ends(request, reason).await {
+            Ok(written) => Ok(written.then_some(request)),
+            Err(error) => {
+                self.work.not_ended(request, error, next)?;
+                Ok(Some(request))
+            }
         }
-        Ok(())
     }
 
-    /// Does what [`Self::end_flow_request`] says.
+    /// Does what [`Self::end_flow_request`] says. Returns whether the request
+    /// was written.
     async fn flow_request_ends(
         &self,
         request: RequestId,
         reason: &str,
-    ) -> Result<(), SchedulerError> {
+    ) -> Result<bool, SchedulerError> {
         let Some(record) = self.store().requests().get(request).await? else {
-            return Ok(());
+            return Ok(false);
         };
         let result = self.store().results().get_by_request(request).await?;
         if result.is_some() {
-            return Ok(());
+            return Ok(true);
         }
         let policies = self.work.state.policies().current();
         let checks = Checks {
@@ -2513,7 +2527,7 @@ impl Runner {
             }),
         };
         let Some(order) = order else {
-            return Ok(());
+            return Ok(true);
         };
         let earlier = self.store().attempts().list_for_request(request).await?;
         let order = FetchOrder {
@@ -2528,7 +2542,7 @@ impl Runner {
             .pipeline
             .abandon(request, order, earlier, reason, self.lease())
             .await?;
-        Ok(())
+        Ok(true)
     }
 
     /// Writes the items of a flow that is over: its steps as they ran,
