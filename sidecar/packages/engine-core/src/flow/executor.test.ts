@@ -1174,6 +1174,39 @@ describe('a flow that asks before it acts (F388)', () => {
     }
   });
 
+  it.each([
+    ['just before the ten seconds end', PERMIT_WAIT_MS - 1, true],
+    ['just as the ten seconds end', PERMIT_WAIT_MS, false],
+  ])('acts or has given up, never both, on a permit that comes %s', async (_when, ms, acts) => {
+    vi.useFakeTimers();
+    try {
+      // As the server answers: whichever comes first is said, and stays.
+      let taken: boolean | null = null;
+      const ask: AskToAct = (_index, gaveUp) =>
+        new Promise((resolve) => {
+          gaveUp.addEventListener('abort', () => {
+            taken ??= false;
+          });
+          // Set after the flow set its own clock, as a request comes.
+          queueMicrotask(() => {
+            setTimeout(() => {
+              taken ??= true;
+              if (taken) {
+                resolve();
+              }
+            }, ms);
+          });
+        });
+      const flow = asked([{ action: 'press', key: 'Enter', timeout_ms: 60_000 }], ask);
+      await vi.advanceTimersByTimeAsync(PERMIT_WAIT_MS + 1);
+      const { ok, calls } = await flow;
+      expect({ taken, ok }).toEqual({ taken: acts, ok: acts });
+      expect(calls.includes('human.press Enter')).toBe(acts);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does not ask for a caller that hung up while the element was waited for', async () => {
     const caller = new AbortController();
     const bench = rig();
