@@ -123,8 +123,9 @@ ended it: `proxy_failed`, `proxy_refused`, `forwarder_refused`,
 let its page send to another origin: not tried again), `redirect_denied`,
 `redirect_scout` (an attempt of level 1 that
 stopped at a redirect to a site whose scout its persona is: another
-persona makes it), `tab_closed`, `browser_ended` and `flow_interrupted` (a
-flow whose tab went away before it was done, `docs/runbooks/api.md`),
+persona makes it), `tab_closed` and `browser_ended` (a flow whose tab went
+away before it was done, `docs/runbooks/api.md`), `flow_not_permitted` (a
+flow that was not let act in time, there too),
 `answer_too_large` (a browser captured more than the 128 MiB Kage reads of
 it: not tried again, `docs/runbooks/api.md` says what to ask for less of),
 `timeout`, and `interrupted`. `redirect_scout` spends no retry, and is not
@@ -435,6 +436,7 @@ git checkout <older tag>
 docker compose --file deploy/compose.yaml build
 docker compose --file deploy/compose.yaml up --detach --wait postgres
 docker compose --file deploy/compose.yaml exec -T postgres pg_restore --username kage --dbname kage --clean --if-exists < kage-before-upgrade.dump
+docker compose --file deploy/compose.yaml run --rm --no-deps kage job end-flows
 docker compose --file deploy/compose.yaml up --detach --wait
 ```
 
@@ -452,10 +454,18 @@ pages stay as the newer release left them.
 What was fetched after the upgrade is not in the backup, and what was still
 to do when it was taken is done again. A job that was open then goes on from
 there, though the newer release has ended it since: its sites are asked again
-for the pages read after the upgrade, a flow clicks and sends its forms again,
-and its webhook is sent again. For a job that must not run twice, cancel it
-once the older release is up (`POST /v1/jobs/{id}/cancel`). It may have
-asked for some pages by then.
+for the pages read after the upgrade, and its webhook is sent again. A flow
+would click and send its forms again. `kage job end-flows`, before the server
+starts, keeps it from that: it ends every open flow that can click, type,
+press or select with the reason `backup_restored`, tells its webhook and
+prints how many there were and which. Send again those you want. With
+`--dry-run` it only says which. It leaves flows that only read, batches and
+crawls alone.
+
+Run it after every restore of a backup, not only on the way to an older
+release. Releases before 3.0.0 do not have it: leave its line out there, and
+cancel such a flow once the older release is up (`POST
+/v1/jobs/{id}/cancel`). It may have clicked by then.
 
 ## Pace
 
