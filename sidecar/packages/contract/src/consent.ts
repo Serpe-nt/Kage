@@ -6,7 +6,7 @@ import { z } from 'zod';
  * result says it saw and answered. Kage sends the recognisers with every
  * request from `policies/consent-dialogs.yaml`, so that a change there
  * takes effect at the next page without a sidecar of its own knowing the
- * file (contract 1.10.0).
+ * file.
  */
 
 /** Most platforms one request recognises. */
@@ -62,9 +62,8 @@ export const ConsentPlatformSchema = z
       .min(1)
       .max(MAX_CONSENT_TEXT)
       .nullable()
-      .optional()
       .describe(
-        'A CSS selector of the element whose open shadow root holds the dialog; `dialog`, `reject` and `accept` are looked for inside that root. Null or absent: in the document.',
+        'A CSS selector of the element whose open shadow root holds the dialog; `dialog`, `reject` and `accept` are looked for inside that root. Null: in the document.',
       ),
     dialog: selectors(
       'CSS selectors of the dialog itself. The dialog shows when one matches an element of which a person can see some part in the window; its controls are clicked only where they are in the window too, never scrolled to.',
@@ -75,20 +74,20 @@ export const ConsentPlatformSchema = z
     ),
     accept: selectors('CSS selectors of the control that accepts everything.'),
     settings: selectors(
-      'CSS selectors of the control on the first layer that opens the settings layer. Where the answer is `reject` and the first layer shows no refusal, the persona opens the settings with it (owner, 2026-12-21). Absent or empty: the platform has none, and such a dialog is left.',
-    ).optional(),
+      'CSS selectors of the control on the first layer that opens the settings layer. Where the answer is `reject` and the first layer shows no refusal, the persona opens the settings with it (owner, 2026-12-21). Empty: the platform has none, and such a dialog is left.',
+    ),
     panel: selectors(
-      'CSS selectors of the settings layer itself, which tell the persona it opened. Absent or empty: `panel_reject` tells it, and `panel_save` is never clicked.',
-    ).optional(),
+      'CSS selectors of the settings layer itself, which tell the persona it opened. Empty: `panel_reject` tells it, and `panel_save` is never clicked.',
+    ),
     panel_reject: selectors(
-      'CSS selectors of a plain control on the settings layer that refuses everything not essential ("Reject all").',
-    ).optional(),
+      'CSS selectors of a plain control on the settings layer that refuses everything not essential ("Reject all"). Empty: none.',
+    ),
     panel_save: selectors(
-      'CSS selectors of the control on the settings layer that saves the choices as they are shown ("Save", "Confirm my choices"). The persona clicks it only where no `panel_reject` shows, `panel` and `choices` are named and every choice of the layer is off, read again once the pointer rests on it; it never turns a choice itself.',
-    ).optional(),
+      'CSS selectors of the control on the settings layer that saves the choices as they are shown ("Save", "Confirm my choices"). The persona clicks it only where no `panel_reject` shows, `panel` and `choices` are named and every choice of the layer is off, read again once the pointer rests on it; it never turns a choice itself. Empty: none.',
+    ),
     choices: selectors(
-      "CSS selectors of the settings layer's choices for the purposes that are not essential: checkboxes, or elements with the role `switch` or `checkbox`. A disabled one is not counted. `panel_save` is clicked only where at least one is read and every one is off (unchecked, or `aria-checked` and `aria-pressed` `false`), and so is every other choice `panel` draws.",
-    ).optional(),
+      "CSS selectors of the settings layer's choices for the purposes that are not essential: checkboxes, or elements with the role `switch` or `checkbox`. A disabled one is not counted. `panel_save` is clicked only where at least one is read and every one is off (unchecked, or `aria-checked` and `aria-pressed` `false`), and so is every other choice `panel` draws. Empty: none, and `panel_save` is never clicked.",
+    ),
   })
   .meta({
     id: 'ConsentPlatform',
@@ -111,14 +110,14 @@ export const ConsentTextSchema = z
     ),
     accept: phrases('What the control that accepts everything says, compared the same way.'),
     settings: phrases(
-      'What the control that opens the settings layer says, compared the same way. A dialog of the fallback is a button of `reject` or `accept` in view; one of `settings` alone is none. It is clicked only beside a button of `accept` in the same dialog, and where that dialog has none of `reject`.',
-    ).optional(),
+      'What the control that opens the settings layer says, compared the same way. A dialog of the fallback is a button of `reject` or `accept` in view; one of `settings` alone is none. It is clicked only beside a button of `accept` in the same dialog, and where that dialog has none of `reject`. Empty: none.',
+    ),
     panel_reject: phrases(
-      'What the control of the settings layer that refuses everything not essential says, compared the same way: only words that say all of it ("Reject all"), as a bare "Reject" on that layer is often of one purpose. Absent or empty: none.',
-    ).optional(),
+      'What the control of the settings layer that refuses everything not essential says, compared the same way: only words that say all of it ("Reject all"), as a bare "Reject" on that layer is often of one purpose. Empty: none.',
+    ),
     save: phrases(
-      "What the control that saves the settings layer's choices says, compared the same way. It is clicked only where no button of `panel_reject` shows and every checkbox and switch of the outermost consent dialog that holds it is off (a disabled one not counted, at least one read), and it holds no radio or select.",
-    ).optional(),
+      "What the control that saves the settings layer's choices says, compared the same way. It is clicked only where no button of `panel_reject` shows and every checkbox and switch of the outermost consent dialog that holds it is off (a disabled one not counted, at least one read), and it holds no radio or select. Empty: none.",
+    ),
   })
   .meta({
     id: 'ConsentText',
@@ -127,7 +126,7 @@ export const ConsentTextSchema = z
   });
 export type ConsentText = z.infer<typeof ConsentTextSchema>;
 
-/** What a navigation asks of the persona about a consent dialog (contract 1.10.0). */
+/** What a navigation asks of the persona about a consent dialog. */
 export const ConsentOptionsSchema = z
   .strictObject({
     answer: ConsentAnswerSchema.describe('What the persona answers a dialog it sees.'),
@@ -135,11 +134,9 @@ export const ConsentOptionsSchema = z
       .array(ConsentPlatformSchema)
       .max(MAX_CONSENT_PLATFORMS)
       .describe('The platforms the persona recognises, looked for in this order.'),
-    text: ConsentTextSchema.nullable()
-      .optional()
-      .describe(
-        'The fallback by visible text, looked at when no platform shows a dialog; null or absent: none.',
-      ),
+    text: ConsentTextSchema.nullable().describe(
+      'The fallback by visible text, looked at when no platform shows a dialog; null: none.',
+    ),
     look_ms: z
       .number()
       .int()
@@ -153,7 +150,7 @@ export const ConsentOptionsSchema = z
   .meta({
     id: 'ConsentOptions',
     description:
-      "What the persona does about a consent dialog (spec §10.4, F89): before its first scroll it looks for one, between two turns of the wheel until it has acted on one, and once after the last; one it sees is answered by a click of the persona's own hand on the control that `answer` names, as on any link: the pointer travels there, rests, and the button goes down only where what the pointer rests on is that control. Where the answer is `reject` and the first layer shows no refusal, the persona opens the settings layer by hand and clicks a plain refusal there, else a save with every choice shown off; it never turns a choice, and with neither it leaves the dialog (owner, 2026-12-21). Nothing is clicked by a script and nothing of the page is changed. What the site keeps of the answer (its cookie, its storage) stays in the persona's profile, so that the next visit sees no dialog. Since 1.10.0.",
+      "What the persona does about a consent dialog (spec §10.4, F89): before its first scroll it looks for one, between two turns of the wheel until it has acted on one, and once after the last; one it sees is answered by a click of the persona's own hand on the control that `answer` names, as on any link: the pointer travels there, rests, and the button goes down only where what the pointer rests on is that control. Where the answer is `reject` and the first layer shows no refusal, the persona opens the settings layer by hand and clicks a plain refusal there, else a save with every choice shown off; it never turns a choice, and with neither it leaves the dialog (owner, 2026-12-21). Nothing is clicked by a script and nothing of the page is changed. What the site keeps of the answer (its cookie, its storage) stays in the persona's profile, so that the next visit sees no dialog.",
   });
 export type ConsentOptions = z.infer<typeof ConsentOptionsSchema>;
 
@@ -167,7 +164,7 @@ export const ConsentOutcomeSchema = z
   });
 export type ConsentOutcome = z.infer<typeof ConsentOutcomeSchema>;
 
-/** What the persona saw of a consent dialog and what it answered (contract 1.10.0). */
+/** What the persona saw of a consent dialog and what it answered. */
 export const ConsentReportSchema = z
   .strictObject({
     outcome: ConsentOutcomeSchema.describe('How it ended.'),

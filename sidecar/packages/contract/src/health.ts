@@ -21,7 +21,11 @@ export const HealthResponseSchema = z
       .positive()
       .describe('The most contexts this container opens at once (`SIDECAR_MAX_CONTEXTS`).'),
     uptime_seconds: z.number().nonnegative().describe('Seconds since the server started.'),
-    contract_version: z.string().describe('Semantic version of the contract this server speaks.'),
+    contract_version: z
+      .string()
+      .describe(
+        'Version of the contract this sidecar speaks. Kage works with a sidecar only when it is its own, so every version of the contract has this field, here and under this name.',
+      ),
   })
   .meta({ id: 'HealthResponse', description: 'What `GET /v1/health` answers.' });
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

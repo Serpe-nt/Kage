@@ -60,7 +60,7 @@ export const CookieSchema = z
   .meta({
     id: 'Cookie',
     description:
-      "One cookie, with the fields of a row of Kage's `http_cookies` table. None of its texts holds half a character pair (since 1.16.0).",
+      "One cookie, with the fields of a row of Kage's `http_cookies` table. None of its texts holds half a character pair.",
   });
 export type Cookie = z.infer<typeof CookieSchema>;
 
@@ -77,7 +77,7 @@ export type StorageEntry = z.infer<typeof StorageEntrySchema>;
 export const ExportStateRequestSchema = z
   .strictObject({
     origin: origin(
-      'The origin whose state is exported, for example `https://example.org`: a scheme, a host and an optional port. Any host a web address can have (since 1.16.0; an IPv6 address or a name with an underscore was refused before).',
+      'The origin whose state is exported, for example `https://example.org`: a scheme, a host and an optional port. Any host a web address can have, an IPv6 address in its brackets and a name with an underscore among them.',
     ),
     include_storage: z
       .boolean()
@@ -94,7 +94,7 @@ export const ExportStateResponseSchema = z
     cookies: z
       .array(CookieSchema)
       .describe(
-        'Every cookie the browser would send to that origin, session cookies included, except one this contract cannot carry (since 1.16.0; it failed the export before). In the order the browser sends them, as far as its requests to that host have shown it since it started; a cookie none of them carried is where the browser lists it (since 1.18.0; as the browser lists them before).',
+        'Every cookie the browser would send to that origin, session cookies included, except one this contract cannot carry. In the order the browser sends them, as far as its requests to that host have shown it since it started; a cookie none of them carried is where the browser lists it.',
       ),
     local_storage: z
       .array(StorageEntrySchema)
@@ -120,7 +120,7 @@ export const ImportStateRequestSchema = z
       .array(CookieSchema)
       .max(3000)
       .describe(
-        "The cookies to set. One whose expiry is in the past deletes the browser's, as a response that sets such a cookie does (since 1.11.0; refused as `expired` before). They are set in the order given. A cookie whose deletion stands right before it is a new one to the browser, and the two count as one; Firefox sends no request between them (since 1.18.0).",
+        "The cookies to set. One whose expiry is in the past deletes the browser's, as a response that sets such a cookie does. They are set in the order given. A cookie whose deletion stands right before it is a new one to the browser, and the two count as one; Firefox sends no request between them.",
       ),
   })
   .meta({ id: 'ImportStateRequest', description: 'Cookies to put into a context.' });
@@ -132,7 +132,7 @@ export const CookieRejectionSchema = z
   .meta({
     id: 'CookieRejection',
     description:
-      "Why a cookie was not imported. `foreign_domain`: it does not belong to the origin. `expired`: its expiry is in the past, and the browser still holds the cookie it was to delete. `refused_by_browser`: the browser's own cookie rules refused it, or it holds this cookie in a form no export can carry and keeps it (since 1.16.0).",
+      "Why a cookie was not imported. `foreign_domain`: it does not belong to the origin. `expired`: its expiry is in the past, and the browser still holds the cookie it was to delete. `refused_by_browser`: the browser's own cookie rules refused it, or it holds this cookie in a form no export can carry and keeps it.",
   });
 export type CookieRejection = z.infer<typeof CookieRejectionSchema>;
 

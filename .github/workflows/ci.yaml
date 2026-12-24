@@ -95,8 +95,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The contract check compares with the document on the base branch.
-          fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup-node
       - uses: ./.github/actions/setup-browsers
@@ -110,9 +108,7 @@ jobs:
         run: just lint-scripts
       - name: The gate scripts' own tests
         run: just test-scripts
-      - name: The committed OpenAPI document is current and breaks no client
-        env:
-          KAGE_BASE_REF: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+      - name: The committed OpenAPI document is current
         run: just contract-check
       - name: The API test client
         run: just test-api-client
