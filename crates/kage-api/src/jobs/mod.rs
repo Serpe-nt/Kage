@@ -23,6 +23,7 @@
 //!
 //! - [`request`]: what a job may be, and its checks.
 //! - [`worker`]: what claims jobs and works them.
+//! - [`restored`]: what ends the flows of a restored backup.
 //! - [`webhook`]: the events of a job, signed and delivered.
 //! - [`view`]: what the endpoints answer with.
 
@@ -32,6 +33,7 @@
 
 pub(crate) mod crawl;
 pub(crate) mod request;
+pub mod restored;
 pub(crate) mod view;
 pub mod webhook;
 pub(crate) mod worker;
