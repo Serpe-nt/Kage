@@ -99,6 +99,7 @@ test('a sites file is read with its defaults, and every wrong field is named', (
   assert.equal(shop.pages, 10);
   assert.equal(shop.max_depth, 2);
   assert.deepEqual(shop.window, { from: '09:30', until: '20:00' });
+  assert.equal(shop.entry.active_hours, 'enforce');
   assert.throws(() => siteOf(parsed, 9), SitesError);
 
   const wrong = (site, pattern, extra) => assert.throws(() => parseSites(round([site], extra)), pattern);
@@ -113,6 +114,9 @@ test('a sites file is read with its defaults, and every wrong field is named', (
   wrong({ ...SHOP, pages: 13 }, /pages/);
   wrong({ ...SHOP, deny: ['(unclosed'] }, /deny\[0\]/);
   wrong({ ...SHOP, entry: { min_level: 2 } }, /min_level/);
+  wrong({ ...SHOP, entry: { active_hours: 'always' } }, /active_hours/);
+  // A key the runner does not write: said, not left out in silence.
+  wrong({ ...SHOP, entry: { robots: 'enforce' } }, /sites\[0\]\.entry\.robots/);
   assert.throws(() => parseSites(round([SHOP, { ...NEWS, persona: PERSONA_A }])), /one persona reads one site/);
   assert.throws(() => parseSites(round([SHOP, { ...SHOP }])), /index.*twice/);
   assert.throws(() => parseSites('{'), /no JSON/);
@@ -229,6 +233,7 @@ test('the policy entries are written under the shipped mapping, and the preview 
   const entry = policyEntry(shop);
   assert.match(entry, /^ {2}"shop\.example": # site 7\n/);
   assert.match(entry, /countries: \[FR\]\n {4}engines: \[firefox\]/);
+  assert.doesNotMatch(entry, /robots/);
   assert.match(entry, /active_hours: enforce/);
   assert.doesNotMatch(policyEntry(siteOf(parsed, 'C1')), /countries/);
   assert.match(policyEntry(shop, { key: 'site-7.example' }), /"site-7\.example"/);
@@ -261,7 +266,8 @@ test('the policy entries are written under the shipped mapping, and the preview 
     min_level: 3,
   };
   assert.deepEqual(policyDifferences(shop, view), []);
-  assert.deepEqual(policyDifferences(shop, { ...view, policy: { ...view.policy, engines: ['chromium'] } }), [
+  assert.deepEqual(policyDifferences(shop, { ...view, policy: { ...view.policy, retries: 3, engines: ['chromium'] } }), [
+    ['retries', 2, 3],
     ['engines', ['firefox'], ['chromium']],
   ]);
 });

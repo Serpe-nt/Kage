@@ -171,6 +171,9 @@ export function parseSites(text) {
     checkPatterns(siteDeny, `${where}.deny`, fail);
     if (deny.length + siteDeny.length > 32) fail(`${where}.deny`, 'a crawl takes at most 32 patterns with the common ones');
     const entry = { ...DEFAULT_ENTRY, ...(site.entry ?? {}) };
+    // A key the runner would not write into the policy is no setting in force.
+    const unknown = Object.keys(entry).find((key) => !Object.hasOwn(DEFAULT_ENTRY, key));
+    if (unknown !== undefined) fail(`${where}.entry.${unknown}`, `no such setting; there are ${Object.keys(DEFAULT_ENTRY).join(', ')}`);
     if (!['prefer', 'enforce', 'ignore'].includes(entry.active_hours)) fail(`${where}.entry.active_hours`, 'prefer, enforce or ignore');
     if (!DURATION.test(entry.breaker_pause) || !DURATION.test(entry.min_dwell)) fail(`${where}.entry`, 'durations as 30m, 2s');
     if (entry.min_level !== 3) fail(`${where}.entry.min_level`, 'every page of the round is read at level 3');
@@ -503,10 +506,10 @@ export function afterBlock(persona, site, end, shownBy = null) {
  * null for none. Kage lists those that are not over by its own clock. A
  * site's persona reads that site, so what refused it was the site or a host
  * the site sent it to: any but the `spared` ones, those of its warm-up and of
- * the round's other sites (it reads the controls, and may be another site's
- * scout). The reader of a control has a site of its own too: there, the
- * control's own hosts count. `sentTo`, the hosts the site is known to have
- * sent its pages to, count for either.
+ * the round's controls, which it may read besides. The reader of a control
+ * has a site of its own too: there, the control's own hosts count.
+ * `sentTo`, the hosts the site is known to have sent its pages to, count for
+ * either.
  */
 export function coolingFor(persona, site, { spared = [], sentTo = [] } = {}) {
   const bare = (host) => host.replace(/^www\./, '');
