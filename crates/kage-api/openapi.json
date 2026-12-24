@@ -4194,7 +4194,7 @@
               "string",
               "null"
             ],
-            "description": "Why the crawl stopped reading: `completed` (nothing inside its\nscope is left), `max_pages`, `cancelled` or `expired`; null while it\ngoes on.",
+            "description": "Why the crawl stopped reading: `completed` (nothing inside its\nscope is left), `max_pages`, `cancelled` or `expired`; null until the\njob has ended.",
             "example": "completed"
           },
           "failed": {

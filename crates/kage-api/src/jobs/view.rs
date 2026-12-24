@@ -257,6 +257,12 @@ impl JobView {
     /// The job as its key sees it, with the deliveries given and, for a
     /// crawl, how far it has come.
     pub(crate) fn of(job: &Job, deliveries: &[DeliveryView], crawl: Option<CrawlView>) -> Self {
+        // It is written down just before the job's end, which may not come:
+        // a job shown before its end does not say how it ended (F419).
+        let crawl = crawl.map(|crawl| CrawlView {
+            ended: crawl.ended.filter(|_| job.finished_at.is_some()),
+            ..crawl
+        });
         let spec = |name: &str| job.spec.get(name);
         let number = |name: &str| {
             spec(name)
@@ -458,7 +464,7 @@ mod tests {
     use kage_core::secret::SealedSecret;
     use serde_json::json;
 
-    use super::{DeliveryView, ItemStateField, JobItemView, JobStateField, JobView};
+    use super::{CrawlView, DeliveryView, ItemStateField, JobItemView, JobStateField, JobView};
 
     fn job() -> Job {
         let at = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
@@ -556,6 +562,21 @@ mod tests {
         assert_eq!(view.webhook, None);
         assert_eq!(view.visitors, None);
         assert_eq!(view.origin, "sync_overflow");
+
+        // Why a crawl stopped reading is said once the job has ended (F419).
+        let through = CrawlView {
+            ended: Some("completed".to_owned()),
+            ..CrawlView::default()
+        };
+        let shown = |job: &Job| {
+            let view = JobView::of(job, &[], Some(through.clone()));
+            view.crawl.unwrap().ended
+        };
+        running.kind = JobKind::Crawl;
+        assert_eq!(shown(&running), None);
+        running.state = JobState::Succeeded;
+        running.finished_at = running.started_at;
+        assert_eq!(shown(&running).as_deref(), Some("completed"));
     }
 
     #[test]

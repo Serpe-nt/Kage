@@ -996,7 +996,8 @@ fetched, failed and skipped by reason (`off_site`, `too_deep`, `denied`,
 `robots_denied`, and `invalid_url` for an address longer than a request
 may name, which costs no page of `max_pages`, F139),
 its duplicates, how its pages were reached, and `ended`: `completed`
-(nothing inside its scope is left), `max_pages`, `cancelled` or `expired`.
+(nothing inside its scope is left), `max_pages`, `cancelled` or `expired`,
+and null until the job has ended (F419).
 An item's `crawl` says the page's depth, where its link was first seen,
 how it was reached (`typed`, `click`, `back_click`, or `referer` on the
 http path), its content hash, and what it repeats:
