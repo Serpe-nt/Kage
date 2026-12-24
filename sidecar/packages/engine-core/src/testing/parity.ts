@@ -1316,6 +1316,39 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    // The http path reads a header as its persona's browser does here
+    // (`cookies.rs` of kage-http): a text without `=` is all name in Firefox
+    // and all value in Chrome.
+    it('takes a cookie without a name as the http path expects, and loses it to a deletion (F429)', async () => {
+      await withContext('state-nameless', async (context) => {
+        await go(context, named('/nameless-cookies'));
+        const sent = async () => {
+          await go(context, named('/cookies'));
+          const last = (await site.requests()).filter(({ path }) => path === '/cookies').at(-1);
+          return last?.headers.find(([name]) => name.toLowerCase() === 'cookie')?.[1]?.split('; ');
+        };
+        const chrome = subject.name === 'chromium';
+        expect(await sent()).toEqual([chrome ? 'own' : 'flag=', 'plain=1']);
+
+        const { cookies } = await context.exportState({ origin: named('') });
+        const cookie = cookies.find(({ name }) => name !== 'plain') ?? never();
+        expect(cookie).toMatchObject(
+          chrome ? { name: '', value: 'own' } : { name: 'flag', value: '' },
+        );
+        // As Kage writes a deletion (`CookieChange::deletion`).
+        const deletion = {
+          ...cookie,
+          value: cookie.name === '' ? 'gone' : '',
+          expires_at: '2026-01-01T00:00:00.000Z',
+        };
+        expect(await context.importState({ origin: named(''), cookies: [deletion] })).toEqual({
+          imported: 1,
+          rejected: [],
+        });
+        expect(await sent()).toEqual(['plain=1']);
+      });
+    });
+
     // Firefox makes U+FFFD of half a character pair as it stores the cookie;
     // Chrome keeps it, and JSON cannot carry it to Kage.
     it('hands over the other cookies of a host with one that holds half a character pair (F373)', async () => {

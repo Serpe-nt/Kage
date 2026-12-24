@@ -278,6 +278,25 @@ fn split_pair(text: &[u8]) -> Option<(&[u8], &[u8])> {
     Some((&text[..at], &text[at + 1..]))
 }
 
+/// Why a client of `family` refuses a cookie without a name, if it does.
+/// Firefox knows none. Chrome refuses one that a server would read as a
+/// cookie with a name, or as one of a prefix that vouches for it.
+fn nameless_refusal(value: &[u8], family: Option<Family>) -> Option<&'static str> {
+    const VOUCHED: [&[u8]; 3] = [b"__secure-", b"__host-", b"__http-"];
+    let lower = value.to_ascii_lowercase();
+    if value.is_empty() {
+        Some("the cookie has neither a name nor a value")
+    } else if family == Some(Family::Firefox) {
+        Some("the cookie has no name")
+    } else if family == Some(Family::Chrome)
+        && (value.contains(&b'=') || VOUCHED.iter().any(|prefix| lower.starts_with(prefix)))
+    {
+        Some("the cookie has no name, and its value looks like one")
+    } else {
+        None
+    }
+}
+
 /// Reads a `Set-Cookie` header as a browser of `family` does. Its sizes are
 /// those of the bytes the site wrote.
 fn parse_set_cookie(
@@ -286,11 +305,16 @@ fn parse_set_cookie(
 ) -> Result<ParsedSetCookie, &'static str> {
     let mut parts = header.split(|byte| *byte == b';');
     let pair = parts.next().unwrap_or_default();
-    // A header without `=` is a cookie without a name.
-    let (name, value) = split_pair(pair).unwrap_or((b"", pair));
+    // Without `=` it is all name in Firefox and all value otherwise.
+    let (name, value) = split_pair(pair).unwrap_or(match family {
+        Some(Family::Firefox) => (pair, b""),
+        Some(Family::Chrome) | None => (b"", pair),
+    });
     let (name, value) = (name.trim_ascii(), value.trim_ascii());
-    if name.is_empty() && value.is_empty() {
-        return Err("the cookie has neither a name nor a value");
+    if name.is_empty()
+        && let Some(reason) = nameless_refusal(value, family)
+    {
+        return Err(reason);
     }
     if has_control(name) || has_control(value) {
         return Err("the cookie holds a control character");
@@ -299,9 +323,7 @@ fn parse_set_cookie(
         return Err("the cookie is larger than 4096 bytes");
     }
     let is_text = |bytes| std::str::from_utf8(bytes).is_ok();
-    // Without `=` it is all name in Firefox.
-    let all_name = family == Some(Family::Firefox) && name.is_empty() && !pair.contains(&b'=');
-    let unsendable = if !is_text(name) || (all_name && !is_text(value)) {
+    let unsendable = if !is_text(name) {
         Some(Unsendable::Name)
     } else if family != Some(Family::Firefox) && !is_text(value) {
         Some(Unsendable::Value)
@@ -2378,6 +2400,65 @@ mod tests {
             .map(|(name, value)| format!("{name}={value}"))
             .collect();
         (crumbs.join("; ").into_bytes(), given)
+    }
+
+    /// The `Cookie` header of a client of `family` whose jar took `headers`,
+    /// one response each.
+    fn sent_after(family: Option<Family>, headers: &[&str]) -> String {
+        let jar = Arc::new(CookieJar::new());
+        let from = url("https://www.example.org/");
+        for header in headers {
+            let header = HeaderValue::from_str(header).unwrap();
+            jar.store_headers(&from, &mut std::iter::once(&header), family, now());
+        }
+        let crumbs = HopCookies::new(jar, from, CookieContext::DIRECT, Family::Chrome);
+        crumbs.joined().map_or_else(String::new, |header| {
+            String::from_utf8(header.as_bytes().to_vec()).unwrap()
+        })
+    }
+
+    #[test]
+    fn a_cookie_without_a_name_is_what_the_clients_browser_makes_of_it() {
+        // What Chrome 155 and Firefox 156 sent back.
+        for (headers, chrome, firefox) in [
+            (&["x"][..], "x", "x="),
+            (&["=x"], "x", ""),
+            (&["x="], "x=", "x="),
+            (&["="], "", ""),
+            (&["; Path=/"], "", ""),
+            (&[" x "], "x", "x="),
+            (&["\"x\""], "\"x\"", "\"x\"="),
+            (&["=="], "", ""),
+            (&["=x=y"], "", ""),
+            (&["x=="], "x==", "x=="),
+            (&["x", "=x=y; Max-Age=0"], "x", "x="),
+            // Only spaces and tabs are no part of a name.
+            (&["\u{2003}=1"], "\u{2003}=1", "\u{2003}=1"),
+            // Which cookie replaces or ends which.
+            (&["x", "x=1"], "x; x=1", "x=1"),
+            (&["x=1", "x"], "x=1; x", "x="),
+            (&["x", "=y"], "y", "x="),
+            (&["x", "y"], "y", "x=; y="),
+            (&["x", "x; Max-Age=0"], "", ""),
+            (&["x", "y; Max-Age=0"], "", "x="),
+            (&["x", "x=; Max-Age=0"], "x", ""),
+            // A name's prefix without a name.
+            (&["__Secure-a; Secure"], "", "__Secure-a="),
+            (&["__Host-a; Path=/; Secure"], "", "__Host-a="),
+            (&["__Host-a; Path=/"], "", ""),
+            (&["=__secure-a; Secure"], "", ""),
+            (&["=__Http-a; Secure; HttpOnly"], "", ""),
+            (&["=__SecureX"], "__SecureX", ""),
+        ] {
+            let sent = |family| sent_after(Some(family), headers);
+            assert_eq!(sent(Family::Chrome), chrome, "Chrome: {headers:?}");
+            assert_eq!(sent(Family::Firefox), firefox, "Firefox: {headers:?}");
+        }
+        // Level 0 is no browser: it sends back what the site wrote.
+        for header in ["x", "=x", "=x=y"] {
+            let sent = sent_after(None, &[header]);
+            assert_eq!(sent, header.trim_start_matches('='));
+        }
     }
 
     #[test]

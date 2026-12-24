@@ -149,14 +149,19 @@ impl CookieChange {
 
     /// The cookie of a deletion: without a value, and expired a day before
     /// `at`, so that a browser whose clock is behind takes it for one too.
-    /// It is `Secure` where the browser may hold one that is.
+    /// It is `Secure` where the browser may hold one that is. One without a
+    /// name has a value: Chrome refuses to set a cookie with neither.
     pub fn deletion(&self, at: DateTime<Utc>) -> HttpCookie {
         HttpCookie {
             domain: self.domain.clone(),
             host_only: self.host_only,
             path: self.path.clone(),
             name: self.name.clone(),
-            value: String::new(),
+            value: if self.name.is_empty() {
+                "gone".to_owned()
+            } else {
+                String::new()
+            },
             secure: self.secure
                 || matches!(
                     self.offered,
@@ -224,6 +229,11 @@ mod tests {
         let deletion = change.deletion(now);
         assert!(change.is_of(&cookie) && deletion.same_as(&cookie));
         assert!(deletion.is_expired(now) && deletion.secure && deletion.value.is_empty());
+        let nameless = CookieChange {
+            name: String::new(),
+            ..change.clone()
+        };
+        assert_ne!(nameless.deletion(now).value, "");
         cookie.path = "/other".to_owned();
         assert!(!change.is_of(&cookie) && !deletion.same_as(&cookie));
     }
