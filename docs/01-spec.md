@@ -1315,7 +1315,9 @@ client was not made or whose proxy refused the login for the tunnel to an
 leaves the one another request has begun since (F440). Servers that share a
 database share the breaker: a request chosen as the trial that finds
 another server's request to be it when it takes the trial does not leave,
-and is refused `domain_paused` like any other (F451). Blocks of real work and
+and is refused `domain_paused` like any other (F451). The trial and the
+page of the persona's day are booked in one transaction, and a request that
+could not be booked does not leave (F460). Blocks of real work and
 warm-up count; server errors, a passed challenge, an attempt at level 0
 and self-tests never do;
 the server-error pause counts every level. A request at level 0 waits for

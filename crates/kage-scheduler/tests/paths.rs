@@ -1938,6 +1938,41 @@ async fn the_store_makes_one_request_the_trial_of_a_paused_site() {
     lab.shut_down().await;
 }
 
+/// F460: a request whose trial the store could not be asked for does not
+/// leave, and is no page of the persona's day on the site either.
+#[tokio::test]
+async fn a_request_whose_trial_could_not_be_asked_for_is_no_page() {
+    let mut lab = Lab::start(1, 149, FAST).await;
+    lab.half_open(SITE).await;
+    let pool = lab.store().pool().clone();
+    sqlx::raw_sql(
+        "CREATE FUNCTION not_now() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'not now'; END $$;
+         CREATE TRIGGER not_now BEFORE UPDATE ON domain_breakers
+             FOR EACH ROW EXECUTE FUNCTION not_now();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let refused = lab.pipeline.fetch(http("/start")).await.unwrap();
+    assert_eq!(refused.reason.as_deref(), Some("no_persona"));
+    let facts = lab.backend.facts(SITE).await.unwrap();
+    assert_eq!(facts.states, std::collections::HashMap::default());
+    assert_eq!(facts.breaker.unwrap().trial_started_at, None);
+
+    sqlx::raw_sql("DROP TRIGGER not_now ON domain_breakers")
+        .execute(&pool)
+        .await
+        .unwrap();
+    serve(&lab, "/start", page("The shop")).await;
+    let report = lab.pipeline.fetch(http("/start")).await.unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    let facts = lab.backend.facts(SITE).await.unwrap();
+    let persona = lab.personas[0].id;
+    assert_eq!(facts.states[&persona].requests_today, 1);
+    lab.shut_down().await;
+}
+
 /// F386: two workers that take one attempt up at the same moment count the
 /// page it read once; a page of a later attempt is another one.
 #[tokio::test]

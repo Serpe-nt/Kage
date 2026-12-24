@@ -449,7 +449,7 @@ impl BreakerRepo<'_> {
     }
 }
 
-async fn modify_breaker<T>(
+pub(super) async fn modify_breaker<T>(
     connection: &mut PgConnection,
     domain: &str,
     now: DateTime<Utc>,

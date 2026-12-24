@@ -846,6 +846,9 @@ version's date is the day, in UTC, its tag was made.
   (F451).** Each could choose a request as the trial at the same moment, and
   both went. The one that comes second is refused `domain_paused` now, with
   the moment to ask again, and a job's item waits for it.
+- **A trial that could not be booked is no page either (F460).** Where the
+  store failed between the two writes, a request that never left stayed a page
+  of the persona's day on the site. They are one transaction now.
 
 ## [2.2.0] - 2026-12-23
 

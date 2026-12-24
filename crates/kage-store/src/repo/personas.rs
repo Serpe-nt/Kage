@@ -1,12 +1,13 @@
 //! The `personas` and `persona_domain_state` tables.
 
 use chrono::{DateTime, NaiveDate, Utc};
-use kage_core::domain::{CoolingReason, Persona, PersonaDomainState, PersonaState};
+use kage_core::domain::{CoolingReason, DomainBreaker, Persona, PersonaDomainState, PersonaState};
 use kage_core::ids::{PersonaId, ProxyId};
 use kage_core::outcome::Outcome;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::events::modify_breaker;
 use super::{begin_booking, repository};
 use crate::StoreError;
 use crate::convert::{
@@ -639,6 +640,29 @@ impl PersonaDomainStateRepo<'_> {
         let changed = modify_state(&mut transaction, persona_id, domain, change).await?;
         transaction.commit().await?;
         Ok(changed)
+    }
+
+    /// As [`Self::modify`], and in the same transaction as
+    /// [`BreakerRepo::modify`](super::BreakerRepo::modify) the breaker of the
+    /// domain: a change of the breaker that fails leaves the persona's state
+    /// as it was (F460).
+    ///
+    /// # Errors
+    ///
+    /// As both; nothing is written in that case.
+    pub async fn modify_with_breaker<T, B>(
+        &self,
+        persona_id: PersonaId,
+        domain: &str,
+        now: DateTime<Utc>,
+        change: impl FnOnce(&mut PersonaDomainState) -> T,
+        breaker: impl FnOnce(&mut DomainBreaker) -> B,
+    ) -> Result<(T, B), StoreError> {
+        let mut transaction = self.pool.begin().await?;
+        let changed = modify_state(&mut transaction, persona_id, domain, change).await?;
+        let told = modify_breaker(&mut transaction, domain, now, breaker).await?;
+        transaction.commit().await?;
+        Ok((changed, told))
     }
 
     /// As [`Self::modify`], for what an attempt said of the persona: the
