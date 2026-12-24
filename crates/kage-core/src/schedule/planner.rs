@@ -143,11 +143,6 @@ string_enum! {
         NoPersona => "no_persona",
         /// The scheduler is shutting down.
         ShuttingDown => "shutting_down",
-        /// The site's `robots.txt` is enforced and what it says cannot be
-        /// had now (spec §14). Never the planner's own answer: the pipeline
-        /// gives it, with `robots_denied` to a caller that waits for its
-        /// page and as the reason a job's fetch is put off.
-        RobotsUnavailable => "robots_unavailable",
         /// A plain client of level 0 leaves through the site's one plain exit
         /// of the pool (its scout's proxy, spec §25), and that exit cannot
         /// carry traffic now or the site has none. Never the planner's own
@@ -159,10 +154,6 @@ string_enum! {
         /// Kage's is wrong: no persona, no proxy (QA round three,
         /// level0-02).
         ServerErrors => "server_errors",
-        /// Level 0 keeps to the `Crawl-delay` of the site's enforced
-        /// `robots.txt`, and the next page may start only after the request
-        /// would give up; with the moment it may.
-        CrawlDelay => "crawl_delay",
         /// Work on the http path (level 1) that only personas without one
         /// may serve: the persona it is pinned to, or every persona of the
         /// engines and countries it allows, is browser-only (ADR 0017).
@@ -319,11 +310,6 @@ pub struct Work {
     /// moment the first of them may read (F285). Nothing else is refused
     /// for it: not a night, a break, a gap or a full site.
     pub wall_ends: Option<DateTime<Utc>>,
-    /// The least time from the start of this page to the start of the
-    /// persona's next one on the domain: the `Crawl-delay` of a site whose
-    /// `robots.txt` is enforced. A gap the persona's pacing draws shorter
-    /// is this long and up to a fifth longer, never a constant.
-    pub gap_floor: Option<StdDuration>,
     /// A plain client's attempt (level 0, spec §25): no persona makes it,
     /// so nothing of a persona's applies (no gap, no visit, no night, no
     /// daily cap). The site's own gates hold it as they hold everybody: a
@@ -332,11 +318,10 @@ pub struct Work {
     /// http path. It is never a half-open breaker's trial: a site that
     /// answers a plain client says nothing about the personas.
     pub plain: bool,
-    /// The fetch of the site's scout, for what no reader asks for (its
-    /// `robots.txt`): a persona that cools on a site the domain's fetches
-    /// were redirected to is not held from it for that (F219), since the
-    /// scout reads none of the domain's pages and the domain cannot be
-    /// read at all while its file cannot be had.
+    /// The fetch of the site's scout, for what no reader asks for (a
+    /// sitemap): a persona that cools on a site the domain's fetches were
+    /// redirected to is not held from it for that (F219), since the scout
+    /// reads none of the domain's pages.
     pub scout: bool,
     /// The other sites the attempt reaches: the later sites of a flow
     /// (spec §10.5, F101). Each holds the attempt as a request of its own
@@ -361,9 +346,6 @@ pub struct Leg {
     pub breaker_threshold: u32,
     /// Its breaker's first pause, from its policy.
     pub breaker_pause: StdDuration,
-    /// The least gap between two pages of a persona there, as
-    /// [`Work::gap_floor`] for the attempt's own domain.
-    pub gap_floor: Option<StdDuration>,
 }
 
 /// What the planner booked on a later site of an attempt ([`Leg`]).
@@ -379,24 +361,6 @@ pub struct LegDispatch {
     pub breaker: BreakerRules,
     /// Whether the attempt starts a visit of the persona to the site.
     pub starts_visit: bool,
-}
-
-/// A gap with a floor under it: the gap as drawn when it is at least the
-/// floor, else the floor and up to a fifth of it more. What the site asked
-/// for is kept to the millisecond, and no two gaps at the floor are alike.
-pub fn floored(
-    drawn: StdDuration,
-    floor: Option<StdDuration>,
-    seed: &Seed,
-    page: u32,
-) -> StdDuration {
-    let Some(floor) = floor.filter(|floor| drawn < *floor) else {
-        return drawn;
-    };
-    let share = Seed::derive("gap-floor", &[seed.as_bytes(), &page.to_le_bytes()])
-        .rng()
-        .unit();
-    floor + floor.mul_f64(share * 0.2)
 }
 
 /// One attempt that may leave now.
@@ -553,9 +517,6 @@ struct DomainRun {
     /// Dispatch times within [`RPM_WINDOW`].
     starts: VecDeque<DateTime<Utc>>,
     errors: ServerErrors,
-    /// When the plain client may start its next page on the domain, where
-    /// the site's `Crawl-delay` is kept (`Work::gap_floor`).
-    plain_next: Option<DateTime<Utc>>,
     /// The other sites a fetch of the domain ended on (a redirect, F187),
     /// with when it last did ([`REDIRECT_MEMORY`], F219).
     redirects: Vec<(String, DateTime<Utc>)>,
@@ -1330,22 +1291,7 @@ impl Planner {
             return Looked::Wait(None);
         }
         // A plain client needs nothing more: no persona makes its attempt.
-        // Where the site's file is enforced it keeps to its `Crawl-delay`
-        // as a persona does, from the start of one of its pages on the
-        // domain to the start of the next (F99: level 0 kept none).
         if work.plain {
-            if work.gap_floor.is_some()
-                && let Some(at) = self
-                    .domains
-                    .get(&work.domain)
-                    .and_then(|domain| domain.plain_next)
-                    .filter(|at| *at > now)
-            {
-                // A request that would wait past its patience is refused
-                // with the moment, as a persona's is: a job's page is put
-                // off, never held in the queue for an hour.
-                return self.wait_or_give_up(work, Some(at), Refusal::CrawlDelay);
-            }
             return Looked::GoPlain;
         }
 
@@ -1653,7 +1599,7 @@ impl Planner {
 
     /// Waits until `until`, unless the request would rather be refused
     /// than wait that long: then with `reason`, what holds it (a persona
-    /// it waits for, the site's own pause, its `Crawl-delay`).
+    /// it waits for, the site's own pause).
     #[allow(clippy::unused_self)]
     fn wait_or_give_up(
         &self,
@@ -1960,7 +1906,7 @@ impl Planner {
         } = self.book(
             now,
             (persona, &persona_seed, factor),
-            (&work.domain, work.pacing, work.gap_floor),
+            (&work.domain, work.pacing),
             woken,
         );
         // The later sites are visited by the same persona in the same
@@ -1975,7 +1921,7 @@ impl Planner {
             let booked = self.book(
                 now,
                 (persona, &persona_seed, factor),
-                (&leg.domain, leg.pacing, leg.gap_floor),
+                (&leg.domain, leg.pacing),
                 woken,
             );
             let site = self.domains.entry(leg.domain.clone()).or_default();
@@ -2058,7 +2004,7 @@ impl Planner {
         &mut self,
         now: DateTime<Utc>,
         (persona, persona_seed, factor): (PersonaId, &Seed, f64),
-        (domain, pacing, gap_floor): (&str, PacingProfile, Option<StdDuration>),
+        (domain, pacing): (&str, PacingProfile),
         woken: bool,
     ) -> Booked {
         let key = (persona, domain.to_owned());
@@ -2096,8 +2042,7 @@ impl Planner {
             cadence.pages = 0;
         }
         let gap = cadence.sampler.next_gap();
-        let wait = floored(gap.wait, gap_floor, &cadence.seed, cadence.pages);
-        cadence.next_at = now + chrono_of(wait);
+        cadence.next_at = now + chrono_of(gap.wait);
         cadence.on_break = gap.after_burst;
         cadence.visiting = !(gap.after_visit || woken);
         cadence.pages = cadence.pages.saturating_add(1);
@@ -2124,26 +2069,10 @@ impl Planner {
         let grant = GrantId(self.next_grant);
         self.next_grant += 1;
         self.http_in_flight += 1;
-        let seed = self.seed;
         let domain = self.domains.entry(work.domain.clone()).or_default();
         prune(&mut domain.starts, now, RPM_WINDOW);
         domain.starts.push_back(now);
         domain.in_flight += 1;
-        if let Some(floor) = work.gap_floor {
-            // Drawn from what is recorded: the planner's seed, the domain and
-            // the moment of this start, which the attempt stores. A restart
-            // draws the same share for the same start.
-            let seed = Seed::derive(
-                "plain-gap",
-                &[
-                    seed.as_bytes(),
-                    work.domain.as_bytes(),
-                    &now.timestamp_millis().to_le_bytes(),
-                ],
-            );
-            let wait = floored(StdDuration::ZERO, Some(floor), &seed, 0);
-            domain.plain_next = Some(now + chrono_of(wait));
-        }
         self.grants.insert(
             grant,
             Grant {

@@ -9,7 +9,7 @@
 //! `XMLHttpRequest` is level 1's; what only a browser produces (a DOM, a
 //! screenshot, a wait) is refused at 0 and 1; `behavior` is level 3's.
 //! What depends on the site (its floor, what its policy says about
-//! `robots.txt` and the response cache) is settled in
+//! the response cache) is settled in
 //! [`terms`](super::terms).
 //!
 //! # What a caller may shorten
@@ -42,7 +42,7 @@ use kage_core::ssrf::SsrfDenial;
 use kage_core::urlnorm::normal_url;
 use kage_http::headers::{CallerHeaders, HeaderError, denied_reason, plain_denied_reason};
 use kage_http::{Family, HttpError, RequestKind};
-use kage_scheduler::{BehaviorWish, FetchOrder, Keep, RobotsWish};
+use kage_scheduler::{BehaviorWish, FetchOrder, Keep};
 use serde::{Deserialize, Serialize};
 use url::Url;
 use utoipa::ToSchema;
@@ -492,41 +492,6 @@ impl Default for XhrField {
     }
 }
 
-/// What to do about the site's `robots.txt`. Whether the file is asked
-/// for at all is the site's policy (`ignore` unless the operator says
-/// otherwise): a reader never asks for it, so asking marks an address. A
-/// request may ask for more care than the policy takes and never for
-/// less, and never makes Kage ask a site its policy leaves alone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum RobotsField {
-    /// What the domain's policy says.
-    #[default]
-    Policy,
-    /// Report the verdict, fetch either way. Refused with
-    /// `robots_enforced` where the policy enforces; where the policy
-    /// ignores, nothing is asked and the verdict says `fetched: false`.
-    Report,
-    /// Do not fetch what `robots.txt` disallows, and wait for the file
-    /// when it is not known yet. Refused with `robots_ignored` where the
-    /// policy never asks for the file.
-    Enforce,
-    /// Do not look at `robots.txt`. Refused with `robots_enforced` where
-    /// the policy enforces.
-    Ignore,
-}
-
-impl From<RobotsField> for RobotsWish {
-    fn from(robots: RobotsField) -> Self {
-        match robots {
-            RobotsField::Policy => Self::Policy,
-            RobotsField::Report => Self::Report,
-            RobotsField::Enforce => Self::Enforce,
-            RobotsField::Ignore => Self::Ignore,
-        }
-    }
-}
-
 /// What of a page is extracted; with `include: ["extract"]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -677,9 +642,6 @@ pub(crate) struct FetchRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(example = 600)]
     pub(crate) cache_ttl_s: Option<u64>,
-    /// What to do about the site's `robots.txt`.
-    #[serde(default)]
-    pub(crate) robots: RobotsField,
     /// What is extracted; with `include: ["extract"]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) extract: Option<ExtractField>,
@@ -1434,7 +1396,6 @@ pub(crate) fn plan(request: &FetchRequest, profiles: &PacingProfiles) -> ApiResu
         keep,
         max_body_bytes: request.max_body_bytes,
         session: session.clone(),
-        robots: request.robots.into(),
         // What counts as thin is the configuration's: `terms` sets it.
         extract: include.has(Include::Extract).then(|| {
             let asked = request.extract.unwrap_or_default();
@@ -1467,7 +1428,6 @@ mod tests {
     use kage_core::policy::{PacingRequest, RefererStrategy};
     use kage_core::ssrf::{DeniedRange, SsrfDenial};
     use kage_http::RequestKind;
-    use kage_scheduler::RobotsWish;
     use serde_json::{Value, json};
 
     use super::{FetchRequest, Include, Planned, kept_spec, lost_credential, plan, url_refused};
@@ -1600,7 +1560,7 @@ fast:
         // What every level takes.
         for level in 0..=3 {
             planned_ok(json!({
-                "url": url, "level": level, "robots": "report", "cache_ttl_s": 60,
+                "url": url, "level": level, "cache_ttl_s": 60,
                 "include": ["headers", "extract"],
             }));
         }
@@ -1998,22 +1958,14 @@ fast:
             .is_err()
         );
 
-        // What a request says of robots.txt and the cache is the order's;
-        // whether the site's policy allows it is settled where the site is
-        // known.
-        for (robots, wish) in [
-            ("policy", RobotsWish::Policy),
-            ("report", RobotsWish::Report),
-            ("enforce", RobotsWish::Enforce),
-            ("ignore", RobotsWish::Ignore),
-        ] {
-            let planned = planned_ok(json!({ "url": url, "robots": robots, "cache_ttl_s": 60 }));
-            assert_eq!(planned.order.robots, wish);
-            assert!(planned.order.cache.is_none());
-        }
-        assert_eq!(
-            planned_ok(json!({ "url": url })).order.robots,
-            RobotsWish::Policy
+        // Whether the site's policy allows what a request says of the cache
+        // is settled where the site is known.
+        let planned = planned_ok(json!({ "url": url, "cache_ttl_s": 60 }));
+        assert!(planned.order.cache.is_none());
+        // Kage reads no robots.txt, and says so to whoever names one.
+        assert!(
+            serde_json::from_value::<FetchRequest>(json!({ "url": url, "robots": "enforce" }))
+                .is_err()
         );
 
         // Options without the part they belong to are a mistake, not noise.

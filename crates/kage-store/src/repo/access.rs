@@ -452,7 +452,7 @@ impl SessionRepo<'_> {
 
     /// The personas of the sessions of any key that were opened for a host
     /// of `site` (the site itself or a host below it) and have not expired
-    /// by `now`. None of them may become the site's `robots.txt` scout
+    /// by `now`. None of them may become the site's scout
     /// while anybody else can (spec §14; QA round four's F248), and then
     /// the first of them is the first to: those the fewest keys hold beside
     /// the key with the most such sessions, whose own count for nothing

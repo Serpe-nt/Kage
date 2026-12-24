@@ -553,8 +553,8 @@ fn later(now: DateTime<Utc>, wait: Duration) -> DateTime<Utc> {
 /// may be the visitor the site waits for, or one that was turned away
 /// makes room for another. The site stood still for the long break of one
 /// visitor while the others read on (follow-up F54). A hold for anything
-/// else keeps its time: the budget, the bandwidth, the breaker and the
-/// robots file have clocks of their own.
+/// else keeps its time: the budget, the bandwidth and the breaker
+/// have clocks of their own.
 fn page_ended_on(held: &mut HashMap<String, Hold>, site: &str) {
     if held
         .get(site)
@@ -3624,7 +3624,7 @@ mod tests {
             ("b.example".to_owned(), waits_for("no_persona")),
             ("c.example".to_owned(), waits_for("budget_exhausted")),
             ("d.example".to_owned(), waits_for("domain_paused")),
-            ("e.example".to_owned(), waits_for("robots_unavailable")),
+            ("e.example".to_owned(), waits_for("server_errors")),
         ]);
 
         page_ended_on(&mut sites, "a.example");

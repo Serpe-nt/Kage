@@ -497,13 +497,13 @@ pub(crate) struct FlowBehaviorField {
 /// as a person does, so a flow takes longer than its steps: plan about ten
 /// seconds for every page it visits. Every `goto` meets the policy of its
 /// own site as a fetch of that address would: its floor (`min_level`, at
-/// acceptance), its enforced `robots.txt`, its breaker, its pacing and its
-/// hours. A flow whose page turns out to be a wall is a blocked attempt,
-/// booked to the site that showed the wall: the persona leaves, and another
-/// one runs the flow again from its first step, inside the policy's retry
-/// budget (never in a session). A step that fails on a page that is no wall
-/// is the script's failure and is not retried. The job's items are the
-/// steps, in order, and one last item for the page the flow ended on.
+/// acceptance), its breaker, its pacing and its hours. A flow whose page turns
+/// out to be a wall is a blocked attempt, booked to the site that showed the
+/// wall: the persona leaves, and another one runs the flow again from its
+/// first step, inside the policy's retry budget (never in a session). A step
+/// that fails on a page that is no wall is the script's failure and is not
+/// retried. The job's items are the steps, in order, and one last item for the
+/// page the flow ended on.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 #[schema(example = json!({

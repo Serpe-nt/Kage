@@ -1,99 +1,15 @@
-//! The `robots_cache`, `site_scouts` and `response_cache` tables (spec
-//! §14, §15).
+//! The `site_scouts`, `site_exits` and `response_cache` tables (spec §14,
+//! §15, §25).
 
 use chrono::{DateTime, Utc};
 use kage_core::ids::{ApiKeyId, PersonaId, ProxyId, ResultId};
 
 use super::{begin_booking, begin_unbounded, repository};
 use crate::StoreError;
-use crate::convert::to_u16_opt;
-
-/// What is known of the `robots.txt` of one origin.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RobotsCacheEntry {
-    /// `scheme://host[:port]`.
-    pub origin: String,
-    /// The site the origin belongs to: its registrable domain.
-    pub site: String,
-    /// When the file was asked for.
-    pub fetched_at: DateTime<Utc>,
-    /// When it is to be asked for again, if a request needs it.
-    pub expires_at: DateTime<Utc>,
-    /// The status of the answer; `None` when there was none.
-    pub status: Option<u16>,
-    /// The file's content, when there was one.
-    pub body: Option<String>,
-    /// Whether the file could not be had: a server error, a timeout, a
-    /// block.
-    pub unreachable: bool,
-}
 
 repository!(
-    /// What is known of the `robots.txt` of every origin that was asked.
-    RobotsCacheRepo
-);
-
-impl RobotsCacheRepo<'_> {
-    /// Stores an entry, replacing the one for the same origin.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the query fails.
-    pub async fn put(&self, entry: &RobotsCacheEntry) -> Result<(), StoreError> {
-        let mut transaction = begin_booking(self.places).await?;
-        sqlx::query!(
-            "INSERT INTO robots_cache (origin, site, fetched_at, expires_at, status, body, unreachable)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)
-             ON CONFLICT (origin) DO UPDATE
-             SET site = EXCLUDED.site, fetched_at = EXCLUDED.fetched_at,
-                 expires_at = EXCLUDED.expires_at, status = EXCLUDED.status,
-                 body = EXCLUDED.body, unreachable = EXCLUDED.unreachable",
-            entry.origin,
-            entry.site,
-            entry.fetched_at,
-            entry.expires_at,
-            entry.status.map(i32::from),
-            entry.body,
-            entry.unreachable,
-        )
-        .execute(&mut *transaction)
-        .await?;
-        transaction.commit().await?;
-        Ok(())
-    }
-
-    /// The entry for an origin, however old: one that has expired says
-    /// that the file is to be asked for again.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the query fails or the row does not parse.
-    pub async fn get(&self, origin: &str) -> Result<Option<RobotsCacheEntry>, StoreError> {
-        let row = sqlx::query!(
-            "SELECT origin, site, fetched_at, expires_at, status, body, unreachable
-             FROM robots_cache WHERE origin = $1",
-            origin,
-        )
-        .fetch_optional(self.pool)
-        .await?;
-        row.map(|row| {
-            Ok(RobotsCacheEntry {
-                origin: row.origin,
-                site: row.site,
-                fetched_at: row.fetched_at,
-                expires_at: row.expires_at,
-                status: to_u16_opt(("robots_cache", "status"), row.status)?,
-                body: row.body,
-                unreachable: row.unreachable,
-            })
-        })
-        .transpose()
-    }
-}
-
-repository!(
-    /// The persona that asks for a site's `robots.txt` and sitemaps, one
-    /// per site.
+    /// The persona that asks a site for what no reader asks for, one per
+    /// site.
     SiteScoutRepo
 );
 
@@ -115,9 +31,9 @@ impl SiteScoutRepo<'_> {
         Ok(persona.map(PersonaId::from_uuid))
     }
 
-    /// Makes a persona the scout of a site, in place of whoever was. A page
-    /// that led there may be waiting for the site's file: it waits out a
-    /// lock as what is written of an answer does.
+    /// Makes a persona the scout of a site, in place of whoever was. The
+    /// site's choice is held meanwhile: it waits out a lock as what is
+    /// written of an answer does.
     ///
     /// # Errors
     ///
@@ -145,8 +61,8 @@ impl SiteScoutRepo<'_> {
     }
 
     /// Takes a persona off as the scout of a site, when it still is: a
-    /// redirect led it to one of the site's pages (F53, D46). The next
-    /// file the site needs chooses another.
+    /// redirect led it to one of the site's pages (F53, D64). Whatever
+    /// needs the site's scout next chooses another.
     ///
     /// # Errors
     ///

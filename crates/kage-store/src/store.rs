@@ -15,8 +15,8 @@ use crate::StoreError;
 use crate::repo::{
     ApiKeyRepo, ArtifactRepo, AttemptRepo, AuditRepo, BandwidthRepo, BreakerRepo, FrontierRepo,
     HealthEventRepo, HttpAssetRepo, HttpCookieRepo, JobItemRepo, JobRepo, PersonaDomainStateRepo,
-    PersonaRepo, Places, ProxyRepo, RequestRepo, ResponseCacheRepo, ResultRepo, RobotsCacheRepo,
-    SelftestRepo, SessionRepo, SiteExitRepo, SiteScoutRepo, WebhookRepo,
+    PersonaRepo, Places, ProxyRepo, RequestRepo, ResponseCacheRepo, ResultRepo, SelftestRepo,
+    SessionRepo, SiteExitRepo, SiteScoutRepo, WebhookRepo,
 };
 
 /// The migrations in `crates/kage-store/migrations`, embedded at compile time.
@@ -516,12 +516,7 @@ impl Store {
         FrontierRepo::new(self)
     }
 
-    /// The robots.txt cache.
-    pub const fn robots_cache(&self) -> RobotsCacheRepo<'_> {
-        RobotsCacheRepo::new(self)
-    }
-
-    /// The persona that asks for a site's `robots.txt` and sitemaps.
+    /// The persona that asks a site for what no reader asks for.
     pub const fn site_scouts(&self) -> SiteScoutRepo<'_> {
         SiteScoutRepo::new(self)
     }

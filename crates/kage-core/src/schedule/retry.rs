@@ -121,11 +121,10 @@ pub enum Unmade {
     /// before it asked the site (the persona's cookies): the next attempt
     /// asks it again (review of #98).
     Store,
-    /// A redirect led to an address whose site enforces its `robots.txt`,
-    /// and what the file says was not known: the target was not asked for
-    /// (F53). The file is asked for with no attempt under way, and the
-    /// attempt made again, by the same persona or another.
-    Robots,
+    /// A redirect pointed at a site whose scout the persona is, which
+    /// reads none of its pages (F53): the target was not asked for. The
+    /// request goes on with another persona.
+    Scout,
 }
 
 /// How far a request has come.
@@ -225,17 +224,12 @@ impl RequestProgress {
     /// [`MAX_UNMADE`] such attempts it counts as a failure that may be
     /// retried, as before.
     ///
-    /// An attempt stopped at a redirect ([`Unmade::Robots`]) was made, and
+    /// An attempt stopped at a redirect ([`Unmade::Scout`]) was made, and
     /// its site asked: it spends no retry all the same, up to the same
     /// bound, past which the request ends. `persona` is `None` at level 0.
     pub fn record_unmade(&mut self, persona: Option<PersonaId>, why: Unmade) -> Ruling {
         if self.unmade >= MAX_UNMADE {
-            let outcome = match why {
-                Unmade::Busy | Unmade::Conflict | Unmade::Store => Outcome::ProviderError,
-                // The file cannot be had, however often it is asked for.
-                Unmade::Robots => Outcome::RobotsDenied,
-            };
-            return self.record(persona, AttemptVerdict::plain(outcome));
+            return self.record(persona, AttemptVerdict::plain(Outcome::ProviderError));
         }
         self.attempts = self.attempts.saturating_add(1);
         self.unmade = self.unmade.saturating_add(1);
@@ -555,10 +549,8 @@ mod tests {
         let mut fine = RequestProgress::new(Level::Plain, 2);
         assert_eq!(fine.record(None, verdict(Outcome::Ok)), FINISHED);
         // What nothing would change ends it at once.
-        for final_outcome in [Outcome::SsrfDenied, Outcome::RobotsDenied] {
-            let mut request = RequestProgress::new(Level::Plain, 2);
-            assert_eq!(request.record(None, verdict(final_outcome)), FINISHED);
-        }
+        let mut request = RequestProgress::new(Level::Plain, 2);
+        assert_eq!(request.record(None, verdict(Outcome::SsrfDenied)), FINISHED);
     }
 
     #[test]
@@ -657,21 +649,19 @@ mod tests {
     }
 
     #[test]
-    fn an_attempt_stopped_at_a_redirect_for_want_of_a_file_spends_no_retry() {
-        // F53: made again once the file is known, by a plain client or a
-        // persona, which it leaves free.
-        for maker in [None, Some(PersonaId::new())] {
-            let mut progress = RequestProgress::new(Level::Plain, 0);
-            for _ in 0..MAX_UNMADE {
-                let ruling = progress.record_unmade(maker, Unmade::Robots);
-                assert_eq!((ruling.step, ruling.penalty), (Step::Retry, None));
-                assert!(progress.attempts_left());
-                assert_eq!(progress.used(), []);
-            }
-            // A chain that always has one more such redirect ends.
-            let ruling = progress.record_unmade(maker, Unmade::Robots);
-            assert_eq!((ruling.step, ruling.penalty), (Step::Finish, None));
+    fn an_attempt_stopped_at_a_redirect_to_a_site_its_persona_scouts_spends_no_retry() {
+        // F53: another persona makes it.
+        let maker = Some(PersonaId::new());
+        let mut progress = RequestProgress::new(Level::Emulated, 0);
+        for _ in 0..MAX_UNMADE {
+            let ruling = progress.record_unmade(maker, Unmade::Scout);
+            assert_eq!((ruling.step, ruling.penalty), (Step::Retry, None));
+            assert!(progress.attempts_left());
+            assert_eq!(progress.used(), []);
         }
+        // A request that always meets one more such redirect ends.
+        let ruling = progress.record_unmade(maker, Unmade::Scout);
+        assert_eq!((ruling.step, ruling.penalty), (Step::Finish, None));
     }
 
     #[test]
@@ -754,10 +744,11 @@ mod tests {
         assert_eq!(request.blocked(), []);
 
         // What no other persona would change ends the request at once.
-        for final_outcome in [Outcome::SsrfDenied, Outcome::RobotsDenied] {
-            let mut request = RequestProgress::new(Level::Emulated, 2);
-            assert_eq!(request.record(Some(a), verdict(final_outcome)), FINISHED);
-        }
+        let mut request = RequestProgress::new(Level::Emulated, 2);
+        assert_eq!(
+            request.record(Some(a), verdict(Outcome::SsrfDenied)),
+            FINISHED
+        );
         // Zero retries is one attempt.
         let mut single = RequestProgress::new(Level::Human, 0);
         assert_eq!(single.record(Some(a), verdict(Outcome::Timeout)), FINISHED);

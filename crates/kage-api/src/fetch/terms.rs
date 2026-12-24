@@ -1,12 +1,11 @@
 //! What a site's policy and the configuration make of a request's level and
-//! of what it says about `robots.txt`, the response cache and extraction
+//! of what it says about the response cache and extraction
 //! (spec §14, §15, §25).
 //!
 //! [`request::plan`](super::request::plan) checks a request by itself.
 //! What is checked here needs the site or the installation: whether the
-//! level is at the site's floor and can be had at all, whether the
-//! request's wish about `robots.txt` is one its policy allows, for how long
-//! its result may be served from the cache and to whom, and the key the
+//! level is at the site's floor and can be had at all, for how long its
+//! result may be served from the cache and to whom, and the key the
 //! cache knows it by.
 //! Policies are reloaded while the server runs, so a request is settled
 //! when it is accepted and again when it is worked.
@@ -18,7 +17,7 @@ use kage_core::config::Config;
 use kage_core::domain::{Engine, Level};
 use kage_core::ids::ApiKeyId;
 use kage_core::policy::{EffectivePolicy, PolicySet};
-use kage_scheduler::{CachePlan, Conflict, robots};
+use kage_scheduler::CachePlan;
 use serde_json::{Map, Value};
 
 use super::request::{FetchRequest, Planned};
@@ -120,35 +119,13 @@ pub(crate) fn check_level(
     Ok(())
 }
 
-fn conflict(conflict: Conflict, host: &str) -> ApiError {
-    let (code, detail) = match conflict {
-        Conflict::Enforced => (
-            ErrorCode::RobotsEnforced,
-            format!(
-                "the policy for {host} enforces its robots.txt, and a request cannot ask for \
-                 less: leave robots out, or say enforce"
-            ),
-        ),
-        Conflict::Ignored => (
-            ErrorCode::RobotsIgnored,
-            format!(
-                "the policy for {host} never asks for its robots.txt, so nothing could be \
-                 enforced: a reader does not ask for that file, and a request does not make \
-                 Kage ask. Leave robots out, or have the operator set robots for the site"
-            ),
-        ),
-    };
-    ApiError::new(code, detail).with("field", "robots")
-}
-
-/// Settles what a planned request says about `robots.txt`, the cache and
-/// extraction against the policy of its site and the configuration, and
+/// Settles what a planned request says about the cache and extraction
+/// against the policy of its site and the configuration, and
 /// completes its order with them.
 ///
 /// # Errors
 ///
-/// `robots_enforced` and `robots_ignored` when the request's wish and the
-/// policy cannot both be had; `cache_ttl_too_long` when the request asks
+/// `cache_ttl_too_long` when the request asks
 /// for a longer life than results of the site may have; a validation
 /// failure for a request in a session that names a cache lifetime.
 pub(crate) fn settle(
@@ -180,7 +157,6 @@ pub(crate) fn settle(
             _ => refused,
         }
     })?;
-    robots::mode(policy.robots, planned.order.robots).map_err(|wish| conflict(wish, &host))?;
 
     if let Some(options) = planned.order.extract.as_mut() {
         options.thin_words = usize::try_from(config.extract.thin_words).unwrap_or(usize::MAX);
@@ -262,7 +238,7 @@ mod tests {
     use kage_core::ids::ApiKeyId;
     use kage_core::pacing::PacingProfiles;
     use kage_core::policy::{DomainPolicies, PolicySet};
-    use kage_scheduler::{CachePlan, RobotsWish};
+    use kage_scheduler::CachePlan;
     use serde_json::{Value, json};
 
     use super::{CacheUse, settle};
@@ -287,8 +263,6 @@ human:
     const DOMAINS: &str = "
 domains:
   floored.example: { min_level: 2 }
-  enforced.example: { robots: enforce }
-  reported.example: { robots: report }
   shared.example: { cache: { shared: true, max_ttl: 10m, ttl: 2m } }
   chromium.example: { engines: [chromium] }
 ";
@@ -489,42 +463,6 @@ domains:
     }
 
     #[test]
-    fn a_wish_about_robots_txt_is_checked_against_the_sites_policy() {
-        let robots = |host: &str, wish: &str| {
-            settled(json!({ "url": format!("https://{host}/a"), "robots": wish }))
-        };
-        // Whatever the policy says is fine by a request that says nothing.
-        for host in ["quiet.example", "reported.example", "enforced.example"] {
-            let planned = settled(json!({ "url": format!("https://{host}/a") })).unwrap();
-            assert_eq!(planned.order.robots, RobotsWish::Policy);
-            assert!(robots(host, "policy").is_ok());
-        }
-        for (host, wish) in [
-            ("quiet.example", "ignore"),
-            ("quiet.example", "report"),
-            ("reported.example", "ignore"),
-            ("reported.example", "report"),
-            ("reported.example", "enforce"),
-            ("www.enforced.example", "enforce"),
-        ] {
-            assert!(robots(host, wish).is_ok(), "{host} {wish}");
-        }
-        assert_eq!(
-            robots("reported.example", "enforce").unwrap().order.robots,
-            RobotsWish::Enforce
-        );
-        // Less than the policy enforces, and what the policy never asks.
-        for wish in ["ignore", "report"] {
-            let refused = robots("www.enforced.example", wish).unwrap_err();
-            assert_eq!(refused.code(), ErrorCode::RobotsEnforced);
-            assert_eq!(refused.problem().extensions["field"], "robots");
-        }
-        let refused = robots("quiet.example", "enforce").unwrap_err();
-        assert_eq!(refused.code(), ErrorCode::RobotsIgnored);
-        assert_eq!(refused.problem().extensions["field"], "robots");
-    }
-
-    #[test]
     fn extraction_calls_thin_what_the_configuration_says() {
         let request: FetchRequest = serde_json::from_value(json!({
             "url": "https://quiet.example/a",
@@ -668,7 +606,6 @@ domains:
             json!({ "cache_ttl_s": 60 }),
             json!({ "timeout_ms": 20_000, "max_retries": 0 }),
             json!({ "pacing": { "profile": "human" } }),
-            json!({ "robots": "report" }),
         ] {
             assert_eq!(with(same.clone()), plain, "{same}");
         }

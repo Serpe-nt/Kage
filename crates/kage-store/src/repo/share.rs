@@ -243,10 +243,9 @@ pub(crate) async fn begin_record(places: &Places) -> Result<Write, StoreError> {
 
 /// As [`begin_record`], for a write that others wait for meanwhile: what an
 /// attempt says of its persona and its site, whose persona is held until then,
-/// a site's scout and `robots.txt`, whose choice and request are held (though
-/// the attempt that asked for the file is a record like any), and the
-/// job a fetch is carried on as, whose caller waits for its answer. Any place
-/// will do, so that a lock on a table of the records leaves some.
+/// a site's scout, whose choice is held, and the job a fetch is carried on as,
+/// whose caller waits for its answer. Any place will do, so that a lock on a
+/// table of the records leaves some.
 pub(crate) async fn begin_booking(places: &Places) -> Result<Write, StoreError> {
     begin_after_ask(places, &[&places.after_ask]).await
 }
