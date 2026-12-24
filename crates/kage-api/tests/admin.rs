@@ -354,8 +354,8 @@ async fn a_self_test_runs_in_the_server_in_the_personas_own_browser() {
     assert_eq!(again["persona"]["state"], "active");
 
     // A test that read no page is neither, and has no score, though the
-    // sidecar (one of before contract 1.12.0) says it passed with a hundred
-    // (F77). The gauge has no sample for it: nothing reads as a pass there.
+    // sidecar's report says it passed with a hundred (F77). The gauge has no
+    // sample for it: nothing reads as a pass there.
     let gauge = async || {
         let scraped = api.get(&admin, "/metrics").await;
         let label = format!("persona=\"{other}\"");

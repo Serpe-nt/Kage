@@ -210,7 +210,7 @@ check "both engines have a persona" "${personas}" "['chromium', 'firefox'].every
 call GET /readyz
 expect 200 "/readyz"
 check "ready: the database, a persona, a sidecar" "${body}" "d.status === 'ready' && d.checks.database && d.checks.persona && d.checks.sidecar"
-check "no sidecar is older than this Kage (F310)" "${body}" "d.outdated_sidecars.length === 0"
+check "every sidecar speaks this Kage's contract" "${body}" "d.mismatched_sidecars.length === 0"
 echo "    ${body}"
 
 echo "==> a persona's self-test that read none of its pages is no pass either, on every road (F185)"
