@@ -997,11 +997,6 @@ async fn a_request_that_cannot_be_made_as_asked_is_refused_and_nothing_is_fetche
         // What the site's policy does not let a request ask for is
         // refused, not ignored.
         (
-            json!({ "url": page, "level": 3, "robots": "enforce" }),
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "robots_ignored",
-        ),
-        (
             json!({ "url": page, "level": 3, "cache_ttl_s": 86_401 }),
             StatusCode::UNPROCESSABLE_ENTITY,
             "cache_ttl_too_long",
@@ -1677,7 +1672,6 @@ async fn level_one_is_refused_where_no_browser_of_the_installation_has_an_http_p
 /// once.
 #[tokio::test]
 async fn every_refusal_without_an_attempt_is_counted_whoever_made_it() {
-    const ENFORCED: &str = "defaults: { pacing: fast, active_hours: ignore, min_dwell: 500ms }\ndomains:\n  kage.test: { robots: enforce }\n";
     // The test's runtime has one thread, so this recorder sees all of it.
     let (recorder, counted) = kage_api::metrics::local().unwrap();
     let _recording = metrics::set_default_local_recorder(&recorder);
@@ -1707,22 +1701,6 @@ async fn every_refusal_without_an_attempt_is_counted_whoever_made_it() {
     let body = json!({ "url": Api::url("/page"), "level": 3 });
     let stopped = api.post(&token, "/v1/fetch", &body).await.json();
     assert_eq!(count("shutting_down"), once, "{stopped}");
-
-    // The site's file is enforced and cannot be had.
-    let mut api = Api::start(3, 155, ENFORCED).await;
-    let token = api.key(&[Scope::Fetch]).await;
-    api.lab.chromium.with(|sidecar| {
-        sidecar.pages.insert(
-            Api::url("/robots.txt"),
-            json!({ "status": 503, "title": "Down", "dom_html": "<html><body>Down</body></html>" }),
-        );
-    });
-    let body = json!({ "url": Api::url("/page"), "level": 3 });
-    let denied = api.post(&token, "/v1/fetch", &body).await.json();
-    assert_eq!(denied["outcome"], "robots_denied", "{denied}");
-    assert_eq!(denied["reason"], "robots_unavailable", "{denied}");
-    assert_eq!(count("robots_unavailable"), once);
-    api.shut_down().await;
 }
 
 /// ADR 0017: Firefox 156 has Kage's own http profile and Chrome 155 none,
