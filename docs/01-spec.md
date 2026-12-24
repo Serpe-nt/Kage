@@ -6617,7 +6617,10 @@ gzip-compressed on disk.
 
 Branch protection on `main`: PRs only, required checks, linear history,
 conventional commits enforced by a check. Release: semver tags, changelog
-generated, images pushed with digests recorded in `deploy/compose.yaml`.
+generated, images pushed with digests recorded in `deploy/compose.yaml`. A
+release is tagged on `main`, or, as a fix of a released X.Y that `main` is
+past, on the branch `release/X.Y`, which is protected in the same way; the
+tag `latest` names the highest version (ADR 0025).
 
 ---
 
