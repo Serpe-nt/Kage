@@ -151,8 +151,9 @@ describe('contract basics', () => {
     // device of a Firefox persona (`generator` of a generate request, F63, ADR 0019). 1.15.0
     // adds what a capture could not do as asked (`capture_notes` of a page result, F333).
     // 1.16.0 takes every host a web address can have in the origin of an export and an import,
-    // and an underscore in the proxy's (F368). All of it is optional in a request and
-    // additional in an answer.
+    // and an underscore in the proxy's (F368), and no cookie that holds half a character pair,
+    // which no answer could carry (F373). All of it is optional in a request and additional in
+    // an answer.
     expect(CONTRACT_SEMVER).toBe('1.16.0');
     expect(HEALTH_PATH).toBe('/v1/health');
     expect(METRICS_PATH).toBe('/v1/metrics');
@@ -645,6 +646,12 @@ describe('requests are strict', () => {
       'secure',
       'value',
     ]);
+    for (const text of ['name', 'value', 'path']) {
+      expect(CookieSchema.safeParse({ ...cookie, [text]: '/\ud83d\ude00' }).success).toBe(true);
+      for (const half of ['/\ud83d', '/\ude00a']) {
+        expect(CookieSchema.safeParse({ ...cookie, [text]: half }).success, text).toBe(false);
+      }
+    }
     expect(CookieSchema.safeParse({ ...cookie, same_site: 'Lax' }).success).toBe(false);
     expect(CookieSchema.safeParse({ ...cookie, expires_at: '2027-01-01' }).success).toBe(false);
   });

@@ -90,15 +90,23 @@ export function cookiesForOrigin(cookies: readonly Cookie[], origin: string, now
   );
 }
 
+/** Whether the contract has room for a cookie of a browser. */
+const isCarried = (cookie: Cookie): boolean => CookieSchema.safeParse(cookie).success;
+
 /**
  * What an export hands over of the cookies a browser holds: the ones of the
- * origin the contract can carry, and how many it cannot (F367). An answer
- * with one of those is refused whole, and every other cookie of the host
- * would stay behind with it.
+ * origin the contract can carry, and how many it cannot (F367, F373). An
+ * answer with one of those is refused whole, and every other cookie of the
+ * host would stay behind with it.
  *
  * A cookie without a `Path` has its page's directory, which has no limit
  * the contract could take over. Firefox lists one of more than 1,024
- * characters without any path and sends it nowhere.
+ * characters without any path and sends it nowhere. A script can write half
+ * a character pair into a cookie, which Chrome keeps.
+ *
+ * A cookie of the same key as one of those stays behind as well: a browser
+ * lists one twice where one of the two is in a partition, and does not say
+ * which. Handed over alone it would pass for the site's own (F373).
  */
 export function exportedCookies(
   held: readonly BrowserCookie[],
@@ -106,8 +114,24 @@ export function exportedCookies(
   now: Date,
 ): { cookies: Cookie[]; leftOut: number } {
   const ofOrigin = cookiesForOrigin(held.map(toContractCookie), origin, now);
-  const cookies = ofOrigin.filter((cookie) => CookieSchema.safeParse(cookie).success);
+  const unseen = unseenKeys(held);
+  const cookies = ofOrigin.filter((cookie) => !unseen.has(cookieKey(cookie)));
   return { cookies, leftOut: ofOrigin.length - cookies.length };
+}
+
+/**
+ * The keys of the cookies a browser holds and no export hands over. Kage
+ * takes such a cookie for one the browser does not have, and may send its
+ * own of the same key, which can be the older one: it must not replace the
+ * browser's (F373).
+ */
+export function unseenKeys(held: readonly BrowserCookie[]): Set<string> {
+  return new Set(
+    held
+      .map(toContractCookie)
+      .filter((cookie) => !isCarried(cookie))
+      .map(cookieKey),
+  );
 }
 
 /** Whether a cookie's expiry is past: setting such a cookie deletes the browser's. */

@@ -612,31 +612,34 @@ describe('a text of a page that holds half a character pair (F370)', () => {
     }
   });
 
-  it('is never another one in the state of an origin, which goes on to the http path', async () => {
+  it('makes no other cookie of one, which would go on to the http path (F373)', async () => {
     const { app, engine } = await start();
     const id = await open(app);
     const state = exampleOf<ExportStateResponse>('ExportStateResponse');
-    state.cookies = state.cookies.map((cookie) => ({ ...cookie, value: 'a\ud83dz' }));
-    expect(state.cookies.length).toBeGreaterThan(0);
-    vi.spyOn(contextOf(engine), 'exportState').mockResolvedValue(state);
-    const answer = await post(
-      app,
-      `/v1/contexts/${id}/state/export`,
-      exampleOf('ExportStateRequest'),
-    );
+    const stored = (value: string) => ({ ...state, local_storage: [{ name: 'seen', value }] });
+    const exports = () =>
+      post(app, `/v1/contexts/${id}/state/export`, exampleOf('ExportStateRequest'));
+    // What the page stored is a text of the page like any other.
+    vi.spyOn(contextOf(engine), 'exportState').mockResolvedValue(stored('a\ud83dz'));
+    const answer = await exports();
     expect(answer.statusCode, answer.body).toBe(200);
     expect(answer.headers['content-type']).toBe('application/json; charset=utf-8');
-    expect(answer.body).toBe(JSON.stringify(state));
+    expect(answer.body).toBe(JSON.stringify(stored('a\ufffdz')));
 
-    // A refusal of it is one like any other.
+    // An engine leaves such a cookie out. One it did not is no answer, and
+    // the refusal does not quote it.
+    const cookies = state.cookies.map((cookie) => ({ ...cookie, value: 'a\ud83dz' }));
+    expect(cookies.length).toBeGreaterThan(0);
+    vi.spyOn(contextOf(engine), 'exportState').mockResolvedValue({ ...state, cookies });
+    const none = await exports();
+    expectError(none, 500, 'internal');
+    expect(none.body).not.toMatch(/a\ufffdz|ud83d/);
+
+    // A refusal by the engine is one like any other.
     vi.spyOn(contextOf(engine), 'exportState').mockRejectedValue(
       new EngineError('context_busy', 'a\ud83dz'),
     );
-    const refused = await post(
-      app,
-      `/v1/contexts/${id}/state/export`,
-      exampleOf('ExportStateRequest'),
-    );
+    const refused = await exports();
     expectError(refused, 409, 'context_busy');
     expect(refused.headers['content-type']).toBe('application/json; charset=utf-8');
     expect(refused.body).toContain('"a\ufffdz"');

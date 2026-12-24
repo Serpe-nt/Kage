@@ -1053,6 +1053,15 @@ ${
       ],
     }),
   '/cookies': (req, res) => json(res, { cookie: req.headers.cookie ?? '' }),
+  // A script that writes half a character pair into a cookie's value and
+  // into another's name (F373).
+  '/half-cookies.html': (_req, res) =>
+    html(res, page('Halves', `<h1>Halves</h1>
+<script>
+  document.cookie = 'half=a\\ud83dz; path=/';
+  document.cookie = 'half\\ud83dname=1; path=/';
+  document.body.dataset.ready = '1';
+</script>`)),
   // A page that sets the cookies its `set` parameters name and goes on
   // asking the site for news as long as it is open: what the answers to
   // that set, `/jar/news` says (cookies renewed in the background).

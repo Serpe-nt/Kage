@@ -99,6 +99,7 @@ import {
   importRejection,
   isExpired,
   toContractCookie,
+  unseenKeys,
   type BrowserCookie,
 } from './cookies.js';
 import type { ConsoleLog, LogSpan } from './console-log.js';
@@ -6858,8 +6859,11 @@ export class PageSession {
     const rejected: RejectedCookie[] = [];
     const deleted: Cookie[] = [];
     let imported = 0;
+    const unseen = unseenKeys(await this.parts.driver.cookies());
     for (const cookie of request.cookies) {
-      const reason = importRejection(cookie, request.origin);
+      const reason =
+        importRejection(cookie, request.origin) ??
+        (unseen.has(cookieKey(cookie)) ? 'refused_by_browser' : null);
       if (reason !== null) {
         rejected.push({ name: cookie.name, domain: cookie.domain, reason });
         continue;

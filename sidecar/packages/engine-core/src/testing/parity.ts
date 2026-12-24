@@ -1282,6 +1282,47 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    // Firefox makes U+FFFD of half a character pair as it stores the cookie;
+    // Chrome keeps it, and JSON cannot carry it to Kage.
+    it('hands over the other cookies of a host with one that holds half a character pair (F373)', async () => {
+      await withContext('state-half', async (context) => {
+        await go(context, named('/set-cookies'));
+        await go(context, named('/half-cookies.html'), {
+          wait: { until: 'load', selector: 'body[data-ready]' },
+        });
+        const { cookies } = await context.exportState({ origin: named('') });
+        const keeps = subject.name === 'chromium';
+        const moved = cookies.map(({ name, value }) => `${name}=${value}`).sort();
+        const halves = moved.filter((cookie) => cookie.startsWith('half'));
+        expect(moved.filter((cookie) => !halves.includes(cookie))).toEqual([
+          'persistent=p1',
+          'scoped=c1',
+          'session_only=s1',
+        ]);
+        expect(halves).toHaveLength(keeps ? 0 : 2);
+        if (!keeps) {
+          expect(halves).toContain('half=a\ufffdz');
+        } else {
+          // Kage knows nothing of the browser's `half`, which stands.
+          const sent = async () => {
+            const echoed = await go(context, named('/cookies'), {
+              capture: { ...NO_CAPTURE, raw: true },
+            });
+            return (JSON.parse(echoed.raw_body?.data ?? '{}') as { cookie: string }).cookie;
+          };
+          const before = await sent();
+          expect(before).toContain('half=a');
+          const [cookie = never()] = cookies.filter(({ name }) => name === 'session_only');
+          const own = { ...cookie, name: 'half', value: 'older' };
+          expect(await context.importState({ origin: named(''), cookies: [own] })).toEqual({
+            imported: 0,
+            rejected: [{ name: 'half', domain: own.domain, reason: 'refused_by_browser' }],
+          });
+          expect(await sent()).toBe(before);
+        }
+      });
+    });
+
     it('exports and imports the cookies of an IPv6 host and of a name with an underscore (F368)', async () => {
       await withContext('state-hosts', async (context) => {
         for (const origin of ['http://[2001:db8::1]', 'http://my_shop.kage.test']) {

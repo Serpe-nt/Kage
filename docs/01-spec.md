@@ -562,10 +562,17 @@ as it did before: a cookie of level 1 then still goes in.
 
 An export leaves out what the contract cannot carry and logs how many
 cookies that were, never which: one whose path is longer than an import
-takes, and one Firefox lists without a path. Firefox gives a cookie the
-directory of a page only up to 1,024 characters; one set beyond that it
-lists without a path and sends to no address. Such a cookie stays with the
-browser.
+takes, one Firefox lists without a path, and one that holds half a character
+pair, which a script can write and Chrome keeps (F373). Firefox gives a
+cookie the directory of a page only up to 1,024 characters; one set beyond
+that it lists without a path and sends to no address. Such a cookie stays
+with the browser, and level 1 goes without it. For the one with half a
+character pair a site could notice that (owner, 2026-12-24). Kage takes that
+one for a cookie the browser does not have, so the sidecar refuses to import
+one of the same name, domain, path and host-only flag, and the browser's
+stands. Where the site sets it anew at level 1, level 1 has it until the next
+export and then goes without it again. Of a cookie the browser lists twice
+(below), one of them with half a pair, neither is handed over.
 
 A cookie is one name, domain, path and host-only flag, and a deletion ends
 that one alone. Partitions are the limit: the pinned Firefox's driver lists
@@ -1713,8 +1720,8 @@ cannot make Kage read a file of its own host into a result, since it does
 not know the content of Kage's environment or secrets (security review
 S1). Half a character pair, which a script can write into any text of a
 page, is U+FFFD in what the sidecar answers of it: Kage reads no JSON that
-holds one (F370). Only the answer about an origin's state (its cookies) is
-left as it is. A navigation that fails is a page result too, with a typed `error`
+holds one (F370). Only a cookie is never changed so: an export leaves it out
+(§6.4). A navigation that fails is a page result too, with a typed `error`
 (`timeout`, `navigation_failed`, `proxy_failed`, `aborted`) and whatever
 was captured of its own page until then: where none came (an answer with
 no page, a file, none in time, or too little of one for the browser to

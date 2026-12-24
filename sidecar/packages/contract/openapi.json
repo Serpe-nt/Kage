@@ -2020,7 +2020,7 @@
           "expires_at"
         ],
         "additionalProperties": false,
-        "description": "One cookie, with the fields of a row of Kage's `http_cookies` table."
+        "description": "One cookie, with the fields of a row of Kage's `http_cookies` table. None of its texts holds half a character pair (since 1.16.0)."
       },
       "CookieRejection": {
         "type": "string",
@@ -2029,7 +2029,7 @@
           "expired",
           "refused_by_browser"
         ],
-        "description": "Why a cookie was not imported. `foreign_domain`: it does not belong to the origin. `expired`: its expiry is in the past, and the browser still holds the cookie it was to delete. `refused_by_browser`: the browser's own cookie rules refused it."
+        "description": "Why a cookie was not imported. `foreign_domain`: it does not belong to the origin. `expired`: its expiry is in the past, and the browser still holds the cookie it was to delete. `refused_by_browser`: the browser's own cookie rules refused it, or it holds this cookie in a form no export can carry and keeps it (since 1.16.0)."
       },
       "Download": {
         "type": "object",
@@ -2340,7 +2340,7 @@
             "items": {
               "$ref": "#/components/schemas/Cookie"
             },
-            "description": "Every cookie the browser would send to that origin, session cookies included."
+            "description": "Every cookie the browser would send to that origin, session cookies included, except one this contract cannot carry (since 1.16.0; it failed the export before)."
           },
           "local_storage": {
             "anyOf": [
