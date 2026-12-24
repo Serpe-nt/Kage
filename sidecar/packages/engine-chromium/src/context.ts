@@ -28,6 +28,9 @@ import {
   KeyCounts,
   PageSession,
   X11Input,
+  FileWindow,
+  InputBesideFileWindow,
+  type InputDevice,
   addressKey,
   cancelById,
   savedFile,
@@ -648,9 +651,17 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     return this.parts.windowOrigin;
   }
 
-  openInput(): Promise<X11Input> {
-    // Chrome composes a dead key with the letter after it, as on a desktop.
-    return X11Input.open(this.parts.display, { deadKeys: true, log: this.parts.log });
+  async openInput(): Promise<InputDevice> {
+    const { display, log } = this.parts;
+    const window = await FileWindow.on(display);
+    try {
+      // Chrome composes a dead key with the letter after it, as on a desktop.
+      const input = await X11Input.open(display, { deadKeys: true, log });
+      return new InputBesideFileWindow(input, window);
+    } catch (error) {
+      window.close();
+      throw error;
+    }
   }
 
   navigate(request: NavigateRequest, env: OperationEnv): Promise<PageResult> {
