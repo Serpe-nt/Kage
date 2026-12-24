@@ -228,7 +228,7 @@ nothing.
 
 | Package | Version | State | Notes |
 |---|---|---|---|
-| Node.js | 24.21.0 (Active LTS "Krypton") | locked | `.nvmrc`, `engines` and the image tag pin it. 26.x is the Current line and not LTS yet. |
+| Node.js | 24.21.0 (Active LTS "Krypton") | locked | `.nvmrc`, `engines` and the image tag pin it. 26.x is the Current line and not LTS yet. The Chromium engine finds a starting browser's process through the `child_process` channel of `node:diagnostics_channel` (F285), which Node documents as experimental: the tests of `browser-process.ts` show on a bump whether it still speaks. |
 | pnpm | 10.34.6 | locked | Latest 10.x, pinned with its hash in `packageManager`. 11.x and 12.x exist; moving is a deliberate PR. `hoist: false` keeps the two playwright versions apart. |
 | TypeScript | 5.9.3 | locked | Latest 5.x. 6.0.3 and 7.0.2 exist; `typescript-eslint` 8.71.1 supports `<6.1.0`, so 7.x is not usable yet. `strict: true`. |
 | fastify | 5.12.6 | locked (`server`) | Internal HTTP server. Since M4 with request and response validation against the contract. Moved from 5.12.5 on 2026-10-23 for GHSA-389g-gv7q-r4x8 (low: header validation bypass through case-sensitive `propertyNames`). |

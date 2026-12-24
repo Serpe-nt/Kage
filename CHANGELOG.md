@@ -522,6 +522,14 @@ version's date is the day, in UTC, its tag was made.
 - **A sidecar whose browser engine does not start ends its process.** The
   sound server it had started kept the process alive without a server in it,
   so no restart policy started it again.
+- **A Chrome that ends as it starts no longer holds a page up for a minute
+  (F285).** One that crashed or was killed just before its first page was
+  ready could hold the opening of its persona's browser for 60 s: the
+  browser driver waited on for the page. The Chromium sidecar now watches
+  the browser's process while it starts, answers `browser_launch_failed`
+  about a second after its end and says how it ended; Kage then tries again
+  as after any browser that did not start. The driver package and what the
+  browser is started with are unchanged.
 - **Two runs of the sidecar's tests on one machine no longer fail each other
   (F376).** The tests of the virtual displays take display numbers of their
   own. Only the tests were affected: servers side by side already moved on to

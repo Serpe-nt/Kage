@@ -3268,6 +3268,15 @@ package is as it was published, and nothing the browser is sent changes. A drive
 that has not what this needs fails the context's open
 (`browser_launch_failed`).
 
+**A Chrome that ends as it starts fails the open soon after (F285).** The
+driver may wait on for a first page that will never be ready, until the
+launch's 60 s are over. While the engine makes a browser ready it watches
+the browser's process, which it finds by its profile directory through
+Node's own `child_process` diagnostics channel: once it ended, the driver
+has a second to say why, and then the open fails (`browser_launch_failed`,
+with the exit status or signal). The engine does not start it again itself;
+the scheduler tries again as after any browser that did not start.
+
 **What a request leaves loading (F261).** A request can be over while its
 tab is not. Chrome shows its own page for a load that failed and asks for
 the address again by itself, 1, 5, 30 and 60 s apart and then every few
