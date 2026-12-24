@@ -6614,7 +6614,7 @@
         "properties": {
           "reason": {
             "type": "string",
-            "description": "Why, a stable name. `no_document`: the site answered with a file or\nwith no content, so there was no page to read, picture or print.\n`unreadable`: the page did not let itself be read or pictured.\n`not_kept`: the browser no longer held the body.\n`print_unavailable`: the browser could not print the page.\n`timeout`: the time of the request was over before the body was read.\n`download_held`: the browser held the file back for a person to\ndecide on."
+            "description": "Why, a stable name. `no_document`: the site answered with a file or\nwith no content, so there was no page to read, picture or print.\n`unreadable`: the page did not let itself be read or pictured.\n`not_kept`: the browser no longer held the body, or it is too large\nto be read.\n`print_unavailable`: the browser could not print the page.\n`timeout`: the time of the request was over before the body was read.\n`download_held`: the browser held the file back for a person to\ndecide on."
           },
           "what": {
             "type": "string",
