@@ -5,7 +5,7 @@ import { Script, runInNewContext } from 'node:vm';
 import { CONSENT_ANSWER_ALLOWANCE_MS, type ConsentOptions, type ConsentText } from '@kage/contract';
 import { describe, expect, it } from 'vitest';
 
-import type { Clock } from './behavior/device.js';
+import { InputCovered, type Clock } from './behavior/device.js';
 import { BehaviorError } from './behavior/human.js';
 import {
   CONSENT_PREFIX,
@@ -151,7 +151,7 @@ function fakePage(
 }
 
 /** A hand that records what it was asked to do, and with which stream. */
-function fakeHand(options: { hover?: Error; thinking?: number } = {}) {
+function fakeHand(options: { hover?: Error; thinking?: number; covered?: number } = {}) {
   const done: string[] = [];
   let stream: SeededRandom | null = null;
   const hand: ConsentHandParts = {
@@ -171,6 +171,10 @@ function fakeHand(options: { hover?: Error; thinking?: number } = {}) {
       return options.hover === undefined ? Promise.resolve() : Promise.reject(options.hover);
     },
     pressButton: () => {
+      if (done.filter((step) => step === 'covered').length < (options.covered ?? 0)) {
+        done.push('covered');
+        return Promise.reject(new InputCovered('something is in front'));
+      }
       done.push('press');
       return Promise.resolve();
     },
@@ -444,6 +448,44 @@ describe('the answer to a consent dialog (F89)', () => {
         fakeClock(),
       ).first(),
     ).rejects.toThrow('the display went away');
+  });
+
+  it('goes to the control again, and looks again, where something came in front at the press', async () => {
+    const once = fakePage([ONETRUST]);
+    const { hand, done } = fakeHand({ covered: 1 });
+    const consent = new ConsentHand(OPTIONS, once.page, hand, stream(), silentLog, fakeClock());
+    await consent.first();
+    expect(done.map((step) => step.split(' ')[0])).toEqual(['hover', 'covered', 'hover', 'press']);
+    expect(once.asked.onControl).toHaveLength(2);
+    expect(consent.report.outcome).toBe('answered');
+    // One that comes each time ends the answer with its time, and nothing is pressed.
+    const always = fakeHand({ covered: Infinity });
+    const log = recording();
+    const given = new ConsentHand(
+      OPTIONS,
+      fakePage([ONETRUST]).page,
+      always.hand,
+      stream(),
+      log,
+      fakeClock(),
+    );
+    await given.first();
+    expect(always.done).not.toContain('press');
+    expect(given.report.answered).toBeNull();
+    expect(log.lines).toHaveLength(1);
+    // One that stays: the hand says so, and nothing is pressed.
+    const stays = fakeHand({ hover: new BehaviorError('window_stays', 'still open') });
+    const left = new ConsentHand(
+      OPTIONS,
+      fakePage([ONETRUST]).page,
+      stays.hand,
+      stream(),
+      silentLog,
+      fakeClock(),
+    );
+    await left.first();
+    expect(stays.done).toHaveLength(1);
+    expect(left.report).toMatchObject({ outcome: 'not_on_control', answered: null });
   });
 
   it('says so when the dialog still shows after the click', async () => {

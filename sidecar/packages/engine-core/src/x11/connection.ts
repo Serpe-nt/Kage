@@ -402,11 +402,13 @@ export class X11Connection {
 
   /**
    * Whether a window is shown and can take input (mapped, viewable and
-   * not input-only), and its size.
+   * not input-only), and its place and size.
    */
   async windowState(window: number): Promise<{
     readonly viewable: boolean;
     readonly overrideRedirect: boolean;
+    readonly x: number;
+    readonly y: number;
     readonly width: number;
     readonly height: number;
   }> {
@@ -419,6 +421,8 @@ export class X11Connection {
       viewable: attributes.readUInt16LE(12) === 1 && attributes[26] === 2,
       // A menu, a tooltip or a drop-down list: a window manager never focuses one.
       overrideRedirect: attributes[27] === 1,
+      x: geometry.readInt16LE(12),
+      y: geometry.readInt16LE(14),
       width: geometry.readUInt16LE(16),
       height: geometry.readUInt16LE(18),
     };
@@ -498,6 +502,13 @@ export class X11Connection {
     body.writeUInt32LE(this.setup.root, 0);
     const reply = await this.request(OPCODE.queryPointer, 0, body);
     return { x: reply.readInt16LE(16), y: reply.readInt16LE(18) };
+  }
+
+  /** The window below the root that the pointer is over; 0 where it is over none. */
+  async windowUnderPointer(): Promise<number> {
+    const body = Buffer.alloc(4);
+    body.writeUInt32LE(this.setup.root, 0);
+    return (await this.request(OPCODE.queryPointer, 0, body)).readUInt32LE(12);
   }
 
   /** The key symbols of every key code: one row per code, from `setup.minKeycode` on. */

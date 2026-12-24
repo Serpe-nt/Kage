@@ -375,6 +375,15 @@ export class X11Input implements InputDevice {
     return this.connection.queryPointer();
   }
 
+  /**
+   * The window below the root that the pointer is over. Asked for right
+   * behind a press, with nothing waited for between, it is the one the press
+   * went to: the display takes both in their order.
+   */
+  windowUnderPointer(): Promise<number> {
+    return this.connection.windowUnderPointer();
+  }
+
   pointerMove(x: number, y: number): Promise<void> {
     const { width, height } = this.screen;
     // Absolute motion, kept on the screen: a pointer cannot leave it.
