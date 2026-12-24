@@ -945,10 +945,9 @@ first and then takes the first of these that applies:
 3. Up to 16 MB: the driver is asked.
 4. Otherwise the body is left out, and the log says `a body is left out`,
    with `packed_bytes` and, where it is known, `bytes`. The result has
-   `raw_body: null`, named in `missing` (`not_kept`, or `timeout` where the time
-   to read the page was over by the end of the capture), or a script's answer
-   with `bytes: null`. A result that lacks its raw body is not put into the
-   response cache.
+   `raw_body: null`, named in `missing` (`not_kept`, or `timeout` where it did
+   not come within its time), or a script's answer with `bytes: null`. A
+   result that lacks its raw body is not put into the response cache.
 
 The driver is asked for 16 MB at one time over all browsers of the sidecar,
 and each browser has one body in that line; more waits for its turn, 10 s at

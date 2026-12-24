@@ -6300,17 +6300,27 @@ export class PageSession {
       ? Date.now()
       : this.wholeEnd(extra.deadline ?? this.waitEndsBy ?? Number.POSITIVE_INFINITY);
     const over = new AbortController();
+    let told = false as boolean;
     // A file's bytes are read from the browser's download, never asked of the
     // driver: Firefox's holds the answer to such a question back until the
     // file is there to its end (F225).
     const rawBody =
       options.raw && response !== null && file === null
-        ? await this.wholeBy(() => this.bodyOf(response, maxBody, over.signal), until, hold).then(
+        ? await this.wholeBy(
+            () =>
+              this.bodyOf(response, maxBody, over.signal).finally(() => {
+                told = true;
+              }),
+            until,
+            hold,
+          ).then(
             (read) =>
               read === null ? keptBody(response) : captureBody(read.body, maxBody, read.size),
             () => keptBody(response),
           )
         : null;
+    // Now, and not once the picture and the PDF took their time too (F464).
+    const rawBodyLate = !told;
     over.abort();
     // The head the tab shows, where the driver's says otherwise (F178, F190).
     const readHead = driver.shownHead?.bind(driver);
@@ -6518,7 +6528,7 @@ export class PageSession {
             ? saved.read.why
             : withoutPage
               ? 'no_document'
-              : Date.now() >= until
+              : rawBodyLate
                 ? 'timeout'
                 : 'not_kept',
         );
