@@ -85,7 +85,7 @@ export const SelftestPageSchema = z
       .max(100)
       .optional()
       .describe(
-        'The highest "like headless" share, in percent, a `creepjs` page may print without a warning; default 50. What a browser shows there with nothing wrong differs by engine, so Kage names its own threshold for each. Ignored for the other kinds. A sidecar of before 1.12.0 refuses it. Since 1.12.0.',
+        'The highest "like headless" share, in percent, a `creepjs` page may print without a warning; default 50. What a browser shows there with nothing wrong differs by engine, so Kage names its own threshold for each. Ignored for the other kinds.',
       ),
   })
   .meta({ id: 'SelftestPage', description: 'One page a self-test loads.' });
@@ -215,9 +215,8 @@ export const SelftestPageReportSchema = z
       .int()
       .min(1)
       .max(2)
-      .optional()
       .describe(
-        'How many times the page was loaded: 2 when its first load ended in a timeout, a proxy or a network error and it was loaded once more after a short pause, and is judged by that second load. A page that arrived is never loaded again, whatever its checks say. Absent from a sidecar of before 1.6.0, which loaded every page once. Since 1.6.0.',
+        'How many times the page was loaded: 2 when its first load ended in a timeout, a proxy or a network error and it was loaded once more after a short pause, and is judged by that second load. A page that arrived is never loaded again, whatever its checks say.',
       ),
     text: ArtifactRefSchema.nullable().describe(
       'The visible text of the page as a file, as evidence.',
@@ -233,7 +232,7 @@ export const SelftestResponseSchema = z
     passed: z
       .boolean()
       .describe(
-        'At least one check was judged, none of them failed hard, and the score is at least `min_score`. False with `complete: false` and no finding but `unknown` ones is no failure of the persona: nothing was tested. A sidecar of before 1.12.0 says true there.',
+        'At least one check was judged, none of them failed hard, and the score is at least `min_score`. False with `complete: false` and no finding but `unknown` ones is no failure of the persona: nothing was tested.',
       ),
     complete: z
       .boolean()

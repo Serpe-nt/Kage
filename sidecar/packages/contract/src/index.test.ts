@@ -6,6 +6,7 @@ import { z } from 'zod';
 import * as contract from './index.js';
 import {
   BehaviorModeSchema,
+  BehaviorReportSchema,
   CONTRACT_SEMVER,
   CONTRACT_VERSION,
   COMMON_ERRORS,
@@ -33,6 +34,7 @@ import {
   PageResultSchema,
   ProxySchema,
   ScrollEndSchema,
+  SelftestPageReportSchema,
   SelftestRequestSchema,
   contextPath,
   routePath,
@@ -127,36 +129,9 @@ describe('the hosts the contract takes (F368)', () => {
 describe('contract basics', () => {
   it('serves everything under the versioned prefix', () => {
     expect(CONTRACT_VERSION).toBe('v1');
-    expect(CONTRACT_SEMVER.startsWith('1.')).toBe(true);
-    // 1.2.0 added the pace of a flow (M9). 1.3.0 added what a crawl needs (M10): the patience
-    // of a page, the click on a link of the open page, and the links of a document. 1.4.0
-    // added the move of a stored fingerprint to a new browser major (the Camoufox 156
-    // milestone), an endpoint of its own. 1.5.0 adds what the camouflage levels need
-    // (M14): the still visit of a navigation (`behavior.mode`) and a paced flow whose hand
-    // rests while it dwells (`behavior.pace.wander`). 1.6.0 adds how many times a
-    // self-test page was loaded (`attempts` of a page report, F95). 1.7.0 adds the tab a
-    // navigation runs in (`tab`, F96): named for a crawl's pages, which share one; every
-    // other request starts in a fresh tab. 1.8.0 adds the tabs a flow's page opened
-    // during a step (`opened_tabs` of a step event, F184). 1.9.0 adds a flow's own
-    // `max_body_bytes` (extract-07) and the address a page's tab was sent to that never
-    // answered (`unanswered_url` of a page result, flows-04). 1.10.0 adds the answer to a
-    // consent dialog (`behavior.consent` of a navigation and of its report, F89, ADR 0018).
-    // 1.11.0 adds the documents a page's tab asked for (`documents` of a page result,
-    // F53) and lets an imported cookie whose expiry is past delete the browser's, which
-    // was refused before (spec §6.4). 1.12.0 adds the share at which a `creepjs` page's
-    // "like headless" becomes a warning (`like_headless_warn` of a self-test page, F23), and
-    // a report that judged nothing no longer says it passed (F77). 1.13.0 adds the file a
-    // browser saved (`download` of a page result, with `max_file_bytes` and `capture.file` of a
-    // navigation, F225) and what a result lacks (`missing`, F266). 1.14.0 adds what draws the
-    // device of a Firefox persona (`generator` of a generate request, F63, ADR 0019). 1.15.0
-    // adds what a capture could not do as asked (`capture_notes` of a page result, F333).
-    // 1.16.0 takes every host a web address can have in the origin of an export and an import,
-    // and an underscore in the proxy's (F368), and no cookie that holds half a character pair,
-    // which no answer could carry (F373). 1.17.0 says what `opened_tabs` holds for an address
-    // too long to name: words, and the origin (F414, F415). 1.18.0 says in which order the
-    // cookies of an export and an import are (F447). All of it is optional in a request and
-    // additional in an answer.
-    expect(CONTRACT_SEMVER).toBe('1.18.0');
+    expect(CONTRACT_SEMVER).toBe('2.0.0');
+    // What a sidecar says of itself is where every Kage looks for it.
+    expect(HealthResponseSchema.shape).toHaveProperty('contract_version');
     expect(HEALTH_PATH).toBe('/v1/health');
     expect(METRICS_PATH).toBe('/v1/metrics');
     for (const endpoint of Object.values<Endpoint>(ENDPOINTS)) {
@@ -421,7 +396,7 @@ describe('requests are strict', () => {
     ).toBe(true);
     for (const refused of [
       { dwell: 4000 },
-      // `wander` joined the pace in 1.5.0; a field of a navigation's behavior did not.
+      // `wander` is a field of the pace; another of a navigation's behavior is not.
       { dwell_ms: 4000, scroll_depth: 0.5 },
       { dwell_ms: -1 },
       { dwell_ms: MAX_PACE_DWELL_MS + 1 },
@@ -438,11 +413,11 @@ describe('requests are strict', () => {
     expect(FlowPaceSchema.parse({ dwell_ms: 4000 })).toEqual({ dwell_ms: 4000 });
   });
 
-  it('lets the hand of a paced flow rest through its dwells (1.5.0), and takes a pace without it as before', () => {
+  it('lets the hand of a paced flow rest through its dwells, and wanders by default', () => {
     const base = first('FlowRequest');
     const paced = (pace: unknown) =>
       FlowRequestSchema.safeParse({ ...base, behavior: { seed: '5f'.repeat(32), pace } }).success;
-    // Absent is true, as every pace was before 1.5.0.
+    // Absent is true.
     expect(paced({ dwell_ms: 4000 })).toBe(true);
     expect(paced({ dwell_ms: 4000, wander: true })).toBe(true);
     expect(paced({ dwell_ms: 4000, min_dwell_ms: 1500, wander: false })).toBe(true);
@@ -451,15 +426,6 @@ describe('requests are strict', () => {
       expect(paced({ wander: refused }), JSON.stringify(refused)).toBe(false);
     }
     expect(FlowPaceSchema.parse({ wander: false })).toEqual({ wander: false });
-    // The examples of 1.4.0 name none, and are taken unchanged; the one of 1.5.0 rests.
-    const [paced14, empty14, resting] = EXAMPLES['FlowRequest'] ?? [];
-    for (const example of [paced14, empty14]) {
-      expect(FlowRequestSchema.parse(example)).toEqual(example);
-      expect(JSON.stringify(example)).not.toContain('"wander"');
-    }
-    expect(FlowRequestSchema.parse(resting)).toMatchObject({
-      behavior: { pace: { wander: false } },
-    });
   });
 
   it('says of every step of a flow how much of it was pacing, or null', () => {
@@ -507,12 +473,12 @@ describe('requests are strict', () => {
       NavigateRequestSchema.safeParse({ ...base, capture: { ...capture, links } }).success;
     expect([true, false].every(withLinks)).toBe(true);
     expect([null, 'all', 1].some(withLinks)).toBe(false);
-    // A request of 1.2.0 names none of it and is taken as it was.
+    // A request that names none of it is taken.
     expect(capture).not.toHaveProperty('links');
     expect(NavigateRequestSchema.safeParse(base).success).toBe(true);
   });
 
-  it('takes a still visit (1.5.0) with a typed entry and a fixed dwell, and nothing that needs a hand', () => {
+  it('takes a still visit with a typed entry and a fixed dwell, and nothing that needs a hand', () => {
     const base = first('NavigateRequest');
     const seed = '5f'.repeat(32);
     const issues = (behavior: unknown) => {
@@ -520,7 +486,7 @@ describe('requests are strict', () => {
       return parsed.success ? [] : parsed.error.issues.map((issue) => issue.path.join('.'));
     };
     const takes = (behavior: unknown) => issues(behavior).length === 0;
-    // Absent, `human` and `still` are all taken; absent is `human`, as it was in 1.4.0.
+    // Absent, `human` and `still` are all taken; absent is `human`.
     expect(BehaviorModeSchema.options).toEqual(['human', 'still']);
     expect(takes({ seed })).toBe(true);
     expect(takes({ seed, mode: 'human' })).toBe(true);
@@ -546,7 +512,7 @@ describe('requests are strict', () => {
       [{ entry: link }, 'behavior.entry.strategy'],
       [{ entry: { ...link, strategy: 'search_engine' } }, 'behavior.entry.strategy'],
       [{ entry: { strategy: 'direct', from_open_page: true } }, 'behavior.entry.from_open_page'],
-      [{ consent: { answer: 'reject', platforms: [] } }, 'behavior.consent'],
+      [{ consent: { answer: 'reject', platforms: [], text: null } }, 'behavior.consent'],
     ] as const) {
       expect(issues({ seed, mode: 'still', ...behavior }), path).toEqual([path]);
       // The same fields in a human visit are what they were.
@@ -575,13 +541,6 @@ describe('requests are strict', () => {
     ]);
     expect(stillConflicts({ mode: 'human', wander: true, scroll_depth: 1 })).toEqual([]);
     expect(stillConflicts({ scroll_depth: 1 })).toEqual([]);
-    // A request of 1.4.0 names no mode and is taken as it was, its example included.
-    for (const example of EXAMPLES['NavigateRequest'] ?? []) {
-      expect(NavigateRequestSchema.parse(example)).toEqual(example);
-    }
-    expect(base['behavior']).toBeUndefined();
-    const [, human] = EXAMPLES['NavigateRequest'] ?? [];
-    expect((human as { behavior: object }).behavior).not.toHaveProperty('mode');
     // A flow has no mode.
     expect(
       FlowRequestSchema.safeParse({ ...first('FlowRequest'), behavior: { mode: 'still' } }).success,
@@ -633,6 +592,39 @@ describe('requests are strict', () => {
       expect(PageResultSchema.safeParse(without(page, name)).success, name).toBe(false);
     }
     expect(behaves({ entry: without(entry, 'backs') })).toBe(false);
+  });
+
+  it('has every field of an answer there, null or empty where there is nothing to say', () => {
+    const without = (whole: Record<string, unknown>, name: string) =>
+      Object.fromEntries(Object.entries(whole).filter(([field]) => field !== name));
+    // What Kage judges, stores and shows of a page: a sidecar that leaves one
+    // out is not read as one that has nothing to say.
+    const page = first('PageResult');
+    for (const name of Object.keys(PageResultSchema.shape)) {
+      expect(PageResultSchema.safeParse(without(page, name)).success, name).toBe(false);
+    }
+    const behavior = page['behavior'] as Record<string, unknown>;
+    for (const name of Object.keys(BehaviorReportSchema.shape)) {
+      expect(BehaviorReportSchema.safeParse(without(behavior, name)).success, name).toBe(false);
+    }
+    const step = first('FlowEvent');
+    for (const name of Object.keys(step)) {
+      expect(FlowEventSchema.safeParse(without(step, name)).success, name).toBe(false);
+    }
+    const [report] = first('SelftestResponse')['pages'] as Record<string, unknown>[];
+    for (const name of Object.keys(SelftestPageReportSchema.shape)) {
+      expect(SelftestPageReportSchema.safeParse(without(report ?? {}, name)).success, name).toBe(
+        false,
+      );
+    }
+  });
+
+  it('asks for the generator of a persona, null where the engine has one', () => {
+    const base = first('GeneratePersonaRequest');
+    const takes = (generator: unknown) =>
+      GeneratePersonaRequestSchema.safeParse({ ...base, generator }).success;
+    expect([null, 'camoufox-js', 'camoufox'].every(takes)).toBe(true);
+    expect([undefined, '', 'other'].some(takes)).toBe(false);
   });
 
   it('keeps a cookie to the fields of an http_cookies row', () => {

@@ -1,3 +1,5 @@
+import { CONTRACT_SEMVER } from './common.js';
+
 /**
  * One or more example values per schema, keyed by schema id.
  *
@@ -144,9 +146,16 @@ const pageResult = {
     },
   ],
   links_truncated: false,
+  capture_notes: [],
+  unanswered_url: null,
+  documents: ['https://example.org/listing?page=2', 'https://www.example.org/listing?page=2'],
+  documents_truncated: false,
+  documents_unanswered: [],
+  download: null,
+  missing: [],
 };
 
-/** A file the browser saved (1.13.0, F225): its first part, as it was longer than asked. */
+/** A file the browser saved (F225): its first part, as it was longer than asked. */
 const downloadPageResult = {
   ...pageResult,
   url: 'https://example.org/report',
@@ -165,6 +174,7 @@ const downloadPageResult = {
   error: { code: 'aborted', message: 'Download is starting', net_error: null },
   behavior: null,
   links: null,
+  documents: ['https://example.org/report'],
   download: { file_name: 'report.csv' },
   missing: [
     { what: 'dom_html', reason: 'no_document' },
@@ -172,10 +182,13 @@ const downloadPageResult = {
   ],
 };
 
-/** The last page of a flow whose print gave no file (1.13.0, F266). */
+/** The last page of a flow whose print gave no file (F266). */
 const printlessPageResult = {
   ...pageResult,
   pdf: null,
+  capture_notes: [
+    { capture: 'pdf', kind: 'not_taken', message: 'the browser could not print the page' },
+  ],
   missing: [{ what: 'pdf', reason: 'print_unavailable' }],
 };
 
@@ -196,6 +209,8 @@ const failedPageResult = {
   screenshot: null,
   behavior: null,
   links: null,
+  documents: ['https://example.org/listing?page=2'],
+  documents_unanswered: [0],
   error: {
     code: 'timeout',
     message: 'the navigation did not finish within 60000 ms',
@@ -251,7 +266,7 @@ export const EXAMPLES: Readonly<Record<string, readonly unknown[]>> = {
       contexts_in_use: 1,
       max_contexts: 3,
       uptime_seconds: 86.4,
-      contract_version: '1.0.0',
+      contract_version: CONTRACT_SEMVER,
     },
     {
       status: 'ok',
@@ -260,17 +275,23 @@ export const EXAMPLES: Readonly<Record<string, readonly unknown[]>> = {
       contexts_in_use: 0,
       max_contexts: 3,
       uptime_seconds: 0,
-      contract_version: '1.0.0',
+      contract_version: CONTRACT_SEMVER,
     },
   ],
   GeneratePersonaRequest: [
-    { seed: SEED, claimed_os: 'linux', languages: ['de-DE', 'de', 'en-US', 'en'] },
+    {
+      seed: SEED,
+      claimed_os: 'linux',
+      languages: ['de-DE', 'de', 'en-US', 'en'],
+      generator: null,
+    },
     {
       seed: SEED,
       claimed_os: 'linux',
       languages: ['fr-FR', 'fr', 'en'],
       browser_major: 155,
       screen: { min_width: 1366, max_width: 2560 },
+      generator: null,
     },
     {
       seed: SEED,
@@ -351,13 +372,14 @@ export const EXAMPLES: Readonly<Record<string, readonly unknown[]>> = {
         scroll_depth: 0.8,
         dwell: 'human',
         wander: true,
-        // A consent dialog (1.10.0): the recognisers of policies/consent-dialogs.yaml.
+        // A consent dialog: the recognisers of policies/consent-dialogs.yaml.
         consent: {
           answer: 'reject',
           platforms: [
             {
               id: 'onetrust',
               marker: ['#onetrust-consent-sdk'],
+              shadow_host: null,
               dialog: ['#onetrust-banner-sdk'],
               reject: ['#onetrust-reject-all-handler'],
               accept: ['#onetrust-accept-btn-handler'],
@@ -382,7 +404,7 @@ export const EXAMPLES: Readonly<Record<string, readonly unknown[]>> = {
       },
     },
     {
-      // A still visit (1.5.0): the persona's browser loads the page, rests
+      // A still visit: the persona's browser loads the page, rests
       // for the dwell Kage drew, and sends no input at all.
       url: 'https://example.org/listing?page=2',
       wait: { until: 'load' },
@@ -392,7 +414,7 @@ export const EXAMPLES: Readonly<Record<string, readonly unknown[]>> = {
       behavior: { seed: SEED, mode: 'still', entry: { strategy: 'direct' } },
     },
     {
-      // A crawl's next page (1.7.0): the crawl names its tab, so that the
+      // A crawl's next page: the crawl names its tab, so that the
       // link is clicked on the page the crawl left open in it.
       url: 'https://example.org/listing?page=3',
       wait: { until: 'load' },
@@ -452,7 +474,7 @@ export const EXAMPLES: Readonly<Record<string, readonly unknown[]>> = {
         { action: 'extract', capture },
       ],
       capture,
-      // A paced flow whose hand rests while it dwells (1.5.0): no input but the click.
+      // A paced flow whose hand rests while it dwells: no input but the click.
       behavior: { seed: SEED, pace: { dwell_ms: 4000, wander: false } },
     },
   ],
@@ -466,6 +488,7 @@ export const EXAMPLES: Readonly<Record<string, readonly unknown[]>> = {
       paced_ms: null,
       error: null,
       capture: null,
+      opened_tabs: [],
     },
     {
       type: 'step',
@@ -476,6 +499,7 @@ export const EXAMPLES: Readonly<Record<string, readonly unknown[]>> = {
       paced_ms: null,
       error: 'no element matched #results within 15000 ms',
       capture: null,
+      opened_tabs: [],
     },
     { type: 'final', ok: true, result: pageResult, behavior: pageResult.behavior },
     { type: 'final', ok: false, result: failedPageResult, behavior: null },
@@ -489,9 +513,10 @@ export const EXAMPLES: Readonly<Record<string, readonly unknown[]>> = {
       paced_ms: 6930,
       error: null,
       capture: null,
+      opened_tabs: [],
     },
     {
-      // A click on a link that opens a new tab (1.8.0, F184): the tab is the
+      // A click on a link that opens a new tab (F184): the tab is the
       // flow's, behind the flow's page, and closed when the flow ends.
       type: 'step',
       index: 2,
@@ -513,6 +538,7 @@ export const EXAMPLES: Readonly<Record<string, readonly unknown[]>> = {
       paced_ms: 0,
       error: null,
       capture: null,
+      opened_tabs: [],
     },
   ],
   ExportStateRequest: [
@@ -627,7 +653,7 @@ export const EXAMPLES: Readonly<Record<string, readonly unknown[]>> = {
           kind: 'sannysoft',
           status: 'unreachable',
           http_status: null,
-          // Two loads of 45 s and the pause between them (1.6.0).
+          // Two loads of 45 s and the pause between them.
           duration_ms: 95_000,
           attempts: 2,
           text: null,
