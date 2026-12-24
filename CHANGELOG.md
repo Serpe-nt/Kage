@@ -240,8 +240,11 @@ version's date is the day, in UTC, its tag was made.
   (F393).** When the result was stored and the item could not be written with
   it, and the job was then cancelled, expired or had its key disabled, the
   item ended as `cancelled` or `expired` although `GET /v1/results/{id}` said
-  `ok`. A crawl that ends so keeps the page and the links on it, and the
-  steps of a flow are `interrupted`, as after a restart.
+  `ok`. A crawl that is cancelled or expires keeps the page and the links on
+  it, and the steps of a flow are `interrupted`, as after a restart. Nor is a
+  crawl's page that was answered with an error, `404` for one, `interrupted`
+  any more when its item is written at a later claim, and the links of such
+  an error page are not followed then.
 - **An item that expires says what it waited for, however often its job has
   to be ended (F397).** When the database failed as an expired job was ended,
   or the job was claimed some time after its deadline, an item could say

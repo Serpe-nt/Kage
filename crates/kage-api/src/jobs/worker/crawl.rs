@@ -965,16 +965,27 @@ impl Crawl {
                 .get(&id)
                 .and_then(|entry| self.frontier.entry(*entry));
             let read = entry.is_some_and(|entry| entry.state == State::Read);
-            let (state, error) = if read {
-                (JobItemState::Succeeded, None)
+            // As its result says: an answer that is no page of the crawl is
+            // stored like any other (F393).
+            if let Err(ItemEnd::Stored {
+                outcome, reason, ..
+            }) = runner.work.earlier(item.request_id).await?
+            {
+                runner
+                    .finish_stored(item, outcome, reason.as_deref())
+                    .await?;
+                continue;
+            }
+            if read {
+                let state = JobItemState::Succeeded;
+                runner.finish_item(item, state, None, None).await?;
             } else {
-                (JobItemState::Failed, Some("interrupted".to_owned()))
-            };
-            let outcome = match runner.work.earlier(item.request_id).await? {
-                Err(ItemEnd::Stored { outcome, .. }) => Some(outcome),
-                _ => None,
-            };
-            runner.finish_item(item, state, outcome, error).await?;
+                // Its request, when it could not be ended with the page,
+                // ends now (F394).
+                let end = (JobItemState::Failed, None);
+                let said = kage_scheduler::INTERRUPTED.to_owned();
+                runner.give_up(item, end, said, Next::Ends).await?;
+            }
         }
         self.persist(runner).await
     }
@@ -2084,7 +2095,7 @@ impl Crawl {
         runner: &Runner,
         mut item: JobItem,
         landed: Landed<'_>,
-        outcome: Option<Outcome>,
+        (outcome, status): (Option<Outcome>, Option<u16>),
         error: Option<String>,
         reading: Option<&CrawlReading>,
     ) -> Result<(), WorkError> {
@@ -2094,7 +2105,8 @@ impl Crawl {
             site,
         } = landed;
         let read = outcome.is_some_and(Outcome::is_success);
-        if read {
+        // Nothing is taken from an error page, as in `page_fetched`.
+        if read && status.is_none_or(|status| (200..300).contains(&status)) {
             // It was read: what it held is known from what was stored with
             // its result; without that, the crawl knows the page and none
             // of its links.
@@ -2189,6 +2201,7 @@ impl Crawl {
             }
             ItemEnd::Stored {
                 outcome,
+                status,
                 reason,
                 reading,
             } => {
@@ -2196,11 +2209,12 @@ impl Crawl {
                 // What the crawl took from the page was stored with its
                 // result: the page keeps its links (follow-up F49).
                 let reading = reading.and_then(|stored| serde_json::from_value(stored).ok());
-                self.page_ended(runner, item, landed, Some(outcome), error, reading.as_ref())
+                let end = (Some(outcome), status);
+                self.page_ended(runner, item, landed, end, error, reading.as_ref())
                     .await
             }
             ItemEnd::Failed { error, outcome } => {
-                self.page_ended(runner, item, landed, outcome, Some(error), None)
+                self.page_ended(runner, item, landed, (outcome, None), Some(error), None)
                     .await
             }
             ItemEnd::Deferred {
@@ -2270,11 +2284,12 @@ impl Crawl {
         // lost one: what is left is waited for and nothing more is written
         // (F249).
         let mut ending = ending;
-        // A request that could not be ended gives the job back once what is
-        // under way is finished, as in a batch (F391). Nothing is written
+        // A request that could not be ended, or an item not written with it,
+        // gives the job back once what is under way is finished, as in a
+        // batch (F391). Nothing is written
         // after the crawl itself could not be: the entries it had found
         // would be missing among those found later.
-        let mut failed = None;
+        let mut failed: Option<WorkError> = None;
         while let Some(joined) = set.join_next().await {
             let back = joined?;
             let written: Result<(), WorkError> = async {
@@ -2311,27 +2326,19 @@ impl Crawl {
                             } else {
                                 reason.to_owned()
                             };
-                            let abandoned = runner.work.abandon(&ended.item, &said, Next::Ends);
-                            let read = match abandoned.await {
+                            match self.close(runner, &ended.item, state, &said).await {
                                 Err(error) if !error.is_lease_lost() => {
-                                    if ending == Ending::Expired {
-                                        runner.still_waits(ended.item.id, &said).await;
-                                    }
                                     failed = failed.take().or(Some(error));
-                                    return Ok(());
                                 }
-                                tried => tried?,
-                            };
-                            if let Some(end) = read {
-                                // It was read after all (F393).
-                                let ended = Ended { end, ..*ended };
-                                return self.page_back(runner, entry, &flight, ended).await;
+                                closed => {
+                                    let ended = Ended {
+                                        end: ItemEnd::Stopped,
+                                        ..*ended
+                                    };
+                                    self.closed(runner, entry, &flight, (ended, closed?))
+                                        .await?;
+                                }
                             }
-                            self.kept.flights.remove(&position(entry));
-                            self.frontier.put_back(entry);
-                            runner
-                                .finish_item(ended.item, state, None, Some(said))
-                                .await?;
                         } else {
                             let wait = match &ended.end {
                                 ItemEnd::Deferred { until, reason, .. } => {
@@ -2356,7 +2363,7 @@ impl Crawl {
             }
         }
         if let Some(error) = failed.filter(|_| ending != Ending::Lost) {
-            return Err(error.into());
+            return Err(error);
         }
         let done = self.ended(runner, ending, state, reason).await;
         runner.kept(done)?;
@@ -2389,28 +2396,40 @@ impl Crawl {
                             .into_iter()
                             .map(move |(item, entry)| (site.clone(), item, entry))
                     });
+                // What could not be ended, and what is left after it, keeps
+                // what it waited for until the job's next claim (F397).
+                let mut failed: Option<WorkError> = None;
                 for (site, item, entry) in left {
                     let said = if ending == Ending::Expired {
                         expired(told_to(&self.told, &item), self.held.get(&site))
                     } else {
                         reason.to_owned()
                     };
-                    if let Some(end) = runner.work.abandon(&item, &said, Next::Ends).await? {
-                        // It was read after all: the crawl has its page, and
-                        // the links on it (F393).
-                        let flight = self.flight_of(entry);
-                        let ended = Ended {
-                            item,
-                            site,
-                            end,
-                            since: 0,
-                        };
-                        self.page_back(runner, entry, &flight, ended).await?;
-                        continue;
+                    // One that cannot be kept is the database's: nor could
+                    // the others be.
+                    if failed.is_some() {
+                        if runner.still_waits(item.id, &said).await {
+                            continue;
+                        }
+                        break;
                     }
-                    self.kept.flights.remove(&position(entry));
-                    self.frontier.put_back(entry);
-                    runner.finish_item(item, state, None, Some(said)).await?;
+                    match self.close(runner, &item, state, &said).await {
+                        Err(error) if !error.is_lease_lost() => failed = Some(error),
+                        closed => {
+                            let flight = self.flight_of(entry);
+                            let ended = Ended {
+                                item,
+                                site,
+                                end: ItemEnd::Stopped,
+                                since: 0,
+                            };
+                            self.closed(runner, entry, &flight, (ended, closed?))
+                                .await?;
+                        }
+                    }
+                }
+                if let Some(error) = failed {
+                    return Err(error);
                 }
                 for one in &mut self.kept.progress.sitemaps {
                     if one.state == WAITING {
@@ -2439,6 +2458,50 @@ impl Crawl {
                 runner.finalize_as(forced, error).await?;
             }
         }
+        Ok(())
+    }
+
+    /// Ends the request of a page that waited as the crawl ends, and its item
+    /// with `said`. Returns what the page came to when it was read after all:
+    /// its item is still open then (F393). An item that cannot be written now
+    /// keeps what it waited for until the job's next claim (F397).
+    async fn close(
+        &self,
+        runner: &Runner,
+        item: &JobItem,
+        state: JobItemState,
+        said: &str,
+    ) -> Result<Option<ItemEnd>, WorkError> {
+        let closed = async {
+            let read = runner.work.abandon(item, said, Next::Ends).await?;
+            if read.is_none() {
+                let said = Some(said.to_owned());
+                runner.finish_item(item.clone(), state, None, said).await?;
+            }
+            Ok::<_, WorkError>(read)
+        }
+        .await;
+        if matches!(&closed, Err(error) if !error.is_lease_lost()) {
+            runner.still_waits(item.id, said).await;
+        }
+        closed
+    }
+
+    /// Records a page that [`Self::close`] closed: as one that was not read,
+    /// or, read after all, with the links on it.
+    async fn closed(
+        &mut self,
+        runner: &Runner,
+        entry: EntryId,
+        flight: &Flight,
+        (ended, read): (Ended, Option<ItemEnd>),
+    ) -> Result<(), WorkError> {
+        if let Some(end) = read {
+            let ended = Ended { end, ..ended };
+            return self.page_back(runner, entry, flight, ended).await;
+        }
+        self.kept.flights.remove(&position(entry));
+        self.frontier.put_back(entry);
         Ok(())
     }
 

@@ -5231,10 +5231,13 @@ database cannot end that request now, an item that was cancelled or expired,
 or whose key is disabled, does not end either: what is under way is finished,
 and the job's next claim ends both (F383, F391). One whose request has the
 result of its page already, since only the item could not be written, ends by
-that result, whatever ends its job (F393). When the
+that result, whatever ends its job (F393); a result that says the request
+was ended with its job leaves the item to end as the job does. When the
 database refuses it for what it is, or the item failed (its site may have
 been asked, and is not asked again for this), the failure is logged as an
-error, the item ends, and `GET /v1/results/{id}` answers from the item.
+error, the item ends, and `GET /v1/results/{id}` answers from the item. The
+request of a crawl's page that failed is ended by the job's next claim when
+the item could not be written either (F394).
 
 **A server that stops (F39).** A page that is being read when the server
 is told to stop is a request the site has seen. Cut without a word, the

@@ -3195,6 +3195,123 @@ async fn a_job_claimed_long_after_its_deadline_says_what_its_sites_waited_for() 
     api.shut_down().await;
 }
 
+/// F397 for a crawl: its site was held at the deadline for one of two pages
+/// that are to be sent again, and nobody claims it until that is over too.
+/// The same when the second page cannot be ended with the first, whose hold is
+/// not known any more at the next claim.
+#[tokio::test]
+async fn a_crawl_claimed_long_after_its_deadline_says_what_its_site_waited_for() {
+    for refused in [false, true] {
+        crawl_claimed_long_after_its_deadline(refused).await;
+    }
+}
+
+/// Two pages of a crawl are with the scheduler as it is cancelled, and the item
+/// of the first to come back cannot be written. The other one is ended all the
+/// same, as in a batch (F391).
+#[tokio::test]
+async fn a_page_that_cannot_be_written_does_not_keep_a_crawl_from_ending_the_others() {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let job = crawl_of_two_that_wait(&mut api, &token).await;
+    refuse_first(&api, "job_items").await;
+    left_by_its_server(&api, &job).await;
+    let work = api.work();
+    for tries in 0.. {
+        assert!(tries < 600, "the pages were not sent again");
+        let sent: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM job_items WHERE job_id = $1::uuid AND state = 'running'",
+        )
+        .bind(&job)
+        .fetch_one(api.lab.store().pool())
+        .await
+        .unwrap();
+        if sent == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let cancel = format!("/v1/jobs/{job}/cancel");
+    let cancelled = api.post(&token, &cancel, &json!({})).await;
+    assert_eq!(cancelled.status, StatusCode::OK, "{:?}", cancelled.json());
+    let given_back = api.job_until(&token, &job, ended_or_given_back).await;
+    assert_eq!(given_back["state"], "paused", "{given_back}");
+    assert_eq!(given_back["items"]["cancelled"], 1, "{given_back}");
+    claimed_again(&api, &job).await;
+    let done = api.job_until(&token, &job, ended).await;
+    let items = api.job_items(&token, &job).await;
+    assert_eq!(items.len(), 2, "{items:?}");
+    for item in &items {
+        assert_eq!(item["error"], "cancelled", "{done} {item}");
+    }
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// A crawl of two visitors, each with a page that waits for the one persona;
+/// nobody works it any more.
+async fn crawl_of_two_that_wait(api: &mut Api, token: &str) -> String {
+    let work = api.work();
+    persona_has_read(api, token).await;
+    let mut pacing = one_seat(60_000);
+    pacing["custom"]["domain_concurrency"] = json!(2);
+    let crawl = json!({
+        "type": "crawl", "seeds": [Api::url("/visit/2"), Api::url("/visit/3")], "visitors": 2,
+        "defaults": { "level": 1, "pacing": pacing },
+    });
+    let created = api.post(token, "/v1/jobs", &crawl).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    let job = created.json()["id"].as_str().unwrap().to_owned();
+    for tries in 0.. {
+        assert!(tries < 600, "the pages were not begun");
+        if requests_of(api, &job).await.len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    work.stop().await;
+    job
+}
+
+async fn crawl_claimed_long_after_its_deadline(refused: bool) {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let job = crawl_of_two_that_wait(&mut api, &token).await;
+    put_off(&api, &job, 0, "domain_paused", -30.0).await;
+    let pool = api.lab.store().pool();
+    for change in [
+        "UPDATE job_items SET waits_for = NULL, not_before = NULL
+         WHERE job_id = $1::uuid AND seq = 1",
+        "UPDATE jobs SET deadline = now() - interval '1 minute' WHERE id = $1::uuid",
+    ] {
+        sqlx::query(change).bind(&job).execute(pool).await.unwrap();
+    }
+    if refused {
+        refuse_one(&api, "results", NOT_NOW).await;
+        // Not the first one: the second.
+        sqlx::query("ALTER SEQUENCE refused_results MINVALUE 0 RESTART 0")
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    left_by_its_server(&api, &job).await;
+    let work = api.work();
+    if refused {
+        let given_back = api.job_until(&token, &job, ended_or_given_back).await;
+        assert_eq!(given_back["state"], "paused", "{given_back}");
+        assert_eq!(given_back["items"]["failed"], 1, "{given_back}");
+        claimed_again(&api, &job).await;
+    }
+    let done = api.job_until(&token, &job, ended).await;
+    let items = api.job_items(&token, &job).await;
+    assert_eq!(items.len(), 2, "{items:?}");
+    for item in &items {
+        assert_eq!(item["error"], "expired: domain_paused", "{done} {item}");
+    }
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// F320 for a flow and a crawl: the deadline of a job whose one page waits
 /// in the scheduler ends it, and nothing is asked of the site. The site's
 /// one persona has read a page and does not read the next for a minute.
@@ -4278,6 +4395,26 @@ async fn the_request_of_a_page_that_failed_ends_with_it() {
         let reason = reason_of(&api, request).await;
         assert_eq!(reason.as_deref(), Some("internal"), "{done}");
     }
+
+    // Neither the request nor the item could be ended with the page: the
+    // crawl's next claim ends both.
+    refuse_one(&api, "results", NOT_NOW).await;
+    refuse_first(&api, "job_items").await;
+    let crawl = json!({
+        "type": "crawl", "seeds": [Api::url("/visit/3")], "defaults": defaults,
+    });
+    let created = api.post(&token, "/v1/jobs", &crawl).await;
+    let job = created.json()["id"].as_str().unwrap().to_owned();
+    let given_back = api.job_until(&token, &job, ended_or_given_back).await;
+    assert_eq!(given_back["state"], "paused", "{given_back}");
+    claimed_again(&api, &job).await;
+    let done = api.job_until(&token, &job, ended).await;
+    assert_eq!(done["state"], "failed", "{done}");
+    let items = api.job_items(&token, &job).await;
+    assert_eq!(items[0]["error"], "interrupted", "{items:?}");
+    let request = items[0]["request_id"].as_str().unwrap();
+    let reason = reason_of(&api, request).await;
+    assert_eq!(reason.as_deref(), Some("interrupted"), "{done}");
     work.stop().await;
     api.shut_down().await;
 }
@@ -4469,38 +4606,59 @@ async fn a_job_that_ends_while_it_is_shown_is_shown_without_its_ends_event() {
 }
 
 /// What ends a job whose page was read.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EndedBy {
     Cancel,
     Deadline,
     DisabledKey,
+    /// Nothing: its next claim goes on with it.
+    ItsPages,
 }
 
 /// F393: the page of a job is read and its result stored, and the database
 /// refuses `refused` once, so that the item is not written with it. The job
 /// is given back and is over at its next claim. Its page's item ends by the
-/// result all the same, and nothing is asked for again. Returns the job's
-/// items.
-async fn read_before_its_job_was_over(body: &Value, refused: &str, by: EndedBy) -> Vec<Value> {
+/// result all the same, and nothing is asked for again. The page is answered
+/// with `status`; a flow whose status is an error stops at its second step,
+/// and a job that denies addresses is led to one of them.
+/// Returns the job's items.
+async fn read_before_its_job_was_over(
+    body: &Value,
+    status: u16,
+    refused: &str,
+    by: EndedBy,
+) -> Vec<Value> {
     let mut api = Api::start_with(1, 149, BROWSER_FAST, quick).await;
-    let linked = page("Read").set_body_raw(
+    let linked = ResponseTemplate::new(status).set_body_raw(
         article("Read").replace("</body>", "<a href=\"/read/2\">more</a></body>"),
         "text/html; charset=utf-8",
     );
-    pages(&api, "/read", linked.set_delay(Duration::from_secs(2))).await;
+    pages(&api, "/read", linked).await;
     let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
     let created = api.post(&token, "/v1/jobs", body).await;
     assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
     let job = created.json()["id"].as_str().unwrap().to_owned();
     let flow = body["type"] == "flow";
-    if flow {
-        refuse_first(&api, refused).await;
+    let denied = body["deny"].is_array();
+    if denied {
+        let led = json!({
+            "final_url": Api::url("/closed/1"), "dom_html": article("Closed"),
+            "redirects": [{ "url": Api::url("/read/1"), "status": 302,
+                            "location": Api::url("/closed/1") }],
+        });
+        api.lab.chromium.with(|sidecar| {
+            sidecar.pages.insert(Api::url("/read/1"), led);
+        });
     }
+    let fails = denied || status >= 500;
+    if flow && fails {
+        let fail = json!({ "fail": { "index": 1, "error": "selector_not_found: #results" } });
+        api.lab
+            .chromium
+            .with(|sidecar| sidecar.next_flows.push_back(fail));
+    }
+    refuse_first(&api, refused).await;
     let work = api.work();
-    if !flow {
-        until_asked(&api, "/read", 1).await;
-        refuse_first(&api, refused).await;
-    }
     let given_back = api.job_until(&token, &job, ended_or_given_back).await;
     assert_eq!(given_back["state"], "paused", "{by:?} {given_back}");
     let pool = api.lab.store().pool();
@@ -4513,9 +4671,11 @@ async fn read_before_its_job_was_over(body: &Value, refused: &str, by: EndedBy) 
     .fetch_all(pool)
     .await
     .unwrap();
-    assert_eq!(outcomes, ["ok"], "{by:?}");
+    let outcome = if fails { "provider_error" } else { "ok" };
+    assert_eq!(outcomes, [outcome], "{by:?}");
 
     match by {
+        EndedBy::ItsPages => {}
         EndedBy::Cancel => {
             let cancel = format!("/v1/jobs/{job}/cancel");
             let cancelled = api.post(&token, &cancel, &json!({})).await;
@@ -4550,15 +4710,20 @@ async fn read_before_its_job_was_over(body: &Value, refused: &str, by: EndedBy) 
         .unwrap();
     let items = api.job_items(&token, &job).await;
     let read = items.last().unwrap();
-    assert_eq!(read["state"], "succeeded", "{by:?} {read}");
-    assert_eq!(read["outcome"], "ok", "{by:?} {read}");
+    let state = if fails { "failed" } else { "succeeded" };
+    assert_eq!(read["state"], state, "{by:?} {read}");
+    assert_eq!(read["outcome"], outcome, "{by:?} {read}");
     if flow {
         let flows = api.lab.chromium.with(|sidecar| sidecar.flows.len());
         assert_eq!(flows, 1, "{by:?}");
+    } else if denied {
+        let navigated = api.lab.chromium.with(|sidecar| sidecar.navigated.len());
+        assert_eq!(navigated, 1, "{by:?}");
     } else {
         assert_eq!(asked(&api, "/read").await, ["/read/1"], "{by:?}");
     }
-    // A crawl has the link on the page, unless its key was disabled.
+    // A crawl has the link on the page, unless its key was disabled or the
+    // page is an error's.
     let known: i64 =
         sqlx::query_scalar("SELECT count(*) FROM crawl_frontier WHERE job_id = $1::uuid")
             .bind(&job)
@@ -4567,7 +4732,7 @@ async fn read_before_its_job_was_over(body: &Value, refused: &str, by: EndedBy) 
             .unwrap();
     let links = match (body["type"].as_str(), by) {
         (Some("crawl"), EndedBy::DisabledKey) => 1,
-        (Some("crawl"), _) => 2,
+        (Some("crawl"), _) => 1 + i64::from(status == 200 && !denied),
         _ => 0,
     };
     assert_eq!(known, links, "{by:?}");
@@ -4577,11 +4742,15 @@ async fn read_before_its_job_was_over(body: &Value, refused: &str, by: EndedBy) 
 }
 
 /// Has the database refuse the first write that ends an item (`job_items`),
-/// or the next one of a crawl's frontier (`crawl_frontier`).
+/// or that records a page of a crawl (`crawl_frontier`).
 async fn refuse_first(api: &Api, table: &str) {
-    if table != "job_items" {
-        return refuse_one(api, table, NOT_NOW).await;
-    }
+    let refuse = if table == "job_items" {
+        "CREATE TRIGGER refuse_end BEFORE UPDATE ON job_items FOR EACH ROW
+         WHEN (NEW.finished_at IS NOT NULL) EXECUTE FUNCTION refuse_end()"
+    } else {
+        "CREATE TRIGGER refuse_end BEFORE INSERT ON crawl_frontier FOR EACH ROW
+         WHEN (NEW.state IN ('done', 'failed')) EXECUTE FUNCTION refuse_end()"
+    };
     for statement in [
         "CREATE SEQUENCE refused_ends",
         "CREATE FUNCTION refuse_end() RETURNS trigger LANGUAGE plpgsql AS
@@ -4591,11 +4760,70 @@ async fn refuse_first(api: &Api, table: &str) {
              END IF;
              RETURN NEW;
          END $$",
-        "CREATE TRIGGER refuse_end BEFORE UPDATE ON job_items FOR EACH ROW
-         WHEN (NEW.finished_at IS NOT NULL) EXECUTE FUNCTION refuse_end()",
+        refuse,
     ] {
         let pool = api.lab.store().pool();
         sqlx::query(statement).execute(pool).await.unwrap();
+    }
+}
+
+/// F393: the request of an item that waits ends with its job, and the item
+/// cannot be written with it. The result says why there is no page, and is
+/// none of a page's own: the next claim ends the item as the job ended, with
+/// the same reason (F397).
+#[tokio::test]
+async fn an_item_whose_request_ended_with_its_job_ends_as_the_job_does() {
+    let pacing = one_seat(60_000);
+    let defaults = json!({ "level": 1, "pacing": pacing });
+    for body in [
+        json!({ "type": "batch", "urls": [Api::url("/visit/2")], "defaults": defaults }),
+        json!({ "type": "crawl", "seeds": [Api::url("/visit/2")], "defaults": defaults }),
+        json!({
+            "type": "flow", "level": 3, "pacing": pacing,
+            "actions": [{ "action": "goto", "url": Api::url("/visit/2") }],
+        }),
+    ] {
+        for over in [Over::Cancelled, Over::Expired] {
+            let mut api = Api::start_with(1, 149, FAST, quick).await;
+            let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+            let work = api.work();
+            persona_has_read(&api, &token).await;
+            let created = api.post(&token, "/v1/jobs", &body).await;
+            assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+            let job = created.json()["id"].as_str().unwrap().to_owned();
+            let request = first_request(&api, &job).await;
+            work.stop().await;
+            for seq in 0..=last_seq(&api, &job).await {
+                put_off(&api, &job, seq, "domain_paused", -1.0).await;
+            }
+            refuse_first(&api, "job_items").await;
+            if matches!(over, Over::Expired) {
+                due_in_five_seconds(&api, &job).await;
+            }
+            let work = api.work();
+            if matches!(over, Over::Cancelled) {
+                let cancel = format!("/v1/jobs/{job}/cancel");
+                let cancelled = api.post(&token, &cancel, &json!({})).await;
+                assert!(cancelled.status.is_success(), "{:?}", cancelled.json());
+            }
+            let (state, said) = match over {
+                Over::Cancelled => ("cancelled", "cancelled"),
+                Over::Expired => ("failed", "expired: domain_paused"),
+            };
+            let given_back = api.job_until(&token, &job, ended_or_given_back).await;
+            assert_eq!(given_back["state"], "paused", "{given_back}");
+            assert_eq!(reason_of(&api, &request).await.as_deref(), Some(said));
+            claimed_again(&api, &job).await;
+            let done = api.job_until(&token, &job, ended).await;
+            assert_eq!(done["state"], state, "{done}");
+            for item in api.job_items(&token, &job).await {
+                assert_eq!(item["state"], state, "{done} {item}");
+                assert_eq!(item["error"], said, "{done} {item}");
+                assert_eq!(item["outcome"], Value::Null, "{done} {item}");
+            }
+            work.stop().await;
+            api.shut_down().await;
+        }
     }
 }
 
@@ -4605,7 +4833,129 @@ async fn an_item_of_a_batch_that_was_read_ends_by_its_result() {
         "type": "batch", "urls": [Api::url("/read/1")], "defaults": { "level": 1 },
     });
     for by in [EndedBy::Cancel, EndedBy::Deadline, EndedBy::DisabledKey] {
-        read_before_its_job_was_over(&batch, "job_items", by).await;
+        read_before_its_job_was_over(&batch, 200, "job_items", by).await;
+    }
+}
+
+/// F393: a server error is `provider_error`, as the result of a request that
+/// Kage ended is. It is the page's own all the same.
+#[tokio::test]
+async fn an_item_that_was_answered_with_a_server_error_ends_by_its_result() {
+    let defaults = json!({ "level": 1, "max_retries": 0 });
+    let batch = json!({ "type": "batch", "urls": [Api::url("/read/1")], "defaults": defaults });
+    let crawl = json!({ "type": "crawl", "seeds": [Api::url("/read/1")], "defaults": defaults });
+    for by in [EndedBy::Cancel, EndedBy::Deadline] {
+        read_before_its_job_was_over(&batch, 503, "job_items", by).await;
+        read_before_its_job_was_over(&crawl, 503, "crawl_frontier", by).await;
+    }
+    let flow = json!({
+        "type": "flow", "level": 3,
+        "actions": [
+            { "action": "goto", "url": Api::url("/start") },
+            { "action": "press", "key": "Enter" },
+        ],
+    });
+    for by in [EndedBy::Cancel, EndedBy::Deadline] {
+        let items = read_before_its_job_was_over(&flow, 503, "job_items", by).await;
+        assert_eq!(items[2]["error"], "flow_step_failed", "{by:?} {items:?}");
+    }
+}
+
+/// F393: so is the end of a page that led to an address its crawl denies,
+/// though the attempt itself went well.
+#[tokio::test]
+async fn a_page_led_to_a_denied_address_ends_by_its_result() {
+    let crawl = json!({
+        "type": "crawl", "seeds": [Api::url("/read/1")], "deny": ["/closed/"],
+        "defaults": { "level": 3 },
+    });
+    for by in [EndedBy::Cancel, EndedBy::Deadline] {
+        let items = read_before_its_job_was_over(&crawl, 200, "crawl_frontier", by).await;
+        assert_eq!(items[0]["error"], "redirect_denied", "{by:?} {items:?}");
+    }
+}
+
+/// F393: a flow that cannot be run any more ends its request with why, and its
+/// items cannot be written with it. They say it at the next claim, as does the
+/// job.
+#[tokio::test]
+async fn a_flow_that_cannot_be_run_says_why_at_the_next_claim() {
+    for cancelled in [false, true] {
+        flow_that_cannot_be_run(cancelled).await;
+    }
+}
+
+/// See above; `cancelled` before that claim, by when it could be run again. It
+/// never ran, and ends as its job does.
+async fn flow_that_cannot_be_run(cancelled: bool) {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    let token = api.key(&[Scope::Jobs]).await;
+    let work = api.work();
+    persona_has_read(&api, &token).await;
+    let job = flow_that_waits(&api, &token).await;
+    work.stop().await;
+    let pool = api.lab.store().pool().clone();
+    let spec: Value = sqlx::query_scalar("SELECT spec FROM jobs WHERE id = $1::uuid")
+        .bind(&job)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let becomes = "UPDATE jobs SET spec = $2 WHERE id = $1::uuid";
+    sqlx::query(becomes)
+        .bind(&job)
+        .bind(json!({ "type": "flow" }))
+        .execute(&pool)
+        .await
+        .unwrap();
+    refuse_first(&api, "job_items").await;
+    left_by_its_server(&api, &job).await;
+    let work = api.work();
+    let given_back = api.job_until(&token, &job, ended_or_given_back).await;
+    assert_eq!(given_back["state"], "paused", "{given_back}");
+    let requests = requests_of(&api, &job).await;
+    assert_eq!(requests[0].1.as_deref(), Some("validation_failed"));
+    if cancelled {
+        sqlx::query(becomes)
+            .bind(&job)
+            .bind(spec)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let cancel = format!("/v1/jobs/{job}/cancel");
+        let answer = api.post(&token, &cancel, &json!({})).await;
+        assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.json());
+    }
+    claimed_again(&api, &job).await;
+    let done = api.job_until(&token, &job, ended).await;
+    let (state, said, error) = if cancelled {
+        ("cancelled", "cancelled", Value::Null)
+    } else {
+        ("failed", "validation_failed", json!("validation_failed"))
+    };
+    assert_eq!((&done["state"], &done["error"]), (&json!(state), &error));
+    for item in api.job_items(&token, &job).await {
+        assert_eq!(item["state"], state, "{item}");
+        assert_eq!(item["error"], said, "{item}");
+    }
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F393: what a site answers with an error is no page of the crawl, and its
+/// item succeeds with its answer, whichever claim writes it.
+#[tokio::test]
+async fn an_error_page_of_a_crawl_ends_by_its_result_without_its_links() {
+    let crawl = json!({
+        "type": "crawl", "seeds": [Api::url("/read/1")], "defaults": { "level": 1 },
+    });
+    for (refused, by) in [
+        ("crawl_frontier", EndedBy::Cancel),
+        ("crawl_frontier", EndedBy::Deadline),
+        ("crawl_frontier", EndedBy::ItsPages),
+        ("job_items", EndedBy::ItsPages),
+        ("job_items", EndedBy::Cancel),
+    ] {
+        read_before_its_job_was_over(&crawl, 404, refused, by).await;
     }
 }
 
@@ -4615,7 +4965,7 @@ async fn a_page_of_a_crawl_that_was_read_ends_by_its_result_with_its_links() {
         "type": "crawl", "seeds": [Api::url("/read/1")], "defaults": { "level": 1 },
     });
     for by in [EndedBy::Cancel, EndedBy::Deadline, EndedBy::DisabledKey] {
-        read_before_its_job_was_over(&crawl, "crawl_frontier", by).await;
+        read_before_its_job_was_over(&crawl, 200, "crawl_frontier", by).await;
     }
 }
 
@@ -4629,7 +4979,7 @@ async fn a_flow_that_ran_ends_by_its_result() {
         ],
     });
     for by in [EndedBy::Cancel, EndedBy::Deadline, EndedBy::DisabledKey] {
-        let items = read_before_its_job_was_over(&flow, "job_items", by).await;
+        let items = read_before_its_job_was_over(&flow, 200, "job_items", by).await;
         for step in &items[..2] {
             assert_eq!(step["error"], "interrupted", "{by:?} {step}");
         }

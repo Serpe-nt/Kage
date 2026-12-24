@@ -54,8 +54,8 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use kage_core::domain::{
-    ApiKey, Job, JobItem, JobItemState, JobKind, JobOrigin, JobState, Level, SessionId,
-    WebhookEvent,
+    ApiKey, FetchRecord, Job, JobItem, JobItemState, JobKind, JobOrigin, JobState, Level,
+    SessionId, WebhookEvent,
 };
 use kage_core::ids::{ApiKeyId, JobId, JobItemId, PersonaId, RequestId};
 use kage_core::outcome::Outcome;
@@ -64,8 +64,8 @@ use kage_core::schedule::queue::Priority;
 use kage_crawl::scope::DenyRules;
 use kage_proxy::CredentialCipher;
 use kage_scheduler::{
-    Arrival, Capture, FetchOrder, FetchReport, INTERRUPTED, JobFetch, Running, SchedulerError,
-    Stop, at_the_proxy,
+    Arrival, CANCELLED, Capture, FetchOrder, FetchReport, INTERRUPTED, JobFetch, Running,
+    SchedulerError, Stop, at_the_proxy,
 };
 use kage_store::StoreError;
 use kage_store::repo::{Lease, Tally};
@@ -322,7 +322,8 @@ impl WorkError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Next {
     /// It ends it, before it asks any site: the job is cancelled or past its
-    /// deadline, its key is disabled, or its crawl cannot be begun.
+    /// deadline, its key is disabled, its crawl cannot be begun, or the page
+    /// is one the crawl has recorded as failed.
     Ends,
     /// It may ask the request's site again.
     Asks,
@@ -338,6 +339,7 @@ enum ItemEnd {
     /// when the result keeps it (follow-up F49).
     Stored {
         outcome: Outcome,
+        status: Option<u16>,
         reason: Option<String>,
         reading: Option<Value>,
     },
@@ -358,17 +360,28 @@ enum ItemEnd {
     },
 }
 
+/// Why every open item of a job ends whose key was disabled.
+const KEY_DISABLED: &str = "key_disabled";
+
 /// What an item nobody will attempt any more comes to when its request has a
-/// result already: what its page came to, though the item could not be written
-/// with it (F393). One that says why a request was ended without its page is
-/// `provider_error` ([`kage_scheduler::pipeline::Pipeline::abandon`]) and leaves the
-/// item to say that itself. So does a page's own `provider_error`, which
-/// cannot be told from it: the site gave no answer either way.
-fn came_to(outcome: Outcome, reason: Option<String>, reading: Option<Value>) -> Option<ItemEnd> {
-    (outcome != Outcome::ProviderError).then_some(ItemEnd::Stored {
-        outcome,
-        reason,
-        reading,
+/// result already: what that says, though the item could not be written with it
+/// (F393). `None` for a result that says the request was ended with its job, or
+/// for `said` as the item is now
+/// ([`kage_scheduler::pipeline::Pipeline::abandon`]): the item says that itself.
+fn came_to(result: FetchRecord, said: &str) -> Option<ItemEnd> {
+    let with_its_job = |reason: &str| {
+        [said, CANCELLED, KEY_DISABLED].contains(&reason) || reason.starts_with("expired: ")
+    };
+    if result.outcome == Outcome::ProviderError
+        && result.reason.as_deref().is_some_and(with_its_job)
+    {
+        return None;
+    }
+    Some(ItemEnd::Stored {
+        outcome: result.outcome,
+        status: result.status,
+        reason: result.reason,
+        reading: result.reading,
     })
 }
 
@@ -376,9 +389,9 @@ fn came_to(outcome: Outcome, reason: Option<String>, reading: Option<Value>) -> 
 enum FlowRequest {
     /// It was never written.
     Unwritten,
-    /// It has ended without a run, or could not be ended.
+    /// Kage ended it, whatever its runs came to, or could not end it.
     Over(RequestId),
-    /// The flow ran, and its result was stored.
+    /// The flow ran, or its page was refused, and its result was stored.
     Ran(RequestId, Outcome, Option<String>),
 }
 
@@ -891,6 +904,7 @@ impl Work {
         if let Some(record) = store.results().get_by_request(id).await? {
             return Ok(Err(ItemEnd::Stored {
                 outcome: record.outcome,
+                status: record.status,
                 reason: record.reason,
                 reading: record.reading,
             }));
@@ -1251,8 +1265,8 @@ impl Work {
     /// ended under its address and level, which is all an ending needs.
     ///
     /// Returns what the item comes to when its page was read after all and
-    /// only the item could not be written ([`came_to`]): it ends as that says,
-    /// whatever ends its job (F393).
+    /// only the item could not be written ([`came_to`]): it ends as
+    /// that says, whatever ends its job (F393).
     ///
     /// # Errors
     ///
@@ -1291,7 +1305,7 @@ impl Work {
             return Ok(None);
         };
         if let Some(result) = store.results().get_by_request(request).await? {
-            return Ok(came_to(result.outcome, result.reason, result.reading));
+            return Ok(came_to(result, reason));
         }
         let planned = serde_json::from_value::<FetchRequest>(item.input.clone())
             .ok()
@@ -1325,7 +1339,7 @@ impl Work {
 
     /// What it comes to that a request nobody will attempt any more could
     /// not be ended. An error that may be gone at the next claim leaves the
-    /// request to it, when all that claim does is end the job (F383). For any
+    /// request to it, when that claim ends it before all else (F383). For any
     /// other the job goes on without: a statement the database refuses for
     /// what it is would be refused every time, and a request whose run failed
     /// may have been seen by its site, which is not asked again for this.
@@ -1736,20 +1750,22 @@ impl Runner {
     /// Writes down what an item waited for that is to end as `said` and could
     /// not be written, so that the next claim says the same (F397). It keeps
     /// no site waiting: its time is the deadline that is over. When this fails
-    /// too, the item says `expired: waiting`.
-    async fn still_waits(&self, item: JobItemId, said: &str) {
+    /// too, the item says `expired: waiting`; returns whether it did not.
+    async fn still_waits(&self, item: JobItemId, said: &str) -> bool {
         let Some(deadline) = self.job.deadline else {
-            return;
+            return true;
         };
         let Some(waited_for) = said
             .strip_prefix("expired: ")
             .filter(|for_| *for_ != "waiting")
         else {
-            return;
+            return true;
         };
-        if let Err(error) = self.defer(item, Some((deadline, waited_for))).await {
+        let kept = self.defer(item, Some((deadline, waited_for))).await;
+        if let Err(error) = &kept {
             tracing::warn!(job = %self.job.id, %item, %error, "what an item waited for could not be kept");
         }
+        kept.is_ok()
     }
 
     /// How long to sleep when there is nothing to do for `wait`: until the
@@ -2255,7 +2271,7 @@ impl Runner {
                         let id = item.id;
                         let end = (state, None);
                         let ended = self.give_up(item, end, said.clone(), Next::Ends).await;
-                        if ended.is_err() {
+                        if matches!(&ended, Err(error) if !error.is_lease_lost()) {
                             self.still_waits(id, &said).await;
                         }
                         ended?;
@@ -2471,8 +2487,10 @@ impl Runner {
                         .await?;
                     // One that ran did not fail for what it cannot be run
                     // again for (F393).
-                    let why =
-                        Some(error.as_str()).filter(|_| !matches!(request, FlowRequest::Ran(..)));
+                    let why = match &request {
+                        FlowRequest::Ran(..) => None,
+                        _ => Some(error.as_str()),
+                    };
                     let end = (JobItemState::Failed, outcome);
                     let ends = self.flow_over(open, request, end, &error);
                     self.finish_items(&ends, why).await?;
@@ -2624,7 +2642,10 @@ impl Runner {
             return Ok(FlowRequest::Unwritten);
         };
         if let Some(result) = self.store().results().get_by_request(request).await? {
-            return Ok(match came_to(result.outcome, result.reason, None) {
+            // One that Kage could not run has a result as well.
+            let ran = result.outcome != Outcome::ProviderError
+                || !self.work.attempts_of(Some(request)).await?.is_empty();
+            return Ok(match came_to(result, reason).filter(|_| ran) {
                 Some(ItemEnd::Stored {
                     outcome, reason, ..
                 }) => FlowRequest::Ran(request, outcome, reason),
@@ -2824,7 +2845,7 @@ async fn run_job(
     if key.is_active() {
         Box::pin(runner.run()).await;
     } else {
-        let ended = runner.fail_all("key_disabled").await;
+        let ended = runner.fail_all(KEY_DISABLED).await;
         if let Err(error) = runner.kept(ended) {
             tracing::warn!(job = %id, %error, "a job of a disabled key could not be ended");
         }
