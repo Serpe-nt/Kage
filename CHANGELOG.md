@@ -197,14 +197,15 @@ version's date is the day, in UTC, its tag was made.
 
 ### Fixed
 
-- **A page or flow too large to read ends with the reason
-  `answer_too_large` after one attempt, no longer `sidecar_error` after
-  three (F304).** Kage reads at most 128 MiB of what a browser captured in
-  one fetch or one flow. More was taken for a failure of the sidecar: two
-  more personas asked the site for all of it again, and a flow clicked and
-  sent its forms three times. The outcome stays `provider_error`, and
-  nothing is booked to the site. `docs/runbooks/api.md` says what counts
-  and what to ask for less of.
+- **A page a browser captured, or a flow, that is too large to read ends with
+  the reason `answer_too_large` after one attempt, no longer `sidecar_error`
+  after three (F304).** Kage reads at most 128 MiB of what a browser captured in
+  one fetch or one flow. More was taken for a failure of the sidecar: two more
+  personas asked the site for all of it again, and a flow clicked and sent its
+  forms three times. The outcome stays `provider_error`. The page counts in the
+  persona's day; the persona has no cooldown for it and the site no breaker.
+  `docs/runbooks/api.md` says what counts towards the limit and what to ask for
+  less of.
 - **A flow whose tab closed is not run a second time (F336).** In Firefox a
   page can close the tab a flow runs in. Where every step had succeeded by
   then, the flow ran again, clicks and forms included; where a step was cut
@@ -221,25 +222,26 @@ version's date is the day, in UTC, its tag was made.
   tab. After a short look the persona now presses Escape and goes on in the
   page, which hears `cancel` as of a person. No file is chosen. A step
   fails where the window does not go, or where its time ends before that.
-- **A page that opens an app's link before it has loaded no longer runs into
-  the timeout (F290).** No browser fires `load` on a page that sends the tab
-  to `tel:`, `zoommtg:` and the like before that event, so the attempt waited
-  for it until its time was over, with the page there and its status 200. It
-  counts as loaded now 3 s after the browser stopped loading it (Chrome) or
-  has loaded all of it (Firefox), with `load_ms` `null`. Where the page goes
-  on to a web page within these 3 s, that one is the result, as before; where
-  it does so later, the result is now the page that opened the app. A site
-  sees nothing else than before. A page that goes to the app by a redirect
-  still ends at the timeout, and so does one in Firefox that keeps asking for
-  something or that a service worker serves.
+- **A page that opens an app's link before it has loaded no longer runs into the
+  timeout (F290).** No browser fires `load` on a page that sends the tab to
+  `tel:`, `zoommtg:` and the like before that event, so the attempt waited for
+  it until its time was over, with the page there and its status 200. It counts
+  as loaded now 3 s after the browser stopped loading it (Chrome) or has loaded
+  all of it (Firefox), with `load_ms` `null`. Where the page goes on to a web
+  page within these 3 s, that one is the result, as before; where it does so
+  later, the result is now the page that opened the app. A site sees no
+  difference. In Chrome an image that takes longer may be missing. Still ended
+  by the timeout: a page that goes to the app by a redirect, one in Firefox that
+  keeps asking for something or that a service worker serves, and the page an
+  entry by `link` or `search_engine` starts from.
 - **A flow's step no longer says `ok` for input that Chrome kept from the page
   (F413).** After a link to an app (`tel:`, `zoommtg:`) Chrome asks over the
   page whether to open it. No later click, key, pointer or wheel reached the
   tab, nor the page a `goto` brought there, and every step said `ok`. Such a
-  step fails now and says that the question may be in the way; the click on
-  the link itself is `ok`. What comes after such a link goes into a flow of
-  its own, which gets a fresh tab. Only a flow whose page opened such a link
-  is checked, and a site sees nothing else than before.
+  step fails now and says that the question may be in the way; the click on the
+  link itself is `ok`. What comes after such a link goes into a flow of its own,
+  which gets a fresh tab. Only a flow whose page opened such a link is checked,
+  and a site sees no difference.
 - **A flow that ran is not run a second time when the server stops while
   what it came to is written down (F374).** Its steps were ended one by one,
   the first of them without the flow's request: a server that stopped, or a
@@ -575,38 +577,40 @@ version's date is the day, in UTC, its tag was made.
   address has more than 8192 characters.
 - **A site whose tab had such a long address counts as read (F414).** Nobody
   knew which site it was, so the persona could go on as the one that asks for
-  that site's `robots.txt`. The words in `opened_tabs` end on the tab's origin
-  now, as in `an address of more than 8192 characters at https://ads.example`,
-  and the API's description says so (F415). Contract 1.17.0: with an older
-  sidecar such a site is still not counted. Upgrade the sidecars with Kage.
+  that site's `robots.txt`: one address then asked for the file and read pages
+  as a visitor. The words in `opened_tabs` end on the tab's origin now, as in
+  `an address of more than 8192 characters at https://ads.example`, and the
+  API's description says so (F415). Contract 1.17.0: with an older sidecar such
+  a site is still not counted. Upgrade the sidecars with Kage.
 - **In Firefox a file that breaks off ends its request soon after (F389).** A
   visit whose file the site hung up on waited out the request's time and
   ended as `timeout`. It ends as `navigation_failed` now, as in Chrome. A
   file that only pauses is waited for as before. While another file is
   under way it stays `timeout`.
-- **A window that opens in the middle of a typed text no longer takes
-  letters of it unnoticed in Firefox (F282).** Kage presses no key from
-  when the window is made until the page has the keys again, and types on
-  from the first key the page was not given. What it was given is read from
-  the browser's own count of its events and from the field. Where nobody
-  can tell which that is, or an accent was lost, the step fails with
-  `something came in front of the page as the text was typed`; it said `ok`
-  before.
+- **A window or a tab that opens in the middle of a typed text no longer takes
+  letters of it unnoticed in Firefox (F282).** Kage presses no key from when the
+  window is made until the page has the keys again, and types on from the first
+  key the page was not given. What it was given is read from the browser's own
+  count of its events and from the field. Where nobody can tell which that is,
+  or an accent was lost, the step fails with `something came in front of the
+  page as the text was typed` and the reason; it said `ok` before.
 - **A tab that opens and closes itself at once no longer takes a letter of a
   typed text unnoticed in Firefox (F382).** It was gone before Kage looked,
   the letter of that moment was missing and the step said `ok`. Kage counts
   such a tab as something that came in front, as it does a window, and types
   the letter again or fails the step.
-- **A tab or a window that opens in the middle of a typed text no longer
-  takes a letter of it unnoticed in Chrome (F357, F372).** About one such text
-  in ten lost a letter, or kept the sign of an accent alone (`a´bcd`), and the
-  step said `ok`. Kage now types on from the lost key if the page did not hear
-  it. **Otherwise the step fails** with `something came in front of the page
-  as the text was typed` and the reason. In Chrome it always does so for a
-  field in a frame of another site when something opened during the text, and
-  nearly always for a letter whose own `keydown` opened a window (spec §10.5).
-  A text during which nothing opened never fails for it. Its end may take up
-  to 0.25 s longer: in such a frame, or where `Enter` leads to a slow page.
+- **A tab or a window that opens in the middle of a typed text no longer takes a
+  letter of it unnoticed in Chrome (F357, F372).** About one such text in ten
+  lost a letter, or kept the sign of an accent alone (`a´bcd`), and the step
+  said `ok`. Kage now types on from the lost key if the page got no `keydown`
+  for it either. **Otherwise the step fails** with `something came in front of
+  the page as the text was typed` and the reason. In Chrome it always does so
+  for a field in a frame of another site when something opened during the text,
+  and nearly always for a letter whose own `keydown` opened a window (spec
+  §10.5). One case still says `ok`: an `Enter` whose own `keydown` opens a
+  window may not send the form. A text during which nothing opened never fails
+  for any of this. Its end may take up to 0.25 s longer: in such a frame, or
+  where `Enter` leads to a slow page.
 - **Level 1 sends a complete `ClientHello` when it returns to a site.** It
   resumes sessions of TLS 1.3 that are still valid, and no others: a site
   with TLS 1.2, or one whose session has expired, gets the hello of a first
@@ -825,23 +829,26 @@ version's date is the day, in UTC, its tag was made.
   it was to begin held one of the site's seats. The trial, the page and the
   time go back now, and the seat is free unless a session holds it. Such an
   attempt is still a failure, and spends a retry as before.
-- **A click on an element one or two pixels high or wide lands on it (F426).**
-  It could land on the pixel beside it: the step said `ok`, and the page heard
-  a click on something else. A click on any larger element lands where it did.
-- **Nor does an attempt at level 1 whose client was not made (F439).** Where
-  the persona's proxy cannot be used, it has lost its http path or its
-  cookies cannot be read, the site is asked nothing at level 1 either, and
-  the attempt was booked as if it had been. It gives back the same now.
+- **Nor does an attempt at level 1 that failed before it could ask the site
+  (F439).** Where the persona's proxy cannot be used, it has lost its http path,
+  or its cookies cannot be read though the database answers, the site is asked
+  nothing at level 1 either, and the attempt was booked as if it had been. It
+  gives back the same now.
 - **Nor does one at level 1 whose proxy refused the login (F450).** When the
   provider's proxy answers `407` to the tunnel for an `https` page, nothing
-  reached the site. The trial of a paused site, the page of the persona's day
-  and the time it last asked there go back. The attempt is `proxy_failed` and
+  reached the site. It gives back the same. The attempt is `proxy_failed` and
   retried as before.
 - **Nor does one whose proxy could not be connected to, or may no longer be
   used; and a browser's page counts as level 1's does (F459).** An attempt at
   level 2 or 3 gives the same back when the tunnel to its own `https` page
   fails in one of these ways, unless something else of its browser may have
   reached a site meanwhile.
+- **A trial that could not be booked is no page either (F460).** Where the
+  store failed between the two writes, a request that never left stayed a page
+  of the persona's day on the site. They are one transaction now.
+- **A click on an element one or two pixels high or wide lands on it (F426).**
+  It could land on the pixel beside it: the step said `ok`, and the page heard
+  a click on something else. A click on any larger element lands where it did.
 - **A trial of a paused site that is given back is only its own (F440).** A
   request that held the trial for longer than
   `scheduler.breaker_trial_timeout` (10 min) and then gave it back ended the
@@ -851,9 +858,6 @@ version's date is the day, in UTC, its tag was made.
   (F451).** Each could choose a request as the trial at the same moment, and
   both went. The one that comes second is refused `domain_paused` now, with
   the moment to ask again, and a job's item waits for it.
-- **A trial that could not be booked is no page either (F460).** Where the
-  store failed between the two writes, a request that never left stayed a page
-  of the persona's day on the site. They are one transaction now.
 
 ## [2.2.0] - 2026-12-23
 
