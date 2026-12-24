@@ -90,8 +90,7 @@ The fontconfig file is the build's own for the claimed system with two
 changes: the font directory is absolute, and for Windows and macOS claims
 hinting is off, because those systems lay text out with the fonts'
 fractional advances and whole-pixel advances are FreeType's signature. Not
-verified against a real Windows Firefox: that comparison belongs to the
-Windows engine-host milestone (follow-up F14 of the plan).
+verified against a real Windows Firefox, since Kage has no Windows machine.
 
 More settings differ from the launcher's or the build's defaults, each
 for a measured reason: no addon is loaded; `history.length` and the size

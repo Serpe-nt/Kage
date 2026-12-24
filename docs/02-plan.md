@@ -291,8 +291,9 @@ Follow-ups:
   Chrome still picks the namespace sandbox. The bit was dropped with the
   container checklist already; the smoke test now shows the namespace
   itself, by the user map of each renderer.
-- **F14 (candidate milestone after M5):** a Windows engine host running the
-  same sidecar for common and coherent Chrome personas (risk R3).
+- **F14 (dropped by the owner on 2026-12-24):** a Windows engine host running
+  the same sidecar for common and coherent Chrome personas (risk R3). Kage is
+  an API that is hosted in containers; it takes no PC of its own.
 - **F15 (M6):** read `engines.chromium.allow_cross_os_claims` on the Rust
   side when generating personas; apply the §6.1 mix.
 - **F16 (M6, kage-proxy):** D31 keeps `auto_replace_invalid_proxies` on;
@@ -3780,8 +3781,9 @@ every F number on 2026-12-21 corrected it:
   - `kage job list`;
   - the job's items read in one query.
 - **F205:** plain `http://` keeps leaving as it does. Closed as decided.
-- **F14:** a milestone of its own, written now with ADR 0020 and D58 and
-  built when a Windows host exists.
+- **F14:** a milestone of its own, to be built when a Windows host exists.
+  Dropped on 2026-12-24: Kage is hosted in containers. ADR 0020 and D58, kept
+  for it, stay unused.
 - **F63:** the official `camoufox` launcher as a second generator, behind a
   setting (ADR 0019, D57).
 - **F25:** the spread of processor counts is documented, not sized away.
@@ -3882,7 +3884,6 @@ every F number on 2026-12-21 corrected it:
    - Jobs and the store: F388 with F395 and what is left of F336; F396; F455.
    - What the release review leaves: F315, F334 and F340's paper.
    - Beside it: F313, F421, F428 and F445.
-   - F14's plan and its ADR, as documents.
    - F64: the hand types an address as a person does (the owner, 2026-12-24).
    - F62: `maxTouchPoints` and the macOS colour gamut, for stored personas too
      (the owner, 2026-12-24).

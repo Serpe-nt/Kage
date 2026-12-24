@@ -346,8 +346,8 @@ persona has it ask for a site's files itself (it is its own scout).
    configuration but is not in the default: its fonts are Tor Browser's
    bundle, not a Linux desktop's (`docs/runbooks/engine-firefox.md`).
    The mix is configuration, and `kage persona list` reports the actual
-   pool distribution. A common and coherent Chrome-on-Windows persona needs
-   a real Windows engine host (risk R3), a candidate milestone after M5.
+   pool distribution. A coherent Chrome-on-Windows persona would need a real
+   Windows machine. Kage runs in containers and has none (risk R3).
 3. **Fingerprint.** Kage draws a screen class from a seeded table per
    engine and system (`kage_core::persona::screen`, version in
    `tables_version`) and asks for it by exact bounds: the generators' own
@@ -6662,7 +6662,7 @@ tag `latest` names the highest version (ADR 0025).
 |---|---|---|
 | R1 | Camoufox and camoufox-js are labeled not production-stable; releases lag Firefox. | Firefox engine isolated behind the contract; Python fallback documented; persona mix can be set to 100 % chromium by config. |
 | R2 | patchright and camoufox-js need different playwright-core versions. | Separate pnpm packages with their own pins; never hoist. |
-| R3 | Chromium on Linux claiming Windows via injection may be caught on Client Hints coherence. | Self-test gate (§6.2); `allow_cross_os_claims` switch; future option: run the chromium engine on a real Windows host. |
+| R3 | Chromium on Linux claiming Windows via injection may be caught on Client Hints coherence. | Self-test gate (§6.2); `allow_cross_os_claims` switch. A Chrome persona claims the Linux it runs on (ADR 0009); a Windows machine beside the containers was considered and dropped (F14). |
 | R4 | 20 IPs is a small pool; a few burns stall everything. | Conservative pacing, per-domain cooldowns, breaker, replacement budget, alerting at 25 % pool unavailable. |
 | R5 | Vendors change checks weekly. | Signatures as data, nightly live suite, score history, fast pin bumps. |
 | R6 | BoringSSL build fragility and OpenSSL conflicts. | CI check that no `openssl-sys` is linked; builder image pinned. |
