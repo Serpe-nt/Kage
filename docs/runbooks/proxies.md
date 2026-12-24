@@ -94,9 +94,8 @@ is overloaded now. The attempt is the target's failed connection
 (`connection_failed`, `navigation_failed` for a browser's page) with a
 server error's courtesy, as a tunnel that opened and broke is: tried
 again by another persona within `max_retries`, nothing reported to the
-pool, counted in the site's row of server errors (three in a row pause
-the site), and, for the scout asking for the site's `robots.txt`, a file
-kept as unreachable for `robots.error_ttl` (QA round four's guard-03).
+pool, and counted in the site's row of server errors (three in a row
+pause the site; QA round four's guard-03).
 The forwarder logs it at `info`:
 
     the proxy could not reach the target of a tunnel  proxy=<id> host=<target host> port=443 status=502
@@ -345,8 +344,7 @@ address the lookup places elsewhere. To resolve it:
 A declared entry without a country carries no persona and never reads any
 site as a person, so level 0 prefers it: a site whose plain traffic has no
 exit yet gets one of the usable plain exits (a draw seeded by the site, kept
-for the site from then on), and robots.txt and sitemaps at level 0 go the
-same way. Only when the pool has none does a site's level 0 leave by its
+for the site from then on), and sitemaps at level 0 go the same way. Only when the pool has none does a site's level 0 leave by its
 scout's address (spec §25). While a site's plain exit cannot carry traffic
 its level 0 waits or is refused (`plain_exit_unavailable`), never sent from
 another address. An operator who wants level 0 at scale dedicates a few
@@ -363,8 +361,7 @@ reason `known_as_plain_exit`, a session for the site is
 session_persona_conflict` (`egress.plain_exit`). The persona is not the
 site's scout either, so in a pool without another plain exit such a site
 needs two other personas, one to scout and one to read: with one, level 0
-of it answers `plain_exit_unavailable`, and its pages cannot be had at any
-level where the policy enforces `robots.txt`. Every other site is read as
+of it answers `plain_exit_unavailable`. Every other site is read as
 usual. The event `plain_exit_released` says how many sites chose another
 exit; `kept_from` of the proxy in `GET /v1/admin/proxies`, and
 `kage persona show`, name the sites the persona never reads.
@@ -744,7 +741,7 @@ health traffic ever goes to a target site.
 ## What leaves from the host's own address
 
 Under `egress.mode: proxies` (the default) no request to a site does: no
-page, asset, `robots.txt`, sitemap or redirect, at any level. These are the
+page, asset, sitemap or redirect, at any level. These are the
 only requests to **outside services** that do, and the list is closed: it
 grows only by the owner's word ([ADR 0023](../adr/0023-what-leaves-from-the-hosts-own-address.md)).
 

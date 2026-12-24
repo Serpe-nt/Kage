@@ -34,17 +34,12 @@ it (`invalid_url`).
 | `--output FILE` | Write the document there. Whether the file can be written is checked before a site is asked; the result is shown before the file is written, so a write that fails still leaves what was fetched on the screen. In the `kage` container the root file system is read-only: name a file on a volume. |
 | `--extract` | Also read what the page says from the document that was fetched (`docs/runbooks/api.md`, "What a page says"): the title, the words of the main content and the links in a sentence, everything under `extract` with `--json`. Nothing is extracted from a page that was not fetched or from a response that is no HTML document. |
 | `--cache-ttl 10m` | For how long the result may be answered from the response cache; `0s` is never; left out, the site's policy decides (`cache.ttl`). Longer than results of the site are served for is refused, not cut. |
-| `--robots policy\|report\|enforce\|ignore` | What to do about the site's `robots.txt`. More care than the policy takes may be asked for, never less: `enforce` where the policy never asks for the file, and `report` or `ignore` where it enforces it, are refused before anything starts. |
 
-What the three return is shown like everything else. `robots.txt:` says
-what the site's file says of the address (`allowed` or `disallowed`, the
-rule that decided, a `Crawl-delay`, and which address it is about when a
-redirect led to it), or `not asked for` when the command
-named `--robots` and the policy leaves the file alone. `cache:` says
+What the two return is shown like everything else. `cache:` says
 whether the answer came from the cache and when its page was fetched, or
 that the page was fetched now and is kept. `extract:` is the sentence
-above. With `--json` they are `robots`, `cached`, `cached_at`,
-`cache_ttl_s` and `extract`.
+above. With `--json` they are `cached`, `cached_at`, `cache_ttl_s` and
+`extract`.
 
 The cache of the command line is its own: no API key is answered from an
 entry the command wrote, and the command is answered from no key's. A
@@ -54,7 +49,7 @@ the cache can only return what was stored: `--output` then writes the
 stored document, and the answer has no attempt and relayed nothing.
 `--extract`, `--level`, `--persona` and `--engine` are part of an entry's
 key (a page fetched at one level never answers a request at another); the
-timeout, the retries, the pacing and `--robots` are not. Entries of 1.x
+timeout, the retries and the pacing are not. Entries of 1.x
 are never served, nor are those of 2.2 or older after an upgrade to the
 release after it: the key is at version 4 there.
 
@@ -86,12 +81,11 @@ The outcome is `provider_error` and the reason says why:
 | `bandwidth_exhausted` | The bandwidth budget of the term is used up and `bandwidth.hard_stop` is on. | Below. |
 | `domain_paused` | The domain's circuit breaker is open; the answer names when to ask again. | Below. |
 | `no_persona` | No persona can serve the request: none is ready, none matches the engines and countries of the policy and the request, or none has an http path for level 1 (level 1 where every persona that matches is browser-only ends with `level_unavailable` instead). When one would match but none is ready (every proxy in backoff, the personas cooling), `retry_at` is the moment the first backoff of such a persona's proxy ends, else a minute on when nobody knows (a warm-up, a proxy held by a suspected outage), and a job's page waits instead of failing (F107, F156). A `POST /v1/fetch` is also told so at once when every persona that may read for it cools on the site or has reached its daily cap there until after `scheduler.sync_wall_time`: `retry_at` is when the first of them may read again, and no page was asked of the site (F285). A job's retry that may not have the personas that tried its page waits for one of them to end its visit (the site's one visitor under `domain_concurrency: 1`), which the site's other pages of the job make longer: it waits by itself, the site's other pages go on to that visitor, and it is asked again early when a page of the site, in a crawl of the retry's own place, says the visit may be over (a persona that did not try the retry read it successfully, or one that tried it was blocked on it or failed at its proxy, in that page's attempts since it was last sent). A page that stopped at a redirect to a site its persona scouts (`redirect_scout`) waits by itself too. A job that keeps its site busy past its `deadline` fails the retry `expired: …` (F240). | `kage persona list`, `kage proxy list`. Send work that may wait as a job. |
-| `session_persona_conflict` | The persona of the request's session is the `robots.txt` scout of a site the request reaches: it became it after the request was accepted, or a redirect at level 1 led to its site. Or a redirect led to a site that knows the persona's address as a plain exit ([proxies.md](proxies.md#plain-exits)). It reads nothing there, and nothing was asked of that site. After a redirect the request's own address had been asked, with its `body` where it had one. A waiting `POST /v1/fetch` answers `409 session_persona_conflict` (`robots.scout`, or `egress.plain_exit`) instead; a job's item has it as its `error`. | Open another session for the site, with its `domain`. |
+| `session_persona_conflict` | The persona of the request's session is the scout of a site the request reaches ([api.md](api.md#a-sites-scout)): it became it after the request was accepted, or a redirect at level 1 led to its site. Or a redirect led to a site that knows the persona's address as a plain exit ([proxies.md](proxies.md#plain-exits)). It reads nothing there, and nothing was asked of that site. After a redirect the request's own address had been asked, with its `body` where it had one. A waiting `POST /v1/fetch` answers `409 session_persona_conflict` (`site.scout`, or `egress.plain_exit`) instead; a job's item has it as its `error`. | Open another session for the site, with its `domain`. |
 | `plain_exit_unavailable` | Level 0 under the pool: the site's one plain exit (one of the pool's own plain exits, else its scout's proxy) cannot carry traffic now, or nobody may scout the site. Nothing is sent from another address; `retry_at` says when to ask again, and a job's page waits. | [levels-and-egress.md](levels-and-egress.md#under-the-pool-egressmode-proxies). |
 | `server_errors` | The site paused itself: server errors in a row (its own 5xx and timeouts, at any level, §8.3) started the domain's pause, and the pause ends after the request would have waited (a job: after its item's wait). `retry_at` (a job's `paused.until`) is the end of the pause. Nothing of Kage's is wrong. | Wait, or look at the site. Nothing to change in `kage persona list` or in `policies/domains.yaml`. |
 | `level_unavailable` | Level 1, and every persona that may serve the request (the one it is pinned to, or each one of the engines and countries it allows) is browser-only: a Chrome persona, since Chrome 155 has no verified http profile (ADR 0017). Never asked again: waiting changes nothing. | Allow a Firefox persona, or name level 2 or 3. |
 | `known_as_plain_exit` | The site knows the address of every persona that may serve the request as a plain exit: it served the site at level 0 before its entry was given a country, or another exit at the same address did at any time, and no persona on it ever reads the site. Never asked again: waiting changes nothing. | Add a proxy with an address of its own, or allow the engines and countries of another persona. [proxies.md](proxies.md#plain-exits). |
-| `crawl_delay` | Level 0 keeps to the `Crawl-delay` of the site's enforced `robots.txt`, and the next page of the site may start only after the request would have waited. `retry_at` is when it may. | Nothing to fix: the site asks for it. |
 | `shutting_down` | The server is stopping: the request waited for a persona when the signal came, and nothing was asked of the site. | Ask again when it is back. |
 
 A result that is `ok` can carry one reason: `download`, a page the
@@ -127,17 +121,15 @@ An attempt can end with a reason too, when it was not the site that
 ended it: `proxy_failed`, `proxy_refused`, `forwarder_refused`,
 `too_many_redirects`, `cors_refused` (a `fetch` or `xhr` the site does not
 let its page send to another origin: not tried again), `redirect_denied`,
-`robots_unavailable` (an
-attempt of level 0 or 1 that stopped at a redirect until the other site's
-`robots.txt` is known), `redirect_scout` (an attempt of level 1 that
+`redirect_scout` (an attempt of level 1 that
 stopped at a redirect to a site whose scout its persona is: another
 persona makes it), `tab_closed`, `browser_ended` and `flow_interrupted` (a
 flow whose tab went away before it was done, `docs/runbooks/api.md`),
 `answer_too_large` (a browser captured more than the 128 MiB Kage reads of
 it: not tried again, `docs/runbooks/api.md` says what to ask for less of),
-`timeout`, and `interrupted`. Neither of the last two redirect reasons
-spends a retry, and neither is the trial of a half-open breaker: the site's answer, a redirect, says nothing of its
-health. A `POST` stopped either way is never sent again: it ends with
+`timeout`, and `interrupted`. `redirect_scout` spends no retry, and is not
+the trial of a half-open breaker: the site's answer, a redirect, says nothing of its
+health. A `POST` stopped so is never sent again: it ends with
 that reason, and its caller sends it. `proxy_failed`
 counts nothing against the site: no pause after server errors, no
 breaker. A browser reports a plain `http://` page whose proxy is down as
@@ -189,11 +181,11 @@ that keeps coming is a bug or a client that kept an old credential.
 is kept.
 
 A browser follows a redirect before anybody can say where it leads. When
-it takes a persona to a page of a site whose `robots.txt` scout that
+it takes a persona to a page of a site whose scout that
 persona is, in a flow too, the persona has read the site and is its scout
-no more (D46): the scheduler logs it at `warn` ("a redirect led a site's
+no more: the scheduler logs it at `warn` ("a redirect led a site's
 scout to one of its pages"), with the site and the persona, and the
-site's next file is asked for by a scout chosen then. Where the site's level 0 traffic leaves
+site gets another scout when it needs one. Where the site's level 0 traffic leaves
 by its scout's proxy (spec §25), it leaves by the new one's from then on.
 A few such lines are the web as it is; many for one site mean that its
 pages redirect to another site of the same owner, which then wants a
@@ -205,7 +197,7 @@ redirect's hop, each page a script, a `meta` refresh or a form sent the
 tab to, and the one the page was read from. An address a page's script
 only wrote into the address bar (`history.pushState`) asked for nothing
 and is not judged, with two exceptions, where a single-page site that
-moves its address to a disallowed path is refused: a list that was
+moves its address to a path the crawl denies is refused: a list that was
 cut (`documents_truncated`: more than 64 documents, an address of more
 than 8192 characters, a page that did not say which document it is, or one
 that moved on while it was read) may leave that address out (a page that
@@ -216,7 +208,7 @@ page that is taken up again is judged by the address its last attempt
 stored, which does not say who wrote it. An address the tab was sent to
 and that never answered (`documents_unanswered`: still under way, broken
 off by the page, or a host that refused the connection) is judged by
-`deny` and a `robots.txt` that is held, and its file is not asked for. A
+`deny` too. A
 crawl whose log says at `debug` that a page "is not gone back to" typed
 the next address: going back would have asked the site for one that may
 not be read. It types the next address as well after a page that took a
@@ -271,18 +263,6 @@ while one is open and no time when none is.
 The log says what happened: `the server stops: the pages that are being
 read are finished first` with their number, and a warning with the number
 that was cut.
-
-A fetch can also end as `robots_denied`: the site's policy enforces its
-`robots.txt` (`docs/runbooks/api.md`, "robots.txt"). It has no attempt,
-unless a redirect led to the address: then `robots.url` and `final_url`
-name it, and a browser's page was read and dropped.
-
-| Reason | Meaning | What to do |
-|---|---|---|
-| none | A rule of the file disallows the address; `robots.matched_rule` names it. | Nothing: the site said no. |
-| `robots_unavailable` | The file could not be had (a server error, a timeout, a block of the scout), so nothing of the origin is fetched; `retry_at` says when it is asked for again (`robots.error_ttl`, 1 h, for a file kept as unreachable; a minute when nobody could ask for it, the proxy or the sidecar having failed first). A job's pages of the site wait for it. With attempts and no `retry_at`, and at once for a job's page too, where the request's redirects led to more than the five files it asks for ([api.md](api.md)): those five are known by then. | Wait, or look at the scout's attempts in the log (`a robots.txt was asked for`). Past the five files, send the request again, or ask for the final address. |
-| `robots_no_scout` | Nobody can ask for the file: every persona that could has read the site within `robots.scout_quarantine`, or there is only one. Sessions alone never bring it about where the policy says `enforce`: the site has its scout before a session for it takes a persona, and takes one from a session when nobody else is left (that session is then `409 session_persona_conflict`, `robots.scout`; open another). Where the policy says `report` and only the request asked for `enforce`, a persona in a session for the site does not ask for a fetch at level 1 to 3: a persona is taken out of a caller's session only for a site whose policy says `enforce`, for level 0 without plain exits of the pool's own, or by the operator, never for another request's own `enforce`. | Add a persona, or set `robots: report` for the site; under `report`, end the sessions, leave the request's `robots` out, or set `robots: enforce` for the site. |
-| `robots_enforced`, `robots_ignored` | The request's `robots` and the policy cannot both be had. Seen where a redirect led to a site with another policy (`final_url` names the address), and in a job whose site's policy changed after it was accepted; the API refuses any other such request at once. | Leave `robots` out of the request, or send the job again. |
 
 ## Upgrading Kage
 
@@ -483,8 +463,7 @@ What follows is a persona's pace, at levels 1 to 3. A request at level 0
 has no persona and waits only for the site's own limits: its concurrency
 and requests per minute, the breaker's pause (until the pause's end, which
 its refusal names as `retry_at`; never for the trial that follows, F126),
-the pause after server errors and, where the site's `robots.txt` is
-enforced, its `Crawl-delay` between two pages of the plain client. While
+and the pause after server errors. While
 a suspected outage of the pool holds the site's plain exit (spec §7.3), it
 waits for that exit (`plain_exit_unavailable` with `retry_at`, F193).
 

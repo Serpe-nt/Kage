@@ -27,6 +27,25 @@ version's date is the day, in UTC, its tag was made.
   `capture_notes` and its behavior's `consent`; `opened_tabs` of a flow's
   step; `attempts` of a self-test's page; the settings lists of `consent`;
   and `generator` of a persona to generate, which Firefox needs by name.
+- **Kage reads no `robots.txt` any more (D64).** No person's browser asks for
+  the file, so the request marked the address that made it. Everything about
+  it is gone, and each name is refused like any unknown one: `robots` in a
+  request, in an item or the `defaults` of a job and in
+  `policies/domains.yaml`, the section `robots:` of `kage.yaml`
+  (`KAGE__ROBOTS__*`) and `kage fetch --robots`. A result has no `robots`,
+  the outcome `robots_denied` and the codes and reasons `robots_enforced`,
+  `robots_ignored`, `robots_unavailable`, `robots_no_scout` and
+  `crawl_delay` do not exist, nor do `kage_robots_requests_total` and
+  `kage_robots_denied_total`. **A site whose policy said `robots: enforce` is
+  read without regard to its file**: keeping to a site's rules is yours now,
+  with a crawl's `allow` and `deny` and with what you ask for.
+- **A crawl looks for sitemaps at `/sitemap.xml` only**, and at what an index
+  there names. One that only a `robots.txt` named is not found: give its
+  pages as `seeds`.
+- **`robots.scout_quarantine` is `egress.scout_quarantine`**, and the
+  constraint of a `409 session_persona_conflict` that was `robots.scout` is
+  `site.scout`.
+- The Grafana dashboard `kage-cache-robots` is `kage-cache`.
 
 ### Added
 
@@ -400,8 +419,7 @@ version's date is the day, in UTC, its tag was made.
   with such a page can take many restarts: the log names the job each time,
   and it can be cancelled. A page that only panicked inside Kage was asked for
   every half minute too; it fails with `internal` after one try now, and its
-  job goes on. A `robots.txt` that panics counts as unreachable for
-  `robots.error_ttl`, as one answered with a 503 does (F456). Jobs given back
+  job goes on (F456). Jobs given back
   by a stop or a wait do not count. Jobs that were running beside the one that
   took the server down do, and after four in a row each is worked apart from
   the others, so that only the one at fault is ended (F449). Migration 0031
@@ -412,9 +430,6 @@ version's date is the day, in UTC, its tag was made.
   version wrote, or that was changed by hand, failed the whole claim, and the
   jobs claimed with it stood still for a lease and counted a lost worker. They
   are worked now, and the log names the row.
-- **A stored `robots.txt` that cannot be read is asked for again (F471).** One
-  that an older version had stored, and whose reading fails, kept every page of
-  its origin from being read until its row was deleted.
 - **A crawl's sitemap that has to wait is counted once (F468).** Each try of
   one whose site was paused, or whose scout was busy, was charged to the key's
   pages of the day, though the site was asked once.
@@ -604,9 +619,8 @@ version's date is the day, in UTC, its tag was made.
   (F293).** `opened_tabs` says in words that such a tab was opened, where its
   address has more than 8192 characters.
 - **A site whose tab had such a long address counts as read (F414).** Nobody
-  knew which site it was, so the persona could go on as the one that asks for
-  that site's `robots.txt`: one address then asked for the file and read pages
-  as a visitor. The words in `opened_tabs` end on the tab's origin now, as in
+  knew which site it was, so the persona could go on as that site's scout: one
+  address then asked for its sitemaps and read pages as a visitor. The words in `opened_tabs` end on the tab's origin now, as in
   `an address of more than 8192 characters at https://ads.example`, and the
   API's description says so (F415).
 - **In Firefox a file that breaks off ends its request soon after (F389).** A
@@ -658,10 +672,6 @@ version's date is the day, in UTC, its tag was made.
   with one jar does, and a cookie that became `Secure` at level 1, or no
   longer is, reaches the browser before the next page over http too (spec
   §6.4).
-- **A `304` to the first request for a robots.txt is asked about once more
-  (F90).** With nothing kept that the `304` could be about, a plain client
-  (level 0) asks again with `Cache-Control: no-cache`; before, the file was
-  "unreachable" for an hour at once. A second `304` still is.
 - **A page that was cut is no longer judged by the text it lost (F88).**
   A page whose first part, up to `max_body_bytes`, holds little or no
   text was judged a blank page, a captcha wall or a consent wall, which
@@ -733,11 +743,10 @@ version's date is the day, in UTC, its tag was made.
 - **A card is drawn that fits the processor of a new Firefox persona
   (F303).** The same seed may give a new persona another card than before,
   and everything else as before. Personas that exist stay as they are.
-- **Five log lines of the server name an address by its origin only
+- **Four log lines of the server name an address by its origin only
   (F318).** They wrote it whole, with a path and query that may hold a
   token: what the SSRF guard refuses of a browser's page, its redirects
-  and a flow's pages, and at `debug` a page of a crawl that `robots.txt`
-  disallows.
+  and a flow's pages.
 - **A sidecar that refuses an import whole no longer costs level 1's new
   cookies.** When a sidecar answered `invalid_request` to the cookies level 1
   hands over, Kage took them for sent, and a cookie the browser had never held
