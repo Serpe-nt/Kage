@@ -19,6 +19,9 @@
  * serializers, which see only the top level: a request is its method and
  * path (never its headers, which hold the shared secret), an answer its
  * status, an error its type, message and stack.
+ *
+ * An address is named by its origin only, as in Kage's own lines, wherever
+ * in a line it stands ({@link originsOnly}).
  */
 import { stdSerializers, type LoggerOptions } from 'pino';
 
@@ -40,6 +43,63 @@ function serialized(key: string, value: unknown): unknown {
     return { status: (value as { statusCode?: unknown }).statusCode };
   }
   return value;
+}
+
+/** How an address begins, wherever it stands in a text. */
+const ADDRESS = /(?:https?|wss?):\/\//giu;
+
+/** What may follow an address in a sentence and is kept, three at most: `(https://…),`. */
+const AFTER = ')],.;:\'"';
+
+/** The white space JSON writes as an escape: `\n`, `\r`, `\t`. */
+const ESCAPED_SPACE = 'nrt';
+
+/** The origin of an address, as it stands in JSON; a word where it has none. */
+function originOf(address: string): string {
+  try {
+    // A host may hold a quote, given as `%22`.
+    return JSON.stringify(new URL(address).origin).slice(1, -1);
+  } catch {
+    return '(an address)';
+  }
+}
+
+/**
+ * A line, written as JSON, with every address in it cut to its origin. An
+ * address goes on until white space or the end of its string: a quote in it
+ * does not end it, since what follows may be its query. It is looked for by
+ * hand, in one pass: a page chooses how long its address is.
+ */
+export function originsOnly(json: string): string {
+  let written = '';
+  let from = 0;
+  for (const { index } of json.matchAll(ADDRESS)) {
+    if (index < from) {
+      // Part of the address before it.
+      continue;
+    }
+    let end = index;
+    for (; end < json.length; end += 1) {
+      const next = json.charAt(end);
+      if (next === '\\' && !ESCAPED_SPACE.includes(json.charAt(end + 1))) {
+        end += 1;
+      } else if (next === '\\' || next === '"' || next <= ' ') {
+        break;
+      }
+    }
+    let last = end;
+    for (let kept = 0; kept < 3 && AFTER.includes(json.charAt(last - 1)); kept += 1) {
+      if (json.charAt(last - 1) === ']' && json.slice(index, last).includes('[')) {
+        // The end of its own host, `https://[::1]`.
+        break;
+      }
+      // A quote goes with the backslash before it.
+      last -= json.charAt(last - 1) === '"' ? 2 : 1;
+    }
+    written += json.slice(from, index) + originOf(json.slice(index, last)) + json.slice(last, end);
+    from = end;
+  }
+  return written + json.slice(from);
 }
 
 /** The ids of the span a line was written in, which stay at the top. */
@@ -101,6 +161,7 @@ export function lineShape(): Pick<LoggerOptions, 'timestamp' | 'formatters' | 'h
         }
         method.apply(this, args);
       },
+      streamWrite: originsOnly,
     },
   };
 }
@@ -114,9 +175,11 @@ export function line(
   fields: Readonly<Record<string, unknown>>,
   message: string,
 ): string {
-  return JSON.stringify({
-    level,
-    timestamp: new Date().toISOString(),
-    ...shapeFields({ ...fields, message }),
-  });
+  return originsOnly(
+    JSON.stringify({
+      level,
+      timestamp: new Date().toISOString(),
+      ...shapeFields({ ...fields, message }),
+    }),
+  );
 }

@@ -42,8 +42,11 @@ replaced by `[redacted]` (F153): a log may be public (the nightly's is on
 GitHub) and the addresses are the operator's. The full details stay with
 the alert in the store (`health_events`) and are in the log at `debug`. The
 server's lines about a redirect's target and a hop the SSRF guard refuses
-name its origin only, never its
-path or query, at every level (F144, F318).
+name its origin only, never its path or query, at every level (F144, F318).
+A sidecar's lines do so with every `http`, `https`, `ws` and `wss` address,
+also inside an error's message or stack. For a line written inside a fetch,
+its `trace_id` leads to Kage's lines, which name the request's id: the
+address asked for is with the request in the store (`requests.url`).
 
 ## Traces
 
