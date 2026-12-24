@@ -1806,7 +1806,7 @@ when it is Kage's again. `/readyz` lists such a sidecar in
 | `DELETE /v1/contexts/{id}` | close, flush profile |
 | `POST /v1/contexts/{id}/navigate` | url, wait, behavior, capture → page result |
 | `POST /v1/contexts/{id}/flow` | actions[] → NDJSON stream of step results, final page result; one line more, with a permit, when the flow is about to act for the first time (§10.5) |
-| `POST /v1/contexts/{id}/flow/permit` | lets the flow that waits with this permit act, while the context is busy with it; says whether it still waited |
+| `POST /v1/contexts/{id}/flow/permit` | lets the flow that waits with this permit act, while the context is busy with it; says whether it was let, the same each time |
 | `POST /v1/contexts/{id}/state/export` | cookies and storage for an origin |
 | `POST /v1/contexts/{id}/state/import` | cookies for an origin |
 | `POST /v1/contexts/{id}/selftest` | run the detection page set, return findings and score |
@@ -3368,11 +3368,14 @@ the page, the sidecar sends a line with a permit in the flow's answer and
 sends no input. Kage writes `requests.acted_at` in one statement that checks
 the lease of the job, and calls `permit_flow` with the permit, which counts
 for this run of this flow alone; the flow asks no more after that. The
+answer to one permit is the same each time, also once the flow is over. The
 sidecar waits 10 s, or what the step has left where that is less. Then the
 step fails with `flow_not_permitted` and the flow has not acted: nothing is
 booked to the site, and it may be run again. A permit that comes later
-changes nothing, and Kage takes its mark back. Where Kage cannot tell whether
-the permit was taken, the mark stays. A flow in a session asks as any other.
+changes nothing (`taken: false`), and Kage takes back the mark this run set,
+under the same lease. After any other answer, `permit_unknown` and
+`context_not_found` among them, or none, the mark stays: a sidecar may have
+forgotten what it let act. A flow in a session asks as any other.
 
 A flow with the mark ends with the attempt that stopped it. Where it would
 have been tried again but for the mark, the result keeps that attempt's

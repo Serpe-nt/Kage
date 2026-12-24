@@ -2821,14 +2821,15 @@ impl PathExecutor {
         match sidecar.permit_flow(context, permit).await {
             Ok(true) => return,
             Ok(false) => {}
-            Err(error) if error.was_not_done() => {}
+            // Also where the sidecar knows no such permit or context: it may
+            // have forgotten one that it let act.
             Err(error) => {
                 tracing::warn!(request = %job.request, %error, "whether a flow was let act is not known; it counts as having acted");
                 return;
             }
         }
         // It had given up, and sends nothing any more.
-        match requests.unmark_acted(job.request, job.lease).await {
+        match requests.unmark_acted(job.request, job.lease, now).await {
             Ok(()) => acted.store(false, Ordering::Relaxed),
             Err(error) => {
                 tracing::warn!(request = %job.request, %error, "a flow that did not act stays marked as one that did");

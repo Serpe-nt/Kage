@@ -74,6 +74,15 @@ export interface ManagedContext {
   context: EngineContext;
 }
 
+/** What a flow asked to act with, and what became of it (F388). */
+export interface Permit {
+  readonly id: string;
+  /** Whether the flow was let act; `null` while it waits. Said once: neither answer changes. */
+  acts: boolean | null;
+  /** Lets it go on. */
+  readonly go: () => void;
+}
+
 interface Entry extends ManagedContext {
   /** The request it was opened with: needed to restart its browser. Holds the proxy password; never logged. */
   readonly request: OpenContextRequest;
@@ -85,6 +94,8 @@ interface Entry extends ManagedContext {
   /** Settles once the replacement of its browser that runs now ended; `null` while none does. */
   replacing: Promise<void> | null;
   navigations: number;
+  /** The last one a flow of the context asked with; kept once the flow is over, for a caller whose answer was lost. */
+  permit: Permit | null;
 }
 
 /** A canonical form of a value: object keys sorted, so equal requests hash equally. */
@@ -245,6 +256,7 @@ export class ContextManager {
         wanted: false,
         replacing: null,
         navigations: 0,
+        permit: null,
       };
       this.entries.set(entry.id, entry);
       this.byPersona.set(entry.personaId, entry.id);
@@ -329,12 +341,34 @@ export class ContextManager {
   }
 
   /**
-   * Looks for a context, also while an operation runs on it.
+   * Remembers what a flow of a context asks to act with, in place of the one before.
    *
    * @throws {EngineError} `context_not_found`.
    */
-  mustBeOpen(id: string): void {
-    this.entry(id);
+  asksWith(id: string, permit: Permit): void {
+    this.entry(id).permit = permit;
+  }
+
+  /**
+   * Lets the flow that asked with a permit act, also while it runs, unless it
+   * has given up.
+   *
+   * @returns whether it was let act, now or before: the same each time.
+   * @throws {EngineError} `context_not_found`, or `permit_unknown` when it is not the last one of the context.
+   */
+  letAct(id: string, permitId: string): boolean {
+    const { permit } = this.entry(id);
+    if (permit?.id !== permitId) {
+      throw new EngineError(
+        'permit_unknown',
+        `the last flow of context ${id} that asked to act did not ask with this permit`,
+      );
+    }
+    if (permit.acts === null) {
+      permit.acts = true;
+      permit.go();
+    }
+    return permit.acts;
   }
 
   private entry(id: string): Entry {
