@@ -1845,6 +1845,7 @@ async fn written_meanwhile(with_result: bool, taken_up: bool) -> Meanwhile {
             seed: None,
             reason: None,
             patience_ms: None,
+            is_final: false,
         })
         .await
         .unwrap();
@@ -3678,6 +3679,7 @@ fn flow_attempt(
         seed: None,
         reason: None,
         patience_ms: None,
+        is_final: false,
     }
 }
 

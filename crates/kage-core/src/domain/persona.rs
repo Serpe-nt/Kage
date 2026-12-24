@@ -5,7 +5,7 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::{ClaimedOs, CountryCode, Engine};
-use crate::ids::{PersonaId, ProxyId};
+use crate::ids::{AttemptId, PersonaId, ProxyId};
 use crate::macros::string_enum;
 use crate::outcome::Outcome;
 use crate::seed::Seed;
@@ -168,6 +168,11 @@ impl Persona {
 /// How long the window of [`PersonaDomainState::block_count_24h`] is.
 const BLOCK_WINDOW: Duration = Duration::hours(24);
 
+/// How many of the attempts that led a persona to a domain
+/// [`PersonaDomainState::led_by`] names. One is counted a second time within
+/// moments of the first, by another worker of its job.
+const LED_BY_KEPT: usize = 8;
+
 /// What one persona has done on one domain: cooldowns and pacing counters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PersonaDomainState {
@@ -191,6 +196,9 @@ pub struct PersonaDomainState {
     /// When the window of `block_count_24h` began: the first block after
     /// 24 hours without the count moving on.
     pub block_window_started_at: Option<DateTime<Utc>>,
+    /// The last attempts that led the persona here from another site's page
+    /// and were counted for it, newest last (F396).
+    pub led_by: Vec<AttemptId>,
 }
 
 impl PersonaDomainState {
@@ -206,6 +214,7 @@ impl PersonaDomainState {
             last_outcome: None,
             block_count_24h: 0,
             block_window_started_at: None,
+            led_by: Vec::new(),
         }
     }
 
@@ -273,6 +282,24 @@ impl PersonaDomainState {
         self.last_request_at = Some(now);
     }
 
+    /// Counts a page of the domain that `attempt` led the persona to, read
+    /// at `at`, on `day` of the persona's own time zone: once for each
+    /// attempt, whoever counts it and however late (F396). A page of a day
+    /// before the one that is counted now is no page of this one.
+    pub fn record_led(&mut self, attempt: AttemptId, at: DateTime<Utc>, day: NaiveDate) {
+        if self.led_by.contains(&attempt) {
+            return;
+        }
+        let over = (self.led_by.len() + 1).saturating_sub(LED_BY_KEPT);
+        self.led_by.drain(..over);
+        self.led_by.push(attempt);
+        let last = self.last_request_at;
+        if self.counter_day.is_none_or(|counted| counted <= day) {
+            self.record_request(at, day);
+        }
+        self.last_request_at = last.max(Some(at));
+    }
+
     /// Records how an attempt ended. A block counts toward the 24-hour
     /// window and, with a `cooldown`, keeps the persona away from the
     /// domain until it is over; a cooldown already running is never
@@ -307,7 +334,7 @@ mod tests {
 
     use super::{CoolingReason, Geolocation, Persona, PersonaDomainState, PersonaState, Screen};
     use crate::domain::{ClaimedOs, Engine};
-    use crate::ids::{PersonaId, ProxyId};
+    use crate::ids::{AttemptId, PersonaId, ProxyId};
     use crate::macros::test_support::assert_string_enum;
     use crate::outcome::Outcome;
     use crate::persona;
@@ -493,6 +520,38 @@ mod tests {
         assert_eq!(state.requests_on(today), 0);
         // It never asked: it is no reader of the domain (F283).
         assert_eq!(state.last_request_at, None);
+    }
+
+    /// F396: the worker that lost a job counts the page of its attempt after
+    /// the one that took the job over, and after the persona went on.
+    #[test]
+    fn a_page_an_attempt_led_to_is_counted_once_however_late() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 24).unwrap();
+        let yesterday = today.pred_opt().unwrap();
+        let read = Utc::now();
+        let since = read + Duration::minutes(5);
+        let mut state = PersonaDomainState::new(PersonaId::new(), "example.org");
+        let attempt = AttemptId::new();
+        state.record_led(attempt, read, today);
+        state.record_request(since, today);
+        state.record_led(attempt, read, today);
+        assert_eq!(state.requests_on(today), 2);
+        // Another attempt's page is another page, also one read before the
+        // persona's last: when it last asked does not go back.
+        state.record_led(AttemptId::new(), read, today);
+        assert_eq!(state.requests_on(today), 3);
+        assert_eq!(state.last_request_at, Some(since));
+        // Yesterday's page is not one of today's, whose count stays.
+        state.record_led(AttemptId::new(), read - Duration::days(1), yesterday);
+        assert_eq!(state.requests_on(today), 3);
+        assert_eq!(state.last_request_at, Some(since));
+        // Only the last few are kept.
+        for _ in 0..20 {
+            state.record_led(AttemptId::new(), since, today);
+        }
+        assert_eq!(state.requests_on(today), 23);
+        assert_eq!(state.led_by.len(), super::LED_BY_KEPT);
+        assert!(!state.led_by.contains(&attempt));
     }
 
     #[test]

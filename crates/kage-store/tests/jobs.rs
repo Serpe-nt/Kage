@@ -3088,6 +3088,7 @@ async fn a_page_of_items_comes_with_all_that_is_stored_of_their_requests() {
             seed: Some(kage_core::seed::Seed::from_u64(u64::MAX)),
             reason: Some("server_error".to_owned()),
             patience_ms: Some(41_200),
+            is_final: false,
         };
         store.attempts().insert(&attempt).await.unwrap();
     }
@@ -3341,6 +3342,7 @@ async fn what_follows_an_answer_waits_longer_for_a_lock_than_what_comes_before_i
         seed: None,
         reason: None,
         patience_ms: None,
+        is_final: false,
     };
     limits!(PATIENT, store.attempts().insert(&attempt));
     let result_of = |request_id| FetchRecord {

@@ -842,6 +842,7 @@ async fn persona_domain_state_is_upserted_per_persona_and_domain() {
     state.last_outcome = Some(Outcome::Forbidden);
     state.block_count_24h = 1;
     state.block_window_started_at = Some(now());
+    state.led_by = vec![AttemptId::new(), AttemptId::new()];
     states.upsert(&state).await.unwrap();
     assert_eq!(
         states.get(persona.id, "example.org").await.unwrap(),
@@ -1521,6 +1522,7 @@ async fn requests_attempts_and_results_round_trip() {
         seed: None,
         reason: None,
         patience_ms: None,
+        is_final: false,
     };
     let succeeded = Attempt {
         id: AttemptId::new(),
@@ -1540,6 +1542,7 @@ async fn requests_attempts_and_results_round_trip() {
         // patience it had with the page.
         seed: Some(Seed::from_u64(7)),
         patience_ms: Some(41_200),
+        is_final: true,
         ..blocked.clone()
     };
     // Timed out before any response: no status, no final URL.
@@ -3749,6 +3752,7 @@ async fn a_level_zero_attempt_names_its_exit_and_no_persona() {
             seed: None,
             reason: None,
             patience_ms: None,
+            is_final: false,
         };
     let from_host = attempt(1, None, None, Some(Exit::Host));
     let from_pool = attempt(2, None, None, Some(Exit::Pool));

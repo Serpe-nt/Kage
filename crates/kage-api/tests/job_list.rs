@@ -353,6 +353,7 @@ async fn read_item(api: &Api, item: &kage_core::domain::JobItem, key: ApiKeyId) 
                 seed: None,
                 reason: None,
                 patience_ms: Some(1200),
+                is_final: false,
             })
             .await
             .unwrap();
