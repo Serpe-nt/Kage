@@ -6265,7 +6265,10 @@ gzip-compressed on disk.
   trace's ids at the top; both carry the trace id. A proxy is named by its
   id at `info` and above, never by its host, port or exit address, which
   an alert's details in the log have as `[redacted]` (F153); a redirect
-  target a site sent is named by its origin only, at every level.
+  target a site sent is named by its origin only, at every level. A
+  sidecar's line names every address (`http`, `https`, `ws`, `wss`) by its
+  origin only, at every level, in its text, its fields and an error's
+  message and stack alike; what a sidecar answers Kage is not cut.
   `RUST_LOG` and `LOG_LEVEL` reach Kage and the sidecars through the
   shipped compose file.
 - Metrics (Prometheus): `kage_requests_total{domain,level,outcome,vendor}`,
