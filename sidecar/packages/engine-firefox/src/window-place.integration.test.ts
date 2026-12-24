@@ -6,7 +6,7 @@
  * pinned Camoufox build and Xvfb (`just setup-camoufox`) and a user that is
  * not root.
  */
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -19,7 +19,7 @@ import {
   type Engine,
   type FingerprintDocument,
 } from '@kage/engine-core';
-import { startTestProxy } from '@kage/engine-core/testing';
+import { removeTempFolder, startTestProxy } from '@kage/engine-core/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createEngine, generatedOf } from './index.js';
@@ -112,11 +112,14 @@ describe('where the window of a persona is (F298)', { timeout: 180_000 }, () => 
   }, 120_000);
 
   afterAll(async () => {
-    await engine.close();
-    await proxy.stop();
-    server.closeAllConnections();
-    server.close();
-    await rm(root, { recursive: true, force: true });
+    try {
+      await engine.close();
+      await proxy.stop();
+      server.closeAllConnections();
+      server.close();
+    } finally {
+      await removeTempFolder(root);
+    }
   }, 120_000);
 
   const generate = async (
