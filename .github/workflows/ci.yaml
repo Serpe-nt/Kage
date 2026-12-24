@@ -84,10 +84,9 @@ jobs:
           path: target/coverage/
           if-no-files-found: ignore
 
-  # The sidecar's suite runs once, instrumented, in parts: `rest` here and
-  # the engines' parity suites in `node-parity`, most of its time by far
-  # (41 of 45 minutes on 2026-12-20). `node-coverage` judges the parts
-  # together.
+  # The sidecar's suite runs once, instrumented, in parts: `rest` here, and
+  # the engines' parity suites and the print suite in `node-parity`, most of
+  # its time by far. `node-coverage` judges the parts together.
   node:
     name: node
     runs-on: ubuntu-24.04
@@ -127,8 +126,9 @@ jobs:
           overwrite: true
           retention-days: 3
 
-  # The engines' parity suites: real browsers, one at a time, so they are
-  # split over runners and not over a runner's cores. The parts are the
+  # The engines' parity suites and the print suite, by itself as long as the
+  # rest of `rest` (F444): real browsers, one at a time, so they are split
+  # over runners and not over a runner's cores. The parts are the
   # projects of sidecar/vitest.config.ts; scripts/ci-workflow.test.mjs holds
   # this list to them.
   node-parity:
@@ -140,7 +140,7 @@ jobs:
       # One engine's failure says nothing about the other's.
       fail-fast: false
       matrix:
-        part: [parity-firefox-1, parity-firefox-2, parity-chromium-1, parity-chromium-2]
+        part: [parity-firefox-1, parity-firefox-2, parity-chromium-1, parity-chromium-2, print]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

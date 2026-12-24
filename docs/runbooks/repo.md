@@ -157,9 +157,9 @@ queue. Each job calls the same `just` targets a developer runs locally, and
 | `commits` | `scripts/check-conventional-commits.sh` | PR title and commit subjects |
 | `rust` | `fmt-check-rust`, `lint-rust`, `setup-sqlx`, `sqlx-check`, `test-rust` | rustfmt, clippy `-D warnings`, migrations and committed query data, tests |
 | `rust-coverage` | `cov-rust` | the same tests instrumented, a build of its own: 80 % line coverage on the gated crates |
-| `node` | `fmt-check-node`, `lint-node`, `lint-observability`, `lint-docs`, `lint-scripts`, `test-scripts`, `contract-check`, `test-api-client`, `test-node-part rest` | prettier, tsc, eslint, the dashboards and alert rules (promtool), the README's badges and figures, every `*.sh` executable in git, the gate scripts' own tests, the sidecar contract, the API test client, vitest but for the parity suites |
-| `node-parity`, four legs | `test-node-part parity-<engine>-<n>` | each engine's parity suite, in two parts |
-| `node-coverage` | `cov-node-merge` | 80 % line coverage on each of the sidecar's five packages, from the five parts above together; fails when a part is missing |
+| `node` | `fmt-check-node`, `lint-node`, `lint-observability`, `lint-docs`, `lint-scripts`, `test-scripts`, `contract-check`, `test-api-client`, `test-node-part rest` | prettier, tsc, eslint, the dashboards and alert rules (promtool), the README's badges and figures, every `*.sh` executable in git, the gate scripts' own tests, the sidecar contract, the API test client, vitest but for the parity suites and the print suite |
+| `node-parity`, five legs | `test-node-part parity-<engine>-<n>`, `test-node-part print` | each engine's parity suite, in two parts, and the print suite |
+| `node-coverage` | `cov-node-merge` | 80 % line coverage on each of the sidecar's five packages, from the six parts above together; fails when a part is missing |
 | `security` | `deny`, `hardening`, `secrets`, `sbom` | cargo-deny, cargo-audit, pnpm audit, sidecar license policy, `openssl-sys` check, the container checklist on the Dockerfiles and compose files, gitleaks, CycloneDX SBOMs |
 | `images` | `build-images kage browser-chromium`, `save-images` | the builds of the two published images; the jobs below load them from the run's `images` artifact |
 | `image-checks` | `load-images`, `build-images browser-firefox`, `hardening-images`, `scan-images`, `sbom-images` | the container checklist on the images, Trivy (fixable HIGH and CRITICAL), SBOM per image |
@@ -180,8 +180,9 @@ in the pull request that split it, [Serpe-nt/Kage#120](https://github.com/Serpe-
   runs, and both runs took the same time. It is split into the projects of
   `sidecar/vitest.config.ts`: each parity suite, real browsers one at a time,
   over `PARITY_PARTS` of them, whose tests take turns by their place in the
-  file, and `rest`, every other file. `just test` and `just cov` still run
-  all of it on one machine.
+  file; `print`, the one file that took over half of the `node` job's tests
+  (12 to 14 of 23 to 27 minutes on 2026-12-24, F444); and `rest`, every other
+  file. `just test` and `just cov` still run all of it on one machine.
 - **The images a release publishes are built once** and handed to the jobs
   that need them as an artifact. The Firefox image never is: anyone signed in
   to GitHub can download an artifact of a public repository, and the image
@@ -203,7 +204,7 @@ not publish, by one of the commands the test lists (docker's own ways to
 save, push, export or cache an image, and a few tools for registries). It
 reads them as YAML, so a comment or another way to write a key hides
 nothing; a tool it does not know gets by (F284). GitHub runs 20 jobs of one account at
-a time, over all its repositories, and a run starts with 11: more legs shorten
+a time, over all its repositories, and a run starts with 12: more legs shorten
 one run and make two at once wait.
 
 Every step that uses `.github/actions/setup-rust` is bounded to 15
