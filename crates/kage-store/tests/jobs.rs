@@ -757,20 +757,23 @@ async fn items_that_end_together_end_all_or_none() {
     }
 
     let repo = db.store.job_items();
-    repo.finish_all(held, &ends).await.unwrap_err();
+    let why = Some("validation_failed");
+    repo.finish_all(held, &ends, why).await.unwrap_err();
 
     assert_eq!(repo.open(row.id).await.unwrap().len(), 3);
-    assert_eq!(stored(&db.store, row.id).await.items_finished(), 0);
+    let open = stored(&db.store, row.id).await;
+    assert_eq!((open.items_finished(), open.error), (0, None));
 
     sqlx::query("DROP TRIGGER refuse ON job_items")
         .execute(db.store.pool())
         .await
         .unwrap();
-    let ended = repo.finish_all(held, &ends).await.unwrap();
+    let ended = repo.finish_all(held, &ends, why).await.unwrap();
     assert_eq!((ended.items_succeeded, ended.items_failed), (2, 1));
+    assert_eq!(ended.error.as_deref(), why);
     assert_eq!(repo.open(row.id).await.unwrap(), []);
     // Said twice, counted once.
-    let again = repo.finish_all(held, &ends).await.unwrap();
+    let again = repo.finish_all(held, &ends, None).await.unwrap();
     assert_eq!(again.items_finished(), 3);
 }
 
@@ -945,6 +948,69 @@ async fn deliveries_are_claimed_one_per_receiver_and_logged_attempt_by_attempt()
         [WebhookEvent::JobCompleted, WebhookEvent::JobFailed]
     );
     assert_eq!(hooks.events_of(JobId::new()).await.unwrap(), []);
+}
+
+/// F364: a job does not end without the event that reports it.
+#[tokio::test]
+async fn a_jobs_end_and_its_event_are_written_together_or_not_at_all() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let start = now();
+    let parent = job(key.id, start, 0);
+    db.store.jobs().create(&parent, &[], start).await.unwrap();
+    let origin = "https://hooks.example.org:443";
+    let progress = delivery(&parent, WebhookEvent::JobProgress, origin, start);
+    db.store.webhooks().enqueue(&progress).await.unwrap();
+    let held = common::hold(&db.store, parent.id, start).await;
+    let end = start + Duration::seconds(5);
+
+    // An event that cannot be stored: its id is taken. The progress that
+    // waits is not overtaken either.
+    let refused = db
+        .store
+        .jobs()
+        .finish_and_tell(held, JobState::Succeeded, None, end, |ended| {
+            Some(WebhookDelivery {
+                id: progress.id,
+                ..delivery(ended, WebhookEvent::JobCompleted, origin, end)
+            })
+        })
+        .await;
+    assert!(refused.unwrap_err().is_conflict());
+    let open = stored(&db.store, parent.id).await;
+    assert_eq!((open.state, open.finished_at), (JobState::Running, None));
+    let hooks = db.store.webhooks();
+    let waits = hooks.get(progress.id).await.unwrap().unwrap();
+    assert_eq!(waits.state, DeliveryState::Pending);
+    assert_eq!(waits.event, WebhookEvent::JobProgress);
+
+    // The same worker ends it later, with the event made of the ended job;
+    // it overtakes the progress that still waits.
+    let ended = db
+        .store
+        .jobs()
+        .finish_and_tell(held, JobState::Partial, Some("expired"), end, |ended| {
+            assert_eq!(ended.state, JobState::Partial);
+            assert_eq!(ended.finished_at, Some(end));
+            Some(delivery(ended, WebhookEvent::JobCompleted, origin, end))
+        })
+        .await
+        .unwrap();
+    assert_eq!(ended, stored(&db.store, parent.id).await);
+    assert_eq!(count(&db.store, "webhook_deliveries").await, 2);
+    let overtaken = hooks.get(progress.id).await.unwrap().unwrap();
+    assert_eq!(overtaken.state, DeliveryState::Superseded);
+
+    // An ended job is held by nobody: nothing more is reported of it.
+    let again = db
+        .store
+        .jobs()
+        .finish_and_tell(held, JobState::Failed, None, end, |ended| {
+            Some(delivery(ended, WebhookEvent::JobFailed, origin, end))
+        })
+        .await;
+    assert!(again.unwrap_err().is_lease_lost());
+    assert_eq!(count(&db.store, "webhook_deliveries").await, 2);
 }
 
 #[tokio::test]

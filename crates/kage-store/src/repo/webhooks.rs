@@ -11,6 +11,7 @@
 use chrono::{DateTime, Utc};
 use kage_core::domain::{DeliveryState, WebhookAttempt, WebhookDelivery, WebhookEvent};
 use kage_core::ids::{JobId, WebhookDeliveryId};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::{page_limit, repository};
@@ -75,8 +76,19 @@ impl WebhookRepo<'_> {
     ///
     /// Fails when a statement fails.
     pub async fn enqueue(&self, delivery: &WebhookDelivery) -> Result<(), StoreError> {
-        const TABLE: &str = "webhook_deliveries";
         let mut transaction = self.pool.begin().await?;
+        Self::queue(&mut transaction, delivery).await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    /// What [`Self::enqueue`] does, in the transaction of the caller: the
+    /// event of a job's end is stored with that end (F364).
+    pub(super) async fn queue(
+        connection: &mut PgConnection,
+        delivery: &WebhookDelivery,
+    ) -> Result<(), StoreError> {
+        const TABLE: &str = "webhook_deliveries";
         sqlx::query!(
             "UPDATE webhook_deliveries
              SET state = 'superseded', next_attempt_at = NULL, finished_at = $2
@@ -85,7 +97,7 @@ impl WebhookRepo<'_> {
             delivery.job_id.as_uuid(),
             delivery.created_at,
         )
-        .execute(&mut *transaction)
+        .execute(&mut *connection)
         .await?;
         sqlx::query!(
             "INSERT INTO webhook_deliveries (id, job_id, event, origin, body, state, attempts,
@@ -102,9 +114,8 @@ impl WebhookRepo<'_> {
             delivery.created_at,
             delivery.finished_at,
         )
-        .execute(&mut *transaction)
+        .execute(connection)
         .await?;
-        transaction.commit().await?;
         Ok(())
     }
 

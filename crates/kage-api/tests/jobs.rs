@@ -1211,6 +1211,154 @@ async fn a_job_that_reports_its_progress_is_worked_whatever_its_kind() {
     api.shut_down().await;
 }
 
+/// F364: the event of a job's end cannot be stored. The job has not ended
+/// then; the next claim ends it and reports it, and nothing is fetched
+/// again.
+#[tokio::test]
+async fn a_job_whose_event_could_not_be_stored_ends_and_reports_at_the_next_claim() {
+    let receiver = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/hooks"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&receiver)
+        .await;
+    let origin = receiver.uri();
+    let listed = origin.clone();
+    let mut api = Api::start_with(2, 149, BROWSER_FAST, move |config| {
+        quick(config);
+        config.webhooks.allowed_origins = vec![listed.clone()];
+        config.webhooks.private_origins = vec![listed];
+    })
+    .await;
+    pages(&api, "/e", page("A page")).await;
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let pool = api.lab.store().pool().clone();
+    for statement in [
+        "CREATE SEQUENCE ends",
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN
+             IF nextval('ends') = 1 THEN RAISE EXCEPTION 'refused'; END IF;
+             RETURN NEW;
+         END $$",
+        "CREATE TRIGGER refuse BEFORE INSERT ON webhook_deliveries
+         FOR EACH ROW WHEN (NEW.event <> 'job.progress') EXECUTE FUNCTION refuse()",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    let webhook = json!({ "url": format!("{origin}/hooks"), "secret": "a secret of its own" });
+    let mut told_of_steps = webhook.clone();
+    told_of_steps["progress_every"] = json!(1);
+    // The deliveries of a job, or what the receiver got, without its progress.
+    let ends = |events: &Value| -> Vec<Value> {
+        let events = events.as_array().unwrap().iter();
+        events
+            .filter(|event| event["type"] != "job.progress")
+            .cloned()
+            .collect()
+    };
+    let defaults = json!({ "level": 1 });
+    let jobs = [
+        (
+            json!({ "type": "batch", "urls": [Api::url("/e/1")], "defaults": defaults,
+                    "webhook": webhook }),
+            ("succeeded", Value::Null),
+        ),
+        (
+            json!({ "type": "crawl", "seeds": [Api::url("/e/2")], "defaults": defaults,
+                    "webhook": webhook }),
+            ("succeeded", Value::Null),
+        ),
+        // Fails as a whole: it cannot be planned any more.
+        (
+            json!({ "type": "flow", "level": 3, "webhook": told_of_steps,
+                    "actions": [{ "action": "goto", "url": Api::url("/start") }] }),
+            ("failed", json!("validation_failed")),
+        ),
+    ];
+    for (body, (state, error)) in &jobs {
+        sqlx::query("ALTER SEQUENCE ends RESTART")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let accepted = api.post(&token, "/v1/jobs", body).await.json();
+        let id = accepted["id"].as_str().unwrap().to_owned();
+        if *state == "failed" {
+            sqlx::query(
+                "UPDATE jobs SET spec = jsonb_set(spec, '{timeout_ms}', '999999999')
+                 WHERE id = $1::uuid",
+            )
+            .bind(&id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let work = api.work();
+        let given_back = api
+            .job_until(&token, &id, |job| {
+                ended(job) || job["paused"]["reason"] == "error"
+            })
+            .await;
+        assert_eq!(given_back["state"], "paused", "{given_back}");
+        assert_eq!(given_back["items"]["pending"], 0, "{given_back}");
+        assert!(
+            ends(&given_back["webhook"]["deliveries"]).is_empty(),
+            "{given_back}"
+        );
+
+        sqlx::query(
+            "UPDATE jobs SET paused_until = now() - interval '1 second' WHERE id = $1::uuid",
+        )
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let done = api
+            .job_until(&token, &id, |job| {
+                ends(&job["webhook"]["deliveries"])
+                    .iter()
+                    .any(|event| event["state"] == "delivered")
+            })
+            .await;
+        assert_eq!((&done["state"], &done["error"]), (&json!(state), error));
+        assert_eq!(done["items"]["total"], given_back["items"]["total"]);
+        assert_eq!(ends(&done["webhook"]["deliveries"]).len(), 1, "{done}");
+        work.stop().await;
+    }
+    // The flow's progress does not say what its end says.
+    let progress: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT body::jsonb #>> '{job,error}' FROM webhook_deliveries
+         WHERE event = 'job.progress'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(progress, [None]);
+    // One event for each job, which says how it ended; one visit a page.
+    let requests = receiver.received_requests().await.unwrap();
+    let bodies = requests
+        .iter()
+        .map(|event| serde_json::from_slice::<Value>(&event.body).unwrap());
+    let events = ends(&bodies.collect());
+    assert_eq!(events.len(), jobs.len());
+    for (event, (body, (state, error))) in events.iter().zip(&jobs) {
+        let named = if *state == "failed" {
+            "job.failed"
+        } else {
+            "job.completed"
+        };
+        assert_eq!(event["type"], named, "{event}");
+        let job = &event["job"];
+        assert_eq!((&job["state"], &job["error"]), (&json!(state), error));
+        assert_eq!(job["crawl"].is_object(), body["type"] == "crawl", "{event}");
+    }
+    let visits: i64 = sqlx::query_scalar("SELECT count(*) FROM attempts")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(visits, 2);
+    api.shut_down().await;
+}
+
 #[tokio::test]
 async fn a_fetch_that_overflowed_is_a_job_and_its_result_is_there_after_a_restart() {
     // One block pauses the site for a few seconds.

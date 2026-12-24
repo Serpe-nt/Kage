@@ -34,7 +34,7 @@ use std::str::FromStr;
 use chrono::{DateTime, Utc};
 use kage_core::domain::{
     Attempt, FetchRecord, FrontierEntry, FrontierState, Job, JobItem, JobItemState, JobKind,
-    JobState, Level, SessionId,
+    JobState, Level, SessionId, WebhookDelivery,
 };
 use kage_core::ids::{ApiKeyId, FrontierId, JobId, JobItemId, RequestId};
 use kage_core::outcome::Outcome;
@@ -42,6 +42,7 @@ use kage_core::secret::SealedSecret;
 use uuid::Uuid;
 
 use super::fetch::{AttemptRow, ResultRow, level_of};
+use super::webhooks::WebhookRepo;
 use super::{page_limit, repository};
 use crate::StoreError;
 use crate::convert::{
@@ -896,7 +897,29 @@ impl JobRepo<'_> {
         error: Option<&str>,
         at: DateTime<Utc>,
     ) -> Result<Job, StoreError> {
-        sqlx::query_as!(
+        self.finish_and_tell(lease, state, error, at, |_| None)
+            .await
+    }
+
+    /// Ends a job as [`Self::finish`] does and stores the event that
+    /// reports it, which `event` makes of the ended job, in one
+    /// transaction: both are there or neither is, and a job whose end was
+    /// not written is still its worker's, or the next claim's, to end and
+    /// to report (F364).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::finish`], and when the event cannot be stored.
+    pub async fn finish_and_tell(
+        &self,
+        lease: Lease,
+        state: JobState,
+        error: Option<&str>,
+        at: DateTime<Utc>,
+        event: impl FnOnce(&Job) -> Option<WebhookDelivery> + Send,
+    ) -> Result<Job, StoreError> {
+        let mut transaction = self.pool.begin().await?;
+        let ended = sqlx::query_as!(
             JobRow,
             "UPDATE jobs
              SET state = $3, error = $4, finished_at = $5, lease_until = NULL, worker = NULL,
@@ -912,11 +935,16 @@ impl JobRepo<'_> {
             error,
             at,
         )
-        .fetch_optional(self.pool)
+        .fetch_optional(&mut *transaction)
         .await?
         .map(Job::try_from)
         .transpose()?
-        .ok_or_else(|| lease.lost())
+        .ok_or_else(|| lease.lost())?;
+        if let Some(event) = event(&ended) {
+            WebhookRepo::queue(&mut transaction, &event).await?;
+        }
+        transaction.commit().await?;
+        Ok(ended)
     }
 
     /// The personas that visit each site for a job, as the worker keeps
@@ -1755,17 +1783,25 @@ impl JobItemRepo<'_> {
     /// [`StoreError::LeaseLost`] when the job is not held under `lease`;
     /// fails when a statement fails or a row does not parse.
     pub async fn finish(&self, lease: Lease, item: &JobItem) -> Result<Job, StoreError> {
-        self.finish_all(lease, std::slice::from_ref(item)).await
+        self.finish_all(lease, std::slice::from_ref(item), None)
+            .await
     }
 
     /// [`Self::finish`] of several items at once: all of them end, or none
     /// does. The steps of a flow end so, since what is open of a flow is
-    /// what decides whether it is run (F374).
+    /// what decides whether it is run (F374). `error` is why the job failed
+    /// as a whole, when it did: it is kept with the job, whose end is
+    /// another write and may be another claim's (F364).
     ///
     /// # Errors
     ///
     /// As [`Self::finish`]; nothing is written then.
-    pub async fn finish_all(&self, lease: Lease, items: &[JobItem]) -> Result<Job, StoreError> {
+    pub async fn finish_all(
+        &self,
+        lease: Lease,
+        items: &[JobItem],
+        error: Option<&str>,
+    ) -> Result<Job, StoreError> {
         let mut tally = Tally::default();
         let mut transaction = self.pool.begin().await?;
         hold(&mut transaction, lease).await?;
@@ -1796,6 +1832,15 @@ impl JobItemRepo<'_> {
                 tally.failed = tally.failed.saturating_add(one.failed);
                 tally.cancelled = tally.cancelled.saturating_add(one.cancelled);
             }
+        }
+        if let Some(error) = error {
+            sqlx::query!(
+                "UPDATE jobs SET error = $2 WHERE id = $1",
+                lease.job.as_uuid(),
+                error,
+            )
+            .execute(&mut *transaction)
+            .await?;
         }
         let succeeded = to_i32(("jobs", "items_succeeded"), tally.succeeded)?;
         let failed = to_i32(("jobs", "items_failed"), tally.failed)?;

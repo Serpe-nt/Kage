@@ -69,6 +69,7 @@ use tokio::task::JoinSet;
 use tracing::Instrument;
 use url::{Host, Url};
 
+use super::crawl::CrawlView;
 use super::view::JobView;
 use crate::resolve::HostResolver;
 
@@ -161,6 +162,57 @@ pub(crate) const fn end_event(job: &Job) -> WebhookEvent {
     }
 }
 
+/// How far a crawl has come, which its events say like its job does;
+/// `None` for a job of another kind and for one without a webhook.
+///
+/// # Errors
+///
+/// Fails when the store fails.
+pub(crate) async fn crawl_of(
+    store: &Store,
+    job: &Job,
+) -> Result<Option<CrawlView>, kage_store::StoreError> {
+    if job.webhook_url.is_none() || job.kind != kage_core::domain::JobKind::Crawl {
+        return Ok(None);
+    }
+    let kept = store.jobs().crawl(job.id).await?;
+    Ok(Some(super::crawl::Kept::view(kept).unwrap_or_default()))
+}
+
+/// An event of a job, to be stored for delivery: `None` when the job has
+/// no webhook. `crawl` is what [`crawl_of`] says of it.
+pub(crate) fn delivery(
+    job: &Job,
+    crawl: Option<CrawlView>,
+    event: WebhookEvent,
+    at: DateTime<Utc>,
+) -> Option<WebhookDelivery> {
+    let url = Url::parse(job.webhook_url.as_deref()?).ok()?;
+    let origin = kage_core::config::origin_of(&url)?;
+    let id = WebhookDeliveryId::new();
+    let view = JobView::of(job, &[], crawl);
+    let at = crate::stored(at);
+    let body = serde_json::to_string(&Payload {
+        id,
+        kind: event.as_str(),
+        created_at: at,
+        job: &view,
+    })
+    .unwrap_or_default();
+    Some(WebhookDelivery {
+        id,
+        job_id: job.id,
+        event,
+        origin,
+        body,
+        state: DeliveryState::Pending,
+        attempts: 0,
+        next_attempt_at: Some(at),
+        created_at: at,
+        finished_at: None,
+    })
+}
+
 /// Queues an event of a job for delivery, when the job has a webhook.
 /// Returns whether one was queued.
 ///
@@ -173,47 +225,11 @@ pub(crate) async fn enqueue(
     event: WebhookEvent,
     at: DateTime<Utc>,
 ) -> Result<bool, kage_store::StoreError> {
-    let Some(url) = job
-        .webhook_url
-        .as_deref()
-        .and_then(|url| Url::parse(url).ok())
-    else {
+    let crawl = crawl_of(store, job).await?;
+    let Some(delivery) = delivery(job, crawl, event, at) else {
         return Ok(false);
     };
-    let Some(origin) = kage_core::config::origin_of(&url) else {
-        return Ok(false);
-    };
-    let id = WebhookDeliveryId::new();
-    // A crawl's events say how far it has come, like its job does.
-    let crawl = if job.kind == kage_core::domain::JobKind::Crawl {
-        Some(super::crawl::Kept::view(store.jobs().crawl(job.id).await?).unwrap_or_default())
-    } else {
-        None
-    };
-    let view = JobView::of(job, &[], crawl);
-    let at = crate::stored(at);
-    let body = serde_json::to_string(&Payload {
-        id,
-        kind: event.as_str(),
-        created_at: at,
-        job: &view,
-    })
-    .unwrap_or_default();
-    store
-        .webhooks()
-        .enqueue(&WebhookDelivery {
-            id,
-            job_id: job.id,
-            event,
-            origin,
-            body,
-            state: DeliveryState::Pending,
-            attempts: 0,
-            next_attempt_at: Some(at),
-            created_at: at,
-            finished_at: None,
-        })
-        .await?;
+    store.webhooks().enqueue(&delivery).await?;
     Ok(true)
 }
 
