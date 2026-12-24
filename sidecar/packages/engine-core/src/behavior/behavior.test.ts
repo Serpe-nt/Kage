@@ -1037,6 +1037,8 @@ function rig(
     cover?: Cover;
     /** What hears the page's keys (F282). */
     ear?: KeyEar;
+    /** Until when, from the rig's start, the browser gives the page no input (F421). */
+    heldUntil?: number;
   } = {},
 ) {
   const log: string[] = [];
@@ -1154,6 +1156,14 @@ function rig(
       paints.push(now - 1000);
       return Promise.resolve(drawn);
     },
+    ...(options.heldUntil === undefined
+      ? {}
+      : {
+          heeded: () => {
+            now = Math.max(now, 1000 + (options.heldUntil ?? 0));
+            return Promise.resolve();
+          },
+        }),
   };
   const human = new Human({
     device,
@@ -2115,6 +2125,42 @@ describe('a persona at its mouse and keyboard', () => {
     expect(dead.paints[0]).toBe(2000);
     expect((dead.paints[1] ?? 0) - 2000).toBeGreaterThanOrEqual(2000);
     expect(dead.scrollY()).toBe(0);
+  });
+
+  it('touches nothing until the browser gives the page its input, and is no slower where it does (F421)', async () => {
+    // A click, a key of the layout, and one it types with a dead key.
+    for (const what of ['click', 'Tab', 'é'] as const) {
+      const act = async (heldUntil?: number) => {
+        const keys: number[] = [];
+        const rigged = rig({
+          boxes: { '#go': { x: 300, y: 300, width: 80, height: 40 } },
+          layout: (key) =>
+            key === 'é'
+              ? {
+                  ...usLayout('e'),
+                  keycode: null,
+                  compose: { dead: 'Dead:acute', base: 'e' },
+                }
+              : usLayout(key),
+          onKey: () => keys.push(rigged.elapsed()),
+          ...(heldUntil === undefined ? {} : { heldUntil }),
+        });
+        await (what === 'click' ? rigged.human.click('#go') : rigged.human.press(what));
+        const moved = rigged.log
+          .map((line) => /^(?:move|down|up) .*@(\d+)$/.exec(line)?.[1])
+          .filter((at) => at !== undefined)
+          .map((at) => Number(at) - 1000);
+        const log = rigged.log.map((line) => line.replace(/ @\d+/, ''));
+        return { log, first: Math.min(...moved, ...keys), took: rigged.elapsed() };
+      };
+      const free = await act();
+      expect(free.first).toBeLessThan(650);
+      expect(await act(0)).toEqual(free);
+      const held = await act(650);
+      expect([what, held.first >= 650]).toEqual([what, true]);
+      // The hand does the same as on any page, only later.
+      expect(held.log).toEqual(free.log);
+    }
   });
 
   it('says why the scrolling ended: the depth, the deadline, or the page', async () => {

@@ -580,6 +580,8 @@ export class Human {
     const { surface } = this.parts;
     const random = this.stream;
     await this.seeing();
+    // A page that shows nothing yet draws its frames all the same (F421).
+    await surface.heeded?.();
     const seen: RevealStep[] = [];
     for (let attempt = 0; attempt < 60; attempt += 1) {
       if (this.mayGlide) {
@@ -1229,12 +1231,13 @@ export class Human {
    * typed as `type` types it: the dead key and then the letter, or on a
    * key lent before the press (browser-07).
    */
-  press(key: string): Promise<void> {
+  async press(key: string): Promise<void> {
     const levels = this.parts.device.levelsOf(key);
     // One character, never a key's name (`Enter`, `F13`): a name the
     // layout lacks is refused by the keyboard, as before.
     const character = Array.from(key).length === 1;
     if (character && (levels.compose !== null || !levels.onLayout)) {
+      await this.parts.surface.heeded?.();
       return this.type(key, { typos: false });
     }
     return this.chord(
@@ -1356,6 +1359,7 @@ export class Human {
     const { device, profile } = this.parts;
     const physical = physicalKey(key, device.levelsOf(key));
     await this.uncovered();
+    await this.parts.surface.heeded?.();
     await this.beforeKey(physical, modifiers, undefined, random);
     // All of it is drawn now: a press that is broken off draws as many.
     const rests = modifiers.map(() => random.uniform(35, 95));

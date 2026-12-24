@@ -49,6 +49,7 @@ import {
   PageSession,
   READ_ADDRESS,
   READ_DOCUMENT_URI,
+  READ_FIRST_PAINT,
   READ_LIMIT_MS,
   READ_SHOWN,
   entriesToGoBack,
@@ -8627,10 +8628,182 @@ describe('a flow whose page opened a tab no site has answered (F280)', () => {
   }, 20_000);
 });
 
+describe('a page the browser holds back until it paints (F421)', () => {
+  /** When the read ends, and what it says, on a page whose times are these. */
+  const reading = async (page: {
+    asked?: number;
+    paints?: number;
+    loads?: number;
+    frames?: number;
+  }) => {
+    const { asked = 0, paints = Infinity, loads = Infinity, frames = Infinity } = page;
+    let now = asked;
+    const timers: { at: number; run: () => void }[] = [];
+    const later = (run: () => void, ms: number) => timers.push({ at: now + ms, run });
+    const said: { painted: boolean | null; at: number }[] = [];
+    const read = runInNewContext(READ_FIRST_PAINT, {
+      performance: {
+        now: () => now,
+        getEntriesByType: (type: string) => {
+          if (type === 'paint') {
+            return now >= paints ? [{}] : [];
+          }
+          return [{ loadEventStart: now >= loads ? loads : 0 }];
+        },
+      },
+      setTimeout: later,
+      requestAnimationFrame: (run: () => void) => later(run, Math.max(16, frames - now)),
+    }) as Promise<boolean | null>;
+    void read.then((painted) => said.push({ painted, at: now }));
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    await settle();
+    while (said.length === 0) {
+      timers.sort((one, other) => one.at - other.at);
+      const next = timers.shift();
+      if (next === undefined || next.at === Infinity) {
+        break;
+      }
+      now = next.at;
+      next.run();
+      await settle();
+    }
+    return said[0];
+  };
+
+  it('is waited for until it paints, or the hold is over, and never longer than two seconds', async () => {
+    expect(await reading({ paints: 0, loads: 0, frames: 0 })).toEqual({ painted: true, at: 0 });
+    expect(await reading({ paints: 200, loads: 0, frames: 0 })).toEqual({ painted: true, at: 200 });
+    // It counts from the `load` event, whenever the page is asked.
+    const loaded = await reading({ asked: 400, loads: 300, frames: 0 });
+    expect(loaded?.painted).toBe(false);
+    expect(loaded?.at).toBeGreaterThanOrEqual(950);
+    expect(loaded?.at).toBeLessThan(1000);
+    expect(await reading({ asked: 5000, loads: 300, frames: 0 })).toEqual({
+      painted: false,
+      at: 5016,
+    });
+    // It still loads: the hold counts from its first frame.
+    const loading = await reading({ frames: 900 });
+    expect(loading?.painted).toBe(false);
+    expect(loading?.at).toBeGreaterThanOrEqual(1550);
+    expect(loading?.at).toBeLessThan(1600);
+    // Its stylesheet never comes: no frame, no `load`, no paint.
+    expect(await reading({})).toEqual({ painted: null, at: 2000 });
+  });
+
+  const session = (holds: boolean, says: () => Promise<unknown>, readLimitMs = 10_000) => {
+    const { driver, tabs } = scriptedDriver();
+    const did: string[] = [];
+    const page = driver.page;
+    const evaluate = page.evaluate.bind(page);
+    Object.assign(driver, { holdsFirstPaint: holds });
+    Object.assign(page, {
+      evaluate: (expression: string) => {
+        if (expression !== READ_FIRST_PAINT) {
+          return evaluate(expression);
+        }
+        did.push('asked');
+        return says();
+      },
+      click: (_selector: string, { timeout }: { timeout: number }) => {
+        did.push('clicked');
+        given.push(timeout);
+        return Promise.resolve();
+      },
+      hover: () => {
+        did.push('hovered');
+        return Promise.resolve();
+      },
+      keyboard: {
+        press: () => {
+          did.push('pressed');
+          return Promise.resolve();
+        },
+      },
+    });
+    const given: number[] = [];
+    const on = new PageSession({
+      driver,
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: silentLog,
+      readLimitMs,
+    });
+    const run = async (actions: FlowRequest['actions']) => {
+      const events: FlowEvent[] = [];
+      await on.flow(
+        {
+          actions,
+          capture: {
+            dom: false,
+            raw: false,
+            xhr: null,
+            console: false,
+            screenshot: null,
+            pdf: null,
+          },
+        },
+        {
+          artifacts: new ArtifactWriter(path.join(tmpdir(), 'kage-first-paint-unused')),
+          defaultArtifactPrefix: 'sidecar/test',
+        },
+        (event) => events.push(event),
+      );
+      return events.filter((event) => event.type === 'step').map((step) => step.error);
+    };
+    return { run, did, given, tabs };
+  };
+  const press = { action: 'press', key: 'Tab', human: false } as const;
+  const click = { action: 'click', selector: '#a', human: false } as const;
+  const hover = { action: 'hover', selector: '#a', human: false } as const;
+  const open = (to: string) => ({ action: 'goto', url: site(to) }) as const;
+
+  it('gets the driver’s click, hover and key once it is given them, and is waited for once', async () => {
+    const painted = session(true, () => Promise.resolve(true));
+    expect(await painted.run([open('/a'), hover, click, press])).toEqual([null, null, null, null]);
+    expect(painted.did).toEqual(['asked', 'hovered', 'asked', 'clicked', 'asked', 'pressed']);
+    // A page that paints nothing is waited for once, the next one again.
+    const bare = session(true, () => sleep(60).then(() => false));
+    await bare.run([open('/a'), { ...click, timeout_ms: 1000 }, press, press, open('/b'), press]);
+    expect(bare.did).toEqual(['asked', 'clicked', 'pressed', 'pressed', 'asked', 'pressed']);
+    // One that had not begun to show by then is waited for again.
+    const late = session(true, () => Promise.resolve(null));
+    await late.run([open('/a'), press, press]);
+    expect(late.did).toEqual(['asked', 'pressed', 'asked', 'pressed']);
+    // The wait is part of the step's time.
+    expect(bare.given[0]).toBeLessThanOrEqual(1000 - 55);
+    // A browser that holds nothing back is asked nothing.
+    const free = session(false, () => Promise.resolve(false));
+    await free.run([open('/a'), click, press]);
+    expect(free.did).toEqual(['clicked', 'pressed']);
+  });
+
+  it('is asked nothing while the tab waits for its next document', async () => {
+    // That document never comes: the flow's own reads give up on it soon.
+    const { run, did, tabs } = session(true, () => Promise.resolve(true), 300);
+    const steps = run([open('/a'), { action: 'wait_for', ms: 100 }, press]);
+    await sleep(50);
+    tabs.sendOn(site('/slow'));
+    await vi.waitFor(() => {
+      expect(did).toEqual(['pressed']);
+    });
+    await steps;
+  });
+
+  it('holds no key back for a page that does not answer, nor for one that went away', async () => {
+    const stuck = session(true, () => new Promise(() => undefined));
+    const began = Date.now();
+    expect(await stuck.run([open('/a'), press])).toEqual([null, null]);
+    expect(stuck.did).toEqual(['asked', 'pressed']);
+    expect(Date.now() - began).toBeLessThan(5000);
+    const gone = session(true, () => Promise.reject(new Error('Execution context was destroyed')));
+    expect(await gone.run([open('/a'), press])).toEqual([null, null]);
+    expect(gone.did).toEqual(['asked', 'pressed']);
+  }, 20_000);
+});
+
 describe('a flow that asks before it acts, in Chrome (F388, F421)', () => {
-  // Expected to fail until the session gives the flow its wait for the first
-  // paint as `FlowHost.heeded`. Take `.fails` away with that line.
-  it.fails('has waited for the first paint before it asks', async () => {
+  it('has waited for the first paint before it asks', async () => {
     const { driver } = scriptedDriver();
     const did: string[] = [];
     const page = driver.page;
