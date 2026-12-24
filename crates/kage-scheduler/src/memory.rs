@@ -544,7 +544,12 @@ impl Backend for MemoryBackend {
             }))
     }
 
-    async fn breaker_release(&self, domain: &str, at: DateTime<Utc>) -> Result<(), SchedulerError> {
+    async fn breaker_release(
+        &self,
+        domain: &str,
+        began: DateTime<Utc>,
+        at: DateTime<Utc>,
+    ) -> Result<(), SchedulerError> {
         {
             let mut state = self.state();
             if state.failing_releases > 0 {
@@ -558,7 +563,7 @@ impl Backend for MemoryBackend {
             .get_mut(domain)
             .and_then(|facts| facts.breaker.as_mut())
         {
-            breaker.release_trial(at);
+            breaker.release_trial(began, at);
         }
         Ok(())
     }

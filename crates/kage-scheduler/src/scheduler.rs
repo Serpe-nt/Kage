@@ -475,7 +475,7 @@ impl Scheduler {
     async fn unbook(&self, booked: &mut Booked) -> Result<(), SchedulerError> {
         if booked.trial {
             self.backend
-                .breaker_release(&booked.domain, self.clock.now())
+                .breaker_release(&booked.domain, booked.at, self.clock.now())
                 .await?;
             booked.trial = false;
         }

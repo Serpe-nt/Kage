@@ -6751,7 +6751,7 @@ async fn what_the_scheduler_writes_of_an_answer_has_the_longer_limit() {
     let at = Utc::now();
     backend.breaker_block(SITE, &rules, at).await.unwrap();
     backend.breaker_success(SITE, at).await.unwrap();
-    backend.breaker_release(SITE, at).await.unwrap();
+    backend.breaker_release(SITE, at, at).await.unwrap();
     let request = RequestRecord {
         id: RequestId::new(),
         api_key_id: None,

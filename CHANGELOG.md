@@ -795,6 +795,11 @@ version's date is the day, in UTC, its tag was made.
   the persona's proxy cannot be used, it has lost its http path or its
   cookies cannot be read, the site is asked nothing at level 1 either, and
   the attempt was booked as if it had been. It gives back the same now.
+- **A trial of a paused site that is given back is only its own (F440).** A
+  request that held the trial for longer than
+  `scheduler.breaker_trial_timeout` (10 min) and then gave it back ended the
+  trial of the request let through after it, and a third request went to the
+  site at once.
 
 ## [2.2.0] - 2026-12-23
 

@@ -2550,7 +2550,7 @@ impl Pipeline {
             if leg.trial && shown_by != Some(leg.domain.as_str()) {
                 let answered = outcome.is_success();
                 steps
-                    .once(self.verdicts.end_trial(&leg.domain, answered))
+                    .once(self.verdicts.end_trial(&leg.domain, dispatch.at, answered))
                     .await?;
             }
         }
@@ -2892,7 +2892,7 @@ impl Pipeline {
             // and whatever asks the site next is it (F53).
             if output.stopped_at_hop() && dispatch.trial {
                 steps
-                    .once(self.verdicts.end_trial(&course.domain, false))
+                    .once(self.verdicts.end_trial(&course.domain, dispatch.at, false))
                     .await?;
             }
         }
