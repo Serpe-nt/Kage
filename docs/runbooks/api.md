@@ -887,8 +887,8 @@ A flow is a script of steps in one browser, by one persona:
   `driver_input: true`. Say so only for a site that does not look.
 - A wall met on the way is booked to the site that showed it (the persona
   cools down there, that site's breaker counts it) and retried by another
-  persona from the first step; a step that fails otherwise (a selector that is not there, an
-  assertion) ends the flow and is not tried again. So is a later site's
+  persona from the first step, unless the flow had acted by then (below); a
+  step that fails otherwise (a selector that is not there, an assertion) ends the flow and is not tried again. So is a later site's
   timeout or server error: that site's own pause holds the next flow that
   goes there (F162). A fetch redirected to another site's wall is booked
   the same way (F187).
@@ -897,8 +897,8 @@ A flow is a script of steps in one browser, by one persona:
 - A flow that has clicked, typed, pressed a key or selected is never run
   again by itself (D63). Whatever stops it after that ends it: a wall, a
   timeout, a browser that ended (`browser_ended`), a server that went away.
-  Where it would have been tried again before, the result says `flow_acted` beside the outcome that stopped it, and its
-  attempt says why. What it sent may have arrived: look at the site, or at
+  Where a flow that only reads would have been tried again, the result says
+  `flow_acted` beside the outcome that stopped it, and its attempt says why. What it sent may have arrived: look at the site, or at
   what the steps captured, before you send the job again. A flow that only
   opened, scrolled or read pages is repeated as a page is.
 - An attempt with `flow_not_permitted` sent no click: before the first one
