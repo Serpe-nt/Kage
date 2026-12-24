@@ -1,3 +1,4 @@
+export * from './close-by-hand.js';
 export * from './device.js';
 export * from './human.js';
 export * from './mouse.js';
