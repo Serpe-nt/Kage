@@ -617,7 +617,8 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
     });
     await context.pdf({}, 5_000);
     await context.pdf({});
-    expect(given[0]).toBeLessThanOrEqual(4_801);
+    // About 200 ms less: a timer may be over a little before its time (F481).
+    expect(given[0]).toBeLessThan(4_900);
     expect(given[0]).toBeGreaterThan(2_000);
     expect(given[1]).toBeUndefined();
   });
