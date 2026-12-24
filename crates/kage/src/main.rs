@@ -21,6 +21,7 @@ mod healthcheck;
 mod job_cmd;
 mod key_cmd;
 mod migrate;
+mod panic_hook;
 mod persona_cmd;
 mod proxy_cmd;
 mod proxy_retire_cmd;
@@ -855,6 +856,7 @@ fn shown(out: &[u8], result: anyhow::Result<()>) -> anyhow::Result<()> {
 }
 
 fn main() -> anyhow::Result<()> {
+    panic_hook::install();
     let cli = Cli::parse();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
