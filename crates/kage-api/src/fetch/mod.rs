@@ -32,9 +32,10 @@ use axum::http::header::{HeaderValue, LOCATION, RETRY_AFTER};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
 use kage_browser::contract::FlowAction;
+use kage_core::config::EnginesConfig;
 use kage_core::domain::{Level, Persona, Scope, SessionId};
 use kage_core::policy::{EffectivePolicy, PolicySet};
-use kage_persona::identity::http_spec;
+use kage_persona::identity::at_level_one;
 use kage_persona::sessions::Pinned;
 use kage_scheduler::{SESSION_PERSONA_CONFLICT, SchedulerError, Synchronous};
 
@@ -60,6 +61,7 @@ pub(crate) fn conflict_of(
     persona: &Persona,
     planned: &Planned,
     policy: &EffectivePolicy,
+    engines: &EnginesConfig,
 ) -> Option<&'static str> {
     if !planned.countries.is_empty()
         && !persona
@@ -68,8 +70,10 @@ pub(crate) fn conflict_of(
     {
         return Some("request.persona.countries");
     }
-    // Level 1 by a persona whose browser has no http profile.
-    let no_client = planned.order.level == Level::Emulated && http_spec(persona).is_err();
+    // Level 1 by a persona that has none, though it were moved to the
+    // browser its engine runs (ADR 0024).
+    let no_client =
+        planned.order.level == Level::Emulated && !at_level_one(persona, engines).is_on();
     if !planned.engines.is_empty() && !planned.engines.contains(&persona.engine) {
         // The caller may accept this engine, whose http client cannot send
         // the request.
@@ -183,7 +187,8 @@ pub(crate) async fn pinned(
     };
     let host = planned.order.url.host_str().unwrap_or_default();
     let policy = state.policies().current().domains.resolve(host);
-    let constraint = match conflict_of(&found.persona, planned, &policy) {
+    let engines = &state.config().engines;
+    let constraint = match conflict_of(&found.persona, planned, &policy, engines) {
         Some(constraint) => Some(constraint),
         None => scout_conflict(engine, &found.persona, planned)
             .await
@@ -585,6 +590,7 @@ pub(crate) async fn fetch(
 
 #[cfg(test)]
 mod tests {
+    use kage_core::config::EnginesConfig;
     use kage_core::domain::Engine;
     use kage_core::pacing::PacingProfiles;
     use kage_core::policy::DomainPolicies;
@@ -619,12 +625,15 @@ human:
     fn a_sessions_persona_must_be_one_the_request_and_the_policy_allow() {
         // A chromium persona on linux in Germany, without an http profile.
         let german = persona(Engine::Chromium, 155);
+        let mut now = EnginesConfig::default();
+        now.chromium.browser_major = Some(155);
+        now.firefox.browser_major = Some(156);
         let open = DomainPolicies::default().resolve("example.org");
         let url = "https://example.org/";
 
         // Nothing asked: it fits; hints it satisfies: it fits.
         assert_eq!(
-            conflict_of(&german, &planned(json!({ "url": url })), &open),
+            conflict_of(&german, &planned(json!({ "url": url })), &open, &now),
             None
         );
         assert_eq!(
@@ -634,7 +643,8 @@ human:
                     "url": url,
                     "persona": { "countries": ["AT", "DE"], "engines": ["chromium"] },
                 })),
-                &open
+                &open,
+                &now
             ),
             None
         );
@@ -643,7 +653,8 @@ human:
             conflict_of(
                 &german,
                 &planned(json!({ "url": url, "persona": { "countries": ["FR"] } })),
-                &open
+                &open,
+                &now
             ),
             Some("request.persona.countries")
         );
@@ -651,7 +662,8 @@ human:
             conflict_of(
                 &german,
                 &planned(json!({ "url": url, "persona": { "engines": ["firefox"] } })),
-                &open
+                &open,
+                &now
             ),
             Some("request.persona.engines")
         );
@@ -660,29 +672,37 @@ human:
             .unwrap()
             .resolve("example.org");
         assert_eq!(
-            conflict_of(&german, &planned(json!({ "url": url })), &firefox_only),
+            conflict_of(&german, &planned(json!({ "url": url })), &firefox_only, &now),
             Some("policy.engines")
         );
         let french = DomainPolicies::from_yaml("defaults:\n  countries: [FR]\n")
             .unwrap()
             .resolve("example.org");
         assert_eq!(
-            conflict_of(&german, &planned(json!({ "url": url })), &french),
+            conflict_of(&german, &planned(json!({ "url": url })), &french, &now),
             Some("policy.countries")
         );
         // A browser-only persona cannot fetch at level 1.
         assert_eq!(
-            conflict_of(&german, &planned(json!({ "url": url, "level": 1 })), &open),
+            conflict_of(&german, &planned(json!({ "url": url, "level": 1 })), &open, &now),
             Some("level")
         );
         for level in [2, 3] {
             let at = planned(json!({ "url": url, "level": level }));
-            assert_eq!(conflict_of(&german, &at, &open), None, "{level}");
+            assert_eq!(conflict_of(&german, &at, &open, &now), None, "{level}");
+        }
+        // One of an older Firefox can: it is moved first (ADR 0024). One of a
+        // newer Firefox than the engine runs cannot.
+        let at = planned(json!({ "url": url, "level": 1 }));
+        for (major, told) in [(152, None), (156, None), (157, Some("level"))] {
+            let firefox = persona(Engine::Firefox, major);
+            assert_eq!(conflict_of(&firefox, &at, &open, &now), told, "{major}");
         }
         // One with an http client, which cannot send this request: the
         // request names no engine, so none is what it fails. Where it does,
         // that is.
         let sends_less = persona(Engine::Chromium, 149);
+        now.chromium.browser_major = Some(149);
         let ajax = |engines: serde_json::Value| {
             planned(json!({
                 "url": url, "level": 1, "request_kind": "fetch",
@@ -696,7 +716,7 @@ human:
             (json!(["firefox"]), "request.persona.engines"),
         ] {
             assert_eq!(
-                conflict_of(&sends_less, &ajax(engines.clone()), &open),
+                conflict_of(&sends_less, &ajax(engines.clone()), &open, &now),
                 Some(told),
                 "{engines}"
             );

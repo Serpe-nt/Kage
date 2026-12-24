@@ -513,6 +513,16 @@ pub struct EnginesConfig {
     pub firefox: FirefoxEngineConfig,
 }
 
+impl EnginesConfig {
+    /// The browser major `engine`'s image bundles, as configured.
+    pub const fn browser_major(&self, engine: Engine) -> Option<u32> {
+        match engine {
+            Engine::Chromium => self.chromium.browser_major,
+            Engine::Firefox => self.firefox.browser_major,
+        }
+    }
+}
+
 fn https_url(key: &str, value: &str) -> Result<(), String> {
     match url::Url::parse(value) {
         Ok(url) if url.scheme() == "https" && url.host_str().is_some() => Ok(()),

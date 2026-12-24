@@ -219,7 +219,7 @@ impl Engine {
         );
 
         let clock = Arc::clone(pool.clock());
-        let mut stored = StoreBackend::new(store.clone(), Arc::clone(&pool));
+        let mut stored = StoreBackend::new(store.clone(), Arc::clone(&pool), config.engines);
         if !pooled {
             stored = stored.direct();
         }

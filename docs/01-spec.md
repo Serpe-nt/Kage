@@ -474,14 +474,19 @@ persona has it ask for a site's sitemaps itself (it is its own scout).
   (`environment.*`), never as failures.
 - Never rotate any identity attribute inside a persona's lifetime. Browser
   major may advance only when the engine image is upgraded, and then as a
-  real browser's update does: at the persona's next open the engine
-  refuses its document (`browser_major_mismatch`), the sidecar moves it to
-  the engine's major (`POST /v1/personas/upgrade`: the browser version and
-  the `User-Agent`, nothing of the device, the same answer for the same
-  document), and the manager stores it with its `browser_major`,
+  real browser's update does: at the persona's next open, or before its
+  first request at level 1 when that comes sooner (ADR 0024). At an open
+  the engine refuses its document (`browser_major_mismatch`); before level 1
+  Kage compares its major with `engines.<engine>.browser_major` and starts
+  no browser. The sidecar moves the document to the engine's major
+  (`POST /v1/personas/upgrade`: the browser version and the `User-Agent`,
+  nothing of the device, the same answer for the same document), and the
+  manager stores it with its `browser_major`,
   `user_agent` and `wreq_profile` together, records
-  `persona_browser_upgraded` and opens the context as the moved persona,
-  whose next self-test tests it. Its sessions, its cookies, its http jar
+  `persona_browser_upgraded` and goes on as the moved persona, whose next
+  self-test tests it. Level 1 is never sent by a persona of another major
+  than the configured one: where the sidecar cannot move it, the attempt
+  fails and nothing reaches the site. Its sessions, its cookies, its http jar
   and its per-domain state continue. A major never goes back: a sidecar of
   an older major refuses the moved document, and a Firefox profile does
   not start under an older major, so before its first start under the new
@@ -503,7 +508,7 @@ persona has it ask for a site's sitemaps itself (it is its own scout).
 | Declaration corrected: another country, or a locale in another language | Persona `retired` (`declaration_changed`), archived as any; a new persona is generated from the corrected declaration and warms up. Its cookies and history were made under the wrong identity (ADR 0013, M15 consult 3c). The same for a host row whose `egress.direct.*` changed between two starts, and for a 1.x static entry whose persona the lookup had placed elsewhere, at the first 2.0 start. |
 | Declaration corrected: another zone or city, same country and language | The persona follows at once (`persona_geo_updated`, info), no cooling. |
 | Declared entry loses its country; or its proxy's probe sees an older proxy's exit address | Persona `retired` (`undeclared`, `exit_shared`); the proxy carries none while it lasts. A 1.x static entry without a country loses its persona at the first 2.0 start. |
-| Engine image bundles a newer browser major | At the persona's next open its document is moved to that major and stored, event `persona_browser_upgraded` at info (§6.2). Seed, device, place, profile, sessions and cookies stay. A firefox profile is first copied to `.upgrade/<persona id>`; the copy is deleted after `personas.upgrade_backup_days` (7). |
+| Engine image bundles a newer browser major | At the persona's next open, or before its first level 1 request, its document is moved to that major and stored, event `persona_browser_upgraded` at info (§6.2). Seed, device, place, profile, sessions and cookies stay. A firefox profile is first copied to `.upgrade/<persona id>`; the copy is deleted after `personas.upgrade_backup_days` (7). |
 | Block on domain D | `PersonaDomainState.cooldown_until = now + cooldown(D, block_type)`; defaults: `rate_limited` 2 h, `forbidden`/`captcha`/`challenge_failed` 24 h, `soft_block` 6 h. A rule may carry a cooldown class instead: `none`, `short` (policy key `short`, default 30 min, never longer than the outcome's own cooldown) or `long` (the outcome's cooldown). M7 scales the duration by the classification confidence. |
 | Daily cap reached on D | Persona ineligible for D until local midnight in the persona's timezone. |
 | Self-test failure | Persona `cooling` (`selftest_failed`) until a self-test passes: the next scheduled one (retried after a twelfth of the interval) or an operator's `kage persona selftest`. A run that could not read its test site is inconclusive and changes nothing. |

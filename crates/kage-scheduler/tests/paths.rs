@@ -12,13 +12,13 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::lab::{FAST, HIDDEN, Lab, OnFlow, SITE, article, cookie};
+use common::lab::{FAST, HIDDEN, Lab, OnFlow, SITE, article, cookie, user_agent};
 use common::proxy::{PROXY_PASS, PROXY_USER, TestProxy, basic};
 use kage_core::alert::{Alert, AlertKind, AlertSeverity, AlertSink};
 use kage_core::config::DEFAULT_PLAIN_USER_AGENT;
 use kage_core::domain::{
-    BreakerState, CoolingReason, Exit, HealthFailure, IDLE_DOMAIN, Level, Persona, PersonaState,
-    ProxyState, Render, SubjectKind,
+    BreakerState, ClaimedOs, CoolingReason, Engine, Exit, HealthFailure, IDLE_DOMAIN, Level,
+    Persona, PersonaState, ProxyState, Render, SubjectKind,
 };
 use kage_core::ids::{AttemptId, PersonaId, ProxyId};
 use kage_core::outcome::Outcome;
@@ -1396,6 +1396,77 @@ async fn without_an_http_path_level_one_is_refused_and_the_browser_is_not() {
     assert_eq!(refused.reason.as_deref(), Some("level_unavailable"));
     assert_eq!(refused.retry_at, None);
     assert_eq!(refused.attempts, []);
+    lab.shut_down().await;
+}
+
+/// ADR 0024: a persona an older image made is moved before level 1 sends
+/// for it, and where it cannot be, the site is asked nothing.
+#[tokio::test]
+async fn level_one_sends_the_browser_the_engine_runs_or_nothing() {
+    let mut lab = Lab::start_with(1, 149, FAST, |config| {
+        config.personas.mix = vec![kage_core::persona::mix::MixEntry {
+            engine: Engine::Firefox,
+            os: ClaimedOs::Windows,
+            weight: 1,
+        }];
+    })
+    .await;
+    serve(
+        &lab,
+        "/page",
+        page("The shop").insert_header("set-cookie", "sid=abc; Path=/"),
+    )
+    .await;
+    serve(&lab, "/next", page("The next page")).await;
+    let id = lab.personas[0].id;
+    let made_by = async |lab: &Lab, major: u32| {
+        lab.store()
+            .personas()
+            .modify(id, |stored| {
+                stored.browser_major = major;
+                stored.user_agent = user_agent(Engine::Firefox, u64::from(major));
+                stored.wreq_profile = None;
+            })
+            .await
+            .unwrap()
+            .unwrap();
+    };
+    let asked = async |lab: &Lab, path: &str| -> Vec<_> {
+        let received = lab.received(path).await;
+        received
+            .iter()
+            .map(|request| (header(request, "user-agent"), header(request, "cookie")))
+            .collect()
+    };
+    let now = Some(user_agent(Engine::Firefox, 156));
+
+    made_by(&lab, 152).await;
+    let report = lab.pipeline.fetch(http("/page")).await.unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    assert_eq!(report.attempts.len(), 1);
+    assert_eq!(asked(&lab, "/page").await, [(now.clone(), None)]);
+    let sidecar = |lab: &Lab| {
+        lab.firefox
+            .with(|sidecar| (sidecar.upgraded.len(), sidecar.opened.len()))
+    };
+    assert_eq!(sidecar(&lab), (1, 0));
+
+    // Its cookies go with it.
+    made_by(&lab, 152).await;
+    let report = lab.pipeline.fetch(http("/next")).await.unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    let next = [(now, Some("sid=abc".to_owned()))];
+    assert_eq!(asked(&lab, "/next").await, next);
+    assert_eq!(sidecar(&lab), (2, 0));
+
+    // The image is not the one the configuration names.
+    made_by(&lab, 152).await;
+    lab.firefox.with(|sidecar| sidecar.major = 155);
+    let report = lab.pipeline.fetch(http("/next")).await.unwrap();
+    assert_eq!(report.outcome, Outcome::ProviderError);
+    assert_eq!(asked(&lab, "/next").await, next);
+    let stored = lab.store().personas().get(id).await.unwrap().unwrap();
+    assert_eq!(stored.browser_major, 152);
     lab.shut_down().await;
 }
 

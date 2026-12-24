@@ -248,6 +248,7 @@ pub struct SidecarState {
     pub adds: HashMap<String, Vec<String>>,
     /// Requests, by operation, in order.
     pub generated: Vec<Value>,
+    pub upgraded: Vec<Value>,
     pub opened: Vec<Value>,
     pub closed: Vec<String>,
     pub navigated: Vec<Value>,
@@ -341,6 +342,20 @@ fn refusal(status: u16, code: &str, message: &str) -> ResponseTemplate {
     ResponseTemplate::new(status).set_body_json(json!({ "code": code, "message": message }))
 }
 
+/// The `User-Agent` of an engine's browser of `major`.
+pub fn user_agent(engine: Engine, major: u64) -> String {
+    match engine {
+        Engine::Chromium => format!(
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) \
+             Chrome/{major}.0.0.0 Safari/537.36"
+        ),
+        Engine::Firefox => format!(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:{major}.0) Gecko/20100101 \
+             Firefox/{major}.0"
+        ),
+    }
+}
+
 impl SidecarResponder {
     fn generate(&self, request: &Value) -> ResponseTemplate {
         let mut state = self.state.lock().unwrap();
@@ -353,17 +368,6 @@ impl SidecarResponder {
             "dpr": 1,
             "color_depth": 24,
         });
-        let user_agent = match self.engine {
-            Engine::Chromium => format!(
-                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) \
-                 Chrome/{}.0.0.0 Safari/537.36",
-                state.major
-            ),
-            Engine::Firefox => format!(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:{0}.0) Gecko/20100101 Firefox/{0}.0",
-                state.major
-            ),
-        };
         let mut answer = example("GeneratePersonaResponse");
         answer["fingerprint"] = json!({
             "schema": 1,
@@ -371,16 +375,34 @@ impl SidecarResponder {
             "claimed_os": os,
             "native": { "screen": screen, "hardware_concurrency": 8 },
         });
+        self.sum_up(&mut answer, state.major);
+        answer["summary"]["languages"] = request["languages"].clone();
+        ResponseTemplate::new(200).set_body_json(answer)
+    }
+
+    /// The summary of the document in `answer` as a browser of `major` has it.
+    fn sum_up(&self, answer: &mut Value, major: u64) {
+        let document = answer["fingerprint"].clone();
         let summary = &mut answer["summary"];
         summary["engine"] = json!(self.engine.as_str());
-        summary["claimed_os"] = json!(os);
-        summary["browser_major"] = json!(state.major);
-        summary["browser_version"] = json!(format!("{}.0.1", state.major));
-        summary["user_agent"] = json!(user_agent);
-        summary["screen"] = screen;
-        summary["hardware_concurrency"] = json!(8);
-        summary["languages"] = request["languages"].clone();
-        summary["seed"] = json!(seed);
+        summary["claimed_os"] = document["claimed_os"].clone();
+        summary["browser_major"] = json!(major);
+        summary["browser_version"] = json!(format!("{major}.0.1"));
+        summary["user_agent"] = json!(user_agent(self.engine, major));
+        summary["screen"] = document["native"]["screen"].clone();
+        summary["hardware_concurrency"] = document["native"]["hardware_concurrency"].clone();
+        summary["seed"] = document["seed"].clone();
+    }
+
+    /// Moves a document to the major the engine runs. The mock's documents
+    /// name none, so it takes each for an older one.
+    fn upgrade(&self, request: &Value) -> ResponseTemplate {
+        let mut state = self.state.lock().unwrap();
+        state.upgraded.push(request.clone());
+        let mut answer = example("UpgradePersonaResponse");
+        answer["upgraded"] = json!(true);
+        answer["fingerprint"] = request["fingerprint"].clone();
+        self.sum_up(&mut answer, state.major);
         ResponseTemplate::new(200).set_body_json(answer)
     }
 
@@ -745,6 +767,9 @@ impl Respond for SidecarResponder {
         if method == "POST" && path == "/v1/personas/generate" {
             return self.generate(&body);
         }
+        if method == "POST" && path == "/v1/personas/upgrade" {
+            return self.upgrade(&body);
+        }
         let mut state = self.state.lock().unwrap();
         if method == "GET" && path == "/v1/health" {
             if !state.healthy {
@@ -897,6 +922,7 @@ impl MockSidecar {
             tab_names: HashMap::new(),
             scrolls: HashMap::new(),
             generated: Vec::new(),
+            upgraded: Vec::new(),
             opened: Vec::new(),
             closed: Vec::new(),
             navigated: Vec::new(),
@@ -1135,7 +1161,11 @@ impl Lab {
             .with_egress(egress),
         );
 
-        let backend = Arc::new(StoreBackend::new(store.clone(), Arc::clone(&pool)));
+        let backend = Arc::new(StoreBackend::new(
+            store.clone(),
+            Arc::clone(&pool),
+            config.engines,
+        ));
         let stored: Arc<dyn Backend> = backend.clone();
         let scheduler = Scheduler::new(
             planner_rules(&config),

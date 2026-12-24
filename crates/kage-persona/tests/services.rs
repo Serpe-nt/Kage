@@ -24,7 +24,7 @@ use kage_core::persona::mix::MixEntry;
 use kage_http::HttpClient;
 use kage_http::cookies::CookieContext;
 use kage_persona::handoff::Handoff;
-use kage_persona::identity::{HttpPathOff, http_spec};
+use kage_persona::identity::{HttpPathOff, http_spec, profile_for};
 use kage_persona::selftest::{Verdict, pages};
 use kage_persona::{Eligibility, Held, Opening, PersonaError, PersonaEvent, SessionError, Via};
 use kage_proxy::Clock;
@@ -2199,6 +2199,145 @@ async fn a_persona_moves_with_its_engine_to_a_newer_browser_and_keeps_what_it_ha
             .with(|state| state.opened.last().cloned().unwrap())["fingerprint"],
         persona.fingerprint
     );
+}
+
+/// Stores `persona` as an image of Firefox `major` had made it.
+async fn made_by(harness: &Harness, persona: &Persona, major: u32) -> Persona {
+    sqlx::query(
+        "UPDATE personas
+         SET browser_major = $2, user_agent = $3, wreq_profile = $4,
+             fingerprint = jsonb_set(fingerprint, '{browser_version}', to_jsonb($5::text))
+         WHERE id = $1",
+    )
+    .bind(persona.id.as_uuid())
+    .bind(i32::try_from(major).unwrap())
+    .bind(format!(
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:{major}.0) Gecko/20100101 Firefox/{major}.0"
+    ))
+    .bind(profile_for(persona.engine, major, persona.claimed_os))
+    .bind(format!("{major}.0.1"))
+    .execute(harness.store().pool())
+    .await
+    .unwrap();
+    harness.reload(persona).await
+}
+
+/// A Firefox persona whose engine runs 156, and its proxy.
+async fn on_firefox_156() -> (Harness, kage_core::domain::Proxy, Persona) {
+    let harness = Harness::with(155, 156, |config| {
+        config.personas.mix = only(Engine::Firefox, ClaimedOs::Windows);
+    })
+    .await;
+    let (proxy, persona) = harness.persona("DE").await;
+    (harness, proxy, persona)
+}
+
+/// ADR 0024: level 1 never sends a major the persona's browser would not
+/// send next, and needs no browser to be opened for that.
+#[tokio::test]
+async fn a_persona_moves_to_its_engines_browser_before_its_first_level_one_request() {
+    let (harness, proxy, persona) = on_firefox_156().await;
+    let cart = [stored_cookie("shop.example", "cart")];
+    let jar = harness.store().http_cookies();
+    jar.replace(proxy.id, Some(persona.id), &cart)
+        .await
+        .unwrap();
+
+    // Of a major that had an http profile, and of one that had none.
+    for (moves, major) in [(1, 151), (2, 152)] {
+        let old = made_by(&harness, &persona, major).await;
+        let (sent, spec) = harness.manager.for_level_one(&old).await.unwrap();
+        assert_eq!(sent.browser_major, 156);
+        assert_eq!(spec, http_spec(&sent).unwrap());
+        assert_eq!(spec.profile.name(), "firefox_156");
+        assert!(sent.user_agent.contains("Firefox/156.0"));
+        assert_eq!(harness.reload(&persona).await, sent);
+        assert_eq!(sent, persona, "nothing else of the persona moves");
+
+        // Asked once, whoever read the persona before the move included.
+        for read in [&sent, &old] {
+            let (again, _) = harness.manager.for_level_one(read).await.unwrap();
+            assert_eq!(again, sent);
+        }
+        let (upgraded, opened) = harness
+            .firefox
+            .with(|state| (state.upgraded.len(), state.opened.len()));
+        assert_eq!((upgraded, opened), (moves, 0));
+        let events = harness
+            .count_events(&persona, "persona_browser_upgraded")
+            .await;
+        assert_eq!(events, moves);
+    }
+    let kept = jar.list(proxy.id, Some(persona.id)).await.unwrap();
+    assert_eq!(kept.len(), 1);
+
+    // The self-test tests what is sent.
+    made_by(&harness, &persona, 152).await;
+    let echo = "https://echo.kage.test/".parse().unwrap();
+    let run = harness.manager.selftest_http(persona.id, &echo).await;
+    assert_eq!(run.unwrap().persona.browser_major, 156);
+}
+
+#[tokio::test]
+async fn a_persona_that_cannot_move_has_no_level_one() {
+    let (harness, _, persona) = on_firefox_156().await;
+    let old = made_by(&harness, &persona, 152).await;
+
+    // The engine runs the persona's old browser still, or one the
+    // configuration does not name.
+    for runs in [152, 157] {
+        harness.firefox.with(|state| state.major = runs);
+        let refused = harness.manager.for_level_one(&old).await.unwrap_err();
+        assert!(
+            matches!(refused, PersonaError::Upgrade { .. }),
+            "{runs}: {refused}"
+        );
+    }
+    // Or an older one than the persona's.
+    harness.firefox.with(|state| state.major = 151);
+    let refused = harness.manager.for_level_one(&old).await.unwrap_err();
+    assert!(
+        matches!(&refused, PersonaError::Browser(error) if error.is_browser_major_mismatch()),
+        "{refused}"
+    );
+    // A persona of a newer browser than the configuration names is not
+    // asked about.
+    let asked = harness.firefox.with(|state| state.upgraded.len());
+    let newer = made_by(&harness, &persona, 157).await;
+    assert!(matches!(
+        harness.manager.for_level_one(&newer).await,
+        Err(PersonaError::HttpPathOff {
+            reason: HttpPathOff::Newer { .. },
+            ..
+        })
+    ));
+    assert_eq!(harness.firefox.with(|state| state.upgraded.len()), asked);
+    assert_eq!(harness.reload(&persona).await, newer);
+    let events = harness
+        .count_events(&persona, "persona_browser_upgraded")
+        .await;
+    assert_eq!(events, 0);
+}
+
+#[tokio::test]
+async fn level_one_and_a_browser_start_at_once_move_a_persona_once() {
+    let (harness, _, persona) = on_firefox_156().await;
+    let old = made_by(&harness, &persona, 152).await;
+    let (_, endpoint) = harness.manager.egress(&old, Via::Browser).await.unwrap();
+
+    let (sent, opened) = tokio::join!(
+        harness.manager.for_level_one(&old),
+        harness.manager.open_browser(&old, &endpoint)
+    );
+
+    let (sent, _) = sent.unwrap();
+    let (_lease, opened) = opened.unwrap();
+    assert_eq!(sent, persona);
+    assert_eq!(opened, Some(sent));
+    let events = harness
+        .count_events(&persona, "persona_browser_upgraded")
+        .await;
+    assert_eq!(events, 1);
 }
 
 #[tokio::test]
