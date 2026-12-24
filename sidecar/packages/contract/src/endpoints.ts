@@ -33,6 +33,7 @@ export const ERROR_STATUS: Readonly<Record<ErrorCode, number>> = {
   context_limit: 409,
   context_conflict: 409,
   context_busy: 409,
+  permit_unknown: 404,
   cross_os_claim_disabled: 422,
   browser_major_mismatch: 409,
   browser_launch_failed: 502,
@@ -177,10 +178,11 @@ export const ENDPOINTS = {
     operation: 'permit_flow',
     method: 'POST',
     path: `${prefix}/contexts/{id}/flow/permit`,
-    summary: 'Let the flow that runs on the context act; answered while the flow runs.',
+    summary:
+      'Let the flow that runs on the context act; answered while the flow runs, and the same each time.',
     request: PermitFlowRequestSchema,
-    response: json(200, PermitFlowResponseSchema, 'Whether the flow was still waiting.'),
-    errors: ['context_not_found'],
+    response: json(200, PermitFlowResponseSchema, 'Whether the flow was let act.'),
+    errors: ['context_not_found', 'permit_unknown'],
   },
   exportState: {
     operation: 'export_state',
