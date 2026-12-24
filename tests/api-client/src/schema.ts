@@ -1955,8 +1955,8 @@ export interface components {
             id: string;
             /**
              * Format: int64
-             * @description The level the request was made at (spec §25); null for a result
-             *     stored before 2.0.
+             * @description The level the request was made at (spec §25); null for an item of a
+             *     job that ended before its request was stored.
              * @example 3
              */
             level: number | null;

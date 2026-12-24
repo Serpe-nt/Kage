@@ -24,8 +24,8 @@ use common::sched::lab::FAST;
 use common::{Api, Reply, ask, request};
 use kage_core::config::Config;
 use kage_core::domain::{
-    Attempt, Engine, FetchRecord, JobItemState, Level, Render, RenderMode, RequestRecord, Scope,
-    SessionId, Timing, Visit,
+    Attempt, Engine, FetchRecord, JobItemState, Level, Render, RequestRecord, Scope, SessionId,
+    Timing, Visit,
 };
 use kage_core::ids::{ApiKeyId, AttemptId, JobId, RequestId, ResultId};
 use kage_core::outcome::Outcome;
@@ -321,8 +321,7 @@ async fn read_item(api: &Api, item: &kage_core::domain::JobItem, key: ApiKeyId) 
             url: "https://example.org/".to_owned(),
             method: "GET".to_owned(),
             domain: "example.org".to_owned(),
-            render: RenderMode::Browser,
-            level: Some(Level::Human),
+            level: Level::Human,
             spec: item.input.clone(),
             created_at: now,
             finished_at: Some(now),

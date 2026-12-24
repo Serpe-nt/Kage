@@ -368,11 +368,10 @@ persona has it ask for a site's sitemaps itself (it is its own scout).
    unchanged on the next.
 4. **wreq profile.** Kage maps (engine, browser_major, claimed_os) to a
    wreq-util profile (`kage_http::profile::resolve`). An exact match is the
-   profile of the same major, among the newest eight majors wreq-util ships
-   per browser family; older profiles are not offered. A major newer than
-   every profile is served by a profile Kage builds itself (ADR 0017, D55),
-   but only once that major is in the verified-majors table. Such a
-   profile is a wreq-util profile of the same family (its base) with what
+   profile of the same major, where that is wreq-util's newest of the
+   browser family; older profiles are not offered. A major newer than it
+   is served by a profile Kage builds itself (ADR 0017, D55), but only
+   once that major is in the verified-majors table. Such a profile is a wreq-util profile of the same family (its base) with what
    the capture of the real browser against the fingerprint echo (§9)
    showed to differ changed through wreq's public options, and with
    `User-Agent` (and `sec-ch-ua`) written for the real major. A major is
@@ -1121,12 +1120,10 @@ level 3 → the persona's browser, the behaviour engine
 
 Escalation never happens: a block at level 0 or 1 is reported, never
 retried in a browser. The level is the caller's ceiling as much as the
-policy's `min_level` is its floor. `requests.render` keeps the path the
-level implies (`auto` only in rows of 1.x); `render` is no request field
-and no policy field any more. Kage's own traffic (scouts, warm-up,
-self-tests) has no request level: sitemaps are asked for at
-level 3 in the scout's browser, or by the plain client for a request at
-level 0.
+policy's `min_level` is its floor. A stored request keeps its level, and
+with it the path. Kage's own traffic (scouts, warm-up, self-tests) has no
+request level: sitemaps are asked for at level 3 in the scout's browser, or
+by the plain client for a request at level 0.
 
 ### 8.2 Persona selection score
 
@@ -3825,10 +3822,9 @@ Classifier output:
 Every verdict, including `ok`, carries `evidence` (the markers that fired)
 and `vendors` (vendor hints seen on the page). `retryable` and `cooldown`
 are scheduler hints: defaults follow the outcome, a rule may override
-them. A rule's `escalate` of 1.x is refused since 2.0: nothing escalates
-(§8.1). Confidence bands are meaningful: a vendor marker yields 0.9 or
-higher, a bare 403 or 429 without a marker about 0.6 with cooldown `short`.
-Vendor cookies and scripts on an otherwise good page never make a block by
+them. Nothing escalates (§8.1). Confidence bands are meaningful: a vendor
+marker yields 0.9 or higher, a bare 403 or 429 without a marker about 0.6
+with cooldown `short`. Vendor cookies and scripts on an otherwise good page never make a block by
 themselves.
 
 The signature file's `settings.max_body_bytes` (16 MiB as shipped) bounds
@@ -5761,8 +5757,7 @@ domains:
 
 `min_level` (0 to 3, default 0) is the lowest level a request for the
 domain may name (§25); the shipped file sets 3 for the detection pages.
-`render` is gone since 2.0: a file that still has it is refused with a
-message that names `min_level`.
+A key the file format does not know is refused with its name.
 
 `egress` (§25, ADR 0012) says where requests leave from: `mode`
 (`proxies`, the default, or `direct`), `plain` (`pool` or `host`, the

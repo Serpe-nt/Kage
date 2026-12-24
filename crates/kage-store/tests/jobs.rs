@@ -3205,11 +3205,11 @@ async fn a_page_of_items_comes_with_all_that_is_stored_of_their_requests() {
                 ..record
             }),
             attempts,
-            level: request.level,
+            level: Some(request.level),
             session_id: request.session_id,
         },
         ReadItem {
-            level: under_way.level,
+            level: Some(under_way.level),
             ..ReadItem::from(stored[1].clone())
         },
         ReadItem::from(stored[2].clone()),
@@ -3509,8 +3509,8 @@ async fn deleting_a_result_finds_its_cache_entry_by_an_index() {
         "INSERT INTO response_cache (cache_key, url_key, result_id, cached_at, expires_at)
          SELECT n::text, 'https://example.org/', id, now(), now()
          FROM results, generate_series(1, 20) AS n;
-         INSERT INTO requests (id, url, method, domain, render, spec, created_at)
-         SELECT gen_random_uuid(), 'https://example.org/', 'GET', 'example.org', 'http', '{}',
+         INSERT INTO requests (id, url, method, domain, level, spec, created_at)
+         SELECT gen_random_uuid(), 'https://example.org/', 'GET', 'example.org', 1, '{}',
                 now() FROM generate_series(1, 5000);
          INSERT INTO results (id, request_id, outcome, headers, redirects, artifacts, created_at)
          SELECT gen_random_uuid(), r.id, 'ok', '[]', '{}', '[]', now() FROM requests r

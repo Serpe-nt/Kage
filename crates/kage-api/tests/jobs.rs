@@ -26,7 +26,7 @@ use kage_api::{DirectTransport, WebhookSender};
 use kage_core::config::Config;
 use kage_core::domain::{
     Attempt, Engine, FetchRecord, Job, JobItem, JobItemState, JobKind, JobOrigin, JobState,
-    KeyLimits, Level, Render, RenderMode, RequestRecord, Scope, Timing, Visit,
+    KeyLimits, Level, Render, RequestRecord, Scope, Timing, Visit,
 };
 use kage_core::duration::HumanDuration;
 use kage_core::ids::{
@@ -3848,8 +3848,7 @@ async fn a_flow_that_cannot_be_planned_any_more_has_its_request_ended() {
                 url: Api::url("/visit/1"),
                 method: "GET".to_owned(),
                 domain: SITE.to_owned(),
-                render: RenderMode::Browser,
-                level: Some(Level::Human),
+                level: Level::Human,
                 spec: flow.clone(),
                 created_at: began,
                 finished_at: None,
@@ -3968,8 +3967,7 @@ async fn flow_of_a_disabled_key(refused: &str) {
             url: Api::url("/visit/1"),
             method: "GET".to_owned(),
             domain: SITE.to_owned(),
-            render: RenderMode::Browser,
-            level: Some(Level::Human),
+            level: Level::Human,
             spec: flow.clone(),
             created_at: began,
             finished_at: None,
@@ -6177,8 +6175,7 @@ async fn left_by_a_carrier(
             url: spec["url"].as_str().unwrap().to_owned(),
             method: "GET".to_owned(),
             domain: SITE.to_owned(),
-            render: RenderMode::Http,
-            level: Some(level),
+            level,
             spec: spec.clone(),
             created_at: now,
             finished_at: None,
@@ -7066,8 +7063,7 @@ async fn what_the_scheduler_writes_of_an_answer_has_the_longer_limit() {
         url: Api::url("/captured"),
         method: "GET".to_owned(),
         domain: SITE.to_owned(),
-        render: RenderMode::Browser,
-        level: Some(Level::Human),
+        level: Level::Human,
         spec: json!({}),
         created_at: at,
         finished_at: None,
