@@ -6918,6 +6918,35 @@ export function defineParitySuite(subject: ParitySubject): void {
       },
     );
 
+    it.runIf(subject.name === 'chromium')(
+      'goes on after a page opened the browser’s file window',
+      async () => {
+        for (const first of ['none', 'leaves']) {
+          await withContext(`goes-on-${first}`, async (context) => {
+            await site.reset();
+            await flowOf(context, [
+              {
+                action: 'goto',
+                url: secure(`/chooses?what=file${first === 'leaves' ? '&leaves' : ''}`),
+              },
+              { action: 'click', selector: '#open' },
+              rest(1500),
+              { action: 'click', selector: '#q' },
+              { action: 'type', selector: '#q', text: 'hello' },
+              rest(300),
+            ]);
+            const seen = (await site.reports()).filter((report) => report['type'] === 'cancel');
+            const keys = await keysTold();
+            measured('a file to choose, closed', { first, keys, cancelled: seen.length });
+            expect([first, keys]).toEqual([first, 'hello']);
+            if (first === 'none') {
+              expect(seen).toHaveLength(1);
+            }
+          });
+        }
+      },
+    );
+
     it.runIf(subject.name === 'firefox')(
       'closes a file to choose and the message of a file that broke off with one key each (F292, F390)',
       async () => {

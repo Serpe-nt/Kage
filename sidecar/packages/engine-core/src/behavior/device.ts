@@ -7,6 +7,8 @@
  * alike. The page surface is the one thing each engine supplies.
  */
 
+import type { InTheWay } from './close-by-hand.js';
+
 /** A point in pixels. */
 export interface Point {
   readonly x: number;
@@ -103,6 +105,12 @@ export interface InputDevice {
    */
   keyDown(key: string, covered?: () => boolean): Promise<void>;
   keyUp(key: string): Promise<void>;
+  /**
+   * The browser's own window to choose a file in, where the device keeps the
+   * persona's input from it: while it is shown, a button, a key or a notch
+   * throws {@link InputCovered}, but for the key that closes it.
+   */
+  readonly inTheWay?: InTheWay | undefined;
   /** Waits until everything sent has been handled, and throws for anything the display refused. */
   flush(): Promise<void>;
   close(): Promise<void>;

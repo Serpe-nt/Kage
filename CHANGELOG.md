@@ -374,6 +374,9 @@ version's date is the day, in UTC, its tag was made.
   link itself is `ok`. What comes after such a link goes into a flow of its own,
   which gets a fresh tab. Only a flow whose page, or a frame in it (F474),
   opened such a link is checked, and a site sees no difference.
+- **A flow goes on after a page opened the browser's file window.** In
+  Chrome too the persona closes it by hand, with no file chosen, before the
+  next thing it does.
 - **A flow that ran is not run a second time when the server stops while
   what it came to is written down (F374).** Its steps were ended one by one,
   the first of them without the flow's request: a server that stopped, or a
