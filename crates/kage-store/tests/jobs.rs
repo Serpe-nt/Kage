@@ -33,6 +33,9 @@ use kage_store::{ArtifactStore, NewArtifact, Store, StoreError};
 use sqlx::Connection;
 use uuid::Uuid;
 
+/// How long a renewal waits for a lock.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(1);
+
 fn job(api_key_id: ApiKeyId, created_at: DateTime<Utc>, items: u32) -> Job {
     Job {
         id: JobId::new(),
@@ -244,7 +247,11 @@ async fn a_claim_is_a_lease_that_another_worker_respects_until_it_runs_out() {
 
     // A lease that is renewed holds; one that ran out is anybody's.
     let renewed = jobs
-        .renew(Lease::new(first.id, alice), lease + Duration::seconds(60))
+        .renew(
+            Lease::new(first.id, alice),
+            lease + Duration::seconds(60),
+            PATIENCE,
+        )
         .await
         .unwrap()
         .unwrap();
@@ -277,7 +284,8 @@ async fn a_claim_is_a_lease_that_another_worker_respects_until_it_runs_out() {
     assert_eq!(
         jobs.renew(
             Lease::new(second.id, alice),
-            after_lease + Duration::seconds(60)
+            after_lease + Duration::seconds(60),
+            PATIENCE
         )
         .await
         .unwrap(),
@@ -490,10 +498,14 @@ async fn a_job_that_is_over_is_claimed_apart_when_nobody_works_it() {
             .unwrap())
     };
     // The one a worker holds is its worker's until the lease ran out.
-    jobs.renew(Lease::new(worked.id, holder), start + Duration::minutes(5))
-        .await
-        .unwrap()
-        .unwrap();
+    jobs.renew(
+        Lease::new(worked.id, holder),
+        start + Duration::minutes(5),
+        PATIENCE,
+    )
+    .await
+    .unwrap()
+    .unwrap();
     // The cancel is seen at once, a deadline when it comes and not before.
     assert_eq!(over(start, 5).await, [cancelled.id]);
     let second = start + Duration::minutes(2);
@@ -1642,7 +1654,9 @@ async fn a_worker_whose_lease_was_taken_over_writes_nothing_of_the_job() {
         assert!(!error.is_connection());
     };
     assert_eq!(
-        jobs.renew(old, after + Duration::hours(1)).await.unwrap(),
+        jobs.renew(old, after + Duration::hours(1), PATIENCE)
+            .await
+            .unwrap(),
         None
     );
     lost(jobs.release(old, None).await.unwrap_err());
@@ -1708,7 +1722,7 @@ async fn a_worker_whose_lease_was_taken_over_writes_nothing_of_the_job() {
 
     // B's writes go through.
     assert!(
-        jobs.renew(new, after + Duration::hours(1))
+        jobs.renew(new, after + Duration::hours(1), PATIENCE)
             .await
             .unwrap()
             .is_some()
@@ -1726,7 +1740,9 @@ async fn a_worker_whose_lease_was_taken_over_writes_nothing_of_the_job() {
     assert_eq!(ended.state, JobState::Succeeded);
     // An ended job is held by nobody.
     assert_eq!(
-        jobs.renew(new, after + Duration::hours(1)).await.unwrap(),
+        jobs.renew(new, after + Duration::hours(1), PATIENCE)
+            .await
+            .unwrap(),
         None
     );
 }
@@ -2734,7 +2750,7 @@ async fn what_follows_an_answer_waits_longer_for_a_lock_than_what_comes_before_i
     let lease = common::hold(&db.store, mine.id, at).await;
     sqlx::raw_sql(
         "CREATE SEQUENCE w0_30s; CREATE SEQUENCE w0_10min; CREATE SEQUENCE w10min_0;
-         CREATE SEQUENCE w0_20min; CREATE SEQUENCE w0_0;
+         CREATE SEQUENCE w0_20min; CREATE SEQUENCE w0_0; CREATE SEQUENCE w1s_30s;
          CREATE FUNCTION note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
              PERFORM nextval('w' || current_setting('lock_timeout') || '_'
                              || current_setting('statement_timeout'));
@@ -2872,7 +2888,10 @@ async fn what_follows_an_answer_waits_longer_for_a_lock_than_what_comes_before_i
     // What a runner writes while its pages are under way.
     let jobs = store.jobs();
     let nothing = serde_json::json!({});
-    limits!(PATIENT, jobs.renew(lease, at + Duration::hours(1)));
+    limits!(
+        "w1s_30s",
+        jobs.renew(lease, at + Duration::hours(1), PATIENCE)
+    );
     limits!(PATIENT, jobs.set_paused(lease, None));
     limits!(PATIENT, jobs.set_visitors(lease, &nothing));
     limits!(PATIENT, jobs.set_crawl(lease, &nothing));

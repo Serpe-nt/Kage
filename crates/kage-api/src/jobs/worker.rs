@@ -1450,6 +1450,10 @@ async fn keep_lease(
 ) {
     let lease = work.state.config().jobs.lease.get();
     let mut beat = tokio::time::interval(lease / 3);
+    // The renewals of all jobs go one after the other (F408): twenty that
+    // each wait this long for a lock fit between two of a job, but for a
+    // lease of less than 6 s. A short write of the job's own cuts none.
+    let patience = (lease / 60).clamp(Duration::from_millis(100), Duration::from_secs(2));
     beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut told = false;
     loop {
@@ -1475,7 +1479,7 @@ async fn keep_lease(
             .state
             .store()
             .jobs()
-            .renew(work.lease(), later(now, lease))
+            .renew(work.lease(), later(now, lease), patience)
             .await
         {
             Ok(Some(job)) if job.cancel_requested => raise(&signal, Signal::Cancel),
