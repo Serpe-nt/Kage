@@ -1,6 +1,6 @@
 import type { CaptureOptions, FlowAction, FlowEvent, FlowPace, PageResult } from '@kage/contract';
 import { EXAMPLES, MAX_URL_LENGTH } from '@kage/contract';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   GatedInput,
@@ -506,6 +506,19 @@ describe('the flow executor', () => {
       (event) => events.push(event),
     );
     expect(stepErrorOf(events)).toBe('locator.click: Element is not visible');
+  });
+
+  it('gives a step its whole time where the host watches no input (F479)', async () => {
+    const { calls, run } = rig();
+    // Every look at the clock is a millisecond after the one before.
+    let ms = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => ms++);
+    try {
+      expect(await run([{ action: 'wait_for', selector: '#a' }])).toBe(true);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(calls).toEqual([`waitForSelector #a ${DEFAULT_STEP_TIMEOUT_MS}`]);
   });
 
   it('waits for one condition, captures where asked, and checks what it is told to check', async () => {
