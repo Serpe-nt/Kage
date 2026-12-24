@@ -36,7 +36,9 @@
 #                      answers the site's consent
 #                      dialog (spec §10.4, F89), clicked by its own hand on
 #                      the control that consent-dialogs.yaml recognises; the
-#                      site keeps the answer in the persona's profile:
+#                      site keeps the answer in the persona's profile. The
+#                      site that shows the dialog counts, also where a
+#                      redirect led there (F313):
 #                      reject  refuse everything not essential (the default,
 #                              D56); where the first layer shows no
 #                              refusal, on the dialog's settings layer (a

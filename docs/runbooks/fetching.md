@@ -575,9 +575,13 @@ domains:
     consent: accept   # reject (the default), accept, or leave
 ```
 
-`leave` looks for no dialog, as before 2.2. Warm-up visits answer as
-their site's policy says; a still visit (level 2) and a flow answer
-nothing. Where a dialog's first layer has no refusal, the persona opens
+`leave` looks for no dialog. The dialog belongs to the site that shows it:
+after a redirect, a client redirect included, the setting of the site the
+visit came to counts, and not that of the site you asked for (F313).
+Warm-up visits answer the same way; a still visit (level 2) and a flow
+answer nothing. At most 1000 entries of `domains.yaml` may set a `consent`
+that differs from what holds around them, as the browser is told of each
+with every visit. Where a dialog's first layer has no refusal, the persona opens
 its settings and clicks a plain "Reject all" there, else a "Save" whose
 choices all read off; it never turns a choice, and leaves the dialog
 otherwise. The site keeps the answer in the
@@ -616,7 +620,7 @@ how many platforms it names. An emptied file (nothing, comments alone or
 start it is taken and recognises nothing; `{}` clears the recognisers. A
 directory without the file recognises no
 dialog and raises no alert, also when the file is deleted while Kage
-runs; to turn answers off, set `consent: leave`. A policy directory of
+runs; to turn answers off, set `consent: leave` under `defaults`. A policy directory of
 your own that was made before 2.2 has no such file: copy the shipped one
 into it. Dialogs inside frames and in closed shadow roots are not seen.
 

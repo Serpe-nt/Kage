@@ -393,8 +393,8 @@ pub(crate) struct BehaviorView {
     /// Notches of the wheel.
     pub(crate) notches: Option<u64>,
     /// What the persona saw of a consent dialog and what it answered (F89);
-    /// left out where none was looked for: the site's policy says
-    /// `consent: leave`, the policy directory recognises no dialog, the
+    /// left out where none was looked for: the policy of the site the page
+    /// is of says `consent: leave`, the policy directory recognises no dialog, the
     /// visit was still (level 2), a flow, or a result of before 2.2.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) consent: Option<ConsentView>,

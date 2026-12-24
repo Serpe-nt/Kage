@@ -9,12 +9,12 @@
 # one out of the window is looked at again as the page is read. One it sees is
 # answered by its own hand: the pointer travels to the control, rests, and
 # the button goes down only where what the pointer rests on is that control.
-# What it answers is the site's policy (`consent` in domains.yaml): `reject`
-# by default, `accept`, or `leave` (nothing looked for). A refusal the
-# first layer does not show is looked for on the dialog's settings layer,
-# which the persona opens by hand: its plain refusal, else its save where
-# every choice reads off; a choice is never turned, and a dialog with
-# neither is left. The site keeps the answer in the persona's profile, so
+# What it answers is the policy of the site that shows the dialog (`consent`
+# in domains.yaml): `reject` by default, `accept`, or `leave` (nothing
+# looked for). A refusal the first layer does not show is looked for on the
+# dialog's settings layer, which the persona opens by hand: its plain
+# refusal, else its save where every choice reads off; a choice is never
+# turned, and a dialog with neither is left. The site keeps the answer in the persona's profile, so
 # the next visit sees no dialog.
 #
 # Fields:
@@ -76,8 +76,8 @@
 # At most 8 selectors of one kind, 256 words or phrases of one kind, and
 # 64 platforms; a selector, word or phrase is at most 300 characters.
 # Without this file (deleted, or renamed for a moment by an editor) no
-# dialog is recognised, and no alert is raised: `consent: leave` is the
-# switch to turn answers off.
+# dialog is recognised, and no alert is raised: `consent: leave` under
+# `defaults` is the switch to turn answers off.
 #
 # Not seen: a dialog inside a frame (TrustArc, Sourcepoint and others draw
 # theirs in one) and one in a closed shadow root. The result says

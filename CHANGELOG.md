@@ -255,6 +255,11 @@ version's date is the day, in UTC, its tag was made.
   screen reports; Firefox 156 shows a page 5 for a real one. **What a site
   sees once:** a stored persona that showed 1 shows 5 from its next start on.
   Nothing has to be done, and all others stay as they are.
+- **A consent dialog is answered as the site that shows it says (F313).**
+  After a redirect to another site, a client redirect included, the
+  `consent` of the site the visit came to counts; before, that of the site
+  that was asked for did. `domains.yaml` may hold at most 1000 entries whose
+  `consent` differs from what holds around them.
 - **`header_not_placeable` has another title.** It spoke of a missing
   capture, which is one of its two reasons; the other is a header a script
   cannot always set. The code and `detail` are as they were.
