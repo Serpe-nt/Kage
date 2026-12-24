@@ -52,7 +52,9 @@ pub struct HttpCookie {
     /// When the cookie expires; `None` for a session cookie.
     #[serde(default)]
     pub expires_at: Option<DateTime<Utc>>,
-    /// When the cookie was first stored. Older cookies are sent first.
+    /// When the cookie took its place in the order cookies are sent in:
+    /// older ones are sent first. As it was first stored, and in Chrome also
+    /// as it got another value.
     pub created_at: DateTime<Utc>,
     /// When the cookie was last sent or stored.
     pub last_used_at: DateTime<Utc>,
@@ -136,6 +138,10 @@ pub struct CookieChange {
     pub held: Option<HeldCookie>,
     /// What was sent to the browser with no answer read, if anything.
     pub offered: Option<OfferedCookie>,
+    /// Whether the cookie took a new place in the order cookies are sent in
+    /// since the browser held it: it was gone and set again, or its value
+    /// changed in Chrome.
+    pub moved: bool,
 }
 
 impl CookieChange {
@@ -225,6 +231,7 @@ mod tests {
             secure: true,
             held: None,
             offered: None,
+            moved: false,
         };
         let deletion = change.deletion(now);
         assert!(change.is_of(&cookie) && deletion.same_as(&cookie));

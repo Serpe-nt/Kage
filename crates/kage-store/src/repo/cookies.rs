@@ -72,11 +72,12 @@ async fn insert_changes(
         "INSERT INTO http_cookie_changes (proxy_id, persona_id, domain, host_only, path,
                                           name, secure, held_value, held_expires_at,
                                           offered, offered_value,
-                                          offered_expires_at, offered_secure)
+                                          offered_expires_at, offered_secure, moved)
          SELECT $1::uuid, $2::uuid, *
          FROM UNNEST($3::text[], $4::boolean[], $5::text[], $6::text[], $7::boolean[],
                      $8::text[], $9::timestamptz[], $10::boolean[],
-                     $11::text[], $12::timestamptz[], $13::boolean[])",
+                     $11::text[], $12::timestamptz[], $13::boolean[],
+                     $14::boolean[])",
         proxy.as_uuid(),
         persona.map(|persona| persona.as_uuid()),
         &texts(|change| &change.domain),
@@ -90,6 +91,7 @@ async fn insert_changes(
         &offered_values as _,
         &offered_expiries as _,
         &offered_secure as _,
+        &flags(|change| change.moved),
     )
     .execute(&mut *transaction)
     .await?;
@@ -274,7 +276,7 @@ impl HttpCookieRepo<'_> {
         Ok(sqlx::query!(
             "SELECT domain, host_only, path, name, secure, held_value, held_expires_at,
                     offered, offered_value, offered_expires_at,
-                    offered_secure
+                    offered_secure, moved
              FROM http_cookie_changes
              WHERE proxy_id = $1 AND persona_id IS NOT DISTINCT FROM $2
              ORDER BY domain, host_only, path, name",
@@ -304,6 +306,7 @@ impl HttpCookieRepo<'_> {
                 },
                 None => OfferedCookie::Deletion,
             }),
+            moved: row.moved,
         })
         .collect())
     }

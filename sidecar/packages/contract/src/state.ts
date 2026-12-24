@@ -94,7 +94,7 @@ export const ExportStateResponseSchema = z
     cookies: z
       .array(CookieSchema)
       .describe(
-        'Every cookie the browser would send to that origin, session cookies included, except one this contract cannot carry (since 1.16.0; it failed the export before).',
+        'Every cookie the browser would send to that origin, session cookies included, except one this contract cannot carry (since 1.16.0; it failed the export before). In the order the browser sends them, as far as its requests to that host have shown it since it started; a cookie none of them carried is where the browser lists it (since 1.18.0; as the browser lists them before).',
       ),
     local_storage: z
       .array(StorageEntrySchema)
@@ -120,7 +120,7 @@ export const ImportStateRequestSchema = z
       .array(CookieSchema)
       .max(3000)
       .describe(
-        "The cookies to set. One whose expiry is in the past deletes the browser's, as a response that sets such a cookie does (since 1.11.0; refused as `expired` before).",
+        "The cookies to set. One whose expiry is in the past deletes the browser's, as a response that sets such a cookie does (since 1.11.0; refused as `expired` before). They are set in the order given. A cookie whose deletion stands right before it is a new one to the browser, and the two count as one; Firefox sends no request between them (since 1.18.0).",
       ),
   })
   .meta({ id: 'ImportStateRequest', description: 'Cookies to put into a context.' });

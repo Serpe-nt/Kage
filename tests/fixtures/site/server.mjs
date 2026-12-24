@@ -1140,6 +1140,21 @@ ${
       // Node writes a character of a header as one byte.
       'set-cookie': ['value=\u00f6v', 'n\u00f6x=1', 'plain=1'].map((pair) => `${pair}; Path=/`),
     }),
+  // The cookies its query names, one `set` each, in that order. With `asks`
+  // the page then asks the site for one thing after another.
+  '/ordered-cookies': (req, res) => {
+    const query = new URL(req.url, 'http://fixture').searchParams;
+    const asks = `<script>
+      let asked = 0;
+      const ask = () => fetch('/ordered-cookies/' + asked++).then(ask, ask);
+      for (let i = 0; i < 4; i += 1) ask();
+    </script>`;
+    html(res, page('Ordered', `<h1>Ordered</h1>${query.has('asks') ? asks : ''}`), {
+      'set-cookie': query
+        .getAll('set')
+        .map((pair) => `${Buffer.from(pair).toString('latin1')}; Path=/`),
+    });
+  },
   // Cookies without a name, or with nothing but one (F429), and with a tab in
   // the value or in an attribute (F430).
   '/nameless-cookies': (_req, res) =>

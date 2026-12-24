@@ -153,9 +153,10 @@ describe('contract basics', () => {
     // 1.16.0 takes every host a web address can have in the origin of an export and an import,
     // and an underscore in the proxy's (F368), and no cookie that holds half a character pair,
     // which no answer could carry (F373). 1.17.0 says what `opened_tabs` holds for an address
-    // too long to name: words, and the origin (F414, F415). All of it is optional in a request
-    // and additional in an answer.
-    expect(CONTRACT_SEMVER).toBe('1.17.0');
+    // too long to name: words, and the origin (F414, F415). 1.18.0 says in which order the
+    // cookies of an export and an import are (F447). All of it is optional in a request and
+    // additional in an answer.
+    expect(CONTRACT_SEMVER).toBe('1.18.0');
     expect(HEALTH_PATH).toBe('/v1/health');
     expect(METRICS_PATH).toBe('/v1/metrics');
     for (const endpoint of Object.values<Endpoint>(ENDPOINTS)) {

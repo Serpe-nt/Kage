@@ -58,6 +58,7 @@ import { letGoOfError, letGoOfMessage, readInPage } from './page-reads.js';
 import { PdfPrinter, ignoredPdfOptions, pressPrint } from './pdf-printer.js';
 import { READ_DOCUMENT_SIZE, isTooLarge, pictureOf, type PictureSize } from './picture-size.js';
 import { PRINT_DIR_LIMIT_BYTES, dropPrintDir, printDirBytes } from './print-dir.js';
+import { SentOrder } from './sent-order.js';
 import { PrintWatch, endsWithin } from './print-watch.js';
 
 /** How long the page of a window that just opened is given to take the focus, and how often it is asked. */
@@ -285,6 +286,9 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   /** Why this browser is to be replaced, whatever its printer says. */
   private spent: string | null = null;
 
+  /** The order the browser sends each host's cookies in. */
+  private readonly sentOrder = new SentOrder();
+
   /** The files the browser saves (F225). */
   readonly downloads: Downloads;
 
@@ -296,6 +300,9 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     });
     // From every tab, the open one and those pages opened. Firefox writes a
     // file in its place from the start.
+    parts.context.on('request', (request) => {
+      this.sentOrder.note(request.url(), request.headers()['cookie']);
+    });
     parts.context.on('download', (download) => {
       this.downloads.began(savedFile(download));
     });
@@ -1077,18 +1084,21 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     return listed.map((cookie) => ({ ...cookie, name: cookieNameFromDriver(cookie.name) }));
   }
 
-  async setCookie(cookie: Cookie): Promise<boolean> {
-    // The driver takes a cookie by its domain: without a leading dot it is
-    // kept host-only, as a response without a Domain attribute sets it.
-    const param = toBrowserCookieParam(cookie);
-    delete param.url;
-    await this.parts.context.addCookies([
-      {
+  async setCookie(cookie: Cookie, ended: Cookie | null): Promise<boolean> {
+    const given = (one: Cookie) => {
+      // The driver takes a cookie by its domain: without a leading dot it is
+      // kept host-only, as a response without a Domain attribute sets it.
+      const param = toBrowserCookieParam(one);
+      delete param.url;
+      return {
         ...param,
-        name: cookieNameForDriver(cookie.name),
-        domain: cookie.host_only ? cookie.domain : `.${cookie.domain}`,
-      },
-    ]);
+        name: cookieNameForDriver(one.name),
+        domain: one.host_only ? one.domain : `.${one.domain}`,
+      };
+    };
+    // The browser takes the cookies of one call in one go, on the thread that
+    // gives its requests their cookies: none goes out between the two.
+    await this.parts.context.addCookies((ended === null ? [cookie] : [ended, cookie]).map(given));
     return true;
   }
 
@@ -1128,8 +1138,9 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     );
   }
 
-  exportState(request: ExportStateRequest): Promise<ExportStateResponse> {
-    return this.pageSession.exportState(request);
+  async exportState(request: ExportStateRequest): Promise<ExportStateResponse> {
+    const state = await this.pageSession.exportState(request);
+    return { ...state, cookies: this.sentOrder.sorted(request.origin, state.cookies) };
   }
 
   importState(request: ImportStateRequest): Promise<ImportStateResponse> {

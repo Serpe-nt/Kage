@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Kage browser sidecar",
-    "version": "1.17.0",
+    "version": "1.18.0",
     "description": "Internal contract between Kage and its browser sidecars (spec §10.2). Generated from the zod schemas in sidecar/packages/contract; do not edit by hand. Regenerate with `just openapi`.",
     "license": {
       "name": "MIT OR Apache-2.0",
@@ -2340,7 +2340,7 @@
             "items": {
               "$ref": "#/components/schemas/Cookie"
             },
-            "description": "Every cookie the browser would send to that origin, session cookies included, except one this contract cannot carry (since 1.16.0; it failed the export before)."
+            "description": "Every cookie the browser would send to that origin, session cookies included, except one this contract cannot carry (since 1.16.0; it failed the export before). In the order the browser sends them, as far as its requests to that host have shown it since it started; a cookie none of them carried is where the browser lists it (since 1.18.0; as the browser lists them before)."
           },
           "local_storage": {
             "anyOf": [
@@ -3630,7 +3630,7 @@
             "items": {
               "$ref": "#/components/schemas/Cookie"
             },
-            "description": "The cookies to set. One whose expiry is in the past deletes the browser's, as a response that sets such a cookie does (since 1.11.0; refused as `expired` before)."
+            "description": "The cookies to set. One whose expiry is in the past deletes the browser's, as a response that sets such a cookie does (since 1.11.0; refused as `expired` before). They are set in the order given. A cookie whose deletion stands right before it is a new one to the browser, and the two count as one; Firefox sends no request between them (since 1.18.0)."
           }
         },
         "required": [

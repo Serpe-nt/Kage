@@ -600,7 +600,12 @@ impl Respond for SidecarResponder {
                         })
                     })
                     .collect();
-                let imported = cookies.len();
+                // A deletion right before its cookie is no cookie of its own.
+                let anew = cookies
+                    .windows(2)
+                    .filter(|two| two[0]["name"] == two[1]["name"] && has_expired(&two[0]))
+                    .count();
+                let imported = cookies.len() - anew;
                 put_cookies(state.export_cookies.as_array_mut().unwrap(), cookies);
                 state.imported.push(body);
                 if state.loses_import_answer {

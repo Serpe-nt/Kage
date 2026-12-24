@@ -1316,6 +1316,77 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    // The http path keeps the order the browser sends cookies in, and learns
+    // it from an export. Chrome sends a cookie last once its value changed,
+    // Firefox where it was; a new one is last in both, one that was gone too.
+    it('hands over cookies in the order it sends them, and puts them where the http path has them', async () => {
+      await withContext('state-ordered', async (context) => {
+        const last = subject.name === 'chromium';
+        const set = (...pairs: string[]) => {
+          const query = pairs.map((pair) => `set=${encodeURIComponent(pair)}`).join('&');
+          return go(context, named(`/ordered-cookies?${query}`));
+        };
+        const held = async () => (await context.exportState({ origin: named('') })).cookies;
+        const inOrder = async () => {
+          const exported = (await held()).map(({ name, value }) => `${name}=${value}`);
+          await go(context, named('/cookies'));
+          const asked = (await site.requests()).filter(({ path }) => path === '/cookies').at(-1);
+          const sent = asked?.headers.find(([name]) => name.toLowerCase() === 'cookie')?.[1] ?? '';
+          expect(exported).toEqual(Buffer.from(sent, 'latin1').toString().split('; '));
+          return exported.join(' ');
+        };
+        await set('a=1', 'b=1', 'gr\u00f6\u00dfe=1', 'd=1');
+        await set('a=2', 'd=1', 'e=1');
+        expect(await inOrder()).toBe(
+          last ? 'b=1 gr\u00f6\u00dfe=1 d=1 a=2 e=1' : 'a=2 b=1 gr\u00f6\u00dfe=1 d=1 e=1',
+        );
+
+        // As Kage gives it one the http path renewed, one it ended and set
+        // again, and a new one.
+        const own = (await held()).find(({ name }) => name === 'b') ?? never();
+        const cookies = [
+          { ...own, name: 'd', value: '2' },
+          { ...own, value: '', expires_at: '2026-01-01T00:00:00.000Z' },
+          own,
+          { ...own, name: 'f' },
+        ];
+        expect(await context.importState({ origin: named(''), cookies })).toEqual({
+          imported: 3,
+          rejected: [],
+        });
+        await go(context, named('/cookies'));
+        expect(await inOrder()).toBe(
+          last ? 'gr\u00f6\u00dfe=1 a=2 e=1 d=2 b=1 f=1' : 'a=2 gr\u00f6\u00dfe=1 d=2 e=1 b=1 f=1',
+        );
+      });
+    });
+
+    // Kage asks for this of Firefox only: Chrome takes one cookie at a time.
+    it.runIf(subject.name === 'firefox')(
+      'sends no request without a cookie that is set anew',
+      async () => {
+        await withContext('state-anew', async (context) => {
+          await go(context, named('/ordered-cookies?set=a%3D1&asks=1'));
+          const [own = never()] = (await context.exportState({ origin: named('') })).cookies;
+          const cookies = [{ ...own, value: '', expires_at: '2026-01-01T00:00:00.000Z' }, own];
+          for (let round = 0; round < 100; round += 1) {
+            expect(await context.importState({ origin: named(''), cookies })).toEqual({
+              imported: 1,
+              rejected: [],
+            });
+          }
+          const asked = (await site.requests()).filter(({ path }) =>
+            path.startsWith('/ordered-cookies/'),
+          );
+          const sent = asked.map(
+            ({ headers }) => headers.find(([name]) => name.toLowerCase() === 'cookie')?.[1],
+          );
+          expect(sent.length).toBeGreaterThan(100);
+          expect(new Set(sent)).toEqual(new Set(['a=1']));
+        });
+      },
+    );
+
     // The http path reads a header as its persona's browser does here
     // (`cookies.rs` of kage-http): a text without `=` is all name in Firefox
     // and all value in Chrome, which refuses a header with a tab inside.

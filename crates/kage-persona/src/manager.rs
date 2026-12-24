@@ -1254,6 +1254,15 @@ impl PersonaManager {
         }
     }
 
+    /// Whether an engine's sidecar is known to speak Kage's own contract, or
+    /// a newer one.
+    pub(crate) fn is_up_to_date(&self, engine: Engine) -> bool {
+        self.memory()
+            .contracts
+            .get(&engine)
+            .is_some_and(|speaks| !is_older_contract(speaks))
+    }
+
     /// One pass over everything no event announces: the contracts the
     /// sidecars speak, the reconciliation with the pool, ended sessions,
     /// profiles to archive and delete, warm-up visits and self-tests that

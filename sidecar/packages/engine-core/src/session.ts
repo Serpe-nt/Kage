@@ -410,8 +410,11 @@ export interface SessionDriver {
   readonly console: ConsoleLog;
   /** Every cookie of the browser. */
   cookies(): Promise<BrowserCookie[]>;
-  /** Stores a cookie; false when the browser refused it. */
-  setCookie(cookie: Cookie): Promise<boolean>;
+  /**
+   * Stores a cookie; false when the browser refused it. With `ended`, its
+   * deletion, right after that, so that the browser takes it for a new one.
+   */
+  setCookie(cookie: Cookie, ended: Cookie | null): Promise<boolean>;
   /** Where the browser window's top left corner really is on the display. */
   windowOrigin(): Point;
   /** Opens the mouse and keyboard of the context's display. */
@@ -7189,7 +7192,21 @@ export class PageSession {
     const deleted: Cookie[] = [];
     let imported = 0;
     const unseen = unseenKeys(await this.parts.driver.cookies());
-    for (const cookie of request.cookies) {
+    // The deletion a cookie to be set anew stands right behind.
+    let ended: Cookie | null = null;
+    for (const [index, cookie] of request.cookies.entries()) {
+      const next = request.cookies[index + 1];
+      if (
+        next !== undefined &&
+        isExpired(cookie, now) &&
+        !isExpired(next, now) &&
+        cookieKey(next) === cookieKey(cookie)
+      ) {
+        ended = cookie;
+        continue;
+      }
+      const before = ended;
+      ended = null;
       const reason =
         importRejection(cookie, request.origin) ??
         (unseen.has(cookieKey(cookie)) ? 'refused_by_browser' : null);
@@ -7199,7 +7216,7 @@ export class PageSession {
       }
       // The browser applies its own cookie rules (prefixes, SameSite=None
       // needs Secure, size limits) and says whether it took the cookie.
-      const took = await this.parts.driver.setCookie(cookie).catch(() => false);
+      const took = await this.parts.driver.setCookie(cookie, before).catch(() => false);
       if (isExpired(cookie, now)) {
         // What it says of a cookie set in the past tells nothing: whether
         // its own is gone is read back.

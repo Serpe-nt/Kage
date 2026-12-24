@@ -1599,6 +1599,52 @@ describe('the cookies a session is given (spec §6.4)', () => {
     });
   });
 
+  it('counts a cookie that is ended and set again as the one it is', async () => {
+    const { driver } = scriptedDriver();
+    const cookie: Cookie = {
+      name: 'sid',
+      value: '2',
+      domain: 'www.example.org',
+      host_only: true,
+      path: '/',
+      secure: true,
+      http_only: false,
+      same_site: null,
+      expires_at: null,
+    };
+    const ended = { ...cookie, value: '', expires_at: '2020-01-01T00:00:00.000Z' };
+    const own = { ...cookie, domain: 'www.example.org', httpOnly: false, sameSite: 'Lax' };
+    let set: [Cookie, Cookie | null][] = [];
+    const given = (cookies: Cookie[]) => {
+      set = [];
+      return new PageSession({
+        driver: {
+          ...driver,
+          cookies: () => Promise.resolve([own]),
+          setCookie: (...of: [Cookie, Cookie | null]) => {
+            set.push(of);
+            return Promise.resolve(true);
+          },
+        },
+        personaSeed: PERSONA_SEED,
+        selftestPages: [],
+        log: silentLog,
+      }).importState({ origin: 'https://www.example.org', cookies });
+    };
+    expect(await given([ended, cookie])).toEqual({ imported: 1, rejected: [] });
+    expect(set).toEqual([[cookie, ended]]);
+    // Not where another cookie, or the same one ended, stands behind it.
+    const other = { ...cookie, name: 'other' };
+    const refused = { name: 'sid', domain: 'www.example.org', reason: 'expired' };
+    for (const cookies of [
+      [ended, other],
+      [cookie, ended],
+    ]) {
+      expect(await given(cookies)).toEqual({ imported: 1, rejected: [refused] });
+      expect(set).toEqual(cookies.map((one) => [one, null]));
+    }
+  });
+
   // An export says nothing of such a cookie, so Kage may take its own older
   // one for the only one there is.
   it('replaces and deletes none the browser holds and no export carries (F373)', async () => {
