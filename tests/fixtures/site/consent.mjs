@@ -60,7 +60,8 @@
 //                            terms with "Decline", "Accept" and "Settings";
 //                            `word`: a cookie dialog with "Decline" and
 //                            "Accept"; `both`: the invitation, and a cookie
-//                            dialog with "Reject all" and "Accept all"
+//                            dialog with "Reject all" and "Accept all";
+//                            `beside`: the new terms, and that cookie dialog
 //   /consent/none            the same page with no dialog at all
 //
 // `?late=<ms>` shows the dialog that long after `load`; `?run=<name>` tells
@@ -407,12 +408,12 @@ const NAMED = `({ own, clicked, report }) => {
   const asked = new URLSearchParams(location.search).get('box');
   const boxes = {
     club: ['cookie-club-invite', 'top: 0; bottom: auto', 'Welcome to the Cookie Club', ['Decline', 'Join']],
-    terms: ['privacy-box', '', 'Our terms changed.', ['Decline', 'Accept', 'Settings']],
+    terms: ['privacy-box', 'top: 0; bottom: auto', 'Our terms changed.', ['Decline', 'Accept', 'Settings']],
     word: ['cookie-bar', '', 'This site uses cookies.', ['Decline', 'Accept']],
     all: ['cookie-bar', '', 'This site uses cookies.', ['Reject all', 'Accept all']],
   };
   report({ shown: true });
-  for (const name of asked === 'both' ? ['club', 'all'] : [asked]) {
+  for (const name of { both: ['club', 'all'], beside: ['terms', 'all'] }[asked] || [asked]) {
     const [marks, style, says, buttons] = boxes[name];
     const box = document.createElement('div');
     box.className = marks + ' bar';

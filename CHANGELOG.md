@@ -400,8 +400,9 @@ version's date is the day, in UTC, its tag was made.
 - **A one-word refusal is pressed only where the dialog says what it
   refuses (F332).** In a dialog of no known platform, the persona presses a
   "Decline" only where the text of the dialog says "cookie" and something in
-  it accepts, in the words of `policies/consent-dialogs.yaml`. Else it
-  leaves the dialog, does not open its settings, and reports `no_control`.
+  it accepts, in the words of `policies/consent-dialogs.yaml`. Else it does
+  not press it or open the dialog's settings; a dialog with no other refusal
+  is left and, unless another is answered, reported as `no_control`.
   A refusal of more than one word ("Reject all") is pressed as before, and
   so are the dialogs of the platforms the file names. A dialog that is left
   because the file lacks the words of its accepting button is answered once

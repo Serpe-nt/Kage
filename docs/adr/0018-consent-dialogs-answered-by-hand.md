@@ -106,9 +106,12 @@ essential unless the site's policy says to accept.
    it refuses, and the name of an element does not say it either (F332). It
    is pressed only where the text of its dialog says "cookie" and something
    in the dialog accepts, in the words of the file: a link or a button of a
-   form counts there, and is never pressed itself. Else the dialog is left
-   (`no_control` on layer 1). A refusal of more than one word ("Reject
-   all") says it, and needs neither.
+   form counts there, and is never pressed itself. Text that is folded away
+   counts too, that of a script or a style does not. Else it is not pressed,
+   the settings of its dialog stay closed, and a dialog with no other
+   refusal is left (`no_control` on layer 1, unless another dialog is
+   answered). A refusal of more than one word ("Reject all") says it, and
+   needs neither.
 
    The persona may go on to another dialog in view: it presses a refusal
    there, or opens the settings there unless the first dialog with an
@@ -175,7 +178,10 @@ essential unless the site's policy says to accept.
 - A dialog with a refusal of one word is left where its text does not say
   "cookie" or nothing in it accepts in the words of the file, though a
   person would refuse there. An operator adds the wording of an accepting
-  button to `accept`, and the next page uses it.
+  button to `accept`, and the next page uses it. Where the
+  named element holds the buttons alone and none of them says "cookie", a
+  word in `container` that names the element around both the text and the
+  buttons helps instead.
 - Known limits of the words: a box that says "cookie" for another reason, a
   refusal of several words that names nothing ("Nicht einverstanden"), a
   "Reject all" of something else in a box with a matching name, and a box

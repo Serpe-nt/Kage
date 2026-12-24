@@ -2178,8 +2178,9 @@ of a stream and keep the profile and its id (the review of #115 did, with
   settings button alone is no dialog). A refusal of the fallback that is
   one word ("Decline") does not say what it refuses: it is pressed only
   where the text of its dialog says "cookie" and something in the dialog
-  accepts, in the words of the file; else the dialog is left (`no_control`,
-  `layer` 1) and its settings stay closed (F332).
+  accepts, in the words of the file; else it is not pressed, the settings
+  of its dialog stay closed, and a dialog with no other refusal is left
+  (`no_control`, `layer` 1, unless another dialog is answered) (F332).
   The persona may go on to another dialog in view: it presses a refusal
   there, or opens the settings there unless the first dialog with an
   acceptance in view, or the first with a settings button beside one, has
