@@ -115,6 +115,12 @@ impl StoreError {
         )
     }
 
+    /// Whether the error is an attempt that is stored already, this very
+    /// one: an earlier write of it arrived whose answer was lost.
+    pub fn is_attempt_written(&self) -> bool {
+        matches!(self, Self::Conflict { constraint } if constraint == "attempts_pkey")
+    }
+
     /// Whether a write of a job was refused because its lease is not the
     /// writer's any more ([`StoreError::LeaseLost`]).
     pub const fn is_lease_lost(&self) -> bool {

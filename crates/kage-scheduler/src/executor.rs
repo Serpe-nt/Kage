@@ -347,6 +347,10 @@ pub(crate) fn same_page(one: &Url, other: &Url) -> bool {
     one[..url::Position::AfterQuery] == other[..url::Position::AfterQuery]
 }
 
+/// Why an attempt ended whose flow stopped at a step that failed on a page
+/// that is no wall: the script's failure, which is not tried again.
+pub const FLOW_STEP_FAILED: &str = "flow_step_failed";
+
 /// Reads what a failed step means from its error. A `goto` that did not
 /// arrive names the navigation error the sidecar classified; everything
 /// else (a selector that is not there, an assertion, the step's own time)
@@ -359,7 +363,7 @@ fn step_failure(error: &str, page: &PageResult) -> StepFailure {
     match code {
         "navigation_failed" if site_error_answer(page) => StepFailure {
             outcome: Outcome::ProviderError,
-            reason: "flow_step_failed",
+            reason: FLOW_STEP_FAILED,
             courtesy: Courtesy::Answered,
             retryable: false,
         },
@@ -383,7 +387,7 @@ fn step_failure(error: &str, page: &PageResult) -> StepFailure {
         },
         _ => StepFailure {
             outcome: Outcome::ProviderError,
-            reason: "flow_step_failed",
+            reason: FLOW_STEP_FAILED,
             courtesy: Courtesy::Answered,
             retryable: false,
         },
@@ -1765,6 +1769,9 @@ fn refused_script(output: AttemptOutput, answer: Refusal, judged: Classification
     }
 }
 
+/// Why an attempt ended whose chain was longer than `http.max_redirects`.
+pub(crate) const TOO_MANY_REDIRECTS: &str = "too_many_redirects";
+
 /// What an attempt comes to whose chain was longer than
 /// `http.max_redirects`: the site answered with nothing that can be used,
 /// `provider_error`, `too_many_redirects`, not retried. One outcome at
@@ -1773,7 +1780,7 @@ fn refused_script(output: AttemptOutput, answer: Refusal, judged: Classification
 fn too_many_redirects() -> AttemptOutput {
     AttemptOutput::failed(
         Outcome::ProviderError,
-        "too_many_redirects",
+        TOO_MANY_REDIRECTS,
         Courtesy::Answered,
     )
     .finally()
@@ -1917,7 +1924,7 @@ const PROXY_FAILED: &str = "proxy_failed";
 
 /// The reason of an attempt whose target the proxy would not carry: it
 /// refused the tunnel (F189).
-const PROXY_REFUSED: &str = "proxy_refused";
+pub(crate) const PROXY_REFUSED: &str = "proxy_refused";
 
 /// An attempt that got no answer from the site and counts as the site's
 /// failure (a server error, a timeout) while the forwarder could not relay

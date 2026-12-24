@@ -1755,38 +1755,51 @@ impl JobItemRepo<'_> {
     /// [`StoreError::LeaseLost`] when the job is not held under `lease`;
     /// fails when a statement fails or a row does not parse.
     pub async fn finish(&self, lease: Lease, item: &JobItem) -> Result<Job, StoreError> {
-        let tally = Tally::of(item.state);
+        self.finish_all(lease, std::slice::from_ref(item)).await
+    }
+
+    /// [`Self::finish`] of several items at once: all of them end, or none
+    /// does. The steps of a flow end so, since what is open of a flow is
+    /// what decides whether it is run (F374).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::finish`]; nothing is written then.
+    pub async fn finish_all(&self, lease: Lease, items: &[JobItem]) -> Result<Job, StoreError> {
+        let mut tally = Tally::default();
         let mut transaction = self.pool.begin().await?;
         hold(&mut transaction, lease).await?;
-        let ended = sqlx::query!(
-            "UPDATE job_items
+        for item in items {
+            let ended = sqlx::query!(
+                "UPDATE job_items
              SET state = $2, request_id = $3, error = $4, started_at = $5, finished_at = $6,
                  outcome = $7, output = $8, not_before = NULL,
                  waits_for = NULL
              WHERE id = $1 AND job_id = $9 AND state IN ('queued', 'running')",
-            item.id.as_uuid(),
-            item.state.as_str(),
-            item.request_id.map(|id| id.as_uuid()),
-            item.error,
-            item.started_at,
-            item.finished_at,
-            item.outcome.map(Outcome::as_str),
-            item.output,
-            lease.job.as_uuid(),
-        )
-        .execute(&mut *transaction)
-        .await?
-        .rows_affected()
-            == 1;
-        let (succeeded, failed, cancelled) = if ended {
-            (
-                to_i32(("jobs", "items_succeeded"), tally.succeeded)?,
-                to_i32(("jobs", "items_failed"), tally.failed)?,
-                to_i32(("jobs", "items_cancelled"), tally.cancelled)?,
+                item.id.as_uuid(),
+                item.state.as_str(),
+                item.request_id.map(|id| id.as_uuid()),
+                item.error,
+                item.started_at,
+                item.finished_at,
+                item.outcome.map(Outcome::as_str),
+                item.output,
+                lease.job.as_uuid(),
             )
-        } else {
-            (0, 0, 0)
-        };
+            .execute(&mut *transaction)
+            .await?
+            .rows_affected()
+                == 1;
+            if ended {
+                let one = Tally::of(item.state);
+                tally.succeeded = tally.succeeded.saturating_add(one.succeeded);
+                tally.failed = tally.failed.saturating_add(one.failed);
+                tally.cancelled = tally.cancelled.saturating_add(one.cancelled);
+            }
+        }
+        let succeeded = to_i32(("jobs", "items_succeeded"), tally.succeeded)?;
+        let failed = to_i32(("jobs", "items_failed"), tally.failed)?;
+        let cancelled = to_i32(("jobs", "items_cancelled"), tally.cancelled)?;
         let job = sqlx::query_as!(
             JobRow,
             "UPDATE jobs

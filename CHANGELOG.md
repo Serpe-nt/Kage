@@ -175,6 +175,17 @@ version's date is the day, in UTC, its tag was made.
 
 ### Fixed
 
+- **A flow that ran is not run a second time when the server stops while
+  what it came to is written down (F374).** Its steps were ended one by one,
+  the first of them without the flow's request: a server that stopped, or a
+  database that failed, before the last one was written had the next claim
+  run the whole flow again, clicks and forms included. They end in one write
+  now. A flow that was over and whose attempt was written, but not its
+  result, is not run again either, and the attempt is written first. The
+  steps of such a flow are `failed`, as a rule with `interrupted`: what they
+  did is not known any more. A flow that was still running when its server
+  went away, or whose attempt could not be written because the database could
+  not be reached, is begun again, as before.
 - **A database that stops answering no longer holds level 1 up without end
   (F359).** The wait for a connection was bounded
   (`database.connect_timeout`), a statement already sent was not: a
