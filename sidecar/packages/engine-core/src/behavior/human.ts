@@ -672,16 +672,23 @@ export class Human {
    * second half of a click, for a caller that looks at what the pointer
    * rests on (after {@link Human.hover}) before it clicks.
    *
+   * @param still looked at again where the hand waited for its page, right
+   *   before it presses: what the pointer rests on may be another thing by then.
+   * @returns whether it pressed: not where `still` says no.
    * @throws InputCovered when the browser's own window is open: nothing was
    *   pressed, and the next hover closes it.
    */
-  async pressButton(): Promise<void> {
+  async pressButton(still?: () => Promise<boolean>): Promise<boolean> {
     const { buttonHold, hover } = this.parts.profile;
     let away = await this.reachable();
+    const waited = away !== null;
     while (away !== null) {
       // Nobody presses in the moment their page is back.
       await this.clock.sleep(Math.min(1500, away.logNormal(hover.median, hover.sigma)));
       away = await this.reachable();
+    }
+    if (waited && still !== undefined && !(await still())) {
+      return false;
     }
     this.pointerUsed();
     await this.parts.device.buttonDown('left');
@@ -690,6 +697,7 @@ export class Human {
     await this.parts.device.flush();
     this.pointerUsed();
     this.counts.clicks += 1;
+    return true;
   }
 
   /**

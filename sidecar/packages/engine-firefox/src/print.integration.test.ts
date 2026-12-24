@@ -600,6 +600,7 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
                   seed: 'cd'.repeat(32),
                   consent: {
                     answer: 'reject' as const,
+                    sites: [],
                     platforms: [],
                     text: {
                       container: ['cookie'],
