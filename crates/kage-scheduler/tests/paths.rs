@@ -1525,6 +1525,71 @@ async fn a_callers_small_limit_does_not_hide_a_wall_from_the_verdict() {
     lab.shut_down().await;
 }
 
+/// F225 beside F88: nothing judges the bytes of a file a browser saved, so
+/// the sidecar is told the caller's limit for it, apart from the operator's
+/// for the document: the browser gives the file up there, and the caller has
+/// what they asked for.
+#[tokio::test]
+async fn a_file_is_cut_at_the_callers_limit_though_a_document_is_judged_whole() {
+    let mut lab = Lab::start(3, 163, FAST).await;
+    lab.chromium.with(|sidecar| {
+        for _ in 0..3 {
+            sidecar.next_pages.push_back(json!({
+                "headers": [{ "name": "content-type", "value": "text/csv" }],
+                "title": null,
+                "error": { "code": "aborted", "message": "the answer is a file", "net_error": null },
+                "dom_html": null,
+                "raw_body": {
+                    "data": "a".repeat(500), "encoding": "utf8", "bytes": 500, "truncated": false,
+                },
+                "download": { "file_name": "long.csv" },
+                "missing": [],
+            }));
+        }
+    });
+    let order = |most: Option<u64>, raw: bool| {
+        let mut order = FetchOrder {
+            max_body_bytes: most,
+            max_retries: Some(0),
+            ..get("/long.csv")
+        };
+        order.capture.raw = raw;
+        order
+    };
+    for (most, raw, kept) in [
+        (Some(100), false, 100),
+        (Some(100), true, 100),
+        (None, false, 500),
+    ] {
+        let report = lab.pipeline.fetch(order(most, raw)).await.unwrap();
+        assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+        assert_eq!(report.reason.as_deref(), Some("download"));
+        let last = report.last.as_ref().unwrap();
+        let body = last.page.as_ref().unwrap().raw_body.as_ref().unwrap();
+        assert_eq!(body.data.len(), kept, "{most:?} {raw}");
+        assert_eq!(last.body_cut(), kept < 500, "{most:?} {raw}");
+    }
+    let asked = lab.chromium.with(|sidecar| {
+        let asked = |page: &serde_json::Value| {
+            (
+                page["max_body_bytes"].as_u64(),
+                page["max_file_bytes"].as_u64(),
+            )
+        };
+        sidecar.navigated.iter().map(asked).collect::<Vec<_>>()
+    });
+    // It is named only where it differs.
+    assert_eq!(
+        asked,
+        [
+            (Some(10_000_000), Some(100)),
+            (Some(100), None),
+            (Some(10_000_000), None),
+        ]
+    );
+    lab.shut_down().await;
+}
+
 /// F166 (QA round two, http-02): a site's level 0 traffic leaves through
 /// that site's one plain exit. A plain client's redirect to another site is
 /// asked for from the other site's own exit (its scout's proxy here), never

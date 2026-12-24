@@ -140,6 +140,7 @@ fn visit_request(
         challenge_wait_ms: None,
         dwell_ms: None,
         max_body_bytes: None,
+        max_file_bytes: None,
         // A warm-up visit names no tab: each starts in a fresh one (F96).
         tab: None,
         timeout_ms,

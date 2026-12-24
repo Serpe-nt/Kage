@@ -429,6 +429,26 @@ impl SidecarResponder {
         page
     }
 
+    /// A saved file of plain ASCII is cut where the sidecar cuts it, at
+    /// `max_file_bytes`, else at `max_body_bytes`.
+    fn cut_file(asked: &Value, page: &mut Value) {
+        let limit = asked["max_file_bytes"]
+            .as_u64()
+            .or_else(|| asked["max_body_bytes"].as_u64())
+            .and_then(|limit| usize::try_from(limit).ok());
+        let body = &page["raw_body"];
+        if !page["download"].is_object() || body["encoding"] != "utf8" {
+            return;
+        }
+        if let (Some(data), Some(limit)) = (body["data"].as_str(), limit)
+            && data.len() > limit
+        {
+            let kept = data[..limit].to_owned();
+            page["raw_body"]["data"] = json!(kept);
+            page["raw_body"]["truncated"] = json!(true);
+        }
+    }
+
     fn lay(page: &mut Value, over: Option<Value>) {
         if let Some(Value::Object(over)) = over {
             for (key, value) in over {
@@ -542,6 +562,7 @@ impl SidecarResponder {
             .pop_front()
             .or_else(|| state.pages.get(&url).cloned());
         Self::lay(&mut page, over);
+        Self::cut_file(&body, &mut page);
         if page["error"]["code"] == "aborted" {
             // A file, or an answer with no content: the tab stays on its page.
             state.tabs.get_mut(context).and_then(Vec::pop);

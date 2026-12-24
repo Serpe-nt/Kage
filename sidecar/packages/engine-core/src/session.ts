@@ -438,15 +438,17 @@ export interface SessionDriver {
   readonly downloads?: Downloads;
 }
 
-/** The bytes of a saved file as a result has them, cut at `maxBody`; `null` where there are none. */
-function bodyOfFile(read: FileRead, maxBody: number): CapturedBody | null {
-  return read.data === null ? null : { ...captureBody(read.data, maxBody), bytes: read.bytes };
+/** The bytes of a saved file as a result has them, cut at its limit; `null` where there are none. */
+function bodyOfFile({ read, most }: SavedAnswer): CapturedBody | null {
+  return read.data === null ? null : { ...captureBody(read.data, most), bytes: read.bytes };
 }
 
 /** The file a request was answered with, as read from the browser's own download (F225). */
 interface SavedAnswer {
   readonly address: string;
   readonly read: FileRead;
+  /** The most the request takes of it. */
+  readonly most: number;
 }
 
 /** The head of a response as the tab shows it (see {@link SessionDriver.shownHead}). */
@@ -5672,7 +5674,7 @@ export class PageSession {
             net_error: null,
           }
         : null);
-    const fileBody = saved === null ? null : bodyOfFile(saved.read, maxBody);
+    const fileBody = saved === null ? null : bodyOfFile(saved);
     // What was asked for and is not there though the site answered (F266).
     // A navigation that failed says why itself.
     const withoutPage = saved !== null || empty || unshown !== null || pageless !== null;
@@ -5991,7 +5993,9 @@ export class PageSession {
         : null;
     this.begin(filters);
     this.forgetDocuments();
-    driver.downloads?.begin(request.max_body_bytes ?? DEFAULT_MAX_BODY_BYTES);
+    // Apart from the document's: Kage may judge more of a document than its caller keeps (F88).
+    const mostOfFile = request.max_file_bytes ?? request.max_body_bytes ?? DEFAULT_MAX_BODY_BYTES;
+    driver.downloads?.begin(mostOfFile);
     try {
       let typed = true;
       if (entry !== null) {
@@ -6117,7 +6121,7 @@ export class PageSession {
           env.signal,
           request.capture.file ?? (request.capture.dom || request.capture.raw),
         );
-        saved = { address: file, read };
+        saved = { address: file, read, most: mostOfFile };
         // A file that did not come whole is no answer, as a body is none on
         // the http path (F225).
         if (read.data === null && (read.why === 'timeout' || read.why === 'failed')) {

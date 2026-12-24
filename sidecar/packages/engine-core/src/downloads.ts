@@ -201,7 +201,7 @@ async function within(work: Promise<unknown>, ms: number): Promise<boolean> {
  * stays on the disk.
  *
  * - The file a request waits for is given up at the request's
- *   `max_body_bytes`, its first bytes kept, and when the request is over.
+ *   `max_file_bytes`, its first bytes kept, and when the request is over.
  * - Any other goes on, as it does for a person who does not look, up to
  *   bounds that no request changes, and is removed as it ends.
  * - A request gets a file that began in it, known by the driver's id, and

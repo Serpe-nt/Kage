@@ -381,6 +381,15 @@ export const NavigateRequestSchema = z
       .describe(
         'Largest raw body and DOM kept; default 10000000. A longer one is cut and flagged.',
       ),
+    max_file_bytes: z
+      .number()
+      .int()
+      .min(1)
+      .max(100_000_000)
+      .optional()
+      .describe(
+        'Most kept of a file the browser saves where it is the answer (`download`), and where the browser gives it up; default `max_body_bytes`. For a caller that judges more of a document than it keeps. Since 1.13.0 (F225).',
+      ),
     artifact_prefix: artifactPrefix(
       'Directory below the artifacts volume for the files of this navigation; default `sidecar/<context id>`.',
     ).optional(),
@@ -871,7 +880,7 @@ export const PageResultSchema = z
     download: DownloadSchema.nullable()
       .optional()
       .describe(
-        "The file the browser saved, where the site answered with one instead of a page: `raw_body` then holds the file, its first `max_body_bytes` where it is longer (`truncated`), read from the browser's own download, which is asked of the site once. `error` is `aborted` as before. Null when no file answered. Absent from a sidecar of before 1.13.0, whose `raw_body` of a saved file is nothing to rely on. Since 1.13.0 (F225).",
+        "The file the browser saved, where the site answered with one instead of a page: `raw_body` then holds the file, its first `max_file_bytes` where it is longer (`truncated`), read from the browser's own download, which is asked of the site once. `error` is `aborted` as before. Null when no file answered. Absent from a sidecar of before 1.13.0, whose `raw_body` of a saved file is nothing to rely on. Since 1.13.0 (F225).",
       ),
     missing: z
       .array(MissingPartSchema)

@@ -4656,6 +4656,16 @@ describe('a page that stops answering (F103)', () => {
     });
     expect(result.redirects.map((hop) => hop.status)).toEqual([307]);
     expect(calls).toEqual(['begin 1000', `read ${at}&https`, 'end']);
+    // What is taken of a file is apart from what is taken of a document, which Kage judges
+    // whole though its caller keeps less.
+    calls.length = 0;
+    const apart = { max_body_bytes: 1000, max_file_bytes: 3 };
+    const cut = await navigate(on, at, apart);
+    expect(cut.raw_body).toMatchObject({ data: 'fil', bytes: 4, truncated: true });
+    expect(calls[0]).toBe('begin 3');
+    const page = await navigate(on, site('/a'), apart);
+    expect(page.dom_truncated).toBe(false);
+    expect(page.dom_html?.length).toBeGreaterThan(3);
     // One that fails, and a flow, leave no file either.
     calls.length = 0;
     await navigate(on, site('/ffrefused'));

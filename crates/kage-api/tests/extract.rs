@@ -2174,6 +2174,17 @@ async fn a_file_the_browser_saved_is_the_result() {
                 json!([{ "what": "raw_body", "reason": "download_held" }]),
             ),
         );
+        // Longer than a caller takes, whole where the sidecar is let.
+        sidecar.pages.insert(
+            Api::url("/roomy.csv"),
+            saved(
+                json!({ "file_name": "roomy.csv" }),
+                json!({
+                    "data": "a".repeat(5_000), "encoding": "utf8", "bytes": 5_000, "truncated": false,
+                }),
+                no_page.clone(),
+            ),
+        );
         // One that had not come whole in time: a load that failed.
         let mut late = saved(Value::Null, Value::Null, json!([]));
         late["error"] = json!({ "code": "timeout", "message": "late", "net_error": null });
@@ -2275,6 +2286,18 @@ async fn a_file_the_browser_saved_is_the_result() {
         json!([{ "what": "raw_body", "reason": "download_held" }]),
         "{held}"
     );
+    // The caller's limit holds for a file though a document is judged by more
+    // than it (F88), whichever of the two was asked for.
+    for include in [json!(["dom"]), json!(["raw"])] {
+        let small = json!({
+            "url": Api::url("/roomy.csv"), "level": 2, "max_retries": 0,
+            "include": include, "max_body_bytes": 1_000,
+        });
+        let small = api.post(&token, "/v1/fetch", &small).await.json();
+        assert_eq!(small["reason"], "download", "{small}");
+        assert_eq!(small["raw_body"], "a".repeat(1_000), "{include}");
+        assert_eq!(small["truncated"], true, "{include}: {small}");
+    }
     // As level 1 ends with a body it did not get in time.
     let late = json!({
         "url": Api::url("/late.bin"), "level": 2, "max_retries": 0, "include": ["raw"],
