@@ -1059,10 +1059,13 @@ ${
       // Node writes a character of a header as one byte.
       'set-cookie': ['value=\u00f6v', 'n\u00f6x=1', 'plain=1'].map((pair) => `${pair}; Path=/`),
     }),
-  // Cookies without a name, or with nothing but one (F429).
+  // Cookies without a name, or with nothing but one (F429), and with a tab in
+  // the value or in an attribute (F430).
   '/nameless-cookies': (_req, res) =>
     html(res, page('Nameless', '<h1>Nameless</h1>'), {
-      'set-cookie': ['flag', '=own', 'plain=1'].map((pair) => `${pair}; Path=/`),
+      'set-cookie': ['flag', '=own', 'plain=1', 'tab=a\tb', 'late=1; Comment=a\tb'].map(
+        (pair) => `${pair}; Path=/`,
+      ),
     }),
   // A script that writes half a character pair into a cookie's value and
   // into another's name (F373).

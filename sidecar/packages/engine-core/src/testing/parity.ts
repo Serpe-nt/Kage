@@ -1318,8 +1318,8 @@ export function defineParitySuite(subject: ParitySubject): void {
 
     // The http path reads a header as its persona's browser does here
     // (`cookies.rs` of kage-http): a text without `=` is all name in Firefox
-    // and all value in Chrome.
-    it('takes a cookie without a name as the http path expects, and loses it to a deletion (F429)', async () => {
+    // and all value in Chrome, which refuses a header with a tab inside.
+    it('takes a cookie without a name or with a tab as the http path expects, and loses it to a deletion (F429, F430)', async () => {
       await withContext('state-nameless', async (context) => {
         await go(context, named('/nameless-cookies'));
         const sent = async () => {
@@ -1328,10 +1328,11 @@ export function defineParitySuite(subject: ParitySubject): void {
           return last?.headers.find(([name]) => name.toLowerCase() === 'cookie')?.[1]?.split('; ');
         };
         const chrome = subject.name === 'chromium';
-        expect(await sent()).toEqual([chrome ? 'own' : 'flag=', 'plain=1']);
+        const tabbed = chrome ? [] : ['tab=a\tb', 'late=1'];
+        expect(await sent()).toEqual([chrome ? 'own' : 'flag=', 'plain=1', ...tabbed]);
 
         const { cookies } = await context.exportState({ origin: named('') });
-        const cookie = cookies.find(({ name }) => name !== 'plain') ?? never();
+        const cookie = cookies.find(({ name }) => ['', 'flag'].includes(name)) ?? never();
         expect(cookie).toMatchObject(
           chrome ? { name: '', value: 'own' } : { name: 'flag', value: '' },
         );
@@ -1345,7 +1346,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           imported: 1,
           rejected: [],
         });
-        expect(await sent()).toEqual(['plain=1']);
+        expect(await sent()).toEqual(['plain=1', ...tabbed]);
       });
     });
 

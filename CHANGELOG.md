@@ -697,6 +697,10 @@ version's date is the day, in UTC, its tag was made.
   refuses one whose value looks like a cookie with a name (`=x=y`) or begins
   with a prefix such as `__Secure-`, which level 1 took. One a site ended at
   level 1 now goes in Chrome too, which refused the deletion.
+- **The level 1 of a Chrome persona takes no cookie from a header with a tab
+  inside (F430).** Chrome refuses one with a tab inside a name or a value, an
+  attribute's too, and keeps the older cookie of that name; level 1 stored it
+  and sent the tab back, as Firefox does. A Firefox persona still sends it.
 - **`kage cookies list` and `clear` take an IPv6 address as `--domain`
   (F378).** It was refused, so the cookies of a site at such an address could
   be cleared only with the whole jar. It is written with or without its

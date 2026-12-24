@@ -1121,3 +1121,12 @@ async fn a_cookie_without_a_name_is_sent_as_the_personas_browser_sends_it() {
     let level_zero: &[u8] = b"plain=1; a=b";
     assert_eq!(sent, [level_zero, b"plain=1; flag", b"plain=1; flag="]);
 }
+
+/// Chrome refuses a header with a tab inside, and the older cookie stays;
+/// Firefox sends the tab back (F430).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cookie_with_a_tab_is_sent_only_where_the_personas_browser_keeps_it() {
+    let sent = sent_back(&[b"old=1", b"old=a\tb", b"plain=1; Comment=a\tb"]).await;
+    let kept: &[u8] = b"old=a\tb; plain=1";
+    assert_eq!(sent, [kept, b"old=1", kept]);
+}
