@@ -50,7 +50,7 @@ use kage_core::schedule::retry::CooldownRules;
 pub use archive::{Archive, Archived, Keep, StoreArchive};
 pub use backend::{Backend, CacheHit, Dispatched, PoolRoutes, StoreBackend};
 pub use bandwidth::{Bandwidth, Ledger, StoreLedger, Term};
-pub use error::SchedulerError;
+pub use error::{SchedulerError, caught};
 pub use executor::{
     Arrival, AttemptExecutor, AttemptJob, AttemptOutput, BehaviorApplied, BehaviorWish, FlowPlan,
     FlowRun, FlowStep, PathExecutor, PlainJob, REDIRECT_DENIED, REDIRECT_SCOUT, Reached,

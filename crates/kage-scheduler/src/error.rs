@@ -1,5 +1,8 @@
 //! Why the scheduler could not do something.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::task::Poll;
+
 use kage_core::pacing::PacingError;
 use kage_persona::PersonaError;
 use kage_proxy::PoolError;
@@ -92,9 +95,43 @@ impl SchedulerError {
     }
 }
 
+/// Runs `work` where it stands; a panic in it is [`SchedulerError::Panicked`],
+/// as that of a task is, and not the end of whoever waits for it. What `work`
+/// held is dropped.
+///
+/// # Errors
+///
+/// Fails when `work` panicked.
+pub fn caught<T>(work: impl Future<Output = T>) -> impl Future<Output = Result<T, SchedulerError>> {
+    let mut work = Box::pin(work);
+    std::future::poll_fn(move |context| {
+        catch_unwind(AssertUnwindSafe(|| work.as_mut().poll(context))).map_or_else(
+            |_| {
+                let said = "it panicked, and the log has where (`panicked at`)";
+                Poll::Ready(Err(SchedulerError::Panicked(said.to_owned())))
+            },
+            |polled| polled.map(Ok),
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::SchedulerError;
+    use super::{SchedulerError, caught};
+
+    #[tokio::test]
+    async fn a_panic_is_an_error_and_what_was_held_is_let_go() {
+        assert_eq!(caught(async { 1 }).await.unwrap(), 1);
+        let lock = tokio::sync::Mutex::new(());
+        let work = async {
+            let _held = lock.lock().await;
+            tokio::task::yield_now().await;
+            panic!("a page that cannot be read");
+        };
+        let error = caught(work).await.unwrap_err();
+        assert!(matches!(error, SchedulerError::Panicked(_)));
+        assert!(lock.try_lock().is_ok());
+    }
 
     #[tokio::test]
     async fn a_panicked_task_is_no_stop_and_a_cancelled_one_is() {

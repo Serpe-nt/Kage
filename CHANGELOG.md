@@ -370,12 +370,16 @@ version's date is the day, in UTC, its tag was made.
   ended in between, what is left of the job fails with `worker_lost`, and its
   webhook goes out. Any item that ends starts the count anew, so a large batch
   with such a page can take many restarts: the log names the job each time,
-  and it can be cancelled. Jobs given back by a stop or a wait do not count.
-  Jobs that were running beside the one that took the server down do, and
-  after four in a row each is worked apart from the others, so that only the
-  one at fault is ended (F449). Migration 0031 adds one column to `jobs`; it
-  holds nobody up for longer than two seconds, and gives up after five minutes
-  when another session keeps the table (run `migrate` again then).
+  and it can be cancelled. A page that only panicked inside Kage was asked for
+  every half minute too; it fails with `internal` after one try now, and its
+  job goes on. A `robots.txt` that panics counts as unreachable for
+  `robots.error_ttl`, as one answered with a 503 does (F456). Jobs given back
+  by a stop or a wait do not count. Jobs that were running beside the one that
+  took the server down do, and after four in a row each is worked apart from
+  the others, so that only the one at fault is ended (F449). Migration 0031
+  adds one column to `jobs`; it holds nobody up for longer than two seconds,
+  and gives up after five minutes when another session keeps the table (run
+  `migrate` again then).
 - **A long lock on `jobs` no longer has a job worked twice (F407).** When the
   lock lasted longer than `jobs.lease`, the server could claim a job again
   that it was still working, and ask for the pages under way twice. A

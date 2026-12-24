@@ -31,6 +31,7 @@
 //! stands: a page that was being read is taken up again under its request.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -52,7 +53,7 @@ use kage_crawl::scope::DenyRules;
 use kage_crawl::{site, sitemap};
 use kage_scheduler::{
     Arrival, AttemptOutput, CrawlReading, FetchOrder, FetchReport, Peek, Reached, RobotsRead,
-    RobotsWish, SchedulerError, ScoutNeed, robots,
+    RobotsWish, SchedulerError, ScoutNeed, caught, robots,
 };
 use kage_store::StoreError;
 use serde_json::{Map, Value, json};
@@ -63,7 +64,8 @@ use url::Url;
 use super::{
     Alone, AloneWait, Ended, Ending, Hold, ItemEnd, Next, PATIENCE, PageEnd, Runner, STARVED, Told,
     Tune, WorkError, default_wait, error_of, expired, expired_in_flight, first_counted,
-    holds_again, is_counted, is_spent, later, page_lifts_alone, put_back, told_to, waits_alone,
+    holds_again, internal, is_counted, is_spent, later, page_lifts_alone, put_back, told_to,
+    waits_alone,
 };
 use crate::error::ErrorCode;
 use crate::fetch::request::{MAX_URL_BYTES, RobotsField};
@@ -1551,11 +1553,11 @@ impl Crawl {
                 let wish = self.robots;
                 set.spawn(async move {
                     let _place = place;
-                    let read = pipeline.robots_read(&url, wish, need, stop).await;
+                    let read = caught(pipeline.robots_read(&url, wish, need, stop)).await;
                     Back::Robots {
                         site,
                         url: file,
-                        read,
+                        read: read.and_then(|read| read),
                     }
                 });
                 continue;
@@ -1589,11 +1591,11 @@ impl Crawl {
                 let wish = self.robots;
                 set.spawn(async move {
                     let _place = place;
-                    let read = pipeline.robots_read(&url, wish, need, stop).await;
+                    let read = caught(pipeline.robots_read(&url, wish, need, stop)).await;
                     Back::RobotsFirst {
                         site,
                         url: file,
-                        read,
+                        read: read.and_then(|read| read),
                     }
                 });
                 continue;
@@ -1664,7 +1666,10 @@ impl Crawl {
             let signals = (runner.stop.subscribe(), None);
             set.spawn(async move {
                 let _place = place;
-                let end = match work.spend_page().await {
+                let end = match caught(work.spend_page())
+                    .await
+                    .unwrap_or_else(|_| Err(internal()))
+                {
                     // A sitemap's request is minted here: nobody else
                     // writes it.
                     Ok(()) => {
@@ -1735,9 +1740,11 @@ impl Crawl {
                 .find(|header| header.name.eq_ignore_ascii_case("content-type"))
                 .map(|header| header.value.clone())
         });
-        let read = last
-            .and_then(AttemptOutput::sent_body)
-            .and_then(|body| sitemap::parse_typed(&body, content_type.as_deref(), limits).ok());
+        let read = last.and_then(AttemptOutput::sent_body).and_then(|body| {
+            // A panic is this file's failure, as in reading it (F456).
+            let parse = || sitemap::parse_typed(&body, content_type.as_deref(), limits).ok();
+            std::panic::catch_unwind(AssertUnwindSafe(parse)).unwrap_or_default()
+        });
         let Some(read) = read else {
             // Nothing a sitemap can be read from: a gzipped file a Chrome
             // scout showed nothing of, or what is there is no sitemap.

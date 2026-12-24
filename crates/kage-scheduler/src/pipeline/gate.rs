@@ -20,7 +20,7 @@ use url::Url;
 
 use super::landing::host_of;
 use super::{Course, Deferred, FetchOrder, FetchReport, Overflow, Pipeline, Ran, Stop, stopped};
-use crate::SchedulerError;
+use crate::error::{SchedulerError, caught};
 use crate::executor::{Arrival, AttemptOutput, REDIRECT_DENIED};
 use crate::metrics;
 use crate::robots::{self, Answer, Known, RobotsWish, Standing};
@@ -706,28 +706,15 @@ impl Pipeline {
             None
         };
 
-        let mut ran = self.send_scout(call, scout, false, stop).await?;
-        // A `304` with nothing kept that it could be about: the file is
-        // asked for once more, past the caches on the way (F90). What comes
-        // of that is the answer, another `304` too.
-        if plain
-            && let Ran::Finished(report) = &ran
-            && not_modified(report)
-            && self.kept_answer(call).await?.is_none()
-        {
-            tracing::info!(
-                origin = call.origin,
-                "a robots.txt was answered 304 and none is kept: it is asked for once more"
-            );
-            ran = self.send_scout(call, scout, true, stop).await?;
-        }
-        let asked = match ran {
-            Ran::Stopped => Asked::Stopped,
-            Ran::Deferred(deferred) => Asked::Refused(Refused {
-                reason: deferred.reason,
-                retry_at: deferred.retry_at,
-            }),
-            Ran::Finished(report) => self.keep_answer(call, scout, &report).await?,
+        // A file that makes Kage panic would do so for each page of the origin:
+        // it cannot be had, as one the site answers a 503 for (F456).
+        let asked = match caught(self.bring(call, scout, stop)).await {
+            Err(error) => {
+                tracing::error!(origin = call.origin, %error, "a robots.txt could not be read: it counts as unreachable");
+                let known = self.keep_file(call, &Answer::Unreachable, None).await?;
+                return Ok(Asked::Known(known));
+            }
+            Ok(asked) => asked?,
         };
         // The scout's request of a caller that hung up ended with the
         // caller's (F128): the file was not had, and the caller stopped.
@@ -764,6 +751,38 @@ impl Pipeline {
                 .note_unanswered(&call.origin, plain, self.now(), retry_at);
         }
         Ok(asked)
+    }
+
+    /// Asks for an origin's file, and keeps what the site said.
+    async fn bring(
+        &self,
+        call: &Call,
+        scout: Option<PersonaId>,
+        stop: Option<&Stop>,
+    ) -> Result<Asked, SchedulerError> {
+        let mut ran = self.send_scout(call, scout, false, stop).await?;
+        // A `304` with nothing kept that it could be about: the file is
+        // asked for once more, past the caches on the way (F90). What comes
+        // of that is the answer, another `304` too.
+        if call.need.level == Level::Plain
+            && let Ran::Finished(report) = &ran
+            && not_modified(report)
+            && self.kept_answer(call).await?.is_none()
+        {
+            tracing::info!(
+                origin = call.origin,
+                "a robots.txt was answered 304 and none is kept: it is asked for once more"
+            );
+            ran = self.send_scout(call, scout, true, stop).await?;
+        }
+        Ok(match ran {
+            Ran::Stopped => Asked::Stopped,
+            Ran::Deferred(deferred) => Asked::Refused(Refused {
+                reason: deferred.reason,
+                retry_at: deferred.retry_at,
+            }),
+            Ran::Finished(report) => self.keep_answer(call, scout, &report).await?,
+        })
     }
 
     /// One request of the scout's for an origin's file. `past_caches` asks
@@ -877,14 +896,7 @@ impl Pipeline {
             status = kept.status;
             revalidated = true;
         }
-        let now = self.now();
-        let entry = robots::entry_of(&call.origin, &call.site, &answer, status, now, &self.robots);
-        self.backend().save_robots(&entry).await?;
-        metrics::robots(match answer {
-            Answer::File(_) => "file",
-            Answer::Missing => "missing",
-            Answer::Unreachable => "unreachable",
-        });
+        let known = self.keep_file(call, &answer, status).await?;
         tracing::info!(
             origin = call.origin,
             persona = scout.as_ref().map(tracing::field::display),
@@ -892,15 +904,32 @@ impl Pipeline {
             status,
             revalidated,
             outcome = report.outcome.as_str(),
-            unreachable = entry.unreachable,
-            expires_at = %entry.expires_at,
+            unreachable = matches!(known.standing, Standing::Unreachable),
+            expires_at = %known.expires_at,
             "a robots.txt was asked for"
         );
-        Ok(Asked::Known(self.desk.keep(
-            &call.origin,
-            Arc::new(Known::of(&entry)),
-            now,
-        )))
+        Ok(Asked::Known(known))
+    }
+
+    /// Keeps what is known of an origin's file from now on.
+    async fn keep_file(
+        &self,
+        call: &Call,
+        answer: &Answer,
+        status: Option<u16>,
+    ) -> Result<Arc<Known>, SchedulerError> {
+        let now = self.now();
+        let entry = robots::entry_of(&call.origin, &call.site, answer, status, now, &self.robots);
+        // Read before it is stored: one that cannot be is not to be read again
+        // from there (F456).
+        let known = Arc::new(Known::of(&entry));
+        self.backend().save_robots(&entry).await?;
+        metrics::robots(match answer {
+            Answer::File(_) => "file",
+            Answer::Missing => "missing",
+            Answer::Unreachable => "unreachable",
+        });
+        Ok(self.desk.keep(&call.origin, known, now))
     }
 
     /// The call for the file of the origin of `url`.
@@ -929,7 +958,10 @@ impl Pipeline {
         }
         let pipeline = self.clone();
         tokio::spawn(async move {
-            let asked = pipeline.ask(&call, None).await;
+            // However it ends, the next follow-up is let through (F456).
+            let asked = caught(pipeline.ask(&call, None))
+                .await
+                .and_then(|asked| asked);
             let brought = matches!(asked, Ok(Asked::Known(_)));
             if let Err(error) = &asked {
                 tracing::warn!(origin = call.origin, %error, "a robots.txt could not be asked for");
