@@ -12,8 +12,10 @@ import { loadConfig } from './config.js';
 import { loadEngine } from './engine-loader.js';
 import { line } from './log.js';
 import { createTracer } from './tracing.js';
+import { logUncaught } from './uncaught.js';
 import { startWatchdog } from './watchdog.js';
 
+logUncaught();
 let audio: AudioServer | null = null;
 try {
   const config = loadConfig(process.env);
