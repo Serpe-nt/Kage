@@ -691,6 +691,12 @@ version's date is the day, in UTC, its tag was made.
   level 1 of a Chrome persona now go without it, and the log counts how many
   there were. Firefox makes U+FFFD of a value itself: the level 1 of a Firefox
   persona still sends that, and leaves a cookie out only for its name.
+- **A cookie without a name is sent at level 1 as the persona's browser sends
+  it (F429).** After `Set-Cookie: x` Firefox sends `x=`, and it takes no
+  cookie from `=x`; level 1 sent `x` for both. Chrome sends `x` for both and
+  refuses one whose value looks like a cookie with a name (`=x=y`) or begins
+  with a prefix such as `__Secure-`, which level 1 took. One a site ended at
+  level 1 now goes in Chrome too, which refused the deletion.
 - **`kage cookies list` and `clear` take an IPv6 address as `--domain`
   (F378).** It was refused, so the cookies of a site at such an address could
   be cleared only with the whole jar. It is written with or without its

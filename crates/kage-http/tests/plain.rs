@@ -1067,15 +1067,12 @@ async fn a_certificate_the_client_refuses_is_the_sites_answer_and_a_trust_anchor
     assert!(down.is_proxy_failure(), "{down:?}");
 }
 
-/// A site can write a cookie in Latin-1. Chrome sends its bytes back as they
-/// are and Firefox those of a name; of those of a value Firefox makes U+FFFD.
-/// Level 0 and level 1 send such a cookie only where they send the same.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_cookie_that_is_no_text_is_sent_only_as_the_browser_sends_it() {
+/// What level 0, a Chrome and a Firefox persona send back to a site that sets
+/// `cookies` in one response.
+async fn sent_back(cookies: &[&[u8]]) -> [Vec<u8>; 3] {
     let world = World::start().await;
-    let set: [&[u8]; 4] = [b"value=\xf6v", b"n\xf6x=1", b"\xf6", b"plain=1"];
     let mut sets = redirect(302, "/next");
-    for cookie in set {
+    for cookie in cookies {
         let cookie = http::HeaderValue::from_bytes(cookie).unwrap();
         sets = sets.append_header("set-cookie", cookie);
     }
@@ -1098,11 +1095,29 @@ async fn a_cookie_that_is_no_text_is_sent_only_as_the_browser_sends_it() {
     assert_eq!(seen, [200, 200, 200]);
 
     let requests = received(&world.site).await;
-    let cookies: Vec<_> = requests
+    let sent: Vec<_> = requests
         .iter()
         .filter(|request| request.url.path() == "/next")
-        .map(|request| request.headers["cookie"].as_bytes())
+        .map(|request| request.headers["cookie"].as_bytes().to_vec())
         .collect();
+    sent.try_into().unwrap()
+}
+
+/// A site can write a cookie in Latin-1. Chrome sends its bytes back as they
+/// are and Firefox those of a name; of those of a value Firefox makes U+FFFD.
+/// Level 0 and level 1 send such a cookie only where they send the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cookie_that_is_no_text_is_sent_only_as_the_browser_sends_it() {
+    let sent = sent_back(&[b"value=\xf6v", b"n\xf6x=1", b"\xf6", b"plain=1"]).await;
     let firefox: &[u8] = b"value=\xef\xbf\xbdv; plain=1";
-    assert_eq!(cookies, [b"plain=1", b"plain=1", firefox]);
+    assert_eq!(sent, [b"plain=1", b"plain=1", firefox]);
+}
+
+/// Of a text without `=` Chrome makes a value and Firefox a name; Firefox
+/// takes no cookie without a name (F429).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cookie_without_a_name_is_sent_as_the_personas_browser_sends_it() {
+    let sent = sent_back(&[b"plain=1", b"=first", b"flag", b"=a=b"]).await;
+    let level_zero: &[u8] = b"plain=1; a=b";
+    assert_eq!(sent, [level_zero, b"plain=1; flag", b"plain=1; flag="]);
 }

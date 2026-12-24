@@ -1495,6 +1495,16 @@ one job's, begun once and ended once (QA round three's flows-03).
   (F319). Session cookies are stored too and
   dropped when the jar was idle for `http.session_cookie_idle` (default
   12 h).
+
+  Where the two browsers read a `Set-Cookie` header differently, a persona's
+  jar reads it as its own browser does (measured in Chrome 155 and Firefox
+  156). A text without `=` is a value without a name in Chrome, which sends
+  `x` back, and a name without a value in Firefox, which sends `x=`; which
+  cookie it replaces or ends follows from that. Firefox takes no cookie
+  without a name (`=x`). Chrome takes one, but not where the value holds a
+  `=` or begins with the prefix `__Secure-`, `__Host-` or `__Http-` (F429).
+  Only spaces and tabs around a name or a value are no part of it. A client
+  without a persona takes such a text as a value, and refuses none of these.
 - **Capture.** Status, final URL, HTTP version, response headers, the
   decoded body up to `http.max_body_bytes` (default 10 MB; a request may
   ask for less, never for more, and the limit is the same at every level:
