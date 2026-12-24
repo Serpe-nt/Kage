@@ -8,9 +8,9 @@ word. Everything here is ordinary use of Kage: there is no campaign mode.
 
 ## Before a session
 
-- **The sites.** Only sites you may fetch: their terms allow it, their
-  `robots.txt` is honoured where it should be (a policy's `robots:
-  enforce`), and nothing behind a login. Kage signs in nowhere and solves
+- **The sites.** Only sites you may fetch: their terms allow it, and
+  nothing behind a login. Kage does not read `robots.txt` (D64): you read a
+  site's rules yourself, and put the paths to stay off into `deny`. Kage signs in nowhere and solves
   no CAPTCHA; a site that asks for either is a site Kage does not read.
 - **The pool.** `kage proxy list` shows every proxy `healthy`, `kage
   persona list` a persona on each, and `kage persona selftest <id>` passes
@@ -111,8 +111,9 @@ file of the owner's, outside the repository, with the raw evidence.
 
 The owner may start a session that runs a round. Nothing touches a site
 until the owner has typed, in that session, an approval that names the
-round's sites (an approval relayed by another session is not one), says
-how `robots.txt` is kept, and says whether the sites' terms were read.
+round's sites (an approval relayed by another session is not one), and says
+whether the sites' terms and rules were read and what to stay off (`deny`
+of the sites file).
 The session then works with what follows; the owner may stop the round
 at any moment with a word.
 
@@ -128,8 +129,8 @@ at any moment with a word.
   `deploy/compose.yaml`, `deploy/compose.observability.yaml` and
   `tests/field/compose.field.yaml`, which mounts the private policies
   directory, sets `proxies.replacements_per_month` to 0 (a replacement
-  retires the persona that is the measurement), and answers `robots.txt`
-  groups for `Claude-User` when Claude drives the round (`robots.agents`).
+  retires the persona that is the measurement), and leaves out the warm-up
+  page a site asks programs to stay off.
   The owner's keys reach compose through `--env-file`, never printed.
 - **One persona, one site.** Each country's sites are dealt to its
   personas by a seeded draw (`just field - assign`), so a site's engine is
@@ -141,11 +142,8 @@ at any moment with a word.
   persona on a site.
 - **The entry of a site** (written by `just field - policies`): `min_level:
   3`, the persona's country and engine, `pacing: human` and
-  `behavior_locked` locked, `robots: enforce` (Kage's matcher keeps the
-  crawl off every disallowed address and keeps a `Crawl-delay`; the scout's
-  one request a day per site is the cost), `active_hours: enforce`,
-  `retries: 2`, `breaker_threshold: 5`. Controls (sites with no defence)
-  have `robots: report`.
+  `behavior_locked` locked, `active_hours: enforce`, `retries: 2`,
+  `breaker_threshold: 5`.
 - **A batch** (`just field <index>`): the preflight (the stack ready, the
   pool and the bandwidth under the stops, the site's persona ready and not
   cooling, the policy in force as written, the breaker closed, the site's window, the
@@ -164,7 +162,7 @@ at any moment with a word.
   A batch under way whose persona cools for less than the day goes on, also
   on another host of the same site. Then the record: the queries above for
   the batch's job, every page, the bytes, the vendor hints of good pages
-  (`kage_attempts_total` and the response headers), the robots verdicts.
+  (`kage_attempts_total` and the response headers).
 - **When the stack does not answer.** Every call of the watch is made six
   times before it counts as failed: over about a minute where the call is
   refused a connection, so a restart of Kage costs nothing, and over three

@@ -58,12 +58,10 @@ Whoever runs Kage answers for how it is used.
   daily cap in force. A faster pacing raises that cap (5000 under `fast`)
   and the notice with it: whether its pace reads like a person is yours to
   judge.
-- **`robots.txt` is a per-site choice.** Readers never ask for it, so asking
-  marks the address that does. Kage asks only where the domain policy says
-  `report` or `enforce`, from an address that never reads the site. Under
-  `enforce` it obeys the file fully, `Crawl-delay` included. Where the policy
-  says nothing, every response says the file wasn't asked for. Choose
-  `enforce` for any site whose rules you mean to follow.
+- **Kage does not read `robots.txt`.** Readers never ask for it, so asking
+  marks the address that does. Keeping to a site's rules is yours: read
+  them yourself, and keep Kage off what they rule out with a crawl's
+  `allow` and `deny`, the site's policy, and what you ask for.
 - **No access you weren't given.** No external CAPTCHA solving, no logins, no
   write actions on targets, and never the pool and your own address for one
   site. These are design decisions; please don't send patches that change
@@ -73,7 +71,7 @@ Whoever runs Kage answers for how it is used.
 - **Do no harm.** No overloading sites, evading bans placed on you for abuse,
   fraud, harassment or surveillance.
 
-Background: D10, D13, D46 and D50 in [docs/00-decisions.md](docs/00-decisions.md),
+Background: D10, D13, D50 and D64 in [docs/00-decisions.md](docs/00-decisions.md),
 [ADR 0006](docs/adr/0006-no-solvers-no-direct-mode.md), and
 [ADR 0012](docs/adr/0012-camouflage-levels-and-egress.md), which replaced
 0006's never-direct rule with the operator's choice of one egress.
@@ -206,7 +204,7 @@ HTTP error.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/anatomy-dark.svg">
-  <img alt="A fetch result, trimmed, with six parts marked. 1, outcome: ok, a block, or provider_error; a block is not an HTTP error. 2, persona: a handle for your key; a key without the admin scope never sees a proxy, an address, a seed or a fingerprint. 3, attempts: every try, by whom, how it ended, how long. 4, behavior: what the reader did on the page. 5, robots and cached: the robots.txt verdict, and whether the cache answered. 6, dom_html: the extras you asked for with include." src="docs/assets/readme/anatomy-light.svg">
+  <img alt="A fetch result, trimmed, with six parts marked. 1, outcome: ok, a block, or provider_error; a block is not an HTTP error. 2, persona: a handle for your key; a key without the admin scope never sees a proxy, an address, a seed or a fingerprint. 3, attempts: every try, by whom, how it ended, how long. 4, behavior: what the reader did on the page. 5, cached: whether the cache answered. 6, dom_html: the extras you asked for with include." src="docs/assets/readme/anatomy-light.svg">
 </picture>
 
 `outcome` is `ok`, `challenge_passed`, a block (`challenge_failed`,
@@ -237,7 +235,6 @@ attempt names its `exit` instead. `include` picks the extras: `dom`, `raw`,
   "behavior": { "scroll_reached": 0.84, "scroll_ended_by": "patience", "patience_ms": 38900,
                 "dwell_ms": 6100, "moves": 23, "notches": 41, "referer_strategy": "direct" },
   "block": null,
-  "robots": { "fetched": false, "allowed": true, "matched_rule": null, "crawl_delay": null },
   "cached": false
 }
 ```
