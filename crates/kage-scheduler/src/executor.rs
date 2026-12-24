@@ -836,8 +836,9 @@ pub struct AttemptOutput {
     /// site left by (F166). Never returned.
     pub asked_by: Vec<Caller>,
     /// Whether the attempt ended before its browser was open, or on the http
-    /// path before its client was made: it failed, and asked no site for
-    /// anything (F422, F439). Never returned.
+    /// path before its client was made or as the proxy refused the login for
+    /// its first tunnel: it failed, and asked no site for anything (F422,
+    /// F439, F450). Never returned.
     pub unopened: bool,
 }
 
@@ -2250,6 +2251,26 @@ fn whose_failure(
     blame_the_site(output, at_the_site)
 }
 
+/// Whether an attempt of the http path that failed at its proxy asked no
+/// site for anything: the proxy refused the provider's login for the tunnel
+/// of the first request, the only one the client made (F450). Any other
+/// failure of a proxy does not say so for certain.
+fn kept_out(
+    meter: Option<&Meter>,
+    output: &AttemptOutput,
+    caller: Caller,
+    started: tokio::time::Instant,
+) -> bool {
+    let (Some(meter), [only]) = (meter, output.asked.as_slice()) else {
+        return false;
+    };
+    output.reason.as_deref() == Some(PROXY_FAILED)
+        && only
+            .host_str()
+            .zip(only.port_or_known_default())
+            .is_some_and(|(host, port)| meter.kept_out_since(caller, host, port, started))
+}
+
 /// The reason of an attempt whose persona's context ran another operation
 /// in its sidecar until the attempt gave up waiting: nothing was asked of
 /// the site, and the pipeline counts it against nothing (QA round three,
@@ -3222,12 +3243,11 @@ impl AttemptExecutor for PathExecutor {
             Render::Http => self.http(job).await,
             Render::Browser => self.browser(job).await,
         };
-        self.whose(
-            output,
-            (Caller::Persona(job.persona.id), &job.url),
-            Some(job.persona.proxy_id),
-            started,
-        )
+        let caller = Caller::Persona(job.persona.id);
+        let proxy = Some(job.persona.proxy_id);
+        let mut output = self.whose(output, (caller, &job.url), proxy, started);
+        output.unopened |= kept_out(self.meter.as_deref(), &output, caller, started);
+        output
     }
 
     async fn plain(&self, job: &PlainJob) -> AttemptOutput {
@@ -3340,7 +3360,7 @@ mod tests {
     use super::{
         AttemptOutput, BehaviorWish, NAMES_AT_ONCE, NAMES_WITHIN, PathExecutor, Reached,
         behavior_for, blame_the_proxy, denied_by_forwarder, draw_dwell, entry_from, hosts_of,
-        judge_fetched, judged_names, keep_only, observed_refusal, origin_of, reached_of,
+        judge_fetched, judged_names, keep_only, kept_out, observed_refusal, origin_of, reached_of,
         refused_script, step_failure, unanswered, whose_failure,
     };
     use crate::forwarder::{Caller, Denials, PlainRoute};
@@ -3580,7 +3600,7 @@ mod tests {
         use tokio::net::{TcpListener, TcpStream};
         use url::Url;
 
-        use super::{AttemptOutput, whose_failure};
+        use super::{AttemptOutput, kept_out, whose_failure};
         use crate::forwarder::{
             Caller, Forwarder, ForwarderSettings, PlainRoute, RouteRefusal, Routes, SystemResolver,
             Tokens, Upstream,
@@ -3887,6 +3907,63 @@ mod tests {
                 started,
             );
             assert_eq!(output.reason.as_deref(), Some("navigation_failed"));
+            serving.abort();
+        }
+
+        /// F450: a proxy that refused the provider's login for the tunnel of
+        /// the client's only request let nothing through to the site. No
+        /// other failure of a proxy says so for certain, nor does this one
+        /// where a request went before it or a tunnel was open.
+        #[tokio::test]
+        async fn only_a_refused_login_kept_the_attempt_from_the_site() {
+            const LOGIN: &[u8] = b"HTTP/1.1 407 Proxy Authentication Required\r\n\
+                Proxy-Authenticate: Basic realm=\"provider\"\r\nContent-Length: 0\r\n\r\n";
+            let (dead, refusing) = (PersonaId::new(), PersonaId::new());
+            let (gone, _held) = dead_proxy();
+            let (forwarder, serving) = forwarder(Arc::new(Two {
+                dead: (dead, endpoint(gone)),
+                refusing: (refusing, endpoint(refusing_proxy(LOGIN).await)),
+            }))
+            .await;
+            let meter = Arc::clone(forwarder.meter());
+            let page = Url::parse("https://shop.kage.test/a").unwrap();
+            let earlier = Url::parse("https://first.kage.test/").unwrap();
+            let started = tokio::time::Instant::now();
+            for persona in [dead, refusing] {
+                let connect = "CONNECT shop.kage.test:443 HTTP/1.1\r\nHost: shop.kage.test\r\n\r\n";
+                ask(&forwarder, persona, connect).await;
+            }
+            // The proxy's `407`, or the site's own, for a plain request.
+            let plain = "GET http://shop.kage.test/a HTTP/1.1\r\nHost: shop.kage.test\r\n\r\n";
+            let answer = ask(&forwarder, refusing, plain).await;
+            assert!(answer.starts_with("HTTP/1.1 407"), "{answer}");
+
+            let asked = |persona, reason: &str, asked: &[&Url], since| {
+                let output = AttemptOutput {
+                    asked: asked.iter().map(|url| (*url).clone()).collect(),
+                    ..AttemptOutput::failed(Outcome::ProviderError, reason, Courtesy::NotTheSite)
+                };
+                kept_out(Some(&meter), &output, Caller::Persona(persona), since)
+            };
+            assert!(asked(refusing, "proxy_failed", &[&page], started));
+            assert!(!asked(dead, "proxy_failed", &[&page], started));
+            assert!(!asked(refusing, "timeout", &[&page], started));
+            assert!(!asked(
+                refusing,
+                "proxy_failed",
+                &[&earlier, &page],
+                started
+            ));
+            assert!(!asked(refusing, "proxy_failed", &[], started));
+            let plain = Url::parse("http://shop.kage.test/a").unwrap();
+            assert!(!asked(refusing, "proxy_failed", &[&plain], started));
+            // One that began later saw nothing of it.
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            let later = tokio::time::Instant::now();
+            assert!(!asked(refusing, "proxy_failed", &[&page], later));
+            // Another connection got through meanwhile.
+            drop(meter.open_tunnel(Caller::Persona(refusing), "shop.kage.test", 443));
+            assert!(!asked(refusing, "proxy_failed", &[&page], started));
             serving.abort();
         }
 

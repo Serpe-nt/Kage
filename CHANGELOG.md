@@ -795,6 +795,11 @@ version's date is the day, in UTC, its tag was made.
   the persona's proxy cannot be used, it has lost its http path or its
   cookies cannot be read, the site is asked nothing at level 1 either, and
   the attempt was booked as if it had been. It gives back the same now.
+- **Nor does one at level 1 whose proxy refused the login (F450).** When the
+  provider's proxy answers `407` to the tunnel for an `https` page, nothing
+  reached the site. The trial of a paused site, the page of the persona's day
+  and the time it last asked there go back. The attempt is `proxy_failed` and
+  retried as before.
 - **A trial of a paused site that is given back is only its own (F440).** A
   request that held the trial for longer than
   `scheduler.breaker_trial_timeout` (10 min) and then gave it back ended the

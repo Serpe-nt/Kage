@@ -1292,9 +1292,9 @@ per domain: if `block_count_1h` over all personas ≥
 with `reason: domain_paused` immediately. The breaker is half-open: when
 the pause ends one trial request goes through on one persona; success
 closes it, a block reopens it with the pause doubled (at most 6 h) and a
-success resets the length; a trial whose browser did not open, or whose
-client was not made, goes back, and the next request is the trial (§10.1,
-F422, F439). A trial given back after its time (`breaker_trial_timeout`)
+success resets the length; a trial whose browser did not open, whose
+client was not made or whose proxy refused the login for the tunnel to an
+`https` page at level 1 goes back, and the next request is the trial (§10.1, F422, F439, F450). A trial given back after its time (`breaker_trial_timeout`)
 leaves the one another request has begun since (F440). Servers that share a
 database share the breaker: a request chosen as the trial that finds
 another server's request to be it when it takes the trial does not leave,
@@ -1725,7 +1725,12 @@ whose browser did not open ran no step, and may be run (F422). An attempt
 at level 1 that fails before its client is made is booked the same way
 (F439): the persona's proxy cannot be used, it has lost its http path, or
 its cookies cannot be read for another reason than a store that cannot be
-reached. Requests and responses are validated against the
+reached. So is one whose proxy answered `407` to the tunnel of its client's
+first request, when no other tunnel of the persona to that target was open
+meanwhile (F450): the forwarder reads that answer itself, so the site was
+certainly asked nothing. Any other `proxy_failed` counts as before: a
+proxy that does not answer does not say what it did, and the `407` of a
+plain `http://` page may be the site's own. Requests and responses are validated against the
 contract in both directions; errors are `{code, message}` with the stable
 codes of the contract.
 

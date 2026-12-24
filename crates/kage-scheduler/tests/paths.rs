@@ -31,7 +31,9 @@ use kage_persona::{BrowserGate, Via};
 use kage_proxy::machine::{ExitObservation, ProbeReport};
 use kage_scheduler::pipeline::JobFetch;
 use kage_scheduler::pipeline::attempt_seed;
-use kage_scheduler::{Arrival, Backend, Bandwidth, FetchOrder, Ledger, Reached, StoreLedger};
+use kage_scheduler::{
+    Arrival, Backend, Bandwidth, FetchOrder, FetchReport, Ledger, Reached, StoreLedger,
+};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -643,7 +645,7 @@ async fn the_next_page_of_a_reader_is_a_click_on_the_page_that_holds_its_link() 
         lab.chromium
             .with(|sidecar| sidecar.navigated[index]["behavior"]["entry"].clone())
     };
-    let reached = |report: &kage_scheduler::FetchReport| report.last.as_ref().unwrap().reached;
+    let reached = |report: &FetchReport| report.last.as_ref().unwrap().reached;
 
     // The first page: the tab holds nothing, whatever the caller believes
     // the persona has been reading, and the address is typed.
@@ -723,7 +725,7 @@ async fn on_the_http_path_the_page_that_holds_the_link_is_the_referer() {
     for at in ["/list", "/a", "/b", "/c", "/d"] {
         serve(&lab, at, page(at)).await;
     }
-    let reached = |report: &kage_scheduler::FetchReport| report.last.as_ref().unwrap().reached;
+    let reached = |report: &FetchReport| report.last.as_ref().unwrap().reached;
 
     // The first page of a visit is typed: a reader that comes to a site
     // comes from nowhere, whatever the caller names.
@@ -2852,6 +2854,68 @@ async fn an_attempt_whose_browser_did_not_open_is_none_of_the_sites() {
     let facts = lab.backend.facts("open.kage.test").await.unwrap();
     let persona = report.attempts[0].persona_id.unwrap();
     assert_eq!(facts.states[&persona].requests_today, 1);
+    lab.shut_down().await;
+}
+
+/// F450: the same at level 1 where the client was made and its proxy refused
+/// the login for the tunnel to the site: another persona makes the trial at
+/// once. The `407` of a plain page may be the site's own, and a proxy that
+/// closes the connection does not say what went on, so those count.
+#[tokio::test]
+async fn an_attempt_whose_proxy_refused_the_login_is_none_of_the_sites() {
+    let mut lab = Lab::start(3, 149, FAST).await;
+    let fetch = async |lab: &Lab, url: &str, retries| {
+        let order = FetchOrder {
+            level: Level::Emulated,
+            max_retries: Some(retries),
+            ..FetchOrder::get(url.parse().unwrap(), Priority::Sync)
+        };
+        lab.pipeline.fetch(order).await.unwrap()
+    };
+    // The trial of the site's breaker, and what each persona of an attempt
+    // is counted as there.
+    let booked = async |lab: &Lab, host: &str, report: &FetchReport| {
+        let facts = lab.backend.facts(host).await.unwrap();
+        let pages: Vec<_> = report
+            .attempts
+            .iter()
+            .map(|attempt| {
+                assert_eq!(attempt.reason.as_deref(), Some("proxy_failed"), "{host}");
+                let state = facts.states.get(&attempt.persona_id.unwrap());
+                state.map_or((0, false), |state| {
+                    (state.requests_today, state.last_request_at.is_some())
+                })
+            })
+            .collect();
+        (facts.breaker.unwrap().trial_started_at.is_some(), pages)
+    };
+
+    for proxy in &lab.proxies {
+        proxy.refuse_login(true);
+    }
+    let host = "login.kage.test";
+    lab.half_open(host).await;
+    let report = fetch(&lab, &format!("https://{host}/a"), 1).await;
+    // The second one was let through as the trial as well.
+    assert_eq!(report.attempts.len(), 2);
+    assert_ne!(report.attempts[0].persona_id, report.attempts[1].persona_id);
+    assert_eq!(
+        booked(&lab, host, &report).await,
+        (false, vec![(0, false); 2])
+    );
+
+    lab.half_open(SITE).await;
+    let report = fetch(&lab, Lab::url("/a").as_str(), 0).await;
+    assert_eq!(booked(&lab, SITE, &report).await, (true, vec![(1, true)]));
+
+    for proxy in &lab.proxies {
+        proxy.refuse_login(false);
+        proxy.set_up(false);
+    }
+    let host = "closed.kage.test";
+    lab.half_open(host).await;
+    let report = fetch(&lab, &format!("https://{host}/a"), 0).await;
+    assert_eq!(booked(&lab, host, &report).await, (true, vec![(1, true)]));
     lab.shut_down().await;
 }
 
