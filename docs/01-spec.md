@@ -4821,14 +4821,16 @@ As built (the OpenAPI document is the contract):
   `xhr.max_bytes`), and is cut there. One the cache does not hold (the
   answer to a `POST`, one with `Cache-Control: no-store`, one it did not
   take), or holds in an entry that may be another answer's, is left
-  out, and so is one whose turn does not come in time: `raw_body` is null and
-  has no artifact, a script's answer has `bytes: null` and no body, and with
-  Firefox the sidecar's log has a warning. The page itself is not affected.
+  out, and so is one whose turn does not come in time: `raw_body` is null, has
+  no artifact and is named in `missing` (F266), a script's answer has
+  `bytes: null` and no body, and with Firefox the sidecar's log has a warning.
+  The page itself is not affected.
   Only a browser that takes over 1 GB more than such a body needs is ended,
   as one is that writes too long a message: its running request fails with
   `provider_error` and is retried as after any such failure, by another
   persona, whose browser believes no size told on that site for a day, and so
-  is not ended for it too; a flow's step that was under way fails.
+  is not ended for it too; a flow ends as any whose browser ended
+  (`browser_ended`, and `flow_acted` where it had acted, F388).
 - `dom_html` and `raw_body` are inline when `include` asks; the http path
   (levels 0 and 1) has no document, so `dom` is refused there
   (`level_include_conflict`) and its body is `raw_body`.
