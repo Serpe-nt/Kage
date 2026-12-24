@@ -959,8 +959,7 @@ anywhere (F77): the contract's `score` is a hundred for want of a check, so
 `selftest_runs.score`, the admin API's and the commands' documents hold
 null, the self-test's table says `no score`, `kage_selftest_score` has no sample for
 the persona until a run judges something, and the sidecar counts the run as
-`incomplete`. A sidecar of before contract 1.12.0, which says such a report
-passed, is read the same way.
+`incomplete`.
 
 All health traffic obeys pacing and never targets real target sites.
 `kage proxy health` ends with how many proxies answered and how many did
@@ -1784,13 +1783,21 @@ checked into `sidecar/packages/contract/openapi.json`; `kage-browser`
 generates Rust types from it at build time and a contract test fails if the
 file and the Rust types drift.
 
-Kage and its sidecars are upgraded together. The server asks each sidecar
-at its start and then once per `personas.sweep_interval` which contract it
-speaks (`contract_version` of `/v1/health`), and warns in the log when that
-is older than its own: at the first answer, and again when a sidecar comes
-back with another one. `/readyz` names such an engine in
-`outdated_sidecars`. Nothing is refused for it: an operator may be in the
-middle of the upgrade (F310).
+Kage and its sidecars are released together and speak the same contract:
+the version is compared as a whole, and no other one is taken, older or
+newer. The client reads it (`contract_version` of `/v1/health`, before
+anything else in that answer) and asks it again before each call that
+begins something: a persona generated or upgraded, a context opened. A
+sidecar that names another version is refused with a sentence that says
+both, and nothing is asked of it, so that no visit is tried and nothing
+leaves. An attempt that met one ends `provider_error` with the reason
+`other_contract`, and a persona of the other engine may take the next.
+
+The server also asks each sidecar at its start and then once per
+`personas.sweep_interval`, and says in the log when the version is not its
+own: at the first such answer, when it comes back with another one, and
+when it is Kage's again. `/readyz` lists such a sidecar in
+`mismatched_sidecars` and does not count it as one that answers.
 
 | Method and path | Purpose |
 |---|---|
@@ -4692,8 +4699,8 @@ minute like any call.
   of a request is optional unless the request is refused without it.
 - Liveness `/healthz` (no dependency), readiness `/readyz` (the database
   answers, at least one persona is ready behind a usable proxy, at least
-  one sidecar answers; `outdated_sidecars` names the engines whose sidecar
-  has an older contract than Kage, which changes nothing else (§10.2);
+  one sidecar answers that speaks Kage's contract; `mismatched_sidecars`
+  names each that speaks another, with both versions (§10.2);
   `503` with the three checks otherwise, and from the
   moment the server is told to stop: the listener stays open and answers,
   `status: "stopping"`, while the pages that are being read are waited
