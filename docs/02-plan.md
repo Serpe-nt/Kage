@@ -3086,9 +3086,10 @@ What the round's fixes, reviews and runs found:
 - **F296 (low, fixed by [Serpe-nt/Kage#143](https://github.com/Serpe-nt/Kage/pull/143)):** a persona's first virtual display was
   given 10 seconds, which a machine that reads its libraries for the first
   time can need; one more is started now, on another number.
-- **F297 (the owner's to decide):** the browsers' half of F90. A scout in a
-  browser whose request for `robots.txt` is answered `304` with nothing
-  kept does not ask a second time, since the site would see it.
+- **F297 (closed, the owner's decision of 2026-12-24):** the browsers' half of
+  F90. A scout in a browser whose request for `robots.txt` is answered `304`
+  with nothing kept does not ask a second time, since the site would see it. It
+  stays so. By default nobody asks for the file at all (D46).
 - **F298 (fixed; the owner's decision of 2026-12-23):** a Firefox persona's
   window is placed as the pinned Camoufox build can show it, for new
   personas and for stored ones from their next start. The document stays as
@@ -3137,13 +3138,15 @@ and what came of it, all by [Serpe-nt/Kage#144](https://github.com/Serpe-nt/Kage
   visit it refuses counts for nothing.
 - **F311 (medium, fixed):** an emptied `consent-dialogs.yaml` turned every
   answer off on a reload.
-- **F313 (low, the owner's to decide):** after a redirect to another host
-  the consent answer of the host that was asked applies, not the one the
-  other site's policy names.
+- **F313 (low, decided on 2026-12-24, to be built):** after a redirect to
+  another host the consent answer of the host that was asked applies, not the
+  one the other site's policy names. The owner chose the site one lands on.
 - **F314 (low, fixed after 2.2.0):** the start log and the reload's answer
   did not say how many consent platforms are known.
-- **F315 (low):** a Firefox persona stored on an older major ends level 1
-  as `level_unavailable`, though it gains level 1 once its browser opens.
+- **F315 (low, decided on 2026-12-24, to be built):** a Firefox persona stored
+  on an older major ends level 1 as `level_unavailable`, though it gains level 1
+  once its browser opens. The owner chose to move it to the new major before its
+  first request at level 1.
 - **F316 (low, fixed after 2.2.0):** the advisory read all waiting items of
   a key at every fetch above level 0. It reads those of the request's sites
   from an index (migration 0029) and sorts none of them. With 100 000
@@ -3227,9 +3230,9 @@ The release review of the browser side (2026-12-22, the same commits):
   have no effect. The Firefox captures lane corrected the documents, and
   the result says with every PDF of Firefox that `format` and `landscape`
   were not followed, and `print_background: false` where it was asked for
-  (`options_ignored`). The owner chose real paper, by the persona's country
-  (2026-12-23): Letter where that is the paper, A4 elsewhere. It is built
-  after the persona fixes, with the full self-test. Firefox's own
+  (`options_ignored`). The owner chose real paper on 2026-12-23, and on
+  2026-12-24 which: what a new Firefox's "Save to PDF" gives, Letter on Windows
+  and macOS, and on Linux the paper of the system's language. Firefox's own
   header and footer (title, address, page number, date) stay, as a person
   gets them.
 - **F345 (medium, fixed by the Firefox captures lane, after 2.2.0):** a page
@@ -3401,10 +3404,12 @@ What the lanes found beside their work (2026-12-23):
   first run had items that did not name its request.
 - **F386 (low, fixed after 2.2.0):** two workers that took one attempt up at
   the same moment could both count the page it was led to.
-- **F388 (the owner's to decide):** a flow that has already clicked or typed
-  is begun again after a wall, a timeout or a failed connection (D42, spec
-  §16.6), where the sidecar's answer broke off, and where its server went
-  away while it ran. What it sent is sent twice then.
+- **F388 (medium, decided on 2026-12-24, to be built):** a flow that has
+  already clicked or typed is begun again after a wall, a timeout or a failed
+  connection (D42, spec §16.6), where the sidecar's answer broke off, and where
+  its server went away while it ran. What it sent is sent twice then. The owner
+  chose that such a flow never runs again by itself and ends with a clear
+  reason; one that only opened or read pages still does. It changes D42.
 - **F389 (medium, fixed after 2.2.0):** in Firefox a visit to a file whose
   download breaks off waited out the request's time and ended as `timeout`,
   not as `navigation_failed`. Before F225 it ended as `aborted` after some
@@ -3477,15 +3482,15 @@ What the lanes found beside their work (2026-12-23):
 - **F410 (low, fixed after 2.2.0):** Chrome lists a cookie without the bytes
   that are no UTF-8, so level 1 got another name and value. Such a cookie stays
   with the browser now.
-- **F411 (the owner's to decide):** a cookie that was written into a Firefox
-  profile under a wrong name before F399 stays there until it expires. To
-  take it out is something a site can see as well.
+- **F411 (closed, the owner's decision of 2026-12-24):** a cookie that was
+  written into a Firefox profile under a wrong name before F399 stays there
+  until it expires. To take it out is something a site can see as well.
 - **F413 (low, measured beside F390, fixed after 2.2.0):** after a flow opened
   an app's link (`tel:`, `zoommtg:`), Chrome's question over the page took every
   later click and key, and the steps said `ok`. Such a step fails now and says
   why. In Firefox a `mailto:` link opens the browser's own chooser, and the step
-  of the click fails. Whether Kage may close such a question and go on is the
-  owner's to decide.
+  of the click fails. Kage does not close such a question to go on (the owner's
+  decision of 2026-12-24).
 - **F414 (low, by reading, fixed after 2.2.0):** the site of an opened tab
   whose address has more than 8192 characters was not counted as read: the
   words in its place (F293) named no site, and the persona could go on as the
@@ -3509,10 +3514,11 @@ What the lanes found beside their work (2026-12-23):
 - **F420 (low, fixed after 2.2.0):** the lists of jobs, the artifacts, the
   sessions and the admin reads answered `500 internal` when the database could
   not answer now. Every `GET` under `/v1` is `503 unavailable` then (F406).
-- **F421 (low, measured beside F357; the owner's to decide):** Chrome drops the
-  mouse on a new document until its first paint, or for about half a second. A
-  flow's click or `press` on a page that shows nothing yet can fall into that
-  time: it is lost and the step says `ok`.
+- **F421 (low, measured beside F357; decided on 2026-12-24, to join):** Chrome
+  drops the mouse on a new document until its first paint, or for about half a
+  second. A flow's click or `press` on a page that shows nothing yet can fall
+  into that time: it is lost and the step says `ok`. A step is to wait until the
+  page has painted something, 2 s at most.
 - **F422 (low, fixed after 2.2.0; seen in tests):** a start that failed before
   its browser was open did not give back a paused site's trial, nor the
   persona's page of that day, and held a seat on the site. All three go back
@@ -3572,10 +3578,12 @@ What the lanes found beside their work (2026-12-23):
 - **F444 (tests only, fixed after 2.2.0):** the `node` job of the pull requests
   reached its limit on a slow runner. The print suite, half of it, is a part of
   its own.
-- **F445 (medium, a known limit of prints, to be narrowed):** the PDF of a page
+- **F445 (medium, decided on 2026-12-24, to be built):** the PDF of a page
   can be that of a frame that wrote itself anew and printed itself, where the
   page's own print waits for an image and the frame's file lands first (spec
-  §10.4, "The limits"). In 2.2.0 and earlier too.
+  §10.4, "The limits"). In 2.2.0 and earlier too. The owner allowed one more
+  statement in the pinned Firefox (ADR 0021): Kage's own print gets a file name
+  of its own.
 - **F446 (documents, fixed after 2.2.0):** what an upgrade from 2.2 and the way
   back need, found by a rehearsal with work under way.
 - **F447 (low, fixed after 2.2.0):** a persona's cookies had one order in its
@@ -3869,23 +3877,45 @@ every F number on 2026-12-21 corrected it:
 4. **Wave 2, in work since 2026-12-22, merged after 2.2.0:**
    - The http path: F26 and F32 are done for Firefox; Chrome has no http path
      yet.
-   - What F277 and F278 leave open, F290 and F295.
-   - Files a browser saves: F390, before the next release; F413 to F415.
+   - What F277, F278 and F300 leave open, F295 and F480.
    - Results: F285's `Tab` into the address bar.
-   - Jobs and the store: F396, F434, F435 and F439 to F441; F388
-     with F395 once it is decided.
-   - What the release review leaves: F315, F334 and F340's paper;
-     of F336 a flow whose sidecar's answer broke off (F388).
-   - Beside it: F357 with F372 and F382; F421 and F426; F411; F428.
-   - F14's milestone and its ADR.
-   - F64, now that consent is in.
+   - Jobs and the store: F388 with F395 and what is left of F336; F396; F455.
+   - What the release review leaves: F315, F334 and F340's paper.
+   - Beside it: F313, F421, F428 and F445.
+   - F14's plan and its ADR, as documents.
+   - F64: the hand types an address as a person does (the owner, 2026-12-24).
+   - F62: `maxTouchPoints` and the macOS colour gamut, for stored personas too
+     (the owner, 2026-12-24).
+   - `chrono` and `chrono-tz`, no longer maintained, give way to `jiff` (the
+     owner, 2026-12-24): last, with an ADR, in a pull request of its own.
    - The Camoufox and Chrome majors, as upstream publishes them.
 5. **Waiting for what Kage cannot make itself:**
-   - **Real-site data:** F31, F41, F56, F61, F62 and F222.
+   - **Real-site data:** F31, F41, F56, F59's first look, F61 and F222.
    - **A live run on the owner's pool:** F24.
    - **Machines we lack:** F272.
    - **Upstream releases:** F199, and Chrome's level 1.
    - **The owner's `deploy/.env`:** F3, with no code to write.
+6. **Findings of the milestones, looked through on 2026-12-24.** Their entries
+   above still read as open; these are done, each with the commit that did it:
+   - F1 and F16 `1b43373b`, F2 `b330822d`, F5 `b30e87ac`, F6 `8005b467`,
+     F10 `42133587`, F11 `5e018a5f`, F17 `9732459e` and `5b92b307`,
+     F19 `f1475b90`, F21 `9c5c48b6`, F27 `cce4bb72`, F28 `9238ee54` and
+     `3aa5f92d`, F29 `d078e4da`, F30 `ed42bf7c`.
+   - F33 `ea201e70`, F34 `88cb1275`, F35 `222c3341`, F36 `1f7cc816`,
+     F37 `decf4f63`, F38 `ded853d0`, F39 `facdb0c6`, F42 `2166b3e9`,
+     F43 `3cc5503c`, F44 `038c2baf`, F45 `4f262f6b`, F46 `da4f568e`,
+     F47 `90c4bff9`, F49 `ef813f35`, F50 `2503eef2`, F51 `f0f0c30d`.
+   - F71 `4310d17b`, F72 `30ce0a77`, F74 `b99a0ed6`, F75 `9e28ea85`,
+     F138 `0a035eb6`; of F285 the Chrome that ends as it starts `16f46719`;
+     of F59 `min_dwell` `72e96c9b`.
+   - F7, F9, F12, F15, F20 and F22 are in the code and the documents (spec
+     §7.4, `audio.ts`, `display.ts`, `persona/mix.rs`, `selftest_browser.rs`,
+     `docs/evidence/camoufox-156-prefs-audit.tsv`); F4 is decided (D31); F57
+     says itself that it is closed.
+   - In part: F48 (`a4dd7666`) and F52 (`5a6cdeb4`); what is left is in the
+     spec under "known and not solved in 1.0" and "Not built".
+   - After a hard block a persona keeps the site's cookies and storage (M7's
+     question; the owner, 2026-12-24).
 
 A second field round runs whenever the owner wants it. It runs on the
 released images, by a session the owner starts, with F94 (the runner's
@@ -3894,7 +3924,7 @@ review) fixed first:
 - a second pass for the three sites refused at page 1;
 - the consent answer (F89).
 
-F31, F41, F56, F61 and F62 still wait for its data.
+F31, F41, F56, F59's first look and F61 still wait for its data.
 
 The owner's items of 2.0.1 were done on 2026-10-30:
 - the repository settings of `docs/runbooks/repo.md`;
