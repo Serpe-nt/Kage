@@ -6961,3 +6961,144 @@ async fn a_lock_on_jobs_longer_than_the_lease_gives_no_job_to_a_second_worker() 
     work.stop().await;
     api.shut_down().await;
 }
+
+/// Panics once, in the runner that counts the first item that ended.
+struct PanicsAtAnItem(std::sync::atomic::AtomicBool);
+
+impl metrics::Recorder for PanicsAtAnItem {
+    fn describe_counter(
+        &self,
+        _: metrics::KeyName,
+        _: Option<metrics::Unit>,
+        _: metrics::SharedString,
+    ) {
+    }
+    fn describe_gauge(
+        &self,
+        _: metrics::KeyName,
+        _: Option<metrics::Unit>,
+        _: metrics::SharedString,
+    ) {
+    }
+    fn describe_histogram(
+        &self,
+        _: metrics::KeyName,
+        _: Option<metrics::Unit>,
+        _: metrics::SharedString,
+    ) {
+    }
+    fn register_counter(&self, key: &metrics::Key, _: &metrics::Metadata<'_>) -> metrics::Counter {
+        let panicked = &self.0;
+        if key.name() == "kage_job_items_total"
+            && !panicked.swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            panic!("the runner of a job panics, as this test wants");
+        }
+        metrics::Counter::noop()
+    }
+    fn register_gauge(&self, _: &metrics::Key, _: &metrics::Metadata<'_>) -> metrics::Gauge {
+        metrics::Gauge::noop()
+    }
+    fn register_histogram(
+        &self,
+        _: &metrics::Key,
+        _: &metrics::Metadata<'_>,
+    ) -> metrics::Histogram {
+        metrics::Histogram::noop()
+    }
+}
+
+/// F427: a job whose runner panicked is claimed again once its lease is over.
+/// What the runner had written stands, and the page it had under way was
+/// dropped with it: it is asked for again, not before that claim.
+#[tokio::test]
+async fn a_job_whose_runner_panicked_is_taken_up_again() {
+    // Two sites, so that both pages are under way at once.
+    const OTHER: &str = "shop.other.test";
+    const TWO_SITES: &str = "defaults: { pacing: fast, active_hours: ignore }\n\
+                             domains:\n  shop.other.test: { robots: ignore }\n";
+    let recorder = PanicsAtAnItem(false.into());
+    let _recorder = metrics::set_default_local_recorder(&recorder);
+    let mut api = Api::start_with(2, 149, TWO_SITES, quick).await;
+    for proxy in &api.lab.proxies {
+        proxy.route(&format!("{OTHER}:80"), *api.lab.site.address());
+    }
+    let first = std::sync::atomic::AtomicBool::new(true);
+    Mock::given(method("GET"))
+        .and(path("/two/1"))
+        .respond_with(move |_: &wiremock::Request| {
+            // The first answer outlasts the test.
+            let first = first.swap(false, std::sync::atomic::Ordering::SeqCst);
+            page("One").set_delay(Duration::from_secs(if first { 600 } else { 0 }))
+        })
+        .mount(&api.lab.site)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/two/2"))
+        .respond_with(page("Two").set_delay(Duration::from_secs(1)))
+        .mount(&api.lab.site)
+        .await;
+    let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
+    let work = api.work();
+    let reply = api
+        .post(
+            &token,
+            "/v1/jobs",
+            &batch_of(&[Api::url("/two/1"), format!("http://{OTHER}/two/2")]),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+
+    let done = api.job_until(&token, &id, ended).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+    assert!(recorder.0.load(std::sync::atomic::Ordering::SeqCst));
+    let mut seen = asked(&api, "/two").await;
+    seen.sort();
+    assert_eq!(seen, ["/two/1", "/two/1", "/two/2"]);
+    let asked_again: DateTime<Utc> = sqlx::query_scalar(
+        "SELECT started_at FROM attempts JOIN requests ON requests.id = request_id
+         WHERE url LIKE '%/two/1'",
+    )
+    .fetch_one(api.lab.db.store.pool())
+    .await
+    .unwrap();
+    let ended_first: DateTime<Utc> = sqlx::query_scalar("SELECT min(finished_at) FROM job_items")
+        .fetch_one(api.lab.db.store.pool())
+        .await
+        .unwrap();
+    // The lease was renewed no earlier than a third of it before.
+    assert!(asked_again - ended_first >= chrono::Duration::seconds(1));
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F427, of a fetch that is carried on as a job.
+#[tokio::test]
+async fn a_carried_fetch_whose_carrier_panicked_ends_its_job() {
+    let recorder = PanicsAtAnItem(false.into());
+    let _recorder = metrics::set_default_local_recorder(&recorder);
+    let mut api = Api::start_with(1, 149, FAST, |config| {
+        quick(config);
+        config.scheduler.sync_wall_time = HumanDuration::new(Duration::from_millis(300));
+    })
+    .await;
+    pages(
+        &api,
+        "/slow",
+        page("Slow").set_delay(Duration::from_millis(900)),
+    )
+    .await;
+    let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
+    let work = api.work();
+    let order = json!({ "url": Api::url("/slow/1"), "level": 1 });
+    let reply = api.post(&token, "/v1/fetch", &order).await;
+    assert_eq!(reply.status, StatusCode::ACCEPTED, "{:?}", reply.json());
+    let id = reply.json()["job_id"].as_str().unwrap().to_owned();
+    let done = api.job_until(&token, &id, ended).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+    assert!(recorder.0.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(asked(&api, "/slow").await.len(), 1);
+    work.stop().await;
+    api.shut_down().await;
+}

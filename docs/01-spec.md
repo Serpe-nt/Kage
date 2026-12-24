@@ -5130,7 +5130,11 @@ for the claim's and finds the token changed. A lease that ran out and
 that nobody claimed is still its runner's. A server claims no job it works
 itself, whatever the job's lease says (F407): behind a lock on `jobs` that
 outlasts the lease, the renewal and a claim wait together, and the claim may
-be let through first. The records of a request (its
+be let through first. A lease is renewed no longer than its runner lives
+(F427): the job of a runner that panicked is claimed again once the lease ran
+out, as after a server that was lost. Kage drops the pages that runner had
+under way, a fetch it carried on included; a browser finishes the step it is
+in, which the next claim's visit may meet. The records of a request (its
 attempts, its result) are not the job's and are written whoever holds
 it: they are what the next holder finds the page came to. Of the results
 that end a request, only one is written under the lease: the one that

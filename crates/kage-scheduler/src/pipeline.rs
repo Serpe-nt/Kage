@@ -368,19 +368,32 @@ impl Canceller {
     }
 }
 
+/// Ends a task when it is dropped.
+struct CutOnDrop(tokio::task::AbortHandle);
+
+impl Drop for CutOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 impl Running {
     /// What cancels the fetch while it is waited for.
     pub fn canceller(&self) -> Canceller {
         Canceller(Arc::clone(&self.stop))
     }
 
-    /// Waits for the fetch to end, or to be deferred.
+    /// Waits for the fetch to end, or to be deferred. A wait that is given up
+    /// ends the fetch where it is: nobody is left who writes what it comes
+    /// to, and its job is taken up again by another runner (F427).
     ///
     /// # Errors
     ///
     /// What the fetch failed with; [`SchedulerError::ShuttingDown`] when
     /// its task was stopped.
     pub async fn wait(self) -> Result<JobFetch, SchedulerError> {
+        // Does nothing to a task that is over.
+        let _cut = CutOnDrop(self.task.abort_handle());
         Ok(
             match self
                 .task
