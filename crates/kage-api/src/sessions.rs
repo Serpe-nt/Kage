@@ -387,6 +387,7 @@ pub(crate) async fn open(
         (status = 200, description = "The session.", body = SessionView),
         (status = 404, description = "`session_not_found`: never opened, or ended.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`invalid_session_id`: the id is not one a session can have.", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`unavailable`: the database cannot answer now; send the same request again later.", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = ["sessions"]))
 )]
@@ -408,7 +409,7 @@ pub(crate) async fn show(
         .sessions()
         .get(caller.key.id, &id)
         .await
-        .map_err(|error| ApiError::internal(&error))?
+        .map_err(|error| ApiError::store_ask_again(&error))?
         .filter(|session| !session.is_expired(state.clock().now()))
         .ok_or_else(not_found)?;
     let persona = state
@@ -416,7 +417,7 @@ pub(crate) async fn show(
         .personas()
         .get(session.persona_id)
         .await
-        .map_err(|error| ApiError::internal(&error))?
+        .map_err(|error| ApiError::store_ask_again(&error))?
         .filter(Persona::is_live)
         .ok_or_else(not_found)?;
     Ok(Json(view(&session, &persona, &viewer(&state, &caller))))

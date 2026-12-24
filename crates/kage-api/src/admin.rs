@@ -361,7 +361,10 @@ pub(crate) struct PersonaList {
     tag = "admin",
     operation_id = "list_personas",
     params(PersonaQuery),
-    responses((status = 200, description = "The personas.", body = PersonaList)),
+    responses(
+        (status = 200, description = "The personas.", body = PersonaList),
+        (status = 503, description = "`unavailable`: the database cannot answer now; send the same request again later.", body = Problem, content_type = "application/problem+json"),
+    ),
     security(("api_key" = ["admin"]))
 )]
 pub(crate) async fn list_personas(
@@ -383,7 +386,7 @@ pub(crate) async fn list_personas(
         None if query.all => personas.list(None).await,
         None => personas.list_live().await,
     }
-    .map_err(|error| ApiError::internal(&error))?;
+    .map_err(|error| ApiError::store_ask_again(&error))?;
     let open = state
         .engine()
         .map(|engine| engine.personas.contexts().open())
@@ -416,6 +419,7 @@ pub(crate) struct PersonaShowQuery {
     responses(
         (status = 200, description = "The persona.", body = PersonaAdminView),
         (status = 404, description = "`persona_not_found`.", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`unavailable`: the database cannot answer now; send the same request again later.", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = ["admin"]))
 )]
@@ -430,14 +434,14 @@ pub(crate) async fn show_persona(
         .personas()
         .get(id)
         .await
-        .map_err(|error| ApiError::internal(&error))?
+        .map_err(|error| ApiError::store_ask_again(&error))?
         .ok_or_else(|| ApiError::new(ErrorCode::PersonaNotFound, "there is no such persona"))?;
     let states = state
         .store()
         .persona_domain_state()
         .list_for_persona(id)
         .await
-        .map_err(|error| ApiError::internal(&error))?;
+        .map_err(|error| ApiError::store_ask_again(&error))?;
     let open = state
         .engine()
         .map(|engine| engine.personas.contexts().open())
@@ -824,7 +828,10 @@ pub(crate) struct ProxyQuery {
     tag = "admin",
     operation_id = "list_proxies",
     params(ProxyQuery),
-    responses((status = 200, description = "The proxies.", body = ProxyList)),
+    responses(
+        (status = 200, description = "The proxies.", body = ProxyList),
+        (status = 503, description = "`unavailable`: the database cannot answer now; send the same request again later.", body = Problem, content_type = "application/problem+json"),
+    ),
     security(("api_key" = ["admin"]))
 )]
 pub(crate) async fn list_proxies(
@@ -836,8 +843,10 @@ pub(crate) async fn list_proxies(
         .proxies()
         .list(None)
         .await
-        .map_err(|error| ApiError::internal(&error))?;
-    let kept = kept_from(&state, None).await?;
+        .map_err(|error| ApiError::store_ask_again(&error))?;
+    let kept = kept_from(&state, None)
+        .await
+        .map_err(|error| ApiError::store_ask_again(&error))?;
     Ok(Json(ProxyList {
         proxies: proxies
             .iter()
@@ -852,13 +861,12 @@ pub(crate) async fn list_proxies(
 async fn kept_from(
     state: &ApiState,
     proxy: Option<ProxyId>,
-) -> ApiResult<BTreeMap<ProxyId, KeptFrom>> {
+) -> Result<BTreeMap<ProxyId, KeptFrom>, kage_store::StoreError> {
     let kept = state
         .store()
         .site_exits()
         .kept_from(proxy, KEPT_FROM_SHOWN)
-        .await
-        .map_err(|error| ApiError::internal(&error))?;
+        .await?;
     Ok(kept.into_iter().map(|kept| (kept.proxy, kept)).collect())
 }
 
@@ -1006,7 +1014,9 @@ pub(crate) async fn check_proxy(
         )
         .with("reason", "not_probed"));
     };
-    let kept = kept_from(&state, Some(id)).await?;
+    let kept = kept_from(&state, Some(id))
+        .await
+        .map_err(|error| ApiError::internal(&error))?;
     let view = proxy_view(&result.proxy, kept.get(&id));
     let note = AuditNote::about(id).with(json!({ "state": view.state }));
     Ok(noted(Json(view), note))
@@ -1046,23 +1056,22 @@ pub(crate) struct PoolView {
     operation_id = "get_pool",
     responses(
         (status = 200, description = "The pool.", body = PoolView),
-        (status = 503, description = "`unavailable`: no proxy pool is configured.", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`unavailable`: no proxy pool is configured, or the database cannot answer now; send the same request again later then.", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = ["admin"]))
 )]
 pub(crate) async fn pool(State(state): State<ApiState>) -> ApiResult<Json<PoolView>> {
     let engine = engine(&state)?;
-    let summary = engine
-        .pool
-        .summary()
-        .await
-        .map_err(|error| pool_failed(&error))?;
+    let summary = engine.pool.summary().await.map_err(|error| match error {
+        PoolError::Store(error) => ApiError::store_ask_again(&error),
+        error => pool_failed(&error),
+    })?;
     let personas = state
         .store()
         .personas()
         .list_live()
         .await
-        .map_err(|error| ApiError::internal(&error))?;
+        .map_err(|error| ApiError::store_ask_again(&error))?;
     let count = |wanted: &dyn Fn(&Persona) -> bool| {
         personas.iter().filter(|persona| wanted(persona)).count()
     };
@@ -1314,7 +1323,10 @@ pub(crate) struct KeyList {
     path = "/v1/admin/keys",
     tag = "admin",
     operation_id = "list_keys",
-    responses((status = 200, description = "The keys.", body = KeyList)),
+    responses(
+        (status = 200, description = "The keys.", body = KeyList),
+        (status = 503, description = "`unavailable`: the database cannot answer now; send the same request again later.", body = Problem, content_type = "application/problem+json"),
+    ),
     security(("api_key" = ["admin"]))
 )]
 pub(crate) async fn list_keys(State(state): State<ApiState>) -> ApiResult<Json<KeyList>> {
@@ -1323,7 +1335,7 @@ pub(crate) async fn list_keys(State(state): State<ApiState>) -> ApiResult<Json<K
         .api_keys()
         .list()
         .await
-        .map_err(|error| ApiError::internal(&error))?;
+        .map_err(|error| ApiError::store_ask_again(&error))?;
     Ok(Json(KeyList {
         keys: keys.iter().map(key_view).collect(),
     }))
@@ -1607,7 +1619,10 @@ pub(crate) struct AuditPage {
     tag = "admin",
     operation_id = "list_audit",
     params(AuditQuery),
-    responses((status = 200, description = "A page of events.", body = AuditPage)),
+    responses(
+        (status = 200, description = "A page of events.", body = AuditPage),
+        (status = 503, description = "`unavailable`: the database cannot answer now; send the same request again later.", body = Problem, content_type = "application/problem+json"),
+    ),
     security(("api_key" = ["admin"]))
 )]
 pub(crate) async fn list_audit(
@@ -1629,7 +1644,7 @@ pub(crate) async fn list_audit(
         .audit_events()
         .list(before, limit)
         .await
-        .map_err(|error| ApiError::internal(&error))?;
+        .map_err(|error| ApiError::store_ask_again(&error))?;
     let full = u32::try_from(events.len()).is_ok_and(|count| count == limit);
     let next_cursor = events.last().map(|event| event.id).filter(|_| full);
     Ok(Json(AuditPage {

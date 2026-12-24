@@ -263,7 +263,9 @@ version's date is the day, in UTC, its tag was made.
   cancelled already, or has ended, is answered as it stands. And a cancel,
   or the read of a job, of its items or of a result, that the database
   cannot answer now is `503 unavailable` instead of `500 internal`: sending
-  it again later does what it asks.
+  it again later does what it asks. So is every other `GET` under `/v1`: the
+  list of jobs, an artifact, a session, a site's policy and the admin
+  endpoints that only read (F420).
 - **A flow whose key was disabled counts no page twice when its request
   cannot be ended (F384).** The request was then ended as if it were the page
   of the flow's first step, and a site that another step names was counted

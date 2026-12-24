@@ -65,6 +65,7 @@ pub(crate) fn host_named(text: &str) -> Option<String> {
     responses(
         (status = 200, description = "The policy in force for the host.", body = PolicyPreview),
         (status = 422, description = "Not a host name.", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`unavailable`: the database cannot answer now; send the same request again later.", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = ["fetch"]))
 )]
@@ -96,7 +97,7 @@ pub(crate) async fn preview(
         .domain_breakers()
         .get(&host)
         .await
-        .map_err(|error| ApiError::internal(&error))?;
+        .map_err(|error| ApiError::store_ask_again(&error))?;
     let paused_until = breaker
         .filter(|breaker| breaker.is_open(now))
         .and_then(|breaker| breaker.paused_until);

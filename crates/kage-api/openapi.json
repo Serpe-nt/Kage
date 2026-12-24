@@ -219,7 +219,14 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "$ref": "#/components/responses/Unavailable"
+            "description": "`unavailable`: the database cannot answer now; send the same request again later. Also when the database could not be reached to check the API key: nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -274,7 +281,14 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "$ref": "#/components/responses/Unavailable"
+            "description": "`unavailable`: the database cannot answer now; send the same request again later. Also when the database could not be reached to check the API key: nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -601,7 +615,14 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "$ref": "#/components/responses/Unavailable"
+            "description": "`unavailable`: the database cannot answer now; send the same request again later. Also when the database could not be reached to check the API key: nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -693,7 +714,14 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "$ref": "#/components/responses/Unavailable"
+            "description": "`unavailable`: the database cannot answer now; send the same request again later. Also when the database could not be reached to check the API key: nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1112,7 +1140,7 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "description": "`unavailable`: no proxy pool is configured. Also when the database could not be reached to check the API key: nothing was done.",
+            "description": "`unavailable`: no proxy pool is configured, or the database cannot answer now; send the same request again later then. Also when the database could not be reached to check the API key: nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1188,7 +1216,14 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "$ref": "#/components/responses/Unavailable"
+            "description": "`unavailable`: the database cannot answer now; send the same request again later. Also when the database could not be reached to check the API key: nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1648,7 +1683,14 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "$ref": "#/components/responses/Unavailable"
+            "description": "`unavailable`: the database cannot answer now; send the same request again later. Also when the database could not be reached to check the API key: nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1909,7 +1951,14 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "$ref": "#/components/responses/Unavailable"
+            "description": "`unavailable`: the database cannot answer now; send the same request again later. Also when the database could not be reached to check the API key: nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2476,7 +2525,14 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "$ref": "#/components/responses/Unavailable"
+            "description": "`unavailable`: the database cannot answer now; send the same request again later. Also when the database could not be reached to check the API key: nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2798,7 +2854,14 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "$ref": "#/components/responses/Unavailable"
+            "description": "`unavailable`: the database cannot answer now; send the same request again later. Also when the database could not be reached to check the API key: nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
