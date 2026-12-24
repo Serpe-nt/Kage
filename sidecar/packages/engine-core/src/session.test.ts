@@ -229,6 +229,8 @@ interface Tabs {
    * answer the browser did not show does.
    */
   sendOn: (to: string, fails?: boolean, stays?: boolean) => void;
+  /** Has a frame of the page go to an address that the browser shows nothing for (F474). */
+  frameFails: (to: string) => void;
   /** Has the page go to an address that answers at once (the fourth review of #112). */
   goes: (to: string, shownAs?: string) => void;
   /** Has the page answer no read again. */
@@ -401,6 +403,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     evaluated: 0,
     breakOff: () => undefined,
     sendOn: () => undefined,
+    frameFails: () => undefined,
     seen: null,
     goes: () => undefined,
     hang: () => undefined,
@@ -501,6 +504,11 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
         // Firefox's page before answers its reads meanwhile (F235).
         committing = tabs.readsWait ? never : null;
       }
+    };
+    tabs.frameFails = (to) => {
+      const asked = { ...answer(to).request(), frame: () => ({ url: () => site('/frame') }) };
+      emit('request', asked);
+      emit('requestfailed', asked);
     };
     tabs.hang = () => {
       stuck = true;
@@ -3077,7 +3085,12 @@ describe('the tab a request runs in (F96)', () => {
       wheelElsewhere: false,
     };
     const press = { action: 'press', key: 'Tab', human: false } as const;
-    const pressing = async (opens: boolean, untold: boolean, arrives = false) => {
+    const app = 'zoommtg://join';
+    const byPage = (tabs: Tabs) => {
+      tabs.sendOn(app, true, true);
+    };
+    const byNobody = () => undefined;
+    const pressing = async (opens: (tabs: Tabs) => void, untold: boolean, arrives = false) => {
       const { session: on, tabs, driven } = session();
       tabs.seen = () => ({ ...seen, downs: arrives ? driven.input.length : 0 });
       tabs.untold = untold;
@@ -3090,20 +3103,32 @@ describe('the tab a request runs in (F96)', () => {
       ] as const;
       await on.flow({ actions: [...actions], capture }, env, (event) => {
         events.push(event);
-        if (opens && event.type === 'step' && event.index === 0) {
-          tabs.sendOn('zoommtg://join', true, true);
+        if (event.type === 'step' && event.index === 0) {
+          opens(tabs);
         }
       });
       const asked = tabs.reads.filter(({ what }) => what.includes('eventCounts')).length;
       return { asked, error: events.flatMap((e) => (e.type === 'step' ? [e.error] : [])).at(-1) };
     };
-    const lost = await pressing(true, false);
+    const lost = await pressing(byPage, false);
     expect(lost.error).toBe(INPUT_LOST);
+    // A frame's link brings the same question over the whole tab (F474).
+    const byFrame = await pressing((tabs) => {
+      tabs.frameFails(app);
+    }, false);
+    expect(byFrame.error).toBe(INPUT_LOST);
     // A key that came is asked about, and fails nothing.
-    expect(await pressing(true, false, true)).toEqual({ asked: 2, error: null });
+    expect(await pressing(byPage, false, true)).toEqual({ asked: 2, error: null });
     // Nobody else is asked anything for it: no other flow, and not Firefox.
-    expect(await pressing(false, false)).toEqual({ asked: 0, error: null });
-    expect(await pressing(true, true)).toEqual({ asked: 0, error: null });
+    expect(await pressing(byNobody, false)).toEqual({ asked: 0, error: null });
+    expect(await pressing(byPage, true)).toEqual({ asked: 0, error: null });
+    // Nor is one whose frame went somewhere else in vain.
+    for (const to of [site('/gone'), 'blob:https://shop.example/1', 'data:text/plain,a']) {
+      const elsewhere = await pressing((tabs) => {
+        tabs.frameFails(to);
+      }, false);
+      expect(elsewhere, to).toEqual({ asked: 0, error: null });
+    }
   });
 
   it('takes a page for loaded that opened an app’s link before its load, told of or not (F290)', async () => {

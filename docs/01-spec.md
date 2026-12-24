@@ -3214,23 +3214,23 @@ browser in every tab.
 whether to open the app (`tel:`, `zoommtg:`), and as long as it asks, no
 click, no pointer, no key and no wheel reaches the tab, a frame in it, or a
 page a `goto` brings there. The question is no window of the display's, and
-nothing the driver hears tells of it. So once the page of a flow opened such
-a link, as Chrome announces it, a step that uses the mouse or the keyboard,
-the driver's too, asks the page before and after what it was given: Chrome's
-own count of its events, what the pointer is over, how far it is scrolled.
-It is asked as every read of the page is, where no site can tell. A step of
-which the page got nothing for a second fails with `the page got none of this
-step's input: the browser may be asking in front of it whether to open an
-app; …`, and the flow ends there; one that failed because the wheel or the
-way back did nothing says so as well. The step that opens the link has done
-its work and is `ok`, and so are a `type` and a `select` with `human: false`,
-which need no input. Where the page cannot tell, the step is judged as
-without this: another document came, or a frame came, went or moved; the
-pointer is over another site's frame, or the keys go to one, to a `select` or
-to a field with a list or a calendar; a scroll had hardly any way to go, or
-the page, or what the pointer was last known to be over, may take the wheel
-for itself. Not noticed is a question that comes while a step is under way,
-or that a frame's own link brought. Kage does not answer the question. It
+nothing the driver hears tells of it. So once the page of a flow, or a frame
+in it (F474), opened such a link, as Chrome announces it, a step that uses
+the mouse or the keyboard, the driver's too, asks the page before and after
+what it was given: Chrome's own count of its events, what the pointer is
+over, how far it is scrolled. It is asked as every read of the page is, where
+no site can tell. A step of which the page got nothing for a second fails
+with `the page got none of this step's input: the browser may be asking in
+front of it whether to open an app; …`, and the flow ends there; one that
+failed because the wheel or the way back did nothing says so as well. The
+step that opens the link has done its work and is `ok`, and so are a `type`
+and a `select` with `human: false`, which need no input. Where the page
+cannot tell, the step is judged as without this: another document came, or a
+frame came, went or moved; the pointer is over another site's frame, or the
+keys go to one, to a `select` or to a field with a list or a calendar; a
+scroll had hardly any way to go, or the page, or what the pointer was last
+known to be over, may take the wheel for itself. Not noticed is a question
+that comes while a step is under way. Kage does not answer the question. It
 goes with the tab, and every flow has a tab of its own. Firefox opens nothing
 for such a link. For a `mailto:` it shows a chooser of its own, and there the
 step of the click fails by itself.
