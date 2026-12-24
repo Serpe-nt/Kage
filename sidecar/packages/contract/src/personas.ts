@@ -8,23 +8,6 @@ export const SeedSchema = z
   .regex(/^[0-9a-f]{64}$/)
   .describe('A recorded seed: 64 lower-case hexadecimal characters (256 bits).');
 
-/**
- * How a persisted fingerprint reaches a page.
- *
- * `none`: nothing is injected; the persona is what the browser natively is,
- * shaped by launch parameters only. `window`: one script, built from the
- * persisted fingerprint without fresh randomness, runs in every document
- * before the page's own scripts. Only a persona that claims another
- * operating system than the host's uses it, and only when the engine allows
- * such claims.
- */
-export const InjectModeSchema = z.enum(['none', 'window']).meta({
-  id: 'InjectMode',
-  description:
-    'How a persisted fingerprint reaches a page. `none`: nothing is injected, launch parameters make the persona. `window`: one script built from the fingerprint runs in every document before the page (cross-OS claims only).',
-});
-export type InjectMode = z.infer<typeof InjectModeSchema>;
-
 /** How the browser gets its graphics stack. */
 export const GlModeSchema = z.enum(['none', 'swiftshader', 'llvmpipe', 'host']).meta({
   id: 'GlMode',
@@ -86,7 +69,7 @@ export const GeneratePersonaRequestSchema = z
       "The persona's recorded seed. The same seed, constraints and sidecar build give the same fingerprint, byte for byte.",
     ),
     claimed_os: ClaimedOsSchema.describe(
-      "The operating system the persona claims. An engine that may not claim another system than its host's answers `cross_os_claim_disabled`.",
+      "The operating system the persona claims. The chromium engine runs on Linux and claims linux only: another one is `invalid_request`.",
     ),
     languages: z
       .array(languageTag('A BCP 47 language tag.'))
@@ -134,7 +117,6 @@ export const PersonaSummarySchema = z
       .string()
       .describe('Name and version of the generator, for example `fingerprint-generator@2.1.88`.'),
     seed: SeedSchema.describe('The seed the fingerprint was generated from.'),
-    inject: InjectModeSchema.describe('How the fingerprint will reach pages.'),
   })
   .meta({ id: 'PersonaSummary', description: 'What a fingerprint says, in a few fields.' });
 export type PersonaSummary = z.infer<typeof PersonaSummarySchema>;
