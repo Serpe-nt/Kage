@@ -309,7 +309,7 @@ describe('the bodies of a browser’s answers', () => {
     async (place, capture, most = 10 * MB) => {
       const result = await context.navigate(
         {
-          url: at(place),
+          url: new URL(place, at('/')).href,
           wait: {
             until: 'load',
             ...(capture.xhr === undefined ? {} : { selector: 'body[data-done]' }),
@@ -572,13 +572,36 @@ describe('the bodies of a browser’s answers', () => {
       page = scripted(
         "await (await fetch('/log?mb=100')).arrayBuffer(); await new Promise((resolve) => setTimeout(resolve, 20000))",
       );
-      await expect(go('/app', { xhr: XHR })).rejects.toThrow();
+      await expect(go('/app', { xhr: XHR })).rejects.toThrow(/code: 'aborted'/);
       expect(await read).toBe('ended');
       expect(warned).toContainEqual(expect.objectContaining({ asked_bytes: 7000 }));
       expect(rise()).toBeLessThan(1500 * MB);
     });
     await browser(async (go) => {
       expect((await go('/log.html?mb=12', { raw: true })).raw_body?.data).toHaveLength(10 * MB);
+    });
+  });
+
+  it('end no second browser on the same site: the page is there without them', async () => {
+    page = scripted("await (await fetch('/data?coding=zstd')).text()");
+    // Less than any body takes, on a site no other test goes to.
+    const place = `http://heavy.localhost:${String(port)}/app`;
+    const limits = { base: 1 * MB, each: 0, most: 0 };
+    const strict = ({ bodies }: FirefoxContextParts) => {
+      const { guard } = (bodies as unknown as { parts: BoundedBodiesParts }).parts;
+      Object.assign((guard as unknown as { parts: object }).parts, { limits });
+    };
+    const ended = () => warned.filter((fields) => 'asked_bytes' in fields);
+    await browser(async (go, _asked, _rise, parts) => {
+      strict(parts);
+      await expect(go(place, { xhr: XHR })).rejects.toThrow(/code: 'aborted'/);
+      expect(ended()).toHaveLength(1);
+    });
+    await browser(async (go, _asked, _rise, parts) => {
+      strict(parts);
+      const { status, xhr } = await go(place, { xhr: XHR });
+      expect([status, xhr.map(({ body }) => body)]).toEqual([200, [null]]);
+      expect(ended()).toEqual([]);
     });
   });
 

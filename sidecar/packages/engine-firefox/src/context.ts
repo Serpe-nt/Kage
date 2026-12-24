@@ -199,7 +199,7 @@ export interface FirefoxContextParts {
    */
   readonly cacheEntries: string;
   /** Reads the bodies of the browser's answers with bounded memory. */
-  readonly bodies: Pick<BoundedBodies, 'want' | 'hear' | 'read' | 'close'>;
+  readonly bodies: Pick<BoundedBodies, 'want' | 'visits' | 'hear' | 'read' | 'apart' | 'close'>;
   readonly browserVersion: string;
   readonly applied: AppliedIdentity;
   /** The persona's seed: its motor profile derives from it. */
@@ -744,38 +744,40 @@ export class FirefoxContext implements EngineContext, SessionDriver {
         caret: 'initial',
         ...(clip === undefined ? {} : { clip: { x: 0, y: 0, ...clip } }),
       });
-    try {
-      return { data: await shoot(), sideEffects: [], format };
-    } catch (thrown) {
-      if (!isTooLarge(thrown)) {
-        throw thrown;
+    return this.parts.bodies.apart(async () => {
+      try {
+        return { data: await shoot(), sideEffects: [], format };
+      } catch (thrown) {
+        if (!isTooLarge(thrown)) {
+          throw thrown;
+        }
       }
-    }
-    // Refused before anything was drawn: the page is larger than a picture
-    // may be, and its first part is taken (F333).
-    try {
-      const size = await page.evaluate<PictureSize>(READ_DOCUMENT_SIZE);
-      const kept = pictureOf(size);
-      const data = await shoot(kept);
-      if (kept.width === size.width && kept.height === size.height) {
-        // The page became smaller since: this is the whole of it.
-        return { data, sideEffects: [], format };
+      // Refused before anything was drawn: the page is larger than a picture
+      // may be, and its first part is taken (F333).
+      try {
+        const size = await page.evaluate<PictureSize>(READ_DOCUMENT_SIZE);
+        const kept = pictureOf(size);
+        const data = await shoot(kept);
+        if (kept.width === size.width && kept.height === size.height) {
+          // The page became smaller since: this is the whole of it.
+          return { data, sideEffects: [], format };
+        }
+        return {
+          data,
+          sideEffects: [],
+          format,
+          cut: `the page is ${size.width} by ${size.height} pixels, more than Firefox draws in one picture: it holds its first ${kept.width} by ${kept.height}`,
+        };
+      } catch (thrown) {
+        if (page.isClosed()) {
+          throw thrown;
+        }
+        throw new ScreenshotUnavailable(
+          'the page is larger than Firefox draws, and its first part could not be drawn either',
+          { cause: thrown },
+        );
       }
-      return {
-        data,
-        sideEffects: [],
-        format,
-        cut: `the page is ${size.width} by ${size.height} pixels, more than Firefox draws in one picture: it holds its first ${kept.width} by ${kept.height}`,
-      };
-    } catch (thrown) {
-      if (page.isClosed()) {
-        throw thrown;
-      }
-      throw new ScreenshotUnavailable(
-        'the page is larger than Firefox draws, and its first part could not be drawn either',
-        { cause: thrown },
-      );
-    }
+    });
   }
 
   private device(): Promise<X11Input> {
@@ -823,15 +825,17 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   ): Promise<{ data: Buffer; sideEffects: SideEffect[]; ignored?: string }> {
     const ignored = ignoredPdfOptions(options, this.parts.paper);
     const asked = performance.now();
-    // A tab the page opened may be in front without the session knowing of it
-    // (its site has not answered yet), and would be given the keys. Its
-    // window has them where it opened at a size of its own (F282), and a
-    // dialog of the browser's may have them with no tab (a colour to
-    // choose). Twice the time: the waits of a tab alone may take 1 s.
-    await (this.parts.otherTabs(this.current)?.length === 0
-      ? this.refocus()
-      : endsWithin(this.front(), 2 * CLOSE_LIMIT_MS));
-    const data = await this.printer.print(imagesMs, asked);
+    const data = await this.parts.bodies.apart(async () => {
+      // A tab the page opened may be in front without the session knowing of it
+      // (its site has not answered yet), and would be given the keys. Its
+      // window has them where it opened at a size of its own (F282), and a
+      // dialog of the browser's may have them with no tab (a colour to
+      // choose). Twice the time: the waits of a tab alone may take 1 s.
+      await (this.parts.otherTabs(this.current)?.length === 0
+        ? this.refocus()
+        : endsWithin(this.front(), 2 * CLOSE_LIMIT_MS));
+      return this.printer.print(imagesMs, asked);
+    });
     return {
       data,
       sideEffects: ['beforeprint', 'afterprint'],
@@ -927,10 +931,14 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   }
 
   navigate(request: NavigateRequest, env: OperationEnv): Promise<PageResult> {
+    this.parts.bodies.visits([request.url]);
     return this.pageSession.navigate(request, env);
   }
 
   flow(request: FlowRequest, env: OperationEnv, emit: (event: FlowEvent) => void): Promise<void> {
+    this.parts.bodies.visits(
+      request.actions.flatMap((step) => (step.action === 'goto' ? [step.url] : [])),
+    );
     return this.pageSession.flow(request, env, emit);
   }
 
@@ -944,6 +952,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   }
 
   selftest(request: SelftestRequest, env: OperationEnv): Promise<SelftestResponse> {
+    this.parts.bodies.visits([]);
     return this.pageSession.selftest(request, env);
   }
 

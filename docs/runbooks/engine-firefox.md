@@ -949,7 +949,8 @@ first and then takes the first of these that applies:
 
 The driver is asked for 16 MB at one time over all browsers of the sidecar,
 and each browser has one body in that line; more waits for its turn, 10 s at
-most, and is left out after that. One of up to 256 kB waits for none.
+most, and is left out after that. One of up to 256 kB waits for none, only
+for a picture or a print of its own page.
 
 The size is the browser's own (`decodedBodySize` of its timing entries),
 read in the driver's isolated world, which a page cannot look into. For the
@@ -1014,13 +1015,30 @@ rare cases one it does not tell of may be taken for another.
 
 Where the size came from that list, the browser's own memory is watched
 while its driver unpacks the body (`engine-firefox/src/body-guard.ts`), in
-case a page made the list say something else. Once it takes 1 GB more than
-before, and forty times the bytes asked for since no such body was under way
-(24 MB of them count at most), that browser is ended, and the log says `a
+case a page made the list say something else. Once it takes 1 GB more than as
+that body was asked for, and forty times the bytes asked for since (24 MB of
+them count at most), that browser is ended, and the log says `a
 body takes far more memory than its size`, with `bytes` (what it took) and
-`asked_bytes`. The running request fails, and the next one starts the browser
-again on the same profile. One such line is a page to look at, not a fault of
-the host.
+`asked_bytes`. The running request fails (`aborted`, so the attempt ends
+`provider_error`: no block, nothing booked against the site, and the persona
+does not cool), and the next one starts the browser again on the same profile.
+A page request with a retry left is tried again by another persona, as after
+any such end; a flow that was in one of its steps ends `flow_step_failed` and
+is not tried again. That other persona keeps its browser: for a day, or until
+the sidecar starts again, no size told on a page of that site is believed, by
+the host the request named or a flow's `goto` steps do, and by the one the tab
+showed. A body that needs such a size is read from the cache or left out. This
+holds for every persona that comes to the site, also where a frame of another
+site in its page was the cause, and for the exact host only. Browsers that
+unpack a body of the site at that moment may each be ended.
+
+One such line is a page to look at, not a fault of the host. Honest pages stay
+far below: only growth while such a body is being unpacked counts, and with
+twelve large WebGL scenes on the page that was 670 MB where 1280 are allowed.
+A picture or a print of the page may take over 1 GB, so the two are kept
+apart: it waits up to 3 s for such bodies under way, and no other is begun
+while it is taken, for up to 30 s. One that takes longer to unpack goes on
+beside the picture, and is still watched.
 
 One message from the browser to the sidecar has a limit, 64 MiB
 for an event and 192 MiB for the answer to a command
