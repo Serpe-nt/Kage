@@ -317,6 +317,11 @@ version's date is the day, in UTC, its tag was made.
   connection resumes depends on how many tickets the site gives; one that
   does not resume needs a full handshake, which takes slightly longer
   (ADR 0017).
+- **A sidecar's log names an address by its origin only.** So do Kage's own
+  lines about an address a site sent. It holds at every level and for every
+  part of a line, an error's message and stack included. For a line written
+  inside a fetch, its `trace_id` leads to Kage's lines, which name the request;
+  the address asked for is in the store. What a caller is answered is as it was.
 
 ### Fixed
 
