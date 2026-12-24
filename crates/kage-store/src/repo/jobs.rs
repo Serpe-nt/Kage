@@ -45,8 +45,8 @@ use uuid::Uuid;
 use super::fetch::{AttemptRow, ResultRow, level_of};
 use super::webhooks::WebhookRepo;
 use super::{
-    Write, begin_after_ask, begin_renewal, begin_unbounded, begin_unbounded_after_ask, page_limit,
-    repository,
+    Write, begin_booking, begin_record, begin_renewal, begin_unbounded, begin_unbounded_record,
+    page_limit, repository,
 };
 use crate::StoreError;
 use crate::convert::{
@@ -415,9 +415,10 @@ impl JobRepo<'_> {
     ) -> Result<Created, StoreError> {
         const TABLE: &str = "jobs";
         // A job under a lease is a fetch under way: its site may have been
-        // asked. Nothing has begun of any other.
+        // asked, and its caller waits for the job. Nothing has begun of any
+        // other.
         let mut transaction = match lease {
-            Some(_) => begin_after_ask(self.places).await?,
+            Some(_) => begin_booking(self.places).await?,
             None => Write::placeless(self.pool.begin().await?),
         };
         if let Some(key) = &job.idempotency_key {
@@ -837,7 +838,7 @@ impl JobRepo<'_> {
             Some((until, reason)) => (Some(until), Some(reason)),
             None => (None, None),
         };
-        let mut transaction = begin_after_ask(self.places).await?;
+        let mut transaction = begin_record(self.places).await?;
         let done = sqlx::query!(
             "UPDATE jobs
              SET lease_until = NULL, worker = NULL, paused_until = $3, paused_reason = $4,
@@ -873,7 +874,7 @@ impl JobRepo<'_> {
             Some((until, reason)) => (Some(until), Some(reason)),
             None => (None, None),
         };
-        let mut transaction = begin_after_ask(self.places).await?;
+        let mut transaction = begin_record(self.places).await?;
         let done = sqlx::query!(
             "UPDATE jobs
              SET paused_until = $3, paused_reason = $4,
@@ -946,7 +947,7 @@ impl JobRepo<'_> {
         at: DateTime<Utc>,
         event: impl FnOnce(&Job) -> Option<WebhookDelivery> + Send,
     ) -> Result<Job, StoreError> {
-        let mut transaction = begin_after_ask(self.places).await?;
+        let mut transaction = begin_record(self.places).await?;
         let ended = sqlx::query_as!(
             JobRow,
             "UPDATE jobs
@@ -1002,7 +1003,7 @@ impl JobRepo<'_> {
         lease: Lease,
         visitors: &serde_json::Value,
     ) -> Result<(), StoreError> {
-        let mut transaction = begin_after_ask(self.places).await?;
+        let mut transaction = begin_record(self.places).await?;
         let done = sqlx::query!(
             "UPDATE jobs SET visitors = $3 WHERE id = $1 AND worker = $2",
             lease.job.as_uuid(),
@@ -1069,7 +1070,7 @@ impl JobRepo<'_> {
         lease: Lease,
         crawl: &serde_json::Value,
     ) -> Result<(), StoreError> {
-        let mut transaction = begin_after_ask(self.places).await?;
+        let mut transaction = begin_record(self.places).await?;
         let done = sqlx::query!(
             "UPDATE jobs SET crawl = $3 WHERE id = $1 AND worker = $2",
             lease.job.as_uuid(),
@@ -1483,7 +1484,7 @@ impl JobItemRepo<'_> {
     /// fails when the statement fails or a number is out of range.
     pub async fn append(&self, lease: Lease, item: &JobItem) -> Result<u64, StoreError> {
         const TABLE: &str = "job_items";
-        let mut transaction = begin_after_ask(self.places).await?;
+        let mut transaction = begin_record(self.places).await?;
         let seq = sqlx::query_scalar!(
             "WITH grown AS (
                  UPDATE jobs SET items_total = items_total + 1 WHERE id = $2 AND worker = $15
@@ -1691,7 +1692,7 @@ impl JobItemRepo<'_> {
         request_id: Option<RequestId>,
         at: DateTime<Utc>,
     ) -> Result<bool, StoreError> {
-        let mut transaction = begin_after_ask(self.places).await?;
+        let mut transaction = begin_record(self.places).await?;
         let row = sqlx::query!(
             r#"WITH held AS (
                    SELECT id FROM jobs WHERE id = $4 AND worker = $5 FOR SHARE
@@ -1737,7 +1738,7 @@ impl JobItemRepo<'_> {
         not_before: Option<DateTime<Utc>>,
         waits_for: Option<&str>,
     ) -> Result<bool, StoreError> {
-        let mut transaction = begin_after_ask(self.places).await?;
+        let mut transaction = begin_record(self.places).await?;
         let row = sqlx::query!(
             r#"WITH held AS (
                    SELECT id FROM jobs WHERE id = $3 AND worker = $4 FOR SHARE
@@ -1841,7 +1842,7 @@ impl JobItemRepo<'_> {
         error: Option<&str>,
     ) -> Result<Job, StoreError> {
         let mut tally = Tally::default();
-        let mut transaction = begin_after_ask(self.places).await?;
+        let mut transaction = begin_record(self.places).await?;
         hold(&mut transaction, lease).await?;
         for item in items {
             let ended = sqlx::query!(
@@ -1930,7 +1931,7 @@ impl JobItemRepo<'_> {
             .iter()
             .map(|(id, error)| (id.as_uuid(), error.clone()))
             .unzip();
-        let mut transaction = begin_unbounded_after_ask(self.places).await?;
+        let mut transaction = begin_unbounded_record(self.places).await?;
         hold(&mut transaction, lease).await?;
         let ended = sqlx::query!(
             "UPDATE job_items AS item
@@ -2103,7 +2104,7 @@ impl FrontierRepo<'_> {
         if entries.is_empty() {
             return Ok(());
         }
-        let mut transaction = begin_after_ask(self.places).await?;
+        let mut transaction = begin_record(self.places).await?;
         hold(&mut transaction, lease).await?;
         for entry in entries {
             let near = entry.near_duplicate_of;
@@ -2248,7 +2249,7 @@ impl FrontierRepo<'_> {
         seq: u64,
         item_id: JobItemId,
     ) -> Result<bool, StoreError> {
-        let mut transaction = begin_after_ask(self.places).await?;
+        let mut transaction = begin_record(self.places).await?;
         let row = sqlx::query!(
             r#"WITH held AS (
                    SELECT id FROM jobs WHERE id = $1 AND worker = $4 FOR SHARE

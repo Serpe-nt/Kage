@@ -4,7 +4,7 @@
 use chrono::{DateTime, Utc};
 use kage_core::ids::{ApiKeyId, PersonaId, ProxyId, ResultId};
 
-use super::{begin_after_ask, begin_unbounded, repository};
+use super::{begin_booking, begin_unbounded, repository};
 use crate::StoreError;
 use crate::convert::to_u16_opt;
 
@@ -40,7 +40,7 @@ impl RobotsCacheRepo<'_> {
     ///
     /// Fails when the query fails.
     pub async fn put(&self, entry: &RobotsCacheEntry) -> Result<(), StoreError> {
-        let mut transaction = begin_after_ask(self.places).await?;
+        let mut transaction = begin_booking(self.places).await?;
         sqlx::query!(
             "INSERT INTO robots_cache (origin, site, fetched_at, expires_at, status, body, unreachable)
              VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -128,7 +128,7 @@ impl SiteScoutRepo<'_> {
         persona: PersonaId,
         now: DateTime<Utc>,
     ) -> Result<(), StoreError> {
-        let mut transaction = begin_after_ask(self.places).await?;
+        let mut transaction = begin_booking(self.places).await?;
         sqlx::query!(
             "INSERT INTO site_scouts (site, persona_id, since) VALUES ($1, $2, $3)
              ON CONFLICT (site) DO UPDATE
@@ -152,7 +152,7 @@ impl SiteScoutRepo<'_> {
     ///
     /// Fails when the query fails.
     pub async fn clear(&self, site: &str, persona: PersonaId) -> Result<(), StoreError> {
-        let mut transaction = begin_after_ask(self.places).await?;
+        let mut transaction = begin_booking(self.places).await?;
         sqlx::query!(
             "DELETE FROM site_scouts WHERE site = $1 AND persona_id = $2",
             site,

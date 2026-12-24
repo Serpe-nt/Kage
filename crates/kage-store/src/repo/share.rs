@@ -1,10 +1,11 @@
 //! The share of the pool that writes after a site's answer may take (F408).
 //!
-//! Such a write waits out a lock on its table for minutes
-//! ([`begin_after_ask`]), and there are as many of them at once as there are
+//! Such a write waits out a lock on its table for minutes ([`begin_record`],
+//! [`begin_booking`]), and there are as many of them at once as there are
 //! pages: behind one locked table they held every connection of the pool, and
 //! whoever then found none failed, such writes too, whose pages were asked
-//! for again. So each takes a place before it takes a connection.
+//! for again. So each takes a place before it takes a connection, and those
+//! that nobody waits for leave some places to the others.
 
 use std::ops::{Deref, DerefMut};
 use std::pin::pin;
@@ -32,12 +33,19 @@ fn share(connections: u32) -> usize {
     usize::try_from(most.max(1)).unwrap_or(1)
 }
 
+/// How many of the places in a share the records may hold at once: four of
+/// seven, but always one.
+fn records(share: usize) -> usize {
+    (share * 4 / 7).max(1)
+}
+
 /// The places of one pool. Everything that writes over the pool shares them:
 /// clones of the store, and the artifact store.
 #[derive(Debug, Clone)]
 pub(crate) struct Places {
     pool: PgPool,
     after_ask: Arc<Semaphore>,
+    records: Arc<Semaphore>,
     renewals: Arc<Semaphore>,
     line: Arc<Line>,
 }
@@ -45,23 +53,30 @@ pub(crate) struct Places {
 impl Places {
     /// The places of `pool`, by the connections it may have.
     pub(crate) fn of(pool: &PgPool) -> Self {
-        let connections = pool.options().get_max_connections();
+        let share = share(pool.options().get_max_connections());
         Self {
             pool: pool.clone(),
-            after_ask: Arc::new(Semaphore::new(share(connections))),
+            after_ask: Arc::new(Semaphore::new(share)),
+            records: Arc::new(Semaphore::new(records(share))),
             renewals: Arc::new(Semaphore::new(1)),
             line: Arc::default(),
         }
     }
 
-    /// Waits for one of `places` for as long as it takes, or until the pool
-    /// is closed (a store that is fenced, F267).
-    async fn take(&self, places: &Arc<Semaphore>) -> Result<Place, StoreError> {
-        let free = Arc::clone(places).acquire_owned();
-        let permit = self.pool.close_event().do_until(free).await?;
+    /// Waits for a permit of each of `lines`, one after the other, for as long
+    /// as it takes, or until the pool is closed (a store that is fenced, F267).
+    /// The records' line comes before the one of all: who has a permit of the
+    /// last waits for no other.
+    async fn take(&self, lines: &[&Arc<Semaphore>]) -> Result<Place, StoreError> {
+        let mut permits = Vec::with_capacity(lines.len());
+        for line in lines {
+            let free = Arc::clone(line).acquire_owned();
+            let permit = self.pool.close_event().do_until(free).await?;
+            permits.push(permit.map_err(|_| sqlx::Error::PoolClosed)?);
+        }
         Ok(Place {
             pool: self.pool.clone(),
-            _permit: permit.map_err(|_| sqlx::Error::PoolClosed)?,
+            _permits: permits,
         })
     }
 }
@@ -105,7 +120,7 @@ impl Waiter<'_> {
             tracing::warn!(
                 waiting = stretch.waiting,
                 oldest_ms = millis(self.since.elapsed()),
-                "what sites answered waits to be written: such writes hold their whole share of the database's connections"
+                "what sites answered waits to be written: such writes hold all the database connections they may"
             );
         }
     }
@@ -135,7 +150,7 @@ fn millis(time: Duration) -> u64 {
 /// A place, taken until this is dropped.
 struct Place {
     pool: PgPool,
-    _permit: OwnedSemaphorePermit,
+    _permits: Vec<OwnedSemaphorePermit>,
 }
 
 type Held = (Transaction<'static, Postgres>, Option<Place>);
@@ -197,19 +212,31 @@ fn give_up((transaction, place): Held) {
     });
 }
 
-/// Begins a transaction for a write that follows what a site was asked: an
-/// attempt and what it says of the site, a result and what it keeps, and
-/// every write under a job's lease, whose failure gives the job back. What
-/// such a write says is nowhere else, and a page would be asked for again: it
-/// waits out a lock that others are cut at (F365), though not one without an
-/// end. An operator's longer limit stands.
+/// Begins a write that records what a site was asked and answered: an attempt,
+/// a result and what it keeps, and every write under a job's lease, whose
+/// failure gives the job back. What such a write says is nowhere else, and a
+/// page would be asked for again: it waits out a lock that others are cut at
+/// (F365), though not one without an end. An operator's longer limit stands.
 ///
-/// It takes one of the places of these writes first, and waits for it as long
-/// as it takes; the limit of its statements begins after that.
-pub(crate) async fn begin_after_ask(places: &Places) -> Result<Write, StoreError> {
+/// It takes a place first, one of the records', and waits for it as long as it
+/// takes; the limit of its statements begins after that.
+pub(crate) async fn begin_record(places: &Places) -> Result<Write, StoreError> {
+    begin_after_ask(places, &[&places.records, &places.after_ask]).await
+}
+
+/// As [`begin_record`], for a write that others wait for meanwhile: what an
+/// attempt says of its persona and its site, whose persona is held until then,
+/// a site's scout and `robots.txt`, whose choice and request are held, and the
+/// job a fetch is carried on as, whose caller waits for its answer. Any place
+/// will do, so that a lock on a table of the records leaves some.
+pub(crate) async fn begin_booking(places: &Places) -> Result<Write, StoreError> {
+    begin_after_ask(places, &[&places.after_ask]).await
+}
+
+async fn begin_after_ask(places: &Places, lines: &[&Arc<Semaphore>]) -> Result<Write, StoreError> {
     let place = {
         let waiter = places.line.join();
-        let mut place = pin!(places.take(&places.after_ask));
+        let mut place = pin!(places.take(lines));
         tokio::select! {
             biased;
             place = &mut place => place?,
@@ -243,7 +270,7 @@ pub(crate) async fn begin_renewal(
     places: &Places,
     patience: Duration,
 ) -> Result<Write, StoreError> {
-    let place = places.take(&places.renewals).await?;
+    let place = places.take(&[&places.renewals]).await?;
     let mut write = Write::holding(places.pool.begin().await?, Some(place));
     sqlx::query(
         "SELECT set_config('lock_timeout', $1, true)
@@ -259,12 +286,13 @@ pub(crate) async fn begin_renewal(
 
 #[cfg(test)]
 mod tests {
-    use super::share;
+    use super::{records, share};
 
     #[test]
     fn two_connections_are_left_where_there_are_three() {
         let shares = [1, 2, 3, 4, 5, 6, 8, 10, 20, 1000].map(share);
         assert_eq!(shares, [1, 1, 1, 2, 3, 4, 5, 7, 14, 700]);
+        assert_eq!(shares.map(records), [1, 1, 1, 1, 1, 2, 2, 4, 8, 400]);
         for connections in 3..=1000 {
             assert!(share(connections) + 2 <= connections as usize);
         }

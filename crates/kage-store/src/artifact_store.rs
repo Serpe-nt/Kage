@@ -33,7 +33,7 @@ use kage_core::ids::{ArtifactId, RequestId};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::repo::{ArtifactRepo, begin_after_ask};
+use crate::repo::{ArtifactRepo, begin_record};
 use crate::{Store, StoreError};
 
 /// Rows deleted per statement by the retention job.
@@ -150,7 +150,7 @@ impl ArtifactStore {
         // Hashing, compressing and writing are blocking work.
         let prepared = run_blocking(move || prepare_blob(&root, &bytes, encoding)).await?;
 
-        let mut transaction = begin_after_ask(self.store.places()).await?;
+        let mut transaction = begin_record(self.store.places()).await?;
         ArtifactRepo::lock_blob(&mut transaction, &prepared.hash).await?;
 
         let final_path = self.blob_path(&prepared.hash, encoding);

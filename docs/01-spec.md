@@ -5845,20 +5845,25 @@ open items a job may have). Three kinds of work have limits of their own:
   waits for it. The limit is the statement's, no promise about the page. As
   each holds its connection meanwhile, these writes have a share of the pool
   (F408): at most seven of ten connections (`database.max_connections`), never
-  the last two, but always one. A write takes a place of the share before it
-  takes a connection and keeps it until the database is done with it, also
-  when nobody waits for the write any more. It waits for a place without a
-  limit, `database.connect_timeout` does not count there, and its 10 minutes
-  begin after that. The log has a warning when the first has waited 5 s for a
+  the last two, but always one. Those that nobody waits for, the records
+  (`requests`, `attempts`, `results`, `artifacts`, webhook events and all of a
+  job but its creation), hold at most four of the seven. The rest is for what
+  others wait for: what an attempt says of its persona and its site, since the
+  persona is held until it is written (F398), a site's scout and
+  `robots.txt`, and the job a fetch is carried on as, whose caller waits for
+  the `202`. With a pool of 3 or less both share one place. A write takes a
+  place of the share before it takes a connection and keeps it until the
+  database is done with it, also when nobody waits for the write any more. It
+  waits for a place without a limit, `database.connect_timeout` does not count
+  there, and its 10 minutes begin after that. The log has a warning when the first has waited 5 s for a
   place and a line when none waits any more, not one per write. The renewals
   of the jobs' leases go one at a time beside them, each with a sixtieth of
   the lease for a lock (`lock_timeout`), 100 ms at least and 2 s at most: a
   job's writes hold its row, and behind a lock on their table the renewals
   took the rest of the pool. One that is cut comes again at the next third of
   the lease, in which twenty of them fit unless the lease is shorter than 6 s.
-  A job whose
-  lease (`jobs.lease`) runs out behind a lock on `jobs` stays with the server
-  that works it (F407, §16.6).
+  A job whose lease (`jobs.lease`) runs out behind a lock on `jobs` stays with
+  the server that works it (F407, §16.6).
   All of them, cut or refused, end as when the database goes away at that
   point (§16.6): the page is asked for again. What is only read after an
   answer keeps the 30 s: nothing but an `ACCESS EXCLUSIVE` lock (`VACUUM

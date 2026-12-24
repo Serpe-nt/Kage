@@ -126,8 +126,8 @@ pub const APPLICATION_NAME_PREFIX: &str = "kage ";
 /// something bounds took 0.2 s (a job's 100,000 open items). What nothing
 /// bounds runs under [`begin_unbounded`](crate::repo::begin_unbounded), what
 /// follows a site's answer waits longer
-/// ([`begin_after_ask`](crate::repo::begin_after_ask)), and a migration has
-/// no limit ([`Store::migrate`]).
+/// ([`begin_record`](crate::repo::begin_record)), and a migration has no limit
+/// ([`Store::migrate`]).
 const STATEMENT_TIMEOUT: &str = "30s";
 
 /// The setting of Postgres's that ends a statement.
