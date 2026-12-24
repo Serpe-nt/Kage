@@ -572,6 +572,77 @@ async fn a_crawls_scout_reads_the_sitemap_and_its_reader_the_pages() {
     api.shut_down().await;
 }
 
+/// A crawl reads the sitemap it names, by the scout as any other, and does
+/// not look for one at `/sitemap.xml` unless it is told to; with both, the
+/// named one is first.
+#[tokio::test]
+async fn a_crawl_reads_the_sitemap_it_names() {
+    let mut api = Api::start_with(3, 155, BROWSER_FAST, quick).await;
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    show_file(&api, "/maps/own.xml", &urlset(&[Api::url("/named")]));
+    show_file(&api, "/sitemap.xml", &urlset(&[Api::url("/guessed")]));
+    for path in ["/", "/named", "/guessed"] {
+        show(&api, path, &article(&format!("Page {path}"), &[]), &[]);
+    }
+    let work = api.work();
+    let named = json!({
+        "site": "kage.test", "url": Api::url("/maps/own.xml"), "state": "read", "urls": 1,
+    });
+    let guessed = json!({
+        "site": "kage.test", "url": Api::url("/sitemap.xml"), "state": "read", "urls": 1,
+    });
+    for (both, files, asked, read) in [
+        (
+            false,
+            json!([named]),
+            &["/maps/own.xml"][..],
+            &["/", "/named"][..],
+        ),
+        (
+            true,
+            json!([named, guessed]),
+            &["/maps/own.xml", "/sitemap.xml"][..],
+            &["/", "/guessed", "/named"][..],
+        ),
+    ] {
+        let before = navigated(&api).len();
+        let body = json!({
+            "type": "crawl", "seeds": [Api::url("/")],
+            "sitemaps": [Api::url("/maps/own.xml")], "use_sitemaps": both,
+            "defaults": {
+                "level": 3, "include": ["dom"],
+                "behavior": { "scroll_depth": 0, "dwell_ms": 1000 },
+            },
+        });
+        let reply = api.post(&token, "/v1/jobs", &body).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        let id = reply.json()["id"].as_str().unwrap().to_owned();
+        let done = api.job_until(&token, &id, ended).await;
+        assert_eq!(done["state"], "succeeded", "{done}");
+        assert_eq!(done["crawl"]["sitemaps"], files);
+        let seen = navigated(&api)[before..].to_vec();
+        let (first, pages) = seen.split_at(asked.len());
+        let first: Vec<&str> = first.iter().map(|(path, _)| path.as_str()).collect();
+        assert_eq!(first, asked);
+        let mut paths: Vec<&str> = pages.iter().map(|(path, _)| path.as_str()).collect();
+        paths.sort_unstable();
+        assert_eq!(paths, read);
+        let scout = &seen[0].1;
+        assert!(pages.iter().all(|(_, window)| window != scout), "{seen:?}");
+    }
+    // One the guard denies refuses the crawl.
+    let refused = json!({
+        "type": "crawl", "seeds": [Api::url("/")],
+        "sitemaps": ["http://169.254.169.254/sitemap.xml"], "defaults": { "level": 3 },
+    });
+    let reply = api.post(&token, "/v1/jobs", &refused).await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(reply.json()["code"], "ssrf_denied");
+    assert_eq!(reply.json()["field"], "sitemaps");
+    work.stop().await;
+    api.shut_down().await;
+}
+
 #[tokio::test]
 async fn the_items_of_a_batch_are_answered_from_the_cache_and_a_flow_extracts_what_it_captures() {
     let mut api = Api::start_with(2, 155, BROWSER_FAST, quick).await;
