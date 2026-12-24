@@ -1934,6 +1934,32 @@ export function defineParitySuite(subject: ParitySubject): void {
       400_000,
     );
 
+    it.runIf(subject.name === 'chromium')(
+      'fails such a step after a frame of the page opened the app’s link too (F474)',
+      async () => {
+        await withContext('frame-asks-app', async (context) => {
+          for (const frame of ['#own-link', '#other-link']) {
+            const { steps, final } = await flow(context, {
+              capture: DOM,
+              actions: [
+                { action: 'goto', url: secure('/asks-app') },
+                { action: 'click', selector: frame },
+                { action: 'wait_for', ms: 2500 },
+                { action: 'click', selector: '#q' },
+              ],
+            });
+            expect(
+              steps.map(({ ok }) => ok),
+              frame,
+            ).toEqual([true, true, true, false]);
+            expect(steps[3]?.error, frame).toContain('whether to open an app');
+            expect(heardBy(final.result), frame).toBe('');
+          }
+        });
+      },
+      120_000,
+    );
+
     it('fails no step for an app’s link where nothing is in front of the page (F413)', async () => {
       await withContext('asked-app', async (context) => {
         const actions: FlowAction[] = [

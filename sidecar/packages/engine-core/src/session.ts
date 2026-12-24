@@ -1513,6 +1513,13 @@ const ERROR_PAGE_LOOK_MS = 100;
  */
 const APP_LINK_HOLD_MS = 3000;
 
+/**
+ * Whether a failed request was for an app's link, a frame's too (F474): the
+ * browser shows the other addresses that are not the web's by itself.
+ */
+const opensApp = (failed: DriverRequest): boolean =>
+  failed.isNavigationRequest() && !/^(?:https?|about|blob|data):/i.test(failed.url());
+
 /** How long a page may take to say that it got a step's input, and the rest between two looks (F413). */
 const INPUT_SEEN_MS = 1000;
 const INPUT_LOOK_MS = 50;
@@ -1822,8 +1829,9 @@ interface FlowTabs {
   /** The closing by hand that goes on, of a file window or of a message: one at a time, as a second key would be the page's (F292, F390). */
   closing: Promise<unknown> | null;
   /**
-   * Whether a page of the flow opened an app's link, as Chrome announces it:
-   * its question may lie over the tab from then on, whatever page comes (F413).
+   * Whether a page of the flow, or a frame in it (F474), opened an app's
+   * link, as Chrome announces it: its question may lie over the tab from then
+   * on, whatever page comes (F413).
    */
   openedApp: boolean;
 }
@@ -2573,7 +2581,8 @@ export class PageSession {
 
   /**
    * As {@link FlowHost.watchInput}: only in Chrome, and only once a page of
-   * the flow opened an app's link. No other step asks a page anything for it.
+   * the flow, or a frame in it, opened an app's link. No other step asks a
+   * page anything for it.
    *
    * @param hand what the hand did so far: a tab with nothing to go back to is sent no key, and a
    *   scroll whose time is over turns no wheel.
@@ -3111,13 +3120,11 @@ export class PageSession {
       heard((failed: DriverRequest) => {
         if (live()) {
           this.received(failed);
+          if (this.flowTabs !== null && opensApp(failed)) {
+            this.flowTabs.openedApp = true;
+          }
           if (this.asksDocument(failed)) {
-            if (!/^https?:/i.test(failed.url())) {
-              this.document.openedApp = true;
-              if (this.flowTabs !== null) {
-                this.flowTabs.openedApp = true;
-              }
-            }
+            this.document.openedApp ||= !/^https?:/i.test(failed.url());
             if (this.leaving?.chain === this.beganWith(failed)) {
               // Its page comes no more, where the tab does not show it yet.
               this.leaving.answered = false;

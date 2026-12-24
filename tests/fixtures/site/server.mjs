@@ -775,6 +775,7 @@ navigator.serviceWorker.register('/opens-app-worker.js', { scope: '/opens-app' }
 <iframe id="own" src="/landing" width="300" height="90"></iframe> <iframe id="other" src="http://other.localhost:${req.socket.localPort}/landing" width="300" height="90"></iframe>
 <iframe id="going" srcdoc="<!doctype html><title>Goes</title><p>Close</p><script>addEventListener('pointerdown', () => frameElement.remove());</script>" width="300" height="90"></iframe>
 <iframe id="hides" src="http://other.localhost:${req.socket.localPort}/asks-app/hides" width="300" height="90"></iframe>
+<iframe id="own-link" src="/asks-app/link" width="300" height="90"></iframe> <iframe id="other-link" src="http://other.localhost:${req.socket.localPort}/asks-app/link" width="300" height="90"></iframe>
 <div style="height:3000px"></div><button id="far">Far below</button>
 <script>addEventListener('message', () => { document.getElementById('hides').style.display = 'none'; });
 for (const type of ['pointerdown', 'keydown', 'keyup', 'wheel']) addEventListener(type, (event) => { document.getElementById('heard').textContent += type + (event.key ? ':' + event.key : '') + ' '; }, { capture: true, passive: true });</script>`,
@@ -782,6 +783,9 @@ for (const type of ['pointerdown', 'keydown', 'keyup', 'wheel']) addEventListene
     ),
   '/asks-app/hides': (_req, res) =>
     html(res, page('Hides', `<p>Close</p><script>addEventListener('pointerdown', () => parent.postMessage('hide', '*'));</script>`)),
+  // The two frames whose whole page is such a link (F474).
+  '/asks-app/link': (_req, res) =>
+    html(res, page('Links', '<a href="zoommtg://join.example/join?confno=2" style="position:fixed;inset:0">Open it</a>')),
   // The worker of `/opens-app?worker=`.
   '/opens-app-worker.js': (_req, res) =>
     send(
