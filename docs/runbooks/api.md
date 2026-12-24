@@ -887,16 +887,23 @@ A flow is a script of steps in one browser, by one persona:
   `driver_input: true`. Say so only for a site that does not look.
 - A wall met on the way is booked to the site that showed it (the persona
   cools down there, that site's breaker counts it) and retried by another
-  persona from the first step; a step that fails otherwise (a selector that is not there, an
-  assertion) ends the flow and is not tried again. So is a later site's
+  persona from the first step, unless the flow had acted by then (below); a
+  step that fails otherwise (a selector that is not there, an assertion) ends the flow and is not tried again. So is a later site's
   timeout or server error: that site's own pause holds the next flow that
   goes there (F162). A fetch redirected to another site's wall is booked
   the same way (F187).
 - A flow whose tab closed before it was done ends `tab_closed` and is not
-  tried again: in Firefox a page can close the tab itself. One whose browser
-  ended is tried again (`browser_ended`) only where it had not yet clicked,
-  typed or done anything else on a page. Else it ends `flow_interrupted`:
-  what it sent is not sent twice (F336).
+  tried again: in Firefox a page can close the tab itself (F336).
+- A flow that has clicked, typed, pressed a key or selected is never run
+  again by itself (D63). Whatever stops it after that ends it: a wall, a
+  timeout, a browser that ended (`browser_ended`), a server that went away.
+  Where a flow that only reads would have been tried again, the result says
+  `flow_acted` beside the outcome that stopped it, and its attempt says why. What it sent may have arrived: look at the site, or at
+  what the steps captured, before you send the job again. A flow that only
+  opened, scrolled or read pages is repeated as a page is.
+- An attempt with `flow_not_permitted` sent no click: before the first one
+  Kage writes down that the flow acts, and the write did not come through in
+  10 s. Look at the database, not at the site. The flow is tried again.
 - A flow that captured more than Kage reads of it (128 MiB, "What a fetch
   costs, and what a request may shorten") ends `answer_too_large` and is
   not tried again. All its items end with that reason and a `step.ok` of

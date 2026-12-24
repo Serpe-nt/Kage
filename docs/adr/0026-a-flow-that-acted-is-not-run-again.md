@@ -1,11 +1,10 @@
 # ADR 0026: A flow that acted is not run again
 
-Status: draft of 2026-12-24. The owner chose on 2026-12-24: "Never repeat
+Status: accepted (2026-12-24). The owner chose on 2026-12-24: "Never repeat
 after a click": "Once the job has clicked or typed something, it ends with a
 clear reason, and you decide whether to run it again. Jobs that have only
-opened or read pages are still repeated automatically." It amends D42 and
-[spec §16.6](../01-spec.md). Points 1 and 2 and the row of a restored backup
-wait for the planner's answer.
+opened or read pages are still repeated automatically." It is decision D63, amends
+D42 and changes [spec §10.5 and §16.6](../01-spec.md).
 
 ## Context
 
@@ -36,9 +35,14 @@ anything of a flow whose answer never came.
    whose element was never found has not acted.
 2. **The mark is written before the first such input.** The sidecar comes to
    the step, says so in the flow's answer and waits; Kage writes
-   `requests.acted_at`, while it holds the job, and lets the step go on. A
-   step that is not let go on does nothing and fails when its time is over.
-   So a flow whose end nobody knows has the mark if it can have acted.
+   `requests.acted_at`, while it holds the job, and lets the step go on. The
+   sidecar asks after everything that waits for the page, directly before
+   the hand moves, and once per flow. It waits 10 s, or what the step has
+   left where that is less. A step that is not let go on in that time sends
+   nothing and fails with `flow_not_permitted`; where Kage comes too late it
+   takes its mark back, and the flow may be run again. Where it cannot tell,
+   the mark stays. So a flow whose end nobody knows has the mark if it can
+   have acted.
 3. **A flow with the mark is never run again, whatever ended it.**
 
    | What ended it | With the mark | Without |
@@ -47,16 +51,27 @@ anything of a flow whose answer never came.
    | the sidecar gone, or its answer broken off | ends | another attempt |
    | a server that stopped or died, a lease that ran out | ends when the job is taken up again | is begun again |
    | its items or its result could not be written | ends | is begun again |
-   | a restored backup that holds the mark | ends | is begun again |
 
-4. **It says so.** The result keeps the outcome that stopped the flow
-   (`captcha`, `timeout`, `provider_error`) and has the reason `flow_acted`.
-   The attempt keeps its own reason. `flow_interrupted` is gone.
+   The mark only forbids. What is repeated at all stays as it was: a step
+   that failed on a page that is no wall is the script's failure and is not
+   run again, whether it had acted or not. Nor is a flow in a session run
+   again after a wall.
+4. **It says so.** Where the flow would have been run again but for the
+   mark, the result keeps the outcome that stopped it (`captcha`, `timeout`,
+   `provider_error`) and has the reason `flow_acted`. The attempt keeps its
+   own reason. A flow that ends for good anyway (a step that failed, a tab
+   that closed) says why as before. `flow_interrupted` is gone.
 5. **An attempt says whether it was the last** (`attempts.is_final`). A
    request taken up again without a result ends by that word when the
    attempt failed for good (F455). A page that was read and whose result was
    lost is asked for again, and so is a flow that only read: nobody has what
-   it read.
+   it read. (Until now such a flow ended `interrupted`, F374.)
+6. **A restored backup knows nothing of what came after it.** A flow that is
+   open in it may have acted since, mark or none. `kage job end-flows`, run
+   before the server starts, ends every open flow whose script can act with
+   the reason `backup_restored`; `--dry-run` says which. Everything else goes
+   on. It is the operator's to run: Kage cannot tell that a database was
+   restored.
 
 ## What was not chosen
 
@@ -71,5 +86,5 @@ anything of a flow whose answer never came.
 - A flow that met a wall after its first click fails where another persona
   might have come through. That is the price, and the owner's choice.
 - Before the first acting step of a flow the hand waits for one write to the
-  database, once.
-- A backup taken before the mark was written does not know of it.
+  database, once. Where the database does not answer, the flow does not act.
+- `flow_not_permitted` in an attempt says that Kage was slow, not the site.

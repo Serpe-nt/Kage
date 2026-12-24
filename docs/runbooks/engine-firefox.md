@@ -1150,7 +1150,8 @@ with the document's codes:
 | `POST /v1/contexts` | One browser per persona on its own X display, the persisted fingerprint applied, language, time zone and position from the request (`geoip` off), the proxy with credentials, loopback through the proxy, WebRTC confined, a persistent profile. Idempotent per persona; `context_conflict`, `context_limit`. |
 | `DELETE /v1/contexts/{id}` | Close and flush the profile. |
 | `POST /v1/contexts/{id}/navigate` | The page result of spec §10.2 with every capture, the `behavior` options and the entry strategies. |
-| `POST /v1/contexts/{id}/flow` | The v1 actions of spec §10.5 as NDJSON: one `step` line per finished step, then one `final` line. |
+| `POST /v1/contexts/{id}/flow` | The v1 actions of spec §10.5 as NDJSON: one `step` line per finished step, then one `final` line. Before its first `click`, `type`, `press` or `select` sends any input, one `acts` line with a permit; no input until the permit came. |
+| `POST /v1/contexts/{id}/flow/permit` | Lets that flow go on, while its context is busy with it; `taken: false` for one that waits no more, which then sends nothing. |
 | `POST /v1/contexts/{id}/state/export`, `…/import` | Cookies as rows of `http_cookies`, storage of the page's origin. An imported cookie whose expiry is past deletes the browser's. |
 | `POST /v1/contexts/{id}/selftest` | The page kinds `probe`, `echo`, `sannysoft`, `creepjs`, `generic`, judged as engine-core judges them. |
 
