@@ -5842,10 +5842,14 @@ open items a job may have). Three kinds of work have limits of their own:
   `webhook_deliveries`). Some of these are written where no site was asked as
   well, and wait as long there: a result from the cache or of a request that
   was refused, and what belongs to a scout, which cannot tell whether a page
-  waits for it. The limit is the statement's, no promise about the page: these
-  writes hold their connections meanwhile, so a long lock on one of these
-  tables can still take the whole pool, and whoever then finds no connection
-  within `database.connect_timeout` fails, such a write too. A job whose
+  waits for it. The limit is the statement's, no promise about the page. As
+  each holds its connection meanwhile, these writes have a share of the pool
+  (F408): at most seven of ten connections (`database.max_connections`), never
+  the last two, but always one. A write takes a place of the share before it
+  takes a connection and keeps it until the database is done with it, also
+  when nobody waits for the write any more. It waits for a place without a
+  limit, `database.connect_timeout` does not count there, and its 10 minutes
+  begin after that. What renews a job's lease takes no place. A job whose
   lease (`jobs.lease`) runs out behind a lock on `jobs` stays with the server
   that works it (F407, §16.6).
   All of them, cut or refused, end as when the database goes away at that

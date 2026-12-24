@@ -29,6 +29,10 @@ use testcontainers_modules::postgres::Postgres;
 /// The Postgres release the compose file pins (docs/versions.md).
 const POSTGRES_TAG: &str = "17.11-trixie";
 
+/// The most connections with which what is written of a site's answer has one
+/// place (F408): such a write that began another would wait for itself here.
+const POOL: u32 = 3;
+
 /// A Postgres server that lives as long as this value. Each test gets its
 /// own, so tests never see each other's rows and can run in parallel.
 pub struct TestDb {
@@ -49,7 +53,7 @@ impl TestDb {
         let port = container.get_host_port_ipv4(5432).await.unwrap();
         let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
         let pool = PgPoolOptions::new()
-            .max_connections(8)
+            .max_connections(POOL)
             .connect(&url)
             .await
             .expect("cannot connect to the Postgres test container");

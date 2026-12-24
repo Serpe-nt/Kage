@@ -311,7 +311,7 @@ version's date is the day, in UTC, its tag was made.
   the database is out of reach: a job's item waits, a request fails. What
   is written of a site's answer, and what a job writes while its pages are
   read, may wait 10 minutes, so that a short lock does not have a page
-  asked for twice; enough of these at once can still hold the pool.
+  asked for twice.
   Migrations are never cut, nor is work whose size nothing bounds (the
   deletion of old jobs and requests, purges, `kage cookies clear`, the end
   of a job's items), which only gives up a wait for a lock.
@@ -319,6 +319,14 @@ version's date is the day, in UTC, its tag was made.
   limit; there is no new key. Clients of level 1 that waited for their turn
   behind slow answers no longer fail when the database then refuses another
   one at once.
+- **A long lock on one table no longer has other pages asked for again
+  (F408).** With such a lock the writes of what sites had answered held every
+  connection of the pool, and those that found none within
+  `database.connect_timeout` failed, as did the renewals of the jobs' leases
+  and whatever else needed the database. These writes now hold at most seven
+  of ten connections and never the last two; the others wait their turn,
+  however long. With `database.max_connections` of 1 or 2 there are not two to
+  leave free: one connection is for these writes.
 - **A persona no longer waits for the record of its flow (F398).** With
   `attempts` locked, the write of a finished flow was tried up to four times
   of 10 minutes each, and its persona did nothing else meanwhile. It is free

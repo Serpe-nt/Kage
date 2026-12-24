@@ -1,0 +1,177 @@
+//! The share of the pool that writes after a site's answer may take (F408).
+//!
+//! Such a write waits out a lock on its table for minutes
+//! ([`begin_after_ask`]), and there are as many of them at once as there are
+//! pages: behind one locked table they held every connection of the pool, and
+//! whoever then found none failed, such writes too, whose pages were asked
+//! for again. So each takes a place before it takes a connection.
+
+use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
+
+use scopeguard::ScopeGuard;
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use tokio::runtime::Handle;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+use crate::StoreError;
+
+/// The longest a statement of a write that follows a site's answer may run,
+/// its wait for a lock included.
+const AFTER_ASK: &str = "10min";
+
+/// How many of a pool's connections the writes after a site's answer may
+/// hold at once: seven of ten, and never the last two, but always one.
+fn share(connections: u32) -> usize {
+    let most = (connections.saturating_mul(7) / 10).min(connections.saturating_sub(2));
+    usize::try_from(most.max(1)).unwrap_or(1)
+}
+
+/// The places of one pool. Everything that writes over the pool shares them:
+/// clones of the store, and the artifact store.
+#[derive(Debug, Clone)]
+pub(crate) struct Places {
+    pool: PgPool,
+    after_ask: Arc<Semaphore>,
+}
+
+impl Places {
+    /// The places of `pool`, by the connections it may have.
+    pub(crate) fn of(pool: &PgPool) -> Self {
+        let connections = pool.options().get_max_connections();
+        Self {
+            pool: pool.clone(),
+            after_ask: Arc::new(Semaphore::new(share(connections))),
+        }
+    }
+
+    /// Waits for one of `places` for as long as it takes, or until the pool
+    /// is closed (a store that is fenced, F267).
+    async fn take(&self, places: &Arc<Semaphore>) -> Result<Place, StoreError> {
+        let free = Arc::clone(places).acquire_owned();
+        let permit = self.pool.close_event().do_until(free).await?;
+        Ok(Place {
+            pool: self.pool.clone(),
+            _permit: permit.map_err(|_| sqlx::Error::PoolClosed)?,
+        })
+    }
+}
+
+/// A place, taken until this is dropped.
+struct Place {
+    pool: PgPool,
+    _permit: OwnedSemaphorePermit,
+}
+
+type Held = (Transaction<'static, Postgres>, Option<Place>);
+
+/// A transaction and its place among the writes of its kind. One that is
+/// dropped before its end is rolled back, and keeps its place until the
+/// database is done with it: a statement whose caller went away holds the
+/// connection until Postgres ends it.
+///
+/// Nothing may begin another while it holds one: with every place taken so,
+/// each would wait for the others.
+pub(crate) struct Write(ScopeGuard<Held, fn(Held)>);
+
+impl Write {
+    /// A transaction that needs no place.
+    pub(crate) fn placeless(transaction: Transaction<'static, Postgres>) -> Self {
+        Self::holding(transaction, None)
+    }
+
+    fn holding(transaction: Transaction<'static, Postgres>, place: Option<Place>) -> Self {
+        Self(scopeguard::guard((transaction, place), give_up))
+    }
+
+    pub(crate) async fn commit(self) -> Result<(), StoreError> {
+        let (transaction, _place) = ScopeGuard::into_inner(self.0);
+        Ok(transaction.commit().await?)
+    }
+
+    pub(crate) async fn rollback(self) -> Result<(), StoreError> {
+        let (transaction, _place) = ScopeGuard::into_inner(self.0);
+        Ok(transaction.rollback().await?)
+    }
+}
+
+impl Deref for Write {
+    type Target = PgConnection;
+
+    fn deref(&self) -> &PgConnection {
+        &self.0.0
+    }
+}
+
+impl DerefMut for Write {
+    fn deref_mut(&mut self) -> &mut PgConnection {
+        &mut self.0.0
+    }
+}
+
+/// Rolls back a transaction nobody waits for, and only then lets its place
+/// go. A pool that is closed meanwhile closes the connection itself.
+fn give_up((transaction, place): Held) {
+    let (Some(place), Ok(runtime)) = (place, Handle::try_current()) else {
+        return;
+    };
+    runtime.spawn(async move {
+        let mut closed = place.pool.close_event();
+        let _ = closed.do_until(transaction.rollback()).await;
+        drop(place);
+    });
+}
+
+/// Begins a transaction for a write that follows what a site was asked: an
+/// attempt and what it says of the site, a result and what it keeps, and
+/// every write under a job's lease, whose failure gives the job back. What
+/// such a write says is nowhere else, and a page would be asked for again: it
+/// waits out a lock that others are cut at (F365), though not one without an
+/// end. An operator's longer limit stands.
+///
+/// It takes one of the places of these writes first, and waits for it as long
+/// as it takes; the limit of its statements begins after that.
+pub(crate) async fn begin_after_ask(places: &Places) -> Result<Write, StoreError> {
+    let place = places.take(&places.after_ask).await?;
+    let mut write = Write::holding(places.pool.begin().await?, Some(place));
+    wait_long(&mut write).await?;
+    Ok(write)
+}
+
+/// Begins the renewal of a job's lease. It waits as long for a lock, but for
+/// no place: the other writes may hold all of them for longer than a lease.
+pub(crate) async fn begin_renewal(places: &Places) -> Result<Write, StoreError> {
+    let mut write = Write::placeless(places.pool.begin().await?);
+    wait_long(&mut write).await?;
+    Ok(write)
+}
+
+/// Gives the statements of a transaction the limit of what follows a site's
+/// answer, unless the operator's is longer.
+async fn wait_long(connection: &mut PgConnection) -> Result<(), StoreError> {
+    sqlx::query(
+        "SELECT set_config('statement_timeout',
+                           CASE WHEN own = interval '0' OR own > $1::text::interval
+                                THEN current_setting('statement_timeout') ELSE $1 END,
+                           true)
+         FROM (SELECT current_setting('statement_timeout')::interval AS own) AS limits",
+    )
+    .bind(AFTER_ASK)
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::share;
+
+    #[test]
+    fn two_connections_are_left_where_there_are_three() {
+        let shares = [1, 2, 3, 4, 5, 6, 8, 10, 20, 1000].map(share);
+        assert_eq!(shares, [1, 1, 1, 2, 3, 4, 5, 7, 14, 700]);
+        for connections in 3..=1000 {
+            assert!(share(connections) + 2 <= connections as usize);
+        }
+    }
+}

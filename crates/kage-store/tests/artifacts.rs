@@ -27,7 +27,7 @@ fn artifact_store(db: &TestDb, dir: &TempDir) -> ArtifactStore {
         gzip_min_bytes: 1024,
         sweep_interval: HumanDuration::from_hours(1),
     };
-    ArtifactStore::new(db.store.pool().clone(), &config)
+    ArtifactStore::new(db.store.clone(), &config)
 }
 
 fn html(paragraphs: usize) -> Vec<u8> {

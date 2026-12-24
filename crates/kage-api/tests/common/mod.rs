@@ -381,7 +381,7 @@ impl Api {
         })
         .await;
         let store = lab.db.store.clone();
-        let artifacts = ArtifactStore::new(store.pool().clone(), &lab.config.artifacts);
+        let artifacts = ArtifactStore::new(store.clone(), &lab.config.artifacts);
         let clock = Arc::clone(lab.pool.clock());
         let alerts: Arc<dyn AlertSink> = lab.alerts.clone();
         let ledger: Arc<dyn Ledger> =

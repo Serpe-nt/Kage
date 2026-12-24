@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::{begin_after_ask, page_limit, repository};
 use crate::StoreError;
 use crate::convert::{parse, to_i32, to_u32};
-use sqlx::{PgConnection, Postgres, Transaction};
+use sqlx::PgConnection;
 
 repository!(
     /// Health events, including stored operator alerts.
@@ -383,7 +383,10 @@ impl BreakerRepo<'_> {
         now: DateTime<Utc>,
         change: impl FnOnce(&mut DomainBreaker) -> T,
     ) -> Result<T, StoreError> {
-        modify_breaker(self.pool.begin().await?, domain, now, change).await
+        let mut transaction = self.pool.begin().await?;
+        let changed = modify_breaker(&mut transaction, domain, now, change).await?;
+        transaction.commit().await?;
+        Ok(changed)
     }
 
     /// As [`Self::modify`], for what an attempt said of the domain: the
@@ -398,7 +401,10 @@ impl BreakerRepo<'_> {
         now: DateTime<Utc>,
         change: impl FnOnce(&mut DomainBreaker) -> T,
     ) -> Result<T, StoreError> {
-        modify_breaker(begin_after_ask(self.pool).await?, domain, now, change).await
+        let mut write = begin_after_ask(self.places).await?;
+        let changed = modify_breaker(&mut write, domain, now, change).await?;
+        write.commit().await?;
+        Ok(changed)
     }
 
     /// As [`Self::settle`], for a domain that has a breaker; `None`, and
@@ -412,7 +418,7 @@ impl BreakerRepo<'_> {
         domain: &str,
         change: impl FnOnce(&mut DomainBreaker) -> T,
     ) -> Result<Option<T>, StoreError> {
-        let mut transaction = begin_after_ask(self.pool).await?;
+        let mut transaction = begin_after_ask(self.places).await?;
         let Some(mut breaker) = lock_breaker(&mut transaction, domain).await? else {
             return Ok(None);
         };
@@ -444,7 +450,7 @@ impl BreakerRepo<'_> {
 }
 
 async fn modify_breaker<T>(
-    mut transaction: Transaction<'static, Postgres>,
+    connection: &mut PgConnection,
     domain: &str,
     now: DateTime<Utc>,
     change: impl FnOnce(&mut DomainBreaker) -> T,
@@ -456,14 +462,13 @@ async fn modify_breaker<T>(
         domain,
         now,
     )
-    .execute(&mut *transaction)
+    .execute(&mut *connection)
     .await?;
-    let mut breaker = lock_breaker(&mut transaction, domain)
+    let mut breaker = lock_breaker(connection, domain)
         .await?
         .ok_or(sqlx::Error::RowNotFound)?;
     let result = change(&mut breaker);
-    write_breaker(&mut transaction, &breaker).await?;
-    transaction.commit().await?;
+    write_breaker(connection, &breaker).await?;
     Ok(result)
 }
 

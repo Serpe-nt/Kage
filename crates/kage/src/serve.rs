@@ -265,7 +265,7 @@ pub(crate) async fn run(config: Config, bind: Option<SocketAddr>) -> anyhow::Res
         }
     };
 
-    let artifacts = ArtifactStore::new(store.pool().clone(), &config.artifacts);
+    let artifacts = ArtifactStore::new(store.clone(), &config.artifacts);
     let retention = tokio::spawn(run_retention(
         artifacts.clone(),
         config.artifacts.sweep_interval.get(),

@@ -87,6 +87,10 @@ server:
   audit_retention_days: 400
 
 database:
+  # What is written of sites' answers may hold seven of ten of these at once
+  # (rounded down) and never the last two, so that a lock on one table leaves
+  # some for everything else. That takes at least 3: with 1 or 2 one
+  # connection is for these writes, and with 1 nothing is left beside it.
   max_connections: 10
   # How long a call waits for a connection. A statement on one is ended by
   # Postgres after 30 s; `?options[statement_timeout]=2min` at the end of

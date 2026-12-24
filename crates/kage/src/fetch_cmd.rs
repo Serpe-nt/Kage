@@ -256,7 +256,7 @@ async fn run(
     // the fetch that filled the cache stored.
     let document = match stored_document(&report) {
         Some(stored) if report.cached.is_some() => {
-            ArtifactStore::new(session.store.pool().clone(), &config.artifacts)
+            ArtifactStore::new(session.store.clone(), &config.artifacts)
                 .read(stored.id)
                 .await
                 .context("cannot read the stored document of a cached answer")?

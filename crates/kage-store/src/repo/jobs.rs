@@ -39,11 +39,15 @@ use kage_core::domain::{
 use kage_core::ids::{ApiKeyId, FrontierId, JobId, JobItemId, RequestId};
 use kage_core::outcome::Outcome;
 use kage_core::secret::SealedSecret;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::fetch::{AttemptRow, ResultRow, level_of};
 use super::webhooks::WebhookRepo;
-use super::{begin_after_ask, begin_unbounded, begin_unbounded_after_ask, page_limit, repository};
+use super::{
+    Write, begin_after_ask, begin_renewal, begin_unbounded, begin_unbounded_after_ask, page_limit,
+    repository,
+};
 use crate::StoreError;
 use crate::convert::{
     bits_to_i64, bits_to_u64, from_json, parse, parse_opt, to_i32, to_i64, to_json, to_u32, to_u64,
@@ -283,16 +287,13 @@ impl Lease {
 /// writes a held job: the job's row is always locked before its items' or
 /// its frontier's, so that two writes of one job never wait for each other
 /// in a circle.
-pub(super) async fn hold(
-    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    lease: Lease,
-) -> Result<(), StoreError> {
+pub(super) async fn hold(connection: &mut PgConnection, lease: Lease) -> Result<(), StoreError> {
     let held = sqlx::query_scalar!(
         "SELECT id FROM jobs WHERE id = $1 AND worker = $2 FOR NO KEY UPDATE",
         lease.job.as_uuid(),
         lease.token,
     )
-    .fetch_optional(&mut **transaction)
+    .fetch_optional(&mut *connection)
     .await?;
     if held.is_none() {
         return Err(lease.lost());
@@ -302,7 +303,7 @@ pub(super) async fn hold(
 
 /// Inserts the items of a new job, a chunk per statement.
 async fn insert_items(
-    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    connection: &mut PgConnection,
     job_id: JobId,
     items: &[JobItem],
 ) -> Result<(), StoreError> {
@@ -343,7 +344,7 @@ async fn insert_items(
             &created,
             &started as _,
         )
-        .execute(&mut **transaction)
+        .execute(&mut *connection)
         .await?;
     }
     Ok(())
@@ -416,8 +417,8 @@ impl JobRepo<'_> {
         // A job under a lease is a fetch under way: its site may have been
         // asked. Nothing has begun of any other.
         let mut transaction = match lease {
-            Some(_) => begin_after_ask(self.pool).await?,
-            None => self.pool.begin().await?,
+            Some(_) => begin_after_ask(self.places).await?,
+            None => Write::placeless(self.pool.begin().await?),
         };
         if let Some(key) = &job.idempotency_key {
             // A key whose time is over names nothing any more.
@@ -794,7 +795,7 @@ impl JobRepo<'_> {
         lease_until: DateTime<Utc>,
     ) -> Result<Option<Job>, StoreError> {
         let (id, worker) = (lease.job, lease.token);
-        let mut transaction = begin_after_ask(self.pool).await?;
+        let mut transaction = begin_renewal(self.places).await?;
         let job = sqlx::query_as!(
             JobRow,
             "UPDATE jobs SET lease_until = $3
@@ -833,7 +834,7 @@ impl JobRepo<'_> {
             Some((until, reason)) => (Some(until), Some(reason)),
             None => (None, None),
         };
-        let mut transaction = begin_after_ask(self.pool).await?;
+        let mut transaction = begin_after_ask(self.places).await?;
         let done = sqlx::query!(
             "UPDATE jobs
              SET lease_until = NULL, worker = NULL, paused_until = $3, paused_reason = $4,
@@ -869,7 +870,7 @@ impl JobRepo<'_> {
             Some((until, reason)) => (Some(until), Some(reason)),
             None => (None, None),
         };
-        let mut transaction = begin_after_ask(self.pool).await?;
+        let mut transaction = begin_after_ask(self.places).await?;
         let done = sqlx::query!(
             "UPDATE jobs
              SET paused_until = $3, paused_reason = $4,
@@ -942,7 +943,7 @@ impl JobRepo<'_> {
         at: DateTime<Utc>,
         event: impl FnOnce(&Job) -> Option<WebhookDelivery> + Send,
     ) -> Result<Job, StoreError> {
-        let mut transaction = begin_after_ask(self.pool).await?;
+        let mut transaction = begin_after_ask(self.places).await?;
         let ended = sqlx::query_as!(
             JobRow,
             "UPDATE jobs
@@ -998,7 +999,7 @@ impl JobRepo<'_> {
         lease: Lease,
         visitors: &serde_json::Value,
     ) -> Result<(), StoreError> {
-        let mut transaction = begin_after_ask(self.pool).await?;
+        let mut transaction = begin_after_ask(self.places).await?;
         let done = sqlx::query!(
             "UPDATE jobs SET visitors = $3 WHERE id = $1 AND worker = $2",
             lease.job.as_uuid(),
@@ -1065,7 +1066,7 @@ impl JobRepo<'_> {
         lease: Lease,
         crawl: &serde_json::Value,
     ) -> Result<(), StoreError> {
-        let mut transaction = begin_after_ask(self.pool).await?;
+        let mut transaction = begin_after_ask(self.places).await?;
         let done = sqlx::query!(
             "UPDATE jobs SET crawl = $3 WHERE id = $1 AND worker = $2",
             lease.job.as_uuid(),
@@ -1479,7 +1480,7 @@ impl JobItemRepo<'_> {
     /// fails when the statement fails or a number is out of range.
     pub async fn append(&self, lease: Lease, item: &JobItem) -> Result<u64, StoreError> {
         const TABLE: &str = "job_items";
-        let mut transaction = begin_after_ask(self.pool).await?;
+        let mut transaction = begin_after_ask(self.places).await?;
         let seq = sqlx::query_scalar!(
             "WITH grown AS (
                  UPDATE jobs SET items_total = items_total + 1 WHERE id = $2 AND worker = $15
@@ -1687,7 +1688,7 @@ impl JobItemRepo<'_> {
         request_id: Option<RequestId>,
         at: DateTime<Utc>,
     ) -> Result<bool, StoreError> {
-        let mut transaction = begin_after_ask(self.pool).await?;
+        let mut transaction = begin_after_ask(self.places).await?;
         let row = sqlx::query!(
             r#"WITH held AS (
                    SELECT id FROM jobs WHERE id = $4 AND worker = $5 FOR SHARE
@@ -1733,7 +1734,7 @@ impl JobItemRepo<'_> {
         not_before: Option<DateTime<Utc>>,
         waits_for: Option<&str>,
     ) -> Result<bool, StoreError> {
-        let mut transaction = begin_after_ask(self.pool).await?;
+        let mut transaction = begin_after_ask(self.places).await?;
         let row = sqlx::query!(
             r#"WITH held AS (
                    SELECT id FROM jobs WHERE id = $3 AND worker = $4 FOR SHARE
@@ -1837,7 +1838,7 @@ impl JobItemRepo<'_> {
         error: Option<&str>,
     ) -> Result<Job, StoreError> {
         let mut tally = Tally::default();
-        let mut transaction = begin_after_ask(self.pool).await?;
+        let mut transaction = begin_after_ask(self.places).await?;
         hold(&mut transaction, lease).await?;
         for item in items {
             let ended = sqlx::query!(
@@ -1926,7 +1927,7 @@ impl JobItemRepo<'_> {
             .iter()
             .map(|(id, error)| (id.as_uuid(), error.clone()))
             .unzip();
-        let mut transaction = begin_unbounded_after_ask(self.pool).await?;
+        let mut transaction = begin_unbounded_after_ask(self.places).await?;
         hold(&mut transaction, lease).await?;
         let ended = sqlx::query!(
             "UPDATE job_items AS item
@@ -2099,7 +2100,7 @@ impl FrontierRepo<'_> {
         if entries.is_empty() {
             return Ok(());
         }
-        let mut transaction = begin_after_ask(self.pool).await?;
+        let mut transaction = begin_after_ask(self.places).await?;
         hold(&mut transaction, lease).await?;
         for entry in entries {
             let near = entry.near_duplicate_of;
@@ -2244,7 +2245,7 @@ impl FrontierRepo<'_> {
         seq: u64,
         item_id: JobItemId,
     ) -> Result<bool, StoreError> {
-        let mut transaction = begin_after_ask(self.pool).await?;
+        let mut transaction = begin_after_ask(self.places).await?;
         let row = sqlx::query!(
             r#"WITH held AS (
                    SELECT id FROM jobs WHERE id = $1 AND worker = $4 FOR SHARE

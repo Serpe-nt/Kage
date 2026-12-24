@@ -15,7 +15,7 @@ use crate::StoreError;
 use crate::repo::{
     ApiKeyRepo, ArtifactRepo, AttemptRepo, AuditRepo, BandwidthRepo, BreakerRepo, FrontierRepo,
     HealthEventRepo, HttpAssetRepo, HttpCookieRepo, JobItemRepo, JobRepo, PersonaDomainStateRepo,
-    PersonaRepo, ProxyRepo, RequestRepo, ResponseCacheRepo, ResultRepo, RobotsCacheRepo,
+    PersonaRepo, Places, ProxyRepo, RequestRepo, ResponseCacheRepo, ResultRepo, RobotsCacheRepo,
     SelftestRepo, SessionRepo, SiteExitRepo, SiteScoutRepo, WebhookRepo,
 };
 
@@ -83,6 +83,8 @@ impl MigrationStatus {
 #[derive(Clone)]
 pub struct Store {
     pool: PgPool,
+    /// What the writes after a site's answer may take of it (F408).
+    places: Places,
     fenced: Arc<AtomicBool>,
     /// Tells what waits on a connection that the store is fenced, once the
     /// pool is closed ([`Store::fence`], F267).
@@ -235,6 +237,7 @@ impl Store {
             .await?;
         let options = pool.connect_options();
         Ok(Self {
+            places: Places::of(&pool),
             pool,
             fenced,
             fence_heard,
@@ -242,10 +245,13 @@ impl Store {
         })
     }
 
-    /// Wraps an existing pool.
+    /// Wraps an existing pool. Clones of the store share what the pool may
+    /// be used for at once; another store over the same pool counts for
+    /// itself.
     pub fn from_pool(pool: PgPool) -> Self {
         let options = pool.connect_options();
         Self {
+            places: Places::of(&pool),
             pool,
             fenced: Arc::new(AtomicBool::new(false)),
             fence_heard: Arc::new(watch::channel(false).0),
@@ -256,6 +262,11 @@ impl Store {
     /// The underlying pool.
     pub const fn pool(&self) -> &PgPool {
         &self.pool
+    }
+
+    /// The places of the writes that follow a site's answer.
+    pub(crate) const fn places(&self) -> &Places {
+        &self.places
     }
 
     /// Closes every connection. Queries after this fail.
@@ -432,122 +443,122 @@ impl Store {
 
     /// Proxies.
     pub const fn proxies(&self) -> ProxyRepo<'_> {
-        ProxyRepo::new(&self.pool)
+        ProxyRepo::new(self)
     }
 
     /// Cookie jars of the http path.
     pub const fn http_cookies(&self) -> HttpCookieRepo<'_> {
-        HttpCookieRepo::new(&self.pool)
+        HttpCookieRepo::new(self)
     }
 
     /// What the http path remembers of the assets each persona fetched.
     pub const fn http_assets(&self) -> HttpAssetRepo<'_> {
-        HttpAssetRepo::new(&self.pool)
+        HttpAssetRepo::new(self)
     }
 
     /// Personas.
     pub const fn personas(&self) -> PersonaRepo<'_> {
-        PersonaRepo::new(&self.pool)
+        PersonaRepo::new(self)
     }
 
     /// Per-domain persona state.
     pub const fn persona_domain_state(&self) -> PersonaDomainStateRepo<'_> {
-        PersonaDomainStateRepo::new(&self.pool)
+        PersonaDomainStateRepo::new(self)
     }
 
     /// API keys.
     pub const fn api_keys(&self) -> ApiKeyRepo<'_> {
-        ApiKeyRepo::new(&self.pool)
+        ApiKeyRepo::new(self)
     }
 
     /// Sessions.
     pub const fn sessions(&self) -> SessionRepo<'_> {
-        SessionRepo::new(&self.pool)
+        SessionRepo::new(self)
     }
 
     /// Requests.
     pub const fn requests(&self) -> RequestRepo<'_> {
-        RequestRepo::new(&self.pool)
+        RequestRepo::new(self)
     }
 
     /// Attempts.
     pub const fn attempts(&self) -> AttemptRepo<'_> {
-        AttemptRepo::new(&self.pool)
+        AttemptRepo::new(self)
     }
 
     /// Results.
     pub const fn results(&self) -> ResultRepo<'_> {
-        ResultRepo::new(&self.pool)
+        ResultRepo::new(self)
     }
 
     /// Artifact rows. The bytes are handled by [`crate::ArtifactStore`].
     pub const fn artifacts(&self) -> ArtifactRepo<'_> {
-        ArtifactRepo::new(&self.pool)
+        ArtifactRepo::new(self)
     }
 
     /// Jobs.
     pub const fn jobs(&self) -> JobRepo<'_> {
-        JobRepo::new(&self.pool)
+        JobRepo::new(self)
     }
 
     /// Webhook deliveries and the log of their attempts.
     pub const fn webhooks(&self) -> WebhookRepo<'_> {
-        WebhookRepo::new(&self.pool)
+        WebhookRepo::new(self)
     }
 
     /// Job items.
     pub const fn job_items(&self) -> JobItemRepo<'_> {
-        JobItemRepo::new(&self.pool)
+        JobItemRepo::new(self)
     }
 
     /// The crawl frontier.
     pub const fn crawl_frontier(&self) -> FrontierRepo<'_> {
-        FrontierRepo::new(&self.pool)
+        FrontierRepo::new(self)
     }
 
     /// The robots.txt cache.
     pub const fn robots_cache(&self) -> RobotsCacheRepo<'_> {
-        RobotsCacheRepo::new(&self.pool)
+        RobotsCacheRepo::new(self)
     }
 
     /// The persona that asks for a site's `robots.txt` and sitemaps.
     pub const fn site_scouts(&self) -> SiteScoutRepo<'_> {
-        SiteScoutRepo::new(&self.pool)
+        SiteScoutRepo::new(self)
     }
 
     /// The address a site's plain traffic leaves from under the pool.
     pub const fn site_exits(&self) -> SiteExitRepo<'_> {
-        SiteExitRepo::new(&self.pool)
+        SiteExitRepo::new(self)
     }
 
     /// The response cache.
     pub const fn response_cache(&self) -> ResponseCacheRepo<'_> {
-        ResponseCacheRepo::new(&self.pool)
+        ResponseCacheRepo::new(self)
     }
 
     /// The audit trail.
     pub const fn audit_events(&self) -> AuditRepo<'_> {
-        AuditRepo::new(&self.pool)
+        AuditRepo::new(self)
     }
 
     /// Health events.
     pub const fn health_events(&self) -> HealthEventRepo<'_> {
-        HealthEventRepo::new(&self.pool)
+        HealthEventRepo::new(self)
     }
 
     /// Self-test runs.
     pub const fn selftest_runs(&self) -> SelftestRepo<'_> {
-        SelftestRepo::new(&self.pool)
+        SelftestRepo::new(self)
     }
 
     /// Per-domain circuit breakers.
     pub const fn domain_breakers(&self) -> BreakerRepo<'_> {
-        BreakerRepo::new(&self.pool)
+        BreakerRepo::new(self)
     }
 
     /// Bytes through the forwarder.
     pub const fn bandwidth(&self) -> BandwidthRepo<'_> {
-        BandwidthRepo::new(&self.pool)
+        BandwidthRepo::new(self)
     }
 }
 
@@ -560,7 +571,7 @@ mod tests {
 
     use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 
-    use super::{MigrationState, MigrationStatus, Store, refuse_when_fenced};
+    use super::{MigrationState, MigrationStatus, Places, Store, refuse_when_fenced};
 
     /// Review of #98: a store's `Debug` names neither its password nor its
     /// address; a derived one printed its connect options in full.
@@ -568,8 +579,10 @@ mod tests {
     async fn a_stores_debug_shows_no_password() {
         let options =
             PgConnectOptions::from_str("postgres://kage:s3cret-pw@db.example:5432/kage").unwrap();
+        let pool = PgPoolOptions::new().connect_lazy_with(options.clone());
         let store = Store {
-            pool: PgPoolOptions::new().connect_lazy_with(options.clone()),
+            places: Places::of(&pool),
+            pool,
             fenced: Arc::new(AtomicBool::new(false)),
             fence_heard: Arc::new(tokio::sync::watch::channel(false).0),
             options: Arc::new(options),
