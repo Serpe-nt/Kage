@@ -558,7 +558,10 @@ impl World {
         let alerts = Arc::new(MemoryAlertSink::new());
         let policies = policies(dir.path(), domains, Arc::clone(&alerts));
         let clock: Arc<dyn Clock> = Arc::new(TokioClock::starting_at(noon()));
-        let backend = Arc::new(MemoryBackend::new());
+        // The major that `persona` gives with an http path, and without.
+        let mut engines = config.engines;
+        engines.chromium.browser_major = Some(if http { 149 } else { 155 });
+        let backend = Arc::new(MemoryBackend::new(engines));
         for number in 0..personas {
             backend.put_persona(persona(number, http), true, network(number));
         }

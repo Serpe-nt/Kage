@@ -15,6 +15,10 @@
 //! the context as the moved persona. Its sessions, its per-domain state
 //! and its http jar stay as they are.
 //!
+//! Level 1 opens no browser, so a persona whose first request after the
+//! deploy is one of level 1 is moved before that request (ADR 0024,
+//! [`PersonaManager::for_level_one`]).
+//!
 //! The move is one-way. Firefox moves a profile forward at its first start
 //! under a newer major and does not give it back to an older one, so the
 //! Firefox sidecar copies the profile to `.upgrade/<persona id>` on the
@@ -29,14 +33,15 @@ use std::time::SystemTime;
 use chrono::{DateTime, Utc};
 use kage_browser::contract::{PersonaSummary, UpgradePersonaRequest};
 use kage_core::alert::AlertSeverity;
-use kage_core::domain::{Engine, Persona, ProxyEndpoint};
+use kage_core::domain::{Persona, ProxyEndpoint};
 use kage_core::ids::PersonaId;
+use kage_http::ClientSpec;
 use kage_store::repo::{BrowserUpgrade, Upgraded};
 use serde_json::json;
 
 use crate::PersonaError;
 use crate::contexts::{ContextRuns, Held, Lease, PROBE_TIMEOUT, probe_context};
-use crate::identity::profile_for;
+use crate::identity::{LevelOne, at_level_one, profile_for};
 use crate::manager::PersonaManager;
 use crate::sidecar::{domain_engine, domain_os, domain_screen};
 
@@ -82,6 +87,56 @@ impl PersonaManager {
         };
         self.take_up(persona.id, &mut lease).await;
         Ok((lease, moved))
+    }
+
+    /// The persona as it is sent at level 1, with its http client (ADR
+    /// 0024): as it is stored when it is of the major its engine runs, and
+    /// moved to that major first ([`Self::upgrade_browser`]) when it is of
+    /// an older one. No browser is started, and nothing is asked of a site.
+    ///
+    /// # Errors
+    ///
+    /// [`PersonaError::HttpPathOff`] for a persona without level 1
+    /// ([`at_level_one`]); [`PersonaError::Upgrade`] when the sidecar runs
+    /// another major than the configured one; what
+    /// [`Self::upgrade_browser`] fails with.
+    pub async fn for_level_one(
+        &self,
+        persona: &Persona,
+    ) -> Result<(Persona, ClientSpec), PersonaError> {
+        let engines = &self.config.engines;
+        let mut persona = persona.clone();
+        let mut level = at_level_one(&persona, engines);
+        if matches!(level, LevelOne::AfterMove(_)) {
+            // The caller may have read it before another request moved it.
+            persona = self.get(persona.id).await?;
+            level = at_level_one(&persona, engines);
+        }
+        if let LevelOne::AfterMove(major) = level {
+            persona =
+                self.upgrade_browser(&persona)
+                    .await?
+                    .ok_or_else(|| PersonaError::Upgrade {
+                        persona: persona.id,
+                        reason: format!(
+                            "its engine runs {} {} still, the configuration names {major}",
+                            persona.engine, persona.browser_major
+                        ),
+                    })?;
+            level = at_level_one(&persona, engines);
+        }
+        match level {
+            LevelOne::Ready(spec) => Ok((persona, *spec)),
+            LevelOne::Off { reason, .. } => Err(PersonaError::HttpPathOff {
+                persona: persona.id,
+                reason,
+            }),
+            // A move ends at the configured major or fails.
+            LevelOne::AfterMove(major) => Err(PersonaError::Upgrade {
+                persona: persona.id,
+                reason: format!("it is not of major {major} after its move"),
+            }),
+        }
     }
 
     /// Whether this process owns the context of `lease`, and owns it when
@@ -189,10 +244,7 @@ impl PersonaManager {
         if !answer.upgraded {
             return Ok(None);
         }
-        let configured_major = match persona.engine {
-            Engine::Chromium => self.config.engines.chromium.browser_major,
-            Engine::Firefox => self.config.engines.firefox.browser_major,
-        };
+        let configured_major = self.config.engines.browser_major(persona.engine);
         let browser_major =
             verify_move(persona, configured_major, &answer.summary).map_err(|reason| {
                 PersonaError::Upgrade {

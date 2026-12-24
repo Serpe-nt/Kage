@@ -81,7 +81,6 @@ use kage_http::{
     CookieBackendError, FetchSpec, Fetched, Guard, HopExits, HopResolver, HopRules, HttpError,
     PlainClient, PlainSpec, Refusal, RequestKind, aside,
 };
-use kage_persona::identity::http_spec;
 use kage_persona::{ContextRuns, PersonaError, PersonaManager, Via, probe_context};
 use kage_proxy::PoolError;
 use kage_store::repo::Lease;
@@ -2546,19 +2545,25 @@ impl PathExecutor {
 
     #[allow(clippy::too_many_lines)] // One attempt of the http path, from its client to its verdict.
     async fn http(&self, job: &AttemptJob) -> AttemptOutput {
-        let persona = &job.persona;
-        let Ok(spec) = http_spec(persona) else {
+        // A persona whose engine runs a newer browser goes on as it was moved
+        // and stored (ADR 0024).
+        let (persona, spec) = match self.manager.for_level_one(&job.persona).await {
+            Ok(ready) => ready,
             // The planner only sends a persona with an http path; one that
             // lost it meanwhile is another persona's turn.
-            return AttemptOutput {
-                unopened: true,
-                ..AttemptOutput::failed(
-                    Outcome::ProviderError,
-                    "no_http_path",
-                    Courtesy::NotTheSite,
-                )
-            };
+            Err(PersonaError::HttpPathOff { .. }) => {
+                return AttemptOutput {
+                    unopened: true,
+                    ..AttemptOutput::failed(
+                        Outcome::ProviderError,
+                        "no_http_path",
+                        Courtesy::NotTheSite,
+                    )
+                };
+            }
+            Err(error) => return Self::unopened(&error),
         };
+        let persona = &persona;
         let (proxy, endpoint) = match self.manager.egress(persona, Via::Http).await {
             Ok(route) => route,
             Err(error) => return Self::unopened(&error),

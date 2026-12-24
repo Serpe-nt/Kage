@@ -50,7 +50,7 @@ use serde_json::json;
 use url::Url;
 
 use crate::contexts::{Purpose, Via};
-use crate::identity::http_spec;
+use crate::identity::{LevelOne, at_level_one};
 use crate::lifecycle;
 use crate::manager::PersonaManager;
 use crate::sidecar::contract_os;
@@ -251,20 +251,20 @@ pub(crate) fn alert_key(persona: PersonaId, render: Render) -> String {
 }
 
 impl PersonaManager {
-    /// Runs the self-test of the http path for a persona against `echo`.
+    /// Runs the self-test of the http path for a persona against `echo`:
+    /// as level 1 would send it, so one of an older browser major is moved
+    /// first ([`Self::for_level_one`]).
     ///
     /// # Errors
     ///
     /// [`PersonaError::HttpPathOff`] for a persona without an http path,
     /// [`PersonaError::Selftest`] when no fingerprint is recorded for its
-    /// profile, and whatever [`Self::route`] refuses with. An echo that
+    /// profile, and whatever [`Self::for_level_one`] and [`Self::route`]
+    /// refuse with. An echo that
     /// could not be read is not an error: the run is inconclusive.
     pub async fn selftest_http(&self, id: PersonaId, echo: &Url) -> Result<HttpRun, PersonaError> {
         let persona = self.get(id).await?;
-        let spec = http_spec(&persona).map_err(|reason| PersonaError::HttpPathOff {
-            persona: id,
-            reason,
-        })?;
+        let (persona, spec) = self.for_level_one(&persona).await?;
         if kage_http::selftest::expected(&spec.profile).is_none() {
             return Err(SelftestError::NoExpectation {
                 profile: spec.profile.to_string(),
@@ -659,8 +659,11 @@ impl PersonaManager {
         let mut http_runs = 0;
         let mut browser_ran = [false; 2];
         for persona in self.store.personas().list_live().await? {
-            let testable = http_spec(&persona)
-                .is_ok_and(|spec| kage_http::selftest::expected(&spec.profile).is_some());
+            let testable = match at_level_one(&persona, &self.config.engines) {
+                LevelOne::Ready(spec) => kage_http::selftest::expected(&spec.profile).is_some(),
+                LevelOne::AfterMove(_) => true,
+                LevelOne::Off { .. } => false,
+            };
             if let Some(echo) = &echo
                 && testable
                 && http_runs < HTTP_RUNS_PER_SWEEP

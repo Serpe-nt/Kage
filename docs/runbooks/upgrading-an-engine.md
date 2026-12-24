@@ -60,6 +60,8 @@ its runbook; this page is what they share and the order to keep.
   `User-Agent` move, the device, the place and the seed do not, and the
   same document always gives the same answer), stores it, records
   `persona_browser_upgraded` and opens the context as the moved persona.
+  A level 1 request does the same before it is sent when it comes first; it
+  starts no browser, and needs the engine's sidecar that once (ADR 0024).
   Its sessions, the cookies in its profile, its http jar and its
   per-domain state continue, as a real browser's update leaves them. Its
   wreq profile becomes the one the new major resolves to; for a
@@ -95,9 +97,9 @@ its runbook; this page is what they share and the order to keep.
 
 ## Going back
 
-**Before any persona opened under the new image** nothing has moved:
-recreate the sidecar from the previous release's image. Check first that
-the count above is zero.
+**Before any persona moved**, by an open or by a level 1 request, recreate
+the sidecar from the previous release's image. Check first that the count
+above is zero.
 
 **From a release with ADR 0021 to one before it** (both run Camoufox
 156.0.1), stop kage and the Firefox sidecar, so that no profile notes
