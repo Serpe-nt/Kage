@@ -17,6 +17,17 @@ export const SameSiteSchema = z.enum(['strict', 'lax', 'none']).meta({
 export type SameSite = z.infer<typeof SameSiteSchema>;
 
 /**
+ * A text of a cookie. A script can put half a character pair into one: JSON
+ * spells it as an escape no Rust string can hold, and U+FFFD in its place
+ * would be another cookie than the site's (F373).
+ */
+const cookieText = (max: number) =>
+  z
+    .string()
+    .max(max)
+    .refine((text) => text.isWellFormed(), { error: 'holds half a character pair' });
+
+/**
  * One cookie. The fields are the ones of a row of Kage's `http_cookies`
  * table (`kage_core::domain::HttpCookie`), so that state moves between the
  * browser and the http path without a mapping that could lose something.
@@ -34,9 +45,9 @@ export const CookieSchema = z
     host_only: z
       .boolean()
       .describe('True when the cookie had no `Domain` attribute and goes to exactly `domain`.'),
-    path: z.string().min(1).max(2048).describe('The path the cookie is sent under.'),
-    name: z.string().max(4096).describe("The cookie's name."),
-    value: z.string().max(4096).describe("The cookie's value."),
+    path: cookieText(2048).min(1).describe('The path the cookie is sent under.'),
+    name: cookieText(4096).describe("The cookie's name."),
+    value: cookieText(4096).describe("The cookie's value."),
     secure: z.boolean().describe('Sent only to secure origins.'),
     http_only: z.boolean().describe('Hidden from scripts.'),
     same_site: SameSiteSchema.nullable().describe(
@@ -48,7 +59,8 @@ export const CookieSchema = z
   })
   .meta({
     id: 'Cookie',
-    description: "One cookie, with the fields of a row of Kage's `http_cookies` table.",
+    description:
+      "One cookie, with the fields of a row of Kage's `http_cookies` table. None of its texts holds half a character pair (since 1.16.0).",
   });
 export type Cookie = z.infer<typeof CookieSchema>;
 
@@ -81,7 +93,9 @@ export const ExportStateResponseSchema = z
     origin: z.string().describe('The origin that was asked for.'),
     cookies: z
       .array(CookieSchema)
-      .describe('Every cookie the browser would send to that origin, session cookies included.'),
+      .describe(
+        'Every cookie the browser would send to that origin, session cookies included, except one this contract cannot carry (since 1.16.0; it failed the export before).',
+      ),
     local_storage: z
       .array(StorageEntrySchema)
       .nullable()
@@ -118,7 +132,7 @@ export const CookieRejectionSchema = z
   .meta({
     id: 'CookieRejection',
     description:
-      "Why a cookie was not imported. `foreign_domain`: it does not belong to the origin. `expired`: its expiry is in the past, and the browser still holds the cookie it was to delete. `refused_by_browser`: the browser's own cookie rules refused it.",
+      "Why a cookie was not imported. `foreign_domain`: it does not belong to the origin. `expired`: its expiry is in the past, and the browser still holds the cookie it was to delete. `refused_by_browser`: the browser's own cookie rules refused it, or it holds this cookie in a form no export can carry and keeps it (since 1.16.0).",
   });
 export type CookieRejection = z.infer<typeof CookieRejectionSchema>;
 

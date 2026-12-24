@@ -442,7 +442,7 @@ version's date is the day, in UTC, its tag was made.
 - **The same holds for every other text of a page (F370).** Half a character
   pair in one line of the console, captured with `console`, made the whole
   answer unreadable. The sidecar now writes U+FFFD for one in every text of
-  a page. Its answer about a site's cookies is as before.
+  a page. A cookie that holds one is left out instead (F373).
 - **A turn that was not used is given back whole (F283).** A caller that
   went away just as its fetch got its persona, and a persona that became the
   site's scout while the fetch waited, left things counted for a page nobody
@@ -548,6 +548,12 @@ version's date is the day, in UTC, its tag was made.
   compose service may, was refused at every start of a browser and works now.
   Contract 1.16.0: an older sidecar still refuses all three, and Kage names it
   as older as before. Upgrade the sidecars with Kage.
+- **A cookie with half a character pair no longer keeps a host's other
+  cookies from level 1 (F373).** A script can write one into a cookie's name
+  or value. Chrome keeps it, and Kage could not read the sidecar's answer
+  about that host at all. The sidecar leaves that one cookie out now and logs
+  how many there were, so level 1 goes without it; and level 1's own cookie of
+  the same name does not replace it in the browser.
 
 ## [2.2.0] - 2026-12-23
 

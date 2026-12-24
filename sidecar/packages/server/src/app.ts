@@ -412,7 +412,6 @@ export function buildApp(options: AppOptions): App {
       request: FastifyRequest,
       reply: FastifyReply,
     ) => Promise<z.infer<Response>> | z.infer<Response>,
-    write: (value: unknown) => string = answerText,
   ): void {
     server.route({
       method: endpoint.method,
@@ -433,7 +432,7 @@ export function buildApp(options: AppOptions): App {
         await reply
           .code(endpoint.response.status)
           .type('application/json; charset=utf-8')
-          .send(write(checked.data));
+          .send(answerText(checked.data));
       },
     });
   }
@@ -622,9 +621,6 @@ export function buildApp(options: AppOptions): App {
     ExportStateResponseSchema,
     (body, request) =>
       manager.run(contextId(request), 'reads', (context) => context.exportState(body)),
-    // Cookies go on to the http path: one that holds half a character pair
-    // is not given there as another one than the browser has.
-    JSON.stringify,
   );
 
   json<typeof ENDPOINTS.importState.request, typeof ImportStateResponseSchema>(

@@ -1518,6 +1518,55 @@ describe('the cookies a session is given (spec §6.4)', () => {
       rejected: [{ name: 'stays', domain: 'www.example.org', reason: 'expired' }],
     });
   });
+
+  // An export says nothing of such a cookie, so Kage may take its own older
+  // one for the only one there is.
+  it('replaces and deletes none the browser holds and no export carries (F373)', async () => {
+    const { driver } = scriptedDriver();
+    const held = { domain: 'www.example.org', path: '/', httpOnly: true, secure: true };
+    const set: string[] = [];
+    const cookie = (name: string, change: Partial<Cookie> = {}): Cookie => ({
+      name,
+      value: 'older',
+      domain: 'www.example.org',
+      host_only: true,
+      path: '/',
+      secure: true,
+      http_only: false,
+      same_site: null,
+      expires_at: null,
+      ...change,
+    });
+    const answer = await new PageSession({
+      driver: {
+        ...driver,
+        cookies: () =>
+          Promise.resolve([
+            { ...held, name: 'half', value: 'a\ud83dz' },
+            { ...held, name: 'whole', value: '\ud83d\ude00' },
+          ]),
+        setCookie: ({ name, path: at }: Cookie) => {
+          set.push(name + at);
+          return Promise.resolve(true);
+        },
+      },
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: silentLog,
+    }).importState({
+      origin: 'https://www.example.org',
+      cookies: [
+        cookie('half'),
+        cookie('half', { value: '', expires_at: '2020-01-01T00:00:00.000Z' }),
+        // The same name elsewhere is another cookie.
+        cookie('half', { path: '/account' }),
+        cookie('whole'),
+      ],
+    });
+    expect(set).toEqual(['half/account', 'whole/']);
+    const refused = { name: 'half', domain: 'www.example.org', reason: 'refused_by_browser' };
+    expect(answer).toEqual({ imported: 2, rejected: [refused, refused] });
+  });
 });
 
 describe('the cookies a session hands over (spec §6.4)', () => {
@@ -1563,6 +1612,29 @@ describe('the cookies a session hands over (spec §6.4)', () => {
     const { answer, logged } = await exported([held('kept'), held('nowhere', { path: '' })]);
     expect(answer.cookies.map((cookie) => cookie.name)).toEqual(['kept']);
     expect(logged).toEqual([[{ cookies: 1 }, expect.any(String)]]);
+  });
+
+  it('leaves out one with half a character pair, and only that one (F373)', async () => {
+    const { answer, logged } = await exported([
+      held('kept', { value: '\ud83d\ude00' }),
+      held('value', { value: 'a\ud83dz' }),
+      held('name\ude00'),
+      held('path', { path: '/\ud83d' }),
+    ]);
+    expect(answer.cookies.map((cookie) => cookie.name)).toEqual(['kept']);
+    expect(logged).toEqual([[{ cookies: 3 }, expect.any(String)]]);
+  });
+
+  // One of the two is a partition's, and nothing says which: alone, it
+  // would go to the site as its own.
+  it('hands over neither of a cookie listed twice, where one holds half a pair (F373)', async () => {
+    const { answer, logged } = await exported([
+      held('twice', { value: 'a\ud83dz' }),
+      held('twice', { value: 'whole' }),
+      held('twice', { value: 'elsewhere', path: '/account' }),
+    ]);
+    expect(answer.cookies.map((cookie) => cookie.value)).toEqual(['elsewhere']);
+    expect(logged).toEqual([[{ cookies: 2 }, expect.any(String)]]);
   });
 
   it('logs nothing of an export that leaves nothing out', async () => {
