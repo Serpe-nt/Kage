@@ -474,7 +474,8 @@ version's date is the day, in UTC, its tag was made.
   page loads again, or leads to another one, the persona waits for it and
   rests on the new document before the first turn of the wheel, as on every
   page. Both are part of the 30 s a visit has for an answer: no time limit
-  changes.
+  changes. Where the answer starts a download, the page stays and the persona
+  goes on from where it is (F375).
 - **A Firefox persona's window is placed and sized as the browser can show
   it (F298, F302).** **What a site sees once:** at the next start of a
   stored persona its window may have moved since the last visit, or be a

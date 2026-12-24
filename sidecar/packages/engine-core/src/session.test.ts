@@ -7063,6 +7063,40 @@ describe('a visit whose page does more than close its consent dialog on the answ
     expect(kinds.slice(came)).toContain('wheel down');
   }, 20_000);
 
+  it('goes on with its page, the mouse where it is, where the answer leads to a file', async () => {
+    const file = site('/file.zip');
+    for (const how of ['at once', 'later', 'after a redirect']) {
+      const { tabs, done, visit } = rig(() => {
+        const saved = () => {
+          tabs.reports('download', { url: () => file });
+        };
+        if (how === 'after a redirect') {
+          const hop = tabs.answer(site('/to-file'), 302, file);
+          tabs.reports('request', hop.request());
+          tabs.reports('response', hop);
+          setTimeout(() => {
+            const there = tabs.answer(file, 200, undefined, hop.request());
+            tabs.reports('request', there.request());
+            tabs.reports('response', there);
+            saved();
+          }, 400);
+        } else {
+          tabs.stalls(file);
+          if (how === 'later') {
+            setTimeout(saved, 400);
+          } else {
+            saved();
+          }
+        }
+      });
+      expect(await visit(), how).toMatchObject({ ...answered, final_url: site('/a') });
+      const kinds = done.map((entry) => entry.what);
+      const next = kinds.slice(kinds.indexOf('press') + 1);
+      expect(next, how).toContain('wheel down');
+      expect(next.slice(0, next.indexOf('wheel down')), how).not.toContain('move');
+    }
+  }, 30_000);
+
   it('does so where that document comes while the persona reads on', async () => {
     const { tabs, done, note, on, visit } = rig(() => undefined);
     let came = false;
