@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
+import type { InTheWay } from './close-by-hand.js';
 import type { InputDevice, KeyLevels, Lending, Point, PointerButton } from './device.js';
 
 /**
@@ -126,6 +127,10 @@ export class GatedInput implements InputDevice {
 
   get screen(): { readonly width: number; readonly height: number } {
     return this.device.screen;
+  }
+
+  get inTheWay(): InTheWay | undefined {
+    return this.device.inTheWay;
   }
 
   private allowed(what: string): InputGrant {

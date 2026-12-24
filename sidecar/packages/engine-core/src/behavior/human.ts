@@ -1,6 +1,8 @@
 import type { SeededRandom } from '../seeded-random.js';
 
+import { closeByHand } from './close-by-hand.js';
 import {
+  InputCovered,
   systemClock,
   type Box,
   type Clock,
@@ -11,7 +13,15 @@ import {
   type SurfaceMetrics,
 } from './device.js';
 import { planClickPoint, planMove, planWander, type PointerPath } from './mouse.js';
-import { DEFAULT_TEMPO, drawPacedDwell, drawThinking, type DwellPace, type Tempo } from './pace.js';
+import { InputRevoked, currentGrant } from './input-gate.js';
+import {
+  DEFAULT_TEMPO,
+  drawEmptyTabLook,
+  drawPacedDwell,
+  drawThinking,
+  type DwellPace,
+  type Tempo,
+} from './pace.js';
 import type { MotorProfile } from './profile.js';
 import { ASSUMED_NOTCH_PX, drawDwell, planFlick, readingPause, scrollsBack } from './scroll.js';
 import {
@@ -28,7 +38,7 @@ export class BehaviorError extends Error {
   override readonly name = 'BehaviorError';
 
   constructor(
-    readonly reason: 'element_not_found' | 'element_not_reachable' | 'stopped',
+    readonly reason: 'element_not_found' | 'element_not_reachable' | 'stopped' | 'window_stays',
     message: string,
     /** What the hand saw when it gave up, for the log: numbers only, never the page's address. */
     readonly seen: readonly RevealStep[] = [],
@@ -92,6 +102,9 @@ export interface Cover {
    */
   random(): SeededRandom;
 }
+
+/** How often in a row the browser's window to choose a file in is closed before the hand gives up. */
+const WINDOW_CLOSINGS = 3;
 
 /**
  * Why a scroll to a depth ended. `depth`: the depth was reached. `deadline`:
@@ -166,6 +179,10 @@ export class Human {
    * once the hand used the mouse or a key since.
    */
   private away: { readonly at: number; readonly random: SeededRandom } | null = null;
+  /** The stream for the browser's own window, begun with the first. */
+  private besides: SeededRandom | null = null;
+  /** Whether that window stayed though it was closed: nothing is pressed any more while it is there. */
+  private stays = false;
   private readonly clock: Clock;
 
   /**
@@ -208,6 +225,12 @@ export class Human {
    *   where it did not wait. The hand is on the mouse then.
    */
   private async uncovered(): Promise<SeededRandom | null> {
+    const closed = await this.closeWindow();
+    return (await this.backFromTab()) ?? closed;
+  }
+
+  /** {@link Human.uncovered}, of a tab or a window the page opened alone. */
+  private async backFromTab(): Promise<SeededRandom | null> {
     const { cover } = this.parts;
     if (cover?.on() !== true) {
       return null;
@@ -216,6 +239,54 @@ export class Human {
     await cover.lifted();
     this.backOnPage(random);
     return random;
+  }
+
+  /**
+   * Closes the browser's own window to choose a file in, where one is open,
+   * as a person does who chooses none: after a look at it, with one key.
+   *
+   * @returns the stream to draw from for what comes of it, or `null` where none was open.
+   * @throws BehaviorError when it stays.
+   */
+  private async closeWindow(): Promise<SeededRandom | null> {
+    const { cover, device, profile, tempo = DEFAULT_TEMPO } = this.parts;
+    const window = device.inTheWay;
+    if (window === undefined || !(await window.shown())) {
+      return null;
+    }
+    const random = (this.besides ??= cover?.random() ?? this.stream);
+    for (let nth = 0; nth < WINDOW_CLOSINGS && !this.stays; nth += 1) {
+      await closeByHand(
+        {
+          drawLook: () => drawEmptyTabLook(tempo, random),
+          random: () => random,
+          hold: () => profile.typing.hold,
+          device: () => Promise.resolve(device),
+          going: () => {
+            if (currentGrant()?.active === false) {
+              throw new InputRevoked('the work that a window was closed for is over');
+            }
+          },
+          inFront: () => Promise.resolve(true),
+        },
+        window,
+      ).catch((thrown: unknown) => {
+        // It went before the key did.
+        if (!(thrown instanceof InputCovered)) {
+          throw thrown;
+        }
+      });
+      if (!(await window.shown())) {
+        this.lastInput = null;
+        this.backOnPage(random);
+        return random;
+      }
+    }
+    this.stays = true;
+    throw new BehaviorError(
+      'window_stays',
+      "the browser's window to choose a file in is still open after the persona closed it",
+    );
   }
 
   /**
@@ -318,6 +389,21 @@ export class Human {
     await this.parts.surface.painted(PAINT_WAIT_MS).catch(() => false);
   }
 
+  /** One notch of the wheel, once nothing is in front of the page. */
+  private async turn(direction: 'up' | 'down'): Promise<void> {
+    for (;;) {
+      await this.uncovered();
+      try {
+        await this.parts.device.wheelNotch(direction);
+        return;
+      } catch (thrown) {
+        if (!(thrown instanceof InputCovered)) {
+          throw thrown;
+        }
+      }
+    }
+  }
+
   private async flick(direction: 'up' | 'down', remaining: number): Promise<number> {
     this.pointerUsed();
     const flick = planFlick(direction, remaining, this.notchPx, this.parts.profile, this.stream);
@@ -325,8 +411,7 @@ export class Human {
       if (gap > 0) {
         await this.clock.sleep(gap);
       }
-      await this.uncovered();
-      await this.parts.device.wheelNotch(direction);
+      await this.turn(direction);
     }
     this.counts.notches += flick.gaps.length;
     this.mayGlide ||= flick.gaps.length > 0;
@@ -433,6 +518,7 @@ export class Human {
 
   /** Moves the pointer onto an element and rests there as a person does before acting. */
   async hover(selector: string): Promise<void> {
+    await this.closeWindow();
     const { box, metrics } = await this.reveal(selector);
     const point = planClickPoint(box, this.stream);
     await this.moveToScreen(
@@ -445,8 +531,18 @@ export class Human {
 
   /** Clicks an element: the pointer travels there, rests, the button goes down and up. */
   async click(selector: string): Promise<void> {
-    await this.hover(selector);
-    await this.pressButton();
+    for (;;) {
+      await this.hover(selector);
+      try {
+        await this.pressButton();
+        return;
+      } catch (thrown) {
+        // Something came in front as the button went down: the hand goes to it again.
+        if (!(thrown instanceof InputCovered)) {
+          throw thrown;
+        }
+      }
+    }
   }
 
   /**
@@ -456,7 +552,7 @@ export class Human {
    */
   async pressButton(): Promise<void> {
     const { buttonHold, hover } = this.parts.profile;
-    const away = await this.uncovered();
+    const away = await this.backFromTab();
     if (away !== null) {
       // Nobody presses in the moment their page is back.
       await this.clock.sleep(Math.min(1500, away.logNormal(hover.median, hover.sigma)));
