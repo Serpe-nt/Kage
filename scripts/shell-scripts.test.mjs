@@ -116,13 +116,13 @@ test("the QA harness's add-domains ends well after a reload that worked", () => 
   writeFileSync(join(stack, 'admin.token'), 'not-a-token\n');
   writeFileSync(join(stack, 'policies', 'domains.yaml'), 'domains: {}\n');
   const ran = run('tests/qa/stack.sh', ['add-domains', 'one'], {
-    input: '  example.org:\n    robots: report\n',
+    input: '  example.org:\n    pacing: fast\n',
     env: { QA_RUNS: join(dir, 'runs') },
   });
   assert.equal(ran.status, 0, ran.stderr);
   assert.equal(ran.stdout, 'HTTP 200\n');
   assert.equal(
     readFileSync(join(stack, 'policies', 'domains.yaml'), 'utf8'),
-    'domains:\n  example.org:\n    robots: report\n',
+    'domains:\n  example.org:\n    pacing: fast\n',
   );
 });
