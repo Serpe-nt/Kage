@@ -32,6 +32,16 @@ impl Sidecars {
         })
     }
 
+    /// The same sidecars, read at most `bytes` of an answer
+    /// ([`SidecarClient::with_answer_limit`]).
+    #[must_use]
+    pub fn with_answer_limit(self, bytes: usize) -> Self {
+        Self {
+            chromium: self.chromium.with_answer_limit(bytes),
+            firefox: self.firefox.with_answer_limit(bytes),
+        }
+    }
+
     /// The client of an engine's sidecar.
     pub const fn of(&self, engine: Engine) -> &SidecarClient {
         match engine {

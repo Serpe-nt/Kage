@@ -197,6 +197,14 @@ version's date is the day, in UTC, its tag was made.
 
 ### Fixed
 
+- **A page or flow too large to read ends with the reason
+  `answer_too_large` after one attempt, no longer `sidecar_error` after
+  three (F304).** Kage reads at most 128 MiB of what a browser captured in
+  one fetch or one flow. More was taken for a failure of the sidecar: two
+  more personas asked the site for all of it again, and a flow clicked and
+  sent its forms three times. The outcome stays `provider_error`, and
+  nothing is booked to the site. `docs/runbooks/api.md` says what counts
+  and what to ask for less of.
 - **A flow whose tab closed is not run a second time (F336).** In Firefox a
   page can close the tab a flow runs in. Where every step had succeeded by
   then, the flow ran again, clicks and forms included; where a step was cut

@@ -433,6 +433,12 @@ const BROWSER_ENDED: &str = "browser_ended";
 /// (F336).
 pub(crate) const FLOW_INTERRUPTED: &str = "flow_interrupted";
 
+/// Why an attempt ended whose page or flow the sidecar answered with more
+/// than Kage reads of an answer ([`kage_browser::MAX_ANSWER_BYTES`]). It is
+/// not tried again: the site served all of it, and would again to the next
+/// persona, and a flow has acted (F304).
+pub(crate) const ANSWER_TOO_LARGE: &str = "answer_too_large";
+
 /// What took a flow's tab away before the flow was done (F336).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Gone {
@@ -2306,6 +2312,10 @@ fn plumbing(error: &PersonaError) -> (&'static str, bool) {
         PersonaError::Browser(browser) if browser.is_context_busy() => (CONTEXT_BUSY, true),
         PersonaError::Browser(browser) if browser.is_at_capacity() => ("context_limit", true),
         PersonaError::Browser(browser) if browser.is_unreachable() => ("sidecar_unreachable", true),
+        PersonaError::Browser(BrowserError::AnswerTooLarge {
+            operation: "navigate" | "flow",
+            ..
+        }) => (ANSWER_TOO_LARGE, false),
         PersonaError::Browser(_) => ("sidecar_error", true),
         // The persona's proxy, which both paths read first (F366), or its
         // jar, which its client is not made without.

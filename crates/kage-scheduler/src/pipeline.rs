@@ -121,10 +121,10 @@ use crate::SchedulerError;
 use crate::archive::{Archive, Archived, Keep};
 use crate::backend::Backend;
 use crate::executor::{
-    Arrival, AttemptExecutor, AttemptJob, AttemptOutput, BehaviorWish, CONTEXT_BUSY,
-    CONTEXT_CONFLICT, FLOW_INTERRUPTED, FLOW_STEP_FAILED, FlowPlan, PROXY_REFUSED, PlainJob,
-    REDIRECT_SCOUT, STORE_UNAVAILABLE, SiteExits, TAB_CLOSED, TOO_MANY_REDIRECTS, default_capture,
-    default_wait, found_no_answer, same_page,
+    ANSWER_TOO_LARGE, Arrival, AttemptExecutor, AttemptJob, AttemptOutput, BehaviorWish,
+    CONTEXT_BUSY, CONTEXT_CONFLICT, FLOW_INTERRUPTED, FLOW_STEP_FAILED, FlowPlan, PROXY_REFUSED,
+    PlainJob, REDIRECT_SCOUT, STORE_UNAVAILABLE, SiteExits, TAB_CLOSED, TOO_MANY_REDIRECTS,
+    default_capture, default_wait, found_no_answer, same_page,
 };
 use crate::forwarder::PlainRoute;
 use crate::metrics;
@@ -1150,7 +1150,8 @@ const FINAL_WALLS: [&str; 3] = ["login_wall", "consent_wall", "js_required"];
 /// Whether a stored attempt of a flow ended in a way that no other persona
 /// would change, which its record does not say in so many words: a success,
 /// an address that is refused, a step that failed on a page, a tab that
-/// closed, a flow cut off once it had acted, or one of [`FINAL_WALLS`].
+/// closed, a flow cut off once it had acted, one whose answer was too large,
+/// or one of [`FINAL_WALLS`].
 fn ended_for_good(attempt: &Attempt) -> bool {
     let reason = attempt.reason.as_deref();
     let wall = attempt.block.as_ref();
@@ -1160,6 +1161,7 @@ fn ended_for_good(attempt: &Attempt) -> bool {
                 FLOW_STEP_FAILED,
                 TAB_CLOSED,
                 FLOW_INTERRUPTED,
+                ANSWER_TOO_LARGE,
                 TOO_MANY_REDIRECTS,
                 PROXY_REFUSED,
             ]

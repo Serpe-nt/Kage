@@ -728,7 +728,8 @@ export interface components {
              *     another persona), `cors_refused` (the site does not let the page's
              *     script send its request, or follow its redirect, to another origin, or
              *     a redirect leads a page on `https` to plain `http`: not tried again),
-             *     or
+             *     `answer_too_large` (what a browser captured is more than Kage reads
+             *     of it, 128 MiB: not tried again), or
              *     `hop_exit_unavailable` (a level-0 redirect to another site whose
              *     own plain exit could not carry traffic: the hop was not asked for).
              */
@@ -2021,6 +2022,11 @@ export interface components {
              *     can in Firefox: not tried again), `flow_interrupted` (a flow cut off
              *     under it once it had acted on a page: not tried again, so that
              *     nothing is sent twice), `browser_ended` (the same before it had),
+             *     `answer_too_large` (what the browser captured of the page, or of all
+             *     the steps of a flow, is more than the 128 MiB Kage reads of it: nothing
+             *     of it is kept, and it is not tried again. The site was asked, and what
+             *     a flow had clicked or sent by then is done. Ask for less: fewer steps
+             *     that capture, a smaller `xhr.max_bytes`),
              *     `timeout`, `interrupted`
              *     (the server stopped while the page was being read),
              *     `hop_exit_unavailable` (a level-0 redirect to another site whose own
