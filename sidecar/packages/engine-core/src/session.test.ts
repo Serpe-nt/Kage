@@ -6,6 +6,7 @@ import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 
 import {
+  CONSENT_ANSWER_ALLOWANCE_MS,
   ExportStateResponseSchema,
   FlowStepEventSchema,
   MAX_PAGE_DOCUMENTS,
@@ -6380,6 +6381,7 @@ describe('a page that stops answering (F103)', () => {
     patience_ms: 100,
     consent: {
       answer: 'reject',
+      sites: [],
       platforms: [
         {
           id: 'one',
@@ -6432,6 +6434,14 @@ describe('a page that stops answering (F103)', () => {
   it('gives a page with no consent dialog none of that time: a stalled body costs what it does without the look (F89, F276)', async () => {
     const { driver } = scriptedDriver();
     driver.protocolOf = () => new Promise<never>(() => undefined);
+    const { page } = driver;
+    const evaluate = page.evaluate.bind(page);
+    Object.assign(page, {
+      evaluate: (expression: string) =>
+        expression.includes('#the-dialog')
+          ? Promise.resolve({ platform: null, index: -1, marker: false })
+          : evaluate(expression),
+    });
     const parts = { driver, personaSeed: PERSONA_SEED, selftestPages: [], log: silentLog };
     const on = new PageSession({ ...parts, readLimitMs: 3000 });
     const began = Date.now();
@@ -7635,6 +7645,7 @@ describe('a visit whose page does more than close its consent dialog on the answ
   const seed = 'b'.repeat(64);
   const options = {
     answer: 'reject',
+    sites: [],
     platforms: [
       {
         id: 'one',
@@ -7653,10 +7664,12 @@ describe('a visit whose page does more than close its consent dialog on the answ
     text: null,
   } as const satisfies NonNullable<NavigateRequest['behavior']>['consent'];
   type Entry = NonNullable<NonNullable<NavigateRequest['behavior']>['entry']>;
+  const { hostname } = new URL(site('/a'));
+  const theDialog = { host: null, selectors: ['#the-dialog'], area: true } as const;
   const reads = {
-    look: consentLookExpression(options),
-    control: consentBoxExpression({ host: null, selectors: ['#no'] }),
-    dialog: consentShownExpression({ host: null, selectors: ['#the-dialog'], area: true }),
+    look: consentLookExpression(options, hostname),
+    control: consentBoxExpression({ host: null, selectors: ['#no'] }, hostname),
+    dialog: consentShownExpression(theDialog, hostname),
   };
   /**
    * A page of some height with a consent dialog, whose answer has `pressed`
@@ -7917,6 +7930,57 @@ describe('a visit whose page does more than close its consent dialog on the answ
     expect(within).toBeGreaterThanOrEqual(195);
     expect(within).toBeLessThan(1000);
     expect(after('press', 'wheel down').length).toBeGreaterThan(0);
+  }, 20_000);
+
+  it('gives the dialogs of every site the tab goes through one time, from the first it saw (F313)', async () => {
+    // The first site's dialog goes away under the hand with its page, and
+    // the site the tab came to is slow to show its own.
+    const there = 'elsewhere.example.net';
+    const slow = 300;
+    let until = Number.NaN;
+    let askedThere = Number.NaN;
+    let pressed = false;
+    const { driver, session, visit, opens } = rig(() => {
+      pressed = true;
+      opens();
+    });
+    const own = session as unknown as {
+      backToVisit(tabs: object, until: number): Promise<void>;
+    };
+    const back = own.backToVisit.bind(session);
+    own.backToVisit = (tabs, ends) => {
+      until = Number.isNaN(until) ? ends : until;
+      return back(tabs, ends);
+    };
+    const { page } = driver;
+    const evaluate = page.evaluate.bind(page);
+    const answers = new Map<string, () => Promise<unknown>>([
+      [reads.control, () => Promise.resolve(null)],
+      [consentLookExpression(null, hostname), () => Promise.resolve({ elsewhere: there })],
+      [
+        consentLookExpression(options, there),
+        async () => {
+          if (Number.isNaN(askedThere)) {
+            askedThere = Date.now();
+          }
+          await sleep(slow);
+          const controls = { reject: true, accept: true, settings: false };
+          return { platform: 'one', index: 0, marker: false, ...controls };
+        },
+      ],
+      [
+        consentBoxExpression({ host: null, selectors: ['#no'] }, there),
+        () => Promise.resolve({ x: 600, y: 600, width: 120, height: 40 }),
+      ],
+      [consentShownExpression(theDialog, there), () => Promise.resolve(!pressed)],
+    ]);
+    Object.assign(page, {
+      evaluate: (expression: string) => answers.get(expression)?.() ?? evaluate(expression),
+    });
+    expect(await visit()).toMatchObject(answered);
+    // The first dialog was seen before the second was looked for, and the
+    // second only `slow` after that.
+    expect(until - CONSENT_ANSWER_ALLOWANCE_MS).toBeLessThanOrEqual(askedThere);
   }, 20_000);
 
   it('goes on with the visit where the page does not come back, or the next tab opens each time', async () => {

@@ -2883,9 +2883,11 @@ async fn an_error_answer_the_browser_replaced_with_its_own_page_is_nobodys_block
 
 /// F89, D56: a human visit asks the browser to answer a consent dialog
 /// with the recognisers of `consent-dialogs.yaml` in force, refusing
-/// unless the site's policy says otherwise; a still visit asks nothing, a
-/// policy of `leave` asks nothing, and what the browser reports is kept
-/// with the result. A reload of the recognisers reaches the next page.
+/// unless a site's policy says otherwise, which the browser is told of every
+/// such site, as a visit may end at another than it was sent to (F313); a
+/// still visit asks nothing, a policy of `leave` everywhere asks nothing,
+/// and what the browser reports is kept with the result. A reload of the
+/// recognisers reaches the next page.
 #[tokio::test]
 async fn a_human_visit_answers_a_consent_dialog_as_the_sites_policy_says() {
     let mut lab = Lab::start(3, 149, FAST).await;
@@ -2909,6 +2911,7 @@ async fn a_human_visit_answers_a_consent_dialog_as_the_sites_policy_says() {
     let refused = lab.pipeline.fetch(get("/refused")).await.unwrap();
     let asked = consent_asked(1);
     assert_eq!(asked["answer"], "reject", "{asked}");
+    assert_eq!(asked["sites"], serde_json::json!([]));
     assert_eq!(asked["look_ms"], 0);
     assert_eq!(asked["platforms"][0]["id"], "onetrust");
     assert!(asked["text"]["reject"].as_array().unwrap().len() > 10);
@@ -2924,7 +2927,7 @@ async fn a_human_visit_answers_a_consent_dialog_as_the_sites_policy_says() {
     assert_eq!(kept.answered.as_deref(), Some("reject"));
     assert_eq!(kept.layer, Some(2));
     // A warm-up visit of the site asks the same (owner, 2026-12-21).
-    let warm = lab.gate.consent(SITE).unwrap();
+    let warm = lab.gate.consent().unwrap();
     assert_eq!(serde_json::to_value(&warm).unwrap(), asked);
 
     // A site whose policy accepts, and one whose policy leaves the dialog.
@@ -2932,18 +2935,28 @@ async fn a_human_visit_answers_a_consent_dialog_as_the_sites_policy_says() {
         dir.join("domains.yaml"),
         FAST.replace(
             "domains: {}",
-            &format!("domains:\n  {SITE}:\n    consent: accept\n"),
+            &format!(
+                "domains:\n  {SITE}:\n    consent: accept\n  other.test:\n    consent: leave\n"
+            ),
         ),
     )
     .unwrap();
     lab.policies.reload().unwrap();
-    lab.pipeline.fetch(get("/accepted")).await.unwrap();
-    assert_eq!(consent_asked(2)["answer"], "accept");
+    let accepted = lab.pipeline.fetch(get("/accepted")).await.unwrap();
+    let asked = consent_asked(2);
+    assert_eq!(asked["answer"], "reject", "{asked}");
     assert_eq!(
-        lab.gate
-            .consent(SITE)
-            .map(|options| options.answer.as_str()),
-        Some("accept")
+        asked["sites"],
+        serde_json::json!([
+            { "domain": "other.test", "answer": "leave" },
+            { "domain": SITE, "answer": "accept" },
+        ])
+    );
+    let kept = accepted.visit.behavior.clone().unwrap().consent.unwrap();
+    assert_eq!(kept.answered.as_deref(), Some("accept"));
+    assert_eq!(
+        serde_json::to_value(lab.gate.consent().unwrap()).unwrap(),
+        asked
     );
     std::fs::write(
         dir.join("domains.yaml"),
@@ -2955,9 +2968,25 @@ async fn a_human_visit_answers_a_consent_dialog_as_the_sites_policy_says() {
     .unwrap();
     lab.policies.reload().unwrap();
     let left = lab.pipeline.fetch(get("/left")).await.unwrap();
-    assert_eq!(consent_asked(3), serde_json::Value::Null);
+    assert_eq!(
+        consent_asked(3)["sites"],
+        serde_json::json!([{ "domain": SITE, "answer": "leave" }])
+    );
     assert_eq!(left.visit.behavior.clone().unwrap().consent, None);
-    assert_eq!(lab.gate.consent(SITE), None);
+
+    // No site is answered: nothing is asked.
+    std::fs::write(
+        dir.join("domains.yaml"),
+        FAST.replace(
+            "active_hours: ignore",
+            "active_hours: ignore, consent: leave",
+        ),
+    )
+    .unwrap();
+    lab.policies.reload().unwrap();
+    lab.pipeline.fetch(get("/nowhere")).await.unwrap();
+    assert_eq!(consent_asked(4), serde_json::Value::Null);
+    assert_eq!(lab.gate.consent(), None);
 
     // A still visit (level 2) sends no input, so it answers nothing.
     std::fs::write(dir.join("domains.yaml"), FAST).unwrap();

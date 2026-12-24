@@ -3141,9 +3141,11 @@ and what came of it, all by [Serpe-nt/Kage#144](https://github.com/Serpe-nt/Kage
   visit it refuses counts for nothing.
 - **F311 (medium, fixed):** an emptied `consent-dialogs.yaml` turned every
   answer off on a reload.
-- **F313 (low, decided on 2026-12-24, to be built):** after a redirect to
-  another host the consent answer of the host that was asked applies, not the
-  one the other site's policy names. The owner chose the site one lands on.
+- **F313 (low, fixed in 3.0):** after a redirect to another host the
+  consent answer of the host that was asked applied, not the one the other
+  site's policy names. The site that shows the dialog counts now (the
+  owner, 2026-12-24), a client redirect included: a navigation names the
+  answer of every site that has one of its own (contract 2.0.0).
 - **F314 (low, fixed after 2.2.0):** the start log and the reload's answer
   did not say how many consent platforms are known.
 - **F315 (low, decided on 2026-12-24, to be built):** a Firefox persona stored
