@@ -51,7 +51,7 @@ kage selftest http --proxy <proxy id> --profile firefox_151 --platform macos --j
 | Flag | Meaning |
 |---|---|
 | `--proxy` | The proxy to leave through (`kage proxy list` shows the ids). A retired proxy is refused. |
-| `--profile` | The emulation profile. `kage config check` lists the ones this build serves under `http.exact_profiles`. |
+| `--profile` | The emulation profile. `chrome_149`, `firefox_151` or `firefox_156`: `kage config check` names what this build serves under `http.exact_profiles` and `http.own_profiles`. |
 | `--platform` | The OS the profile claims: `windows` (default), `macos` or `linux`. |
 | `--echo` | Ask this echo instead of the configured one. `https` only. |
 | `--json` | One JSON document instead of a table. |
@@ -197,7 +197,7 @@ published for the real browsers: Chrome sends JA4
 ## A new browser major
 
 `kage config check` shows the state under `http`: the profiles served
-exactly (`exact_profiles`, the newest eight majors per browser family that
+exactly (`exact_profiles`, the newest major per browser family that
 wreq-util ships), Kage's own profiles (`own_profiles`), the majors verified
 beyond wreq-util's (`verified_majors`), the majors the engines bundle with
 each one's profile and whether it has level 1 (`engines`), and the engines

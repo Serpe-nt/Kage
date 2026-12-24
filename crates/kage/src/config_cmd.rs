@@ -615,12 +615,12 @@ mod tests {
         let report: serde_json::Value =
             serde_json::from_str(&run(None, env(&shipped_policies(), &[])).unwrap()).unwrap();
         let http = &report["http"];
-        assert_eq!(http["exact_profiles"]["chromium"][7], 149);
-        assert_eq!(http["exact_profiles"]["firefox"][7], 151);
+        assert_eq!(http["exact_profiles"]["chromium"][0], 149);
+        assert_eq!(http["exact_profiles"]["firefox"][0], 151);
         assert_eq!(http["verified_majors"], serde_json::json!(["firefox-156"]));
         assert_eq!(http["own_profiles"], serde_json::json!(["firefox_156"]));
         assert!(http["engines"]["chromium"]["browser_major"].is_null());
-        assert_eq!(http["fingerprint_fixtures"], 51);
+        assert_eq!(http["fingerprint_fixtures"], 9);
         // The defaults of the new sections are part of the effective
         // configuration.
         assert_eq!(report["config"]["http"]["max_redirects"], 10);
