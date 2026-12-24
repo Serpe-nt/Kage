@@ -232,6 +232,9 @@ version's date is the day, in UTC, its tag was made.
   (F385).** A flow that was cancelled, expired or failed in its first run
   named its request in none of its items, and one that was taken up again
   named it in its first. It is the last item now, as in a flow that ran.
+- **A page a redirect led to is counted once when two workers take its
+  request up at the same moment (F386).** Each looked first whether it was
+  counted and counted it afterwards. Both are one step now.
 - **A database that stops answering no longer holds level 1 up without end
   (F359).** The wait for a connection was bounded
   (`database.connect_timeout`), a statement already sent was not: a

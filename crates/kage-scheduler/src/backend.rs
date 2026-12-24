@@ -88,6 +88,19 @@ pub trait Backend: Send + Sync + fmt::Debug {
         at: DateTime<Utc>,
     ) -> Result<(), SchedulerError>;
 
+    /// Counts a page of `domain` that a persona read at `at` in an attempt
+    /// that began at `since`, unless the domain has seen it since then: the
+    /// page was counted when the attempt was made, or by another worker.
+    /// Looked at and counted in one step, so that two workers that take the
+    /// same attempt up at once count its page once (F386).
+    async fn read_since(
+        &self,
+        persona: PersonaId,
+        domain: &str,
+        since: DateTime<Utc>,
+        at: DateTime<Utc>,
+    ) -> Result<(), SchedulerError>;
+
     /// Takes back the request [`Self::dispatched`] counted at `at` for an
     /// attempt that was never made (the persona's context was busy, QA
     /// round three, flows-01): it is no page of the persona's day on the
@@ -505,6 +518,25 @@ impl Backend for StoreBackend {
                 .await?;
         }
         Ok(before)
+    }
+
+    async fn read_since(
+        &self,
+        persona: PersonaId,
+        domain: &str,
+        since: DateTime<Utc>,
+        at: DateTime<Utc>,
+    ) -> Result<(), SchedulerError> {
+        let today = self.day_of(persona, at).await?;
+        self.store
+            .persona_domain_state()
+            .modify(persona, domain, |state| {
+                if state.last_request_at.is_none_or(|last| last < since) {
+                    state.record_request(at, today);
+                }
+            })
+            .await?;
+        Ok(())
     }
 
     async fn record_outcome(
