@@ -45,7 +45,7 @@ Anything that breaks a promise of the specification's security section
 [security review](docs/security-review.md), in particular:
 
 - **The SSRF guard**, on every road an address enters: a fetch's URL, its
-  redirects, a crawl's links and sitemaps, `robots.txt`, a flow's steps,
+  redirects, a crawl's links and sitemaps, a flow's steps,
   webhooks, and the forwarder's own resolution under `egress.mode: direct`.
 - **The forwarder**: a browser or client reaching anything but what the
   guard allows, a persona's credential opening another persona's or an
