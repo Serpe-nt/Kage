@@ -532,16 +532,10 @@ async fn in_a_browser_a_crawl_clicks_its_way_and_never_follows_what_nobody_sees(
             .iter()
             .all(|asked| asked["capture"]["links"] == true)
     );
-    assert_eq!(
-        navigated[0]["behavior"]["entry"],
-        json!({ "strategy": "direct" })
-    );
+    assert_eq!(navigated[0]["behavior"].get("entry"), None);
     assert_eq!(
         navigated[1]["behavior"]["entry"],
-        json!({
-            "strategy": "link", "from_url": Api::url("/"), "from_open_page": true,
-            "max_backs": 0, "fallback": "none",
-        })
+        json!({ "from_url": Api::url("/"), "max_backs": 0 })
     );
     assert_eq!(navigated[5]["url"], Api::url("/b"));
     assert_eq!(
@@ -746,7 +740,7 @@ async fn sitemaps_are_read_by_a_scout_and_never_by_the_sites_reader() {
     assert_eq!(scouts.len(), 1, "{scouts:?}");
     assert_eq!(count(&api, "site_scouts").await, 1);
     for asked in &navigated[..4] {
-        assert_eq!(asked["behavior"]["entry"]["strategy"], "direct");
+        assert_eq!(asked["behavior"].get("entry"), None);
         assert_eq!(asked["capture"]["raw"], true);
     }
 
@@ -2326,7 +2320,6 @@ async fn a_link_answered_with_a_file_is_one_request_and_the_tab_stays() {
         .iter()
         .find(|asked| asked["url"] == Api::url("/after"))
         .unwrap();
-    assert_eq!(asked_after["behavior"]["entry"]["strategy"], "link");
     assert_eq!(asked_after["behavior"]["entry"]["from_url"], Api::url("/"));
     assert_eq!(
         personas_of(&api, after["request_id"].as_str().unwrap()).await,
@@ -2496,7 +2489,7 @@ async fn a_reader_does_not_go_back_over_an_address_that_may_not_be_read() {
             asked["behavior"]["entry"].clone()
         };
         assert_eq!(entry("/one")["from_url"], Api::url(view));
-        assert_eq!(entry(last), json!({ "strategy": "direct" }));
+        assert_eq!(entry(last), Value::Null);
         work.stop().await;
         api.shut_down().await;
     }
@@ -2569,12 +2562,11 @@ async fn nothing_is_gone_back_over_after_a_page_that_took_two_attempts() {
     assert_eq!(tried.len(), 2, "{gone}");
     assert_eq!(tried[0], tried[1], "the tab is another persona's: {gone}");
     // The first attempt went back to the list, the second was typed.
-    let typed = json!({ "strategy": "direct" });
     let to_gone = entries_to(&api, "/gone");
     assert_eq!(to_gone[0]["from_url"], Api::url("/list"));
     assert_eq!(to_gone[0]["max_backs"], 1);
-    assert_eq!(to_gone[1], typed);
-    assert_eq!(entries_to(&api, "/two"), [typed]);
+    assert_eq!(to_gone[1], Value::Null);
+    assert_eq!(entries_to(&api, "/two"), [Value::Null]);
     work.stop().await;
     api.shut_down().await;
 }
@@ -2631,15 +2623,10 @@ async fn the_tab_is_what_the_browser_says_of_the_way_back() {
         assert_eq!(done["state"], "succeeded", "{case}: {done}");
         let items = api.job_items(&token, &id).await;
         assert_eq!(paths(&items), ["/", "/one", "/typed", "/after"], "{case}");
-        let link = |max_backs: u32| {
-            json!({
-                "strategy": "link", "from_url": Api::url("/"), "from_open_page": true,
-                "max_backs": max_backs, "fallback": "none",
-            })
-        };
+        let link = |max_backs: u32| json!({ "from_url": Api::url("/"), "max_backs": max_backs });
         assert_eq!(entries_to(&api, "/typed"), [link(1)], "{case}");
         let after = if written {
-            json!({ "strategy": "direct" })
+            Value::Null
         } else {
             // Behind the page that was typed, or open where a file was.
             link(u32::from(!file))
@@ -2714,20 +2701,18 @@ async fn nothing_is_gone_back_over_after_a_page_that_sent_the_tab_on() {
             assert_eq!(to_after[0]["from_url"], Api::url("/"), "{case}");
             assert_eq!(to_after[0]["max_backs"], 1, "{case}");
         } else {
-            assert_eq!(to_after[0], json!({ "strategy": "direct" }), "{case}");
+            assert_eq!(to_after[0], Value::Null, "{case}");
         }
         work.stop().await;
         api.shut_down().await;
     }
 }
 
-/// The review of #141: a policy whose `referer_strategy` is `none` has every
-/// address typed, and the tab holds the pages all the same.
+/// A crawl clicks its way from page to page with nothing set for it, and its
+/// tab holds what a reader's would: the page it went back from is gone.
 #[tokio::test]
-async fn pages_typed_by_a_policy_without_an_entry_stay_in_the_tab() {
-    let policy = "defaults: { pacing: fast, active_hours: ignore, min_dwell: 500ms, \
-                  referer_strategy: none }\ndomains: {}\n";
-    let mut api = Api::start_with(2, 149, policy, quick).await;
+async fn pages_are_clicked_by_default_and_the_tab_holds_what_a_readers_would() {
+    let mut api = Api::start_with(2, 149, BROWSER_FAST, quick).await;
     let site = [
         leaf("/", &["/one", "/two"]),
         leaf("/one", &[]),
@@ -2744,7 +2729,41 @@ async fn pages_typed_by_a_policy_without_an_entry_stay_in_the_tab() {
     let work = api.work();
     let done = api.job_until(&token, &id, ended).await;
     assert_eq!(done["items"]["succeeded"], 3, "{done}");
-    assert_eq!(entries_to(&api, "/two"), [json!({ "strategy": "none" })]);
+    assert_eq!(
+        entries_to(&api, "/two"),
+        [json!({ "from_url": Api::url("/"), "max_backs": 1 })]
+    );
+    let kept: Value = sqlx::query_scalar("SELECT crawl FROM jobs WHERE id = $1::uuid")
+        .bind(&id)
+        .fetch_one(api.lab.store().pool())
+        .await
+        .unwrap();
+    let places = kept["slots"].as_object().unwrap().values();
+    let tabs: Vec<&Value> = places.map(|places| &places[0]["tab"]).collect();
+    assert_eq!(tabs, [&json!([0, 2])], "{kept}");
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// The review of #141: a page whose address was typed stands in the tab like
+/// one that was clicked, and drops nothing of what the tab held.
+#[tokio::test]
+async fn pages_that_were_typed_stay_in_the_tab() {
+    let mut api = Api::start_with(2, 149, BROWSER_FAST, quick).await;
+    let site = [leaf("/", &[]), leaf("/one", &[]), leaf("/two", &[])];
+    show(&api, &site);
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let body = json!({
+        "type": "crawl", "seeds": [Api::url("/"), Api::url("/one"), Api::url("/two")],
+        "max_depth": 0, "defaults": { "level": 3 },
+    });
+    let reply = api.post(&token, "/v1/jobs", &body).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+    let done = api.job_until(&token, &id, ended).await;
+    assert_eq!(done["items"]["succeeded"], 3, "{done}");
+    assert_eq!(entries_to(&api, "/two"), [Value::Null]);
     let kept: Value = sqlx::query_scalar("SELECT crawl FROM jobs WHERE id = $1::uuid")
         .bind(&id)
         .fetch_one(api.lab.store().pool())
@@ -2838,7 +2857,7 @@ async fn nothing_is_gone_back_over_after_a_page_that_was_tried_and_put_off() {
             assert_eq!(same_tab, reader, "the tab is another persona's");
             assert_eq!(
                 entries_to(&api, path),
-                [json!({ "strategy": "direct" })],
+                [Value::Null],
                 "{path}, handed over: {handed_over}"
             );
         }
@@ -2945,7 +2964,7 @@ async fn a_link_answered_with_no_content_is_ok_with_its_status_and_the_tab_stays
                 "behavior": {
                     "seed": "5f1c0e9a7b3d2468", "profile_id": "3451761c17e3a615",
                     "entry": {
-                        "strategy": "link", "outcome": "arrived", "from_url": Api::url("/"),
+                        "outcome": "arrived", "from_url": Api::url("/"),
                         "referer": Api::url("/"), "backs": 1,
                     },
                     "dwell_ms": 0, "moves": 1, "positions": 10, "overshoots": 0, "clicks": 1,

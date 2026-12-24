@@ -233,7 +233,7 @@ attempt names its `exit` instead. `include` picks the extras: `dom`, `raw`,
       "persona": "p_3f9a6c0d12e4b87a", "engine": "chromium", "exit": null, "reason": null }
   ],
   "behavior": { "scroll_reached": 0.84, "scroll_ended_by": "patience", "patience_ms": 38900,
-                "dwell_ms": 6100, "moves": 23, "notches": 41, "referer_strategy": "direct" },
+                "dwell_ms": 6100, "moves": 23, "notches": 41 },
   "block": null,
   "cached": false
 }

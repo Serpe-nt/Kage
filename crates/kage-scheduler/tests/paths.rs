@@ -34,7 +34,7 @@ use kage_scheduler::pipeline::attempt_seed;
 use kage_scheduler::{
     Arrival, Backend, Bandwidth, FetchOrder, FetchReport, FlowPlan, Ledger, Reached, StoreLedger,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -592,7 +592,8 @@ async fn a_personas_cookies_flow_between_its_http_path_and_its_browser() {
     assert!(stays >= 2_000, "{stays}");
     assert_eq!(behavior["wander"], true);
     assert_eq!(behavior["seed"], seed.to_string());
-    assert_eq!(behavior["entry"]["strategy"], "direct");
+    // Nothing leads to it: the address is typed.
+    assert_eq!(behavior.get("entry"), None);
     let depth = behavior["scroll_depth"].as_f64().unwrap();
     assert!((0.6..=0.9).contains(&depth), "{depth}");
     // How long it goes on scrolling is a patience drawn for this attempt
@@ -658,10 +659,7 @@ async fn the_next_page_of_a_reader_is_a_click_on_the_page_that_holds_its_link() 
     assert_eq!(first.outcome, Outcome::Ok, "{:?}", first.reason);
     assert_eq!(
         asked(&lab, 0),
-        json!({
-            "strategy": "link", "from_url": url("/home"), "from_open_page": true,
-            "max_backs": 3, "fallback": "none",
-        })
+        json!({ "from_url": url("/home"), "max_backs": 3 })
     );
     assert_eq!(reached(&first), Some(Reached::Typed));
 
@@ -691,32 +689,49 @@ async fn the_next_page_of_a_reader_is_a_click_on_the_page_that_holds_its_link() 
     // Without a page to arrive from the address is typed, as ever, and
     // so it is when the caller says that nothing leads there.
     let plain = lab.pipeline.fetch(get("/d")).await.unwrap();
-    assert_eq!(asked(&lab, 5)["strategy"], "direct");
-    assert_eq!(asked(&lab, 5).get("from_open_page"), None);
+    assert_eq!(asked(&lab, 5), Value::Null);
     assert_eq!(reached(&plain), Some(Reached::Typed));
     let typed = FetchOrder {
         arrival: Some(Arrival::Typed),
         ..get("/e")
     };
     let typed = lab.pipeline.fetch(typed).await.unwrap();
-    assert_eq!(asked(&lab, 6), json!({ "strategy": "direct" }));
+    assert_eq!(asked(&lab, 6), Value::Null);
     assert_eq!(reached(&typed), Some(Reached::Typed));
     // All of it was one persona in one window.
     assert_eq!(lab.chromium.with(|sidecar| sidecar.contexts.len()), 1);
     assert_eq!(lab.chromium.with(|sidecar| sidecar.closed.len()), 0);
     lab.shut_down().await;
+}
 
-    // A policy without an entry strategy types every address.
-    let mut lab = Lab::start(
-        1,
-        149,
-        "defaults: { pacing: fast, active_hours: ignore, referer_strategy: none }\ndomains: {}\n",
-    )
-    .await;
-    lab.pipeline.fetch(get("/list")).await.unwrap();
-    let typed = lab.pipeline.fetch(get_from("/a", "/list")).await.unwrap();
-    assert_eq!(asked(&lab, 1), json!({ "strategy": "none" }));
-    assert_eq!(reached(&typed), Some(Reached::Typed));
+/// No setting is needed for it, and none keeps a persona from it: a later
+/// page is come to from the page that holds its link, by the click in a
+/// browser and by the `Referer` of that click on the http path.
+#[tokio::test]
+async fn a_later_page_is_come_to_from_the_page_that_holds_its_link_on_either_path() {
+    let mut lab = Lab::start(1, 149, FAST).await;
+    let reached = |report: &FetchReport| report.last.as_ref().unwrap().reached;
+
+    let list = get_from("/list", "/home");
+    lab.pipeline.fetch(list).await.unwrap();
+    let clicked = lab.pipeline.fetch(get_from("/a", "/list")).await.unwrap();
+    let entry = lab
+        .chromium
+        .with(|sidecar| sidecar.navigated[1]["behavior"]["entry"].clone());
+    let from = Lab::url("/list").to_string();
+    assert_eq!(entry, json!({ "from_url": from, "max_backs": 3 }));
+    assert_eq!(reached(&clicked), Some(Reached::Link { backs: Some(0) }));
+    lab.shut_down().await;
+
+    let mut lab = Lab::start(1, 149, FAST).await;
+    for at in ["/list", "/a"] {
+        serve(&lab, at, page(at)).await;
+    }
+    lab.pipeline.fetch(http("/list")).await.unwrap();
+    let asked = lab.pipeline.fetch(http_from("/a", "/list")).await.unwrap();
+    assert_eq!(referer_at(&lab, "/list").await, None);
+    assert_eq!(referer_at(&lab, "/a").await, Some(from));
+    assert_eq!(reached(&asked), Some(Reached::Link { backs: None }));
     lab.shut_down().await;
 }
 

@@ -446,10 +446,10 @@ expect 204 "the cookies' session is ended"
 echo "==> a request may shorten what the persona does on a page and name its pacing, and the answer says what applied"
 # The one page of this test under the shipped `human` profile (policies.sh,
 # F347): the first page of its host, so it waits for no gap or break.
-call POST /v1/fetch "${client}" '{"url":"http://lenient.kage.test:8088/landing","level":3,"include":["dom"],"pacing":{"profile":"human"},"behavior":{"scroll_depth":0,"dwell_ms":1000,"referer_strategy":"none"},"timeout_ms":30000}'
+call POST /v1/fetch "${client}" '{"url":"http://lenient.kage.test:8088/landing","level":3,"include":["dom"],"pacing":{"profile":"human"},"behavior":{"scroll_depth":0,"dwell_ms":1000},"timeout_ms":30000}'
 expect 200 "a fetch with its own behaviour"
 check "the request's behaviour applied, no lower than the policy's floor" "${body}" \
-    "d.outcome === 'ok' && d.level === 3 && d.behavior.applied === 'request' && d.behavior.request_ignored === false && d.behavior.scroll_depth === 0 && d.behavior.notches === 0 && d.behavior.referer_strategy === 'none' && d.behavior.dwell_ms >= 1500 && d.pacing.applied === 'human' && d.pacing.request_ignored === false"
+    "d.outcome === 'ok' && d.level === 3 && d.behavior.applied === 'request' && d.behavior.request_ignored === false && d.behavior.scroll_depth === 0 && d.behavior.notches === 0 && d.behavior.dwell_ms >= 1500 && d.pacing.applied === 'human' && d.pacing.request_ignored === false"
 quick="$(value "${body}" "'dwelt ' + d.behavior.dwell_ms + ' ms, ' + d.timing.total_ms + ' ms in all'")"
 call POST /v1/fetch "${client}" '{"url":"http://lenient.kage.test:8088/landing","level":3,"timeout_ms":5000}'
 problem 422 timeout_too_short "a budget too short for a visit is refused, not clamped"

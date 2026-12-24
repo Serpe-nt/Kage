@@ -538,44 +538,24 @@ impl SidecarResponder {
             return;
         }
         let entry = &behavior["entry"];
-        let strategy = entry["strategy"].as_str().unwrap_or("direct");
-        let from = entry["from_url"].as_str();
-        let in_the_tab = strategy == "link" && entry["from_open_page"] == json!(true);
-        let max_backs = usize::try_from(entry["max_backs"].as_u64().unwrap_or(0)).unwrap();
-        let backs = from.filter(|_| in_the_tab).and_then(|from| {
-            tab.iter()
+        page["behavior"]["entry"] = entry["from_url"].as_str().map_or(Value::Null, |from| {
+            let max_backs = usize::try_from(entry["max_backs"].as_u64().unwrap()).unwrap();
+            let backs = tab
+                .iter()
                 .rev()
                 .take(max_backs + 1)
-                .position(|held| held == from)
+                .position(|held| held == from);
+            if let Some(backs) = backs {
+                tab.truncate(tab.len() - backs);
+            }
+            let clicked = backs.is_some() && !state.unlinked.contains(&url);
+            json!({
+                "outcome": if clicked { "arrived" } else { "fell_back" },
+                "from_url": from,
+                "referer": clicked.then_some(from),
+                "backs": backs,
+            })
         });
-        page["behavior"]["entry"] = match (strategy, backs) {
-            ("link", Some(backs)) if state.unlinked.contains(&url) => {
-                tab.truncate(tab.len() - backs);
-                json!({
-                    "strategy": "link", "outcome": "fell_back", "from_url": from,
-                    "referer": null, "backs": backs,
-                })
-            }
-            ("link", Some(backs)) => {
-                tab.truncate(tab.len() - backs);
-                json!({
-                    "strategy": "link", "outcome": "arrived", "from_url": from,
-                    "referer": from, "backs": backs,
-                })
-            }
-            ("link", None) if in_the_tab => json!({
-                "strategy": "link", "outcome": "fell_back", "from_url": from,
-                "referer": null, "backs": null,
-            }),
-            ("link", None) => json!({
-                "strategy": "link", "outcome": "arrived", "from_url": from,
-                "referer": from, "backs": null,
-            }),
-            _ => json!({
-                "strategy": strategy, "outcome": "arrived", "from_url": null,
-                "referer": null, "backs": null,
-            }),
-        };
         tab.push(url.clone());
         page["behavior"]["patience_ms"] = behavior["patience_ms"].clone();
         let depth = behavior["scroll_depth"].as_f64();

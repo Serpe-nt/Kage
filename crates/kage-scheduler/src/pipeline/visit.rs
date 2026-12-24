@@ -65,7 +65,6 @@ fn behavior(applied: &BehaviorApplied, page: Option<&PageResult>) -> BehaviorDon
         dwell_ms: done
             .map(|done| done.dwell_ms)
             .or_else(|| applied.dwell.map(millis)),
-        referer_strategy: applied.referer_strategy,
         moves: done.map(|done| done.moves),
         notches: done.map(|done| done.notches),
         consent: done.and_then(|done| done.consent.as_ref()).map(consent),
