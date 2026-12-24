@@ -35,6 +35,7 @@ use kage_scheduler::{
     Arrival, Backend, Bandwidth, FetchOrder, FetchReport, Ledger, Reached, StoreLedger,
 };
 use serde_json::json;
+use sqlx::{Connection, PgConnection};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use uuid::Uuid;
@@ -1935,6 +1936,73 @@ async fn the_store_makes_one_request_the_trial_of_a_paused_site() {
     backend.breaker_success(SITE, over).await.unwrap();
     let goes = asks(second, Some(rules), over).await;
     assert_eq!(goes, Some(Admission::Flow));
+    lab.shut_down().await;
+}
+
+/// F451, at the same moment: two servers ask for the trial while the row of
+/// the site's breaker is locked, so neither has read what the other writes.
+/// One of them is the trial once the lock is gone, and the other is told.
+#[tokio::test]
+async fn of_two_requests_that_wait_for_the_breaker_one_is_the_trial() {
+    let mut lab = Lab::start(2, 149, FAST).await;
+    let rules = BreakerRules {
+        threshold: 1,
+        pause: Duration::from_mins(30),
+        max_pause: Duration::from_hours(6),
+        trial_timeout: Duration::from_mins(10),
+    };
+    lab.half_open(SITE).await;
+    let mut holder = PgConnection::connect(&lab.db.url).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "BEGIN; SELECT * FROM domain_breakers WHERE domain = '{SITE}' FOR UPDATE"
+    )))
+    .execute(&mut holder)
+    .await
+    .unwrap();
+
+    let at = lab.now();
+    let asked: Vec<_> = lab
+        .personas
+        .iter()
+        .map(|persona| {
+            let (backend, persona) = (Arc::clone(&lab.backend), persona.id);
+            tokio::spawn(async move { backend.dispatched(persona, SITE, Some(rules), at).await })
+        })
+        .collect();
+    let mut waiting = 0_i64;
+    for _ in 0..1000 {
+        // Within a transaction the sessions are looked at once otherwise.
+        sqlx::raw_sql("SELECT pg_stat_clear_snapshot()")
+            .execute(&mut holder)
+            .await
+            .unwrap();
+        waiting = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity
+             WHERE wait_event_type = 'Lock' AND query LIKE '%domain_breakers%'",
+        )
+        .fetch_one(&mut holder)
+        .await
+        .unwrap();
+        if waiting == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    sqlx::raw_sql("ROLLBACK")
+        .execute(&mut holder)
+        .await
+        .unwrap();
+    assert_eq!(waiting, 2, "both wait for the breaker's row");
+
+    let mut said = Vec::new();
+    for asked in asked {
+        said.push(asked.await.unwrap().unwrap().admission.unwrap());
+    }
+    let breaker = lab.store().domain_breakers().get(SITE).await.unwrap();
+    let until = breaker.unwrap().trial_started_at.unwrap() + chrono::Duration::minutes(10);
+    let paused = Admission::Paused { until: Some(until) };
+    assert_eq!(said.iter().filter(|said| **said == paused).count(), 1);
+    assert!(said.contains(&Admission::Trial), "{said:?}");
     lab.shut_down().await;
 }
 
