@@ -186,6 +186,7 @@ fn an_optional_field_is_left_out_and_a_nullable_one_is_written_as_null() {
         challenge_wait_ms: None,
         dwell_ms: None,
         max_body_bytes: None,
+        max_file_bytes: None,
         artifact_prefix: None,
         behavior: None,
         tab: None,

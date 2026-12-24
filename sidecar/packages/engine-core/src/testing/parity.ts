@@ -2864,6 +2864,15 @@ export function defineParitySuite(subject: ParitySubject): void {
           expect(endless.raw_body?.data).toHaveLength(500_000);
           await expect.poll(givenUp, { timeout: 5000 }).toBe(before + 1);
 
+          // At its own limit where the document has a larger one (F88).
+          const apart = await go(context, named('/download?endless'), {
+            capture: DOM,
+            max_body_bytes: 10_000_000,
+            max_file_bytes: 1000,
+          });
+          expect(apart.raw_body).toMatchObject({ truncated: true, data: 'a'.repeat(1000) });
+          await expect.poll(givenUp, { timeout: 5000 }).toBe(before + 2);
+
           const late = await go(context, named('/download?endless'), {
             capture: FILE,
             timeout_ms: 3000,
@@ -2876,7 +2885,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             download: null,
             missing: [],
           });
-          await expect.poll(givenUp, { timeout: 5000 }).toBe(before + 2);
+          await expect.poll(givenUp, { timeout: 5000 }).toBe(before + 3);
 
           const caller = new AbortController();
           setTimeout(() => {
@@ -2893,7 +2902,7 @@ export function defineParitySuite(subject: ParitySubject): void {
               { ...env, signal: caller.signal },
             )
             .catch(() => undefined);
-          await expect.poll(givenUp, { timeout: 5000 }).toBe(before + 3);
+          await expect.poll(givenUp, { timeout: 5000 }).toBe(before + 4);
           await expect.poll(onDisk, { timeout: 5000 }).toEqual([]);
         });
       });

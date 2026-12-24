@@ -1735,7 +1735,9 @@ the document or the raw body was asked for, and it is kept as the
 the directory the driver has it save files into, under the id the driver
 drew: the site is asked once, by the browser, as when a person saves the
 file. A file longer than `max_body_bytes` is cut there and marked
-`truncated`. One that has not come whole when the request's time is over
+`truncated`: the sidecar is told the request's limit for it by itself
+(`max_file_bytes`) where it is asked for more of a document, to judge it
+(§12, F88). One that has not come whole when the request's time is over
 fails the load as `timeout`, and one that breaks off as
 `navigation_failed`, as level 1 fails with a body it did not get in time or
 to its end: no part of it is returned. When the browser gives a file up,
@@ -1918,7 +1920,8 @@ on there; an operator who lists such a page of their own in
 `selftest.browser.pages` has none until the sidecars are upgraded.
 F225 and F266 added the file a browser saved and what a result lacks
 (1.13.0: `download` and `missing` of a page result; `capture.file` of a
-navigation, whether a file is waited for), and `context_busy` as an answer
+navigation, whether a file is waited for, and its `max_file_bytes`, the most
+taken of one), and `context_busy` as an answer
 to an open.
 
 A breaking change of the contract needs a new major of the contract
@@ -3458,7 +3461,9 @@ verdict: the sidecar is asked for the document up to the operator's
 `http.max_body_bytes`, the matchers judge that, and only then is it cut to
 the request's limit, byte for byte where the sidecar would have cut it.
 What is extracted, stored, cached and returned is that cut, and
-`truncated` speaks of the request's limit. The sidecar is still asked for
+`truncated` speaks of the request's limit. A file the browser saves is no
+part of this: nothing judges its bytes, and the browser gives it up at the
+request's limit (§10.2). The sidecar is still asked for
 no more than the request's limit, and the first part is judged, where the
 request captures the body as it was sent (`raw`) and where a step of a
 flow captures a page. Levels 0 and 1 judge what they download, which the

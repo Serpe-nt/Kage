@@ -1455,6 +1455,7 @@ pub fn navigation_for(
         behavior.dwell = Some(DwellMode::Fixed);
         dwell::draw(&job.persona.seed, job.policy.min_dwell.get(), &job.seed)
     });
+    let judged = handed_over(job);
     let request = NavigateRequest {
         artifact_prefix: None,
         behavior: Some(behavior),
@@ -1471,7 +1472,10 @@ pub fn navigation_for(
         },
         challenge_wait_ms: Some(browser.challenge_wait_ms),
         dwell_ms: u64::try_from(stays.as_millis()).ok(),
-        max_body_bytes: handed_over(job),
+        max_body_bytes: judged,
+        // Nothing judges the bytes of a file: the browser saves no more of it
+        // than is kept (F225).
+        max_file_bytes: job.max_body_bytes.filter(|kept| Some(*kept) != judged),
         tab: job.tab.clone(),
         timeout_ms: u64::try_from(job.timeout.as_millis()).ok(),
         url: job.url.to_string(),
@@ -1543,7 +1547,9 @@ pub fn flow_for(
 /// attempt captures the body as the site sent it (the sidecar's own cut of
 /// one cannot be made again here: it is written without its byte order
 /// mark), and where a step of a flow captures a page (the pages of a flow
-/// come in one answer of bounded size, and a step's is judged later).
+/// come in one answer of bounded size, and a step's is judged later). A file
+/// the browser saves has the limit of what is kept, always
+/// ([`navigation_for`]).
 pub fn handed_over(job: &AttemptJob) -> Option<u64> {
     let captures = |action: &FlowAction| matches!(action, FlowAction::Extract { .. });
     let as_kept = job.capture.raw
