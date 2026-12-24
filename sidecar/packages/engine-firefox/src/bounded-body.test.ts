@@ -99,9 +99,16 @@ function tab(entries: string, limits = LIMITS, turns = new Turns(limits.together
       ]);
     },
   };
+  const guarded: number[] = [];
   const bodies = new BoundedBodies({
     cacheEntries: entries,
     turns,
+    guard: {
+      during: (weight, work) => {
+        guarded.push(weight);
+        return work();
+      },
+    },
     log: { ...silentLog, warn },
     limits,
     sizeMs: 300,
@@ -133,7 +140,7 @@ function tab(entries: string, limits = LIMITS, turns = new Turns(limits.together
     };
     return { response: response as unknown as Response, request, body };
   };
-  return { bodies, page, frame, told, state, evaluated, warn, answer };
+  return { bodies, guarded, page, frame, told, state, evaluated, warn, answer };
 }
 
 describe('the size of an answer unpacked', () => {
@@ -396,6 +403,16 @@ describe('a body read with bounded memory', () => {
     told.set(url, list);
     const read = await bodies.read(answer({ url, packed: 900, coding: 'br' }).response, 100);
     expect(read?.size ?? null).toBe(size);
+  });
+
+  it('is watched while the driver unpacks it only where the browser told its size', async () => {
+    const { bodies, answer, told, guarded } = tab(entries);
+    told.set(API, [[900, 1000]]);
+    await bodies.read(answer({ packed: 900, coding: 'br' }).response, 100);
+    expect(guarded).toEqual([1000]);
+    await bodies.read(answer({ packed: 900 }).response, 100);
+    await bodies.read(answer({ packed: 2, coding: 'gzip' }).response, 100);
+    expect(guarded).toEqual([1000]);
   });
 
   it('is known where the driver tells of an answer before it tells of its page', async () => {
