@@ -25,7 +25,7 @@ afterAll(async () => {
 });
 
 /** An entry of Firefox's cache: its data, a hash per chunk, the header, the key, the data's length. */
-async function keep(entries: string, key: string, data: Buffer): Promise<void> {
+async function keep(entries: string, key: string, data: Buffer, date = 'today'): Promise<void> {
   const header = Buffer.alloc(32);
   header.writeUInt32BE(4, 0);
   header.writeUInt32BE(key.length, 24);
@@ -38,8 +38,8 @@ async function keep(entries: string, key: string, data: Buffer): Promise<void> {
       data,
       Buffer.alloc(4 + Math.ceil(data.length / (256 * 1024)) * 2),
       header,
-      Buffer.from(key, 'latin1'),
-      Buffer.alloc(1),
+      Buffer.from(`${key}\0request-method\0GET\0response-head\0HTTP/1.1 200 OK\r\n`, 'latin1'),
+      Buffer.from(`Date: ${date}\r\nX-Other: 1\r\n\0`, 'latin1'),
       length,
     ]),
   );
@@ -57,6 +57,11 @@ interface Answer {
   readonly worker?: boolean;
   /** What broke off. */
   readonly failed?: boolean;
+  /** What its head says of its time, and whether the browser's cache gave it. */
+  readonly date?: string;
+  readonly cached?: boolean;
+  /** How many ms before now it began, where not one second. */
+  readonly ago?: number;
   /** The request it was sent on from. */
   readonly from?: { url(): string; redirectedFrom(): unknown };
 }
@@ -64,7 +69,10 @@ interface Answer {
 /** A tab as the driver has it, whose page tells the sizes given. */
 function tab(entries: string, limits = LIMITS, turns = new Turns(limits.together, 60_000)) {
   const warn = vi.fn();
-  const page = Object.assign(new EventEmitter(), { mainFrame: () => frame });
+  const page = Object.assign(new EventEmitter(), {
+    mainFrame: () => frame,
+    context: () => ({ cookies: () => Promise.resolve([]) }),
+  });
   /** What the browser tells of its answers, by address: length as sent, and unpacked. */
   const told = new Map<string, [number, number][]>();
   const state = {
@@ -114,7 +122,24 @@ function tab(entries: string, limits = LIMITS, turns = new Turns(limits.together
     sizeMs: 300,
   });
   bodies.hear(page as unknown as Page);
+  let requests = 0;
   const answer = (made: Answer) => {
+    requests += 1;
+    const requestId = String(requests);
+    const startTime = Date.now() - (made.ago ?? 1000) + requests;
+    bodies.heard({
+      method: 'Network.requestWillBeSent',
+      params: { requestId, url: made.url ?? API, method: made.method ?? 'GET' },
+    });
+    bodies.heard({
+      method: 'Network.responseReceived',
+      params: {
+        requestId,
+        fromCache: made.cached === true,
+        headers: [{ name: 'date', value: made.date ?? 'today' }],
+        timing: { startTime: startTime * 1000 },
+      },
+    });
     const body = vi.fn(() => Promise.resolve(Buffer.alloc(5, 'd')));
     const response = {
       url: () => made.url ?? API,
@@ -130,6 +155,7 @@ function tab(entries: string, limits = LIMITS, turns = new Turns(limits.together
     const request = {
       url: response.url,
       method: () => made.method ?? 'GET',
+      timing: () => ({ startTime }),
       resourceType: () => (made.navigation === true ? 'document' : 'fetch'),
       isNavigationRequest: () => made.navigation === true,
       frame: () => frame,
@@ -231,6 +257,67 @@ describe('a body read with bounded memory', () => {
     });
     expect(body).not.toHaveBeenCalled();
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('is left out where the entry is of another answer of the address, as long as sent', async () => {
+    const key = answerKeys(API, SHOWN)[0] ?? '';
+    const made = { packed: packed.length, coding: 'gzip' };
+    // Its head says another time.
+    const other = tab(entries);
+    await keep(entries, key, packed, 'yesterday');
+    const { response, body } = other.answer(made);
+    expect(await other.bodies.read(response, 1000)).toBeNull();
+    expect(body).not.toHaveBeenCalled();
+    expect(other.warn).toHaveBeenCalledWith(
+      { packed_bytes: packed.length, bytes: null },
+      expect.stringContaining('left out'),
+    );
+    // It says the same, and was there only after the cache had answered.
+    await keep(entries, key, packed);
+    const cached = tab(entries);
+    const late = cached.answer({ ...made, cached: true, ago: 60_000 });
+    expect(await cached.bodies.read(late.response, 1000)).toBeNull();
+    // One kept for requests with cookies and one for those without say the same.
+    await keep(entries, answerKeys(API, SHOWN)[1] ?? '', packed);
+    const two = tab(entries);
+    expect(await two.bodies.read(two.answer({ ...made, ago: 60_000 }).response, 1000)).toBeNull();
+    await rm(path.join(entries, entryFileName(answerKeys(API, SHOWN)[1] ?? '')));
+    const one = tab(entries);
+    expect(
+      await one.bodies.read(one.answer({ ...made, ago: 60_000 }).response, 1000),
+    ).not.toBeNull();
+    // Two were under way at once, and say the same.
+    const both = tab(entries);
+    both.answer(made);
+    expect(await both.bodies.read(both.answer(made).response, 1000)).toBeNull();
+  });
+
+  it('is left out where another takes the place of its entry before it is read', async () => {
+    const turns = new Turns(16_000, 60_000);
+    const { bodies, answer } = tab(entries, LIMITS, turns);
+    const key = answerKeys(API, SHOWN)[0] ?? '';
+    await keep(entries, key, packed);
+    const giveBack = await turns.take(16_000, new AbortController().signal);
+    const { response } = answer({ packed: packed.length, coding: 'gzip' });
+    const reading = bodies.read(response, 1000);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await keep(entries, key, packed, 'tomorrow');
+    giveBack?.();
+    expect(await reading).toBeNull();
+  });
+
+  it('is left out where the cache answered and has two of the address, each as long as sent', async () => {
+    const made = { packed: packed.length, coding: 'gzip' };
+    await keep(entries, answerKeys(API, SHOWN)[0] ?? '', packed);
+    // One kept for requests with cookies and one for those without: which of
+    // them the cache answered with is not known, whatever their heads say.
+    const fromCache = { ...made, cached: true, ago: -1000 };
+    await keep(entries, answerKeys(API, SHOWN)[1] ?? '', packed, 'yesterday');
+    const either = tab(entries);
+    expect(await either.bodies.read(either.answer(fromCache).response, 1000)).toBeNull();
+    await rm(path.join(entries, entryFileName(answerKeys(API, SHOWN)[1] ?? '')));
+    const sole = tab(entries);
+    expect(await sole.bodies.read(sole.answer(fromCache).response, 1000)).not.toBeNull();
   });
 
   it('longer as sent than the driver keeps is read from the cache, packed or not, and never asked for (F334)', async () => {
