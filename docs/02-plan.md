@@ -3171,8 +3171,12 @@ The release review of the browser side (2026-12-22, the same commits):
 
 - **F331 (medium, fixed):** in Firefox a visit that asked for a PDF failed
   where the click that answered a consent dialog also opened a tab.
-- **F332 (low):** the search for a consent dialog by visible text can press
-  a "Decline" that refuses no cookies, in a box whose name says `cookie`.
+- **F332 (low, fixed after 2.2.0):** the search for a consent dialog by
+  visible text could press a "Decline" that refuses no cookies, in a box
+  whose name says `cookie`. A refusal of one word is pressed only where the
+  dialog's text says "cookie" and something in it accepts; else the dialog
+  is left. The persona may answer another one in view, usually the real
+  cookie dialog (the owner, 2026-12-23: "Yes, answer the other"; ADR 0018).
 - **F333 (medium, as in 2.1.0):** in Firefox a full-page screenshot of a
   page taller than 32,767 pixels fails the visit, and its context is closed.
 - **F334 (low, as in 2.1.0):** a raw body of more than about 9 MB in Firefox
@@ -3270,7 +3274,9 @@ What the lanes found beside their work (2026-12-23):
   planned any more when it was ended (its policy refuses it now) ended its
   job, but its request kept no end in the store. The API told the reason all
   the same. The request is ended with the pages its stored steps name, so
-  that none is counted twice for the persona.
+  that none is counted twice for the persona. So is the request of a flow
+  that is taken up again and refused, with nothing else ending it, and its
+  result names the pacing the flow asked for.
 - **F362 (low, fixed):** a late or cancelled job whose run failed inside was
   taken up again at once when a place was free, each time. It waits its 30 s
   as any other does.
@@ -3303,6 +3309,31 @@ What the lanes found beside their work (2026-12-23):
   two keys (`é`) can leave its sign alone in the field (`a´bcd`) where a tab
   opens just then, and the step says `ok`: 37 of 83 texts aimed at that
   moment. Goes with F357.
+- **F373 (low, by reading beside F370):** a script can set a cookie with half
+  a character pair in it, which Chrome keeps. Kage cannot read the answer
+  that hands the host's cookies over then, and none of them moves between
+  the browser and the http path. The owner chose to leave out that one
+  cookie (2026-12-24). Goes with F367.
+- **F374 (medium, by reading):** a flow that finished runs a second time
+  where the server stops while the flow's steps are written down.
+- **F375 (low, by reading):** a click on a consent dialog that starts a
+  download can count as a new page. Only the hand's behaviour changes.
+- **F376 (low, tests only):** two sidecar suites at once in one container can
+  pick the same X display, and fail.
+- **F377 (low, by reading):** the configuration takes an IPv6 address for
+  `forwarder.advertise`, and every start of a browser is refused then.
+- **F378 (low, by reading):** `kage cookies clear --domain` refuses an IPv6
+  address.
+- **F379 (low, by reading):** `GET /v1/policies/domains/{host}` and an origin
+  in the configuration refuse a host with `_`.
+- **F380 (low, by reading):** the http path's cookies for a host written with
+  a dot at its end are not handed to the browser.
+- **F381 (low, measured beside F365):** `response_cache.result_id` has no
+  index, so each result the retention deletes reads the whole cache: 500
+  requests took 11 to 13 s with 500,000 cached entries, and 25 ms with none.
+- **F382 (low, measured beside F357):** in Firefox a tab that a page opens and
+  that closes itself as it loads can take a letter of a text, and the step
+  says `ok`: 14 of 69 texts aimed at that moment. A window does not.
 
 ---
 
@@ -3460,6 +3491,8 @@ every F number on 2026-12-21 corrected it:
    - [Serpe-nt/Kage#152](https://github.com/Serpe-nt/Kage/pull/152) (merged): F13, F84 and F94; F298, a part of F302, and
      F303; F314, F318, F337 and the rest of F310; F26 and F32 (Firefox);
      F316, F321 to F323 and F358 to F363; F88's second step.
+   - [Serpe-nt/Kage#153](https://github.com/Serpe-nt/Kage/pull/153): F225, F231, F260 and F266; F351 to F353; F23 and
+     F77; F332; F370; and the rest of F361.
 3. **What the field campaign found:**
    - **F89 (done):** the behaviour engine answers a consent dialog by hand
      before its first scroll:
@@ -3489,16 +3522,15 @@ every F number on 2026-12-21 corrected it:
        cut by a caller's own small cap, is `ok` at status 200 and a
        `generic` block at 403 or 429 (spec §12).
 4. **Wave 2, in work since 2026-12-22, merged after 2.2.0:**
-   - The http path: F365 and F366. F26 and F32 are done for Firefox; Chrome
-     has no http path yet.
+   - The http path: F365, F366 and F381. F26 and F32 are done for Firefox;
+     Chrome has no http path yet.
    - What F277 and F278 leave open, F290, F292, F293 and F295.
-   - Chromium downloads and results: F225, F260, F231, F266, and F285's
-     `Tab` into the address bar.
-   - The self-test and the generator: F23, F77 and F63.
-   - Jobs: F364.
-   - What the release review leaves: F315, F332 to F336, F340, F351 to F353,
-     and F356.
-   - Beside it: F357 with F372, F367, F368 and F370.
+   - Results: F375, and F285's `Tab` into the address bar.
+   - The second generator: F63.
+   - Jobs: F374, then F364.
+   - What the release review leaves: F315, F333 to F336, F340 and F356.
+   - Beside it: F357 with F372 and F382; F367 with F373; F368 and F377 to
+     F380; F376.
    - F14's milestone and its ADR.
    - F64, now that consent is in.
    - F285's Chrome that dies about 190 ms after it started.
