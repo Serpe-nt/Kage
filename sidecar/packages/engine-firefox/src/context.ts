@@ -176,7 +176,7 @@ export interface FirefoxContextParts {
    */
   readonly cacheEntries: string;
   /** Reads the bodies of the browser's answers with bounded memory. */
-  readonly bodies: Pick<BoundedBodies, 'want' | 'hear' | 'read' | 'close'>;
+  readonly bodies: Pick<BoundedBodies, 'want' | 'visits' | 'hear' | 'read' | 'apart' | 'close'>;
   readonly browserVersion: string;
   readonly applied: AppliedIdentity;
   /** The persona's seed: its motor profile derives from it. */
@@ -608,11 +608,13 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     // resizes nor scrolls, for the viewport and for the whole document
     // alike. Firefox encodes PNG and JPEG; a WebP request gets a PNG.
     const format = options.format === 'jpeg' ? 'jpeg' : 'png';
-    const data = await this.current.screenshot({
-      type: format,
-      fullPage: options.full_page,
-      ...(format === 'jpeg' ? { quality: options.quality ?? 80 } : {}),
-    });
+    const data = await this.parts.bodies.apart(() =>
+      this.current.screenshot({
+        type: format,
+        fullPage: options.full_page,
+        ...(format === 'jpeg' ? { quality: options.quality ?? 80 } : {}),
+      }),
+    );
     return { data, sideEffects: [], format };
   }
 
@@ -661,12 +663,16 @@ export class FirefoxContext implements EngineContext, SessionDriver {
         'a PDF is asked for in a tab kept from before, and whose prints this browser runs is not certain';
       throw new PrintUnavailable(this.spent);
     }
-    if (this.parts.otherTabs(this.current)?.length !== 0) {
-      // One the page opened may be in front without the session knowing of it
-      // (its site has not answered yet), and would be given the keys.
-      await endsWithin(this.current.bringToFront(), PROCESS_GRACE_MS);
-    }
-    const data = await this.printer.print();
+    const { printer } = this;
+    const asked = performance.now();
+    const data = await this.parts.bodies.apart(async () => {
+      if (this.parts.otherTabs(this.current)?.length !== 0) {
+        // One the page opened may be in front without the session knowing of it
+        // (its site has not answered yet), and would be given the keys.
+        await endsWithin(this.current.bringToFront(), PROCESS_GRACE_MS);
+      }
+      return printer.print(performance.now() - asked);
+    });
     return { data, sideEffects: ['beforeprint', 'afterprint'] };
   }
 
@@ -750,6 +756,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   }
 
   navigate(request: NavigateRequest, env: OperationEnv): Promise<PageResult> {
+    this.parts.bodies.visits([request.url]);
     return this.loads(
       {
         prints: request.capture.pdf !== null,
@@ -770,6 +777,9 @@ export class FirefoxContext implements EngineContext, SessionDriver {
       request.actions.some(
         (step) => step.action === 'pdf' || (step.action === 'extract' && step.capture.pdf !== null),
       );
+    this.parts.bodies.visits(
+      request.actions.flatMap((step) => (step.action === 'goto' ? [step.url] : [])),
+    );
     return this.loads({ prints, clicks: true, tab: null }, () =>
       this.pageSession.flow(request, env, emit),
     );
@@ -784,6 +794,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   }
 
   selftest(request: SelftestRequest, env: OperationEnv): Promise<SelftestResponse> {
+    this.parts.bodies.visits([]);
     return this.loads({ prints: false, clicks: false, tab: null }, () =>
       this.pageSession.selftest(request, env),
     );

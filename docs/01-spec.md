@@ -4251,7 +4251,10 @@ As built (the OpenAPI document is the contract):
   has no artifact, a script's answer has `bytes: null` and no body, and with
   Firefox the sidecar's log has a warning. The page itself is not affected.
   Only a browser that takes over 1 GB more than such a body needs is ended,
-  as one is that writes too long a message: its running request fails.
+  as one is that writes too long a message: its running request fails with
+  `provider_error` and is retried as after any such failure, by another
+  persona, whose browser believes no size told on that site for a day, and so
+  is not ended for it too; a flow's step that was under way fails.
 - `dom_html` and `raw_body` are inline when `include` asks; the http path
   (levels 0 and 1) has no document, so `dom` is refused there
   (`level_include_conflict`) and its body is `raw_body`.

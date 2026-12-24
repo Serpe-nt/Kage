@@ -235,12 +235,13 @@ export class PdfPrinter {
   /**
    * Prints the page and reads its file.
    *
+   * @param spentMs how much of its time went by before, as it waited for something else.
    * @throws PrintUnavailable when the print before it left it no time, the browser wrote no file in time, the print's file is not certain, or the browser prints nothing more.
    * @throws EngineError `internal` when the step or request that asked ended first (or there is none), or the browser closed.
    */
-  async print(): Promise<Buffer> {
+  async print(spentMs = 0): Promise<Buffer> {
     const { clock, prints } = this;
-    const deadline = clock.now() + this.budgetMs;
+    const deadline = clock.now() + this.budgetMs - spentMs;
     const grant = currentGrant();
     /** Fails a print that nobody waits for any more. */
     const asked = () => {

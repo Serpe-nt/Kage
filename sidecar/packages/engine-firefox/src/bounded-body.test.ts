@@ -8,6 +8,7 @@ import { silentLog, Turns } from '@kage/engine-core';
 import type { Page, Response } from 'playwright-core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { DoubtedSites } from './body-guard.js';
 import { BoundedBodies, sizeOf } from './bounded-body.js';
 import { answerKeys, cacheKeys, entryFileName } from './cache-entry.js';
 
@@ -108,15 +109,27 @@ function tab(entries: string, limits = LIMITS, turns = new Turns(limits.together
     },
   };
   const guarded: number[] = [];
+  /** What happens while the driver unpacks a body: the guard may end the browser. */
+  const doubted = new DoubtedSites();
+  const during = {
+    ends: false,
+    doubt: () => {
+      doubted.add(['www.example.org']);
+    },
+  };
   const bodies = new BoundedBodies({
     cacheEntries: entries,
     turns,
     guard: {
-      during: (weight, work) => {
+      during: (weight, work, ends) => {
         guarded.push(weight);
+        if (during.ends) {
+          ends?.();
+        }
         return work();
       },
     },
+    doubted,
     log: { ...silentLog, warn },
     limits,
     sizeMs: 300,
@@ -166,7 +179,7 @@ function tab(entries: string, limits = LIMITS, turns = new Turns(limits.together
     };
     return { response: response as unknown as Response, request, body };
   };
-  return { bodies, guarded, page, frame, told, state, evaluated, warn, answer };
+  return { bodies, during, doubted, guarded, page, frame, told, state, evaluated, warn, answer };
 }
 
 describe('the size of an answer unpacked', () => {
@@ -500,6 +513,101 @@ describe('a body read with bounded memory', () => {
     await bodies.read(answer({ packed: 900 }).response, 100);
     await bodies.read(answer({ packed: 2, coding: 'gzip' }).response, 100);
     expect(guarded).toEqual([1000]);
+  });
+
+  it('has a size nobody believes on the site that cost a browser, by whatever address it came there', async () => {
+    const { bodies, answer, told, during, doubted, guarded } = tab(entries);
+    told.set(API, [[900, 1000]]);
+    const made = { packed: 900, coding: 'br' };
+    bodies.visits(['https://start.example/a', 'about:blank']);
+    during.ends = true;
+    await bodies.read(answer(made).response, 100);
+    expect(guarded).toEqual([1000]);
+    for (const host of ['start.example', 'www.example.org']) {
+      expect(doubted.hasOneOf([host])).toBe(true);
+    }
+    expect(doubted.hasOneOf(['', 'api.example.net'])).toBe(false);
+    // Left out, or read from the cache; one that can be no larger than the limit is as before.
+    expect(await bodies.read(answer({ ...made, cache: 'no-store' }).response, 100)).toBeNull();
+    await keep(entries, answerKeys(API, SHOWN)[0] ?? '', packed, 'later');
+    const kept = answer({ packed: packed.length, coding: 'gzip', date: 'later' });
+    expect(await bodies.read(kept.response, 100)).toMatchObject({ size: 101 });
+    expect(await bodies.read(answer({ packed: 7, coding: 'gzip' }).response, 100)).not.toBeNull();
+    expect(guarded).toEqual([1000]);
+  });
+
+  it('is not watched while the browser draws its page, and a picture waits for those under way', async () => {
+    const { bodies, answer, told, during, guarded } = tab(entries);
+    told.set(API, [[900, 1000]]);
+    const read = () => bodies.read(answer({ packed: 900, coding: 'br' }).response, 100);
+    let drawn: () => void = () => undefined;
+    const picture = bodies.apart(() => new Promise<void>((resolve) => (drawn = resolve)));
+    const first = read();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(guarded).toEqual([]);
+    drawn();
+    await picture;
+    expect(await first).toMatchObject({ size: 5 });
+    expect(guarded).toEqual([1000]);
+    // Nor is one read that waited while the site cost another browser its end.
+    const second = bodies.apart(() => new Promise<void>((resolve) => (drawn = resolve)));
+    const waiting = read();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    during.doubt();
+    drawn();
+    await second;
+    expect(await waiting).toBeNull();
+    expect(guarded).toEqual([1000]);
+    // One that began beside a body that takes long is not begun beside another.
+    let over: () => void = () => undefined;
+    const long = bodies.apart(() => new Promise<void>((resolve) => (over = resolve)));
+    let began = false;
+    const late = bodies.apart(() => {
+      began = true;
+      return new Promise<void>((resolve) => (drawn = resolve));
+    });
+
+    expect(began).toBe(false);
+    await vi.waitFor(
+      () => {
+        expect(began).toBe(true);
+      },
+      { timeout: 4000 },
+    );
+    let idle = false;
+    const next = bodies.apart(() => {
+      idle = true;
+      return Promise.resolve();
+    });
+    over();
+    await long;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(idle).toBe(false);
+    drawn();
+    await Promise.all([late, next]);
+
+    // A picture that fails gives its place back.
+    await expect(bodies.apart(() => Promise.reject(new Error('gone')))).rejects.toThrow('gone');
+    expect(await bodies.apart(() => Promise.resolve(1))).toBe(1);
+  });
+
+  it('waits for a picture of its page without the room other browsers wait for', async () => {
+    const turns = new Turns(LIMITS.together, 60_000);
+    const [one, other] = [tab(entries, LIMITS, turns), tab(entries, LIMITS, turns)];
+    let drawn: () => void = () => undefined;
+    const picture = one.bodies.apart(() => new Promise<void>((resolve) => (drawn = resolve)));
+    const ask = ({ told, bodies, answer }: ReturnType<typeof tab>) => {
+      told.set(API, [[900, LIMITS.uncached]]);
+      const { response } = answer({ packed: 900, coding: 'br', cache: 'no-store' });
+      return bodies.read(response, 100);
+    };
+    const waiting = ask(one);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(await ask(other)).toMatchObject({ size: 5 });
+    expect(one.guarded).toEqual([]);
+    drawn();
+    await picture;
+    expect(await waiting).toMatchObject({ size: 5 });
   });
 
   it('is known where the driver tells of an answer before it tells of its page', async () => {
