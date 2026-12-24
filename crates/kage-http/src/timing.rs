@@ -16,8 +16,8 @@
 //! connector layer picks it up when wreq asks it to connect, and keeps it
 //! in a second task-local around the connection attempt, where the session
 //! cache finds it. The session cache is wreq's own LRU cache behind the
-//! wrapper, which hands wreq only sessions that the handshake will offer
-//! ([`TimedSessionCache`]).
+//! wrapper, which hands wreq only sessions that the handshake will offer, as
+//! many a connection as the browser takes ([`TimedSessionCache`]).
 //!
 //! What the phases mean on this path:
 //!
@@ -32,6 +32,7 @@
 //! If a pin moves and one of the hooks is no longer called, the phases come
 //! back empty and the integration tests that assert them fail.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -43,8 +44,15 @@ use tower::{Layer, Service};
 use wreq::tls::TlsVersion;
 use wreq::tls::session::{Key, LruTlsSessionCache, TlsSession, TlsSessionCache};
 
-/// Sessions kept per host, the default of wreq's own cache.
+use crate::profile::Family;
+
+/// Sessions kept per host for a Chrome profile, the default of wreq's own
+/// cache.
 const SESSIONS_PER_HOST: usize = 8;
+
+/// Sessions Firefox keeps per host
+/// (`network.ssl_tokens_cache_records_per_entry`).
+const FIREFOX_SESSIONS_PER_HOST: usize = 10;
 
 tokio::task_local! {
     /// The phases of the request this task is sending.
@@ -64,6 +72,8 @@ struct Marks {
 #[derive(Debug, Default)]
 pub struct Phases {
     marks: Mutex<Marks>,
+    /// The origin the request goes to and the sessions of its client.
+    sessions: Option<(String, Arc<TimedSessionCache>)>,
 }
 
 /// How long the connection setup of one request took.
@@ -90,6 +100,15 @@ impl Phases {
         Arc::new(Self::default())
     }
 
+    /// A recorder with nothing marked, for a request to `origin` of the
+    /// client that keeps `sessions`.
+    pub fn resuming(origin: String, sessions: Arc<TimedSessionCache>) -> Arc<Self> {
+        Arc::new(Self {
+            marks: Mutex::default(),
+            sessions: Some((origin, sessions)),
+        })
+    }
+
     fn update(&self, change: impl FnOnce(&mut Marks)) {
         change(&mut self.marks.lock().unwrap_or_else(PoisonError::into_inner));
     }
@@ -100,6 +119,9 @@ impl Phases {
         self.update(|marks| {
             marks.connect_started.get_or_insert_with(Instant::now);
         });
+        if let Some((origin, sessions)) = &self.sessions {
+            sessions.socket_opened(origin);
+        }
     }
 
     fn tls_started(&self) {
@@ -200,8 +222,18 @@ where
 /// `pre_shared_key` takes its place. BoringSSL then offers neither for a
 /// TLS 1.2 ticket or an expired session, and no Firefox sends such a hello
 /// (ADR 0017). Without a session the hello is that of a first visit.
+///
+/// Behind an HTTP proxy, which every persona's browser is, Firefox takes two
+/// stored sessions for each connection: one when it opens the socket to the
+/// proxy, which it does not use, and one when the handshake begins. A session
+/// is taken only once. The cache of a Firefox profile does the same and keeps
+/// as many per host.
 pub struct TimedSessionCache {
     inner: LruTlsSessionCache,
+    per_host: usize,
+    /// For a Firefox profile, what wreq files the sessions of an origin
+    /// under. It names that key at the handshake only.
+    keys: Option<Mutex<HashMap<String, Key>>>,
 }
 
 impl std::fmt::Debug for TimedSessionCache {
@@ -210,11 +242,52 @@ impl std::fmt::Debug for TimedSessionCache {
     }
 }
 
-impl Default for TimedSessionCache {
-    fn default() -> Self {
+impl TimedSessionCache {
+    /// The cache of a client that presents as a browser of `family`.
+    pub fn of(family: Family) -> Self {
+        let (per_host, keys) = match family {
+            Family::Firefox => (FIREFOX_SESSIONS_PER_HOST, Some(Mutex::default())),
+            Family::Chrome => (SESSIONS_PER_HOST, None),
+        };
         Self {
-            inner: LruTlsSessionCache::new(SESSIONS_PER_HOST),
+            inner: LruTlsSessionCache::new(per_host),
+            per_host,
+            keys,
         }
+    }
+
+    /// A connection for a request to `origin` opens its socket to the proxy:
+    /// Firefox takes a session here and does not use it.
+    fn socket_opened(&self, origin: &str) {
+        let Some(keys) = &self.keys else { return };
+        let key = keys
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(origin)
+            .cloned();
+        // An origin without a key had no handshake yet, and no session.
+        if let Some(key) = key {
+            drop(self.take(&key));
+        }
+    }
+
+    /// A handshake with `origin` begins, whose sessions are under `key`.
+    fn handshake_begins(&self, origin: &str, key: &Key) {
+        if let Some(keys) = &self.keys {
+            keys.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(origin.to_owned(), key.clone());
+        }
+    }
+
+    /// Takes out the oldest session that is still valid.
+    fn take(&self, key: &Key) -> Option<TlsSession> {
+        // Each `pop` takes a session out, so this passes over the expired
+        // ones; the bound is for a server that gives two hosts one ticket,
+        // which wreq's cache then keeps for one of them.
+        (0..self.per_host)
+            .map_while(|_| self.inner.pop(key))
+            .find(|session| is_current(session.time(), session.timeout(), unix_now()))
     }
 }
 
@@ -228,13 +301,13 @@ impl TlsSessionCache for TimedSessionCache {
     fn pop(&self, key: &Key) -> Option<TlsSession> {
         // wreq looks for a session to resume right before it starts the
         // handshake, inside the connection attempt.
-        let _ = CONNECTING.try_with(|phases| phases.tls_started());
-        // Each `pop` takes a session out, so this passes over the expired
-        // ones; the bound is for a server that gives two hosts one ticket,
-        // which wreq's cache then keeps for one of them.
-        (0..SESSIONS_PER_HOST)
-            .map_while(|_| self.inner.pop(key))
-            .find(|session| is_current(session.time(), session.timeout(), unix_now()))
+        let _ = CONNECTING.try_with(|phases| {
+            phases.tls_started();
+            if let Some((origin, _)) = &phases.sessions {
+                self.handshake_begins(origin, key);
+            }
+        });
+        self.take(key)
     }
 }
 

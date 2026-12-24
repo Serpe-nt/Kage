@@ -1367,7 +1367,10 @@ impl HttpClient {
             }
         };
 
-        let phases = Phases::new();
+        let phases = Phases::resuming(
+            url.origin().ascii_serialization(),
+            Arc::clone(&self.sessions),
+        );
         let sent = Instant::now();
         let response =
             match tokio::time::timeout_at(deadline, timing::observe(Arc::clone(&phases), sending))

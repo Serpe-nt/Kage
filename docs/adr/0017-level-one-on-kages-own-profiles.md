@@ -162,8 +162,7 @@ What the pinned crates can express (wreq 0.16.1, wreq-util 0.2.0, btls
 - Not compared, as a known limit: a resumed `ClientHello`
   (`pre_shared_key`, `early_data`). The capture opens one connection per
   name and the echo never ends one, so neither Camoufox nor the http
-  path is seen resuming. A site that issues tickets sees it on a
-  persona's second connection. Measured since (2026-12-23): the http path
+  path is seen resuming. Measured since (2026-12-23): the http path
   does resume. With a TLS 1.3 session its extensions are Firefox's, in its
   order, and the GREASE `encrypted_client_hello` has Firefox's length since
   F299 ([ADR 0022](0022-patched-boringssl-for-firefox-ech.md),
@@ -178,6 +177,17 @@ What the pinned crates can express (wreq 0.16.1, wreq-util 0.2.0, btls
   it. The cost: a site with TLS 1.2 never sees level 1 resume. Whether a
   Chrome profile, for which wreq keeps `session_ticket`, resumes there is to
   be decided with that profile.
+- Level 1 takes two stored sessions for each connection, as Firefox does
+  behind an HTTP proxy, where every persona's browser is (2026-12-24).
+  Firefox takes one when it opens the socket to the proxy, does not use it,
+  and takes another when the handshake begins. A session is taken once only,
+  so the site's number of tickets decides which connections resume: with one
+  ticket a connection, none of those opened one after another does.
+  `TimedSessionCache` does the same at the same two moments, also when
+  several connections open at once, and keeps ten sessions per host, as
+  Firefox does (`network.ssl_tokens_cache_records_per_entry`). A test of the
+  gate holds it. The cost: a connection that does not resume needs the full
+  handshake. Only the Firefox profiles do this; a Chrome profile takes one.
 - Rejected: git pins on unreleased wreq and btls (an unreviewed
   BoringSSL under every profile, a supply-chain policy change, and still
   no record of Chrome's trust anchor list); waiting for releases for

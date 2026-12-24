@@ -543,6 +543,7 @@ impl ClientFactory {
     ) -> Result<HttpClient, HttpError> {
         let identity = Identity::new(&spec.profile, &spec.languages, &spec.identity)?;
         let through = proxied(proxy)?;
+        let sessions = Arc::new(TimedSessionCache::of(spec.profile.family()));
         let mut builder = wreq::Client::builder()
             .emulation(spec.profile.transport())
             // Setting a proxy also switches off every proxy named in the
@@ -551,7 +552,7 @@ impl ClientFactory {
             .redirect(wreq::redirect::Policy::none())
             .connect_timeout(self.settings.connect_timeout)
             .pool_idle_timeout(self.settings.idle_connection_timeout)
-            .tls_session_cache(TimedSessionCache::default())
+            .tls_session_cache(Arc::clone(&sessions))
             .connector_layer(connector_layers(self.settings.connect_timeout));
         if let Some(store) = self.trust_store()? {
             builder = builder.tls_cert_store(store);
@@ -561,6 +562,7 @@ impl ClientFactory {
             .map_err(|_| HttpError::Build("the HTTP client rejected its options".to_owned()))?;
         Ok(HttpClient {
             wreq,
+            sessions,
             identity,
             profile: spec.profile.clone(),
             proxy: proxy.id,
@@ -580,6 +582,7 @@ impl ClientFactory {
 /// through one proxy, with its cookies.
 pub struct HttpClient {
     pub(crate) wreq: wreq::Client,
+    pub(crate) sessions: Arc<TimedSessionCache>,
     pub(crate) identity: Identity,
     pub(crate) profile: ProfileChoice,
     pub(crate) proxy: ProxyId,

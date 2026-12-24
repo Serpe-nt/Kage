@@ -81,8 +81,8 @@ Not measured:
   fails.
 
 The patch as first decided wrote 240 on every connection. The http path does
-resume (a second connection to one host at the same time was enough), so the
-difference showed on ordinary sites that issue tickets, not only on long
+resume (how often is in [ADR 0017](0017-level-one-on-kages-own-profiles.md)),
+so the difference showed on ordinary sites that issue tickets, not only on long
 names. On 2026-12-23 the owner decided to correct it in Kage's own patch, in
 a pull request of its own; the decision below is as amended.
 
