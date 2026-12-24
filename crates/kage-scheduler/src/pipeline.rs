@@ -1079,6 +1079,13 @@ impl Course {
         self.overflowed.clone().filter(|_| !self.waits_like_a_job())
     }
 
+    /// Whether no attempt follows the one that was just ruled on. A session's
+    /// persona that was turned away cannot be replaced: the request ends with
+    /// what it got.
+    fn ends_by(&self, ruling: &Ruling) -> bool {
+        ruling.step == Step::Finish || (self.order.pin.is_some() && ruling.penalty.is_some())
+    }
+
     /// Whether the last attempt was a flow cut by its job's cancel (F175).
     fn was_cancelled(&self) -> bool {
         self.cancel.is_some()
@@ -1857,18 +1864,11 @@ impl Pipeline {
                 Ok(course) => course,
                 Err(ran) => return Ok(ran),
             };
-            // A session's persona that was turned away cannot be replaced:
-            // the request ends with what it got.
-            let pinned_and_blocked = course.order.pin.is_some() && ruling.penalty.is_some();
-            match ruling.step {
-                Step::Retry if !pinned_and_blocked => {
-                    course.retry = Some(self.retry_pause(&course));
-                }
-                Step::Finish | Step::Retry => {
-                    let (outcome, reason) = course.standing();
-                    return finished(self.conclude(course, outcome, reason, None).await?);
-                }
+            if course.ends_by(&ruling) {
+                let (outcome, reason) = course.standing();
+                return finished(self.conclude(course, outcome, reason, None).await?);
             }
+            course.retry = Some(self.retry_pause(&course));
         }
     }
 
@@ -2842,9 +2842,20 @@ impl Pipeline {
             (settled, led)
         };
         let (stored, (settled, led)) = tokio::join!(write, hand_back);
-        course.avoid.extend(settled?);
         stored?;
-        led?;
+        // What a flow came to that nobody makes again is stored now, and a
+        // request that ended here would lose its pages (F435). Any other
+        // attempt is followed by one that goes by what could not be booked.
+        let unbooked = settled.as_ref().err().or(led.as_ref().err());
+        if let Some(error) = unbooked
+            && course.order.flow.is_some()
+            && course.ends_by(&ruling)
+        {
+            tracing::error!(request = %attempt.request_id, persona = %persona.id, %error, "what a flow's attempt says of its persona is lost: it could not be stored");
+        } else {
+            course.avoid.extend(settled?);
+            led?;
+        }
         if course.order.flow.is_none() {
             self.backend().save_attempt(&attempt).await?;
         }
