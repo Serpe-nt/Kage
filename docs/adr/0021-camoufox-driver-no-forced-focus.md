@@ -7,10 +7,12 @@ Dockerfile, new pinned omni.ja SHA in host.ts and versions.md), with ADR
 by one added statement ("Add the statement"; the option read "Three driver
 lines changed instead of two, recorded in ADR 0021. It merges only if the
 full tests and a review pass and the events still match stock Firefox;
-otherwise I come back to you."). Any other change of the driver is a new
+otherwise I come back to you."), and on 2026-12-24 by two for each browser
+window (F445: "Yes, change Firefox (Recommended)"; the addition at the
+end). Any other change of the driver is a new
 question to the owner. It does not change the pin of ADR 0011: the build
 is still `v156.0.1-beta.39`, fetched by URL and checksum. It changes what
-the engine runs of it, by 252 bytes.
+the engine runs of it, by 252 bytes, and 1488 since the addition.
 
 ## Context
 
@@ -100,7 +102,7 @@ and refuses any other input:
 | | SHA-256 of `omni.ja` |
 |---|---|
 | as the release ships it | `85848ad445652be44f7b11186b14b7d52c381c269419738c0a2ec2dcff7675bc` |
-| with the change | `6d572c8182c693f2f8e454c34c76e2fb941674c9afbd87b71522cdda796b5d64` |
+| with the change | `6d572c8182c693f2f8e454c34c76e2fb941674c9afbd87b71522cdda796b5d64` (until the addition below) |
 
 Both are pinned in `deploy/docker/sidecar.Dockerfile`
 (`CAMOUFOX_OMNI_SHA256`, `CAMOUFOX_OMNI_PATCHED_SHA256`) and listed in
@@ -283,7 +285,7 @@ Eight things followed from the focus being real, all measured:
   page to be in front (§10.5), and the look at an empty tab ends within
   2 s; the parity suite runs on the changed build.
 - Kage runs a browser build that differs from upstream's release by three
-  statements. The difference is reproducible from the release archive
+  statements, and five since the addition. The difference is reproducible from the release archive
   with a tool in this repository, and the result is pinned.
 - At the next Camoufox bump the tool refuses the new archive, which is
   the reminder to look at the new build's `main.js` and `activateAndRun`:
@@ -303,3 +305,73 @@ Eight things followed from the focus being real, all measured:
 - Every machine and container that installed the build before runs
   `just setup-camoufox` again (CI's does on every run); an image is built
   anew.
+
+## Addition of 2026-12-24: two statements for each browser window
+
+### Context
+
+**Prints.** Every silent print of a browser ended in one file, whose name
+the browser reads from its profile: a print of the shortcut, which Kage
+presses for a PDF, and a page's own `window.print()`. The engine told them
+apart from outside, by what each document said of its prints and by the
+order of the files. That left a page's PDF open to be a frame's print in
+one case (F445) and refused many that were right. Inside the browser there
+is no doubt: only `window.print()` comes to `PrintUtils.startPrintWindow`
+with a `windowDotPrintOpenWindowInfo`, and nothing a page does comes there
+without one.
+
+**The size of a window.** Camoufox holds the size of a window it starts
+for its first five seconds, against window managers that change it
+(`browser/omni.ja`, `modules/CamoufoxWindow.sys.mjs`). It does so too where
+the window has the whole screen, and a change of size takes a window out of
+that state.
+
+### Options
+
+- **F. A branch in `printUtils.js`**, where the print starts. The first
+  place that was named, and a wrong one: everything below
+  `chrome://global/content/` and `chrome://browser/content/` is
+  content-accessible. A page can load the script with a few names of its own
+  in place of what it expects, and read the text of every function in it.
+  Camoufox keeps its own code out of these scripts for the same reason.
+- **G. A statement in the driver, which gives each window's `PrintUtils` a
+  function around that one.** The driver sees every browser window as it
+  opens, the first one too, which it may find open. A page can load neither
+  its modules nor what a browser window holds; the file it can load stays as
+  the release has it.
+- **H. A change of `CamoufoxWindow.sys.mjs`** for the size: a second archive
+  with a second pair of checksums.
+- **I. A statement in the driver that has the window's `resizeBy` do nothing
+  while the window has the whole screen.** The script calls exactly that.
+
+### Decision
+
+G and I, both in `onOpenWindow` of `modules/juggler/TargetRegistry.js`, once
+the window has its tabs. They take the room of the comments there: one
+archive, one checksum, every offset as it was. 1488 bytes differ from the
+release.
+
+| | SHA-256 of `omni.ja` |
+|---|---|
+| as the release ships it | `85848ad445652be44f7b11186b14b7d52c381c269419738c0a2ec2dcff7675bc` |
+| with all five statements | `683b8a434dbda7b690082935398d28154b6f1377d98c254528934c9a08ceebd3` |
+
+A print of the shortcut takes the settings a silent print takes in the same
+script and puts `keys-<tab>.pdf` in the place of `page.pdf` in the file's
+name. The number is the `browserId` by which the driver names the tab's top
+frame: a print that lands late, of a tab that is gone, is never the next
+one's. A
+page's own print runs the script's own function, as before.
+
+### Consequences
+
+- The engine reads only the file that has the keys' name (spec §10.5). A
+  window without the statement would print the shortcut into `page.pdf` or
+  open a dialog; then there is no such file, and the PDF fails with the
+  error of a print that made no file. It is never another print's.
+- `PrintUtils`, which a browser window loads at its first print, is loaded
+  as the window opens.
+- What an installed build has of the first three statements alone, the tool
+  refuses: `scripts/setup-camoufox.sh` unpacks the release anew.
+- At a bump of Camoufox four places are to be looked at instead of two: the
+  runbook names them.
