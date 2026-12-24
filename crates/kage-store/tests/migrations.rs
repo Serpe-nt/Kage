@@ -760,3 +760,37 @@ fn an_index_on_a_table_in_use_is_built_concurrently() {
     // fewer.
     assert_eq!(holding, BUILT_WHILE_WRITES_WAIT);
 }
+
+/// 0036 takes `inject` out of the stored fingerprints and leaves the rest of
+/// each as it was.
+#[tokio::test]
+async fn the_upgrade_takes_inject_out_of_the_stored_fingerprints() {
+    let db = TestDb::migrated().await;
+    let store = &db.store;
+    let kept = serde_json::json!({
+        "schema": 1, "claimed_os": "linux", "native": { "hardware_concurrency": 8 },
+    });
+    let mut before = kept.clone();
+    before["inject"] = "none".into();
+    let mut ids = Vec::new();
+    for (reference, fingerprint) in [("ref-1", &before), ("ref-2", &kept)] {
+        let proxy = common::proxy(reference);
+        store.proxies().insert(&proxy).await.unwrap();
+        let mut persona = common::persona(proxy.id);
+        persona.fingerprint = fingerprint.clone();
+        store.personas().insert(&persona).await.unwrap();
+        ids.push(persona.id);
+    }
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version = 36")
+        .execute(store.pool())
+        .await
+        .unwrap();
+
+    store.migrate().await.unwrap();
+
+    assert!(store.migration_status().await.unwrap().is_clean());
+    for id in ids {
+        let stored = store.personas().get(id).await.unwrap().unwrap();
+        assert_eq!(stored.fingerprint, kept);
+    }
+}
