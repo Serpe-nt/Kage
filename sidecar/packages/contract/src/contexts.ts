@@ -9,7 +9,7 @@ import {
   timestamp,
   uuid,
 } from './common.js';
-import { GlModeSchema, InjectModeSchema } from './personas.js';
+import { GlModeSchema } from './personas.js';
 
 /** An IANA time zone name such as `Europe/Berlin`. */
 const timezone = (description: string) =>
@@ -65,14 +65,6 @@ export const AppliedIdentitySchema = z
       .positive()
       .describe("Logical processors the browser sees: the fingerprint's, at most the host's."),
     gl: GlModeSchema.describe('Where WebGL comes from in this context.'),
-    inject: InjectModeSchema.describe('How the fingerprint reaches pages in this context.'),
-    script_sha256: z
-      .string()
-      .regex(/^[0-9a-f]{64}$/)
-      .nullable()
-      .describe(
-        'SHA-256 of the injected script; null when nothing is injected. The same fingerprint always gives the same value.',
-      ),
   })
   .meta({
     id: 'AppliedIdentity',

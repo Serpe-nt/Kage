@@ -243,7 +243,6 @@ const summary = {
   languages: ['de-DE', 'de', 'en-US', 'en'],
   generator: 'fingerprint-generator@2.1.88',
   seed: SEED,
-  inject: 'none',
 };
 
 const fingerprint = {
@@ -253,7 +252,6 @@ const fingerprint = {
   claimed_os: 'linux',
   browser_version: '155.0.8059.39',
   native: { screen, hardware_concurrency: 8 },
-  inject: 'none',
 };
 
 /** Example values by schema id. */
@@ -346,8 +344,6 @@ export const EXAMPLES: Readonly<Record<string, readonly unknown[]>> = {
         languages: ['de-DE', 'de', 'en-US', 'en'],
         hardware_concurrency: 4,
         gl: 'llvmpipe',
-        inject: 'none',
-        script_sha256: null,
       },
       opened_at: '2026-10-09T15:04:05.123Z',
     },
