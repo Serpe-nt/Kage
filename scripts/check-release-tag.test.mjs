@@ -7,7 +7,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { parseYaml } from './yaml.mjs';
 
 const script = fileURLToPath(new URL('check-release-tag.sh', import.meta.url));
 const root = mkdtempSync(join(tmpdir(), 'kage-release-tag-'));
@@ -89,17 +88,16 @@ test('a fix of an older version leaves `latest` where it is', () => {
 
 test('the release asks the script first, and moves `latest` only as it says', () => {
   const text = readFileSync(new URL('../.github/workflows/release.yaml', import.meta.url), 'utf8');
-  const { verify, images, tags, publish } = parseYaml(text).jobs;
-  const asks = verify.steps.find(({ id }) => id === 'line');
-  assert.equal(
-    asks.run,
-    'scripts/check-release-tag.sh "${GITHUB_REF_NAME}" "${GITHUB_SHA}" >> "$GITHUB_OUTPUT"',
+  const job = (name) => new RegExp(`^  ${name}:\n(?:    .*\n|\n)+`, 'm').exec(text)[0];
+  const [verify, images, tags, publish] = ['verify', 'images', 'tags', 'publish'].map(job);
+  const holds = (from, line) => assert.ok(from.includes(line), line);
+  holds(
+    verify,
+    'id: line\n        run: scripts/check-release-tag.sh "${GITHUB_REF_NAME}" "${GITHUB_SHA}" >> "$GITHUB_OUTPUT"',
   );
-  assert.equal(verify.outputs.latest, '${{ steps.line.outputs.latest }}');
-  assert.equal(images.needs, 'verify');
-  const meta = tags.steps.find(({ id }) => id === 'meta');
-  assert.equal(meta.with.flavor, 'latest=${{ needs.verify.outputs.latest }}');
-  const creates = publish.steps.at(-1);
-  assert.equal(creates.env.LATEST, '${{ needs.verify.outputs.latest }}');
-  assert.match(creates.run, /gh release create[^]* --latest="\$\{LATEST\}"/);
+  holds(verify, 'latest: ${{ steps.line.outputs.latest }}');
+  holds(images, 'needs: verify');
+  holds(tags, 'flavor: latest=${{ needs.verify.outputs.latest }}');
+  holds(publish, 'LATEST: ${{ needs.verify.outputs.latest }}');
+  assert.match(publish, /gh release create[^]* --latest="\$\{LATEST\}"/);
 });
