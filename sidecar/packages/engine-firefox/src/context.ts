@@ -1119,8 +1119,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
         // On its way in, and to answer a consent dialog: otherwise a visit
         // moves, scrolls and rests on the page itself.
         clicks:
-          ['link', 'search_engine'].includes(request.behavior?.entry?.strategy ?? 'direct') ||
-          request.behavior?.consent !== undefined,
+          request.behavior?.entry !== undefined || request.behavior?.consent !== undefined,
         tab: request.tab ?? null,
       },
       () => this.pageSession.navigate(request, env),
