@@ -1,5 +1,5 @@
 //! What is written down of a persona that a browser led to a page of
-//! another site (spec §14, D46): the page is counted there once, and a
+//! another site (spec §14, D64): the page is counted there once, and a
 //! persona that was the site's scout is so no more, also in a flow and
 //! where the server went away between the attempt and that (F317). The
 //! browser is scripted and the clock paused.

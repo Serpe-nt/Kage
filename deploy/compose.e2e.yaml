@@ -8,8 +8,9 @@
 #   fixture   the fixture site (tests/fixtures/site), reached by names that
 #             only the proxies can resolve: fixture.kage.test,
 #             lenient.kage.test, rules.kage.test (the name the jobs test
-#             gives a policy of its own), and wall.field.test (a second site, of a registrable domain of
-#             its own, for the field runner's test)
+#             gives a policy of its own), and wall.field.test (a second
+#             site, of a registrable domain of its own, for the field
+#             runner's test)
 #   proxy-a/b/c  three "residential proxies" of a provider, each with its own
 #             credential, relaying to the fixture and the echo only
 #   world     the echo the proxy health probe asks for its exit address and

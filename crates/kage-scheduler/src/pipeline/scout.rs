@@ -187,8 +187,9 @@ impl Pipeline {
     /// site's pages, and its proxy is the site's level 0 exit when the
     /// pool has no plain exit of its own (§25), so no session whose
     /// persona it is may fetch there (QA round four's pool0-04). `None`
-    /// when the site has none yet, and where the scout reads the site
-    /// like anybody ([`crate::scout::ScoutSettings::own_scout`]: there is nobody else).
+    /// when the site has none yet, and where the scout reads the site like
+    /// anybody, since there is nobody else
+    /// ([`crate::scout::ScoutSettings::own_scout`]).
     ///
     /// # Errors
     ///
@@ -208,8 +209,9 @@ impl Pipeline {
 
     /// The personas that read nothing of `sites` for the address they
     /// have: the site named beside each knows it as a plain exit (F74).
-    /// None where the reader is its own scout ([`crate::scout::ScoutSettings::own_scout`]):
-    /// there one address does both by design.
+    /// None where the reader is its own scout
+    /// ([`crate::scout::ScoutSettings::own_scout`]): there one address does
+    /// both by design.
     pub(super) async fn former_exits(
         &self,
         sites: Vec<String>,
@@ -236,9 +238,9 @@ impl Pipeline {
     /// Holds the choice of `site`'s scout: while the guard lives, the site
     /// is given no scout, and every other site may be. A new session for a
     /// host of the site is stored under it, so that the scout looked up
-    /// under it ([`Self::scout_at`]) is still the scout once the
-    /// session is stored, and a scout chosen after it sees the session (QA
-    /// round four's F248; one lock per site since the review of #113).
+    /// under it ([`Self::scout_at`]) is still the scout once the session is
+    /// stored, and a scout chosen after it sees the session (QA round four's
+    /// F248; one lock per site since the review of #113).
     pub async fn choosing_scouts(&self, site: &str) -> tokio::sync::OwnedMutexGuard<()> {
         self.desk.choosing(site).lock_owned().await
     }
@@ -322,14 +324,13 @@ impl Pipeline {
     }
 
     /// Gives a site another scout, on the operator's word (F51): while a
-    /// scout is not ready, a site whose level 0 leaves by its proxy has none.
-    /// The new one is chosen as [`pick_scout`]
-    /// chooses, for a site that needs one reader, and never the scout the
-    /// site had, which reads the site like anybody once it has asked it.
-    /// The persona of a session opened for the site is taken only when the
-    /// site has no scout that is ready and nobody else may ask (F264):
-    /// the operator asked for one. `None`, and the site keeps the scout it has, when nobody else
-    /// may ask.
+    /// scout is not ready, a site whose level 0 leaves by its proxy cannot be
+    /// read at level 0. The new one is chosen as [`pick_scout`] chooses, for
+    /// a site that needs one reader, and never the scout the site had, which
+    /// reads the site like anybody from then on. The persona of a session
+    /// opened for the site is taken only when the site has no scout that is
+    /// ready and nobody else may ask (F264): the operator asked for one.
+    /// `None`, and the site keeps the scout it has, when nobody else may ask.
     ///
     /// # Errors
     ///
