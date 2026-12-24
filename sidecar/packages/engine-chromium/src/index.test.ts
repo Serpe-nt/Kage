@@ -994,6 +994,7 @@ describe('the bodies the driver keeps', () => {
         seed: SEED,
         claimed_os: 'linux',
         languages,
+        generator: null,
         screen: { min_width: 1920, max_width: 1920, min_height: 1080, max_height: 1080 },
       });
       const document = fingerprint as FingerprintDocument;
@@ -1122,6 +1123,7 @@ describe('the driver’s promise (F280)', () => {
         seed: SEED,
         claimed_os: 'linux',
         languages,
+        generator: null,
         screen: { min_width: 1920, max_width: 1920, min_height: 1080, max_height: 1080 },
       });
       const document = fingerprint as FingerprintDocument;

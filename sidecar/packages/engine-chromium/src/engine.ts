@@ -108,7 +108,7 @@ export class ChromiumEngine implements Engine {
 
   generatePersona(request: GeneratePersonaRequest): Promise<GeneratePersonaResponse> {
     try {
-      if (request.generator !== undefined) {
+      if (request.generator !== null) {
         throw new EngineError(
           'invalid_request',
           'the chromium engine has one generator: `generator` is for firefox',

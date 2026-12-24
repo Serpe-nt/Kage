@@ -30,6 +30,7 @@ import {
   type OpenContextRequest,
   type PageLink,
   type PageResult,
+  type PersonaGenerator,
   type SideEffect,
 } from '@kage/contract';
 import { afterAll, beforeAll, describe as everyDescribe, expect, it as everyIt, vi } from 'vitest';
@@ -65,6 +66,12 @@ import {
 } from './recorder.js';
 import { removeTempFolder } from './temp-folder.js';
 import { REFUSED_HOST, startTestProxy, type TestProxy } from './test-proxy.js';
+
+/** The generator a request for a persona of each engine names, as Kage's own does by default. */
+const GENERATOR = {
+  chromium: null,
+  firefox: 'camoufox-js',
+} as const satisfies Record<EngineName, PersonaGenerator | null>;
 
 /** An engine as the parity suite runs it, and what is meant to differ. */
 export interface ParitySubject {
@@ -291,6 +298,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         seed,
         claimed_os: subject.claimedOs,
         languages: LANGUAGES,
+        generator: GENERATOR[subject.name],
         screen: SCREEN,
       })
     ).fingerprint as FingerprintDocument;
@@ -527,7 +535,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       const pdf = await readFile(path.join(root, 'artifacts', result.pdf?.path ?? ''));
       expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
       // Firefox prints as it was launched, and says so (F340).
-      expect(result.capture_notes?.map((note) => [note.capture, note.kind])).toEqual(
+      expect(result.capture_notes.map((note) => [note.capture, note.kind])).toEqual(
         subject.name === 'chromium' ? [] : [['pdf', 'options_ignored']],
       );
       // Everything went through the proxy, with the persona's credentials.
@@ -654,7 +662,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             expect(height).toBeGreaterThanOrEqual(40_000);
           } else {
             expect(height).toBeLessThan(40_000);
-            expect(result.capture_notes?.[0]?.message).toContain(` by ${height}`);
+            expect(result.capture_notes.[0]?.message).toContain(` by ${height}`);
           }
           expect(result.capture_notes).toEqual(
             subject.name === 'chromium'
@@ -901,7 +909,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
-    it('sends nothing at all on a still visit, and reports the visit all the same (1.5.0)', async () => {
+    it('sends nothing at all on a still visit, and reports the visit all the same', async () => {
       await withContext('still', async (context) => {
         await site.reset();
         const run = 'still-1';
@@ -951,6 +959,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           patience_ms: null,
           scroll_reached: null,
           scroll_ended_by: null,
+          consent: null,
         });
         expect(took).toBeGreaterThanOrEqual(1500);
         // Arrived as a typed address arrives.
@@ -2182,7 +2191,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           });
           expect(sent.error?.code, road).toBe('navigation_failed');
           // The tab was sent there, and nothing answered (F53).
-          expect(sent.documents?.at(-1), road).toBe(refused);
+          expect(sent.documents.at(-1), road).toBe(refused);
           expect(sent.documents_unanswered, road).toEqual([1]);
         }
         const start = named(`/guard/redirect?to=${encodeURIComponent(refused)}`);
@@ -2730,7 +2739,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         );
         expect(result.final_url, seen(result)).toBe(at);
         expect(answeredAt(result), seen(result)).toBe(at);
-        expect(result.unanswered_url ?? null).toBeNull();
+        expect(result.unanswered_url).toBeNull();
       };
       const went = (run: Awaited<ReturnType<typeof flow>>, steps: number) => {
         expect(
@@ -2851,7 +2860,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             final_url: named('/spa/second?view=2'),
             error: null,
           });
-          expect(after.final.result.unanswered_url ?? null, seen(after.final.result)).toBeNull();
+          expect(after.final.result.unanswered_url, seen(after.final.result)).toBeNull();
         }
       });
     });
@@ -3721,7 +3730,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           });
           expect([null, 'aborted'], how).toContain(clicked.error?.code ?? null);
           expect(clicked.dom_html ?? '', how).not.toContain('the next page');
-          expect(clicked.unanswered_url ?? null, how).toBeNull();
+          expect(clicked.unanswered_url, how).toBeNull();
           expect(Date.now() - began, how).toBeLessThan(20_000);
         }
       });
@@ -3813,7 +3822,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect([null, 'aborted']).toContain(unkept.error?.code ?? null);
         // The site answered: no address of it went unanswered (flows-04's
         // field; review of #85's rebase).
-        expect(unkept.unanswered_url ?? null).toBeNull();
+        expect(unkept.unanswered_url).toBeNull();
 
         const missing = await go(context, named('/status/404'));
         expect(missing).toMatchObject({ status: 404, error: null });
@@ -5053,7 +5062,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(long.behavior?.scroll_reached).toBeLessThan(0.75);
 
         // Without a patience the budget of the request ends the scrolling,
-        // as before 1.3.0, and the result says that it did.
+        // as one without patience, and the result says that it did.
         const budgeted = await visit(
           tall,
           { scroll_depth: 0.9 },
@@ -6143,8 +6152,8 @@ export function defineParitySuite(subject: ParitySubject): void {
         );
         // The tab is reported once, by the step in which the browser
         // reported it: the click, or the wait after it.
-        expect(run.steps.flatMap((step) => step.opened_tabs ?? [])).toEqual([opened]);
-        expect(run.steps.slice(4).flatMap((step) => step.opened_tabs ?? [])).toEqual([]);
+        expect(run.steps.flatMap((step) => step.opened_tabs)).toEqual([opened]);
+        expect(run.steps.slice(4).flatMap((step) => step.opened_tabs)).toEqual([]);
         // The page the flow ended on is the flow's page, not the tab.
         expect(run.final.result.final_url).toBe(named('/opener/'));
         return at;
@@ -6263,7 +6272,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           actions: [{ action: 'goto', url: named('/landing') }],
         }),
       );
-      expect(answered.final.result.unanswered_url ?? null).toBeNull();
+      expect(answered.final.result.unanswered_url).toBeNull();
     });
 
     it('names the address a click sent the tab to that never answered, with a step after the click (QA round four, flow-01)', async () => {
@@ -6632,7 +6641,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(steps.map((step) => [step.action, step.error])).toEqual(
         actions.map((action) => [action.action, null]),
       );
-      return steps.flatMap((step) => step.opened_tabs ?? []);
+      return steps.flatMap((step) => step.opened_tabs);
     };
     /**
      * Runs a flow whose step {@link awaited} ends once so many windows are
@@ -6817,7 +6826,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         // How long the empty tab was in front, from its request to the return.
         away: (fronts[0] ?? Number.NaN) - (opened?.at ?? 0),
         fronts: fronts.length,
-        tabs: steps.flatMap((step) => step.opened_tabs ?? []),
+        tabs: steps.flatMap((step) => step.opened_tabs),
       };
     };
     const all = { errors: [null, null, null], keys: 'hello', presses: 2, fronts: 1 };
@@ -8482,7 +8491,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       // the driver's word for the load it broke off is no failure of the
       // way back's (review of #101), and what it tells of that load late
       // says nothing of the page that came back (F351, F353).
-      expect({ status, final_url, unanswered_url: unanswered_url ?? null, error }, said).toEqual({
+      expect({ status, final_url, unanswered_url, error }, said).toEqual({
         status: 200,
         final_url: named('/'),
         unanswered_url: null,
@@ -8509,10 +8518,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             steps: back.steps.map((step) => [step.action, step.ok, step.duration_ms, step.error]),
           });
           expect(back.final.ok, said).toBe(true);
-          expect(
-            { status, final_url, unanswered_url: unanswered_url ?? null, error },
-            said,
-          ).toEqual({
+          expect({ status, final_url, unanswered_url, error }, said).toEqual({
             status: 200,
             final_url: named('/'),
             unanswered_url: null,
@@ -8572,7 +8578,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(back.final.ok).toBe(true);
       expect(back.steps.at(-1)).toMatchObject({ action: 'back', ok: true, error: null });
       expect(back.final.result.final_url).toBe(named('/onward?via=redirect'));
-      expect(back.final.result.unanswered_url ?? null).toBeNull();
+      expect(back.final.result.unanswered_url).toBeNull();
     });
 
     it('names nothing of a redirect that arrived at a page that answered (review of #95)', async () => {
@@ -8590,7 +8596,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       );
       expect(arrived.final.ok).toBe(true);
       expect(arrived.final.result.final_url).toBe(named('/landing'));
-      expect(arrived.final.result.unanswered_url ?? null).toBeNull();
+      expect(arrived.final.result.unanswered_url).toBeNull();
     });
 
     it('names the last hop of a redirect that never answered, after a click (QA round four, sched-01)', async () => {
@@ -9341,7 +9347,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         const third = await withContext(`consent-${name}`, (context) =>
           go(context, named(`/consent/${name}?run=${name}-3`), reading(null)),
         );
-        expect(third.behavior?.consent).toBeUndefined();
+        expect(third.behavior?.consent).toBeNull();
         expect(hand(second)).toEqual(hand(third));
       };
 
@@ -9854,7 +9860,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           );
         const without = await visit(null, 'without');
         const asked = await visit('reject', 'asked');
-        expect(without.behavior?.consent).toBeUndefined();
+        expect(without.behavior?.consent).toBeNull();
         expect(asked.behavior?.consent).toEqual(notSeen('reject'));
         // The hand did what it does without the question: the same
         // movements, no click, no key. (Where the pointer starts and how
@@ -9900,6 +9906,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           seed: SEEDS.first,
           claimed_os: subject.claimedOs,
           languages: LANGUAGES,
+          generator: GENERATOR[subject.name],
           browser_major: subject.browserMajor + 1,
         }),
       ).rejects.toMatchObject({ code: 'browser_major_mismatch' });

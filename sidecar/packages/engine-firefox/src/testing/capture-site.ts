@@ -82,6 +82,7 @@ export async function captureBrowser(
     seed: 'ca97c2e04f1b3d5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2',
     claimed_os: 'windows',
     languages: ['en-US', 'en'],
+    generator: 'camoufox-js',
     screen: { min_width: 1600, max_width: 1920, min_height: 900, max_height: 1080 },
   });
   const document = fingerprint as FingerprintDocument;

@@ -467,6 +467,7 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
         seed: 'ab'.repeat(32),
         claimed_os: 'windows',
         languages: ['de-DE', 'de', 'en'],
+        generator: 'camoufox-js',
         screen: { max_width: 1920, max_height: 1080 },
       })
     ).fingerprint as FingerprintDocument;
@@ -606,6 +607,9 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
                       container: ['cookie'],
                       reject: ['reject all'],
                       accept: ['accept all'],
+                      settings: [],
+                      panel_reject: [],
+                      save: [],
                     },
                   },
                 },
@@ -691,7 +695,7 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
       missing: [{ what: 'pdf', reason: 'print_unavailable' }],
       capture_notes: [{ capture: 'pdf', kind: 'not_taken' }],
     });
-    const why = result.capture_notes?.[0]?.message;
+    const why = result.capture_notes.[0]?.message;
     expect(why).toContain('wrote itself anew and may have printed unheard');
     expect(result.dom_html).toContain('print');
     // The next page gets another browser.
@@ -778,7 +782,7 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
         side_effects: ['beforeprint', 'afterprint'],
         capture_notes: [{ capture: 'pdf', kind: 'not_taken' }],
       });
-      expect(result.capture_notes?.[0]?.message).toContain('made no file');
+      expect(result.capture_notes.[0]?.message).toContain('made no file');
       expect(result.dom_html).toContain('print');
       // Its file could still come beside the next one's.
       expect(context.worn).toContain('ended without its file');
