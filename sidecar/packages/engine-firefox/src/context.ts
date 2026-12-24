@@ -13,6 +13,7 @@ import type {
   NavigateRequest,
   NavigationError,
   PageResult,
+  PaperFormat,
   PdfOptions,
   ScreenshotOptions,
   SelftestPage,
@@ -177,6 +178,8 @@ export interface FirefoxContextParts {
   readonly page: Page;
   /** The directory the browser prints into, and its temporary one: its own, removed with it ({@link makePrintDir}). */
   readonly printDir: string;
+  /** The paper it prints on. */
+  readonly paper: PaperFormat;
   /** The browser's processes that hold pages. */
   readonly processes: Pick<PageProcesses, 'now' | 'since' | 'outlive'>;
   /** Every tab of the browser besides that one, those the driver has not reported included; `null` where it cannot tell. */
@@ -998,9 +1001,9 @@ export class FirefoxContext implements EngineContext, SessionDriver {
    * prints were not listened to from its first page on prints nothing
    * (F262), and the browser is replaced for the next request.
    *
-   * No option is followed: a page is as large as the persona's screen,
-   * with backgrounds, whatever is asked (F340). What was asked for and
-   * ignored is said.
+   * No option is followed: a page is the paper the persona's Firefox
+   * prints on, upright and with backgrounds, whatever is asked (F340).
+   * Where something else was asked for, that is said.
    *
    * @param imagesMs how long the print may wait for images of its own (F345); the print's own time by default.
    */
@@ -1008,6 +1011,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     options: PdfOptions,
     imagesMs?: number,
   ): Promise<{ data: Buffer; sideEffects: SideEffect[]; ignored?: string }> {
+    const ignored = ignoredPdfOptions(options, this.parts.paper);
     if (this.printer === null || this.spent !== null) {
       // A tab that did not close, for one, may print (F280).
       this.spent ??=
@@ -1035,7 +1039,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     return {
       data,
       sideEffects: ['beforeprint', 'afterprint'],
-      ignored: ignoredPdfOptions(options),
+      ...(ignored === null ? {} : { ignored }),
     };
   }
 
