@@ -1,6 +1,7 @@
 //! The client for one sidecar.
 
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use http_body_util::BodyExt as _;
@@ -236,6 +237,9 @@ pub struct SidecarClient {
     token: Secret,
     connect_retries: u32,
     max_answer: usize,
+    /// Whether the sidecar spoke Kage's contract when it last said which one
+    /// it speaks. The client's clones share it.
+    spoke_ours: Arc<AtomicBool>,
 }
 
 impl std::fmt::Debug for SidecarClient {
@@ -280,6 +284,7 @@ impl SidecarClient {
             token: settings.token.clone(),
             connect_retries: settings.connect_retries,
             max_answer: MAX_ANSWER_BYTES,
+            spoke_ours: Arc::default(),
         })
     }
 
@@ -510,6 +515,10 @@ impl SidecarClient {
         let speaks = answer
             .get("contract_version")
             .and_then(serde_json::Value::as_str);
+        if let Some(speaks) = speaks {
+            self.spoke_ours
+                .store(speaks == CONTRACT_VERSION, Ordering::Relaxed);
+        }
         if let Some(speaks) = speaks.filter(|speaks| *speaks != CONTRACT_VERSION) {
             return Err(BrowserError::OtherContract {
                 sidecar: speaks.to_owned(),
@@ -526,12 +535,14 @@ impl SidecarClient {
     async fn speaks_our_contract(&self) -> Result<(), BrowserError> {
         match self.health().await {
             // One of its contexts hangs (F103), which does not keep the
-            // others from their work.
+            // others from their work. Its answer names no contract then, so
+            // it has to have named Kage's before: a sidecar left behind at an
+            // upgrade may hang in a context of the Kage before.
             Err(BrowserError::Refused {
                 code: ErrorCode::Internal,
                 ..
-            })
-            | Ok(_) => Ok(()),
+            }) if self.spoke_ours.load(Ordering::Relaxed) => Ok(()),
+            Ok(_) => Ok(()),
             Err(error) => Err(error),
         }
     }

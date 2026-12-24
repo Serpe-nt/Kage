@@ -1790,7 +1790,9 @@ anything else in that answer) and asks it again before each call that
 begins something: a persona generated or upgraded, a context opened. A
 sidecar that names another version is refused with a sentence that says
 both, and nothing is asked of it, so that no visit is tried and nothing
-leaves. An attempt that met one ends `provider_error` with the reason
+leaves. One that fails its health check because a context hangs (F103)
+names no version, and is asked only where the last one it named was
+Kage's. An attempt that met one ends `provider_error` with the reason
 `other_contract`, and a persona of the other engine may take the next.
 
 The server also asks each sidecar at its start and then once per
@@ -1897,10 +1899,7 @@ closed (§10.5) and before each turn of the wheel down the page it came to
 (F477); an entry has it closed before its click, not before it scrolls to the link. Where the message
 stays, or the visit's time ends, the visit goes on behind it (F476).
 The classifier judges the answer's head, never the
-file's bytes. A sidecar of before 1.13.0 names no `download`, and what it
-hands over of a file is no body of the result (QA round three, crawl-04);
-Kage reads it only where it reads a file itself, a scout's gzipped sitemap
-(§13). Neither is tried again by another
+file's bytes. Neither is tried again by another
 persona, and the persona keeps visiting.
 
 **What a result lacks (F266).** A page that was reached may still lack a
