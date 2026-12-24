@@ -108,8 +108,8 @@ impl MemoryBackend {
         state.plain_exits.push((proxy, usable));
     }
 
-    /// Holds every request about to be counted ([`Backend::dispatched`])
-    /// until `until` is notified, once for each; `None` holds none.
+    /// Holds every request about to be counted ([`Backend::dispatched`],
+    /// [`Backend::read_since`]) until `until` is notified, once for each; `None` holds none.
     pub fn hold_counting(&self, until: Option<Arc<Notify>>) {
         self.state().counting = until;
     }
@@ -394,6 +394,34 @@ impl Backend for MemoryBackend {
             breaker.begin_trial(at);
         }
         Ok(before)
+    }
+
+    async fn read_since(
+        &self,
+        persona: PersonaId,
+        domain: &str,
+        since: DateTime<Utc>,
+        at: DateTime<Utc>,
+    ) -> Result<(), SchedulerError> {
+        let held = self.state().counting.clone();
+        if let Some(held) = held {
+            held.notified().await;
+        }
+        let mut state = self.state();
+        let zone = state.personas.get(&persona).map_or_else(
+            || "UTC".to_owned(),
+            |(persona, ..)| persona.timezone.clone(),
+        );
+        let today = place::local_day(at, &zone);
+        let facts = state.facts.entry(domain.to_owned()).or_default();
+        let counted = facts
+            .states
+            .entry(persona)
+            .or_insert_with(|| PersonaDomainState::new(persona, domain));
+        if counted.last_request_at.is_none_or(|last| last < since) {
+            counted.record_request(at, today);
+        }
+        Ok(())
     }
 
     async fn record_outcome(

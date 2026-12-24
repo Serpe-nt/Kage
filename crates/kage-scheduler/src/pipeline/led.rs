@@ -77,18 +77,11 @@ impl Pipeline {
             if attempt.finished_at < self.lately() {
                 continue;
             }
-            for host in elsewhere(course, &read_by(attempt)) {
-                let facts = self.backend().facts(&host.0).await?;
-                let last = facts
-                    .states
-                    .get(&persona)
-                    .and_then(|state| state.last_request_at);
-                if last.is_some_and(|last| last >= attempt.started_at) {
-                    self.no_scout_of(course, persona, &host.1).await?;
-                } else {
-                    self.read_there(course, persona, &[host], attempt.finished_at)
-                        .await?;
-                }
+            for (host, site) in elsewhere(course, &read_by(attempt)) {
+                self.backend()
+                    .read_since(persona, &host, attempt.started_at, attempt.finished_at)
+                    .await?;
+                self.no_scout_of(course, persona, &site).await?;
             }
         }
         Ok(())

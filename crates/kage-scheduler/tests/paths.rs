@@ -1887,6 +1887,34 @@ async fn a_request_taken_back_in_the_store_was_never_made() {
     lab.shut_down().await;
 }
 
+/// F386: two workers that take one attempt up at the same moment count the
+/// page it read once; a page of a later attempt is another one.
+#[tokio::test]
+async fn a_page_read_in_an_attempt_is_counted_once_in_the_store() {
+    let mut lab = Lab::start(1, 149, FAST).await;
+    let persona = lab.personas[0].id;
+    let began = lab.now();
+    let read = began + chrono::Duration::seconds(2);
+    let counted = async || {
+        let states = lab.store().persona_domain_state();
+        let state = states.get(persona, SITE).await.unwrap().unwrap();
+        state.requests_today
+    };
+    let look = || lab.backend.read_since(persona, SITE, began, read);
+    let (one, other) = tokio::join!(look(), look());
+    one.unwrap();
+    other.unwrap();
+    assert_eq!(counted().await, 1);
+    let (began, read) = (
+        read + chrono::Duration::seconds(1),
+        read + chrono::Duration::seconds(3),
+    );
+    let later = lab.backend.read_since(persona, SITE, began, read).await;
+    later.unwrap();
+    assert_eq!(counted().await, 2);
+    lab.shut_down().await;
+}
+
 #[tokio::test]
 async fn nothing_is_fetched_while_a_leak_is_on_record() {
     let mut lab = Lab::start(2, 149, FAST).await;

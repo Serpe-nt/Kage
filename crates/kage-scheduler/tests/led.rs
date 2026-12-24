@@ -8,6 +8,9 @@
 
 mod common;
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use common::{World, id, page_with};
 use kage_browser::contract::{FlowAction, PageResult};
 use kage_core::domain::{Attempt, Level, Render};
@@ -19,7 +22,7 @@ use kage_scheduler::{
 };
 use kage_store::repo::Lease;
 use serde_json::{Value, json};
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 use url::Url;
 
 const START: &str = "https://free.example/start";
@@ -100,6 +103,32 @@ async fn a_scout_that_was_led_to_its_site_gives_the_role_up_after_a_restart() {
     }
     let state = world.backend.domain_state(id(0), OTHER).unwrap();
     assert_eq!(state.last_request_at, Some(attempt.finished_at));
+    world.shut_down().await;
+}
+
+/// F386: a worker whose job another one has taken over still looks at what
+/// the attempts before it read. Both look at the same moment; the page is
+/// counted once all the same.
+#[tokio::test(start_paused = true)]
+async fn a_page_two_workers_look_at_together_is_counted_once() {
+    let attempt = stored().await;
+    let mut world = world(2).await;
+    let counting = Arc::new(Notify::new());
+    world.backend.hold_counting(Some(Arc::clone(&counting)));
+    let both = async {
+        // The clock moves once both wait to count.
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert_eq!(counted(&world), 0);
+        world.backend.hold_counting(None);
+        counting.notify_waiters();
+    };
+    tokio::join!(
+        taken_up(&world, Level::Human, vec![attempt.clone()]),
+        taken_up(&world, Level::Human, vec![attempt.clone()]),
+        both,
+    );
+    assert_eq!(counted(&world), 1);
+    assert_eq!(world.backend.scout_of(OTHER), None);
     world.shut_down().await;
 }
 
