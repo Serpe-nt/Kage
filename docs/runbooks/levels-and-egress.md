@@ -47,7 +47,7 @@ API answers with:
 | `wait` | refused | refused | yes | yes |
 | `pacing` | refused | yes | yes | yes |
 | `include` `dom`, `xhr`, `screenshot`, `pdf`, `console` | `level_include_conflict` | `level_include_conflict` | yes | yes |
-| `robots`, `cache_ttl_s`, `extract` | yes | yes | yes | yes |
+| `cache_ttl_s`, `extract` | yes | yes | yes | yes |
 | `timeout_ms` at least | 1 000 | 1 000 | 15 000 | 15 000 |
 
 Without `include`, levels 0 and 1 return `raw` and `headers`, levels 2
@@ -87,7 +87,7 @@ Which level to ask for:
   browser's connection and headers. Firefox personas serve it (above).
 
 What a level never changes: persona handles, sessions, jobs, crawls,
-flows, webhooks, extraction, `robots.txt`, the cache (its key includes the
+flows, webhooks, extraction, the cache (its key includes the
 level) and the shape of a result. The SSRF guard, the key's scopes and
 rate limits and the daily page budget apply at every level. The result
 says the level it was made at (`level`; null for a result of 1.x).
@@ -169,18 +169,17 @@ a person.** A persona that read a site from an address that also said
    is given a country later carries a persona, which never reads a site the
    address served;
 2. else the proxy of the site's **scout**, the persona that asks for its
-   `robots.txt` and never reads the site (chosen by the scout rule when the
-   site has none, and its scout from then on). The scout's address is
-   already the one marked for the site by its `robots.txt`, so one address
-   per site is marked, not two. In a pool without a plain exit of its own
+   sitemaps and never reads the site (chosen by the scout rule when the
+   site has none, and its scout from then on;
+   [api.md](api.md#a-sites-scout)), so that one address per site is marked,
+   not two. In a pool without a plain exit of its own
    the first level 0 fetch of a site therefore costs the site one reader:
    its scout reads none of its pages at levels 1 to 3. In a small pool one
    entry without a country avoids that.
 
-`robots.txt` and sitemaps of a level-0 request are asked for by the plain
-client from the same exit, and read from what it got, as a scout's browser's
-are (F99); the file's `Crawl-delay`, where it is enforced, holds the plain
-client between two pages of the host. A proxy that leaves by an older proxy's address
+The sitemaps of a level-0 crawl are asked for by the plain client from the
+same exit, and read from what it got, as a scout's browser's are (F99). A
+proxy that leaves by an older proxy's address
 (`proxy_exit_shared`) carries no level 0.
 
 A level-0 redirect to **another site** leaves from that site's own plain
@@ -189,8 +188,7 @@ site must not get `kage/<version>` from an address that may read it as a
 person. When the other site's exit cannot carry traffic the hop is not
 asked for at all: the attempt ends `provider_error` with the reason
 `hop_exit_unavailable` (a fetch is tried again after a pause, a job's page
-as any failed attempt). The same holds for a level-0 `robots.txt` that
-redirects to another site. Each such hop marks one more address for that
+as any failed attempt). Each such hop marks one more address for that
 site only if it is that site's own exit, which it already is.
 
 When that exit cannot carry traffic, level 0 waits or is refused and is
@@ -200,14 +198,14 @@ waits (`paused`). It happens when the site's plain exit, or its scout's
 proxy, is in backoff or being replaced, and, without plain exits of the
 pool's own, when nobody may scout the site: a pool of one persona, or
 every persona that is ready has read the site within
-`robots.scout_quarantine` (30 days). Open sessions for the site are no
-cause: when only their personas are left, one of them is the scout, under
-any `robots` policy, and its session is `409 session_persona_conflict`
+`egress.scout_quarantine` (30 days). Open sessions for the site are no
+cause: when only their personas are left, one of them is the scout, and
+its session is `409 session_persona_conflict`
 at the site from then on (F264). What to do:
 
 - Wait for the proxy ([proxies.md](proxies.md#states)).
 - Give the site another scout, `POST /v1/admin/sites/{site}/scout`
-  ([api.md](api.md#robotstxt)). The new scout's proxy is the site's plain
+  ([api.md](api.md#a-sites-scout)). The new scout's proxy is the site's plain
   exit from then on: one more address has then said "kage" to the site,
   and the scout before it, whose address may have said it too, reads the
   site like any persona from then on (spec §25). Do it for a proxy that
@@ -232,7 +230,7 @@ setting (spec §19, F57):
 - every target, every redirect hop of the http path and every webhook host
   is resolved on the Kage host, as before;
 - the forwarder resolves every name it relays through a proxy (a browser's
-  own requests, a page's redirect, a scout's sitemaps and `robots.txt`)
+  own requests, a page's redirect, a scout's sitemaps)
   and refuses one with an address in a private, loopback, link-local,
   metadata or other denied range, or one the host cannot look up, before
   the proxy is asked for it. The browser sees a connection that failed;
@@ -336,7 +334,7 @@ seen by the sites it reads. Under `direct`:
   `kage_bandwidth_bytes_total{egress="host"}`), and do not count against
   `bandwidth.monthly_cap_gb`.
 - **Level 0 leaves from the host** (`egress.plain: host`), and asks for a
-  site's `robots.txt` and sitemaps from there.
+  site's sitemaps from there.
 
 **One address for everything.** Under `direct` a site read at level 0
 and at level 2 or 3 sees one address send `kage/<version>` and a
@@ -345,13 +343,13 @@ every site the host persona reads, so that nobody reads it at level 0
 from the same address.
 
 **A lone host persona is its own scout.** With `egress.direct.personas:
-1` nobody else can ask a site for its `robots.txt`, so the persona that
-reads the site asks for the file itself: one address both reads a site
-and asks for its `robots.txt`, which is the mark the scout rule exists to
+1` nobody else can ask a site for its sitemaps, so the persona that
+reads the site asks for them itself: one address both reads a site and
+asks for its `/sitemap.xml`, which is the mark the scout rule exists to
 avoid. With more host personas another one asks, but every one of them
 has the host's address: the scout keeps a persona apart, not an address.
-Under `direct`, keep `robots: ignore` (the default) for the sites the host
-reads unless their verdict is worth that mark.
+Under `direct`, leave `use_sitemaps` off (the default) for the sites the
+host reads unless their sitemaps are worth that mark.
 
 **Changing the mode.** From `direct` to `proxies`, the host's rows are
 retired at the next start (`egress_mode`) and their personas with them:
@@ -440,10 +438,8 @@ another purpose does.
 A certificate level 0 refuses (expired, the wrong name, an authority it
 does not trust) is the site's answer, not the proxy's: the proxy opened
 the tunnel and the site's TLS was refused, so the attempt is
-`connection_failed` with a server error's courtesy, the proxy is not
-blamed or probed, and a `robots.txt` behind it is unreachable for
-`robots.error_ttl` (an hour) instead of being asked for again a minute
-later (F170). Before 2.1 it was `proxy_failed`.
+`connection_failed` with a server error's courtesy, and the proxy is not
+blamed or probed (F170). Before 2.1 it was `proxy_failed`.
 
 ## A caller's `Cookie` and `Authorization` at level 0
 
