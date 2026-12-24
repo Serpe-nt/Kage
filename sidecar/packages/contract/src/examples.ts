@@ -12,6 +12,7 @@ import { CONTRACT_SEMVER } from './common.js';
 const SEED = '5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac';
 const PERSONA_ID = '0199c1f2-6b7a-7c3e-9d41-2f8a5b6c7d8e';
 const CONTEXT_ID = '0199c1f3-0a1b-7d2c-8e3f-4a5b6c7d8e9f';
+const PERMIT = '0199c1f3-5d2e-7b1a-9c4f-6a7b8c9d0e1f';
 const SHA = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08';
 const USER_AGENT =
   'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36';
@@ -540,7 +541,11 @@ export const EXAMPLES: Readonly<Record<string, readonly unknown[]>> = {
       capture: null,
       opened_tabs: [],
     },
+    // The flow found the element of its first `click` and asks before it presses.
+    { type: 'acts', index: 5, permit: PERMIT },
   ],
+  PermitFlowRequest: [{ permit: PERMIT }],
+  PermitFlowResponse: [{ taken: true }, { taken: false }],
   ExportStateRequest: [
     { origin: 'https://example.org' },
     { origin: 'https://example.org:8443', include_storage: true },
