@@ -2274,13 +2274,17 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(left.documents_unanswered).toEqual([1]);
         const asked = [left.url, left.unanswered_url];
         expect([asked, [...asked, left.url]]).toContainEqual(left.documents);
-        // Under way from before that load's time is over until after it.
-        const next = await go(context, named('/slow?ms=12000&next'), {
+        // Under way from before that load's time is over until after it, and
+        // never silent, or a change of the machine's network ends it (F465).
+        const next = await go(context, named('/slow/body?ms=12000&drips'), {
           tab: 'job',
           timeout_ms: 30_000,
         });
-        expect(next).toMatchObject({ status: 200, error: null, title: 'Slow' });
-        expect(await askedFor('/slow')).toEqual(['/slow?ms=60000&left', '/slow?ms=12000&next']);
+        expect(next).toMatchObject({ status: 200, error: null, title: 'Slow body' });
+        expect(await askedFor('/slow')).toEqual([
+          '/slow?ms=60000&left',
+          '/slow/body?ms=12000&drips',
+        ]);
       });
     });
 

@@ -934,7 +934,10 @@ ${
   // and whose rest comes after `ms`: a browser waits for more of it to tell
   // what it is, and shows the page before until then (follow-up of #106). With
   // `shown` its heading comes at once, and the tab shows it. Either asks the
-  // site for something at its end (F261).
+  // site for something at its end (F261). With `drips` a byte more comes each
+  // second: once the machine's network changed, as when a container starts
+  // beside it, Firefox gives up a connection that brings nothing for some
+  // seconds (`NS_ERROR_ABORT`, F465).
   '/slow/body': (_req, res, url) => {
     const shown = url.searchParams.has('shown');
     res.writeHead(200, {
@@ -944,7 +947,15 @@ ${
     const whole = page('Slow body', "<h1>Slow body</h1><script>fetch('/api/time?at-last');</script>");
     const begun = shown ? whole.indexOf('<script>') : 1;
     res.write(whole.slice(0, begun));
-    setTimeout(() => res.end(whole.slice(begun)), Number(url.searchParams.get('ms') ?? '1000'));
+    let sent = begun;
+    const drips = url.searchParams.has('drips')
+      ? setInterval(() => res.write(whole.slice(sent, (sent += 1))), 1000)
+      : undefined;
+    res.on('close', () => clearInterval(drips));
+    setTimeout(() => {
+      clearInterval(drips);
+      res.end(whole.slice(sent));
+    }, Number(url.searchParams.get('ms') ?? '1000'));
   },
   // A page that begins a download while an image holds its load back: of a
   // frame's, or (`self`) by sending itself to the file after so many
