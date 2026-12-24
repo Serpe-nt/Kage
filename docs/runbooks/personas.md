@@ -286,7 +286,8 @@ kage cookies clear --proxy <id> --domain example.org
   were shown, never a value.
 - **A domain** is the domain and its subdomains (`example.org` takes
   `shop.example.org`), in any case and with or without a leading dot; an
-  internationalised name is written in its ASCII form (`xn--...`).
+  internationalised name is written in its ASCII form (`xn--...`), an IPv6
+  address with or without its brackets.
 - **Clear while no server runs.** A running server holds each jar it
   used in memory, keeps sending its cookies and writes the whole jar
   back at its next save, so `clear` refuses while a server holds the

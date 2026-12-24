@@ -582,8 +582,8 @@ enum CookiesCommand {
         /// Only the jar of this proxy.
         #[arg(long, value_name = "PROXY_ID")]
         proxy: Option<ProxyId>,
-        /// Only the cookies of this domain and its subdomains, in every
-        /// jar or in the proxy's.
+        /// Only the cookies of this domain and its subdomains, or of an
+        /// IPv6 address, in every jar or in the proxy's.
         #[arg(long, value_name = "DOMAIN")]
         domain: Option<String>,
         /// Print the cookies' values too. They are what the sites gave the
@@ -602,7 +602,8 @@ enum CookiesCommand {
         /// The jar of this proxy.
         #[arg(long, value_name = "PROXY_ID", required_unless_present = "domain")]
         proxy: Option<ProxyId>,
-        /// The cookies of this domain and its subdomains.
+        /// The cookies of this domain and its subdomains, or of an IPv6
+        /// address.
         #[arg(long, value_name = "DOMAIN")]
         domain: Option<String>,
         /// Print one JSON document instead of a sentence.

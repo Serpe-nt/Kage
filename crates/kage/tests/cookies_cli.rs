@@ -364,6 +364,19 @@ async fn the_jars_are_listed_without_values_and_cleared_only_with_no_server() {
     assert_eq!(events[1].1["assets_deleted"], 1);
     assert_eq!(events[2].0, Some(first.id.to_string()));
     assert_eq!(events[2].1["deleted"], 1);
+    // The site at an IPv6 address, written as an address bar shows it: its
+    // cookies and what is remembered of its assets (F378).
+    jars.replace(first.id, None, &[cookie("2001:db8::7", "sid", VALUE)])
+        .await
+        .unwrap();
+    let there = [remembered("[2001:db8::7]")];
+    assert!(assets.save(owner, first.id, &there, &[]).await.unwrap());
+    let address = ["--domain", "[2001:db8::7]", "--json"];
+    let listed = json(&ok(kage(&env).args(["cookies", "list"]).args(address)));
+    assert_eq!(listed["cookies"].as_array().unwrap().len(), 1);
+    let cleared = json(&ok(kage(&env).args(["cookies", "clear"]).args(address)));
+    assert_eq!(cleared["deleted"], 1);
+    assert_eq!(cleared["assets_deleted"], 1);
     // A clear whose audit event cannot be written is done, shown, and
     // fails (spec §19, F135).
     jars.replace(first.id, None, &[cookie("example.org", "a", "b")])

@@ -3230,6 +3230,20 @@ async fn a_personas_assets_are_written_by_change_and_never_anothers() {
     assert_eq!(cleared(None, example).await, 1);
     assert_eq!(assets.count(one.id).await.unwrap(), 1);
     assert_eq!(cleared(Some(first.id), None).await, 1);
+    // An address, which a cookie's domain has without its brackets (F378).
+    let addresses = [
+        http_asset("[2001:db8::7]", "d.js", now()),
+        http_asset("[::ffff:c000:207]", "e.js", now()),
+    ];
+    assert!(
+        assets
+            .save(one.id, first.id, &addresses, &[])
+            .await
+            .unwrap()
+    );
+    assert_eq!(cleared(None, Some("2001:db8::8")).await, 0);
+    assert_eq!(cleared(None, Some("2001:db8::7")).await, 1);
+    assert_eq!(cleared(None, Some("::ffff:192.0.2.7")).await, 1);
 
     // A retired persona is written nothing, read nothing, and swept.
     assert!(assets.save(one.id, first.id, &all, &[]).await.unwrap());
