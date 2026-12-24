@@ -294,19 +294,22 @@ async function permitted(
   ms: number,
   stopping: AbortSignal,
 ): Promise<void> {
+  const refused = () =>
+    new FlowStepError(`${NOT_PERMITTED}Kage did not let the flow act in time`);
+  if (stopping.aborted) {
+    // Not asked at all: an answer would count for a flow that does not go on.
+    throw refused();
+  }
   const over = new AbortController();
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<never>((_resolve, reject) => {
     // Said before the wait ends: an answer finds it waiting or given up, never both.
     const giveUp = () => {
       over.abort();
-      reject(new FlowStepError(`${NOT_PERMITTED}Kage did not let the flow act in time`));
+      reject(refused());
     };
     timer = setTimeout(giveUp, ms);
     stopping.addEventListener('abort', giveUp, { once: true });
-    if (stopping.aborted) {
-      giveUp();
-    }
   });
   try {
     await Promise.race([ask(index, over.signal), late]);
