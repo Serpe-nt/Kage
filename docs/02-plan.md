@@ -3645,6 +3645,15 @@ What the lanes found beside their work (2026-12-23):
   answered a consent dialog, the whole visit failed. It goes on behind it now.
 - **F477 (low, fixed after 2.2.0):** a visit never closed that message, and its
   later clicks and wheel were lost. It closes it as a flow does (F390).
+- **F478 (tests only, fixed after 2.2.0):** the suites with real browsers left
+  their temporary folders behind, four to five gigabytes after one part on
+  Firefox. They remove them as they end.
+- **F479 (low, fixed after 2.2.0):** a step of a flow lost a millisecond of its
+  time now and then to a look at the clock, and a test that names the time
+  failed. A host that watches no input takes none of it.
+- **F480 (low, by reading, open):** Firefox's message of a broken download
+  (F390) that an earlier visit of the tab left is not closed by the next one,
+  as no file stands still then.
 
 ---
 
