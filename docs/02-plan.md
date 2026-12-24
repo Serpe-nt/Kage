@@ -3563,6 +3563,9 @@ What the lanes found beside their work (2026-12-23):
   start, the sidecar's test run never ended: the clean-up failed before it
   stopped the fixture site, and vitest waited for the output that the site
   still held. The site ends with the process that started it now.
+- **F443 (low, fixed after 2.2.0):** Firefox's window to choose a file in
+  stayed over the page that a visit's own click led to, and the visit's later
+  clicks and wheel were lost. A visit closes it as a flow does (F292).
 - **F304 (low, fixed after 2.2.0):** an answer of the sidecar of more than 128
   MiB was taken for a failure of the sidecar and tried again twice, with a
   flow's clicks. It ends after one attempt as `answer_too_large` now.
@@ -3616,18 +3619,32 @@ What the lanes found beside their work (2026-12-23):
 - **F465 (tests only, fixed after 2.2.0):** Firefox gives up a silent connection
   when the machine's network changes, as when a container starts beside it, and
   two parity tests waited for a silent page. Kage stopped nothing it should not.
-- **F466 (low, by reading):** one job row that cannot be read back fails the
-  whole claim, and the sound jobs claimed with it wait for their lease and count
-  a lost worker. To be built.
+- **F466 (low, by reading, fixed after 2.2.0):** one job row that could not be
+  read back failed the whole claim, and the sound jobs claimed with it waited
+  for their lease and counted a lost worker. The others are worked now, and the
+  log names the row.
 - **F467 (accepted):** a claim reads and sorts all open jobs since F449. To be
   measured where somebody keeps tens of thousands open.
-- **F468 (low, by reading):** a sitemap that is put off is charged to the key's
-  day again at each try. To be built.
-- **F471 (low, by reading):** a stored `robots.txt` of an older version that
-  cannot be parsed keeps its origin from being read until its row is deleted. To
-  be built.
+- **F468 (low, by reading, fixed after 2.2.0):** a sitemap that was put off was
+  charged to the key's day again at each try. Its request goes on now, counted
+  once.
+- **F471 (low, by reading, fixed after 2.2.0):** a stored `robots.txt` of an
+  older version that could not be parsed kept its origin from being read until
+  its row was deleted. It is asked for again now.
 - **F472 (accepted):** a cancelled job that lost five workers can be ended
   beside one on its last chance.
+- **F474 (low, fixed after 2.2.0):** Chrome's question whether to open an app
+  (F413) went unnoticed where a frame of the page had opened the link. Such a
+  link counts as the page's own does.
+- **F475 (tests only, fixed after 2.2.0):** a test of a crawl's retry took for
+  granted that both visitors were on the site when the page failed. On a slow
+  machine the retry found a free seat, and the crawl ended where the test waits
+  for its pause.
+- **F476 (low, by reading, fixed before it was released):** where Firefox's
+  message of a broken download (F390) stayed over the page of a visit that
+  answered a consent dialog, the whole visit failed. It goes on behind it now.
+- **F477 (low, fixed after 2.2.0):** a visit never closed that message, and its
+  later clicks and wheel were lost. It closes it as a flow does (F390).
 
 ---
 

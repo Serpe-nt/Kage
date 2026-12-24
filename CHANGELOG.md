@@ -395,6 +395,16 @@ version's date is the day, in UTC, its tag was made.
   adds one column to `jobs`; it holds nobody up for longer than two seconds,
   and gives up after five minutes when another session keeps the table (run
   `migrate` again then).
+- **A job that cannot be read takes no other with it (F466).** One row a later
+  version wrote, or that was changed by hand, failed the whole claim, and the
+  jobs claimed with it stood still for a lease and counted a lost worker. They
+  are worked now, and the log names the row.
+- **A stored `robots.txt` that cannot be read is asked for again (F471).** One
+  that an older version had stored, and whose reading fails, kept every page of
+  its origin from being read until its row was deleted.
+- **A crawl's sitemap that has to wait is counted once (F468).** Each try of
+  one whose site was paused, or whose scout was busy, was charged to the key's
+  pages of the day, though the site was asked once.
 - **A long lock on `jobs` no longer has a job worked twice (F407).** When the
   lock lasted longer than `jobs.lease`, the server could claim a job again
   that it was still working, and ask for the pages under way twice. A
