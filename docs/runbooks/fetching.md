@@ -547,7 +547,7 @@ settings:
 |---|---|---|
 | `not_seen` | No dialog the recognisers know showed | Nothing, unless the page shows one: then add its platform to `consent-dialogs.yaml` |
 | `answered` | Clicked, and the dialog went away (on layer 2: its settings refused or saved with everything off) | Nothing |
-| `no_control` | Layer 1: no control for the answer came into the window, and no settings the file names; left as it was. Layer 2: the settings opened, and they had no plain refusal and no save with every choice off (or never opened); left there | Name the platform's settings layer in `consent-dialogs.yaml` if it is missing; or accept for that site if the page behind the dialog is what you need, or leave it |
+| `no_control` | Layer 1: no control for the answer came into the window, and no settings the file names; or a refusal of one word ("Decline") in a dialog whose text does not say "cookie" or where nothing accepts in the file's words; left as it was. Layer 2: the settings opened, and they had no plain refusal and no save with every choice off (or never opened); left there | Name the platform's settings layer in `consent-dialogs.yaml` if it is missing, or add what the accepting button says to `accept`; or accept for that site if the page behind the dialog is what you need, or leave it |
 | `not_on_control` | Something covered the control; nothing was clicked | Look at a screenshot of the page; usually a second overlay |
 | `still_shown` | Clicked, and the dialog stayed | The selectors in the file likely name the wrong control: fix them |
 

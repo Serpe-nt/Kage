@@ -419,9 +419,10 @@ pub(crate) enum ConsentOutcomeField {
     /// The persona clicked the answer and the dialog went away.
     Answered,
     /// The dialog was left with no control for the answer asked: none on
-    /// its first layer and no settings to open (`layer` 1), or no plain
-    /// refusal and no save with every choice off on the settings layer the
-    /// persona opened (`layer` 2).
+    /// its first layer and no settings to open, or a refusal of one word
+    /// that does not say what it refuses (`layer` 1), or no plain refusal
+    /// and no save with every choice off on the settings layer the persona
+    /// opened (`layer` 2).
     NoControl,
     /// The persona's hand could not come to rest on the control (something
     /// covered it); nothing was clicked.
