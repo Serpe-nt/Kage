@@ -3348,6 +3348,9 @@ async fn what_follows_an_answer_waits_longer_for_a_lock_than_what_comes_before_i
     // Before a site is asked: the caller is told, and nothing is lost.
     let page = common::request(Some(key.id));
     limits!(ORDINARY, store.requests().insert(&page));
+    // The flow that waits for these gives up after 10 s: patience is of no use.
+    limits!(ORDINARY, store.requests().mark_acted(page.id, None, at));
+    limits!(ORDINARY, store.requests().unmark_acted(page.id, None));
     let states = store.persona_domain_state();
     limits!(ORDINARY, states.modify(persona.id, "a.example", |_| ()));
     let breakers = store.domain_breakers();

@@ -436,7 +436,6 @@ git checkout <older tag>
 docker compose --file deploy/compose.yaml build
 docker compose --file deploy/compose.yaml up --detach --wait postgres
 docker compose --file deploy/compose.yaml exec -T postgres pg_restore --username kage --dbname kage --clean --if-exists < kage-before-upgrade.dump
-docker compose --file deploy/compose.yaml run --rm --no-deps kage job end-flows
 docker compose --file deploy/compose.yaml up --detach --wait
 ```
 
@@ -454,18 +453,25 @@ pages stay as the newer release left them.
 What was fetched after the upgrade is not in the backup, and what was still
 to do when it was taken is done again. A job that was open then goes on from
 there, though the newer release has ended it since: its sites are asked again
-for the pages read after the upgrade, and its webhook is sent again. A flow
-would click and send its forms again. `kage job end-flows`, before the server
-starts, keeps it from that: it ends every open flow that can click, type,
-press or select with the reason `backup_restored`, tells its webhook and
-prints how many there were and which. Send again those you want. With
-`--dry-run` it only says which. It leaves flows that only read, batches and
-crawls alone.
+for the pages read after the upgrade, and its webhook is sent again.
 
-Run it after every restore of a backup, not only on the way to an older
-release. Releases before 3.0.0 do not have it: leave its line out there, and
-cancel such a flow once the older release is up (`POST
-/v1/jobs/{id}/cancel`). It may have clicked by then.
+A flow would click and send its forms again. From release 3.0.0 on, end such
+flows after every restore of a backup, whatever it was for, between
+`pg_restore` and the last command:
+
+```bash
+docker compose --file deploy/compose.yaml run --rm migrate
+docker compose --file deploy/compose.yaml run --rm --no-deps kage job end-flows
+```
+
+It ends every open flow that can click, type, press or select with the reason
+`backup_restored`, tells its webhook and prints how many there were and which.
+Send again those you want. With `--dry-run` it only says which. Flows that only
+read, batches and crawls go on. It refuses while a server runs on the database.
+
+A release before 3.0.0 does not have the command. There, cancel such a flow
+once the release is up (`POST /v1/jobs/{id}/cancel`). It may have clicked by
+then.
 
 ## Pace
 
