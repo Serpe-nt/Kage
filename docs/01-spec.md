@@ -5225,7 +5225,13 @@ be queued behind that limit, paused, or its worker gone. One whose last run
 failed inside Kage waits for its next try first, half a minute, as any job
 does (F362). An item that ends without its page (cancelled, expired, failed
 before an attempt) ends its request with it, so that
-`GET /v1/results/{id}` answers `200` with what ended it (F109).
+`GET /v1/results/{id}` answers `200` with what ended it (F109). When the
+database cannot end that request now, an item that was cancelled or expired,
+or whose key is disabled, does not end either: what is under way is finished,
+and the job's next claim ends both (F383, F391). When the
+database refuses it for what it is, or the item failed (its site may have
+been asked, and is not asked again for this), the failure is logged as an
+error, the item ends, and `GET /v1/results/{id}` answers from the item.
 
 **A server that stops (F39).** A page that is being read when the server
 is told to stop is a request the site has seen. Cut without a word, the

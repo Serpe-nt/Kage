@@ -321,8 +321,8 @@ impl WorkError {
 /// What the next claim of a job does with a request this one leaves open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Next {
-    /// It ends it: the job is cancelled or past its deadline, or its key is
-    /// disabled, and stays so.
+    /// It ends it, before it asks any site: the job is cancelled or past its
+    /// deadline, its key is disabled, or its crawl cannot be begun.
     Ends,
     /// It may ask the request's site again.
     Asks,
@@ -1228,18 +1228,35 @@ impl Work {
     ///
     /// # Errors
     ///
-    /// [`StoreError::LeaseLost`] when another claim holds the job: the
-    /// request is its to end, and its caller writes nothing more of the job
-    /// (review of #113). Any other failure is logged and is no error.
-    async fn abandon(&self, item: &JobItem, reason: &str) -> Result<(), StoreError> {
+    /// As [`Self::not_ended`]: the item is not ended then, since nobody would
+    /// end the request after it (F391).
+    async fn abandon(
+        &self,
+        item: &JobItem,
+        reason: &str,
+        next: Next,
+    ) -> Result<(), SchedulerError> {
         let Some(request) = item.request_id else {
             return Ok(());
         };
+        match self.request_ends(item, request, reason).await {
+            Ok(()) => Ok(()),
+            Err(error) => self.not_ended(request, error, next),
+        }
+    }
+
+    /// Does what [`Self::abandon`] says.
+    async fn request_ends(
+        &self,
+        item: &JobItem,
+        request: RequestId,
+        reason: &str,
+    ) -> Result<(), SchedulerError> {
         let store = self.state.store();
-        let Ok(Some(record)) = store.requests().get(request).await else {
+        let Some(record) = store.requests().get(request).await? else {
             return Ok(());
         };
-        if !matches!(store.results().get_by_request(request).await, Ok(None)) {
+        if store.results().get_by_request(request).await?.is_some() {
             return Ok(());
         }
         let planned = serde_json::from_value::<FetchRequest>(item.input.clone())
@@ -1257,11 +1274,7 @@ impl Work {
                 ..FetchOrder::get(url, Priority::Job)
             }
         };
-        let earlier = store
-            .attempts()
-            .list_for_request(request)
-            .await
-            .unwrap_or_default();
+        let earlier = store.attempts().list_for_request(request).await?;
         let order = FetchOrder {
             priority: Priority::Job,
             api_key: Some(self.key.id),
@@ -1269,29 +1282,13 @@ impl Work {
             spec: item.input.clone(),
             ..order
         };
-        match self
-            .engine
+        self.engine
             .pipeline
             .abandon(request, order, earlier, reason, self.lease())
-            .await
-        {
-            Ok(_) => Ok(()),
-            // Another claim holds the job: the request is its to end, and
-            // nothing more of the job is this runner's to write (QA round
-            // four F249, review of #113).
-            Err(error) if error.is_lease_lost() => {
-                tracing::info!(job = %self.job, %request, "a request of a job that another claim holds is left to it");
-                Err(StoreError::LeaseLost { job: self.job })
-            }
-            Err(error) => {
-                tracing::warn!(job = %self.job, %request, %error, "a request could not be ended");
-                Ok(())
-            }
-        }
+            .await?;
+        Ok(())
     }
-}
 
-impl Work {
     /// What it comes to that a request nobody will attempt any more could
     /// not be ended. An error that may be gone at the next claim leaves the
     /// request to it, when all that claim does is end the job (F383). For any
@@ -1720,11 +1717,11 @@ impl Runner {
         state: JobItemState,
         reason: &str,
         own: &HashMap<JobItemId, String>,
-    ) -> Result<(), StoreError> {
+    ) -> Result<(), WorkError> {
         for item in self.store().job_items().open(self.job.id).await? {
             if item.state == JobItemState::Queued && item.request_id.is_some() {
                 let reason = own.get(&item.id).map_or(reason, String::as_str);
-                self.work.abandon(&item, reason).await?;
+                self.work.abandon(&item, reason, Next::Ends).await?;
             }
         }
         self.store()
@@ -1751,7 +1748,7 @@ impl Runner {
             .await?;
         for item in self.store().job_items().open(self.job.id).await? {
             // Begun by a worker that is gone: its request ends with it.
-            self.work.abandon(&item, reason).await?;
+            self.work.abandon(&item, reason, Next::Ends).await?;
             self.finish_item(item, JobItemState::Failed, None, Some(reason.to_owned()))
                 .await?;
         }
@@ -2034,7 +2031,7 @@ impl Runner {
             }
             ItemEnd::Failed { error, outcome } => {
                 // Its request, when it has one, ends with it (F109).
-                self.work.abandon(&item, &error).await?;
+                self.work.abandon(&item, &error, Next::Asks).await?;
                 self.finish_item(item, JobItemState::Failed, outcome, Some(error))
                     .await?;
             }
@@ -2101,13 +2098,14 @@ impl Runner {
         // lost one: what is left is waited for and nothing more is written
         // (F249).
         let mut ending = ending;
+        // What could not be written gives the job back once every page under
+        // way is back: it is finished and kept, never cut (F391).
+        let mut failed = None;
         if matches!(ending, Ending::Cancelled | Ending::Expired) {
-            let ended = self
-                .end_queued(state, reason, own)
-                .await
-                .map_err(WorkError::from);
-            if self.kept(ended)?.is_none() {
-                ending = Ending::Lost;
+            match self.kept(self.end_queued(state, reason, own).await) {
+                Ok(Some(())) => {}
+                Ok(None) => ending = Ending::Lost,
+                Err(error) => failed = Some(error),
             }
         }
         while let Some(joined) = set.join_next().await {
@@ -2150,7 +2148,7 @@ impl Runner {
                         self.finish_item(item, done, Some(outcome), error).await?;
                     }
                     (_, ItemEnd::Failed { error, outcome }) => {
-                        self.work.abandon(&item, &error).await?;
+                        self.work.abandon(&item, &error, Next::Asks).await?;
                         self.finish_item(item, JobItemState::Failed, outcome, Some(error))
                             .await?;
                     }
@@ -2165,11 +2163,11 @@ impl Runner {
                     }
                     (Ending::Expired, end @ (ItemEnd::Deferred { .. } | ItemEnd::Stopped)) => {
                         let said = expired_in_flight(&end, told.get(&item.id));
-                        self.work.abandon(&item, &said).await?;
+                        self.work.abandon(&item, &said, Next::Ends).await?;
                         self.finish_item(item, state, None, Some(said)).await?;
                     }
                     (Ending::Cancelled, ItemEnd::Deferred { .. } | ItemEnd::Stopped) => {
-                        self.work.abandon(&item, reason).await?;
+                        self.work.abandon(&item, reason, Next::Ends).await?;
                         self.finish_item(item, state, None, Some(reason.to_owned()))
                             .await?;
                     }
@@ -2177,9 +2175,14 @@ impl Runner {
                 Ok(())
             }
             .await;
-            if self.kept(written)?.is_none() {
-                ending = Ending::Lost;
+            match self.kept(written) {
+                Ok(Some(())) => {}
+                Ok(None) => ending = Ending::Lost,
+                Err(error) => failed = failed.or(Some(error)),
             }
+        }
+        if let Some(error) = failed.filter(|_| ending != Ending::Lost) {
+            return Err(error);
         }
         let done = match ending {
             Ending::Cancelled | Ending::Expired => self.finalize(None).await,
@@ -3008,7 +3011,7 @@ async fn carried(
     let fetched = wait_or_cancel(running.wait(), || canceller.cancel(), told, left).await;
     adopt_carried(&state, id, &item).await;
     let cancel = *runner.signal.borrow() == Signal::Cancel;
-    let written = match fetched {
+    let written: Result<(), WorkError> = match fetched {
         Ok(JobFetch::Finished(report)) => {
             let state = if report.outcome.is_success() {
                 JobItemState::Succeeded
@@ -3020,19 +3023,19 @@ async fn carried(
                 .finish_item(item, state, Some(report.outcome), error)
                 .await
             {
-                Ok(()) => runner.finalize(None).await,
-                Err(error) => Err(error),
+                Ok(()) => runner.finalize(None).await.map_err(WorkError::from),
+                Err(error) => Err(error.into()),
             }
         }
         // It waited when the job was cancelled: it ends so.
         Ok(JobFetch::Deferred(_) | JobFetch::Stopped) if cancel => {
             async {
-                runner.work.abandon(&item, "cancelled").await?;
+                runner.work.abandon(&item, "cancelled", Next::Ends).await?;
                 let reason = Some("cancelled".to_owned());
                 runner
                     .finish_item(item, JobItemState::Cancelled, None, reason)
                     .await?;
-                runner.finalize(None).await
+                Ok(runner.finalize(None).await?)
             }
             .await
         }
@@ -3044,13 +3047,13 @@ async fn carried(
                 .filter(|_| deferred.reason != Refusal::ShuttingDown);
             let wait = until.map(|until| (until, deferred.reason.as_str()));
             match runner.defer(item.id, wait).await {
-                Ok(()) => runner.release(wait).await,
-                Err(error) => Err(error),
+                Ok(()) => runner.release(wait).await.map_err(WorkError::from),
+                Err(error) => Err(error.into()),
             }
         }
         Ok(JobFetch::Stopped) | Err(_) => match runner.defer(item.id, None).await {
-            Ok(()) => runner.release(None).await,
-            Err(error) => Err(error),
+            Ok(()) => runner.release(None).await.map_err(WorkError::from),
+            Err(error) => Err(error.into()),
         },
     };
     match written {
