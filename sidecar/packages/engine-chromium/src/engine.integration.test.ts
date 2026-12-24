@@ -887,6 +887,31 @@ describe('the browser stays inside its limits', () => {
     expect(host.chromeVersion).toBe(pinned);
   });
 
+  it('starts no other program for a link to an app, as in the image', async () => {
+    await withContext('no-apps', async (context) => {
+      await go(context, named('/landing'));
+      const userData = profilePaths(path.join(root, 'personas', 'personas', 'no-apps')).userData;
+      const pid = execFileSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' })
+        .split('\n')
+        .find((line) => line.includes(userData) && !line.includes('--type='))
+        ?.trim()
+        .split(' ')[0];
+      const environment = await readFile(`/proc/${pid ?? 'none'}/environ`, 'utf8');
+      const PATH = environment
+        .split('\0')
+        .find((entry) => entry.startsWith('PATH='))
+        ?.slice('PATH='.length);
+      // What Chrome runs for one, as its own PATH finds it (`vitest.config.ts`).
+      for (const name of ['xdg-email', 'xdg-open']) {
+        const found = execFileSync('/bin/sh', ['-c', `cat "$(command -v ${name})"`], {
+          encoding: 'utf8',
+          env: { PATH },
+        });
+        expect(found, name).toBe('#!/bin/sh\nexit 0\n');
+      }
+    });
+  });
+
   it("runs Chrome with its sandbox, on its own display, without the sidecar's environment", async () => {
     await withContext('process', async (context) => {
       await go(context, named('/landing'));
