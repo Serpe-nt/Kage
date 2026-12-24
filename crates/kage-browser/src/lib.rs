@@ -22,6 +22,12 @@
 //! them in order and tells a flow that broke on the way
 //! ([`BrowserError::FlowInterrupted`]) from one that ran to its end.
 //!
+//! Kage and its sidecars are released together, and a sidecar that speaks
+//! another contract is not worked with at all
+//! ([`BrowserError::OtherContract`]): [`SidecarClient::health`] is the one
+//! check, and everything that begins something at a sidecar (a persona, a
+//! context) asks it first.
+//!
 //! # After a navigation
 //!
 //! A browser follows redirects by itself, so Kage cannot check the hops of
@@ -43,7 +49,6 @@ pub mod cookies;
 mod error;
 mod selftest;
 pub mod ssrf;
-mod version;
 
 /// The types of the sidecar contract, generated from its OpenAPI document.
 #[allow(
@@ -62,7 +67,6 @@ pub use client::{
     navigation_bound, selftest_bound, trace_context_from,
 };
 pub use error::BrowserError;
-pub use version::is_older_contract;
 
 /// Name of this crate as recorded in its manifest.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");

@@ -201,7 +201,7 @@ fn an_optional_field_is_left_out_and_a_nullable_one_is_written_as_null() {
     // No `behavior` at all is a bare page load, so the key is left out.
     assert_eq!(serde_json::to_value(&request).unwrap(), bare);
 
-    // The behavior options of contract 1.1.0 follow the same rule one level
+    // The behavior options follow the same rule one level
     // down: what is not set is not written, and the sidecar's defaults apply.
     request.behavior = Some(BehaviorOptions {
         seed: None,
@@ -232,8 +232,7 @@ fn an_optional_field_is_left_out_and_a_nullable_one_is_written_as_null() {
         request
     );
 
-    // What contract 1.3.0 added to a request is optional too: a sidecar
-    // of 1.2.0 is asked for nothing it does not know unless Kage sets it.
+    // So does what a navigation may ask for besides.
     request.capture.links = Some(true);
     if let Some(behavior) = &mut request.behavior {
         behavior.patience_ms = Some(38_000);
@@ -267,7 +266,7 @@ fn an_optional_field_is_left_out_and_a_nullable_one_is_written_as_null() {
 }
 
 #[test]
-fn a_union_is_chosen_by_its_tag_and_a_newer_sidecar_may_say_more() {
+fn a_union_is_chosen_by_its_tag_and_an_answer_has_every_field() {
     let action: FlowAction =
         serde_json::from_value(json!({ "action": "goto", "url": "https://example.org/" })).unwrap();
     assert!(
@@ -281,7 +280,7 @@ fn a_union_is_chosen_by_its_tag_and_a_newer_sidecar_may_say_more() {
 
     let event: FlowEvent = serde_json::from_value(json!({
         "type": "step", "index": 0, "action": "goto", "ok": true, "duration_ms": 12,
-        "error": null, "capture": null
+        "error": null, "capture": null, "opened_tabs": []
     }))
     .unwrap();
     assert!(matches!(
@@ -293,15 +292,25 @@ fn a_union_is_chosen_by_its_tag_and_a_newer_sidecar_may_say_more() {
         }
     ));
 
-    // A response field this build does not know yet is ignored, so a newer
-    // sidecar that reports more does not break an older Kage.
+    // A page that does not say where its tab was is not read as one that was
+    // nowhere: the SSRF check judges these lists.
     let examples: Value = serde_json::from_str(contract::EXAMPLES_JSON).unwrap();
-    let mut page = examples["PageResult"][0].clone();
-    page["added_in_a_later_version"] = json!({ "anything": 1 });
-    let parsed: PageResult = serde_json::from_value(page).unwrap();
-    assert_eq!(parsed.status, Some(200));
-    // A field the contract requires is still required.
-    let mut incomplete = examples["PageResult"][0].clone();
-    incomplete.as_object_mut().unwrap().remove("final_url");
-    assert!(serde_json::from_value::<PageResult>(incomplete).is_err());
+    let page = &examples["PageResult"][0];
+    assert!(serde_json::from_value::<PageResult>(page.clone()).is_ok());
+    for field in [
+        "final_url",
+        "redirects",
+        "documents",
+        "documents_truncated",
+        "documents_unanswered",
+        "missing",
+        "capture_notes",
+    ] {
+        let mut incomplete = page.clone();
+        incomplete.as_object_mut().unwrap().remove(field);
+        assert!(
+            serde_json::from_value::<PageResult>(incomplete).is_err(),
+            "{field}"
+        );
+    }
 }

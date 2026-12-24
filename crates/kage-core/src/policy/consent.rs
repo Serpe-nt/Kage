@@ -222,8 +222,8 @@ impl ConsentDialogs {
         Ok(dialogs)
     }
 
-    /// Checks every bound of the sidecar contract (1.10.0), so that a file
-    /// Kage takes is one every sidecar takes.
+    /// Checks every bound of the sidecar contract, so that a file Kage
+    /// takes is one the sidecar takes.
     ///
     /// # Errors
     ///

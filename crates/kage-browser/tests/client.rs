@@ -103,6 +103,9 @@ fn stream(body: impl Into<Vec<u8>>) -> ResponseTemplate {
 
 /// A sidecar that answers every operation with the contract's example, once,
 /// and only to a call that carries the shared secret and the example body.
+///
+/// Its health is asked four times: once by the test, and once before each of
+/// the three calls that begin something.
 async fn sidecar_of_the_examples() -> MockServer {
     let server = MockServer::start().await;
     let authorized = || header("x-kage-sidecar-token", TOKEN);
@@ -110,7 +113,7 @@ async fn sidecar_of_the_examples() -> MockServer {
         .and(path("/v1/health"))
         .and(authorized())
         .respond_with(ResponseTemplate::new(200).set_body_json(example_json("HealthResponse", 0)))
-        .expect(1)
+        .expect(4)
         .mount(&server)
         .await;
     Mock::given(method("GET"))
@@ -285,7 +288,141 @@ async fn every_call_carries_the_shared_secret_and_reads_the_contracts_answer() {
         client.close_context(context()).await.unwrap(),
         Closed::Closed
     );
-    // The mock verifies on drop that every route was called exactly once.
+    // The mock verifies on drop that every route was called as often as it
+    // says.
+}
+
+/// Mounts the health answer of a sidecar that speaks contract `version`.
+async fn speaks(server: &MockServer, version: &str) {
+    let mut health = example_json("HealthResponse", 0);
+    health["contract_version"] = json!(version);
+    Mock::given(method("GET"))
+        .and(path("/v1/health"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(health))
+        .mount(server)
+        .await;
+}
+
+/// The three calls that begin something at a sidecar, and what each came to.
+async fn beginnings(client: &SidecarClient) -> [Result<(), BrowserError>; 3] {
+    [
+        client
+            .generate_persona(&example("GeneratePersonaRequest", 0))
+            .await
+            .map(drop),
+        client
+            .upgrade_persona(&example("UpgradePersonaRequest", 0))
+            .await
+            .map(drop),
+        client
+            .open_context(&example("OpenContextRequest", 0))
+            .await
+            .map(drop),
+    ]
+}
+
+/// Kage and its sidecars are released together: with one of another version,
+/// an older or a newer one, nothing is begun, and the refusal names both.
+#[tokio::test]
+async fn a_sidecar_of_another_contract_is_asked_for_nothing() {
+    for other in ["1.18.0", "2.0.1", "3.0.0", "2.0", ""] {
+        let server = MockServer::start().await;
+        speaks(&server, other).await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let client = client(&server);
+        let mut refusals = vec![client.health().await.map(drop)];
+        refusals.extend(beginnings(&client).await);
+        for refused in refusals {
+            let refused = refused.unwrap_err();
+            assert!(
+                matches!(&refused, BrowserError::OtherContract { sidecar } if sidecar == other),
+                "{refused:?}"
+            );
+            let said = refused.to_string();
+            assert!(said.contains(&format!("contract {other} ")), "{said}");
+            assert!(said.contains(contract::CONTRACT_VERSION), "{said}");
+            assert_eq!(refused.kind(), "other_contract");
+            assert!(refused.was_not_done() && !refused.is_unreachable());
+            assert_eq!(refused.code(), None);
+        }
+    }
+}
+
+/// The version is read before the rest: another contract may have given the
+/// answer another form, and that is no answer Kage does not understand.
+#[tokio::test]
+async fn a_health_answer_of_another_form_still_says_its_contract() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/health"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "contract_version": "9.0.0", "state": { "up": true } })),
+        )
+        .mount(&server)
+        .await;
+    let refused = client(&server).health().await.unwrap_err();
+    assert_eq!(refused.kind(), "other_contract", "{refused:?}");
+}
+
+/// The container behind the address may be replaced while Kage runs.
+#[tokio::test]
+async fn the_contract_is_asked_for_each_time_something_begins() {
+    let server = MockServer::start().await;
+    for version in [contract::CONTRACT_VERSION, "1.18.0"] {
+        let mut health = example_json("HealthResponse", 0);
+        health["contract_version"] = json!(version);
+        Mock::given(method("GET"))
+            .and(path("/v1/health"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(health))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("POST"))
+        .and(path("/v1/contexts"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(example_json("OpenContextResponse", 0)),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = client(&server);
+    let request = example::<OpenContextRequest>("OpenContextRequest", 0);
+    client.open_context(&request).await.unwrap();
+    let refused = client.open_context(&request).await.unwrap_err();
+    assert_eq!(refused.kind(), "other_contract", "{refused:?}");
+}
+
+/// A sidecar one of whose contexts hangs fails its health check (F103); the
+/// others work on, and so does what begins there.
+#[tokio::test]
+async fn a_sidecar_that_fails_its_health_check_is_not_one_of_another_contract() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/health"))
+        .respond_with(ResponseTemplate::new(500).set_body_json(json!({
+            "code": "internal", "message": "the engine does not answer"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/contexts"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(example_json("OpenContextResponse", 0)),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    client(&server)
+        .open_context(&example::<OpenContextRequest>("OpenContextRequest", 0))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -537,13 +674,7 @@ async fn a_refusal_carries_the_contracts_code_and_status() {
         })))
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/v1/health"))
-        .respond_with(ResponseTemplate::new(401).set_body_json(json!({
-            "code": "unauthorized", "message": "the x-kage-sidecar-token header is missing or wrong"
-        })))
-        .mount(&server)
-        .await;
+    speaks(&server, contract::CONTRACT_VERSION).await;
     let client = client(&server);
 
     let full = client
@@ -567,6 +698,18 @@ async fn a_refusal_carries_the_contracts_code_and_status() {
         .unwrap_err();
     assert_eq!(claim.code(), Some(ErrorCode::CrossOsClaimDisabled));
 
+    // The wrong secret is found out before anything begins.
+    server.reset().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/health"))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+            "code": "unauthorized", "message": "the x-kage-sidecar-token header is missing or wrong"
+        })))
+        .mount(&server)
+        .await;
+    for denied in beginnings(&client).await {
+        assert_eq!(denied.unwrap_err().code(), Some(ErrorCode::Unauthorized));
+    }
     let denied = client.health().await.unwrap_err();
     assert_eq!(denied.code(), Some(ErrorCode::Unauthorized));
     // The secret is never part of what an error says.
@@ -621,6 +764,15 @@ async fn an_answer_outside_the_contract_is_an_error_and_never_a_guess() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "status": "ok" })))
         .mount(&server)
         .await;
+    let client = client(&server);
+
+    let incomplete = client.health().await.unwrap_err();
+    assert!(
+        matches!(&incomplete, BrowserError::Unexpected { operation: "health", status: 200, detail } if detail.contains("missing field")),
+        "{incomplete:?}"
+    );
+    server.reset().await;
+    speaks(&server, contract::CONTRACT_VERSION).await;
     Mock::given(method("POST"))
         .and(path("/v1/contexts"))
         .respond_with(ResponseTemplate::new(502).set_body_string("<html>Bad Gateway</html>"))
@@ -631,13 +783,6 @@ async fn an_answer_outside_the_contract_is_an_error_and_never_a_guess() {
         .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![0xff, 0xfe, 0x00]))
         .mount(&server)
         .await;
-    let client = client(&server);
-
-    let incomplete = client.health().await.unwrap_err();
-    assert!(
-        matches!(&incomplete, BrowserError::Unexpected { operation: "health", status: 200, detail } if detail.contains("missing field")),
-        "{incomplete:?}"
-    );
     let gateway = client
         .open_context(&example::<OpenContextRequest>("OpenContextRequest", 0))
         .await
@@ -815,8 +960,7 @@ fn a_navigation_may_take_what_reaching_the_page_the_patience_and_the_dwell_take(
         with(&|request| request["behavior"] = json!({ "dwell": "human", "patience_ms": patience }))
     };
     assert_eq!(bound(240_000), bound(6_000) + secs(234));
-    // Without a patience (a sidecar of 1.2.0 is asked like this) the
-    // scrolling shares the time to reach the page, as before.
+    // Without a patience the scrolling shares the time to reach the page.
     assert_eq!(
         with(&|request| request["behavior"] = json!({ "dwell": "human" })),
         secs(60 + 45 + 30)
@@ -825,7 +969,7 @@ fn a_navigation_may_take_what_reaching_the_page_the_patience_and_the_dwell_take(
     // after it, the same as the sidecar's own bound adds (F89).
     let consenting = |look: Option<u64>| {
         with(&|request| {
-            let mut consent = json!({ "answer": "reject", "platforms": [] });
+            let mut consent = json!({ "answer": "reject", "platforms": [], "text": null });
             if let Some(look) = look {
                 consent["look_ms"] = json!(look);
             }
@@ -1131,6 +1275,7 @@ async fn an_answer_longer_than_the_limit_is_not_read() {
 #[tokio::test]
 async fn a_persona_of_another_major_is_refused_with_a_code_the_caller_acts_on() {
     let server = MockServer::start().await;
+    speaks(&server, contract::CONTRACT_VERSION).await;
     Mock::given(method("POST"))
         .and(path("/v1/contexts"))
         .respond_with(ResponseTemplate::new(409).set_body_json(json!({
