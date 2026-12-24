@@ -3,21 +3,25 @@
 //! consent platforms and a fallback by visible text.
 //!
 //! The file is data, reloaded with the other policy files. Kage sends what
-//! it holds with every human navigation whose site's policy does not say
-//! `consent: leave`, so a change takes effect at the next page; the sidecar
-//! keeps none of it. A directory without the file recognises no dialog.
+//! it holds with every human navigation, and with it what is answered at
+//! which site ([`SiteConsents`]), so a change takes effect at the next
+//! page; the sidecar keeps none of it. A directory without the file recognises no dialog.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use super::ConsentPolicy;
 use crate::duration::HumanDuration;
 
 /// File name of the consent dialogs.
 pub const CONSENT_FILE: &str = "consent-dialogs.yaml";
 /// Most platforms the file may name (the sidecar contract's bound).
 pub const MAX_CONSENT_PLATFORMS: usize = 64;
+/// Most sites with an answer of their own a sidecar is told of (the same
+/// contract's bound).
+pub const MAX_CONSENT_SITES: usize = 1000;
 /// Most selectors of one kind a platform may name.
 pub const MAX_CONSENT_SELECTORS: usize = 8;
 /// Most words or phrases of one kind the fallback may name.
@@ -30,6 +34,37 @@ pub const MAX_CONSENT_LOOK: Duration = Duration::from_secs(10);
 pub const DEFAULT_CONSENT_LOOK: Duration = Duration::ZERO;
 /// The id the fallback by visible text reports; no platform may take it.
 pub const CONSENT_TEXT_ID: &str = "text";
+
+/// What a persona answers a consent dialog, by the site that shows it: a
+/// visit may end at another site than the one that was asked for (F313).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SiteConsents {
+    /// At every site that `sites` does not name.
+    pub elsewhere: ConsentPolicy,
+    /// At these hosts and their subdomains; the nearest one counts.
+    pub sites: Vec<(String, ConsentPolicy)>,
+}
+
+impl SiteConsents {
+    /// Whether a dialog is answered anywhere.
+    pub fn any_answered(&self) -> bool {
+        self.elsewhere != ConsentPolicy::Leave
+            || self
+                .sites
+                .iter()
+                .any(|(_, answer)| *answer != ConsentPolicy::Leave)
+    }
+}
+
+impl Default for SiteConsents {
+    /// Every site refuses, as where no policy says anything.
+    fn default() -> Self {
+        Self {
+            elsewhere: ConsentPolicy::Reject,
+            sites: Vec::new(),
+        }
+    }
+}
 
 /// Why `consent-dialogs.yaml` is not valid.
 #[derive(Debug, thiserror::Error)]

@@ -246,11 +246,11 @@ pub trait BrowserGate: Send + Sync + fmt::Debug {
         navigation: Result<&Navigation, &BrowserError>,
     ) -> Result<Judged, PersonaError>;
 
-    /// What a warm-up visit to `domain` asks of the persona about a
-    /// consent dialog: the recognisers in force and the answer the site's
-    /// policy names (F89; owner, 2026-12-21: warm-up visits answer as
-    /// human visits do). `None`: look for none.
-    fn consent(&self, _domain: &str) -> Option<ConsentOptions> {
+    /// What a warm-up visit asks of the persona about a consent dialog: the
+    /// recognisers in force and the answers the policies name, site by site
+    /// (F89, F313; owner, 2026-12-21: warm-up visits answer as human visits
+    /// do). `None`: look for none.
+    fn consent(&self) -> Option<ConsentOptions> {
         None
     }
 
