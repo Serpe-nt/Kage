@@ -17,7 +17,6 @@ import {
   type CaptureNote,
   type CapturedBody,
   type CaptureOptions,
-  type ConsentOptions,
   type ConsentReport,
   type Cookie,
   type Entry,
@@ -153,6 +152,8 @@ import {
   consentFindOf,
   consentLookExpression,
   consentShownExpression,
+  type ConsentAsk,
+  type ConsentElsewhere,
   type ConsentFind,
   type ConsentLook,
   type ConsentPage,
@@ -5278,7 +5279,7 @@ export class PageSession {
     boxOf: (selector: string) => {
       const consent = consentFindOf(selector);
       if (consent !== null) {
-        return this.handRead<Box | null>(consentBoxExpression(consent));
+        return this.handRead<Box | null>(consentBoxExpression(consent.find, consent.host));
       }
       if (selector.startsWith(LINK_PREFIX)) {
         return this.handRead<Box | null>(linkExpression(selector.slice(LINK_PREFIX.length)));
@@ -5430,10 +5431,10 @@ export class PageSession {
    * answering ends the hand's work as it does elsewhere; any other read that
    * fails is logged and taken for nothing seen.
    *
+   * @param host the host the request asked for.
    * @param seen called for every look that sees a dialog, before anything is done about it.
    */
-  private consentPage(options: ConsentOptions, seen: () => void): ConsentPage {
-    const look = consentLookExpression(options);
+  private consentPage(host: string, seen: () => void): ConsentPage {
     const quietly = async <T>(read: () => Promise<T>, otherwise: T): Promise<T> => {
       try {
         return await read();
@@ -5449,14 +5450,19 @@ export class PageSession {
       }
     };
     return {
-      look: async () => {
-        const looked = await quietly(() => this.handRead<ConsentLook | null>(look), null);
-        if (typeof looked?.platform === 'string') {
+      host,
+      look: async (ask: ConsentAsk | null, at: string) => {
+        const looked = await quietly(
+          () =>
+            this.handRead<ConsentLook | ConsentElsewhere | null>(consentLookExpression(ask, at)),
+          null,
+        );
+        if (looked !== null && 'platform' in looked && looked.platform !== null) {
           seen();
         }
         return looked;
       },
-      onControl: (find: ConsentFind) =>
+      onControl: (find: ConsentFind, at: string) =>
         quietly(async () => {
           const device = this.input;
           if (device === null) {
@@ -5467,16 +5473,20 @@ export class PageSession {
             this.surface.metrics(),
           ]);
           return this.handRead<boolean>(
-            consentAtExpression(find, {
-              x: pointer.x - metrics.origin.x,
-              y: pointer.y - metrics.origin.y,
-            }),
+            consentAtExpression(
+              find,
+              { x: pointer.x - metrics.origin.x, y: pointer.y - metrics.origin.y },
+              at,
+            ),
           );
         }, false),
-      shows: (find: ConsentFind) =>
-        quietly<boolean | null>(() => this.handRead<boolean>(consentShownExpression(find)), null),
-      choicesOff: (find: ConsentFind) =>
-        quietly(() => this.handRead<boolean>(consentChoicesOffExpression(find)), false),
+      shows: (find: ConsentFind, at: string) =>
+        quietly<boolean | null>(
+          () => this.handRead<boolean>(consentShownExpression(find, at)),
+          null,
+        ),
+      choicesOff: (find: ConsentFind, at: string) =>
+        quietly(() => this.handRead<boolean>(consentChoicesOffExpression(find, at)), false),
     };
   }
 
@@ -6734,11 +6744,13 @@ export class PageSession {
       acting !== null && behavior?.consent !== undefined
         ? new ConsentHand(
             behavior.consent,
-            this.consentPage(behavior.consent, () => {
+            this.consentPage(new URL(request.url).hostname, () => {
               const now = Date.now();
               sightings.push(now);
               this.boundReads(ownEnd + CONSENT_ANSWER_ALLOWANCE_MS);
-              answer.until = now + CONSENT_ANSWER_ALLOWANCE_MS;
+              // One time for the dialogs of every site the tab goes through (F313).
+              const [first = now] = sightings;
+              answer.until = first + CONSENT_ANSWER_ALLOWANCE_MS;
               answer.asked = this.documentsAsked;
               answer.shows = this.document.response;
               if (answer.tabs === null && tabs !== null) {
@@ -6919,7 +6931,7 @@ export class PageSession {
             const wentOn = async (): Promise<boolean> => {
               const { shows } = answer;
               if (
-                consent?.report.answered == null ||
+                consent?.report?.answered == null ||
                 (this.documentsAsked === answer.asked && this.document.response === shows)
               ) {
                 return false;
@@ -6967,7 +6979,7 @@ export class PageSession {
                 } catch (thrown) {
                   // The document the answer was given on may go away under
                   // the looks after it.
-                  if (!(thrown instanceof PageMoved) || consent?.report.answered == null) {
+                  if (!(thrown instanceof PageMoved) || consent?.report?.answered == null) {
                     throw thrown;
                   }
                   moved = thrown;

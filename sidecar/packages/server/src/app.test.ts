@@ -1146,7 +1146,7 @@ describe('an engine that does not answer (F103)', () => {
     const { url, wait, capture } = asked;
     const bare = navigateBoundMs({ url, wait, capture, timeout_ms: 20_000 });
     expect(bare - 20_000 - NAVIGATION_IMAGES_MS).toBeGreaterThanOrEqual(5_000);
-    const consent = { answer: 'reject' as const, platforms: [], text: null };
+    const consent = { answer: 'reject' as const, sites: [], platforms: [], text: null };
     expect(
       navigateBoundMs({
         ...asked,
